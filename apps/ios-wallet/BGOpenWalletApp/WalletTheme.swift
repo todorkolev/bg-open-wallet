@@ -1,6 +1,7 @@
 import SwiftUI
 import IOSWalletCore
 import UIKit
+import UniformTypeIdentifiers
 
 struct WalletLanguageKey: EnvironmentKey {
     static let defaultValue = WalletLocale.en
@@ -26,6 +27,11 @@ extension EnvironmentValues {
 private enum WalletLocalizationBundles {
     static let bg: Bundle? = Bundle.main.path(forResource: "bg", ofType: "lproj").flatMap(Bundle.init(path:))
     static let en: Bundle? = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:))
+}
+
+@MainActor
+func walletLocale(_ language: WalletLocale) -> Locale {
+    Locale(identifier: language == .bg ? "bg_BG" : "en")
 }
 
 @MainActor
@@ -322,7 +328,10 @@ struct WalletCopyButton: View {
 
     var body: some View {
         Button {
-            UIPasteboard.general.string = value
+            UIPasteboard.general.setItems(
+                [[UTType.plainText.identifier: value]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)]
+            )
             copied = true
             Task {
                 try? await Task.sleep(for: .seconds(2))

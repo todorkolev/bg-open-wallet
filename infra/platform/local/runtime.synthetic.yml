@@ -64,6 +64,9 @@ services:
       out_of_zone_resolution: CONTAINER_DEFAULT_UNCHANGED
     tmpfs:
       - /run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532
+      - /var/lib/softhsm:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532
     configs:
       - source: edge-config
         target: /etc/nginx/nginx.conf
@@ -73,12 +76,12 @@ services:
         mode: 0444
     secrets:
       - source: edge-pin
-        target: edge-pin
+        target: transport-edge-pin
         uid: "65532"
         gid: "65532"
         mode: 0600
     volumes:
-      - edge-token-state:/run/bgow-token
+      - edge-token-state:/var/lib/softhsm/tokens
     networks: ["dns-edge", "static-upstream"]
 
 networks:

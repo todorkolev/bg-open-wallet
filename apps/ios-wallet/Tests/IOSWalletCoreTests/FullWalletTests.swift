@@ -320,21 +320,24 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let signer = try await activate(gateway)
     for (index, type) in PaymentType.allCases.enumerated() {
         let scenario: PaymentScenario = index == 3 ? .unsigned : .signed
+        let authKind: PaymentDeviceAuthKind = index.isMultiple(of: 2) ? .biometric : .deviceCredential
         let review = try await gateway.beginPayment(type: type, scenario: scenario)
         #expect(review.type == type && !review.fields.isEmpty)
         if scenario == .unsigned {
             await #expect(throws: WalletIssue.unsignedConfirmation) {
-                try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
-                                                   pin: Data("482619".utf8), unsignedConfirmed: false)
+                try await gateway.confirmPaymentWithDevice(
+                    review: review, authKind: authKind,
+                    authorization: signer.authorize(.payment(review.id), on: gateway),
+                    unsignedConfirmed: false
+                )
             }
         }
-        await #expect(throws: WalletIssue.missingFactor) {
-            try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
-                                               pin: Data("000000".utf8), unsignedConfirmed: true)
-        }
-        let token = try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
-                                                       pin: Data("482619".utf8), unsignedConfirmed: true)
-        #expect(token.reviewID == review.id)
+        let token = try await gateway.confirmPaymentWithDevice(
+            review: review, authKind: authKind,
+            authorization: signer.authorize(.payment(review.id), on: gateway),
+            unsignedConfirmed: scenario == .unsigned
+        )
+        #expect(token.reviewID == review.id && token.authKind == authKind)
         let status: PaymentStatus = index.isMultiple(of: 2) ? .current : .stale
         let outcome = try await gateway.acceptPayment(token, status: status)
         #expect(outcome == (status == .current ? .verifierAccepted : .verifierRefused(.stale)))
@@ -343,49 +346,6 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     await #expect(throws: WalletIssue.invalidSignature) {
         try await gateway.beginPayment(type: .payment, scenario: .invalidSignature)
     }
-}
-
-@Test func userConfiguredPaymentPINPersistsAndReplacesFixturePIN() async throws {
-    let storage = MemoryWalletStorage()
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let gateway = try SyntheticDemoGateway(storage: storage, clock: { now })
-    let signer = try await activate(gateway)
-    #expect(await gateway.snapshot().hasPaymentPIN == false)
-
-    await #expect(throws: WalletIssue.missingFactor) {
-        try await gateway.configurePaymentPIN(currentPIN: nil, newPIN: Data("123".utf8))
-    }
-    try await gateway.configurePaymentPIN(currentPIN: nil, newPIN: Data("739104".utf8))
-    #expect(await gateway.snapshot().hasPaymentPIN == true)
-
-    let reopened = try SyntheticDemoGateway(storage: storage, clock: { now })
-    #expect(await reopened.snapshot().hasPaymentPIN == true)
-    let review = try await reopened.beginPayment(type: .payment, scenario: .signed)
-    await #expect(throws: WalletIssue.missingFactor) {
-        try await reopened.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: reopened),
-                                            pin: Data("482619".utf8), unsignedConfirmed: false)
-    }
-    let token = try await reopened.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: reopened),
-                                                    pin: Data("739104".utf8), unsignedConfirmed: false)
-    #expect(try await reopened.acceptPayment(token, status: .current) == .verifierAccepted)
-
-    await #expect(throws: WalletIssue.missingFactor) {
-        try await reopened.configurePaymentPIN(currentPIN: nil, newPIN: Data("551199".utf8))
-    }
-    await #expect(throws: WalletIssue.missingFactor) {
-        try await reopened.configurePaymentPIN(currentPIN: Data("000000".utf8), newPIN: Data("551199".utf8))
-    }
-    try await reopened.configurePaymentPIN(currentPIN: Data("739104".utf8), newPIN: Data("551199".utf8))
-
-    let afterChange = try SyntheticDemoGateway(storage: storage, clock: { now })
-    let next = try await afterChange.beginPayment(type: .payment, scenario: .signed)
-    await #expect(throws: WalletIssue.missingFactor) {
-        try await afterChange.authorizePayment(review: next, possession: signer.authorize(.payment(next.id), on: afterChange),
-                                               pin: Data("739104".utf8), unsignedConfirmed: false)
-    }
-    let verified = try await afterChange.authorizePayment(review: next, possession: signer.authorize(.payment(next.id), on: afterChange),
-                                                          pin: Data("551199".utf8), unsignedConfirmed: false)
-    #expect(verified.reviewID == next.id)
 }
 
 @Test func secondDeviceRejectsClonesAndThirdUnitAndDoesNotDuplicateCredentials() async throws {
@@ -507,42 +467,6 @@ final class MemoryWalletStorage: DemoWalletStorage {
     #expect(!wire.contains("Sample document for signing"))
     #expect(bulgarian.digest != english.digest)
     #expect(try DemoSigning.sign(bulgarian.pdf, now: now).validation == .valid)
-}
-
-@Test func paymentPINRetryWindowSurvivesRelaunch() async throws {
-    let storage = MemoryWalletStorage()
-    let clock = AuditClock()
-    func open() throws -> SyntheticDemoGateway { try SyntheticDemoGateway(storage: storage, clock: clock.read) }
-    let signer = try await activate(open())
-
-    for attempt in 1...5 {
-        let reopened = try open()
-        let review = try await reopened.beginPayment(type: .payment, scenario: .signed)
-        let proof = try await signer.authorize(.payment(review.id), on: reopened)
-        await #expect(throws: WalletIssue.missingFactor) {
-            try await reopened.authorizePayment(review: review, possession: proof, pin: Data("000000".utf8),
-                                                unsignedConfirmed: false)
-        }
-        let bytes = try #require(try storage.load(.vault))
-        #expect(try JSONDecoder().decode(DemoVault.self, from: bytes).paymentPINFailures?.count == attempt)
-    }
-
-    clock.set(now.addingTimeInterval(599))
-    let locked = try open()
-    let lockedReview = try await locked.beginPayment(type: .payment, scenario: .signed)
-    let lockedProof = try await signer.authorize(.payment(lockedReview.id), on: locked)
-    await #expect(throws: WalletIssue.pinLocked) {
-        try await locked.authorizePayment(review: lockedReview, possession: lockedProof,
-                                          pin: Data(PaymentFlow.fixturePIN.utf8), unsignedConfirmed: false)
-    }
-
-    clock.set(now.addingTimeInterval(600))
-    let available = try open()
-    let availableReview = try await available.beginPayment(type: .payment, scenario: .signed)
-    let availableProof = try await signer.authorize(.payment(availableReview.id), on: available)
-    let token = try await available.authorizePayment(review: availableReview, possession: availableProof,
-                                                     pin: Data(PaymentFlow.fixturePIN.utf8), unsignedConfirmed: false)
-    #expect(token.reviewID == availableReview.id)
 }
 
 @Test func corruptHistoryIsQuarantinedAcrossRestartAndCredentialsSurvive() async throws {

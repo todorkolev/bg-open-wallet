@@ -2391,6 +2391,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "four-eyes-approvals-and-pins" to ::testDistinctFourEyesApprovalsAndCryptographicPins,
     "softhsm-low-s-ecdsa-normalization" to ::testSoftHsmTokenLowSEcdsaNormalization,
     "broker-rpc-preread-auth-and-limits" to { testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot) },
+    "pkcs11-destroy-ordering-and-rpc-checked-exception" to { testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot) },
 )
 
 fun main() {

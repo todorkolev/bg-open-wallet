@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import gzip
 import hashlib
 import io
 import json
@@ -10,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import tracemalloc
 import unittest
 from unittest import mock
 import zipfile
@@ -477,6 +479,57 @@ class FinalizationPolicyTests(unittest.TestCase):
             finalization.validate_operation_bindings(
                 "PROXIMITY_CROSS_SESSION_UNLINKABILITY_RUN", bindings
             )
+
+    def test_privacy_receipt_rejects_arbitrary_residual_substrings(self) -> None:
+        base = {
+            "format": "PID_MDOC",
+            "comparison": "CROSS_SESSION",
+            "session_observation_count": 2,
+            "relying_party_observation_count": 1,
+            "colluding_parties": [],
+            "wire_visible_values": [
+                "age_over_18", "device_auth_ephemeral_key", "issuer_auth",
+                "mdoc_generated_nonce", "session_transcript_digest",
+            ],
+            "permitted_log_fields": [
+                "format", "outcome", "request_digest", "session_local_trace_id",
+            ],
+            "linked_values": ["age_over_18"],
+        }
+        finalization.validate_operation_bindings(
+            "PROXIMITY_CROSS_SESSION_UNLINKABILITY_RUN", base
+        )
+        finalization.validate_operation_bindings(
+            "PROXIMITY_CROSS_SESSION_UNLINKABILITY_RUN",
+            base | {"linked_values": ["issuer identity and credential type"]},
+        )
+        for sneaky in ("a", "id", "value", "age", "18", "issuer", "purpose issuer", "issuer_auth"):
+            with self.subTest(sneaky=sneaky), self.assertRaisesRegex(
+                CanonicalError, "PRIVACY_COMPARISON_UNDECLARED_RESIDUAL"
+            ):
+                finalization.validate_operation_bindings(
+                    "PROXIMITY_CROSS_SESSION_UNLINKABILITY_RUN",
+                    base | {"linked_values": [sneaky]},
+                )
+
+    def test_trivy_feed_gzip_bomb_is_rejected_without_unbounded_allocation(self) -> None:
+        # 64 MiB of zeros compresses to ~65 KiB (~1000:1 ratio), well above the
+        # contracted compression ratio bound. Bounded streaming must reject it
+        # immediately without allocating anywhere near 64 MiB.
+        bomb = gzip.compress(b"\x00" * (64 * 1024 * 1024), mtime=0)
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(CanonicalError, "exceeds its .* bound"):
+                supply_chain.validate_trivy_feed_layer(bomb, feed_id="TRIVY_DB")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 16 * 1024 * 1024)
+        with self.assertRaisesRegex(CanonicalError, "exceeds its 1024-octet bound"):
+            supply_chain._single_gzip_member(bomb, "bomb", max_bytes=1024)
+        two_members = gzip.compress(b"one", mtime=0) + gzip.compress(b"two", mtime=0)
+        with self.assertRaisesRegex(CanonicalError, "expected exactly one complete gzip member"):
+            supply_chain._single_gzip_member(two_members, "two-members", max_bytes=1024)
 
 
 class OfflineMaterialMutationTests(unittest.TestCase):

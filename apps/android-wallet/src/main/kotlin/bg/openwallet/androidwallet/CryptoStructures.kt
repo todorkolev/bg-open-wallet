@@ -111,7 +111,11 @@ internal object X509Certificates {
     fun parse(der: ByteArray): X509Certificate = CertificateFactory.getInstance("X.509")
         .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
 
-    fun issue(publicKey: PublicKey, options: SyntheticLeafOptions): SyntheticCertificateChain {
+    fun issue(
+        publicKey: PublicKey,
+        options: SyntheticLeafOptions,
+        issuedAt: Instant = Instant.now(),
+    ): SyntheticCertificateChain {
         requireP256(publicKey)
         require(options.validityDays > 0)
         require(options.serialOctets > 0)
@@ -119,7 +123,7 @@ internal object X509Certificates {
             initialize(ECGenParameterSpec("secp256r1"))
             generateKeyPair()
         }
-        val now = Instant.now().minusSeconds(60)
+        val now = issuedAt.minusSeconds(60)
         val rootName = name(
             if (options.purpose == SyntheticLeafPurpose.DOCUMENT_SIGNING) "synthetic-signing-ca-v1"
             else "rp-access-ca-v1",

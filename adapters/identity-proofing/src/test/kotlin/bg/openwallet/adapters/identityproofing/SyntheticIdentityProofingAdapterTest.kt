@@ -426,6 +426,93 @@ private fun testBoundedStateExpiresAndCannotResurrect() {
     requireEquals(0, harness.adapter.transactionCount())
 }
 
+private fun testRemediationRefusedWhenExpiredOrPurgedBeforeAdmission() {
+    val clock = MutableClock()
+    val input = request(expiresAt = NOW.plusSeconds(60))
+    val actor = "SYN-REMEDIATOR-LOCAL-01"
+    lateinit var harness: SyntheticProofingHarness
+    harness = SyntheticProofingHarness.create(
+        authenticatorOverride = RemediationAuthenticator { _, _ ->
+            // Simulate expiry + purge occurring between authentication and admission.
+            clock.now = input.expiresAt
+            harness.adapter.purgeExpired()
+            true
+        },
+        clock = clock,
+    )
+    requireRefused(
+        harness.adapter.normalize(
+            input,
+            harness.provider.callback(input, outcome = ProviderOutcome.REMEDIATION_REQUIRED),
+        ),
+    )
+    val decision = harness.adapter.requestRemediation(
+        RemediationRequest(input.proofingTransactionId, actor, byteArrayOf(1)),
+    )
+    requireThat(!decision.admitted) { "remediation was admitted after expiry/purge race" }
+    requireEquals(emptyList<RemediationAudit>(), harness.adapter.remediationAudit(input.proofingTransactionId))
+
+    // Also verify direct store rejects a pre-expiry audit once clock reaches expiresAt.
+    val directClock = MutableClock()
+    val store = BoundedTransactionStore(directClock)
+    store.recordOutcome(
+        input.proofingTransactionId,
+        "callback-digest",
+        input.expiresAt,
+        remediationRequested = true,
+    ) { AdapterDecision.refused(Failure.NON_SUCCESS_OUTCOME) }
+    directClock.now = input.expiresAt
+    requireThat(
+        !store.recordRemediationAttempt(
+            input.proofingTransactionId,
+            actor,
+            RemediationAudit("stale-pre-expiry-audit", NOW),
+        ),
+    ) { "direct store admitted remediation after clock reached expiresAt" }
+    requireEquals(emptyList<RemediationAudit>(), store.audit(input.proofingTransactionId))
+}
+
+private fun testNonSyntheticAssuranceFailsProvenanceAndBlocksRemediation() {
+    val harness = SyntheticProofingHarness.create { NOW }
+    val input = request()
+    val callback = harness.provider.callback(
+        input,
+        outcome = ProviderOutcome.REMEDIATION_REQUIRED,
+        assuranceClaim = "LOA_HIGH",
+    )
+    val decision = harness.adapter.normalize(input, callback)
+    requireRefused(decision)
+    requireEquals(Failure.PROVENANCE_INVALID, decision.failure)
+    val actor = "SYN-REMEDIATOR-LOCAL-01"
+    val remediation = harness.adapter.requestRemediation(
+        RemediationRequest(input.proofingTransactionId, actor, harness.remediationProof(actor)),
+    )
+    requireThat(!remediation.admitted) { "non-synthetic assurance callback was marked remediationEligible" }
+    requireEquals(emptyList<RemediationAudit>(), harness.adapter.remediationAudit(input.proofingTransactionId))
+}
+
+private fun testTransactionStoreCapacityCapAndInlineEviction() {
+    val clock = MutableClock()
+    val harness = SyntheticProofingHarness.create(maxEntries = 2, clock = clock)
+    val req1 = request(proofingTransactionId = "PROOFING_TX__________1", expiresAt = NOW.plusSeconds(60))
+    val req2 = request(proofingTransactionId = "PROOFING_TX__________2", expiresAt = NOW.plusSeconds(60))
+    val req3 = request(proofingTransactionId = "PROOFING_TX__________3", expiresAt = NOW.plusSeconds(120))
+    requireThat(harness.adapter.normalize(req1, harness.provider.callback(req1)).accepted)
+    requireThat(harness.adapter.normalize(req2, harness.provider.callback(req2)).accepted)
+    requireEquals(2, harness.adapter.transactionCount())
+
+    // At capacity with unexpired entries -> fail closed.
+    val fullDecision = harness.adapter.normalize(req3, harness.provider.callback(req3))
+    requireRefused(fullDecision)
+    requireEquals(Failure.REQUEST_INVALID, fullDecision.failure)
+    requireEquals(2, harness.adapter.transactionCount())
+
+    // Once earlier entries expire, inline eviction on write frees capacity.
+    clock.now = NOW.plusSeconds(60)
+    requireThat(harness.adapter.normalize(req3, harness.provider.callback(req3)).accepted)
+    requireEquals(1, harness.adapter.transactionCount())
+}
+
 private fun testSourceHasNoTransportCredentialRealRouteOrRawCeremonySurface() {
     val source = Files.readString(
         Path.of("src/main/kotlin/bg/openwallet/adapters/identityproofing/SyntheticIdentityProofingAdapter.kt"),
@@ -469,6 +556,9 @@ private val tests = linkedMapOf(
     "disabled-routes" to ::testRealAndMatchingRoutesRejectWithoutStateOrEffectSurface,
     "construction" to ::testConstructionRejectsEveryNonSyntheticProviderConfiguration,
     "bounded-state" to ::testBoundedStateExpiresAndCannotResurrect,
+    "remediation-expiry-toctou" to ::testRemediationRefusedWhenExpiredOrPurgedBeforeAdmission,
+    "non-synthetic-assurance-no-remediation" to ::testNonSyntheticAssuranceFailsProvenanceAndBlocksRemediation,
+    "transaction-store-capacity-cap" to ::testTransactionStoreCapacityCapAndInlineEviction,
     "no-surface" to ::testSourceHasNoTransportCredentialRealRouteOrRawCeremonySurface,
     "compose" to ::testComposeIsClosedAndHasNoCredentialOrRouteSurface,
 )

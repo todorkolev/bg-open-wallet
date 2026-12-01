@@ -1024,3 +1024,311 @@ func TestVerifyInclusionRejectsOversizedProof(t *testing.T) {
 		t.Fatal("VerifyInclusion accepted oversized proof with extra trailing hash")
 	}
 }
+
+func TestTrustProjectionRotationAtSequence96(t *testing.T) {
+	start := time.Date(2026, 8, 22, 10, 0, 0, 0, time.UTC)
+	cutover := start.Add(24 * time.Hour)
+	end := start.Add(48 * time.Hour)
+	runID := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+
+	bootstrapPrivate := mustP256(t)
+	initialProjPrivate := mustP256(t)
+	nextProjPrivate := mustP256(t)
+
+	releaseRows := buildTestReleaseRows(t, start, end)
+	bootstrapRow := keyHistoryP256(t, "synthetic-run-bootstrap-signer", bootstrapPrivate, start.Add(-10*time.Minute), start, Current)
+	initialProjRow := keyHistoryP256(t, "trust-projection-signer", initialProjPrivate, start, cutover, Current)
+	initialProjRow.ActivationSequence = 1
+	nextProjRow := keyHistoryP256(t, "trust-projection-signer", nextProjPrivate, cutover, end, Next)
+	nextProjRow.ActivationSequence = 2
+	bootstrapPin := bootstrapRow.SPKISHA
+
+	bootstrapPayloadBytes := mustJCS(t, bootstrapPayload{
+		SchemaVersion: 1, ProfileID: bootstrapProfile, ExecutionOverlay: "SYNTHETIC_E2E_V1", RunID: runID,
+		GeneratedAt: start.Add(-5 * time.Minute).Format("2006-01-02T15:04:05Z"), RunStart: start.Format("2006-01-02T15:04:05Z"), ExpiresAt: end.Format("2006-01-02T15:04:05Z"),
+		BootstrapSignerSPKISHA: bootstrapPin, InitialTrustProjectionSignerKeyVersionID: initialProjRow.KeyVersionID,
+		TrustRoots: []json.RawMessage{}, KeyHistory: []keyHistoryRow{bootstrapRow, initialProjRow},
+		InitialMonotonicChainGenesisDigests: map[string]string{"PROJECTION_RP_REGISTRY": zeroDigestForTest, "STATUS_PID_PAIR_SNAPSHOT": zeroDigestForTest, "TRUSTED_TIME_SIGNED_ANCHOR": zeroDigestForTest},
+	})
+	bootstrapJWS := signJWS(t, bootstrapPrivate, bootstrapRow.KeyVersionID, bootstrapType, bootstrapPayloadBytes)
+
+	preCutoverRows := append(append([]keyHistoryRow(nil), releaseRows...), initialProjRow, nextProjRow)
+	sortKeyHistory(preCutoverRows)
+
+	buildChain := func(mutatePostCutover func(retired *keyHistoryRow, promoted *keyHistoryRow)) ([]byte, []byte, map[string][]byte) {
+		history := map[string][]byte{}
+		prevDigest := zeroDigestForTest
+		var initialJWS, headJWS []byte
+		for seq := uint64(0); seq <= 96; seq++ {
+			at := start.Add(time.Duration(seq) * 15 * time.Minute)
+			var rows []keyHistoryRow
+			signerKey := initialProjPrivate
+			signerKid := initialProjRow.KeyVersionID
+			if seq < 96 {
+				rows = append([]keyHistoryRow(nil), preCutoverRows...)
+			} else {
+				retired := initialProjRow
+				retired.State = RetiredValidationOnly
+				promoted := nextProjRow
+				promoted.State = Current
+				if mutatePostCutover != nil {
+					mutatePostCutover(&retired, &promoted)
+				}
+				rows = append(append([]keyHistoryRow(nil), releaseRows...), retired, promoted)
+				sortKeyHistory(rows)
+				signerKey = nextProjPrivate
+				signerKid = nextProjRow.KeyVersionID
+			}
+			payloadBytes := mustJCS(t, projectionPayload{
+				SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, BootstrapDigest: digest(bootstrapJWS),
+				TrustDomains: []json.RawMessage{}, KeyHistory: rows, FinalTeardownPublication: json.RawMessage(`"NONE"`),
+			})
+			envBytes := mustJCS(t, projectionEnvelope{
+				ProfileID: ProfileID, RunID: runID, Sequence: seq,
+				IssuedAt: at.Format("2006-01-02T15:04:05Z"), ExpiresAt: at.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z"),
+				PreviousDigest: prevDigest, Payload: payloadBytes, PayloadDigest: digest(payloadBytes),
+			})
+			encoded := signJWS(t, signerKey, signerKid, projectionType, envBytes)
+			if seq == 0 {
+				initialJWS = encoded
+			}
+			headJWS = encoded
+			prevDigest = digest(encoded)
+			history[prevDigest] = encoded
+		}
+		return initialJWS, headJWS, history
+	}
+
+	makeCapsule := func(initialJWS, headJWS []byte, createdAt time.Time) []byte {
+		return mustJCS(t, trustCapsule{
+			SchemaVersion: 1, ProfileID: trustCapsuleProfile, RunID: runID,
+			BootstrapCompactJWS: string(bootstrapJWS), BootstrapSignerSPKISHA: bootstrapPin,
+			InitialTrustProjectionCompactJWS: string(initialJWS),
+			RequiredTrustHeadSequence:        96, RequiredTrustHeadDigest: digest(headJWS),
+			RequiredTrustHeadCompactJWS: string(headJWS),
+			ReleaseKeyIDs:               append([]string(nil), requiredReleaseKeyIDs...),
+			CreatedAt:                   createdAt.Format("2006-01-02T15:04:05Z"),
+		})
+	}
+
+	t.Run("accepts canonical rotation at sequence 96 with activation_sequence 2", func(t *testing.T) {
+		initialJWS, headJWS, history := buildChain(nil)
+		capsule := makeCapsule(initialJWS, headJWS, cutover.Add(time.Minute))
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, history); err != nil {
+			t.Fatalf("canonical rotation at sequence 96 rejected: %v", err)
+		}
+	})
+	t.Run("rejects activation_sequence equated to wire sequence instead of NEXT row", func(t *testing.T) {
+		initialJWS, headJWS, history := buildChain(func(_ *keyHistoryRow, promoted *keyHistoryRow) {
+			promoted.ActivationSequence = 96
+		})
+		capsule := makeCapsule(initialJWS, headJWS, cutover.Add(time.Minute))
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, history); err == nil {
+			t.Fatal("mismatched activation_sequence on rotated key was accepted")
+		}
+	})
+	t.Run("rejects prior CURRENT not transitioning to RETIRED_VALIDATION_ONLY", func(t *testing.T) {
+		initialJWS, headJWS, history := buildChain(func(retired *keyHistoryRow, _ *keyHistoryRow) {
+			retired.State = Revoked
+		})
+		capsule := makeCapsule(initialJWS, headJWS, cutover.Add(time.Minute))
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, history); err == nil {
+			t.Fatal("rotation with non-retired prior CURRENT was accepted")
+		}
+	})
+	t.Run("rejects retired SigningNotAfter mismatching rotated SigningNotBefore", func(t *testing.T) {
+		initialJWS, headJWS, history := buildChain(func(retired *keyHistoryRow, _ *keyHistoryRow) {
+			retired.SigningNotAfter = cutover.Add(-time.Minute).Format("2006-01-02T15:04:05Z")
+		})
+		capsule := makeCapsule(initialJWS, headJWS, cutover.Add(time.Minute))
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, history); err == nil {
+			t.Fatal("rotation with mismatched retired SigningNotAfter was accepted")
+		}
+	})
+}
+
+func TestTrustProjectionHeadValidityAndBootstrapBounds(t *testing.T) {
+	start := time.Date(2026, 8, 22, 10, 0, 0, 0, time.UTC)
+	end := start.Add(48 * time.Hour)
+	runID := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+
+	bootstrapPrivate := mustP256(t)
+	projectionPrivate := mustP256(t)
+	releaseRows := buildTestReleaseRows(t, start, end)
+	bootstrapRow := keyHistoryP256(t, "synthetic-run-bootstrap-signer", bootstrapPrivate, start.Add(-10*time.Minute), start, Current)
+	projectionRow := keyHistoryP256(t, "trust-projection-signer", projectionPrivate, start, end, Current)
+	bootstrapPin := bootstrapRow.SPKISHA
+
+	bootstrapPayloadBytes := mustJCS(t, bootstrapPayload{
+		SchemaVersion: 1, ProfileID: bootstrapProfile, ExecutionOverlay: "SYNTHETIC_E2E_V1", RunID: runID,
+		GeneratedAt: start.Add(-5 * time.Minute).Format("2006-01-02T15:04:05Z"), RunStart: start.Format("2006-01-02T15:04:05Z"), ExpiresAt: end.Format("2006-01-02T15:04:05Z"),
+		BootstrapSignerSPKISHA: bootstrapPin, InitialTrustProjectionSignerKeyVersionID: projectionRow.KeyVersionID,
+		TrustRoots: []json.RawMessage{}, KeyHistory: []keyHistoryRow{bootstrapRow, projectionRow},
+		InitialMonotonicChainGenesisDigests: map[string]string{"PROJECTION_RP_REGISTRY": zeroDigestForTest, "STATUS_PID_PAIR_SNAPSHOT": zeroDigestForTest, "TRUSTED_TIME_SIGNED_ANCHOR": zeroDigestForTest},
+	})
+	bootstrapJWS := signJWS(t, bootstrapPrivate, bootstrapRow.KeyVersionID, bootstrapType, bootstrapPayloadBytes)
+	projectionRows := append(append([]keyHistoryRow(nil), releaseRows...), projectionRow)
+	sortKeyHistory(projectionRows)
+	projectionPayloadBytes := mustJCS(t, projectionPayload{
+		SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, BootstrapDigest: digest(bootstrapJWS),
+		TrustDomains: []json.RawMessage{}, KeyHistory: projectionRows, FinalTeardownPublication: json.RawMessage(`"NONE"`),
+	})
+
+	signProj := func(seq uint64, prev string, issuedAt time.Time) []byte {
+		envBytes := mustJCS(t, projectionEnvelope{
+			ProfileID: ProfileID, RunID: runID, Sequence: seq,
+			IssuedAt: issuedAt.Format("2006-01-02T15:04:05Z"), ExpiresAt: issuedAt.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z"),
+			PreviousDigest: prev, Payload: projectionPayloadBytes, PayloadDigest: digest(projectionPayloadBytes),
+		})
+		return signJWS(t, projectionPrivate, projectionRow.KeyVersionID, projectionType, envBytes)
+	}
+
+	initialJWS := signProj(0, zeroDigestForTest, start)
+
+	t.Run("rejects expired historical trust projection head", func(t *testing.T) {
+		capsule := mustJCS(t, trustCapsule{
+			SchemaVersion: 1, ProfileID: trustCapsuleProfile, RunID: runID,
+			BootstrapCompactJWS: string(bootstrapJWS), BootstrapSignerSPKISHA: bootstrapPin,
+			InitialTrustProjectionCompactJWS: string(initialJWS),
+			RequiredTrustHeadSequence:        0, RequiredTrustHeadDigest: digest(initialJWS),
+			RequiredTrustHeadCompactJWS: string(initialJWS),
+			ReleaseKeyIDs:               append([]string(nil), requiredReleaseKeyIDs...),
+			CreatedAt:                   start.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z"),
+		})
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, map[string][]byte{}); err == nil {
+			t.Fatal("expired trust projection head was accepted")
+		}
+	})
+	t.Run("rejects capsule created before head issuance", func(t *testing.T) {
+		head1 := signProj(1, digest(initialJWS), start.Add(2*time.Hour))
+		capsule := mustJCS(t, trustCapsule{
+			SchemaVersion: 1, ProfileID: trustCapsuleProfile, RunID: runID,
+			BootstrapCompactJWS: string(bootstrapJWS), BootstrapSignerSPKISHA: bootstrapPin,
+			InitialTrustProjectionCompactJWS: string(initialJWS),
+			RequiredTrustHeadSequence:        1, RequiredTrustHeadDigest: digest(head1),
+			RequiredTrustHeadCompactJWS: string(head1),
+			ReleaseKeyIDs:               append([]string(nil), requiredReleaseKeyIDs...),
+			CreatedAt:                   start.Add(time.Hour).Format("2006-01-02T15:04:05Z"),
+		})
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, map[string][]byte{digest(initialJWS): initialJWS}); err == nil {
+			t.Fatal("capsule created_at before head issued_at was accepted")
+		}
+	})
+	t.Run("rejects initial projection issued before bootstrap RunStart", func(t *testing.T) {
+		earlyInitial := signProj(0, zeroDigestForTest, start.Add(-time.Minute))
+		capsule := mustJCS(t, trustCapsule{
+			SchemaVersion: 1, ProfileID: trustCapsuleProfile, RunID: runID,
+			BootstrapCompactJWS: string(bootstrapJWS), BootstrapSignerSPKISHA: bootstrapPin,
+			InitialTrustProjectionCompactJWS: string(earlyInitial),
+			RequiredTrustHeadSequence:        0, RequiredTrustHeadDigest: digest(earlyInitial),
+			RequiredTrustHeadCompactJWS: string(earlyInitial),
+			ReleaseKeyIDs:               append([]string(nil), requiredReleaseKeyIDs...),
+			CreatedAt:                   start.Add(time.Minute).Format("2006-01-02T15:04:05Z"),
+		})
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, map[string][]byte{}); err == nil {
+			t.Fatal("initial projection before bootstrap RunStart was accepted")
+		}
+	})
+	t.Run("rejects projection issued after bootstrap ExpiresAt", func(t *testing.T) {
+		lateProjRow := keyHistoryP256(t, "trust-projection-signer", projectionPrivate, start, end.Add(2*time.Hour), Current)
+		lateBootstrapPayload := mustJCS(t, bootstrapPayload{
+			SchemaVersion: 1, ProfileID: bootstrapProfile, ExecutionOverlay: "SYNTHETIC_E2E_V1", RunID: runID,
+			GeneratedAt: start.Add(-5 * time.Minute).Format("2006-01-02T15:04:05Z"), RunStart: start.Format("2006-01-02T15:04:05Z"), ExpiresAt: end.Format("2006-01-02T15:04:05Z"),
+			BootstrapSignerSPKISHA: bootstrapPin, InitialTrustProjectionSignerKeyVersionID: lateProjRow.KeyVersionID,
+			TrustRoots: []json.RawMessage{}, KeyHistory: []keyHistoryRow{bootstrapRow, lateProjRow},
+			InitialMonotonicChainGenesisDigests: map[string]string{"PROJECTION_RP_REGISTRY": zeroDigestForTest, "STATUS_PID_PAIR_SNAPSHOT": zeroDigestForTest, "TRUSTED_TIME_SIGNED_ANCHOR": zeroDigestForTest},
+		})
+		lateBootstrapJWS := signJWS(t, bootstrapPrivate, bootstrapRow.KeyVersionID, bootstrapType, lateBootstrapPayload)
+		lateRows := append(append([]keyHistoryRow(nil), releaseRows...), lateProjRow)
+		sortKeyHistory(lateRows)
+		latePayload := mustJCS(t, projectionPayload{
+			SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, BootstrapDigest: digest(lateBootstrapJWS),
+			TrustDomains: []json.RawMessage{}, KeyHistory: lateRows, FinalTeardownPublication: json.RawMessage(`"NONE"`),
+		})
+		signLate := func(seq uint64, prev string, issuedAt time.Time) []byte {
+			envBytes := mustJCS(t, projectionEnvelope{
+				ProfileID: ProfileID, RunID: runID, Sequence: seq,
+				IssuedAt: issuedAt.Format("2006-01-02T15:04:05Z"), ExpiresAt: issuedAt.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z"),
+				PreviousDigest: prev, Payload: latePayload, PayloadDigest: digest(latePayload),
+			})
+			return signJWS(t, projectionPrivate, lateProjRow.KeyVersionID, projectionType, envBytes)
+		}
+		lateInit := signLate(0, zeroDigestForTest, start)
+		lateHead := signLate(1, digest(lateInit), end.Add(time.Minute))
+		capsule := mustJCS(t, trustCapsule{
+			SchemaVersion: 1, ProfileID: trustCapsuleProfile, RunID: runID,
+			BootstrapCompactJWS: string(lateBootstrapJWS), BootstrapSignerSPKISHA: bootstrapPin,
+			InitialTrustProjectionCompactJWS: string(lateInit),
+			RequiredTrustHeadSequence:        1, RequiredTrustHeadDigest: digest(lateHead),
+			RequiredTrustHeadCompactJWS: string(lateHead),
+			ReleaseKeyIDs:               append([]string(nil), requiredReleaseKeyIDs...),
+			CreatedAt:                   end.Add(2 * time.Minute).Format("2006-01-02T15:04:05Z"),
+		})
+		if _, _, err := resolveTrustedKeySet(capsule, bootstrapPin, map[string][]byte{digest(lateInit): lateInit}); err == nil {
+			t.Fatal("projection issued after bootstrap ExpiresAt was accepted")
+		}
+	})
+}
+
+func TestVerifyAcceptsPreRunPreparedManifestSignerKey(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	start := time.Date(2026, 8, 22, 10, 0, 0, 0, time.UTC)
+	end := start.Add(48 * time.Hour)
+	runID := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+
+	// Rebuild a minimal manifest verification with key.NotBefore < keys.RunStart.
+	manifestPrivate := mustP256(t)
+	preRunStart := start.Add(-15 * time.Minute)
+	key := projectKey("release-manifest-signer", "manifest-object", ManifestType, "", manifestPrivate, preRunStart, end)
+	keys := KeySet{RunID: runID, RunStart: start, RunEnd: end, Manifest: key}
+
+	issued := start.Add(time.Hour)
+	manifestPayload := mustJCS(t, map[string]any{
+		"active_local_profile_manifest_digest":      digest([]byte("local-profile")),
+		"artifact_set_digest":                       digest([]byte("artifact-set")),
+		"blocked_versions":                          []string{},
+		"build_id":                                  "1",
+		"candidate_cut_record_digest":               digest([]byte("cut-record")),
+		"compatible_rollback_versions":              []string{},
+		"device_signing_lane":                       "SYNTHETIC_ADAPTER",
+		"execution_overlay":                         "SYNTHETIC_E2E_V1",
+		"expires_at":                                issued.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z"),
+		"implementation_lock_index_digest":          digest([]byte("lock-index")),
+		"initial_trust_projection_digest":           digest([]byte("init-proj")),
+		"issued_at":                                 issued.Format("2006-01-02T15:04:05Z"),
+		"minimum_supported_version":                 "1.0.0",
+		"previous_digest":                           zeroDigestForTest,
+		"profile_id":                                ProfileID,
+		"release_profile_id":                        "V1-A_SYNTHETIC_SIGNING_ONLY",
+		"release_verification_trust_capsule_digest": digest(fixture.input.CapsuleBytes),
+		"run_id":                 runID,
+		"schema_version":         1,
+		"sequence":               0,
+		"source_commit":          "0123456789abcdef0123456789abcdef01234567",
+		"trust_bootstrap_digest": digest([]byte("bootstrap")),
+		"version":                "1.0.0",
+	})
+	compact := signJWS(t, manifestPrivate, key.VersionID, ManifestType, manifestPayload)
+	if _, err := verifyManifest(compact, key, keys); err != nil {
+		t.Fatalf("manifest signed by pre-run-prepared key (NotBefore < RunStart) was rejected: %v", err)
+	}
+}
+
+func buildTestReleaseRows(t *testing.T, start, end time.Time) []keyHistoryRow {
+	t.Helper()
+	rows := []keyHistoryRow{
+		keyHistoryP256(t, "release-manifest-signer", mustP256(t), start, end, Current),
+		keyHistoryP256(t, "transparency-log-c2sp-note-signer", mustP256(t), start, end, Current),
+		keyHistoryP256(t, "transparency-log-signer", mustP256(t), start, end, Current),
+	}
+	for _, domain := range allowedDomains {
+		seed := sha256.Sum256([]byte("test-release-witness-" + domain))
+		pub := ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey)
+		rows = append(rows,
+			keyHistoryP256(t, "witness-"+domain, mustP256(t), start, end, Current),
+			keyHistoryEd25519(t, "witness-"+domain+"-c2sp", pub, start, end, Current),
+		)
+	}
+	sortKeyHistory(rows)
+	return rows
+}

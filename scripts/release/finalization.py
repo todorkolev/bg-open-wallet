@@ -342,11 +342,22 @@ def validate_operation_bindings(operation: str, value: Any, *, root: Path = ROOT
             raise _error("PRIVACY_COMPARISON_LOG_INVENTORY_MISMATCH", operation)
         if set(bindings["linked_values"]) & set(row["forbidden_stable_values"]):
             raise _error("PRIVACY_COMPARISON_FORBIDDEN_LINK", operation)
-        residual_text = " ".join(row["declared_linkable_residuals"])
-        if any(linked not in residual_text for linked in bindings["linked_values"]):
+        allowed_residuals = _declared_residual_values(row)
+        if not set(bindings["linked_values"]).issubset(allowed_residuals):
             raise _error("PRIVACY_COMPARISON_UNDECLARED_RESIDUAL", operation)
         return
     raise _error("FINALIZATION_OPERATION_BINDING_UNKNOWN", operation)
+
+
+def _declared_residual_values(row: Mapping[str, Any]) -> set[str]:
+    residuals = row["declared_linkable_residuals"]
+    allowed = set(residuals)
+    known_fields = set(row["wire_visible_values"]) | set(row["permitted_log_fields"])
+    for entry in residuals:
+        for token in re.findall(r"[A-Za-z0-9_]+", entry):
+            if token in known_fields or re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", token):
+                allowed.add(token)
+    return allowed
 
 
 def validate_teardown_seal_bindings(

@@ -288,7 +288,7 @@ internal class PidCertificateVerifier(
             token.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.authorizationServerIssuer ||
             token.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.poaProfileId ||
             token.payload["run_id"].requireText(FailureReason.WRONG_BODY) != transaction.runId ||
-            token.payload["epoch_id"].requireLong(FailureReason.WRONG_BODY) != transaction.poaEpoch ||
+            token.payload["epoch_id"].requireText(FailureReason.WRONG_BODY) != transaction.poaEpoch.toString() ||
             token.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.proofOfAgeScope ||
             cnf["jkt"].requireText(FailureReason.WRONG_BODY) != transaction.poaDpopJkt ||
             !isB64(token.payload["jti"].requireText(FailureReason.WRONG_BODY), 16) ||

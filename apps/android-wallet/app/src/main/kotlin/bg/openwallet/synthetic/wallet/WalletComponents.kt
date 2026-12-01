@@ -1,5 +1,11 @@
 package bg.openwallet.synthetic.wallet
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -365,6 +371,18 @@ internal fun Notice(@StringRes title: Int, @StringRes body: Int, tag: String) {
     }
 }
 
+internal fun copySensitiveText(context: Context, label: String, value: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(label, value).apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+    }
+    clipboard.setPrimaryClip(clip)
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun Confirmation(
@@ -373,6 +391,7 @@ internal fun Confirmation(
     @StringRes action: Int,
     tag: String,
     destructive: Boolean = false,
+    confirmEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -388,6 +407,7 @@ internal fun Confirmation(
             androidx.compose.material3.TextButton(
                 onClick = { onDismiss(); onConfirm(warning) },
                 modifier = Modifier.testTag(tag),
+                enabled = confirmEnabled,
                 colors = confirmColors,
             ) { Text(stringResource(action)) }
         },

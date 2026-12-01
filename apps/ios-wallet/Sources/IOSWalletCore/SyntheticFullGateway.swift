@@ -177,25 +177,6 @@ extension SyntheticDemoGateway {
         }
     }
 
-    public func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
-                                 unsignedConfirmed: Bool) async throws -> PaymentAuthorization {
-        try requireActive()
-        return try recorded(.payment) {
-            try verifyUserProof(possession, scope: .payment(review.id))
-            var mutablePIN = pin.withUnsafeBytes { Data($0) }
-            var flow = payment
-            defer { payment = flow }
-            return try flow.authorize(review, hasPossession: true, pin: &mutablePIN,
-                                      unsignedConfirmed: unsignedConfirmed, now: clock(),
-                                      failures: vault.paymentPINFailures ?? [],
-                                      storedPINHash: vault.paymentPINHash) { failures in
-                var next = vault
-                next.paymentPINFailures = failures
-                try saveVault(next)
-            }
-        }
-    }
-
     public func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
                                          authorization: WalletDeviceEvidence,
                                          unsignedConfirmed: Bool = false) async throws -> PaymentAuthorization {
@@ -212,31 +193,6 @@ extension SyntheticDemoGateway {
                 now: clock()
             )
         }
-    }
-
-    public func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws {
-        try requireActive()
-        if let authorization {
-            try verifyUserProof(authorization, scope: .pinConfiguration)
-        } else if hardware != nil {
-            throw WalletIssue.reauthentication
-        }
-        var mutableCurrent = currentPIN.map { $0.withUnsafeBytes { Data($0) } }
-        var mutableNew = newPIN.withUnsafeBytes { Data($0) }
-        let hash = try PaymentFlow.configurePIN(
-            currentPIN: &mutableCurrent,
-            newPIN: &mutableNew,
-            storedHash: vault.paymentPINHash,
-            now: clock(),
-            failures: vault.paymentPINFailures ?? []
-        ) { failures in
-            var next = vault
-            next.paymentPINFailures = failures
-            try saveVault(next)
-        }
-        var next = vault
-        next.paymentPINHash = hash
-        try saveVault(next)
     }
 
     public func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome {

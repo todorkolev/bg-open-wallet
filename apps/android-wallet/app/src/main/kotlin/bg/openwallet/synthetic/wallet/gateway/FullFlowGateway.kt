@@ -19,15 +19,11 @@ internal interface FullFlowGateway {
     suspend fun startAgePredicate(): PredicateRequest
     suspend fun finishAgePredicate(requestId: String, consent: Boolean): PredicateProofDetails?
     suspend fun startPayment(type: PaymentType, scenario: PaymentScenario): PaymentReview
-    suspend fun authorizePayment(
-        review: PaymentReview, possession: Boolean, pin: CharArray, unsignedConfirmed: Boolean,
-    ): PaymentAuthorization
     suspend fun confirmPaymentWithDevice(
         review: PaymentReview, authKind: PaymentDeviceAuthKind, unsignedConfirmed: Boolean,
     ): PaymentAuthorization
     suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus)
     suspend fun cancelPayment(reviewId: String)
-    suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray)
     suspend fun beginSecondUnit(): String
     suspend fun enrollSecondUnit(challenge: String, recoveryVerified: Boolean, clonedKeyId: String? = null)
     suspend fun migrationDocuments(): List<MigrationDocument>
@@ -42,7 +38,7 @@ internal enum class FullIssue {
     PEER_UNTRUSTED, PEER_REVOKED, PEER_REPLAY, INVALID_ENGAGEMENT, PEER_QUOTA_EXCEEDED,
     AGE_REQUIRED, PREDICATE_REPLAY, PREDICATE_UNAVAILABLE, PREDICATE_PROOF_FAILED, PREDICATE_REISSUE_REQUIRED,
     INVALID_REQUEST_SIGNATURE, INVALID_PAYMENT_REQUEST,
-    ALTERED_PAYMENT, DUPLICATE_JTI, MISSING_FACTOR, PIN_LOCKED, INVALID_PIN, UNSIGNED_CONFIRMATION_REQUIRED,
+    ALTERED_PAYMENT, DUPLICATE_JTI, MISSING_FACTOR, UNSIGNED_CONFIRMATION_REQUIRED,
     PSP_STATUS_UNAVAILABLE, MAX_UNITS_EXCEEDED, KEY_CLONING_FORBIDDEN, RECOVERY_REQUIRED,
     REAUTH_REQUIRED, MIGRATION_UNREADABLE, MIGRATION_UNSUPPORTED, MIGRATION_TOO_LARGE,
 }

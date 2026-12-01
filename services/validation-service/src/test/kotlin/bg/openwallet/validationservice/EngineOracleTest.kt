@@ -179,10 +179,12 @@ internal fun pidStatusListBindingKat() {
         list: ByteArray = pidList,
         uri: String? = pidSub,
         format: PidCredentialFormat? = PidCredentialFormat.MSO_MDOC,
+        trustedNow: Instant = NOW,
+        signingNotAfter: Instant = NOW.plusSeconds(3_600),
     ): StatusTrustTimeRequest = StatusTrustTimeRequest(
         context("statuslist+jwt"), list, chain.root.encoded, kid,
         "https://status.bg-open-wallet.test", "RUN-ORACLE-STATUS", 2, 17, KeyStatus.CURRENT,
-        NOW.minusSeconds(200), NOW.plusSeconds(3_600), NOW, snapshotJws, snapshotSigner.public.encoded, pidEpoch,
+        NOW.minusSeconds(200), signingNotAfter, trustedNow, snapshotJws, snapshotSigner.public.encoded, pidEpoch,
         expectedListUri = uri, expectedCredentialFormat = format, statusSignerSpki = chain.leafPair.public.encoded,
     )
     val validation = ValidationService()
@@ -206,6 +208,63 @@ internal fun pidStatusListBindingKat() {
         noSdJwt.findings.single().detail.contains("both mso_mdoc and dc+sd-jwt"))
     println("PROOF complete_pid_snapshot=VALID empty_mdoc=${noMdoc.findings.single().code} " +
         "empty_sd_jwt=${noSdJwt.findings.single().code}")
+
+    // KBE-008: statusKeyResolver must also validate the snapshot signer key & status
+    val listKey = StatusVerificationKey(chain.leafPair.public.encoded, KeyStatus.CURRENT)
+    val snapshotCurrent = StatusVerificationKey(snapshotSigner.public.encoded, KeyStatus.CURRENT)
+    val snapshotRetired = StatusVerificationKey(snapshotSigner.public.encoded, KeyStatus.RETIRED_VALIDATION_ONLY)
+    val snapshotRevoked = StatusVerificationKey(snapshotSigner.public.encoded, KeyStatus.REVOKED)
+    val wrongSpki = StatusVerificationKey(Oracle.p256().public.encoded, KeyStatus.CURRENT)
+    fun validateWithResolver(snapshotEntry: StatusVerificationKey?): ValidationOutcome {
+        val resolver: (String, String) -> StatusVerificationKey? = { logicalId, keyVersion ->
+            when {
+                logicalId == "pid-status-signer" && keyVersion == kid -> listKey
+                logicalId == "pid-status-signer" && keyVersion == snapshotKid -> snapshotEntry
+                else -> null
+            }
+        }
+        return try {
+            StatusTrustTimeEngine.validate(pidRequest(), Budget(), resolver)
+            ValidationOutcome.VALID
+        } catch (failure: Refusal) {
+            check(failure.code == FindingCode.WRONG_KEY) { "expected WRONG_KEY, got ${failure.code}" }
+            mapValidation(failure.observation)
+        }
+    }
+    check(validateWithResolver(snapshotCurrent) == ValidationOutcome.VALID)
+    check(validateWithResolver(snapshotRetired) == ValidationOutcome.VALID)
+    check(validateWithResolver(null) == ValidationOutcome.INDETERMINATE)
+    check(validateWithResolver(snapshotRevoked) == ValidationOutcome.INVALID)
+    check(validateWithResolver(wrongSpki) == ValidationOutcome.INVALID)
+
+    // KBE-010: final teardown tombstone snapshots use 31-day (2_678_400s) lifetime
+    fun snapshotWithLifetime(lifetimeSeconds: Long): ByteArray = Oracle.jws(
+        mapOf("alg" to "ES256", "kid" to snapshotKid,
+            "typ" to "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"),
+        mapOf(
+            "expires_at" to snapshotIssued.plusSeconds(lifetimeSeconds).toString(),
+            "issued_at" to snapshotIssued.toString(),
+            "pid_mdoc_lists" to listOf(mdocRow),
+            "pid_sd_jwt_vc_lists" to listOf(sdRow),
+            "previous_digest" to "7".padStart(64, '0'),
+            "profile_id" to "onboarding-synthetic-v1",
+            "run_id" to "RUN-ORACLE-STATUS",
+            "sequence" to pidEpoch,
+        ), snapshotSigner,
+    )
+    expect(validation.validate(pidRequest(snapshotJws = snapshotWithLifetime(2_678_400))), ValidationOutcome.VALID)
+    expect(validation.validate(pidRequest(
+        snapshotJws = snapshotWithLifetime(2_678_400),
+        trustedNow = snapshotIssued.plusSeconds(10 * 86_400),
+        signingNotAfter = snapshotIssued.plusSeconds(31 * 86_400),
+    )), ValidationOutcome.VALID)
+    expect(validation.validate(pidRequest(
+        snapshotJws = snapshotWithLifetime(2_678_400),
+        trustedNow = snapshotIssued.plusSeconds(2_678_400),
+        signingNotAfter = snapshotIssued.plusSeconds(32 * 86_400),
+    )), ValidationOutcome.INVALID, FindingCode.EXPIRED)
+    expect(validation.validate(pidRequest(snapshotJws = snapshotWithLifetime(172_800))),
+        ValidationOutcome.INVALID, FindingCode.EXPIRED)
 }
 
 internal fun wiaKaEngineKat() {

@@ -51,17 +51,41 @@ val compileKotlin by tasks.registering(JavaExec::class) {
 val catalogueFixtures by configurations.creating
 dependencies { catalogueFixtures(project(path = ":svc-catalog", configuration = "catalogueTestFixtures")) }
 
+val validationService = evaluationDependsOn(":svc-val")
+val validationServiceClasses = validationService.layout.buildDirectory.dir("classes/main")
+val opsEvidenceClasses = project(":ops-evidence").layout.buildDirectory.dir("classes/main")
+val pidProvider = evaluationDependsOn(":svc-pid")
+val pidProviderClasses = pidProvider.layout.buildDirectory.dir("classes/main")
+val pidProviderResources = pidProvider.layout.buildDirectory.dir("resources/main")
+val matchingClasses = project(":adp-match").layout.buildDirectory.dir("classes/main")
+val crossServiceTestClasspath = files(
+    validationServiceClasses,
+    opsEvidenceClasses,
+    pidProviderClasses,
+    pidProviderResources,
+    matchingClasses,
+)
+
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
-    dependsOn(compileKotlin, catalogueFixtures)
+    dependsOn(
+        compileKotlin,
+        catalogueFixtures,
+        validationService.tasks.named("compileKotlin"),
+        ":ops-evidence:compileKotlin",
+        pidProvider.tasks.named("compileKotlin"),
+        pidProvider.tasks.named("processResources"),
+        ":adp-match:compileKotlin",
+    )
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources, catalogueFixtures)
+    inputs.files(testSources, catalogueFixtures, crossServiceTestClasspath)
     outputs.dir(testClasses)
     doFirst {
-        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, catalogueFixtures).asPath,
-            "-d", testClasses.get().asFile.absolutePath, "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
+        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, catalogueFixtures, crossServiceTestClasspath).asPath,
+            "-d", testClasses.get().asFile.absolutePath,
+            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${pidProviderClasses.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
 }
@@ -70,7 +94,7 @@ val attestationProviderTest by tasks.registering(JavaExec::class) {
     group = "verification"
     dependsOn(compileTestKotlin, processResources)
     mainClass.set("bg.openwallet.attestationprovider.AttestationProviderTestKt")
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, crossServiceTestClasspath)
     workingDir(rootProject.projectDir)
     providers.gradleProperty("attestationProviderTestName").orNull?.let { args(it) }
 }
@@ -89,6 +113,6 @@ val membershipIssuerTest by tasks.registering(JavaExec::class) {
     group = "verification"
     dependsOn(compileTestKotlin, processResources)
     mainClass.set("bg.openwallet.attestationprovider.MembershipIssuerTestKt")
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, catalogueFixtures)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, catalogueFixtures, crossServiceTestClasspath)
 }
 tasks.named("check") { dependsOn(membershipIssuerTest) }

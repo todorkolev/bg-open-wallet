@@ -388,14 +388,15 @@ internal object Jose {
 internal fun requireBoundSigningKey(keyPair: KeyPair, presented: PublicKey, reason: FailureReason) {
     if (!keyPair.public.encoded.contentEquals(presented.encoded)) throw ProtocolFailure(reason)
     val probe = "BGOW_SIGNING_KEY_BINDING_V1".toByteArray(StandardCharsets.US_ASCII)
+    val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
+    signer.initSign(keyPair.private)
+    signer.update(probe)
+    val signature = signer.sign()
     val verified = try {
-        val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
-        signer.initSign(keyPair.private)
-        signer.update(probe)
         val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
         verifier.initVerify(presented)
         verifier.update(probe)
-        verifier.verify(signer.sign())
+        verifier.verify(signature)
     } catch (_: GeneralSecurityException) {
         throw ProtocolFailure(reason)
     }

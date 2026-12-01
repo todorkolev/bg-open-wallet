@@ -593,21 +593,28 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
     @Synchronized
     fun assess(commandId: String, caseId: String, assessment: IncidentAssessment): CommandResult {
         if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
+        val state = if (assessment.authorityReviewRequired) WorkflowState.DECISION_PENDING else WorkflowState.MONITORING
+        val metadata = mapOf(
+            "affected_solution_scope_digest" to digestStrings(assessment.affectedSolutionScope),
+            "reliability_impact" to assessment.reliabilityImpact.name,
+            "reviewer_actor_digest" to digestStrings(assessment.reviewer.actor),
+            "reviewer_role" to assessment.reviewer.role,
+            "breach_verdict" to "NOT_REPRESENTABLE",
+            "project_state" to state.name,
+        )
+        store.entries().firstOrNull { it.commandId == commandId }?.let { existing ->
+            val sameAssessment = existing.kind == "ASSESSMENT" && existing.caseId == caseId &&
+                existing.metadata == metadata
+            return if (sameAssessment) store.append(caseId, commandId, existing.kind, existing.occurredAt, existing.metadata)
+            else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
+        }
         if (assessment.reviewer.actor.isBlank() || assessment.reviewer.role.isBlank()) {
             return CommandResult.Refused(IncidentRefusal.MISSING_NAMED_AUTHORITY)
         }
-        val state = if (assessment.authorityReviewRequired) WorkflowState.DECISION_PENDING else WorkflowState.MONITORING
-        return store.append(
-            caseId, commandId, "ASSESSMENT", clock(),
-            mapOf(
-                "affected_solution_scope_digest" to digestStrings(assessment.affectedSolutionScope),
-                "reliability_impact" to assessment.reliabilityImpact.name,
-                "reviewer_actor_digest" to digestStrings(assessment.reviewer.actor),
-                "reviewer_role" to assessment.reviewer.role,
-                "breach_verdict" to "NOT_REPRESENTABLE",
-                "project_state" to state.name,
-            ),
-        )
+        if (state(caseId) !in setOf(WorkflowState.ASSESSING, WorkflowState.MONITORING, WorkflowState.DECISION_PENDING)) {
+            return CommandResult.Refused(IncidentRefusal.INVALID_WORKFLOW_TRANSITION)
+        }
+        return store.append(caseId, commandId, "ASSESSMENT", clock(), metadata)
     }
 
     @Synchronized

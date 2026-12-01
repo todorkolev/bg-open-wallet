@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 const val SUPPORT_PROFILE_ID: String = "synthetic-institutional-handoffs-v1"
 const val SUPPORT_TEST_ENDPOINT: String = "https://support.bg-open-wallet.test"
 const val MAX_SUPPORT_PAYLOAD_BYTES: Int = 1_048_576
+const val DEFAULT_MAX_SUPPORT_ENTRIES: Int = 4096
 
 /**
  * The coarse public-intake abuse window and its budget. Both are deliberately
@@ -359,6 +360,7 @@ class SyntheticSupportReporting(
     val runId: String,
     private val clock: () -> Instant,
     val intakeRateLimit: IntakeRateLimit = IntakeRateLimit(),
+    private val maxEntries: Int = DEFAULT_MAX_SUPPORT_ENTRIES,
 ) {
     val storagePolicy: StoragePolicy = StoragePolicy()
     val sinkEndpoint: URI = SyntheticTestSink.endpoint
@@ -368,6 +370,7 @@ class SyntheticSupportReporting(
     private val records = ConcurrentHashMap<String, StoredRecord>()
     private val acceptedRequestKeys = ConcurrentHashMap<String, Sha256Digest>()
     private val audit = ConcurrentLinkedQueue<AuditRecord>()
+    private val storeCapacityLock = Any()
 
     // The complete abuse-limit state: one absolute coarse window index and the
     // number of submissions admitted inside it. There is no per-reporter,
@@ -380,6 +383,7 @@ class SyntheticSupportReporting(
     init {
         require(profileId == SUPPORT_PROFILE_ID)
         require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}${'$'}")))
+        require(maxEntries > 0) { "maxEntries must be positive" }
     }
 
     fun preview(
@@ -443,30 +447,40 @@ class SyntheticSupportReporting(
             if (acceptedRequestKeys.putIfAbsent(requestKey.value, requestDigest) != null) {
                 throw RequestRefused(SupportRefusal.REPLAY)
             }
-            try {
-                admitIntake()
-            } catch (refused: RequestRefused) {
-                acceptedRequestKeys.remove(requestKey.value, requestDigest)
-                throw refused
+            val handle = synchronized(storeCapacityLock) {
+                if (records.size >= maxEntries) {
+                    expireAndPurge()
+                    if (records.size >= maxEntries) {
+                        acceptedRequestKeys.remove(requestKey.value, requestDigest)
+                        throw RequestRefused(SupportRefusal.RATE_LIMITED)
+                    }
+                }
+                try {
+                    admitIntake()
+                } catch (refused: RequestRefused) {
+                    acceptedRequestKeys.remove(requestKey.value, requestDigest)
+                    throw refused
+                }
+                val allocatedHandle = createHandle()
+                val now = clock()
+                val record = StoredRecord(
+                    requestKey = requestKey,
+                    requestDigest = requestDigest,
+                    handle = allocatedHandle,
+                    handleDigest = digestStrings("handle", allocatedHandle.opaqueValue),
+                    profileId = profileId,
+                    runId = runId,
+                    expiresAt = now.plus(PAYLOAD_RETENTION),
+                    purgeAt = now.plus(PAYLOAD_RETENTION).plus(PAYLOAD_PURGE_WINDOW),
+                    metadataExpiresAt = now.plus(METADATA_RETENTION),
+                    payload = stripped.payload,
+                    state = HandoffState.QUEUED,
+                    consumed = false,
+                )
+                check(records.putIfAbsent(allocatedHandle.opaqueValue, record) == null)
+                appendAudit(record, null, HandoffState.QUEUED)
+                allocatedHandle
             }
-            val handle = createHandle()
-            val now = clock()
-            val record = StoredRecord(
-                requestKey = requestKey,
-                requestDigest = requestDigest,
-                handle = handle,
-                handleDigest = digestStrings("handle", handle.opaqueValue),
-                profileId = profileId,
-                runId = runId,
-                expiresAt = now.plus(PAYLOAD_RETENTION),
-                purgeAt = now.plus(PAYLOAD_RETENTION).plus(PAYLOAD_PURGE_WINDOW),
-                metadataExpiresAt = now.plus(METADATA_RETENTION),
-                payload = stripped.payload,
-                state = HandoffState.QUEUED,
-                consumed = false,
-            )
-            check(records.putIfAbsent(handle.opaqueValue, record) == null)
-            appendAudit(record, null, HandoffState.QUEUED)
             stages += PipelineStage.HANDLE_CREATED
             SubmissionResult.Accepted(handle, QueuedReceipt(SupportReference(handle)), stages.toList())
         } catch (refused: RequestRefused) {
@@ -790,7 +804,7 @@ private val prohibitedMarkers = listOf(
 private val prohibitedContentPatterns = listOf(
     Regex("(?i)(password|api[_-]?key|access[_-]?token)\\s*[:=]\\s*\\S+"),
     Regex("(?i)authorization\\s*:\\s*bearer\\s+[A-Za-z0-9._~+/-]+"),
-    Regex("-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    Regex("-----BEGIN (?:[A-Z0-9-]+ )?PRIVATE KEY(?: BLOCK)?-----"),
     Regex("(?i)(recovery|seed)\\s+(phrase|words?)\\s*[:=]"),
 )
 
@@ -874,17 +888,26 @@ private fun containsProhibitedMarker(value: String): Boolean {
 
 private fun previewDigest(fields: List<SuppliedField>, attachments: List<SuppliedAttachment>): Sha256Digest {
     val parts = mutableListOf<ByteArray>()
+    parts += "FIELDS".toByteArray(Charsets.US_ASCII)
+    parts += fields.size.toString().toByteArray(Charsets.US_ASCII)
     fields.sortedBy { it.id }.forEach { field ->
+        parts += "FIELD".toByteArray(Charsets.US_ASCII)
         parts += field.id.toByteArray(Charsets.UTF_8)
         parts += field.contentClass.name.toByteArray(Charsets.US_ASCII)
         parts += field.value.toByteArray(Charsets.UTF_8)
     }
+    parts += "ATTACHMENTS".toByteArray(Charsets.US_ASCII)
+    parts += attachments.size.toString().toByteArray(Charsets.US_ASCII)
     attachments.sortedBy { it.id }.forEach { attachment ->
+        parts += "ATTACHMENT".toByteArray(Charsets.US_ASCII)
         parts += attachment.id.toByteArray(Charsets.UTF_8)
         parts += attachment.mediaType.toByteArray(Charsets.US_ASCII)
         parts += attachment.contentClass.name.toByteArray(Charsets.US_ASCII)
         parts += attachment.content()
-        attachment.metadata().toSortedMap().forEach { (key, value) ->
+        val metadata = attachment.metadata().toSortedMap()
+        parts += "METADATA".toByteArray(Charsets.US_ASCII)
+        parts += metadata.size.toString().toByteArray(Charsets.US_ASCII)
+        metadata.forEach { (key, value) ->
             parts += key.toByteArray(Charsets.UTF_8)
             parts += value.toByteArray(Charsets.UTF_8)
         }

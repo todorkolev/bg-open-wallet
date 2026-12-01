@@ -199,9 +199,14 @@ struct HistoryExportView: View {
     @Environment(\.walletLanguage) private var language
     @State private var scope: Set<String> = []
     @State private var password = ""
+    @State private var confirmPassword = ""
     @State private var output: JWEFile?
     @State private var saving = false
     @State private var saved = false
+
+    private var passphraseMismatch: Bool {
+        !confirmPassword.isEmpty && password != confirmPassword
+    }
 
     var body: some View {
         WalletPage {
@@ -234,29 +239,50 @@ struct HistoryExportView: View {
                             Text(entry.date, format: .dateTime.day().month().hour().minute())
                         }
                     }
-                    WalletPassphraseField(text: $password, identifier: "history-export-passphrase")
+                    WalletPassphraseField(text: $password, identifier: "history-export-passphrase", isError: passphraseMismatch)
+                    WalletPassphraseField(
+                        labelKey: "field.passphraseConfirm",
+                        text: $confirmPassword,
+                        identifier: "history-export-passphrase-confirm",
+                        isError: passphraseMismatch,
+                        showCounter: false
+                    )
+                    if passphraseMismatch {
+                        WalletLabel("passphrase.mismatch").font(.caption).foregroundStyle(.red)
+                    }
                     WalletAction(key: "history.export.authorize", icon: "lock.shield",
-                                 disabled: scope.isEmpty || !isValidWalletPassphrase(password) || model.state.isRunning()) { exportFile() }
+                                 disabled: scope.isEmpty || !isValidWalletPassphrase(password) || password != confirmPassword ||
+                                    model.state.isRunning()) { exportFile() }
                     if saved { WalletStatus(key: "file.saved", icon: "checkmark.circle", tint: .green) }
                 }
             }
         }
         .navigationTitle(walletText("history.export", language))
         .navigationBarTitleDisplayMode(.inline)
-        .fileExporter(isPresented: $saving, document: output, contentType: .data, defaultFilename: "wallet-history.jwe") { result in
-            switch result {
-            case .success: saved = true
-            case let .failure(error): model.reportIssue(error)
+        .fileExporter(
+            isPresented: $saving,
+            document: output,
+            contentType: .data,
+            defaultFilename: "wallet-history.jwe",
+            onCompletion: { result in
+                switch result {
+                case .success: saved = true
+                case let .failure(error): model.reportIssue(error)
+                }
+                output = nil
+            },
+            onCancellation: {
+                output = nil
             }
-            output = nil
-        }
-        .onDisappear { password = ""; output = nil }
+        )
+        .onDisappear { password = ""; confirmPassword = ""; output = nil }
     }
 
     private func exportFile() {
         let selection = scope
         let passphraseBuffer = SecretBuffer(utf8: password)
         password = ""
+        confirmPassword = ""
         saved = false
         Task {
             defer { passphraseBuffer.erase() }

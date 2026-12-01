@@ -153,6 +153,7 @@ const deviceStates = new Set(["INSTALLED", "OPERATIONAL", "VALID", "HELD", "REVO
 const rpId = "selfcare.bg-open-wallet.test";
 const api = "/api/selfcare/";
 const auth = "/auth/selfcare/";
+const FETCH_TIMEOUT_MS = 15_000;
 const $ = (id) => document.getElementById(id);
 const modes = {
   TRANSACTION_LOG: ["SELECTED_ENTRIES"],
@@ -170,6 +171,7 @@ let notice;
 let failure;
 let busy = false;
 let pageActive = true;
+let pageController = new AbortController();
 let operation;
 let rightsReceipt;
 let mailboxUrl;
@@ -430,8 +432,9 @@ async function send(path, body, csrfToken) {
   const method = body === undefined ? "GET" : "POST";
   if (method === "POST") headers["Content-Type"] = "application/json";
   if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const signal = AbortSignal.any([pageController.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
   const response = await fetch(path, {
-    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal,
     credentials: path === api + "rights" || path === api + "config" ? "omit" : "same-origin", redirect: "error", cache: "no-store",
   });
   const value = await readBoundedJson(response);
@@ -930,9 +933,13 @@ document.addEventListener("visibilitychange", () => {
     $("login-account").focus();
   }
 });
-window.addEventListener("pageshow", () => { pageActive = true; });
+window.addEventListener("pageshow", () => {
+  pageActive = true;
+  if (pageController.signal.aborted) pageController = new AbortController();
+});
 window.addEventListener("pagehide", () => {
   pageActive = false;
+  pageController.abort();
   clearSession();
   clearEnrollment();
   clearLogin();

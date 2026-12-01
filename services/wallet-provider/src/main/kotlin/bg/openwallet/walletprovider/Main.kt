@@ -172,6 +172,27 @@ internal fun verifierWalletProvisioning(environment: Map<String, String>, overla
     )
 }
 
+internal fun defaultWiaStatusUri(runId: String): String =
+    "https://status.bg-open-wallet.test/wia/v1/$runId/list-1"
+
+internal fun defaultKaStatusUri(runId: String): String =
+    "https://status.bg-open-wallet.test/ka/v1/$runId/list-1"
+
+internal fun walletLifecycleServiceForEnvironment(
+    clock: Clock,
+    lifecycleStore: LifecycleStore,
+    receiptAuthenticator: LifecycleReceiptAuthenticator,
+    workloadAuthorizations: Set<LifecycleWorkloadAuthorization>,
+    hardwareVerifier: HardwareDeviceEvidenceVerifier?,
+): WalletLifecycleService = WalletLifecycleService(
+    clock = clock,
+    store = lifecycleStore,
+    receiptAuthenticator = receiptAuthenticator,
+    workloadAuthorizations = workloadAuthorizations,
+    additionalAndroidOrigins = hardwareVerifier?.androidWebAuthnOrigins.orEmpty(),
+    allowedAndroidPackages = hardwareVerifier?.androidPackageNames.orEmpty(),
+)
+
 fun main() {
     val environment = System.getenv()
     fun required(name: String): String = environment[name]?.takeIf(String::isNotBlank)
@@ -189,14 +210,15 @@ fun main() {
     )
     val keyOperations = HttpKeyOperations(URI(required("BGOW_WP_OPS_KEYS_URL")), required("BGOW_WP_OPS_KEYS_TOKEN"))
     val adapterKey = publicKeyFromX509(Base64.getDecoder().decode(required("BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509")))
+    val runId = required("BGOW_RUN_ID")
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
-        runId = required("BGOW_RUN_ID"),
+        runId = runId,
         plannedTeardown = Instant.parse(required("BGOW_PLANNED_TEARDOWN")),
         statusRootNotAfter = Instant.parse(required("BGOW_STATUS_ROOT_NOT_AFTER")),
-        wiaStatusUri = "https://status.bg-open-wallet.test/wia/v1/${required("BGOW_RUN_ID")}/active",
-        kaStatusUri = "https://status.bg-open-wallet.test/ka/v1/${required("BGOW_RUN_ID")}/active",
+        wiaStatusUri = defaultWiaStatusUri(runId),
+        kaStatusUri = defaultKaStatusUri(runId),
         certificationUri = "https://certification.bg-open-wallet.test/key-storage/v1",
         walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1",
         walletVersion = required("BGOW_WALLET_VERSION"),
@@ -225,14 +247,17 @@ fun main() {
             publicKeyFromX509(Base64.getDecoder().decode(it))
         },
     )
-    val lifecycle = WalletLifecycleService(
-        clock, lifecycleStore,
-        LifecycleReceiptAuthenticator(
+    val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
+    val lifecycle = walletLifecycleServiceForEnvironment(
+        clock = clock,
+        lifecycleStore = lifecycleStore,
+        receiptAuthenticator = LifecycleReceiptAuthenticator(
             Encoding.decodeBase64Url(required("BGOW_WP_LIFECYCLE_RECEIPT_SECRET")),
         ),
         workloadAuthorizations = parseLifecycleWorkloadAuthorizations(
             required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS"),
         ),
+        hardwareVerifier = hardwareVerifier,
     )
     val statusLayout = WalletStatusLayout(
         Path.of(environment["BGOW_WP_STATUS_LAYOUT_DIR"] ?: "wallet-status"), repository::assignedStatusIndices,
@@ -246,7 +271,7 @@ fun main() {
         clock,
         lifecycle = lifecycle,
         statusCandidates = statusLayout,
-        hardwareDeviceEvidenceVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment),
+        hardwareDeviceEvidenceVerifier = hardwareVerifier,
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
     val trustedProxyCidrs = environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"].orEmpty()

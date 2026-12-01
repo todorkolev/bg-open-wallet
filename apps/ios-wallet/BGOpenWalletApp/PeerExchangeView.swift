@@ -47,7 +47,8 @@ struct PeerExchangeView: View {
                         .accessibilityLabel(walletText("peer.qr", language))
                         .accessibilityIdentifier("peer-holder-qr")
                 }
-                WalletField(key: "field.expires", value: engagement.expires.formatted(date: .omitted, time: .shortened))
+                WalletField(key: "field.expires",
+                            value: engagement.expires.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(walletLocale(language))))
                 Toggle(isOn: $confirmed) { WalletLabel("claim.age_over_18") }
                 if trust != .current {
                     WalletStatus(key: "peer.trustWarning", icon: "exclamationmark.triangle.fill", tint: .orange)

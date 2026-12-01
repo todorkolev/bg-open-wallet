@@ -115,3 +115,28 @@ test("Verifier portal validates immediate non-PENDING creation responses fail-cl
     claims: { family_name: "Test", given_name: "User", personal_administrative_number: "123" },
   }, { requestId: undefined, useCaseId: pidUseCase }), false);
 });
+
+test("Verifier portal satisfies focus contrast, bounded fetch timeouts, focus recovery and Bulgarian EGN/LNCH copy", () => {
+  const script = readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const style = readFileSync(new URL("../static/style.css", import.meta.url), "utf8");
+
+  // F-03: header focus outline contrast against --navy (#13264a)
+  assert.match(style, /header\s+:focus-visible\s*\{[^}]*outline-color:\s*(#93c5fd|#ffffff|#fff)\b/i);
+
+  // F-04: bounded fetch timeout combined with page-lifecycle AbortController in api()
+  assert.ok(script.includes("const FETCH_TIMEOUT_MS = 15_000;"));
+  assert.ok(script.includes("let pageController = new AbortController();"));
+  assert.ok(script.includes("const signals = [pageController.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)];"));
+  assert.ok(script.includes("AbortSignal.any(signals)"));
+  assert.ok(script.includes("pageController.abort();"));
+
+  // F-07: busy is cleared before cancel/focus recovery and cancel fallback restores focus to #start
+  assert.match(script, /const pending = active;\s*busy = false;\s*if \(pending\) \{\s*await cancel\(pending, "terminal"\);\s*\} else \{\s*showControls\(\);\s*setMessage\(undefined, "unavailable"\);\s*\$\("start"\)\.focus\(\);\s*\}/);
+  assert.match(script, /\} else \{\s*finish\(\);\s*setMessage\(undefined, "unavailable"\);\s*\$\("start"\)\.focus\(\);\s*\}/);
+
+  // F-09: Bulgarian disclosure labels match ЕГН / ЛНЧ consistently
+  assert.ok(script.includes('"Фамилно име, собствено име и ЕГН / ЛНЧ"'));
+  assert.ok(script.includes('"Номер на здравната карта, осигурителна институция, ЕГН / ЛНЧ и срок на валидност"'));
+  assert.ok(!script.includes("личен административен номер"));
+  assert.ok(!script.includes("личен идентификатор"));
+});

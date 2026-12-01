@@ -8,7 +8,17 @@ import bg.openwallet.services.catalogue.MEMBERSHIP_VCT
 import bg.openwallet.statusservice.MembershipStatus
 import bg.openwallet.statusservice.ProjectionSigner
 import bg.openwallet.statusservice.TrustProjectionAuthority
+import bg.openwallet.validationservice.FullCredentialContext
+import bg.openwallet.validationservice.FullCredentialFinding
+import bg.openwallet.validationservice.FullCredentialTrust
+import bg.openwallet.validationservice.FullCredentialType
+import bg.openwallet.validationservice.FullIssuerBinding
+import bg.openwallet.validationservice.FullSdJwtVerifier
+import bg.openwallet.validationservice.LocalStatus
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
@@ -33,7 +43,8 @@ import javax.net.ssl.TrustManagerFactory
 fun main() {
     val cases = listOf(::offerAndImmediate, ::offerRedemptionRefusals, ::boundedConsumedOffers, ::deferredCompletion, ::deferredCancellationAndExpiry,
         ::batchKeys, ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners,
-        ::catalogueRefusal, ::deferredStatusRefusal, ::nonceAuthenticationAndExpiry, ::credentialOverHttpsAfterAnonymousRequests)
+        ::catalogueRefusal, ::deferredStatusRefusal, ::nonceAuthenticationAndExpiry, ::credentialOverHttpsAfterAnonymousRequests,
+        ::issuedMembershipPassesFullSdJwtVerifier)
     cases.forEach { it(); println("PASS membership issuer ${it.name}") }
 }
 
@@ -41,6 +52,7 @@ private const val AUTHORIZATION_SERVER = "https://auth.membership.bg-open-wallet
 
 private class MembershipFixture(embeddedClaims: Set<String> = setOf("member"), capacity: Int = 4096) {
     val catalogue = CatalogueFixture()
+    val signerRootKey = CatalogueFixture.keyPair()
     val signerKey = catalogue.credentialSigner
     val authorizationKey = CatalogueFixture.keyPair()
     val walletAuthority = CatalogueFixture.keyPair()
@@ -51,6 +63,22 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member"), c
     val clock = catalogue.clock
     val teardown = catalogue.teardown
     val expiresAt = clock.instant().plusSeconds(10_800)
+    val signerRootCertDer: ByteArray = JcaX509v3CertificateBuilder(
+        X500Name("CN=Membership Issuer Root"), BigInteger.ONE,
+        Date.from(clock.instant().minusSeconds(3600)), Date.from(teardown.plusSeconds(86_400)),
+        X500Name("CN=Membership Issuer Root"), signerRootKey.public,
+    ).apply {
+        addExtension(Extension.basicConstraints, true, BasicConstraints(0))
+        addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    }.build(JcaContentSignerBuilder("SHA256withECDSA").build(signerRootKey.private)).encoded
+    val signerLeafCertDer: ByteArray = JcaX509v3CertificateBuilder(
+        X500Name("CN=Membership Issuer Root"), BigInteger.TWO,
+        Date.from(clock.instant().minusSeconds(3600)), Date.from(teardown),
+        X500Name("CN=Membership Issuer Leaf"), signerKey.public,
+    ).apply {
+        addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+        addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    }.build(JcaContentSignerBuilder("SHA256withECDSA").build(signerRootKey.private)).encoded
     val cache = catalogue.cache()
     val status = MembershipTestStatus(catalogue)
     val cipher = TestCipher()
@@ -59,6 +87,7 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member"), c
         object : MembershipSigning {
             override val publicKey = signerKey.public
             override val expiresAt = this@MembershipFixture.expiresAt
+            override val certificateChainDer = listOf(signerLeafCertDer)
             override fun sign(input: ByteArray): ByteArray = signLow(signerKey, input)
         }, cipher, status, AUTHORIZATION_SERVER, authorizationKey.public, walletAuthority.public,
         MembershipAttestationSigners(listOf(wiaAttester.public.encoded), listOf(kaAttester.public.encoded)),
@@ -126,9 +155,13 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member"), c
         val jws = Jose.decode(pieces[0])
         Jose.verify(jws, signerKey.public)
         check(jws.header.memberText("typ") == "dc+sd-jwt")
+        check(jws.header.propertyNames().toSet() == setOf("alg", "kid", "typ", "x5c"))
+        check(jws.header["x5c"].isArray && jws.header["x5c"].size() == 1 &&
+            jws.header["x5c"][0].asString() == Base64.getEncoder().encodeToString(signerLeafCertDer))
         val payload = jws.payload
-        check(payload.propertyNames().toSet() == setOf("iss", "vct", "iat", "exp", "cnf", "status",
+        check(payload.propertyNames().toSet() == setOf("iss", "vct", "iat", "nbf", "exp", "cnf", "status",
             "disclosure_policy", "_sd", "_sd_alg"))
+        check(payload["nbf"].asLong() == payload["iat"].asLong())
         check(payload.memberText("vct") == MEMBERSHIP_VCT && payload.memberText("iss") == MEMBERSHIP_ISSUER)
         check(payload["exp"].asLong() == expiresAt.epochSecond)
         check(PublicJwk.from(payload["cnf"]["jwk"]) == PublicJwk.fromKey(holder.public))
@@ -473,6 +506,41 @@ private fun credentialOverHttpsAfterAnonymousRequests() {
             "DPoP: ${req.dpop}", "OAuth-Client-Attestation: ${req.wia}"))
         f.verify(result["credentials"][0]["credential"].asString(), bundle.holderKeys.single())
     }
+}
+
+private fun issuedMembershipPassesFullSdJwtVerifier() {
+    val f = MembershipFixture()
+    f.refresh()
+    val bundle = f.request(MembershipMode.IMMEDIATE)
+    val issued = (f.issuer.credential(bundle.request) as MembershipResult.Issued).credentials.single()
+    val holderKey = bundle.holderKeys.single()
+    val audience = "https://membership.rp.bg-open-wallet.test"
+    val nonce = "membership-end-to-end-nonce-123456"
+    val kbJwt = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", "kb+jwt"),
+        JSON.createObjectNode()
+            .put("aud", audience)
+            .put("iat", f.clock.instant().epochSecond)
+            .put("nonce", nonce)
+            .put("sd_hash", sha256B64(issued)),
+        holderKey,
+    )
+    val presentation = issued + kbJwt
+    val verifier = FullSdJwtVerifier(f.clock, object : FullCredentialTrust {
+        override fun issuer(type: FullCredentialType, now: Instant): FullIssuerBinding? =
+            if (type == FullCredentialType.MEMBERSHIP) FullIssuerBinding(
+                keyId = deriveKeyVersionId("membership-credential-signer", f.signerKey.public),
+                leafSpkiSha256 = sha256Hex(f.signerKey.public.encoded),
+                usableUntil = f.teardown,
+                trustedRootDer = f.signerRootCertDer,
+            ) else null
+
+        override fun status(type: FullCredentialType, referenceUri: String, index: Int, now: Instant): LocalStatus =
+            if (type == FullCredentialType.MEMBERSHIP && referenceUri == f.status.uri) LocalStatus.VALID else LocalStatus.UNKNOWN
+    })
+    val result = verifier.verifyMembership(presentation, FullCredentialContext(audience, nonce))
+    check(result.valid) { "expected VALIDATED, got ${result.finding}" }
+    check(result.finding == FullCredentialFinding.VALIDATED)
 }
 
 private fun refusal(expected: MembershipFailure, block: () -> Unit) {

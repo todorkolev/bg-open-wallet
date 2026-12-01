@@ -128,6 +128,49 @@ private fun rollbackAndPinSubstitutionFailClosed() {
     check(f.signer.publicKeys() == listOf(f.second, f.first))
 }
 
+private fun rotationDuringActiveTokenIssuanceAndBoundedSkew() {
+    // 1. Producer prepares rotation with a bounded propagation buffer (+60s).
+    //    Active token issuance continues before the rotated pin reaches Keycloak.
+    val f = Fixture()
+    val before = f.signer.activeForIssuance()
+    f.signer.sign(before.kid, input)
+    val rotationStartedAt = f.now
+    val bufferedPreviousUntil = rotationStartedAt.plusSeconds(900 + 60)
+    // Another token is minted 20s later, right before the rotated pin file lands.
+    f.now = rotationStartedAt.plusSeconds(20)
+    val inFlightSignature = f.signer.sign(before.kid, input)
+    // At t+25s Keycloak observes the rotated pin (previousUntil = t+960s, within now+15m+2m and >= lastIssuedAt+15m).
+    f.now = rotationStartedAt.plusSeconds(25)
+    f.pins = PinSet(f.second, f.first, bufferedPreviousUntil)
+    f.current = f.next
+    val after = f.signer.activeForIssuance()
+    check(after == f.second && f.signer.publicKeys() == listOf(f.second, f.first))
+    check(Signature.getInstance("SHA256withECDSA").run {
+        initVerify(f.signer.publicKeys().last().key)
+        update(input)
+        verify(inFlightSignature)
+    })
+
+    // 2. Overlap exceeding 15m + MAX_ROTATION_PROPAGATION_SKEW (2m) is still rejected.
+    val fExcessive = Fixture()
+    check(fExcessive.signer.activeForIssuance() == fExcessive.first)
+    fExcessive.pins = PinSet(fExcessive.second, fExcessive.first, fExcessive.now.plusSeconds(900 + 120 + 1))
+    fExcessive.current = fExcessive.next
+    refuses { fExcessive.signer.activeForIssuance() }
+    check(fExcessive.signer.publicKeys() == listOf(fExcessive.first))
+
+    // 3. Overlap shorter than lastIssuedAt + 15m is still rejected.
+    val fTooShort = Fixture()
+    val firstPin = fTooShort.signer.activeForIssuance()
+    val issuedAt = fTooShort.now
+    fTooShort.signer.sign(firstPin.kid, input)
+    fTooShort.now = issuedAt.plusSeconds(10)
+    fTooShort.pins = PinSet(fTooShort.second, fTooShort.first, issuedAt.plusSeconds(899))
+    fTooShort.current = fTooShort.next
+    refuses { fTooShort.signer.activeForIssuance() }
+    check(fTooShort.signer.publicKeys() == listOf(fTooShort.first))
+}
+
 private fun stagedSpiLoads() {
     check(System.getProperty("java.specification.version") == "21")
     val keys = ServiceLoader.load(KeyProviderFactory::class.java).stream()
@@ -142,6 +185,7 @@ fun main() {
         "ops-keys-no-private-key-export-or-signature-cache" to ::noExportOrSignatureCache,
         "ops-keys-outage-preserves-pinned-verification" to ::outageKeepsVerificationOnly,
         "ops-keys-rotation-overlap-and-expiry" to ::overlapAndExpiry,
+        "ops-keys-rotation-during-active-issuance-and-bounded-skew" to ::rotationDuringActiveTokenIssuanceAndBoundedSkew,
         "ops-keys-rollback-and-pin-substitution-refused" to ::rollbackAndPinSubstitutionFailClosed,
         "ops-keys-build-registers-key-and-signature-spis" to ::stagedSpiLoads,
     ).forEach { (name, test) -> test(); println("PASS $name") }

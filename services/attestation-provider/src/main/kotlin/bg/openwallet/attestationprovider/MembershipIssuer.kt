@@ -11,8 +11,11 @@ import bg.openwallet.services.catalogue.MembershipPolicy
 import bg.openwallet.services.catalogue.VerifiedCatalogue
 import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
+import java.util.Base64
 
 data class MembershipStatusReference(val uri: String, val index: Int)
 
@@ -82,12 +85,24 @@ class MembershipIssuer(
     private val dpopUses = mutableMapOf<String, Instant>()
     private val usedKeys = mutableSetOf<String>()
 
+    private val signerX5c: List<String>
+
     init {
         require(executionOverlay == FULL_OVERLAY && capacity > 0)
         CanonicalAttestationProfile.requireRunId(runId)
         require(setOf(signer.publicKey, authorizationKey, walletAuthority).size == 3)
         require(embeddedClaims.all { it == "member" } && embeddedStandardPin.matches(Regex("[a-f0-9]{64}")))
         require(bg.openwallet.services.catalogue.syntheticHttpsEndpoint(authorizationServer))
+        val chainDer = signer.certificateChainDer
+        require(chainDer.isNotEmpty() && chainDer.all(ByteArray::isNotEmpty)) {
+            "membership signer requires a non-empty DER certificate chain"
+        }
+        val factory = CertificateFactory.getInstance("X.509")
+        val leaf = factory.generateCertificate(chainDer.first().inputStream()) as X509Certificate
+        require(leaf.encoded.contentEquals(chainDer.first()) && leaf.publicKey.encoded.contentEquals(signer.publicKey.encoded)) {
+            "membership signer leaf certificate must match signer public key"
+        }
+        signerX5c = chainDer.map { Base64.getEncoder().encodeToString(it) }
     }
 
     @Synchronized
@@ -306,7 +321,7 @@ class MembershipIssuer(
         val disclosure = B64.encodeToString(Jcs.encode(JSON.createArrayNode()
             .add(randomB64(16, random)).add("member").add(true)))
         val payload = JSON.createObjectNode().put("iss", MEMBERSHIP_ISSUER).put("vct", MEMBERSHIP_VCT)
-            .put("iat", now.epochSecond).put("exp", until.epochSecond).put("_sd_alg", "sha-256")
+            .put("iat", now.epochSecond).put("nbf", now.epochSecond).put("exp", until.epochSecond).put("_sd_alg", "sha-256")
             .set("_sd", JSON.createArrayNode().add(sha256B64(disclosure)))
             .set("cnf", JSON.createObjectNode().set("jwk", key.node()))
             .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode()
@@ -314,7 +329,9 @@ class MembershipIssuer(
             .set("disclosure_policy", JSON.createObjectNode().put("rulebook", policy.rulebook)
                 .put("catalogue_reference", snapshot.reference).put("standard_pin", policy.standardPin)
                 .set("claims", JSON.createArrayNode().add("member")))
+        val x5c = JSON.createArrayNode().also { array -> signerX5c.forEach(array::add) }
         val header = JSON.createObjectNode().put("alg", "ES256").put("typ", "dc+sd-jwt").put("kid", signerKeyId)
+            .set("x5c", x5c)
         val input = "${B64.encodeToString(Jcs.encode(header))}.${B64.encodeToString(Jcs.encode(payload))}"
         val compact = "$input.${B64.encodeToString(signer.sign(input.toByteArray(Charsets.US_ASCII)))}"
         Jose.verify(Jose.decode(compact), signer.publicKey)

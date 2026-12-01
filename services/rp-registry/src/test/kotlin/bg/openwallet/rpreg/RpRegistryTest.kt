@@ -378,6 +378,31 @@ private fun lifecycleAtomicHttp() {
             "retry changed the two committed lifecycle records after recovery"
         }
     }
+    // Realistic multi-second four-eyes approval latency is accepted within the bounded window,
+    // while sub-second effective_at and out-of-window timestamps are rejected.
+    val delayedEnv = TestEnvironment()
+    HttpHarness(delayedEnv).use { delayedHarness ->
+        val approvedAt = delayedEnv.clock.now.plusSeconds(10)
+        delayedEnv.clock.now = approvedAt
+        val delayed = delayedHarness.prepareLifecycle("RP-SYN-EGOV-LOGIN", "SUSPENDED", "lifecycle-delayed-0005", at = approvedAt)
+        delayedEnv.clock.now = approvedAt.plusSeconds(30)
+        val delayedResponse = delayedHarness.sendLifecycle(delayed)
+        check(delayedResponse.statusCode() == 200 && decodeCompact(delayedHarness.current().body()).second["issued_at"].asString() == approvedAt.toString()) {
+            "multi-second delayed lifecycle approval was rejected: ${delayedResponse.statusCode()}"
+        }
+        val subSecond = delayedHarness.prepareLifecycle("RP-SYN-EGOV-LOGIN", "REGISTERED", "lifecycle-subsec-0006", at = delayedEnv.clock.now.plusMillis(500))
+        requireCode(delayedHarness.sendLifecycle(subSecond), 403, RefusalCode.INVALID_APPROVAL)
+        val tooOld = delayedHarness.prepareLifecycle(
+            "RP-SYN-EGOV-LOGIN", "REGISTERED", "lifecycle-too-old-0007",
+            at = delayedEnv.clock.now.minusSeconds(PROOF_MAX_LIFETIME_SECONDS + 1),
+        )
+        requireCode(delayedHarness.sendLifecycle(tooOld), 403, RefusalCode.INVALID_APPROVAL)
+        val tooFuture = delayedHarness.prepareLifecycle(
+            "RP-SYN-EGOV-LOGIN", "REGISTERED", "lifecycle-too-future-0008",
+            at = delayedEnv.clock.now.plus(Duration.ofMinutes(delayedEnv.profile.issuedAtFutureSkewMinutes)).plusSeconds(1),
+        )
+        requireCode(delayedHarness.sendLifecycle(tooFuture), 403, RefusalCode.INVALID_APPROVAL)
+    }
     println("PROOF four-eyes lifecycle change closes through an external audit-dsse-signer CTR-036/037/038 receipt before the registry projection commits; a new application composition with the same independently configured signer recovers and retries after proof expiry byte-identically, while unrelated signer material fails recovery; duplicate idempotency and globally duplicate request IDs reject before persistence; direct cancellation/terminality hold")
 }
 
@@ -742,6 +767,22 @@ private fun authorizedLookupsHttp() {
         val body = Jcs.encode(JSON.createObjectNode().put("use_case_id", "RP-SYN-EGOV-LOGIN").put("lookup_kind", "RIGHTS_TS7"))
         val denied = harness.exchange("POST", "/v1/lookups/contact", body, mapOf("Content-Type" to "application/json"))
         requireCode(denied, 403, RefusalCode.LOOKUP_NOT_AUTHORIZED)
+
+        // Unauthenticated lookup of active, revoked/suspended, and unknown RPs must all return 403 LOOKUP_NOT_AUTHORIZED
+        // without pre-auth state enumeration.
+        check(harness.lifecycle("RP-SYN-EGOV-LOGIN", "SUSPENDED", "lookup-enum-suspend-0001").statusCode() == 200)
+        val revokedBody = Jcs.encode(JSON.createObjectNode().put("use_case_id", "RP-SYN-EGOV-LOGIN").put("lookup_kind", "RIGHTS_TS7"))
+        val activeBody = Jcs.encode(JSON.createObjectNode().put("use_case_id", "RP-SYN-AGE-CHECK").put("lookup_kind", "DPA_REPORT_TS8"))
+        val unknownBody = Jcs.encode(JSON.createObjectNode().put("use_case_id", "RP-SYN-UNKNOWN").put("lookup_kind", "RIGHTS_TS7"))
+        val unauthRevoked = harness.exchange("POST", "/v1/lookups/contact", revokedBody, mapOf("Content-Type" to "application/json"))
+        val unauthActive = harness.exchange("POST", "/v1/lookups/contact", activeBody, mapOf("Content-Type" to "application/json"))
+        val unauthUnknown = harness.exchange("POST", "/v1/lookups/contact", unknownBody, mapOf("Content-Type" to "application/json"))
+        requireCode(unauthRevoked, 403, RefusalCode.LOOKUP_NOT_AUTHORIZED)
+        requireCode(unauthActive, 403, RefusalCode.LOOKUP_NOT_AUTHORIZED)
+        requireCode(unauthUnknown, 403, RefusalCode.LOOKUP_NOT_AUTHORIZED)
+        check(unauthRevoked.body().contentEquals(unauthActive.body()) && unauthUnknown.body().contentEquals(unauthActive.body())) {
+            "unauthenticated lookup enumerated RP state across active/revoked/unknown"
+        }
     }
     println("PROOF separate signed/body-bound/current authorization gates TS7/TS8; exact still-fresh replay is side-effect-free, expiry rejects, and results claim no handoff or delivery")
 }

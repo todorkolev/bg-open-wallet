@@ -20,7 +20,7 @@ struct FullFeaturesView: View {
                         key: "full." + feature.rawValue,
                         icon: icon(feature),
                         badgeKey: demoOnly ? "full.demoOnly" : nil,
-                        disabled: demoOnly
+                        disabled: !model.state.snapshot.isActive || demoOnly
                     ) {
                         model.open(.feature(feature))
                     }
@@ -33,7 +33,7 @@ struct FullFeaturesView: View {
     }
 
     private func isDemoOnly(_ feature: FullFeature) -> Bool {
-        feature != .issuers && feature != .browser
+        feature != .issuers
     }
 
     private func icon(_ feature: FullFeature) -> String {

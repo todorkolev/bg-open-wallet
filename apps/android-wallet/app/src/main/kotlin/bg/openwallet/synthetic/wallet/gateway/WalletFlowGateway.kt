@@ -89,7 +89,6 @@ internal data class WalletSnapshot(
     val units: List<WalletUnitSummary> = emptyList(),
     val migrationPreferences: MigrationPreferences = MigrationPreferences(),
     val migrationReceipt: String? = null,
-    val hasPaymentPin: Boolean = false,
 )
 
 internal enum class PidScenario { STANDARD, INVALID_NONCE, DENIED_AUTHORIZATION, EXPIRED_WIA_KA }

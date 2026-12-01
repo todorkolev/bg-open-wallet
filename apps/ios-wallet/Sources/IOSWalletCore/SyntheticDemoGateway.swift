@@ -94,30 +94,6 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
     }
 }
 
-struct StoredPINHash: Codable, Equatable, Sendable {
-    let salt: Data
-    let hash: Data
-    let iterations: Int
-
-    init(salt: Data, hash: Data, iterations: Int = PaymentFlow.pinPBKDF2Iterations) {
-        self.salt = salt
-        self.hash = hash
-        self.iterations = iterations
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        salt = try container.decode(Data.self, forKey: .salt)
-        hash = try container.decode(Data.self, forKey: .hash)
-        iterations = try container.decodeIfPresent(Int.self, forKey: .iterations) ?? PaymentFlow.legacyPINPBKDF2Iterations
-        guard iterations >= PaymentFlow.legacyPINPBKDF2Iterations else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .iterations, in: container, debugDescription: "PIN PBKDF2 iterations below minimum"
-            )
-        }
-    }
-}
-
 struct DemoVault: Codable {
     var units: [WalletUnitSummary] = []
     var documents: [WalletDocument] = []
@@ -138,8 +114,6 @@ struct DemoVault: Codable {
     var ageUses = 0
     var ageProofs: [DemoAgeProof.Entry] = []
     var paymentReplay: [String: Date] = [:]
-    var paymentPINFailures: [Date]?
-    var paymentPINHash: StoredPINHash?
     var migrationItems: [String: MigrationImportedItem] = [:]
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
 
@@ -275,8 +249,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         return WalletSnapshot(activation: activation, documents: documents,
                               history: activityEntries.reversed(), units: vault.units, quarantine: journal.quarantine,
-                              documentClaims: Dictionary(projections, uniquingKeysWith: { first, _ in first }),
-                              hasPaymentPIN: vault.paymentPINHash != nil)
+                              documentClaims: Dictionary(projections, uniquingKeysWith: { first, _ in first }))
     }
 
     public func clearSession() async {
@@ -919,5 +892,4 @@ public enum WalletAuthorizationScope: Hashable, Sendable {
     case history(Set<String>)
     case migration([String: MigrationChoice])
     case payment(String)
-    case pinConfiguration
 }

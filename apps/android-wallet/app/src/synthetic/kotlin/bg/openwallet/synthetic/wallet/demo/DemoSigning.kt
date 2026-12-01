@@ -75,7 +75,7 @@ internal class DemoSigning(
                 "application/vnd.bg-open-wallet.device-certificate-challenge-proof.v1+jws",
             )
             check(proof["csr_sha256"] == digest(csr) && proof["certificate_challenge"] == challenge.value)
-            val chain = SyntheticCorePrimitives.certificate(publicKey(spki), reader = false)
+            val chain = SyntheticCorePrimitives.certificate(publicKey(spki), reader = false, issuedAt = clock.instant())
             client.acceptCertificate(chain)
             val signed = client.signPdf(handle, adapter.freshAuthorization(handle, "SIGN", 2), source)
             val (attributes, signature) = requireNotNull(observedSignature)
@@ -138,13 +138,11 @@ internal class DemoSigning(
             separator = " 0 -28 Td ", prefix = "BT /F1 20 Tf 48 700 Td ", postfix = " ET",
         ) { line -> "($line) Tj" }
         val objects = listOf(
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R >>",
+            "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /Annots [7 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             "<< /Length ${stream.length} >>\nstream\n$stream\nendstream",
-            "<< /Fields [7 0 R] /SigFlags 3 >>",
-            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Synthetic signature) /Rect [0 0 0 0] /F 132 /P 3 0 R /V 8 0 R >>",
         )
         return buildString {
             appendLine("%PDF-1.7")

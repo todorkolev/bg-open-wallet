@@ -33,6 +33,8 @@ internal fun shellPlatformContract(backupDisabled: Boolean) = ShellPlatformContr
     noBackupApplied = backupDisabled,
     screenshotMitigationApplied = true,
     appSwitcherObscured = true,
+    // Sensitive credential and secret screens never offer copy controls; explicit user copy of
+    // opaque references (migration digest, handoff reference) uses ClipDescription.EXTRA_IS_SENSITIVE.
     clipboardDisabled = true,
     genericShareDisabled = true,
     sensitiveNotificationsDisabled = true,

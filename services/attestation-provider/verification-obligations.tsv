@@ -27,3 +27,7 @@ KA_SIGNER_PIN_AND_UPSTREAM_STATUS_LISTS	ka-signer-pin-and-status-list-verificati
 DPOP_REPLAY_ORDERING_AND_CAPACITY	dpop-replay-ordering-and-capacity
 H2_CONTROL_FRAME_FLOOD_LIMIT	h2-control-frame-flood-limit
 EC_CRYPTO_AND_COVER_CHANNEL_CONTAINMENT	ec-crypto-and-cover-channel-containment
+KBE001_PID_MINTED_POA_ACCESS_TOKEN_EPOCH_ID	pid-minted-poa-access-token-cross-service
+KBE007_ENVIRONMENT_COUNTERPART_WIRING	environment-counterpart-wiring
+KBE012_STATE_STORE_PERSIST_ATOMICITY	state-store-persist-atomicity-all-mutations
+KBE014_UPSTREAM_STATUS_MULTI_BLOCK_ZLIB	upstream-status-multi-block-zlib

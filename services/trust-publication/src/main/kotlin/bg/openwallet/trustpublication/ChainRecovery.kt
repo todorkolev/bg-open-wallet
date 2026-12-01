@@ -200,8 +200,15 @@ internal class ChainPageVerifier(
                     ) invalid()
                     val issued = payload.instant("issued_at")
                     val expires = payload.instant("expires_at")
+                    val expectedValidityHours = if (issued == context.teardown) {
+                        profile.finalTeardownValidityHours
+                    } else {
+                        contract.signedValidityHours
+                    }
                     if (priorIssued?.let { issued < it } == true ||
-                        expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))
+                        issued > at.plus(Duration.ofMinutes(profile.issuedAtSkewMinutes)) ||
+                        issued < context.runStart || issued > context.teardown ||
+                        expires != issued.plus(Duration.ofHours(expectedValidityHours))
                     ) invalid()
                     val decision = payload["payload"]?.let(Jcs::encode)
                     if (decision != null && payload.text("payload_digest") != sha256Hex(decision)) invalid()

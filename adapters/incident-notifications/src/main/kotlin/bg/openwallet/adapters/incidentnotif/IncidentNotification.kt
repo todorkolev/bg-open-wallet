@@ -16,6 +16,7 @@ import javax.crypto.spec.SecretKeySpec
 
 const val INCIDENT_NOTIFICATION_PROFILE_ID: String = "synthetic-institutional-handoffs-v1"
 const val INCIDENT_TEST_ENDPOINT: String = "https://incident.bg-open-wallet.test"
+const val DEFAULT_MAX_INCIDENT_ENTRIES: Int = 4096
 private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
 private val PAYLOAD_PURGE_WINDOW: Duration = Duration.ofHours(24)
 private val METADATA_RETENTION: Duration = Duration.ofDays(30)
@@ -200,12 +201,19 @@ class SyntheticIncidentNotification private constructor(
     val runId: String,
     private val clock: () -> Instant,
     private val governedFull: Boolean,
+    private val maxEntries: Int = DEFAULT_MAX_INCIDENT_ENTRIES,
 ) {
-    constructor(profileId: String, runId: String, clock: () -> Instant) : this(profileId, runId, clock, false)
+    @JvmOverloads
+    constructor(
+        profileId: String,
+        runId: String,
+        clock: () -> Instant,
+        maxEntries: Int = DEFAULT_MAX_INCIDENT_ENTRIES,
+    ) : this(profileId, runId, clock, false, maxEntries)
 
     internal companion object {
-        fun full(runId: String, clock: () -> Instant) =
-            SyntheticIncidentNotification(FULL_NOTIFICATION_PROFILE, runId, clock, true)
+        fun full(runId: String, clock: () -> Instant, maxEntries: Int = DEFAULT_MAX_INCIDENT_ENTRIES) =
+            SyntheticIncidentNotification(FULL_NOTIFICATION_PROFILE, runId, clock, true, maxEntries)
     }
 
     val sinkEndpoint: URI = SyntheticTestSink.endpoint
@@ -223,6 +231,7 @@ class SyntheticIncidentNotification private constructor(
     init {
         require(profileId == if (governedFull) FULL_NOTIFICATION_PROFILE else INCIDENT_NOTIFICATION_PROFILE_ID)
         require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}${'$'}")))
+        require(maxEntries > 0) { "maxEntries must be positive" }
     }
 
     @Synchronized
@@ -250,6 +259,12 @@ class SyntheticIncidentNotification private constructor(
             if (priorDigest != requestDigest) return SubmissionResult.Refused(IncidentRefusal.REPLAY_CONFLICT)
             val prior = packages.values.single { it.requestKey == requestKey }
             return SubmissionResult.Accepted(prior.reference, receiptFor(prior), prior.protection, replayed = true)
+        }
+        if (packages.size >= maxEntries) {
+            expireAndPurge()
+            if (packages.size >= maxEntries) {
+                return SubmissionResult.Refused(IncidentRefusal.REJECTED_UPLOAD)
+            }
         }
         val handle = createHandle()
         val packageId = createOpaqueId()

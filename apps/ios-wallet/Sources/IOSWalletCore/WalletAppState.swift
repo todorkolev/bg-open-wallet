@@ -43,8 +43,15 @@ public struct WalletDocument: Identifiable, Equatable, Codable, Sendable {
     public func isValid(at now: Date) -> Bool { issuedAt <= now && now < expires }
 
     public var issuerLocalizationKey: String? {
-        guard kind == .membership, let issuer = FullIssuer(rawValue: issuer), issuer != .crossBorder else { return nil }
-        return issuer.localizationKey
+        if kind == .membership, let issuer = FullIssuer(rawValue: issuer), issuer != .crossBorder {
+            return issuer.localizationKey
+        }
+        switch issuer {
+        case "pid.bg-open-wallet.test": return "issuer.host.pid"
+        case "mdl.bg-open-wallet.test": return "issuer.host.mdl"
+        case "ehic.bg-open-wallet.test": return "issuer.host.ehic"
+        default: return nil
+        }
     }
 }
 
@@ -78,19 +85,16 @@ public struct WalletSnapshot: Equatable, Sendable {
     public let units: [WalletUnitSummary]
     public let quarantine: WalletQuarantine?
     public let documentClaims: [String: [String: DisclosureValue]]
-    public let hasPaymentPIN: Bool
 
     public init(activation: WalletActivationStep, documents: [WalletDocument], history: [WalletActivity],
                 units: [WalletUnitSummary], quarantine: WalletQuarantine?,
-                documentClaims: [String: [String: DisclosureValue]] = [:],
-                hasPaymentPIN: Bool = false) {
+                documentClaims: [String: [String: DisclosureValue]] = [:]) {
         self.activation = activation
         self.documents = documents
         self.history = history
         self.units = units
         self.quarantine = quarantine
         self.documentClaims = documentClaims
-        self.hasPaymentPIN = hasPaymentPIN
     }
 
     public static let empty = WalletSnapshot(activation: .device, documents: [], history: [], units: [], quarantine: nil)
@@ -219,15 +223,21 @@ public enum WalletOperation: Hashable, Sendable { case general, refresh, disclos
 
 @MainActor @Observable
 public final class WalletViewModel {
+    public static let backgroundGraceInterval: TimeInterval = 120
     public var state: WalletAppState
     @ObservationIgnored private let demo: any WalletFlowGateway
     @ObservationIgnored private let live: any WalletFlowGateway
+    @ObservationIgnored private let clock: @Sendable () -> Date
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var operations: [WalletOperation: (id: UUID, cancel: () -> Void)] = [:]
+    @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var backgroundClearTask: Task<Void, Never>?
 
-    public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en) {
+    public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en,
+                clock: @escaping @Sendable () -> Date = Date.init) {
         self.demo = demo
         self.live = live
+        self.clock = clock
         self.state = WalletAppState(locale: locale)
     }
 
@@ -369,7 +379,37 @@ public final class WalletViewModel {
         }
     }
 
+    public func noteEnteredBackground(graceInterval: TimeInterval = WalletViewModel.backgroundGraceInterval) {
+        if backgroundedAt == nil { backgroundedAt = clock() }
+        backgroundClearTask?.cancel()
+        backgroundClearTask = Task { [weak self] in
+            if graceInterval > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(graceInterval * 1_000_000_000))
+            }
+            guard !Task.isCancelled, let self, self.backgroundedAt != nil else { return }
+            self.backgroundedAt = nil
+            self.backgroundClearTask = nil
+            await self.clearSession()
+        }
+    }
+
+    public func handleReturnedToActive(graceInterval: TimeInterval = WalletViewModel.backgroundGraceInterval) async {
+        backgroundClearTask?.cancel()
+        backgroundClearTask = nil
+        if let started = backgroundedAt {
+            backgroundedAt = nil
+            let elapsed = clock().timeIntervalSince(started)
+            if elapsed >= graceInterval || elapsed < 0 {
+                await clearSession()
+            }
+        }
+        await refresh()
+    }
+
     public func clearSession() async {
+        backgroundClearTask?.cancel()
+        backgroundClearTask = nil
+        backgroundedAt = nil
         revision += 1
         cancelAll()
         state.routes.removeAll()

@@ -85,7 +85,10 @@ internal class AttestationStateStore(
     @Synchronized fun bindNonce(value: String, requestDigest: String) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
         if (state.requestDigest != null && state.requestDigest != requestDigest) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        state.requestDigest = requestDigest; persist()
+        val updated = state.copy(requestDigest = requestDigest)
+        val staged = LinkedHashMap(nonces).apply { put(value, updated) }
+        persist(nonceRows = staged.values)
+        nonces[value] = updated
     }
 
     @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) {
@@ -104,7 +107,12 @@ internal class AttestationStateStore(
     @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent {
         val existing = allocationIntents[intent.grantJti]
         if (existing != null && existing != intent) throw ProtocolFailure(FailureReason.CONFLICT)
-        if (existing == null) { allocationIntents[intent.grantJti] = intent.copy(); persist() }
+        if (existing == null) {
+            val copied = intent.copy()
+            val staged = LinkedHashMap(allocationIntents).apply { put(copied.grantJti, copied) }
+            persist(allocationIntentRows = staged.values)
+            allocationIntents[copied.grantJti] = copied
+        }
         return allocationIntents.getValue(intent.grantJti).copy()
     }
 
@@ -112,21 +120,34 @@ internal class AttestationStateStore(
 
     @Synchronized fun prepare(record: BatchRecord) {
         if (batches.containsKey(record.grantJti)) throw ProtocolFailure(FailureReason.CONFLICT)
-        batches[record.grantJti] = record.copySafe(); allocationIntents.remove(record.grantJti); persist()
+        val copied = record.copySafe()
+        val stagedBatches = LinkedHashMap(batches).apply { put(copied.grantJti, copied) }
+        val stagedIntents = LinkedHashMap(allocationIntents).apply { remove(copied.grantJti) }
+        persist(allocationIntentRows = stagedIntents.values, batchRowsMap = stagedBatches)
+        batches[copied.grantJti] = copied
+        allocationIntents.remove(copied.grantJti)
     }
 
     @Synchronized fun associate(jti: String, evidenceDigest: String, retirementReceipt: String) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.PREPARED && record.phase != BatchPhase.ASSOCIATED) throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.statusEvidenceDigest != null && record.statusEvidenceDigest != evidenceDigest) throw ProtocolFailure(FailureReason.CONFLICT)
-        record.statusEvidenceDigest = evidenceDigest; record.retirementReceipt = retirementReceipt; record.phase = BatchPhase.ASSOCIATED; persist()
+        val updated = record.copy(
+            statusEvidenceDigest = evidenceDigest,
+            retirementReceipt = retirementReceipt,
+            phase = BatchPhase.ASSOCIATED,
+        )
+        val stagedBatches = LinkedHashMap(batches).apply { put(jti, updated) }
+        persist(batchRowsMap = stagedBatches)
+        batches[jti] = updated
     }
 
     @Synchronized fun commit(jti: String, now: Instant) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.ASSOCIATED || record.statusEvidenceDigest == null) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         val committed = record.copy(phase = BatchPhase.COMMITTED, committedAt = now)
-        persist(committed)
+        val stagedBatches = LinkedHashMap(batches).apply { put(jti, committed) }
+        persist(batchRowsMap = stagedBatches)
         batches[jti] = committed
     }
 
@@ -138,7 +159,8 @@ internal class AttestationStateStore(
             response = ExactBytes(ByteArray(0)),
             credentials = emptyList(),
         )
-        persist(purged)
+        val stagedBatches = LinkedHashMap(batches).apply { put(jti, purged) }
+        persist(batchRowsMap = stagedBatches)
         batches[jti] = purged
     }
 
@@ -150,7 +172,8 @@ internal class AttestationStateStore(
             response = ExactBytes(ByteArray(0)),
             credentials = emptyList(),
         )
-        persist(replayed)
+        val stagedBatches = LinkedHashMap(batches).apply { put(jti, replayed) }
+        persist(batchRowsMap = stagedBatches)
         batches[jti] = replayed
     }
 
@@ -158,12 +181,18 @@ internal class AttestationStateStore(
         val record = batches.values.singleOrNull { it.generationId == generationId && it.phase == BatchPhase.COMMITTED }
             ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.cutoverAt != null && record.cutoverAt != now) throw ProtocolFailure(FailureReason.CONFLICT)
-        record.cutoverAt = now; persist()
+        val updated = record.copy(cutoverAt = now)
+        val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
+        persist(batchRowsMap = stagedBatches)
+        batches[record.grantJti] = updated
     }
 
     @Synchronized fun markRetired(generationId: Long, at: Instant) {
         val record = batches.values.singleOrNull { it.generationId == generationId } ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        record.retiredAt = at; persist()
+        val updated = record.copy(retiredAt = at)
+        val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
+        persist(batchRowsMap = stagedBatches)
+        batches[record.grantJti] = updated
     }
 
     @Synchronized fun committedGenerations(): List<BatchRecord> = batches.values.filter { it.phase == BatchPhase.COMMITTED }.map(BatchRecord::copySafe)
@@ -178,16 +207,20 @@ internal class AttestationStateStore(
     @Synchronized fun terminalizeInvalidNonce(epochId: String) {
         val count = invalidNonceEpochs.getOrDefault(epochId, 0)
         if (count >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
-        invalidNonceEpochs[epochId] = 1; persist()
+        val staged = LinkedHashMap(invalidNonceEpochs).apply { put(epochId, 1) }
+        persist(invalidNonceEpochRows = staged)
+        invalidNonceEpochs[epochId] = 1
     }
 
     private fun persist(
-        replacement: BatchRecord? = null,
         nonceRows: Collection<NonceState> = nonces.values,
         dpopReplayRows: Map<String, Instant> = dpopReplay,
+        allocationIntentRows: Collection<AllocationIntent> = allocationIntents.values,
+        invalidNonceEpochRows: Map<String, Int> = invalidNonceEpochs,
+        batchRowsMap: Map<String, BatchRecord> = batches,
     ) {
         val parent = Files.createDirectories(path.toAbsolutePath().parent)
-        val bytes = Jcs.encode(toNode(replacement, nonceRows, dpopReplayRows))
+        val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows, batchRowsMap))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -255,9 +288,11 @@ internal class AttestationStateStore(
     }
 
     private fun toNode(
-        replacement: BatchRecord?,
         storedNonces: Collection<NonceState>,
         storedDpopReplay: Map<String, Instant>,
+        storedAllocationIntents: Collection<AllocationIntent>,
+        storedInvalidNonceEpochs: Map<String, Int>,
+        storedBatches: Map<String, BatchRecord>,
     ): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         storedNonces.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
@@ -265,16 +300,15 @@ internal class AttestationStateStore(
         root.set("nonces", nonceRows)
         val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
         root.set("dpop_replay", replayRows)
-        root.set("allocation_intents", JSON.createArrayNode().also { rows -> allocationIntents.values.forEach { value ->
+        root.set("allocation_intents", JSON.createArrayNode().also { rows -> storedAllocationIntents.forEach { value ->
             rows.add(JSON.createObjectNode().put("association_id", value.associationId).put("grant_jti", value.grantJti)
                 .put("request_digest", value.requestDigest))
         } })
-        root.set("invalid_nonce_epochs", JSON.createArrayNode().also { rows -> invalidNonceEpochs.forEach { (epochId, count) ->
+        root.set("invalid_nonce_epochs", JSON.createArrayNode().also { rows -> storedInvalidNonceEpochs.forEach { (epochId, count) ->
             rows.add(JSON.createObjectNode().put("count", count).put("epoch_id", epochId))
         } })
         val batchRows = JSON.createArrayNode()
-        batches.values.forEach { stored ->
-            val record = if (replacement?.grantJti == stored.grantJti) replacement else stored
+        storedBatches.values.forEach { record ->
             val association = JSON.createObjectNode().put("association_id", record.association.associationId)
                 .put("created_at", record.association.createdAt.epochSecond).put("expires_at", record.association.expiresAt.epochSecond)
                 .put("profile_id", record.association.profileId).put("run_id", record.association.runId)

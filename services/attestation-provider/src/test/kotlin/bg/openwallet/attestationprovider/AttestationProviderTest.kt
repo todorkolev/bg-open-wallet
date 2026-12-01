@@ -49,6 +49,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Base64
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
+import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
@@ -81,7 +88,13 @@ private data class StatusSignerCerts(
     val kaStatusKey: KeyPair,
     val kaStatusCert: X509Certificate,
 )
-private data class MdocCerts(val material: DocumentSignerMaterial, val signer: X509Certificate, val teardown: Instant)
+private data class MdocCerts(
+    val material: DocumentSignerMaterial,
+    val signer: X509Certificate,
+    val teardown: Instant,
+    val trustProjectionCompact: String = "",
+    val trustProjectionSigner: java.security.PublicKey = material.keyPair.public,
+)
 private data class TlsCerts(val material: TlsServerMaterial, val root: X509Certificate)
 
 private fun walletCerts(now: Instant): WalletCerts {
@@ -221,7 +234,8 @@ private fun mdocCerts(
         .put("typ", CanonicalAttestationProfile.trustProjectionType), projectionClaims, trustProjectionKey)
     val presentedProjection = if (corruptProjectionSignature) corruptCompactSignature(projection) else projection
     return MdocCerts(DocumentSignerMaterial(deriveKeyVersionId(CanonicalAttestationProfile.signerLogicalKeyId, signerKey.public),
-        teardown, signerKey, signer.encoded, iaca.encoded, crl.encoded, presentedProjection, trustProjectionKey.public, runId), signer, teardown)
+        teardown, signerKey, signer.encoded, iaca.encoded, crl.encoded, presentedProjection, trustProjectionKey.public, runId),
+        signer, teardown, presentedProjection, trustProjectionKey.public)
 }
 
 private fun tlsCerts(now: Instant): TlsCerts {
@@ -407,6 +421,7 @@ private class Fixture(
     var kaInvalidIndices: Set<Int> = emptySet()
     var overrideKaStatusIssuedAt: Instant? = null
     var useWiaCertForKa: Boolean = false
+    private val statusProjectionCache = mutableMapOf<List<Any?>, String>()
     private val upstreamStatusResolver = SignedUpstreamStatusResolver(
         statusCerts.rootCert,
         setOf(sha256Hex(statusCerts.wiaStatusKey.public.encoded)),
@@ -414,7 +429,9 @@ private class Fixture(
     ) { role, uri ->
         val invalid = if (role == UpstreamStatusRole.WIA) wiaInvalidIndices else kaInvalidIndices
         val issuedAt = if (role == UpstreamStatusRole.KA) overrideKaStatusIssuedAt ?: clock.instant() else clock.instant()
-        signedStatusListJwt(role, statusCerts, runId, uri, issuedAt, invalid)
+        statusProjectionCache.getOrPut(listOf(role, uri, issuedAt, invalid, useWiaCertForKa)) {
+            signedStatusListJwt(role, statusCerts, runId, uri, issuedAt, invalid)
+        }
     }
     private val root = Path.of("services/attestation-provider/build/test-state/$label")
     val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
@@ -1226,6 +1243,10 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "dpop-replay-ordering-and-capacity" to ::testDpopReplayOrderingAndCapacity,
     "h2-control-frame-flood-limit" to ::testH2ControlFrameFloodLimit,
     "ec-crypto-and-cover-channel-containment" to ::testEcCryptoAndCoverChannelContainment,
+    "pid-minted-poa-access-token-cross-service" to ::testPidMintedPoaAccessTokenCrossService,
+    "environment-counterpart-wiring" to ::testEnvironmentCounterpartWiring,
+    "state-store-persist-atomicity-all-mutations" to ::testStateStorePersistAtomicityAllMutations,
+    "upstream-status-multi-block-zlib" to ::testUpstreamStatusMultiBlockZlib,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -1374,6 +1395,393 @@ private fun testH2ControlFrameFloodLimit() = Fixture("h2-control-flood").use { f
     val client = fixture.client()
     val elapsed = client.floodControlFrames(fixture.runId)
     check(elapsed < Duration.ofSeconds(5)) { "H2 control-frame flood was not terminated promptly: $elapsed" }
+}
+
+private fun testPidMintedPoaAccessTokenCrossService() = Fixture("cross-service-poa-epoch-id").use { fixture ->
+    val now = fixture.clock.instant()
+    val pidPersistence = bg.openwallet.pidprovider.MemoryPidPersistence()
+    val pidStore = bg.openwallet.pidprovider.PidStateStore(pidPersistence)
+    val receiptKey = ecKey()
+    val iacaKey = ecKey()
+    val sdKey = ecKey()
+    val sdLeaf = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(
+            X500Name("CN=Cross Service SD Root"), BigInteger.TEN, Date.from(now.minusSeconds(3600)),
+            Date.from(now.plusSeconds(30L * 86400)), X500Name("CN=Cross Service SD Leaf"), sdKey.public,
+        ).build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)),
+    )
+    val pidDsMaterial = bg.openwallet.pidprovider.DocumentSignerMaterial(
+        deriveKeyVersionId(bg.openwallet.pidprovider.CanonicalPidProfile.mdocSignerLogicalKeyId, fixture.mdoc.material.keyPair.public),
+        fixture.mdoc.material.activation, fixture.mdoc.teardown,
+        fixture.mdoc.material.keyPair, fixture.mdoc.material.signerDer(),
+        fixture.mdoc.material.iaca().encoded, fixture.mdoc.material.crl().encoded,
+    )
+    val pidSdMaterial = bg.openwallet.pidprovider.SdJwtSignerMaterial(
+        bg.openwallet.pidprovider.CanonicalPidProfile.sdJwtSignerLogicalKeyId,
+        deriveKeyVersionId(bg.openwallet.pidprovider.CanonicalPidProfile.sdJwtSignerLogicalKeyId, sdKey.public),
+        sdKey, listOf(sdLeaf.encoded),
+    )
+    val wiaUri = CanonicalAttestationProfile.wiaStatusUriTemplate.replace("{run_id}", fixture.runId).replace("{list_id}", "list-1")
+    val kaUri = CanonicalAttestationProfile.kaStatusUriTemplate.replace("{run_id}", fixture.runId).replace("{list_id}", "list-1")
+    val pidProfile = bg.openwallet.pidprovider.AttestationProfile(
+        "1.0.0", "https://certification.bg-open-wallet.test/wallet-solution/v1",
+        CanonicalAttestationProfile.kaCertificationUri, wiaUri, kaUri,
+        fixture.mdoc.teardown.plusSeconds(bg.openwallet.pidprovider.ATTESTATION_STATUS_RETENTION_SECONDS), 7, 11,
+    )
+    val dummyAuthority = ecKey()
+    val pidService = bg.openwallet.pidprovider.PidIssuanceService(
+        activeRunId = fixture.runId,
+        walletAuthority = fixture.wallet.root.public,
+        pidSource = bg.openwallet.pidprovider.CanonicalPidSource { error("unused") },
+        mdocIssuer = bg.openwallet.pidprovider.MdocIssuer(pidDsMaterial, fixture.clock),
+        sdJwtIssuer = bg.openwallet.pidprovider.SdJwtIssuer(pidSdMaterial),
+        receiptKey = receiptKey,
+        clock = fixture.clock,
+        store = pidStore,
+        attestationProfile = pidProfile,
+        poaGrantKey = fixture.grantKey,
+        poaTokenKey = fixture.accessTokenKey,
+        walletCleanup = bg.openwallet.pidprovider.VerifiedWalletCleanup(
+            dummyAuthority.public, fixture.clock::instant, bg.openwallet.pidprovider.UnavailableWalletCleanupCounterpart,
+        ),
+        consentAuthority = bg.openwallet.pidprovider.VerifiedPoaConsentAuthority(dummyAuthority.public, fixture.clock::instant),
+        unitInvalidationAuthority = bg.openwallet.pidprovider.VerifiedUnitInvalidationAuthority(dummyAuthority.public, fixture.clock::instant),
+        attestationSignerTrust = bg.openwallet.pidprovider.AttestationSignerTrust(
+            fixture.wallet.rootCert,
+            setOf(fixture.wallet.wiaLeaf.public),
+            setOf(fixture.wallet.leaf.public),
+        ),
+        attestationStatusResolver = bg.openwallet.pidprovider.AttestationStatusResolver { _, _, _, _ -> fixture.mdoc.teardown },
+        plannedTeardown = fixture.mdoc.teardown,
+    )
+
+    val dpopKey = ecKey()
+    val wiaKey = ecKey()
+    val initialRefresh = randomB64(32, SecureRandom())
+    val tx = bg.openwallet.pidprovider.Transaction(
+        runId = fixture.runId,
+        issuanceId = "cross-service-issuance-1",
+        wia = "initial-wia",
+        wiaDigest = sha256Hex("initial-wia".toByteArray()),
+        wiaJkt = PublicJwk.fromKey(wiaKey.public).thumbprint(),
+        dpopJkt = PublicJwk.fromKey(ecKey().public).thumbprint(),
+        poaDpopJkt = PublicJwk.fromKey(dpopKey.public).thumbprint(),
+        clientId = bg.openwallet.pidprovider.CanonicalPidProfile.clientId,
+        redirectUri = "https://wallet.bg-open-wallet.test/callback",
+        stateValue = "state-1",
+        codeChallenge = "challenge-1",
+        requestUri = "urn:test:cross-service",
+        predecessor = null,
+        state = bg.openwallet.pidprovider.PairState.ACTIVE,
+        pairStatus = bg.openwallet.pidprovider.PairStatus.VALID,
+        poaFamilyState = bg.openwallet.pidprovider.PoaFamilyState.ACTIVE,
+        poaCurrentRefreshTokenSha256 = sha256Hex(initialRefresh.toByteArray(StandardCharsets.US_ASCII)),
+        poaRefreshAbsoluteExpiry = now.plusSeconds(30L * 86400),
+        poaAgeOver18 = bg.openwallet.pidprovider.PredicateValue.TRUE,
+        poaPredicateValidUntil = fixture.mdoc.teardown,
+    )
+    pidStore.create(tx)
+
+    val wiaPayload = JSON.createObjectNode()
+        .put("sub", bg.openwallet.pidprovider.CanonicalPidProfile.clientId)
+        .put("exp", now.plusSeconds(900).epochSecond)
+        .set("cnf", JSON.createObjectNode().set("jwk", PublicJwk.fromKey(wiaKey.public).node()))
+        .put("wallet_name", bg.openwallet.pidprovider.CanonicalPidProfile.walletName)
+        .put("wallet_link", bg.openwallet.pidprovider.CanonicalPidProfile.walletLink)
+        .put("wallet_version", "1.0.0")
+        .put("wallet_solution_certification_information", "https://certification.bg-open-wallet.test/wallet-solution/v1")
+        .set("client_status", JSON.createObjectNode().put("exp", pidProfile.statusExpiresAt.epochSecond)
+            .set("status", JSON.createObjectNode().set("status_list",
+                JSON.createObjectNode().put("uri", wiaUri).put("idx", 7))))
+    val wiaCompact = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalAttestationProfile.wiaType)
+            .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(fixture.wallet.wiaCertificate.encoded))),
+        wiaPayload, fixture.wallet.wiaLeaf,
+    )
+    val tokenEndpoint = pidService.oauthEndpoint(fixture.runId, "token")
+    val wiaPop = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", "oauth-client-attestation-pop+jwt"),
+        JSON.createObjectNode().put("iss", bg.openwallet.pidprovider.CanonicalPidProfile.clientId)
+            .put("aud", bg.openwallet.pidprovider.CanonicalPidProfile.authorizationServerIssuer)
+            .put("iat", now.epochSecond).put("jti", randomB64(16, SecureRandom())),
+        wiaKey,
+    )
+    val refreshDpop = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", "dpop+jwt").set("jwk", PublicJwk.fromKey(dpopKey.public).node()),
+        JSON.createObjectNode().put("htm", "POST").put("htu", tokenEndpoint)
+            .put("iat", now.epochSecond).put("jti", randomB64(16, SecureRandom())),
+        dpopKey,
+    )
+    val minted = pidService.refreshPoa(bg.openwallet.pidprovider.PoaRefreshCommand(
+        fixture.runId, tokenEndpoint, bg.openwallet.pidprovider.CanonicalPidProfile.clientId,
+        initialRefresh, bg.openwallet.pidprovider.CanonicalPidProfile.proofOfAgeScope,
+        wiaCompact, wiaPop, refreshDpop,
+    ))
+    val parsedAccess = Jose.decode(minted.accessToken, projectWire = true)
+    check(parsedAccess.payload["epoch_id"].isString && parsedAccess.payload["epoch_id"].asString() == "1")
+
+    // Feed the exact PID-minted access token into AttestationService
+    val base = fixture.prepare()
+    val crossServiceRequest = base.copy(accessToken = minted.accessToken, dpopKey = dpopKey)
+    val response = fixture.issue(crossServiceRequest, freshDpop = true)
+    check(response.status == 200) { "AttestationService rejected PID-minted PoA access token: status=${response.status}" }
+    verifyBatch(response.body, crossServiceRequest.keys, fixture.mdoc.signer)
+}
+
+private fun testEnvironmentCounterpartWiring() = Fixture("env-counterpart-wiring").use { fixture ->
+    val now = fixture.clock.instant()
+    val dir = Files.createTempDirectory("attest-env-wiring-")
+    val tlsKey = ecKey()
+    val principal = X500Name("CN=127.0.0.1")
+    val serverCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(
+            principal, BigInteger.valueOf(77), Date.from(now.minusSeconds(60)),
+            Date.from(now.plusSeconds(3600)), principal, tlsKey.public,
+        ).apply {
+            addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.iPAddress, "127.0.0.1")))
+        }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(tlsKey.private)),
+    )
+    val ksPass = "testpass".toCharArray()
+    val serverKs = KeyStore.getInstance("PKCS12").apply { load(null); setKeyEntry("s", tlsKey.private, ksPass, arrayOf(serverCert)) }
+    val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(serverKs, ksPass) }
+    val trustKs = KeyStore.getInstance("PKCS12").apply { load(null); setCertificateEntry("s", serverCert) }
+    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustKs) }
+    val ssl = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, tmf.trustManagers, null) }
+    val client = HttpClient.newBuilder().sslContext(ssl).followRedirects(HttpClient.Redirect.NEVER).build()
+
+    val server = HttpsServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.httpsConfigurator = HttpsConfigurator(ssl)
+    val wiaUri = CanonicalAttestationProfile.wiaStatusUriTemplate.replace("{run_id}", fixture.runId).replace("{list_id}", "list-1")
+    val kaUri = CanonicalAttestationProfile.kaStatusUriTemplate.replace("{run_id}", fixture.runId).replace("{list_id}", "list-1")
+    server.createContext("/status/wia-status") { ex ->
+        val reply = Jcs.encode(JSON.createObjectNode().put("uri", wiaUri).put("index", 7).put("expires_at", now.plusSeconds(3600).epochSecond))
+        ex.sendResponseHeaders(200, reply.size.toLong()); ex.responseBody.use { it.write(reply) }
+    }
+    server.createContext("/pid-term") { ex ->
+        val req = JSON.readTree(ex.requestBody.readAllBytes())
+        val cmd = EpochTerminalizationCommand(req["profile_id"].asString(), req["run_id"].asString(), req["epoch_id"].asString(),
+            req["access_token_jti"].asString(), req["grant_jti"].asString(), req["wia_sha256"].asString(), req["ka_sha256"].asString())
+        val digest = oracleTerminalizationDigest(cmd)
+        val sig = B64.encodeToString(detachedSignature(fixture.pidTerminalKey, digest).bytes())
+        val reply = Jcs.encode(JSON.createObjectNode().put("command_digest", digest).put("committed_at", now.epochSecond).put("signature", sig))
+        ex.sendResponseHeaders(200, reply.size.toLong()); ex.responseBody.use { it.write(reply) }
+    }
+    server.createContext("/wallet-term") { ex ->
+        val req = JSON.readTree(ex.requestBody.readAllBytes())
+        val cmd = EpochTerminalizationCommand(req["profile_id"].asString(), req["run_id"].asString(), req["epoch_id"].asString(),
+            req["access_token_jti"].asString(), req["grant_jti"].asString(), req["wia_sha256"].asString(), req["ka_sha256"].asString())
+        val digest = oracleTerminalizationDigest(cmd)
+        val sig = B64.encodeToString(detachedSignature(fixture.walletTerminalKey, digest).bytes())
+        val reply = Jcs.encode(JSON.createObjectNode().put("command_digest", digest).put("committed_at", now.epochSecond).put("signature", sig))
+        ex.sendResponseHeaders(200, reply.size.toLong()); ex.responseBody.use { it.write(reply) }
+    }
+    server.start()
+    try {
+        val baseEnv = mutableMapOf(
+            "BGOW_RUN_ID" to fixture.runId,
+            "BGOW_PLANNED_TEARDOWN" to fixture.mdoc.teardown.toString(),
+            "BGOW_ATTEST_DOCUMENT_SIGNER_KEY_VERSION" to fixture.mdoc.material.keyVersionId,
+            "BGOW_ATTEST_DOCUMENT_SIGNER_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.mdoc.material.keyPair.public.encoded),
+            "BGOW_ATTEST_DOCUMENT_SIGNER_PRIVATE_KEY_PKCS8" to Base64.getEncoder().encodeToString(fixture.mdoc.material.keyPair.private.encoded),
+            "BGOW_ATTEST_DOCUMENT_SIGNER_CERTIFICATE_DER" to Base64.getEncoder().encodeToString(fixture.mdoc.material.signerDer()),
+            "BGOW_ATTEST_IACA_CERTIFICATE_DER" to Base64.getEncoder().encodeToString(fixture.mdoc.material.iaca().encoded),
+            "BGOW_ATTEST_DOCUMENT_SIGNER_CRL_DER" to Base64.getEncoder().encodeToString(fixture.mdoc.material.crl().encoded),
+            "BGOW_TRUST_PROJECTION_COMPACT_JWS" to fixture.mdoc.trustProjectionCompact,
+            "BGOW_TRUST_PROJECTION_SIGNER_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.mdoc.trustProjectionSigner.encoded),
+            "BGOW_PID_POA_GRANT_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.grantKey.public.encoded),
+            "BGOW_PID_PROVIDER_REALM_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.accessTokenKey.public.encoded),
+            "BGOW_WALLET_ROOT_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.wallet.root.public.encoded),
+            "BGOW_STATUS_EVIDENCE_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.statusKey.public.encoded),
+            "BGOW_PID_TERMINALIZATION_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.pidTerminalKey.public.encoded),
+            "BGOW_WALLET_TERMINALIZATION_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(fixture.walletTerminalKey.public.encoded),
+            "BGOW_ATTEST_STATE_PATH" to dir.resolve("state.jcs").toString(),
+        )
+
+        // 1. Unconfigured counterparts keep fail-closed Unavailable* stubs
+        val unconfigured = attestationConfigurationFromEnvironment(baseEnv, fixture.clock, client)
+        check(unconfigured.statusLifecycle === UnavailableStatusLifecycle)
+        check(unconfigured.terminalizer === UnavailableEpochTerminalizer)
+        check(unconfigured.upstreamStatusResolver === UnavailableUpstreamStatusResolver)
+
+        // 2. Partial configuration fails closed at startup
+        check(runCatching {
+            attestationConfigurationFromEnvironment(baseEnv + ("BGOW_ATTEST_PID_TERMINALIZATION_URL" to "https://127.0.0.1:${server.address.port}/pid-term"), fixture.clock, client)
+        }.exceptionOrNull() is IllegalArgumentException)
+        check(runCatching {
+            attestationConfigurationFromEnvironment(baseEnv + ("BGOW_ATTEST_STATUS_LIFECYCLE_URL" to "http://127.0.0.1:${server.address.port}/status"), fixture.clock, client)
+        }.exceptionOrNull() is IllegalArgumentException)
+
+        // 3. Fully configured environment wires real SignedUpstreamStatusResolver, HttpStatusLifecycleCounterpart, HttpEpochTerminalizer
+        val wiaFile = dir.resolve("wia.jwt").also {
+            Files.writeString(it, signedStatusListJwt(UpstreamStatusRole.WIA, fixture.statusCerts, fixture.runId, wiaUri, now, emptySet()))
+        }
+        val kaFile = dir.resolve("ka.jwt").also {
+            Files.writeString(it, signedStatusListJwt(UpstreamStatusRole.KA, fixture.statusCerts, fixture.runId, kaUri, now, emptySet()))
+        }
+        val configuredEnv = baseEnv + mapOf(
+            "BGOW_ATTEST_STATUS_ROOT_CERTIFICATE_DER" to Base64.getEncoder().encodeToString(fixture.statusCerts.rootCert.encoded),
+            "BGOW_ATTEST_WIA_STATUS_SIGNER_SPKI_SHA256" to sha256Hex(fixture.statusCerts.wiaStatusKey.public.encoded),
+            "BGOW_ATTEST_KA_STATUS_SIGNER_SPKI_SHA256" to sha256Hex(fixture.statusCerts.kaStatusKey.public.encoded),
+            "BGOW_ATTEST_WIA_STATUS_PROJECTION_FILE" to wiaFile.toString(),
+            "BGOW_ATTEST_KA_STATUS_PROJECTION_FILE" to kaFile.toString(),
+            "BGOW_ATTEST_STATUS_LIFECYCLE_URL" to "https://127.0.0.1:${server.address.port}/status",
+            "BGOW_ATTEST_PID_TERMINALIZATION_URL" to "https://127.0.0.1:${server.address.port}/pid-term",
+            "BGOW_ATTEST_WALLET_TERMINALIZATION_URL" to "https://127.0.0.1:${server.address.port}/wallet-term",
+        )
+        val configured = attestationConfigurationFromEnvironment(configuredEnv, fixture.clock, client)
+        check(configured.upstreamStatusResolver is SignedUpstreamStatusResolver)
+        check(configured.statusLifecycle is HttpStatusLifecycleCounterpart)
+        check(configured.terminalizer is HttpEpochTerminalizer)
+        val resolvedWia = configured.statusLifecycle.resolveWiaStatus(fixture.runId, "a".repeat(64))
+        check(resolvedWia.uri == wiaUri && resolvedWia.index == 7)
+        configured.upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, resolvedWia, fixture.runId, now)
+        val termCmd = EpochTerminalizationCommand(CanonicalAttestationProfile.profileId, fixture.runId, "1",
+            randomB64(16, SecureRandom()), randomB64(16, SecureRandom()), "a".repeat(64), "b".repeat(64))
+        val pidEv = configured.terminalizer.terminalizePid(termCmd)
+        val walletEv = configured.terminalizer.invalidateWalletAttestations(termCmd)
+        check(pidEv.commandDigest == oracleTerminalizationDigest(termCmd) && walletEv.commandDigest == pidEv.commandDigest)
+    } finally {
+        server.stop(0)
+        deleteTree(dir)
+    }
+}
+
+private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomicity-all").use { fixture ->
+    check(fixture.issue(fixture.prepare()).status == 200)
+    val template = fixture.service.state().single().copy(
+        phase = BatchPhase.PREPARED, statusEvidenceDigest = null, committedAt = null, cutoverAt = null, retiredAt = null,
+    )
+    val dir = Files.createTempDirectory("attestation-atomicity-all-")
+    try {
+        val path = dir.resolve("state.jcs")
+        val backup = dir.resolve("backup.jcs")
+        val clock = MutableClock(fixture.clock.instant())
+        val store = AttestationStateStore(path, clock)
+        val now = clock.instant()
+        val nonce = NonceState(randomB64(32, SecureRandom()), now, now.plusSeconds(300))
+        store.createNonce(nonce)
+
+        fun obstruct(operation: () -> Unit) {
+            Files.move(path, backup)
+            Files.createDirectory(path)
+            try { check(runCatching(operation).exceptionOrNull() is IOException) }
+            finally { Files.delete(path); Files.move(backup, path) }
+        }
+
+        // 1. bindNonce
+        obstruct { store.bindNonce(nonce.value, "d".repeat(64)) }
+        check(store.nonce(nonce.value)?.requestDigest == null)
+        store.bindNonce(nonce.value, "d".repeat(64))
+        check(store.nonce(nonce.value)?.requestDigest == "d".repeat(64))
+
+        // 2. beginAllocation
+        val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId)
+        obstruct { store.beginAllocation(intent) }
+        check(store.allocationIntent(template.grantJti) == null)
+        store.beginAllocation(intent)
+        check(store.allocationIntent(template.grantJti) == intent)
+
+        // 3. prepare
+        obstruct { store.prepare(template) }
+        check(store.findByGrant(template.grantJti) == null && store.allocationIntent(template.grantJti) == intent)
+        store.prepare(template)
+        check(store.findByGrant(template.grantJti)?.phase == BatchPhase.PREPARED && store.allocationIntent(template.grantJti) == null)
+
+        // 4. associate
+        obstruct { store.associate(template.grantJti, "e".repeat(64), "NONE") }
+        check(store.findByGrant(template.grantJti)?.phase == BatchPhase.PREPARED && store.findByGrant(template.grantJti)?.statusEvidenceDigest == null)
+        store.associate(template.grantJti, "e".repeat(64), "NONE")
+        store.commit(template.grantJti, now)
+
+        // 5. cutover
+        obstruct { store.cutover(template.generationId, now.plusSeconds(10)) }
+        check(store.findByGrant(template.grantJti)?.cutoverAt == null)
+        store.cutover(template.generationId, now.plusSeconds(10))
+        check(store.findByGrant(template.grantJti)?.cutoverAt == now.plusSeconds(10))
+
+        // 6. markRetired
+        obstruct { store.markRetired(template.generationId, now.plusSeconds(130)) }
+        check(store.findByGrant(template.grantJti)?.retiredAt == null)
+        store.markRetired(template.generationId, now.plusSeconds(130))
+        check(store.findByGrant(template.grantJti)?.retiredAt == now.plusSeconds(130))
+
+        // 7. terminalizeInvalidNonce
+        obstruct { store.terminalizeInvalidNonce("epoch-fail-1") }
+        store.requireFirstInvalidNonce("epoch-fail-1") // must NOT have mutated invalidNonceEpochs
+        store.terminalizeInvalidNonce("epoch-fail-1")
+        val second = runCatching { store.requireFirstInvalidNonce("epoch-fail-1") }.exceptionOrNull()
+        check((second as? ProtocolFailure)?.reason == FailureReason.SECOND_INVALID_NONCE)
+    } finally {
+        deleteTree(dir)
+    }
+}
+
+private fun testUpstreamStatusMultiBlockZlib() = Fixture("upstream-multiblock-zlib").use { fixture ->
+    val now = fixture.clock.instant()
+    val uri = CanonicalAttestationProfile.wiaStatusUriTemplate.replace("{run_id}", fixture.runId).replace("{list_id}", "list-1")
+    val packed = ByteArray(CanonicalAttestationProfile.statusEntriesPerList / 8)
+    packed[12 / 8] = (packed[12 / 8].toInt() or (1 shl (12 % 8))).toByte()
+
+    fun compressMultiBlock(data: ByteArray): ByteArray {
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, false)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(512)
+        val mid = data.size / 2
+        deflater.setInput(data, 0, mid)
+        while (true) {
+            val n = deflater.deflate(buf, 0, buf.size, java.util.zip.Deflater.SYNC_FLUSH)
+            if (n > 0) out.write(buf, 0, n)
+            if (n < buf.size) break
+        }
+        deflater.setInput(data, mid, data.size - mid)
+        deflater.finish()
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n > 0) out.write(buf, 0, n)
+        }
+        deflater.end()
+        return out.toByteArray()
+    }
+
+    fun signList(lst: String, issuedAt: Instant): String {
+        val header = JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.wiaStatusSigner, fixture.statusCerts.wiaStatusKey.public))
+            .put("typ", "statuslist+jwt")
+            .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(fixture.statusCerts.wiaStatusCert.encoded)))
+        val payload = JSON.createObjectNode()
+            .put("exp", issuedAt.plusSeconds(CanonicalAttestationProfile.statusTokenExpirySeconds).epochSecond)
+            .put("iat", issuedAt.epochSecond)
+            .put("iss", CanonicalAttestationProfile.statusIssuer)
+            .put("profile_id", CanonicalAttestationProfile.rootProfileId)
+            .put("run_id", fixture.runId)
+            .set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", lst))
+            .put("sub", uri)
+            .put("ttl", CanonicalAttestationProfile.statusTtlSeconds)
+        return Jose.sign(header, payload, fixture.statusCerts.wiaStatusKey)
+    }
+
+    val multiBlockJwt = signList(B64.encodeToString(compressMultiBlock(packed)), now)
+    val resolver = SignedUpstreamStatusResolver(
+        fixture.statusCerts.rootCert,
+        setOf(sha256Hex(fixture.statusCerts.wiaStatusKey.public.encoded)),
+        setOf(sha256Hex(fixture.statusCerts.kaStatusKey.public.encoded)),
+    ) { _, _ -> multiBlockJwt }
+    resolver.requireValid(UpstreamStatusRole.WIA, UpstreamStatus(uri, 7, now.plusSeconds(86_400)), fixture.runId, now)
+    val revoked = runCatching {
+        resolver.requireValid(UpstreamStatusRole.WIA, UpstreamStatus(uri, 12, now.plusSeconds(86_400)), fixture.runId, now)
+    }.exceptionOrNull()
+    check((revoked as? ProtocolFailure)?.reason == FailureReason.WRONG_KEY)
+
+    val oversizedJwt = signList(B64.encodeToString(compressMultiBlock(ByteArray(packed.size + 1))), now.plusSeconds(1))
+    val oversizedResolver = SignedUpstreamStatusResolver(
+        fixture.statusCerts.rootCert,
+        setOf(sha256Hex(fixture.statusCerts.wiaStatusKey.public.encoded)),
+        setOf(sha256Hex(fixture.statusCerts.kaStatusKey.public.encoded)),
+    ) { _, _ -> oversizedJwt }
+    val oversizedFailure = runCatching {
+        oversizedResolver.requireValid(UpstreamStatusRole.WIA, UpstreamStatus(uri, 7, now.plusSeconds(86_400)), fixture.runId, now.plusSeconds(1))
+    }.exceptionOrNull()
+    check((oversizedFailure as? ProtocolFailure)?.reason == FailureReason.WRONG_BODY)
 }
 
 fun main(args: Array<String>) {

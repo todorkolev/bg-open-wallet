@@ -57,6 +57,7 @@ import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.gateway.*
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
 
 internal enum class WalletScreen(val tag: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
     HOME("wallet_home", R.string.tab_home, R.drawable.ic_home),
@@ -109,6 +110,15 @@ internal fun WalletApp(
         fullReturn = from
         shareFromFull = destination == FullDestination.BROWSER
         session.fullActions.clearIssue()
+        when (destination) {
+            FullDestination.ISSUERS -> session.issuerPicker.reset()
+            FullDestination.PEER -> session.peer.reset()
+            FullDestination.PREDICATE -> session.predicate.reset()
+            FullDestination.PAYMENT -> session.payment.reset()
+            FullDestination.DEVICE -> session.secondUnit.reset()
+            FullDestination.MIGRATION -> session.migration.reset()
+            FullDestination.BROWSER -> Unit
+        }
         fullDestination = destination
         open(WalletScreen.FULL_FLOW)
     }
@@ -136,6 +146,8 @@ internal fun WalletApp(
     }
     fun rights(kind: HandoffKind) {
         handoffKind = kind
+        session.rights.reset()
+        session.rights.start(kind)
         open(WalletScreen.RIGHTS)
     }
     fun issue() {
@@ -184,7 +196,10 @@ internal fun WalletApp(
                 if (migrationFromDevice && fullDestination == FullDestination.MIGRATION) {
                     fullDestination = FullDestination.DEVICE
                     migrationFromDevice = false
-                } else screen = fullReturn
+                } else {
+                    session.resetFullScreenStates()
+                    screen = fullReturn
+                }
             }) { full.clearFullSession() }
             WalletScreen.ISSUE -> session.run(onDone = { screen = origin }) { cancelPid() }
             WalletScreen.SIGN -> session.run(onDone = {
@@ -196,8 +211,15 @@ internal fun WalletApp(
                 session.transition(WalletJourney.Idle)
                 screen = sharePage
             }
-            WalletScreen.RIGHTS -> screen = if (handoffKind == HandoffKind.BLOCKED_REQUEST) WalletScreen.REFUSAL else origin
-            WalletScreen.HISTORY_DETAIL, WalletScreen.EXPORT, WalletScreen.QUARANTINE -> screen = WalletScreen.HISTORY
+            WalletScreen.RIGHTS -> {
+                session.rights.reset()
+                screen = if (handoffKind == HandoffKind.BLOCKED_REQUEST) WalletScreen.REFUSAL else origin
+            }
+            WalletScreen.HISTORY_DETAIL, WalletScreen.QUARANTINE -> screen = WalletScreen.HISTORY
+            WalletScreen.EXPORT -> {
+                session.historyExport.reset()
+                screen = WalletScreen.HISTORY
+            }
             WalletScreen.DOCUMENT -> screen = origin
             WalletScreen.SIGNED, WalletScreen.SHARE -> {
                 session.transition(WalletJourney.Idle)
@@ -355,24 +377,30 @@ internal fun WalletApp(
                                     onIssuers = { openFull(FullDestination.ISSUERS, WalletScreen.ISSUE) },
                                 )
                                 WalletScreen.SHARE -> ShareRequestScreen(modifier, busy = session.busy, onRequest = ::request)
-                                WalletScreen.FULL_HUB -> FullHub(modifier, wallet, ::showActivation) { openFull(it) }
+                                WalletScreen.FULL_HUB -> FullHub(
+                                    modifier,
+                                    wallet,
+                                    isLiveMode = session.connectionMode == ConnectionMode.LIVE,
+                                    onActivate = ::showActivation,
+                                ) { openFull(it) }
                                 WalletScreen.FULL_FLOW -> androidx.compose.runtime.key(fullDestination) {
                                     val actions = session.fullActions
                                     when (fullDestination) {
                                         FullDestination.ISSUERS -> IssuerPicker(
-                                            modifier, wallet, actions, session.connectionMode,
+                                            modifier, wallet, actions, session.connectionMode, session.issuerPicker,
                                             onDocuments = {
                                                 session.run(onDone = {
+                                                    session.issuerPicker.reset()
                                                     session.fullActions.clearIssue()
                                                     screen = WalletScreen.DOCUMENTS
                                                 }) { full.clearFullSession() }
                                             },
                                         )
-                                        FullDestination.PEER -> PeerScreen(modifier, actions)
-                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, ::back)
-                                        FullDestination.PAYMENT -> PaymentScreen(modifier, session.signingPrompt, actions, ::back)
+                                        FullDestination.PEER -> PeerScreen(modifier, actions, session.peer)
+                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, session.predicate, ::back)
+                                        FullDestination.PAYMENT -> PaymentScreen(modifier, session.signingPrompt, actions, session.payment, ::back)
                                         FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, busy = session.busy, onRequest = ::request)
-                                        FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions) {
+                                        FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions, session.secondUnit) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
                                         }
                                         FullDestination.MIGRATION -> MigrationScreen(modifier, actions, session.migration)
@@ -466,7 +494,10 @@ internal fun WalletApp(
                                 WalletScreen.HISTORY -> HistoryScreen(
                                     modifier, wallet,
                                     onEntry = { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
-                                    onExport = { open(WalletScreen.EXPORT) },
+                                    onExport = {
+                                        session.historyExport.reset()
+                                        open(WalletScreen.EXPORT)
+                                    },
                                     onQuarantine = { open(WalletScreen.QUARANTINE) },
                                 )
                                 WalletScreen.HISTORY_DETAIL -> {
@@ -474,7 +505,7 @@ internal fun WalletApp(
                                         it.envelope.transactionIdentifier == recordId
                                     }
                                     if (record != null) {
-                                        HistoryDetailScreen(modifier, record) { warning ->
+                                        HistoryDetailScreen(modifier, record, session.busy) { warning ->
                                             session.run(onDone = { screen = WalletScreen.HISTORY }) {
                                                 check(deleteHistory(record.envelope.transactionIdentifier, warning) ==
                                                     bg.openwallet.androidwallet.HistoryDeletionOutcome.DELETED)

@@ -24,16 +24,7 @@ internal class SyntheticFullGateway(
     private val catalogue = lazy { DemoCatalogue(clock, androidSdk, abi) }
     private val migration = lazy { DemoMigration(catalogue.value, clock, wallet, commit) }
     private val peer = lazy { DemoPeerExchange(::now) }
-    private val paymentPin = lazy {
-        DemoPin(
-            now = ::now,
-            loadFailures = { wallet().full.paymentPinFailures },
-            commitFailures = { failures -> updateFull { copy(paymentPinFailures = failures) } },
-            loadPinHash = { wallet().full.paymentPinHash },
-            savePinHash = { hash -> updateFull { copy(paymentPinHash = hash) } },
-        )
-    }
-    private val payment = lazy { DemoPayment(::now, paymentPin.value) }
+    private val payment = lazy { DemoPayment(::now) }
     private var deferred: Deferred? = null
     private var holder: WalletOwnedMdocEngagement? = null
     private var predicate: PredicateRequest? = null
@@ -197,16 +188,6 @@ internal class SyntheticFullGateway(
         }
     }
 
-    override suspend fun authorizePayment(review: PaymentReview, possession: Boolean, pin: CharArray, unsignedConfirmed: Boolean) =
-        lock.withLock {
-            try {
-                payment.value.authorize(review, possession, pin, unsignedConfirmed).also { paymentRecord() }
-            } catch (refusal: FullRefusal) {
-                paymentRecord(refusal.issue)
-                throw refusal
-            }
-        }
-
     override suspend fun confirmPaymentWithDevice(
         review: PaymentReview,
         authKind: PaymentDeviceAuthKind,
@@ -227,18 +208,6 @@ internal class SyntheticFullGateway(
 
     override suspend fun cancelPayment(reviewId: String) {
         lock.withLock { if (payment.value.cancel(reviewId)) paymentRecord(denied = true) }
-    }
-
-    override suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray) {
-        lock.withLock {
-            try {
-                operational()
-                paymentPin.value.configure(currentPin, newPin)
-            } finally {
-                currentPin?.fill('0')
-                newPin.fill('0')
-            }
-        }
     }
 
     override suspend fun beginSecondUnit() = lock.withLock {

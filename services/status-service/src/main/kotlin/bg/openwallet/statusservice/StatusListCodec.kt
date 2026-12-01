@@ -68,6 +68,7 @@ class StatusList private constructor(
         require(reference in 0 until STATUS_ENTRY_COUNT)
         if (states[reference] == IndexState.RESERVED_DECOY) throw StatusRefusal(RefusalCode.DECOY_REFERENCE)
         if (states[reference] != IndexState.ASSIGNED) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        if (code.code !in 0 until (1 shl type.bits)) throw StatusRefusal(RefusalCode.INVALID_WIRE)
         values[reference] = code.code
     }
 

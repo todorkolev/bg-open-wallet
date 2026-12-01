@@ -22,8 +22,9 @@ class SyntheticIdentityProofingAdapter(
     private val resultSigningKey: PrivateKey,
     val resultSigningKeyId: String,
     private val remediationAuthenticator: RemediationAuthenticator,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
 ) {
-    private val store = BoundedTransactionStore(clock)
+    private val store = BoundedTransactionStore(clock, maxEntries = maxEntries)
 
     init {
         require(providerIdentity.providerId == "SYN-PROVIDER-LOCAL")
@@ -56,16 +57,18 @@ class SyntheticIdentityProofingAdapter(
         if (!bindingMatches) return AdapterDecision.refused(Failure.BINDING_MISMATCH)
         return store.recordOutcome(
             callback.proofingTransactionId, callback.digest(), callback.expiresAt,
-            remediationRequested = callback.outcome == ProviderOutcome.REMEDIATION_REQUIRED,
+            remediationRequested = callback.outcome == ProviderOutcome.REMEDIATION_REQUIRED &&
+                callback.assuranceClaim == ASSURANCE,
         ) { normalizeBoundCallback(callback) }
     }
 
     private fun normalizeBoundCallback(callback: ProviderCallback): AdapterDecision {
         if (!callback.hasSyntheticReferences()) return AdapterDecision.refused(Failure.PROVENANCE_INVALID)
+        if (callback.assuranceClaim != ASSURANCE) return AdapterDecision.refused(Failure.PROVENANCE_INVALID)
         if (!callback.complete || !callback.livenessPassed || !callback.devicePassed || !callback.evidencePassed) {
             return AdapterDecision.refused(Failure.EVIDENCE_FAILED)
         }
-        if (callback.assuranceClaim != ASSURANCE || callback.outcome != ProviderOutcome.VERIFIED) {
+        if (callback.outcome != ProviderOutcome.VERIFIED) {
             return AdapterDecision.refused(Failure.NON_SUCCESS_OUTCOME)
         }
 
@@ -113,23 +116,21 @@ class SyntheticIdentityProofingAdapter(
         if (!remediationAuthenticator.authenticate(request.actorReference, request.proof)) {
             return RemediationDecision.refused()
         }
-        val recordedAt = clock()
-        val audit = RemediationAudit(
-            eventDigest = sha256Hex(
-                Jcs.encode(
-                    linkedMapOf(
-                        "actor_reference" to request.actorReference,
-                        "proofing_transaction_id" to request.proofingTransactionId,
-                        "recorded_at" to iso(recordedAt),
+        val admittedAudit = store.recordRemediationAttempt(request.proofingTransactionId, request.actorReference) { recordedAt ->
+            RemediationAudit(
+                eventDigest = sha256Hex(
+                    Jcs.encode(
+                        linkedMapOf(
+                            "actor_reference" to request.actorReference,
+                            "proofing_transaction_id" to request.proofingTransactionId,
+                            "recorded_at" to iso(recordedAt),
+                        ),
                     ),
                 ),
-            ),
-            recordedAt = recordedAt,
-        )
-        if (!store.recordRemediationAttempt(request.proofingTransactionId, request.actorReference, audit)) {
-            return RemediationDecision.refused()
-        }
-        return RemediationDecision.pending(audit.eventDigest)
+                recordedAt = recordedAt,
+            )
+        } ?: return RemediationDecision.refused()
+        return RemediationDecision.pending(admittedAudit.eventDigest)
     }
 
     /** Promotion-only hazards are absent: these methods have no collaborator to call. */
@@ -159,6 +160,7 @@ class SyntheticIdentityProofingAdapter(
         const val ROUTE = "SYNTHETIC_LOCAL"
         const val PURPOSE = "PID_ISSUANCE"
         const val AUDIENCE = "SVC-PID"
+        const val DEFAULT_MAX_ENTRIES = 4096
         internal val OPAQUE_22 = Regex("^[A-Za-z0-9_-]{22}$")
         internal val OPAQUE_43 = Regex("^[A-Za-z0-9_-]{43}$")
         internal val SYN_REFERENCE = Regex("^SYN-[A-Za-z0-9_-]{18,64}$")
@@ -428,7 +430,12 @@ internal class BoundedTransactionStore(
     private val clock: () -> Instant,
     /** Internal interleaving seam; the production adapter always uses the no-op default. */
     private val afterRemediationLimitCheck: (Any) -> Unit = {},
+    private val maxEntries: Int = SyntheticIdentityProofingAdapter.DEFAULT_MAX_ENTRIES,
 ) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
     private data class Stored(
         val callbackDigest: String,
         val expiresAt: Instant,
@@ -439,6 +446,7 @@ internal class BoundedTransactionStore(
     )
 
     private val records = ConcurrentHashMap<String, Stored>()
+    private val capacityLock = Any()
 
     fun recordOutcome(
         id: String,
@@ -447,33 +455,71 @@ internal class BoundedTransactionStore(
         remediationRequested: Boolean,
         resolveOutcome: () -> AdapterDecision,
     ): AdapterDecision {
-        var decision = AdapterDecision.refused(Failure.REPLAY)
-        records.compute(id) { _, existing ->
-            if (existing != null) return@compute existing
-            decision = AdapterDecision.refused(Failure.REQUEST_INVALID)
-            if (!clock().isBefore(expiresAt)) return@compute null
-            val outcome = resolveOutcome()
-            if (!clock().isBefore(expiresAt)) return@compute null
-            decision = outcome
-            Stored(callbackDigest, expiresAt, outcome,
-                remediationRequested && outcome.failure == Failure.NON_SUCCESS_OUTCOME)
+        synchronized(capacityLock) {
+            if (!records.containsKey(id) && records.size >= maxEntries) {
+                purgeExpired()
+                if (records.size >= maxEntries) {
+                    return AdapterDecision.refused(Failure.REQUEST_INVALID)
+                }
+            }
+            var decision = AdapterDecision.refused(Failure.REPLAY)
+            records.compute(id) { _, existing ->
+                if (existing != null) return@compute existing
+                decision = AdapterDecision.refused(Failure.REQUEST_INVALID)
+                if (!clock().isBefore(expiresAt)) return@compute null
+                val outcome = resolveOutcome()
+                if (!clock().isBefore(expiresAt)) return@compute null
+                decision = outcome
+                Stored(callbackDigest, expiresAt, outcome,
+                    remediationRequested && outcome.failure == Failure.NON_SUCCESS_OUTCOME)
+            }
+            return decision
         }
-        return decision
+    }
+
+    fun recordRemediationAttempt(
+        id: String,
+        actor: String,
+        buildAudit: (Instant) -> RemediationAudit,
+    ): RemediationAudit? {
+        var admittedAudit: RemediationAudit? = null
+        records.computeIfPresent(id) { _, value ->
+            synchronized(value) {
+                val now = clock()
+                if (!value.remediationEligible || !now.isBefore(value.expiresAt)) return@computeIfPresent value
+                val attempts = value.attempts.getOrPut(actor) { mutableListOf() }
+                attempts.removeIf { !now.isBefore(it.plus(Duration.ofMinutes(15))) }
+                if (attempts.size >= 3) return@computeIfPresent value
+                afterRemediationLimitCheck(value)
+                val audit = buildAudit(now)
+                attempts += now
+                value.audit += audit
+                admittedAudit = audit
+                value
+            }
+        }
+        return admittedAudit
     }
 
     fun recordRemediationAttempt(id: String, actor: String, audit: RemediationAudit): Boolean {
-        val value = records[id] ?: return false
-        synchronized(value) {
-            val now = audit.recordedAt
-            if (!value.remediationEligible || !now.isBefore(value.expiresAt)) return false
-            val attempts = value.attempts.getOrPut(actor) { mutableListOf() }
-            attempts.removeIf { !now.isBefore(it.plus(Duration.ofMinutes(15))) }
-            if (attempts.size >= 3) return false
-            afterRemediationLimitCheck(value)
-            attempts += now
-            value.audit += audit
-            return true
+        var admitted = false
+        records.computeIfPresent(id) { _, value ->
+            synchronized(value) {
+                val now = clock()
+                if (!value.remediationEligible || !now.isBefore(value.expiresAt) || !audit.recordedAt.isBefore(value.expiresAt)) {
+                    return@computeIfPresent value
+                }
+                val attempts = value.attempts.getOrPut(actor) { mutableListOf() }
+                attempts.removeIf { !now.isBefore(it.plus(Duration.ofMinutes(15))) }
+                if (attempts.size >= 3) return@computeIfPresent value
+                afterRemediationLimitCheck(value)
+                attempts += now
+                value.audit += audit
+                admitted = true
+                value
+            }
         }
+        return admitted
     }
 
     fun audit(id: String): List<RemediationAudit> {
@@ -484,10 +530,17 @@ internal class BoundedTransactionStore(
     fun transactionCount(): Int = records.size
 
     fun purgeExpired(): Int {
-        val before = records.size
         val now = clock()
-        records.entries.removeIf { !now.isBefore(it.value.expiresAt) }
-        return before - records.size
+        var removed = 0
+        records.entries.removeIf { entry ->
+            if (!now.isBefore(entry.value.expiresAt) && records.remove(entry.key, entry.value)) {
+                removed += 1
+                true
+            } else {
+                false
+            }
+        }
+        return removed
     }
 }
 
@@ -502,6 +555,7 @@ internal data class SyntheticProofingHarness(
     companion object {
         fun create(
             authenticatorOverride: RemediationAuthenticator? = null,
+            maxEntries: Int = SyntheticIdentityProofingAdapter.DEFAULT_MAX_ENTRIES,
             clock: () -> Instant,
         ): SyntheticProofingHarness {
             val providerKeys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -523,6 +577,7 @@ internal data class SyntheticProofingHarness(
                 resultSigningKey = resultKeys.private,
                 resultSigningKeyId = keyId("SYN-RESULT-KEY-", resultKeys),
                 remediationAuthenticator = authenticatorOverride ?: defaultAuthenticator,
+                maxEntries = maxEntries,
             )
             return SyntheticProofingHarness(
                 adapter = adapter,

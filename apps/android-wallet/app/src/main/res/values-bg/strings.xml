@@ -312,9 +312,6 @@
     <string name="full_payment_authenticated">Операцията е потвърдена в портфейла</string>
     <string name="full_payment_simulated">Симулиран резултат от доставчика: заявката е приета.</string>
     <string name="full_payment_simulate">Проверка на симулирания резултат</string>
-    <string name="full_pin">ПИН на портфейла</string>
-    <string name="full_pin_locked">Опитите с ПИН са временно блокирани. Опитайте отново след 10 минути.</string>
-    <string name="full_pin_invalid">Въведете точно 6 цифри за ПИН кода.</string>
     <string name="payment_device_lock_required">Активирайте заключване на екрана или биометрия в настройките на Android, за да потвърждавате операции.</string>
     <string name="device_security_heading">Защита на устройството</string>
     <string name="device_security_body">Плащанията, споделянето на данни и чувствителните действия са защитени от вградената биометрия и заключването на екрана (пръстов отпечатък, лицево разпознаване, ПИН или шаблон).</string>
@@ -322,19 +319,6 @@
     <string name="device_security_inactive">Заключването на екрана не е настроено</string>
     <string name="device_security_enable_hint">Включете заключване на екрана или биометрия в системните настройки на Android, за да разрешавате плащания и защитени действия.</string>
     <string name="error_device_auth_title">Проблем при потвърждение</string>
-    <string name="pin_setup_title">Задайте ПИН на портфейла</string>
-    <string name="pin_setup_body">Изберете личен 6-цифрен ПИН за потвърждаване на операции. Можете да го промените по всяко време в „Настройки“.</string>
-    <string name="pin_setup_action">Задай ПИН</string>
-    <string name="pin_change">Смени ПИН</string>
-    <string name="pin_current_label">Текущ 6-цифрен ПИН</string>
-    <string name="pin_new_label">Нов 6-цифрен ПИН</string>
-    <string name="pin_confirm_label">Потвърдете ПИН кода</string>
-    <string name="pin_save">Запази ПИН</string>
-    <string name="pin_saved">ПИН кодът на портфейла е запазен.</string>
-    <string name="pin_mismatch">Въведените ПИН кодове не съвпадат.</string>
-    <string name="pin_status_configured">Личният ви 6-цифрен ПИН е активен.</string>
-    <string name="pin_status_unset">Все още не сте задали личен 6-цифрен ПИН.</string>
-    <string name="pin_digits_entered">Въведени %1$d от 6 цифри</string>
     <string name="full_bad_signature">Подписът на заявката е невалиден.</string>
     <string name="full_altered_payment">Данните за операцията са променени след прегледа.</string>
     <string name="full_factors_failed">Потвърждението на устройството не бе завършено. Опитайте отново.</string>
@@ -530,7 +514,6 @@
         <item quantity="one">%1$d поле</item>
         <item quantity="other">%1$d полета</item>
     </plurals>
-    <string name="error_pin_title">Проблем с ПИН кода</string>
     <string name="error_connection_title">Проблем с връзката</string>
     <string name="error_action_unavailable">Действието е недостъпно</string>
     <string name="passphrase_show">Покажи</string>
@@ -573,7 +556,6 @@
     <string name="full_device_enrolled_body">Профилът ви вече има 2 активни устройства със самостоятелни ключове.</string>
     <string name="migration_same_device_test">Тестов импорт на това устройство</string>
     <string name="migration_digest_invalid_hex">Използвайте само букви A–F и цифри 0–9.</string>
-    <string name="pin_current_incorrect">Текущият ПИН е грешен.</string>
     <string name="connection_service_heading">Връзка с услугите</string>
     <string name="mdl_card_title">Шофьорска книжка</string>
     <string name="ehic_card_title">Европейска здравна карта</string>
@@ -629,5 +611,5 @@
     <string name="consent_controller_ehic">Лечебно заведение в ЕС</string>
     <string name="connection_device_lock_required">Задайте заключване на екрана на устройството, преди да променяте настройките за връзка.</string>
     <string name="connection_device_confirm_cancelled">Потвърждението на устройството беше отменено. Настройките за връзка не са променени.</string>
-    <string name="pin_device_confirm_cancelled">Потвърждението на устройството беше отменено. ПИН кодът не е променен.</string>
+    <string name="full_demo_only">Само с примерни данни</string>
 </resources>

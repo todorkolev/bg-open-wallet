@@ -23,6 +23,7 @@ body { margin: 0; }
 a { color: var(--accent); text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: .14em; }
 :focus-visible { outline: .18rem solid var(--focus); outline-offset: .18rem; }
+header :focus-visible { outline-color: #93c5fd; }
 .skip {
   position: absolute;
   inset: .5rem auto auto .5rem;

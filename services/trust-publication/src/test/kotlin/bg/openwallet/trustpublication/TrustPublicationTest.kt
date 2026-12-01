@@ -35,6 +35,9 @@ fun main(args: Array<String>) {
         "full-publication-refusals-ac14" to ::fullPublicationRefusals,
         "sealed-http-publication" to ::sealedHttpPublication,
         "jcs-edge-cases" to ::jcsEdgeCases,
+        "chain-page-verifier-validity-and-skew" to ::chainPageVerifierValidityAndSkew,
+        "trusted-time-rtt-and-teardown-bounds" to ::trustedTimeRttAndTeardownBounds,
+        "locked-chain-file-update-guards" to ::lockedChainFileUpdateGuards,
         "obligation-map-completeness" to ::obligationMapCompleteness,
     )
     val selected = if (args.isEmpty()) tests else {
@@ -793,6 +796,195 @@ private fun obligationMapCompleteness() {
     )
     val rows = Files.readAllLines(Path.of("services/trust-publication/verification-obligations.tsv"))
     check(rows.first() == "obligation\ttest" && rows.drop(1) == expected)
+}
+
+private fun chainPageVerifierValidityAndSkew() {
+    val env = TestEnvironment.create()
+    val genesis = env.anchors.current()
+    val genesisDigest = sha256Hex(genesis.compact.bytes())
+
+    fun makePage(objects: List<String>, firstSeq: Long, targetSeq: Long, targetDigest: String): ByteArray {
+        val node = JSON.createObjectNode()
+            .put("schema_version", 1)
+            .put("artifact_id", env.profile.trustedTime.artifactId)
+            .put("profile_id", env.context.profileId)
+            .put("run_id", env.context.runId)
+            .put("first_sequence", firstSeq)
+            .put("last_sequence", targetSeq)
+            .put("target_head_sequence", targetSeq)
+            .put("target_head_digest", targetDigest)
+            .put("has_more", false)
+            .set("objects", JSON.createArrayNode().also { arr -> objects.forEach(arr::add) })
+        return Jcs.encode(node)
+    }
+
+    fun signAnchor(sequence: Long, prevDigest: String, issuedAt: Instant, expiresAt: Instant): String =
+        signedTimeHead(env, sequence, prevDigest, issuedAt, expiresAt).compact.bytes().toString(StandardCharsets.US_ASCII)
+
+    val genesisStr = genesis.compact.bytes().toString(StandardCharsets.US_ASCII)
+
+    // 1. Future-skewed object beyond +5m must reject.
+    run {
+        env.clock.now = RUN_START.plus(Duration.ofMinutes(15))
+        val futureIssued = env.clock.now.plus(Duration.ofMinutes(env.profile.issuedAtSkewMinutes)).plusSeconds(1)
+        val obj = signAnchor(1L, genesisDigest, futureIssued, futureIssued.plus(Duration.ofHours(24)))
+        val digest = sha256Hex(obj.toByteArray(StandardCharsets.US_ASCII))
+        val page = makePage(listOf(genesisStr, obj), 0L, 1L, digest)
+        val recovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesisDigest, env.clock)
+        check(runCatching { recovery.accept(listOf(page), 1L, digest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    }
+
+    // 2. Non-finalized object with 744h validity instead of 24h must reject.
+    run {
+        env.clock.now = RUN_START.plus(Duration.ofMinutes(15))
+        val obj = signAnchor(1L, genesisDigest, env.clock.now, env.clock.now.plus(Duration.ofHours(env.profile.finalTeardownValidityHours)))
+        val digest = sha256Hex(obj.toByteArray(StandardCharsets.US_ASCII))
+        val page = makePage(listOf(genesisStr, obj), 0L, 1L, digest)
+        val recovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesisDigest, env.clock)
+        check(runCatching { recovery.accept(listOf(page), 1L, digest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    }
+
+    // 3. Object issued before context.runStart must reject.
+    run {
+        env.clock.now = RUN_START
+        val earlyGenesis = signAnchor(0L, env.profile.emptyChainValue, RUN_START.minusSeconds(1), RUN_START.minusSeconds(1).plus(Duration.ofHours(24)))
+        val earlyDigest = sha256Hex(earlyGenesis.toByteArray(StandardCharsets.US_ASCII))
+        val page = makePage(listOf(earlyGenesis), 0L, 0L, earlyDigest)
+        val recovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), earlyDigest, env.clock)
+        check(runCatching { recovery.accept(listOf(page), 0L, earlyDigest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    }
+
+    // 4. Object issued after context.teardown must reject.
+    run {
+        env.clock.now = TEARDOWN.plusSeconds(1)
+        val postTeardown = signAnchor(1L, genesisDigest, TEARDOWN.plusSeconds(1), TEARDOWN.plusSeconds(1).plus(Duration.ofHours(24)))
+        val digest = sha256Hex(postTeardown.toByteArray(StandardCharsets.US_ASCII))
+        val page = makePage(listOf(genesisStr, postTeardown), 0L, 1L, digest)
+        val recovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesisDigest, env.clock)
+        check(runCatching { recovery.accept(listOf(page), 1L, digest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    }
+
+    // 5. Finalized teardown object accepts 744h validity and rejects 24h validity.
+    run {
+        env.clock.now = TEARDOWN
+        val wrongTeardown = signAnchor(1L, genesisDigest, TEARDOWN, TEARDOWN.plus(Duration.ofHours(24)))
+        val wrongDigest = sha256Hex(wrongTeardown.toByteArray(StandardCharsets.US_ASCII))
+        val wrongPage = makePage(listOf(genesisStr, wrongTeardown), 0L, 1L, wrongDigest)
+        val wrongRecovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesisDigest, env.clock)
+        check(runCatching { wrongRecovery.accept(listOf(wrongPage), 1L, wrongDigest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+
+        val validTeardown = signAnchor(1L, genesisDigest, TEARDOWN, TEARDOWN.plus(Duration.ofHours(env.profile.finalTeardownValidityHours)))
+        val validDigest = sha256Hex(validTeardown.toByteArray(StandardCharsets.US_ASCII))
+        val validPage = makePage(listOf(genesisStr, validTeardown), 0L, 1L, validDigest)
+        val validRecovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesisDigest, env.clock)
+        check(validRecovery.accept(listOf(validPage), 1L, validDigest).sequence == 1L)
+    }
+}
+
+private fun trustedTimeRttAndTeardownBounds() {
+    // 1. Multi-second RTT (3s) on subsequent refresh must not trigger false-positive REFRESH_ROLLBACK,
+    //    while genuine backward drift exceeding RTT + 1s still rejects with REFRESH_ROLLBACK.
+    run {
+        val env = TestEnvironment.create()
+        val consumer = timeConsumer(env)
+        val head = env.anchors.current()
+        env.clock.now = RUN_START.plusSeconds(10)
+        val c1 = consumer.freshChallenge()
+        val p1 = env.refresh.refresh(refreshRequest(env, c1)).bytes()
+        consumer.verifyAndSeed(p1, c1, head, 0L, Duration.ofMillis(10).toNanos(), Duration.ofMillis(10).toNanos(), "boot-rtt")
+
+        // 5s later, client sends request at mono=5s, server stamps RUN_START+15s, response arrives after 3s RTT at mono=8s.
+        env.clock.now = RUN_START.plusSeconds(15)
+        val c2 = consumer.freshChallenge()
+        val p2 = env.refresh.refresh(refreshRequest(env, c2)).bytes()
+        val seed2 = consumer.verifyAndSeed(
+            p2, c2, head,
+            Duration.ofSeconds(5).toNanos(),
+            Duration.ofSeconds(8).toNanos(),
+            Duration.ofSeconds(8).toNanos(),
+            "boot-rtt",
+        )
+        check(seed2.signedUtc == RUN_START.plusSeconds(15))
+
+        // Genuine clock rollback: 10s later (mono=18s, priorAtCurrent=RUN_START+25s), RTT=3s (req=15s, resp=18s),
+        // server stamps RUN_START+20s -> upperBound = RUN_START+20s+3s+1s = RUN_START+24s <= RUN_START+25s -> REFRESH_ROLLBACK.
+        val c3 = consumer.freshChallenge()
+        env.clock.now = RUN_START.plusSeconds(20)
+        val p3 = env.refresh.refresh(refreshRequest(env, c3)).bytes()
+        env.clock.now = RUN_START.plusSeconds(25)
+        check(runCatching {
+            consumer.verifyAndSeed(
+                p3, c3, head,
+                Duration.ofSeconds(15).toNanos(),
+                Duration.ofSeconds(18).toNanos(),
+                Duration.ofSeconds(18).toNanos(),
+                "boot-rtt",
+            )
+        }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_ROLLBACK))
+    }
+
+    // 2. trustedNow() must reject with REFRESH_STALE at and after context.teardown even when head.expiresAt > teardown.
+    run {
+        val env = TestEnvironment.create()
+        val consumer = timeConsumer(env)
+        env.clock.now = TEARDOWN.minus(Duration.ofHours(1))
+        check(env.anchors.heartbeatIfDue())
+        val nearTeardownHead = env.anchors.current()
+        check(nearTeardownHead.expiresAt.isAfter(TEARDOWN))
+        val page = Jcs.encode(env.anchors.chainPage(0, nearTeardownHead.sequence))
+        val signedTime = TEARDOWN.minusSeconds(10)
+        env.clock.now = signedTime
+        val c = consumer.freshChallenge()
+        val p = env.refresh.refresh(refreshRequest(env, c)).bytes()
+        val baseMono = Duration.ofSeconds(1).toNanos()
+        consumer.verifyAndSeed(p, c, nearTeardownHead, 0L, baseMono, baseMono, "boot-td", chainPages = listOf(page))
+
+        val teardownMono = baseMono + Duration.ofSeconds(10).toNanos()
+        check(consumer.trustedNow(teardownMono - 1L, "boot-td", "LOW") == TEARDOWN.minusNanos(1))
+        check(runCatching { consumer.trustedNow(teardownMono, "boot-td", "LOW") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+        check(runCatching { consumer.trustedNow(teardownMono + 1_000_000L, "boot-td", "LOW") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+    }
+}
+
+private fun lockedChainFileUpdateGuards() {
+    val env = TestEnvironment.create()
+    val namespace = ProjectionNamespace(env.profile.trustedTime.artifactId, env.context.profileId, RUN_ID)
+    val state = requireNotNull(env.timePersistence.load(namespace))
+    val dir = Files.createTempDirectory("bgow-locked-chain-guard-")
+    try {
+        // 1. Symlink swapped at chain path after FileChainPersistence construction must reject on update().
+        val symlinkPath = dir.resolve("chain-symlink.json")
+        val targetPath = dir.resolve("real-target.json")
+        Files.writeString(targetPath, "{}")
+        val symlinkStore = FileChainPersistence(symlinkPath)
+        Files.createSymbolicLink(symlinkPath, targetPath)
+        check(runCatching { symlinkStore.compareAndSwap(namespace, null, null, state) }.isFailure) {
+            "LockedChainFile.update() followed a symbolic link"
+        }
+
+        // 2. Oversized file (> 64 MiB) at chain path must reject on both load() and update().
+        val oversizedPath = dir.resolve("chain-oversized.json")
+        val oversizedStore = FileChainPersistence(oversizedPath)
+        java.nio.channels.FileChannel.open(
+            oversizedPath,
+            java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.WRITE,
+        ).use { channel ->
+            channel.write(java.nio.ByteBuffer.wrap(byteArrayOf(0)), 67_108_864L)
+        }
+        check(Files.size(oversizedPath) > 67_108_864L)
+        check(runCatching { oversizedStore.load(namespace) }.isFailure) {
+            "LockedChainFile.read() read a file exceeding 64 MiB"
+        }
+        check(runCatching { oversizedStore.compareAndSwap(namespace, null, null, state) }.isFailure) {
+            "LockedChainFile.update() read a file exceeding 64 MiB"
+        }
+    } finally {
+        Files.list(dir).use { paths -> paths.forEach(Files::deleteIfExists) }
+        Files.deleteIfExists(dir)
+    }
 }
 
 private fun refreshRequest(env: TestEnvironment, challenge: String): ByteArray = Jcs.encode(JSON.createObjectNode()

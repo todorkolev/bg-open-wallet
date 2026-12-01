@@ -41,7 +41,6 @@ internal class SyntheticDemoGateway(
         WalletSnapshot(
             activation.progress, data.wallet.credentials.map(StoredCredential::project), data.history, data.quarantine,
             unitKeys(data.wallet).map(::WalletUnitSummary), data.wallet.full.migrationPreferences, data.wallet.full.migrationReceipt,
-            hasPaymentPin = data.wallet.full.paymentPinHash != null,
         )
     }
 

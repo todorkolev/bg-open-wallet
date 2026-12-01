@@ -8,6 +8,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /** Synthetic-only implementation of the CTR-003 authentic-source boundary. */
@@ -105,13 +106,21 @@ class SyntheticAuthenticSourceAdapter private constructor(
             AdapterDecision.accepted(result, snapshotBytes)
         } catch (_: IllegalArgumentException) {
             AdapterDecision.refused("PERSISTENCE_CONFLICTING_REPLAY")
+        } catch (_: IllegalStateException) {
+            AdapterDecision.refused("PERSISTENCE_CAPACITY_EXCEEDED")
         }
     }
 
     fun validateResult(request: LookupEnvelope, result: DecisionEnvelope): AdapterDecision {
         validateLookupEnvelope(request)?.let { return AdapterDecision.refused(it) }
         validateDecisionEnvelope(result)?.let { return AdapterDecision.refused(it) }
+        if (!clock().isBefore(request.payload.freshUntil)) {
+            return AdapterDecision.refused("SOURCE_RESULT_STALE")
+        }
         if (result.binding != request.binding) {
+            return AdapterDecision.refused("SOURCE_ENVELOPE_BINDING_MISMATCH")
+        }
+        if (result.messageId != request.messageId) {
             return AdapterDecision.refused("SOURCE_ENVELOPE_BINDING_MISMATCH")
         }
         if (result.payload.transactionId != request.payload.transactionId) {
@@ -477,11 +486,11 @@ object SyntheticRegistry {
             "issuing_authority" to AUTHORITY,
             "issuing_country" to "BG",
             "portrait" to "data:image/jpeg;base64,/9j/20JHT1dfU1lOVEhFVElDX0pQRUf/2Q==",
-            "personal_administrative_number" to "SYN-PAN-%04d".format(ordinal),
+            "personal_administrative_number" to String.format(Locale.ROOT, "SYN-PAN-%04d", ordinal),
         )
         val version = "SYN-REC-V1-$ordinal"
         SyntheticRecord(
-            sourceId = "SYN-PERSON-%04d".format(ordinal),
+            sourceId = String.format(Locale.ROOT, "SYN-PERSON-%04d", ordinal),
             sourceRecordVersion = version,
             authority = AUTHORITY,
             retrievedAt = RETRIEVED_AT,
@@ -551,24 +560,40 @@ data class PersistedResult(
     }
 }
 
-class BoundedResultStore(private val clock: () -> Instant) {
+class BoundedResultStore(
+    private val clock: () -> Instant,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
     private val values = ConcurrentHashMap<String, PersistedResult>()
+    private val capacityLock = Any()
 
     fun put(key: String, value: PersistedResult) {
         require(value.expiresAt <= value.createdAt.plus(Duration.ofMinutes(15)))
-        values.compute(key) { _, existing ->
-            if (existing == null) {
-                value
-            } else {
-                require(
-                    existing.transactionId == value.transactionId &&
-                        existing.sourceProfileId == value.sourceProfileId &&
-                        existing.sourceSchemaVersion == value.sourceSchemaVersion &&
-                        existing.authorizationDigest == value.authorizationDigest &&
-                        existing.issuanceBindingDigest == value.issuanceBindingDigest &&
-                        existing.provenanceDigest == value.provenanceDigest,
-                ) { "conflicting transaction replay" }
-                existing
+        synchronized(capacityLock) {
+            if (!values.containsKey(key) && values.size >= maxEntries) {
+                purgeExpired()
+                if (values.size >= maxEntries) {
+                    throw IllegalStateException("result store capacity exceeded")
+                }
+            }
+            values.compute(key) { _, existing ->
+                if (existing == null) {
+                    value
+                } else {
+                    require(
+                        existing.transactionId == value.transactionId &&
+                            existing.sourceProfileId == value.sourceProfileId &&
+                            existing.sourceSchemaVersion == value.sourceSchemaVersion &&
+                            existing.authorizationDigest == value.authorizationDigest &&
+                            existing.issuanceBindingDigest == value.issuanceBindingDigest &&
+                            existing.provenanceDigest == value.provenanceDigest,
+                    ) { "conflicting transaction replay" }
+                    existing
+                }
             }
         }
     }
@@ -578,10 +603,21 @@ class BoundedResultStore(private val clock: () -> Instant) {
     fun delete(key: String): Boolean = values.remove(key) != null
 
     fun purgeExpired(): Int {
-        val before = values.size
         val now = clock()
-        values.entries.removeIf { !now.isBefore(it.value.expiresAt) }
-        return before - values.size
+        var removed = 0
+        values.entries.removeIf { entry ->
+            if (!now.isBefore(entry.value.expiresAt) && values.remove(entry.key, entry.value)) {
+                removed += 1
+                true
+            } else {
+                false
+            }
+        }
+        return removed
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ENTRIES: Int = 4096
     }
 }
 

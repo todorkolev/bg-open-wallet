@@ -104,10 +104,26 @@ const ROUTES: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze(
 
 export const ACTIVE_ROUTE_IDS: readonly string[] = Object.freeze(Object.keys(ROUTES));
 
+export class VerifierClientError extends Error {
+  readonly code: string;
+
+  constructor(code: string) {
+    super(code);
+    this.name = "VerifierClientError";
+    this.code = code;
+  }
+}
+
+export interface RpVerifierClientOptions {
+  readonly maxReplayTombstones?: number;
+}
+
 const FULL_ROUTES: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
   BROWSER_INTERMEDIARY: new Set(["given_name", "member"]),
   AGE_AT_LEAST_18_V1: new Set(["age_at_least_18"]),
   SYNTHETIC_TS12_SCA: new Set<string>(),
+  SYNTHETIC_MDL_CAR_RENTAL: new Set(["driving_privileges", "document_number", "expiry_date"]),
+  SYNTHETIC_EHIC_HEALTH: new Set(["personal_administrative_number", "document_number", "authentic_source", "ending_date"]),
 });
 
 function requireGuardProfile(profile: SessionGuardProfile): void {
@@ -185,6 +201,7 @@ interface BoundRequest {
 }
 
 const MAX_GUARD_BINDINGS = 4_096;
+export const MAX_REPLAY_TOMBSTONES = 65_536;
 const GUARD_BINDINGS = new WeakMap<SessionGuard, Map<string, BoundRequest>>();
 const GUARD_IN_FLIGHT = new WeakMap<SessionGuard, Set<string>>();
 const GUARD_EXPIRED = new WeakMap<SessionGuard, Map<string, number>>();
@@ -228,15 +245,16 @@ function recordReplayTombstone(
   id: string,
   anchorMs: number,
   nowMs: number,
+  maxReplayTombstones: number,
 ): void {
+  pruneExpiredTombstones(expired, nowMs);
   const replayTtlMs = guard.profile.replayTtlSeconds * 1000;
   const untilMs = Math.max(anchorMs, nowMs) + replayTtlMs;
-  if (expired.has(id)) expired.delete(id);
-  while (expired.size >= MAX_GUARD_BINDINGS) {
-    const oldest = expired.keys().next().value;
-    if (oldest === undefined) break;
-    expired.delete(oldest);
+  const alreadyPresent = expired.has(id);
+  if (!alreadyPresent && expired.size >= maxReplayTombstones) {
+    throw new VerifierClientError("REPLAY_GUARD_CAPACITY_EXCEEDED");
   }
+  if (alreadyPresent) expired.delete(id);
   expired.set(id, untilMs);
 }
 
@@ -246,8 +264,9 @@ function recordExpiredBinding(
   id: string,
   expiresAtMs: number,
   nowMs: number,
+  maxReplayTombstones: number,
 ): void {
-  recordReplayTombstone(guard, expired, id, expiresAtMs, nowMs);
+  recordReplayTombstone(guard, expired, id, expiresAtMs, nowMs, maxReplayTombstones);
   try {
     guard.consume(id);
   } catch {
@@ -261,12 +280,13 @@ function pruneExpiredBindings(
   expired: Map<string, number>,
   inFlight: Set<string>,
   nowMs: number,
+  maxReplayTombstones: number,
 ): void {
   pruneExpiredTombstones(expired, nowMs);
   for (const [id, entry] of bindings) {
     if (!inFlight.has(id) && entry.expiresAtMs <= nowMs) {
+      recordExpiredBinding(guard, expired, id, entry.expiresAtMs, nowMs, maxReplayTombstones);
       bindings.delete(id);
-      recordExpiredBinding(guard, expired, id, entry.expiresAtMs, nowMs);
     }
   }
 }
@@ -275,16 +295,23 @@ export class RpVerifierClient {
   private readonly transport: VerifierTransport;
   private readonly guard: SessionGuard;
   private readonly now: () => number;
+  private readonly maxReplayTombstones: number;
 
   constructor(
     transport: VerifierTransport,
     guard: SessionGuard,
     now: () => number = Date.now,
+    options?: RpVerifierClientOptions,
   ) {
     requireGuardProfile(guard.profile);
+    const maxReplayTombstones = options?.maxReplayTombstones ?? MAX_REPLAY_TOMBSTONES;
+    if (!Number.isSafeInteger(maxReplayTombstones) || maxReplayTombstones < 1) {
+      throw new VerifierClientError("REPLAY_GUARD_CAPACITY_INVALID");
+    }
     this.transport = transport;
     this.guard = guard;
     this.now = now;
+    this.maxReplayTombstones = maxReplayTombstones;
   }
 
   async start(request: StartRequest): Promise<StartResponse> {
@@ -310,12 +337,15 @@ export class RpVerifierClient {
     const bindings = guardBindingsFor(this.guard);
     const inFlight = guardInFlightFor(this.guard);
     const expired = guardExpiredFor(this.guard);
-    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs);
+    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs, this.maxReplayTombstones);
     if (bindings.has(response.requestId) || inFlight.has(response.requestId) || expired.has(response.requestId)) {
       throw new Error("DUPLICATE_REQUEST_BINDING_REJECTED");
     }
     if (bindings.size >= MAX_GUARD_BINDINGS) {
       throw new Error("SESSION_GUARD_CAPACITY_EXCEEDED");
+    }
+    if (expired.size >= this.maxReplayTombstones) {
+      throw new VerifierClientError("REPLAY_GUARD_CAPACITY_EXCEEDED");
     }
     const requestTtlMs = this.guard.profile.requestTtlSeconds * 1000;
     const resultTtlMs = this.guard.profile.resultTtlSeconds * 1000;
@@ -342,12 +372,15 @@ export class RpVerifierClient {
     const bindings = guardBindingsFor(this.guard);
     const expired = guardExpiredFor(this.guard);
     const nowMs = this.now();
-    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs);
+    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs, this.maxReplayTombstones);
     if (expired.has(requestId)) {
       throw new Error("RESULT_BINDING_REJECTED");
     }
     if (typeof this.guard.isActive === "function" && !this.guard.isActive(requestId)) {
       throw new Error("RESULT_BINDING_REJECTED");
+    }
+    if (expired.size >= this.maxReplayTombstones) {
+      throw new VerifierClientError("REPLAY_GUARD_CAPACITY_EXCEEDED");
     }
     const bound = bindings.get(requestId);
     inFlight.add(requestId);
@@ -355,8 +388,8 @@ export class RpVerifierClient {
       const response = await this.transport.takeResult(requestId);
       const completedAtMs = this.now();
       if (bound && bound.expiresAtMs <= completedAtMs) {
+        recordExpiredBinding(this.guard, expired, requestId, bound.expiresAtMs, completedAtMs, this.maxReplayTombstones);
         bindings.delete(requestId);
-        recordExpiredBinding(this.guard, expired, requestId, bound.expiresAtMs, completedAtMs);
         throw new Error("RESULT_BINDING_REJECTED");
       }
       if (typeof response !== "object" || response === null || Array.isArray(response)) {
@@ -393,9 +426,13 @@ export class RpVerifierClient {
           }
         }
       }
+      pruneExpiredTombstones(expired, completedAtMs);
+      if (!expired.has(requestId) && expired.size >= this.maxReplayTombstones) {
+        throw new VerifierClientError("REPLAY_GUARD_CAPACITY_EXCEEDED");
+      }
       this.guard.consume(requestId);
       bindings.delete(requestId);
-      recordReplayTombstone(this.guard, expired, requestId, bound?.expiresAtMs ?? completedAtMs, completedAtMs);
+      recordReplayTombstone(this.guard, expired, requestId, bound?.expiresAtMs ?? completedAtMs, completedAtMs, this.maxReplayTombstones);
       const result: RpResult = {
         requestId,
         outcome,

@@ -312,9 +312,6 @@
     <string name="full_payment_authenticated">Transaction confirmed in the wallet</string>
     <string name="full_payment_simulated">Simulated provider result: request accepted.</string>
     <string name="full_payment_simulate">Check simulated provider result</string>
-    <string name="full_pin">Wallet PIN</string>
-    <string name="full_pin_locked">PIN attempts are temporarily locked. Try again in 10 minutes.</string>
-    <string name="full_pin_invalid">Enter exactly 6 digits for your PIN.</string>
     <string name="payment_device_lock_required">Enable screen lock or biometrics in Android Settings to confirm transactions.</string>
     <string name="device_security_heading">Device security</string>
     <string name="device_security_body">Payments, data sharing, and sensitive actions are protected by your device\'s built-in biometrics and screen lock (fingerprint, face unlock, PIN, or pattern).</string>
@@ -322,19 +319,6 @@
     <string name="device_security_inactive">Screen lock is not set</string>
     <string name="device_security_enable_hint">Turn on screen lock or biometrics in Android Settings to authorize payments and protected actions.</string>
     <string name="error_device_auth_title">Confirmation problem</string>
-    <string name="pin_setup_title">Set your wallet PIN</string>
-    <string name="pin_setup_body">Choose a personal 6-digit PIN to confirm transactions. You can change it anytime in Settings.</string>
-    <string name="pin_setup_action">Set PIN</string>
-    <string name="pin_change">Change PIN</string>
-    <string name="pin_current_label">Current 6-digit PIN</string>
-    <string name="pin_new_label">New 6-digit PIN</string>
-    <string name="pin_confirm_label">Confirm 6-digit PIN</string>
-    <string name="pin_save">Save PIN</string>
-    <string name="pin_saved">Your wallet PIN has been saved.</string>
-    <string name="pin_mismatch">The entered PINs do not match.</string>
-    <string name="pin_status_configured">Your personal 6-digit PIN is set.</string>
-    <string name="pin_status_unset">You have not set a personal 6-digit PIN yet.</string>
-    <string name="pin_digits_entered">%1$d of 6 digits entered</string>
     <string name="full_bad_signature">The request signature is invalid.</string>
     <string name="full_altered_payment">The transaction details changed after review.</string>
     <string name="full_factors_failed">Device verification could not be completed. Try again.</string>
@@ -530,7 +514,6 @@
         <item quantity="one">%1$d field</item>
         <item quantity="other">%1$d fields</item>
     </plurals>
-    <string name="error_pin_title">PIN problem</string>
     <string name="error_connection_title">Connection problem</string>
     <string name="error_action_unavailable">Action unavailable</string>
     <string name="passphrase_show">Show</string>
@@ -573,7 +556,6 @@
     <string name="full_device_enrolled_body">Your account now has 2 active devices with independent keys.</string>
     <string name="migration_same_device_test">Test import on this device</string>
     <string name="migration_digest_invalid_hex">Use only letters A–F and digits 0–9.</string>
-    <string name="pin_current_incorrect">Current PIN is incorrect.</string>
     <string name="connection_service_heading">Service connection</string>
     <string name="mdl_card_title">Driving licence</string>
     <string name="ehic_card_title">European Health Card</string>
@@ -629,5 +611,5 @@
     <string name="consent_controller_ehic">EU healthcare provider</string>
     <string name="connection_device_lock_required">Set a device screen lock before editing service connection settings.</string>
     <string name="connection_device_confirm_cancelled">Device confirmation was cancelled. Service connection settings were not changed.</string>
-    <string name="pin_device_confirm_cancelled">Device confirmation was cancelled. Your PIN was not changed.</string>
+    <string name="full_demo_only">Sample data only</string>
 </resources>

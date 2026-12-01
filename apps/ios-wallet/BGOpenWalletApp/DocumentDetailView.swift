@@ -22,8 +22,10 @@ struct DocumentDetailView: View {
                     }
                     let issuer = item.issuerLocalizationKey.map { walletText($0, language, fallback: item.issuer) }
                     WalletField(key: "field.issuer", value: issuer ?? item.issuer)
-                    WalletField(key: "field.issued", value: item.issuedAt.formatted(date: .abbreviated, time: .shortened))
-                    WalletField(key: "field.expires", value: item.expires.formatted(date: .abbreviated, time: .shortened))
+                    WalletField(key: "field.issued",
+                                value: item.issuedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(walletLocale(language))))
+                    WalletField(key: "field.expires",
+                                value: item.expires.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(walletLocale(language))))
                     if item.kind == .ehic {
                         WalletStatus(key: "ehic.offline", icon: "wifi.slash", tint: WalletTheme.ehicEnd)
                     }
@@ -51,10 +53,13 @@ struct DocumentDetailView: View {
                 if item.kind == .pid {
                     pidAgeSection
                 }
-                if item.receipt != nil || !item.formats.isEmpty || item.kind == .age {
+                if item.receipt != nil || !item.formats.isEmpty || item.kind == .age || item.issuerLocalizationKey != nil {
                     WalletCard {
                         DisclosureGroup(walletText("details.technical", language)) {
                             VStack(alignment: .leading, spacing: 12) {
+                                if item.issuerLocalizationKey != nil {
+                                    WalletField(key: "field.issuerHost", value: item.issuer)
+                                }
                                 if !item.formats.isEmpty {
                                     WalletField(key: "field.format", value: item.formats.joined(separator: " + "))
                                 }

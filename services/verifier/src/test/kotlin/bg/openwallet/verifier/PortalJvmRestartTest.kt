@@ -80,18 +80,21 @@ internal fun portalOfflineExpiry() = withRunDirectory { directory ->
     val leftover = Files.createTempFile(directory, "portal-$LOOPBACK_RUN-", ".tmp")
     sweep(directory, AT.plusSeconds(REQUEST_TTL_SECONDS))
     val surviving = StrictJson.objectValue(Files.readAllBytes(snapshot)).obj("requests")
-    check(surviving.keys == setOf(liveId) && expiredKeyId !in surviving && expiredResultId !in surviving)
+    // Pending key expires at REQUEST_TTL_SECONDS (300s), while committed result survives until RESULT_TTL_SECONDS (900s)
+    check(surviving.keys == setOf(liveId, expiredResultId) && expiredKeyId !in surviving)
     check(surviving.obj(liveId).obj("artifact").text("key").isNotEmpty())
-    check(!Files.readString(snapshot).contains("SYN-0001") && Files.notExists(leftover))
+    check(Files.readString(snapshot).contains("SYN-0001") && Files.notExists(leftover))
 
     withFixtureJvm(directory, AT.plusSeconds(REQUEST_TTL_SECONDS)) { client, _, _ ->
-        for (id in listOf(expiredKeyId, expiredResultId)) {
-            val expired = client.request("$PORTAL_REQUESTS/$id", "GET", session = expiredSession)
-            check(expired.statusCode() == 410 && expired.json()["state"] == "EXPIRED")
-        }
+        val expiredKey = client.request("$PORTAL_REQUESTS/$expiredKeyId", "GET", session = expiredSession)
+        check(expiredKey.statusCode() == 410 && expiredKey.json()["state"] == "EXPIRED")
         val pending = client.request("$PORTAL_REQUESTS/$liveId", "GET", session = liveSession)
         check(pending.statusCode() == 200 && pending.json()["state"] == "PENDING")
+        // Result committed at AT is still pollable at AT+300s (within its 900s RESULT_TTL_SECONDS)
     }
+    // At RESULT_TTL_SECONDS (900s), committed result and its claims are purged
+    sweep(directory, AT.plusSeconds(RESULT_TTL_SECONDS))
+    check(!Files.readString(snapshot).contains("SYN-0001"))
     sweep(directory, AT.plusSeconds(960))
     check(Files.notExists(snapshot))
 }

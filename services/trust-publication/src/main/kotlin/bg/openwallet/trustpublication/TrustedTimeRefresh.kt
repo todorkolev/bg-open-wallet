@@ -165,7 +165,8 @@ class TrustedTimeConsumer(
                 if (currentMonotonicNanos < prior.seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_REBOOT)
                 if (responseMonotonicNanos < prior.seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_ROLLBACK)
                 val priorAtCurrent = prior.seed.signedUtc.plusNanos(currentMonotonicNanos - prior.seed.monotonicReadingNanos)
-                if (serverTime < prior.seed.signedUtc || verificationUtc.plusSeconds(1) <= priorAtCurrent) reject(RefusalCode.REFRESH_ROLLBACK)
+                val upperBoundAtCurrent = serverTime.plusNanos(currentMonotonicNanos - requestMonotonicNanos).plusSeconds(1)
+                if (serverTime < prior.seed.signedUtc || upperBoundAtCurrent <= priorAtCurrent) reject(RefusalCode.REFRESH_ROLLBACK)
             }
             val previousDigest = anchorPayload.text("previous_digest")
             val head = if (chainPages.isNotEmpty()) {
@@ -220,7 +221,7 @@ class TrustedTimeConsumer(
         }
         if (elapsed.isNegative || elapsed > maximum) reject(RefusalCode.REFRESH_STALE)
         val now = seed.signedUtc.plus(elapsed)
-        if (now >= current.head.expiresAt) reject(RefusalCode.REFRESH_STALE)
+        if (now >= current.head.expiresAt || now >= context.teardown) reject(RefusalCode.REFRESH_STALE)
         return now
     }
 

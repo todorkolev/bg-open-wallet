@@ -650,3 +650,135 @@ internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
         serverThread.join(5_000)
     }
 }
+
+internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val definition = requireNotNull(catalogue.static("supply-chain-tool-signer"))
+    val issuerBroker = TypedKeyBroker("infra-01-issuer", catalogue)
+    val issuer = issuerBroker.provisionStaticCatalogue()
+    val now = Instant.now()
+    val root = CertificateFactory.getInstance("X.509")
+        .generateCertificate(issuer.trustRootDer().inputStream()) as X509Certificate
+    val ownerSpiffe = "spiffe://bg-open-wallet.test/${definition.serviceOwner.lowercase()}"
+    val owner = issuer.issueTlsIdentity(
+        WorkloadSvidLeafProfile(listOf(ownerSpiffe), now.minusSeconds(60), now.plusSeconds(3600)),
+    )
+    val approver = TestOperatorApprover()
+    val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    val spki = keyPair.public.encoded
+    val expectedVersion = definition.keyId + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(
+        java.security.MessageDigest.getInstance("SHA-256").digest(spki),
+    )
+
+    var failDestroy = true
+    var destroyAttempts = 0
+    val fakeToken = object : SoftHsmToken() {
+        override fun requireAbsent(keyId: String) {}
+        override fun provisionP256(keyId: String): ByteArray = spki.clone()
+        override fun destroyPrivateRetainingPublic(keyId: String) {
+            destroyAttempts++
+            if (failDestroy) {
+                throw java.security.GeneralSecurityException("simulated C_DestroyObject PKCS11 failure")
+            }
+        }
+        override fun close() {}
+    }
+
+    val stateRoot = Files.createTempDirectory("bgow-infra01-pkcs11-")
+    try {
+        Pkcs11KeyBroker(
+            catalogue = catalogue,
+            domain = definition.domain,
+            token = fakeToken,
+            trustRoot = root,
+            runId = null,
+            operatorApprovalKeys = approver.publicKeys,
+            tokenStateRoot = stateRoot,
+        ).use { pkcs11Broker ->
+            pkcs11Broker.provisionStaticCatalogue()
+            check(pkcs11Broker.status(definition.keyId) == KeyStatus.CURRENT) {
+                "provisioned static key must start CURRENT"
+            }
+            val keyDigest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(definition.keyId.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val stateFile = stateRoot.resolve(".bgow-static").resolve("$keyDigest.state")
+            check(Files.readAllLines(stateFile).last() == KeyStatus.CURRENT.name) {
+                "persisted static history must start CURRENT"
+            }
+
+            // 1. Failing destroyPrivateRetainingPublic must return AUTHENTICATION_FAILED refusal
+            //    and MUST NOT prematurely mark status or persisted history DESTROYED.
+            val failureApprovals = approver.custodianChecker(
+                "DESTROY", definition.domain, definition.keyId, "", expectedVersion, now,
+            )
+            val refusal = runCatching {
+                pkcs11Broker.destroy(owner.svid, definition.keyId, definition.domain, failureApprovals)
+            }.exceptionOrNull() as? KeyBrokerRefusalException
+            check(refusal?.reason == KeyBrokerRefusalReason.AUTHENTICATION_FAILED) {
+                "destroy failure did not produce AUTHENTICATION_FAILED refusal: $refusal"
+            }
+            check(destroyAttempts == 1) { "expected one token destroy attempt, got $destroyAttempts" }
+            check(pkcs11Broker.status(definition.keyId) == KeyStatus.CURRENT) {
+                "static key was prematurely marked ${pkcs11Broker.status(definition.keyId)} after token destroy failure"
+            }
+            check(Files.readAllLines(stateFile).last() == KeyStatus.CURRENT.name) {
+                "persisted static history was prematurely overwritten to ${Files.readAllLines(stateFile).last()}"
+            }
+
+            // 2. Subsequent retry once token succeeds marks status and persisted history DESTROYED.
+            failDestroy = false
+            val retryApprovals = approver.custodianChecker(
+                "DESTROY", definition.domain, definition.keyId, "", expectedVersion, now,
+            )
+            check(pkcs11Broker.destroy(owner.svid, definition.keyId, definition.domain, retryApprovals)) {
+                "destroy retry did not succeed after token recovered"
+            }
+            check(destroyAttempts == 2) { "expected second token destroy attempt, got $destroyAttempts" }
+            check(pkcs11Broker.status(definition.keyId) == KeyStatus.DESTROYED) {
+                "static key must be DESTROYED after successful token destroy"
+            }
+            check(Files.readAllLines(stateFile).last() == KeyStatus.DESTROYED.name) {
+                "persisted static history must record DESTROYED after successful token destroy"
+            }
+        }
+
+        // 3. BrokerRpcServer must catch checked exceptions from operations without crashing the listener.
+        var throwChecked = true
+        val serverIdentity = issuer.issueTlsIdentity(
+            WorkloadSvidLeafProfile(listOf("spiffe://bg-open-wallet.test/ops-keys"), now.minusSeconds(60), now.plusSeconds(3600)),
+        )
+        val flakyOperations = object : OpaqueKeyOperations by issuerBroker {
+            override fun status(keyId: String): KeyStatus? {
+                if (throwChecked) throw java.security.GeneralSecurityException("simulated checked provider failure")
+                return issuerBroker.status(keyId)
+            }
+        }
+        val rpcServer = BrokerRpcServer(
+            testTlsContext(serverIdentity, root),
+            InetSocketAddress("127.0.0.1", 0),
+            flakyOperations,
+        )
+        val serverThread = Thread { runCatching { rpcServer.serve() } }
+        serverThread.start()
+        try {
+            val client = RemoteKeyBrokerClient(
+                testTlsContext(owner, root),
+                InetSocketAddress("127.0.0.1", rpcServer.localPort()),
+                "spiffe://bg-open-wallet.test/ops-keys",
+            )
+            check(runCatching { client.status(definition.keyId) }.isFailure) {
+                "checked exception from backend should fail the current RPC call"
+            }
+            throwChecked = false
+            check(client.status(definition.keyId) == KeyStatus.CURRENT) {
+                "BrokerRpcServer stopped serving after a checked exception on an earlier peer"
+            }
+        } finally {
+            rpcServer.close()
+            serverThread.join(5_000)
+        }
+    } finally {
+        Files.walk(stateRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}

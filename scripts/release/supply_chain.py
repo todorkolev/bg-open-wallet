@@ -530,8 +530,12 @@ def validate_trivy_feed_layer(
     contract = feed_contract(root)
     if feed_id not in contract["oci_feeds"]:
         raise CanonicalError(f"{feed_id!r} has no Trivy feed layer contract")
-    archive = _single_gzip_member(layer_raw, "Trivy feed layer")
     rules = contract["oci_archive"]
+    max_bytes = min(
+        rules["maximum_total_uncompressed_bytes"],
+        int(len(layer_raw) * rules["maximum_compression_ratio"]),
+    )
+    archive = _single_gzip_member(layer_raw, "Trivy feed layer", max_bytes=max_bytes)
     if len(archive) > rules["maximum_total_uncompressed_bytes"]:
         raise CanonicalError("Trivy feed archive exceeds its uncompressed bound")
     if len(layer_raw) and len(archive) / len(layer_raw) > rules["maximum_compression_ratio"]:
@@ -686,15 +690,41 @@ def _safe_archive_member(path: str, label: str) -> None:
         raise CanonicalError(f"{label}: unsafe archive path")
 
 
-def _single_gzip_member(raw: bytes, label: str) -> bytes:
+def _single_gzip_member(raw: bytes, label: str, *, max_bytes: int) -> bytes:
+    if max_bytes < 0:
+        raise CanonicalError(f"{label}: invalid uncompressed byte bound")
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    decoded = bytearray()
+    chunk_size = 65536
     try:
-        result = decompressor.decompress(raw) + decompressor.flush()
+        offset = 0
+        while offset < len(raw):
+            chunk = raw[offset : offset + chunk_size]
+            offset += len(chunk)
+            remaining = max_bytes - len(decoded)
+            decoded.extend(decompressor.decompress(chunk, remaining + 1))
+            if len(decoded) > max_bytes or decompressor.unconsumed_tail:
+                raise CanonicalError(
+                    f"{label}: uncompressed output exceeds its {max_bytes}-octet bound"
+                )
+            if decompressor.eof:
+                if decompressor.unused_data or offset < len(raw):
+                    raise CanonicalError(
+                        f"{label}: expected exactly one complete gzip member"
+                    )
+                break
+        if not decompressor.eof or decompressor.unused_data:
+            raise CanonicalError(f"{label}: expected exactly one complete gzip member")
+        tail = decompressor.flush()
+        if tail:
+            decoded.extend(tail)
+            if len(decoded) > max_bytes:
+                raise CanonicalError(
+                    f"{label}: uncompressed output exceeds its {max_bytes}-octet bound"
+                )
     except zlib.error as error:
         raise CanonicalError(f"{label}: invalid gzip bytes: {error}") from error
-    if not decompressor.eof or decompressor.unused_data:
-        raise CanonicalError(f"{label}: expected exactly one complete gzip member")
-    return result
+    return bytes(decoded)
 
 
 def _validate_json_schema(

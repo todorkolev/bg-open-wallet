@@ -79,7 +79,7 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
             if isinstance(mount, str):
                 if "docker.sock" in mount or mount.startswith("/"):
                     raise PolicyError("COMPOSE-HOST", f"{name} receives a host path or Docker socket")
-                if name != "tls-edge" or mount != "edge-token-state:/run/bgow-token":
+                if name != "tls-edge" or mount != "edge-token-state:/var/lib/softhsm/tokens":
                     raise PolicyError("COMPOSE-HOST", f"{name} declares an unauthorized volume mount")
             else:
                 raise PolicyError("COMPOSE-HOST", f"{name} declares a non-canonical or host volume mount")
@@ -128,10 +128,16 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
             "Compose client does not carry the exact split-zone resolver",
         )
     secret_mounts = edge.get("secrets", [])
-    if secret_mounts != [{"source": "edge-pin", "target": "edge-pin", "uid": "65532", "gid": "65532", "mode": 0o600}]:
-        raise PolicyError("COMPOSE-PIN", "edge PIN is not the sole 0600 secret")
-    if "/run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532" not in edge.get("tmpfs", []):
-        raise PolicyError("COMPOSE-PIN", "edge PIN staging tmpfs is absent")
+    if secret_mounts != [{"source": "edge-pin", "target": "transport-edge-pin", "uid": "65532", "gid": "65532", "mode": 0o600}]:
+        raise PolicyError("COMPOSE-PIN", "edge PIN is not the sole 0600 transport-edge-pin secret")
+    required_tmpfs = [
+        "/run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532",
+        "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532",
+        "/var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532",
+        "/var/lib/softhsm:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=65532,gid=65532",
+    ]
+    if edge.get("tmpfs") != required_tmpfs:
+        raise PolicyError("COMPOSE-PIN", "edge tmpfs mounts for PIN staging, nginx runtime, and SoftHSM drifted")
     validate_client_resolver_declarations(value)
     return value
 

@@ -69,7 +69,7 @@ class Ts12Catalogue(schemas: Map<Ts12TransactionType, ByteArray>) {
         val length = value.codePointCount(0, value.length)
         return length >= (schema["minLength"]?.asInt() ?: 0) &&
             length <= (schema["maxLength"]?.asInt() ?: Int.MAX_VALUE) &&
-            (schema["pattern"]?.let { Regex(it.asString()).containsMatchIn(value) } ?: true) &&
+            (schema["pattern"]?.let { compileJsonSchemaPattern(it.asString()).containsMatchIn(value) } ?: true) &&
             when (schema["format"]?.asString()) {
                 "date-time" -> runCatching { OffsetDateTime.parse(value) }.isSuccess
                 "uri" -> runCatching { URI(value).isAbsolute }.getOrDefault(false)
@@ -77,4 +77,35 @@ class Ts12Catalogue(schemas: Map<Ts12TransactionType, ByteArray>) {
                 else -> error("unsupported pinned TS12 string format")
             }
     }
+}
+
+private fun compileJsonSchemaPattern(pattern: String): Regex {
+    val out = StringBuilder(pattern.length + 4)
+    var escaped = false
+    var inCharClass = false
+    for (ch in pattern) {
+        if (escaped) {
+            out.append(ch)
+            escaped = false
+            continue
+        }
+        when (ch) {
+            '\\' -> {
+                out.append(ch)
+                escaped = true
+            }
+            '[' -> {
+                inCharClass = true
+                out.append(ch)
+            }
+            ']' -> {
+                inCharClass = false
+                out.append(ch)
+            }
+            '^' -> if (inCharClass) out.append(ch) else out.append("\\A")
+            '$' -> if (inCharClass) out.append(ch) else out.append("\\z")
+            else -> out.append(ch)
+        }
+    }
+    return Regex(out.toString())
 }

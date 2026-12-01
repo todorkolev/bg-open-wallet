@@ -189,7 +189,14 @@ class RpRegistryService(
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         }
         val effectiveAt = instant(body, "effective_at")
-        if (effectiveAt != clock.instant().truncatedTo(ChronoUnit.SECONDS) || effectiveAt < context.runStart || effectiveAt >= context.teardown) {
+        val now = clock.instant()
+        val earliestPermitted = now.minusSeconds(PROOF_MAX_LIFETIME_SECONDS)
+        val latestPermitted = now.plus(Duration.ofMinutes(profile.issuedAtFutureSkewMinutes))
+        if (effectiveAt != effectiveAt.truncatedTo(ChronoUnit.SECONDS) ||
+            effectiveAt < earliestPermitted || effectiveAt > latestPermitted ||
+            effectiveAt < projections.last().issuedAt ||
+            effectiveAt < context.runStart || effectiveAt >= context.teardown
+        ) {
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         }
         val target = try { PublicLifecycle.valueOf(body["target_status"].asString()) } catch (failure: Exception) {
@@ -309,15 +316,15 @@ class RpRegistryService(
         requireNoPersistenceConflict()
         val input = rawBody.copyOf()
         val body = parseExactObject(input, setOf("use_case_id", "lookup_kind"))
-        val useCaseId = body.string("use_case_id")
-        val record = profile.recordByUseCase[useCaseId] ?: throw RegistryRefusal(RefusalCode.WRONG_RP)
-        if (statuses.getValue(useCaseId) != PublicLifecycle.REGISTERED) throw RegistryRefusal(RefusalCode.RP_REVOKED)
         try {
             proofVerifier.lookup(authorization ?: throw RegistryRefusal(RefusalCode.LOOKUP_NOT_AUTHORIZED), sha256Hex(input))
         } catch (refusal: RegistryRefusal) {
             if (refusal.code == RefusalCode.INVALID_APPROVAL) throw RegistryRefusal(RefusalCode.LOOKUP_NOT_AUTHORIZED, refusal)
             throw refusal
         }
+        val useCaseId = body.string("use_case_id")
+        val record = profile.recordByUseCase[useCaseId] ?: throw RegistryRefusal(RefusalCode.WRONG_RP)
+        if (statuses.getValue(useCaseId) != PublicLifecycle.REGISTERED) throw RegistryRefusal(RefusalCode.RP_REVOKED)
         val kind = try { LookupKind.valueOf(body.string("lookup_kind")) } catch (failure: Exception) {
             throw RegistryRefusal(RefusalCode.WRONG_BODY, failure)
         }

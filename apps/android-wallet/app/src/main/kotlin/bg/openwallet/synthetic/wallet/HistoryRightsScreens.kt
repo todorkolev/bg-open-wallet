@@ -30,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -39,7 +38,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -216,8 +214,13 @@ private fun Retention() {
 }
 
 @Composable
-internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord, onDelete: (ConsequenceWarning) -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+internal fun HistoryDetailScreen(
+    modifier: Modifier,
+    record: LocalHistoryRecord,
+    busy: Boolean,
+    onDelete: (ConsequenceWarning) -> Unit,
+) {
+    var confirm by rememberSaveable { mutableStateOf(false) }
     val entry = record.envelope
     ScreenContent(modifier) {
         ScreenHeading(entry.transactionType.label(), R.string.history_detail)
@@ -263,10 +266,10 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
             (record.payload as? SigningSealingPayload)?.let { InfoField(R.string.signing_digest, it.dtbsrDigest) }
         }
         Retention()
-        ActionButton(R.string.history_delete, "history_delete", secondary = true, destructive = true) { confirm = true }
+        ActionButton(R.string.history_delete, "history_delete", enabled = !busy, secondary = true, destructive = true) { confirm = true }
     }
     if (confirm) Confirmation(R.string.history_delete_title, R.string.history_delete_warning, R.string.history_delete,
-        "history_delete_confirm", destructive = true, onDismiss = { confirm = false }) { warning -> onDelete(ConsequenceWarning(true, warning)) }
+        "history_delete_confirm", destructive = true, confirmEnabled = !busy, onDismiss = { confirm = false }) { warning -> onDelete(ConsequenceWarning(true, warning)) }
 }
 
 @Composable
@@ -276,27 +279,23 @@ internal fun HistoryExportScreen(
     session: WalletSession,
     onDone: () -> Unit,
 ) {
-    var scope by remember { mutableStateOf(emptySet<String>()) }
-    var auth by remember { mutableStateOf<String?>(null) }
+    val state = session.historyExport
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordMismatch by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<ExportResult?>(null) }
-    var saveStatus by remember { mutableStateOf<Boolean?>(null) }
-    val save = fileSaver(result?.ciphertext) { saveStatus = it }
+    val save = fileSaver(state.result?.ciphertext) { state.saveStatus = it }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             password = ""
             confirmPassword = ""
-            auth = null
         }
     }
     ScreenContent(modifier.imePadding()) {
-        when (val export = result) {
+        when (val export = state.result) {
             null -> {
                 ScreenHeading(R.string.history_export, R.string.history_export_intro)
                 val allIds = remember(history) { history.map { it.envelope.transactionIdentifier }.toSet() }
-                val allSelected = allIds.isNotEmpty() && scope.containsAll(allIds)
+                val allSelected = allIds.isNotEmpty() && state.scope.containsAll(allIds)
                 Column(Modifier.testTag("history_export_scope"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -307,8 +306,8 @@ internal fun HistoryExportScreen(
                         if (history.size > 1) {
                             TextButton(
                                 onClick = {
-                                    scope = if (allSelected) emptySet() else allIds
-                                    auth = null
+                                    state.scope = if (allSelected) emptySet() else allIds
+                                    state.auth = null
                                     password = ""
                                     confirmPassword = ""
                                     passwordMismatch = false
@@ -328,10 +327,10 @@ internal fun HistoryExportScreen(
                                 val id = entry.transactionIdentifier
                                 val subject = historyRecordSubject(record)
                                 val subtitle = if (subject.isNotEmpty()) "$subject · ${historyDate(entry)}" else historyDate(entry)
-                                CheckRow(stringResource(entry.transactionType.label()), subtitle, id in scope,
+                                CheckRow(stringResource(entry.transactionType.label()), subtitle, id in state.scope,
                                     "history_export_record", !session.busy) { selected ->
-                                    scope = if (selected) scope + id else scope - id
-                                    auth = null
+                                    state.scope = if (selected) state.scope + id else state.scope - id
+                                    state.auth = null
                                     password = ""
                                     confirmPassword = ""
                                     passwordMismatch = false
@@ -340,10 +339,11 @@ internal fun HistoryExportScreen(
                         }
                     }
                 }
-                if (auth == null) {
+                if (state.auth == null) {
                     BodyText(R.string.history_export_auth_notice)
-                    ActionButton(R.string.history_export_reauth, "history_export_reauth", scope.isNotEmpty() && !session.busy) {
-                        session.run(onDone = { auth = it }) { reauthenticateExport(scope) }
+                    ActionButton(R.string.history_export_reauth, "history_export_reauth", state.scope.isNotEmpty() && !session.busy) {
+                        val selectedScope = state.scope
+                        session.run(onDone = { state.auth = it }) { reauthenticateExport(selectedScope) }
                     }
                 } else {
                     PassphraseField(
@@ -373,12 +373,12 @@ internal fun HistoryExportScreen(
                             confirmPassword = ""
                         } else {
                             val secret = password.toByteArray()
-                            val grant = requireNotNull(auth)
+                            val grant = requireNotNull(state.auth)
                             password = ""
                             confirmPassword = ""
                             passwordMismatch = false
-                            auth = null
-                            val launched = session.run(onDone = { result = it }) {
+                            state.auth = null
+                            val launched = session.run(onDone = { state.updateResult(it) }) {
                                 try {
                                     exportHistory(grant, secret)
                                 } finally {
@@ -395,11 +395,11 @@ internal fun HistoryExportScreen(
                     SectionHeading(R.string.history_export_verified)
                     Text(stringResource(R.string.history_export_verified_body, export.metadata.selectedRecordIds.size))
                 }
-                ActionButton(R.string.history_export_save, "history_export_save", secondary = saveStatus == true) {
+                ActionButton(R.string.history_export_save, "history_export_save", secondary = state.saveStatus == true) {
                     save("wallet-history.jwe")
                 }
-                SaveStatus(saveStatus)
-                ActionButton(R.string.done, "history_export_done", secondary = saveStatus != true, onClick = onDone)
+                SaveStatus(state.saveStatus)
+                ActionButton(R.string.done, "history_export_done", secondary = state.saveStatus != true, onClick = onDone)
                 TechnicalDetails("history_export_technical_details") {
                     InfoField(R.string.history_export_encryption, "${SyntheticHistoryExport.ALG} / ${SyntheticHistoryExport.ENC}")
                 }
@@ -458,7 +458,6 @@ internal fun SaveStatus(status: Boolean?) {
     )
 }
 
-@Suppress("DEPRECATION")
 @Composable
 internal fun RightsScreen(
     modifier: Modifier,
@@ -467,12 +466,14 @@ internal fun RightsScreen(
     onSubmitted: () -> Unit,
     onDone: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
-    var kind by remember(initial) { mutableStateOf(initial) }
-    var result by remember(initial) { mutableStateOf<HandoffResult?>(null) }
-    var copied by remember(result?.reference) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val referenceClipboardLabel = stringResource(R.string.rights_reference)
+    val state = session.rights
+    state.start(initial)
+    val kind = state.kind
+    var copied by rememberSaveable(state.result?.reference) { mutableStateOf(false) }
     val authorityHost = defaultRightsAuthorityHost(kind)
-    val resolvedHost = result?.transport?.authority ?: authorityHost
+    val resolvedHost = state.result?.transport?.authority ?: authorityHost
     val authorityDisplay = rightsAuthorityLabel(resolvedHost)?.let { stringResource(it) }
         ?: stringResource(kind.authorityLabel())
     ScreenContent(modifier) {
@@ -490,9 +491,9 @@ internal fun RightsScreen(
                             tag = "rights_${choice.name.lowercase(java.util.Locale.ROOT)}",
                             enabled = !session.busy,
                         ) {
-                            if (kind != choice) {
-                                kind = choice
-                                result = null
+                            if (state.kind != choice) {
+                                state.kind = choice
+                                state.result = null
                             }
                         }
                     }
@@ -510,13 +511,14 @@ internal fun RightsScreen(
             }))
             if (kind == HandoffKind.BLOCKED_REQUEST) BodyText(R.string.rights_report_authority)
         }
-        val receipts = result
+        val receipts = state.result
         if (receipts == null) {
             ActionButton(R.string.rights_send, "rights_send", !session.busy) {
+                val chosenKind = state.kind
                 session.run(onDone = {
-                    result = it
+                    state.result = it
                     onSubmitted()
-                }) { handoff(kind) }
+                }) { handoff(chosenKind) }
             }
         } else {
             InfoGroup(Modifier.testTag("rights_status").semantics { liveRegion = LiveRegionMode.Polite }) {
@@ -530,7 +532,7 @@ internal fun RightsScreen(
                     }
                     TextButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(receipts.reference))
+                            copySensitiveText(context, referenceClipboardLabel, receipts.reference)
                             copied = true
                         },
                         modifier = Modifier.testTag("rights_copy_reference"),

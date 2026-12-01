@@ -4252,6 +4252,10 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "bulgarian-personal-id-validation" to ::testBulgarianPersonalIdValidation,
     "ec-curve-validation-and-fail-closed-crypto" to ::testEcCurveValidationAndFailClosedCrypto,
     "malformed-jwt-type-and-epoch-fail-closed" to ::testMalformedJwtTypeAndEpochFailClosed,
+    "poa-access-token-epoch-id-string" to ::testPoaAccessTokenEpochIdString,
+    "poa-grant-expired-dpop-and-family-preservation" to ::testPoaGrantExpiredDpopAndFamilyPreservation,
+    "attestation-status-multi-block-zlib" to ::testAttestationStatusMultiBlockZlib,
+    "wallet-status-list-uri-canonical-list-1" to ::testWalletStatusListUriCanonicalList1,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -4456,9 +4460,9 @@ private fun testMalformedJwtTypeAndEpochFailClosed() {
     val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
     val dpopKey = ecKey()
     val dpopHeader = ORACLE_JSON.createObjectNode()
-        .put("alg", BaselineOracle.dpopAlgorithm)
+        .put("alg", "ES256")
         .set("jwk", jwk(dpopKey).canonicalNode())
-        .put("typ", BaselineOracle.dpopType)
+        .put("typ", "dpop+jwt")
     val extremeIatDpopPayload = ORACLE_JSON.createObjectNode()
         .put("htm", "POST")
         .put("htu", tokenEndpoint)
@@ -4514,6 +4518,142 @@ private fun testMemoryReplayAdmissionsPruneAndCapacity() {
     val r3Fresh = ReplayReservation("jkt-3", "jti-3", later.plusSeconds(60), later.plusSeconds(65))
     check(persistence.createWithWia(tx3, CommitPremises(later, later.plusSeconds(120), replayReservations = listOf(r3Fresh))) == PersistenceOutcome.APPLIED)
     check(persistence.replayAdmissionCount() == 1)
+}
+
+private fun testPoaAccessTokenEpochIdString() {
+    val f = Fixture()
+    val epoch = activePoaEpoch(f)
+    val compact = Jose.decodeProjectWire(epoch.accessToken)
+    check(compact.payload["epoch_id"].isString && compact.payload["epoch_id"].asString() == "1") {
+        "PoA access token epoch_id must be a canonical JSON string, got ${compact.payload["epoch_id"]}"
+    }
+    // Verify a forged token with integer epoch_id is rejected by PidCertificateVerifier
+    val stored = f.service.storeView(epoch.flow.issuanceId)
+    val intPayload = compact.payload.deepCopy().put("epoch_id", 1L)
+    val forged = Jose.sign(compact.header.deepCopy(), intPayload, f.poaTokenKey, CanonicalPidProfile.poaAccessTokenKeyId)
+    val profile = AttestationProfile(
+        "synthetic-v1", CanonicalPidProfile.walletCertificationUri, CanonicalPidProfile.keyCertificationUri,
+        f.statusUri(AttestationSignerRole.WIA), f.statusUri(AttestationSignerRole.KA), Instant.MAX,
+    )
+    val verifier = PidCertificateVerifier(
+        null, AttestationStatusResolver { _, _, _, _ -> Instant.MAX }, f.poaTokenKey.public, f.clock, profile, { false },
+    )
+    expectReason(FailureReason.WRONG_BODY) { verifier.verifyPoaAccessToken(forged, stored) }
+}
+
+private fun testPoaGrantExpiredDpopAndFamilyPreservation() {
+    val f = Fixture()
+    val epoch = activePoaEpoch(f)
+    val (grantCmd, _) = poaGrantRequest(f, epoch)
+    // Advance past the 15-minute access token lifetime (still well within 30-day refresh family)
+    f.clock.advance(Duration.ofSeconds(901))
+
+    // 1. Unauthenticated caller with wrong DPoP key on expired access token must fail DPoP check and NOT revoke family
+    val attackerKey = ecKey()
+    val badDpopCmd = grantCmd.copy(dpop = f.dpop(attackerKey, grantCmd.endpoint, epoch.accessToken))
+    expectReason(FailureReason.WRONG_JKT) { f.service.grantPoa(badDpopCmd) }
+    check(f.service.storeView(epoch.flow.issuanceId).poaFamilyState == PoaFamilyState.ACTIVE) {
+        "unauthenticated bad-DPoP on expired access token must not revoke PoA refresh family"
+    }
+
+    // 2. Honest wallet with valid DPoP on expired 15-minute access token gets EXPIRED without revoking 30-day family
+    val validDpopCmd = grantCmd.copy(dpop = f.dpop(epoch.flow.poaDpop, grantCmd.endpoint, epoch.accessToken))
+    expectReason(FailureReason.EXPIRED) { f.service.grantPoa(validDpopCmd) }
+    check(f.service.storeView(epoch.flow.issuanceId).poaFamilyState == PoaFamilyState.ACTIVE) {
+        "expired 15-minute access token must not revoke 30-day PoA refresh family"
+    }
+
+    // 3. Honest wallet can still refresh using its valid refresh token to mint epoch 2
+    val nextWiaKey = ecKey()
+    val nextWia = f.wia(nextWiaKey, f.runId)
+    val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
+    val refreshed = f.service.refreshPoa(PoaRefreshCommand(
+        f.runId, tokenEndpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken, BaselineOracle.proofOfAgeScope,
+        nextWia, f.wiaPop(nextWiaKey, tokenEndpoint), f.dpop(epoch.flow.poaDpop, tokenEndpoint),
+    ))
+    val nextJwt = Jose.decodeProjectWire(refreshed.accessToken)
+    check(nextJwt.payload["epoch_id"].isString && nextJwt.payload["epoch_id"].asString() == "2")
+}
+
+private fun testAttestationStatusMultiBlockZlib() {
+    val f = Fixture()
+    val uri = f.statusUri(AttestationSignerRole.WIA)
+    val now = f.clock.instant()
+    val wiaCerts = attestationCertificates(now, label = "WIA-MultiBlock")
+    val kaCerts = attestationCertificates(now, issuer = wiaCerts, label = "KA-MultiBlock")
+    val packed = ByteArray(CanonicalPidProfile.statusEntriesPerList / 8)
+    // Mark index 9 revoked, leave index 7 valid
+    packed[9 / 8] = (packed[9 / 8].toInt() or (1 shl (9 % 8))).toByte()
+
+    fun compressMultiBlock(data: ByteArray): ByteArray {
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, false)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(512)
+        val mid = data.size / 2
+        deflater.setInput(data, 0, mid)
+        while (true) {
+            val n = deflater.deflate(buf, 0, buf.size, java.util.zip.Deflater.SYNC_FLUSH)
+            if (n > 0) out.write(buf, 0, n)
+            if (n < buf.size) break
+        }
+        deflater.setInput(data, mid, data.size - mid)
+        deflater.finish()
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n > 0) out.write(buf, 0, n)
+        }
+        deflater.end()
+        return out.toByteArray()
+    }
+
+    fun signList(lst: String, issuedAt: Instant): String {
+        val header = ORACLE_JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalPidProfile.wiaStatusSigner, wiaCerts.leafKey.public))
+            .put("typ", "statuslist+jwt")
+            .set("x5c", ORACLE_JSON.createArrayNode().add(Base64.getEncoder().encodeToString(wiaCerts.leaf.encoded)))
+        val payload = ORACLE_JSON.createObjectNode()
+            .put("exp", issuedAt.plusSeconds(2_678_400).epochSecond)
+            .put("iat", issuedAt.epochSecond)
+            .put("iss", CanonicalPidProfile.statusIssuer)
+            .put("profile_id", CanonicalPidProfile.profileId)
+            .put("run_id", f.runId)
+            .set("status_list", ORACLE_JSON.createObjectNode().put("bits", 1).put("lst", lst))
+            .put("sub", uri)
+            .put("ttl", CanonicalPidProfile.statusTtlSeconds)
+        return Jose.sign(header, payload, wiaCerts.leafKey, CanonicalPidProfile.wiaStatusSigner)
+    }
+
+    val trust = AttestationSignerTrust(
+        wiaCerts.root,
+        setOf(wiaCerts.leafKey.public),
+        setOf(kaCerts.leafKey.public),
+    )
+    val multiBlockJwt = signList(B64.encodeToString(compressMultiBlock(packed)), now)
+    val resolver = SignedAttestationStatusResolver(trust) { multiBlockJwt }
+    resolver.requireValid(AttestationSignerRole.WIA, StatusReference(7, uri), f.runId, now)
+    expectReason(FailureReason.WRONG_KEY) {
+        resolver.requireValid(AttestationSignerRole.WIA, StatusReference(9, uri), f.runId, now)
+    }
+
+    // Oversized uncompressed output (packed.size + 1) must still be rejected
+    val oversized = ByteArray(packed.size + 1)
+    val oversizedJwt = signList(B64.encodeToString(compressMultiBlock(oversized)), now.plusSeconds(1))
+    val oversizedResolver = SignedAttestationStatusResolver(trust) { oversizedJwt }
+    expectReason(FailureReason.WRONG_BODY) {
+        oversizedResolver.requireValid(AttestationSignerRole.WIA, StatusReference(7, uri), f.runId, now.plusSeconds(1))
+    }
+}
+
+private fun testWalletStatusListUriCanonicalList1() {
+    val runId = "run-canonical-01"
+    val wiaInitial = "https://status.bg-open-wallet.test/wia/v1/$runId/list-1"
+    val kaInitial = "https://status.bg-open-wallet.test/ka/v1/$runId/list-1"
+    check(isWalletStatusListUri(wiaInitial, wiaInitial))
+    check(isWalletStatusListUri(wiaInitial, "https://status.bg-open-wallet.test/wia/v1/$runId/list-2"))
+    check(isWalletStatusListUri(kaInitial, "https://status.bg-open-wallet.test/ka/v1/$runId/list-10"))
+    check(!isWalletStatusListUri(wiaInitial, "https://status.bg-open-wallet.test/wia/v1/$runId/active"))
+    check(!isWalletStatusListUri("https://status.bg-open-wallet.test/wia/v1/$runId/active",
+        "https://status.bg-open-wallet.test/wia/v1/$runId/active-2"))
 }
 
 private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(

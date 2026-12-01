@@ -47,33 +47,30 @@ import java.util.Currency
 import java.util.Locale
 
 @Composable
-internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
-    var uri by remember { mutableStateOf<String?>(null) }
-    var verifier by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
-    val engagement = uri
+internal fun PeerScreen(modifier: Modifier, actions: FullActions, state: PeerFlowState) {
+    val engagement = state.uri
     Column(modifier) {
         ScreenContent(Modifier.weight(1f)) {
             ScreenHeading(R.string.full_peer, R.string.full_peer_intro)
             FullProblem(actions)
-            if (engagement == null && !verifier) {
+            if (engagement == null && !state.verifier) {
                 InfoGroup {
                     ActionButton(R.string.full_peer_holder, "peer_holder", !actions.busy) {
-                        result = null
-                        actions.run({ uri = it.qrUri }) { startPeerHolder() }
+                        state.result = null
+                        actions.run({ state.uri = it.qrUri }) { startPeerHolder() }
                     }
                     if (SYNTHETIC_UI) ActionButton(R.string.full_peer_verifier, "peer_verifier", !actions.busy, secondary = true) {
-                        result = null
-                        verifier = true
+                        state.result = null
+                        state.verifier = true
                     }
                 }
-                if (result != null) {
+                if (state.result != null) {
                     InfoGroup {
                         SectionHeading(
-                            if (result == true) R.string.full_peer_shared else R.string.full_denied,
+                            if (state.result == true) R.string.full_peer_shared else R.string.full_denied,
                             Modifier.testTag("peer_result"),
                         )
-                        BodyText(if (result == true) R.string.full_peer_shared_body else R.string.refusal_denied)
+                        BodyText(if (state.result == true) R.string.full_peer_shared_body else R.string.refusal_denied)
                     }
                 }
             }
@@ -86,35 +83,35 @@ internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
                     QrPresentation(engagement, Modifier.align(Alignment.CenterHorizontally))
                 }
             }
-            if (SYNTHETIC_UI && verifier) {
+            if (SYNTHETIC_UI && state.verifier) {
                 InfoGroup {
                     SectionHeading(R.string.full_peer_verifier)
                     BodyText(R.string.full_peer_fixture)
-                    if (result == true) {
+                    if (state.result == true) {
                         InfoField(R.string.claim_age, stringResource(R.string.boolean_true), "peer_verified_claim")
                     }
                     PeerTrust.entries.forEach { trust ->
                         ActionButton(trust.label(), "peer_${trust.name.lowercase(Locale.ROOT)}", !actions.busy, secondary = trust != PeerTrust.CURRENT) {
-                            result = null
-                            actions.run({ result = it }) { simulatePeer(trust) }
+                            state.result = null
+                            actions.run({ state.result = it }) { simulatePeer(trust) }
                         }
                     }
                 }
                 ActionButton(R.string.full_peer_switch_mode, "peer_switch_mode", !actions.busy, secondary = true) {
-                    verifier = false
-                    result = null
+                    state.verifier = false
+                    state.result = null
                     actions.clearIssue()
                 }
             }
         }
         if (engagement != null) EqualDecision("peer", !actions.busy, true,
             onDeny = {
-                uri = null
-                actions.run({ result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, false) }
+                state.uri = null
+                actions.run({ state.result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, false) }
             },
             onAllow = {
-                uri = null
-                actions.run({ result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, true) }
+                state.uri = null
+                actions.run({ state.result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, true) }
             },
         )
     }
@@ -149,20 +146,17 @@ internal fun PredicateScreen(
     modifier: Modifier,
     actions: FullActions,
     mode: ConnectionMode,
+    state: PredicateFlowState,
     onDone: () -> Unit,
 ) {
-    var request by remember { mutableStateOf<PredicateRequest?>(null) }
-    var checked by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<PredicateProofDetails?>(null) }
-    var finished by remember { mutableStateOf(false) }
-    val active = request
+    val active = state.request
     fun finish(allow: Boolean) {
         val id = active?.id ?: return
-        request = null
-        checked = false
+        state.request = null
+        state.checked = false
         actions.run({
-            result = it
-            finished = true
+            state.result = it
+            state.finished = true
         }) { finishAgePredicate(id, allow) }
     }
     Column(modifier) {
@@ -173,16 +167,16 @@ internal fun PredicateScreen(
                 if (SYNTHETIC_UI && mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_demo)
             }
             FullProblem(actions)
-            if (finished) {
+            if (state.finished) {
                 InfoGroup {
                     SectionHeading(
-                        if (result != null) R.string.full_predicate_result else R.string.full_denied,
+                        if (state.result != null) R.string.full_predicate_result else R.string.full_denied,
                         Modifier.testTag("predicate_result"),
                     )
-                    BodyText(if (result != null) R.string.full_predicate_result_body else R.string.refusal_denied)
+                    BodyText(if (state.result != null) R.string.full_predicate_result_body else R.string.refusal_denied)
                 }
             }
-            result?.let { proof ->
+            state.result?.let { proof ->
                 TechnicalDetails("predicate_technical_details") {
                     InfoField(R.string.full_predicate_engine, proof.engine)
                     InfoField(R.string.full_predicate_circuit_sha, proof.circuitSha256, "predicate_circuit_sha")
@@ -190,19 +184,19 @@ internal fun PredicateScreen(
                 }
             }
             if (active == null) {
-                if (finished) {
+                if (state.finished) {
                     ActionButton(R.string.done, "predicate_done", onClick = onDone)
                 }
-                ActionButton(R.string.full_predicate_review, "predicate_review", !actions.busy, secondary = finished) {
-                    result = null
-                    finished = false
-                    actions.run({ request = it }) { startAgePredicate() }
+                ActionButton(R.string.full_predicate_review, "predicate_review", !actions.busy, secondary = state.finished) {
+                    state.result = null
+                    state.finished = false
+                    actions.run({ state.request = it }) { startAgePredicate() }
                 }
             } else GroupSurface {
-                CheckRow(stringResource(R.string.full_predicate_consent), "", checked, "predicate_checked", !actions.busy) { checked = it }
+                CheckRow(stringResource(R.string.full_predicate_consent), "", state.checked, "predicate_checked", !actions.busy) { state.checked = it }
             }
         }
-        if (active != null) EqualDecision("predicate", !actions.busy, checked, { finish(false) }, { finish(true) })
+        if (active != null) EqualDecision("predicate", !actions.busy, state.checked, { finish(false) }, { finish(true) })
     }
 }
 
@@ -211,23 +205,19 @@ internal fun PaymentScreen(
     modifier: Modifier,
     signingPrompt: PlatformSigningPrompt,
     actions: FullActions,
+    state: PaymentFlowState,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
     val confirmTitle = stringResource(R.string.full_payment)
     val confirmSubtitle = stringResource(R.string.full_payment_device_subtitle)
-    var type by remember { mutableStateOf(PaymentType.PAYMENT) }
-    var review by remember { mutableStateOf<PaymentReview?>(null) }
-    var unsignedConfirmed by remember { mutableStateOf(false) }
-    var awaitingDeviceAuth by remember { mutableStateOf(false) }
-    var deviceLockRequired by remember { mutableStateOf(false) }
-    var deviceConfirmCancelled by remember { mutableStateOf(false) }
-    var authorization by remember { mutableStateOf<PaymentAuthorization?>(null) }
-    var accepted by remember { mutableStateOf(false) }
-    val pending = review
+    val pending = state.review
 
     DisposableEffect(Unit) {
-        onDispose { signingPrompt.cancelDeviceAuth() }
+        onDispose {
+            state.awaitingDeviceAuth = false
+            signingPrompt.cancelDeviceAuth()
+        }
     }
 
     fun submitDeviceAuthorization(
@@ -237,15 +227,15 @@ internal fun PaymentScreen(
     ) {
         actions.run(
             onDone = {
-                authorization = it
-                review = null
-                unsignedConfirmed = false
+                state.authorization = it
+                state.review = null
+                state.unsignedConfirmed = false
             },
             onProblem = { problem ->
                 val reason = (problem as? FullFlowProblem.Operation)?.reason
                 if (reason != FullIssue.MISSING_FACTOR && reason != FullIssue.UNSIGNED_CONFIRMATION_REQUIRED) {
-                    review = null
-                    unsignedConfirmed = false
+                    state.review = null
+                    state.unsignedConfirmed = false
                 }
             },
         ) {
@@ -254,18 +244,18 @@ internal fun PaymentScreen(
     }
 
     fun start(scenario: PaymentScenario) {
-        authorization = null
-        accepted = false
-        deviceLockRequired = false
-        deviceConfirmCancelled = false
-        actions.run({ review = it }) { startPayment(type, scenario) }
+        state.authorization = null
+        state.accepted = false
+        state.deviceLockRequired = false
+        state.deviceConfirmCancelled = false
+        actions.run({ state.review = it }) { startPayment(state.type, scenario) }
     }
 
     fun resetOutcome() {
-        authorization = null
-        accepted = false
-        deviceLockRequired = false
-        deviceConfirmCancelled = false
+        state.authorization = null
+        state.accepted = false
+        state.deviceLockRequired = false
+        state.deviceConfirmCancelled = false
         actions.clearIssue()
     }
 
@@ -273,42 +263,42 @@ internal fun PaymentScreen(
         ScreenContent(Modifier.weight(1f), verticalSpacing = 14.dp) {
             ScreenHeading(R.string.full_payment, R.string.full_payment_intro)
             FullProblem(actions)
-            if (deviceLockRequired) Notice(R.string.device_security_inactive, R.string.payment_device_lock_required, "payment_device_lock_notice")
-            if (deviceConfirmCancelled) BodyText(R.string.payment_device_confirm_cancelled)
-            val response = authorization
-            if (response != null || accepted) {
+            if (state.deviceLockRequired) Notice(R.string.device_security_inactive, R.string.payment_device_lock_required, "payment_device_lock_notice")
+            if (state.deviceConfirmCancelled) BodyText(R.string.payment_device_confirm_cancelled)
+            val response = state.authorization
+            if (response != null || state.accepted) {
                 InfoGroup {
                     SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
                     if (SYNTHETIC_UI) BodyText(R.string.full_payment_boundary)
-                    if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
+                    if (SYNTHETIC_UI && state.accepted) BodyText(R.string.full_payment_simulated)
                 }
                 if (SYNTHETIC_UI && response != null) {
                     ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
                         actions.run({
-                            accepted = true
-                            authorization = null
+                            state.accepted = true
+                            state.authorization = null
                         }) { acceptPayment(response, PaymentStatus.CURRENT) }
                     }
                 }
-                val waitingSimulate = SYNTHETIC_UI && response != null && !accepted
+                val waitingSimulate = SYNTHETIC_UI && response != null && !state.accepted
                 ActionButton(R.string.done, "payment_done", !actions.busy, secondary = waitingSimulate, onClick = onDone)
                 ActionButton(R.string.payment_new_transaction, "payment_new", !actions.busy, secondary = true) {
                     resetOutcome()
                 }
             }
-            if (pending == null && response == null && !accepted) {
+            if (pending == null && response == null && !state.accepted) {
                 GroupSurface {
                     Column(Modifier.selectableGroup()) {
                         PaymentType.entries.forEachIndexed { index, candidate ->
                             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                             RadioRow(
                                 title = stringResource(candidate.label()),
-                                selected = type == candidate,
+                                selected = state.type == candidate,
                                 tag = "payment_type_${candidate.name.lowercase(Locale.ROOT)}",
                                 enabled = !actions.busy,
                             ) {
-                                type = candidate
-                                accepted = false
+                                state.type = candidate
+                                state.accepted = false
                             }
                         }
                     }
@@ -328,11 +318,11 @@ internal fun PaymentScreen(
                         CheckRow(
                             stringResource(R.string.full_payment_ack),
                             "",
-                            unsignedConfirmed,
+                            state.unsignedConfirmed,
                             "payment_unsigned_confirm",
-                            !awaitingDeviceAuth && !actions.busy,
+                            !state.awaitingDeviceAuth && !actions.busy,
                         ) {
-                            unsignedConfirmed = it
+                            state.unsignedConfirmed = it
                         }
                     }
                 }
@@ -345,27 +335,27 @@ internal fun PaymentScreen(
             }
         }
         if (pending != null) Surface(tonalElevation = 2.dp) {
-            val canCancel = !awaitingDeviceAuth && !actions.busy
-            val canConfirm = !awaitingDeviceAuth && !actions.busy && (!pending.unsigned || unsignedConfirmed)
+            val canCancel = !state.awaitingDeviceAuth && !actions.busy
+            val canConfirm = !state.awaitingDeviceAuth && !actions.busy && (!pending.unsigned || state.unsignedConfirmed)
             fun onCancelClick() {
-                if (awaitingDeviceAuth || actions.busy) return
-                unsignedConfirmed = false
-                deviceLockRequired = false
-                deviceConfirmCancelled = false
-                actions.run({ review = null }) { cancelPayment(pending.id) }
+                if (state.awaitingDeviceAuth || actions.busy) return
+                state.unsignedConfirmed = false
+                state.deviceLockRequired = false
+                state.deviceConfirmCancelled = false
+                actions.run({ state.review = null }) { cancelPayment(pending.id) }
             }
             fun onConfirmClick() {
-                if (awaitingDeviceAuth || actions.busy) return
-                val confirmedUnsigned = unsignedConfirmed
+                if (state.awaitingDeviceAuth || actions.busy) return
+                val confirmedUnsigned = state.unsignedConfirmed
                 if (pending.unsigned && !confirmedUnsigned) return
-                deviceLockRequired = false
-                deviceConfirmCancelled = false
+                state.deviceLockRequired = false
+                state.deviceConfirmCancelled = false
                 val keyguard = context.getSystemService(KeyguardManager::class.java)
                 if (keyguard?.isDeviceSecure == true) {
-                    awaitingDeviceAuth = true
+                    state.awaitingDeviceAuth = true
                     signingPrompt.authenticateDevice(confirmTitle, confirmSubtitle) { outcome ->
-                        awaitingDeviceAuth = false
-                        val activeReview = review
+                        state.awaitingDeviceAuth = false
+                        val activeReview = state.review
                         when (outcome) {
                             is DeviceAuthOutcome.Authenticated -> {
                                 if (activeReview != null) submitDeviceAuthorization(activeReview, outcome.kind, confirmedUnsigned)
@@ -374,11 +364,11 @@ internal fun PaymentScreen(
                                 if (SYNTHETIC_UI && activeReview != null) {
                                     submitDeviceAuthorization(activeReview, PaymentDeviceAuthKind.DEVICE_CREDENTIAL, confirmedUnsigned)
                                 } else {
-                                    deviceLockRequired = true
+                                    state.deviceLockRequired = true
                                 }
                             }
                             DeviceAuthOutcome.Cancelled -> {
-                                if (activeReview != null) deviceConfirmCancelled = true
+                                if (activeReview != null) state.deviceConfirmCancelled = true
                             }
                         }
                     }
@@ -386,7 +376,7 @@ internal fun PaymentScreen(
                     // Seamless headless emulator fallback without a configured lock screen.
                     submitDeviceAuthorization(pending, PaymentDeviceAuthKind.DEVICE_CREDENTIAL, confirmedUnsigned)
                 } else {
-                    deviceLockRequired = true
+                    state.deviceLockRequired = true
                 }
             }
             BoxWithConstraints(

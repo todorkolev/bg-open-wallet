@@ -56,7 +56,10 @@ class CrlPublisher(
     private var highest = -1L
     private var lastChange: Instant? = null
 
-    @Synchronized fun noteRevocationChange(at: Instant) { lastChange = at }
+    @Synchronized fun noteRevocationChange(at: Instant) {
+        val current = lastChange
+        if (current == null || at < current) lastChange = at
+    }
 
     @Synchronized fun publish(documentType: String, kind: CrlKind, at: Instant, revokedSerials: Collection<BigInteger>): CrlPublication {
         lastChange?.let { if (at > it.plus(Duration.ofMinutes(15))) throw StatusRefusal(RefusalCode.CRL_STALE) }

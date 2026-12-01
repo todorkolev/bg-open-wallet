@@ -382,7 +382,7 @@ class PidIssuanceService(
         if (!now.isBefore(expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
         val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
             .set("cnf", JSON.createObjectNode().put("jkt", transaction.poaDpopJkt))
-            .put("epoch_id", epoch).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
+            .put("epoch_id", epoch.toString()).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
             .put("iss", CanonicalPidProfile.authorizationServerIssuer).put("jti", randomB64(16))
             .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId)
             .put("scope", CanonicalPidProfile.proofOfAgeScope)
@@ -426,13 +426,15 @@ class PidIssuanceService(
         if (command.endpoint != poaGrantEndpoint(command.runId)) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val transaction = store.findByPoaAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val accessExpiry = certificateVerifier.verifyPoaAccessToken(command.accessToken, transaction)
-        if (!clock.instant().isBefore(accessExpiry) || !clock.instant().isBefore(teardownAt)) {
-            transaction.revokePoaAuthorization()
-            store.save(transaction)
-            throw ProtocolFailure(FailureReason.EXPIRED)
-        }
         val dpop = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.poaDpopJkt,
             command.accessToken, store::replaySeen)
+        if (!clock.instant().isBefore(teardownAt)) {
+            purgeAtTeardown()
+            throw ProtocolFailure(FailureReason.EXPIRED)
+        }
+        if (!clock.instant().isBefore(accessExpiry)) {
+            throw ProtocolFailure(FailureReason.EXPIRED)
+        }
         val request = BgowPad.decodeJcs(command.exactPaddedRequest, CanonicalPidProfile.poaGrantRequestBytes)
         Jose.exact(request, setOf("issuance_request_id", "ka_compact_jwt", "ordered_target_public_keys", "profile_id", "run_id", "wia_compact_jwt"), FailureReason.WRONG_BODY)
         val requestId = request["issuance_request_id"].requireText(FailureReason.WRONG_BODY)

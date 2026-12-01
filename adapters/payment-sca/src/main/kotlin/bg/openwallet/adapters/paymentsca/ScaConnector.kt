@@ -1,12 +1,22 @@
 package bg.openwallet.adapters.paymentsca
 
+import java.math.BigInteger
 import java.nio.charset.StandardCharsets.US_ASCII
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
 import java.security.Signature
 import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.time.Clock
 import java.time.Instant
 import java.util.Base64
+import java.util.Date
 import tools.jackson.databind.JsonNode
 
 const val PAYMENT_RP_ID = "rp-syn-ts12-payment"
@@ -66,7 +76,7 @@ class ScaConnector(
             rp.purpose != "SYNTHETIC_TS12_SCA" || !rp.leafKeyId.startsWith("payment-rp-request-signer.")
         ) throw ScaRefusal(ScaRefusalCode.RP_REVOKED)
         assertPeerAvailable()
-        require(requestId.matches(Regex("[A-Za-z0-9_-]{43}")))
+        if (!requestId.matches(Regex("[A-Za-z0-9_-]{43}"))) throw ScaRefusal(ScaRefusalCode.INVALID_REQUEST_JAR)
         if (compact.size !in 1..131_072) throw ScaRefusal(ScaRefusalCode.INVALID_REQUEST_JAR)
         val snapshot = compact.copyOf()
         val body = try {
@@ -79,7 +89,8 @@ class ScaConnector(
             require(x5c.isArray && x5c.size() == 1)
             val der = Base64.getDecoder().decode(x5c[0].asString())
             require(hexDigest(der) == rp.leafDerSha256)
-            val leaf = CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream())
+            val leaf = CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
+            leaf.checkValidity(Date.from(clock.instant()))
             val publicKey = leaf.publicKey as ECPublicKey
             require(publicKey.params.curve.field.fieldSize == 256 && hexDigest(publicKey.encoded) == rp.leafSpkiSha256)
             val signature = decode(parts[2])
@@ -117,8 +128,11 @@ class ScaConnector(
             require(algorithms.isArray && algorithms.toList().map { it.asString() } == listOf("A256GCM", "A128GCM"))
             val responseKey = one(metadata["jwks"]["keys"])
             require(responseKey["alg"].asString() == "ECDH-ES" && responseKey["use"].asString() == "enc" &&
-                responseKey["kty"].asString() == "EC" && responseKey["crv"].asString() == "P-256" &&
-                decode(responseKey["x"].asString()).size == 32 && decode(responseKey["y"].asString()).size == 32)
+                responseKey["kty"].asString() == "EC" && responseKey["crv"].asString() == "P-256")
+            val xBytes = decode(responseKey["x"].asString())
+            val yBytes = decode(responseKey["y"].asString())
+            require(xBytes.size == 32 && yBytes.size == 32)
+            requireValidP256Point(xBytes, yBytes)
             val expiry = Instant.ofEpochSecond(body["exp"].asLong())
             val issued = Instant.ofEpochSecond(body["iat"].asLong())
             require(expiry == issued.plusSeconds(300) && !issued.isAfter(clock.instant()))
@@ -163,4 +177,23 @@ class ScaConnector(
 
     private fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     private fun decode(value: String): ByteArray = Base64.getUrlDecoder().decode(value).also { require(encode(it) == value) }
+}
+
+private val P256_PARAMS: ECParameterSpec = AlgorithmParameters.getInstance("EC").run {
+    init(ECGenParameterSpec("secp256r1"))
+    getParameterSpec(ECParameterSpec::class.java)
+}
+
+private fun requireValidP256Point(xBytes: ByteArray, yBytes: ByteArray) {
+    val field = P256_PARAMS.curve.field as ECFieldFp
+    val p = field.p
+    val a = P256_PARAMS.curve.a
+    val b = P256_PARAMS.curve.b
+    val x = BigInteger(1, xBytes)
+    val y = BigInteger(1, yBytes)
+    require(x >= BigInteger.ZERO && x < p && y >= BigInteger.ZERO && y < p)
+    val lhs = y.multiply(y).mod(p)
+    val rhs = x.modPow(BigInteger.valueOf(3), p).add(a.multiply(x)).add(b).mod(p)
+    require(lhs == rhs)
+    KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), P256_PARAMS))
 }

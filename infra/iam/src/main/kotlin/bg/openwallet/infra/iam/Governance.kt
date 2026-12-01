@@ -70,9 +70,28 @@ internal data class AuditRecord(
         ).toByteArray(Charsets.UTF_8)
 
     companion object {
-        private fun escape(value: String): String = value
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
+        private const val HEX = "0123456789abcdef"
+
+        private fun escape(value: String): String = buildString(value.length) {
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\b' -> append("\\b")
+                    '\t' -> append("\\t")
+                    '\n' -> append("\\n")
+                    '\u000c' -> append("\\f")
+                    '\r' -> append("\\r")
+                    else -> if (ch.code <= 0x1f) {
+                        append("\\u00")
+                        append(HEX[(ch.code ushr 4) and 0xf])
+                        append(HEX[ch.code and 0xf])
+                    } else {
+                        append(ch)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -86,7 +105,12 @@ internal class GovernanceEngine {
     fun execute(request: PrivilegedRequest, approval: Approval?, now: Instant): List<AuditRecord> {
         requireIdentity(request.maker, now)
         requireId(request.actionId, "IAM_ACTION_ID_INVALID")
-        reject(request.action.isBlank() || request.resourceScope.isBlank() || request.exactChange.isEmpty(), "IAM_ACTION_INVALID")
+        reject(
+            request.action.isBlank() || hasControlChars(request.action) ||
+                request.resourceScope.isBlank() || hasControlChars(request.resourceScope) ||
+                request.exactChange.isEmpty(),
+            "IAM_ACTION_INVALID",
+        )
         reject(request.requestedAt.isAfter(now), "IAM_ACTION_TIME_INVALID")
         reject(request.maker.role != HumanRole.MAKER, "IAM_ROLE_DENIED")
         reject(request.actionId in usedActionIds, "IAM_SESSION_REUSE")
@@ -112,7 +136,12 @@ internal class GovernanceEngine {
         requireId(grant.actionId, "IAM_ACTION_ID_INVALID")
         requireId(grant.incidentId, "IAM_INCIDENT_ID_INVALID")
         requireId(grant.reviewerId, "IAM_REVIEWER_ID_INVALID")
-        reject(grant.action.isBlank() || grant.resourceScope.isBlank() || grant.exactChange.isEmpty(), "IAM_ACTION_INVALID")
+        reject(
+            grant.action.isBlank() || hasControlChars(grant.action) ||
+                grant.resourceScope.isBlank() || hasControlChars(grant.resourceScope) ||
+                grant.exactChange.isEmpty(),
+            "IAM_ACTION_INVALID",
+        )
         reject(grant.actionId in usedActionIds, "IAM_SESSION_REUSE")
         reject(!now.isBefore(grant.expiresAt), "IAM_BREAK_GLASS_EXPIRED")
         reject(!grant.expiresAt.isBefore(grant.reviewDueAt), "IAM_BREAK_GLASS_REVIEW_DUE_INVALID")
@@ -155,13 +184,27 @@ internal class GovernanceEngine {
 
     private fun requireId(value: String, reason: String) = reject(!idPattern.matches(value), reason)
 
-    private fun breakGlassBinding(grant: BreakGlassGrant): String = Canon.hex(Canon.sha256(
-        listOf(
-            grant.actionId, grant.principal.subjectId, grant.incidentId, grant.action, grant.resourceScope,
-            Canon.hex(Canon.sha256(grant.exactChange)), grant.expiresAt.toString(), grant.reviewDueAt.toString(),
+    private fun hasControlChars(value: String): Boolean = value.any { it.code <= 0x1f || it.code == 0x7f }
+
+    internal fun breakGlassBinding(grant: BreakGlassGrant): String {
+        val out = java.io.ByteArrayOutputStream()
+        for (field in listOf(
+            grant.actionId,
+            grant.principal.subjectId,
+            grant.incidentId,
+            grant.action,
+            grant.resourceScope,
+            Canon.hex(Canon.sha256(grant.exactChange)),
+            grant.expiresAt.toString(),
+            grant.reviewDueAt.toString(),
             grant.reviewerId,
-        ).joinToString("\u0000").toByteArray(),
-    ))
+        )) {
+            val bytes = field.toByteArray(Charsets.UTF_8)
+            out.write("${bytes.size}:".toByteArray(Charsets.US_ASCII))
+            out.write(bytes)
+        }
+        return Canon.hex(Canon.sha256(out.toByteArray()))
+    }
 
     private fun append(
         state: PrivilegedState,

@@ -7,6 +7,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Date
 
 enum class TypedValidationResult { VALID, INVALID, INDETERMINATE, INVALID_REVOKED }
 enum class SyntheticSigningState { EMPTY, KEY_STAGED, CERTIFICATE_ACCEPTED, SIGNED, FINALIZED, TERMINATED }
@@ -179,8 +180,11 @@ class SyntheticDeviceSigningClient(
     fun publicKeySpki(): ByteArray = adapter.publicKey(requireNotNull(activeHandle)).copyOf()
 
     private fun validateSigningCertificate(leaf: X509Certificate, root: X509Certificate) {
-        leaf.requireCurrentlyValid()
-        root.requireCurrentlyValid()
+        val validationDate = Date.from(clock.instant())
+        runCatching {
+            leaf.checkValidity(validationDate)
+            root.checkValidity(validationDate)
+        }.getOrElse { throw IllegalArgumentException("synthetic signing certificate is not valid at the injected clock", it) }
         X509Certificates.requireP256(leaf.publicKey)
         X509Certificates.requireP256(root.publicKey)
         require(leaf.sigAlgOID == X509Certificates.ECDSA_SHA256_OID) { "synthetic signing leaf is not ECDSA/SHA-256" }
@@ -286,42 +290,100 @@ private class PdfSignatureTemplate private constructor(
     }
 
     companion object {
+        private const val RANGE_MARKER = "/ByteRange [0000000000 0000000000 0000000000 0000000000]"
+        private val TRAILER_PATTERN = Regex(
+            "trailer\\s*<<[^>]*?/Root\\s+([1-9][0-9]*)\\s+0\\s+R[^>]*>>\\s*startxref\\s+(\\d+)\\s+%%EOF\\s*\\z",
+            setOf(RegexOption.DOT_MATCHES_ALL),
+        )
+        private val OBJECT_PATTERN = Regex(
+            "^([1-9][0-9]*)\\s+0\\s+obj\\r?\\n(.*?)\\r?\\nendobj$",
+            setOf(RegexOption.MULTILINE, RegexOption.DOT_MATCHES_ALL),
+        )
+
         fun create(original: ByteArray, capacity: Int, claimedSigningTime: String): PdfSignatureTemplate {
             require(Regex("D:\\d{14}Z").matches(claimedSigningTime)) { "PDF claimed signing time is not canonical UTC" }
             val text = original.toString(StandardCharsets.ISO_8859_1)
-            val previousXref = Regex("startxref\\s+(\\d+)\\s+%%EOF").findAll(text).lastOrNull()
-                ?.groupValues?.get(1)?.toIntOrNull()
+            val trailerMatch = TRAILER_PATTERN.find(text)
+                ?: throw IllegalArgumentException("generated PDF has no classic trailer with /Root")
+            val root = trailerMatch.groupValues[1].toIntOrNull()
+                ?: throw IllegalArgumentException("generated PDF has invalid /Root object number")
+            val previousXref = trailerMatch.groupValues[2].toIntOrNull()
                 ?: throw IllegalArgumentException("generated PDF has no previous xref")
-            val nextObject = (Regex("(?m)^(\\d+)\\s+0\\s+obj\\s*$").findAll(text)
-                .map { it.groupValues[1].toInt() }.maxOrNull() ?: 0) + 1
-            val prefix = original + if (original.lastOrNull() == '\n'.code.toByte()) ByteArray(0) else byteArrayOf('\n'.code.toByte())
+            val objects = linkedMapOf<Int, String>()
+            for (match in OBJECT_PATTERN.findAll(text)) {
+                val id = match.groupValues[1].toIntOrNull() ?: continue
+                objects[id] = match.groupValues[2]
+            }
+            val catalog = objects[root]
+            require(catalog != null && catalog.endsWith(">>") && !catalog.contains("/AcroForm")) {
+                "generated PDF catalog cannot accept a signature field"
+            }
+            val highest = objects.keys.maxOrNull() ?: throw IllegalArgumentException("generated PDF has no objects")
+            require(highest <= Int.MAX_VALUE - 4) { "generated PDF object numbering overflow" }
+            val form = highest + 1
+            val widget = form + 1
+            val signatureId = widget + 1
+            val page = objects.keys.sorted().firstOrNull { id ->
+                val body = objects[id].orEmpty()
+                body.contains("/Type /Page ") && body.endsWith(">>") && !body.contains("/Annots")
+            }
+
+            val output = java.io.ByteArrayOutputStream(original.size + capacity * 2 + 1024)
+            output.write(original)
+            if (original.lastOrNull() != '\n'.code.toByte()) {
+                output.write('\n'.code)
+            }
+            val prefixSize = output.size()
+            val offsets = linkedMapOf<Int, Int>()
+            fun appendObject(id: Int, body: String) {
+                offsets[id] = output.size()
+                output.write("$id 0 obj\n$body\nendobj\n".toByteArray(StandardCharsets.US_ASCII))
+            }
+            appendObject(root, catalog.dropLast(2) + "/AcroForm $form 0 R >>")
+            if (page != null) {
+                val pageBody = objects.getValue(page)
+                appendObject(page, pageBody.dropLast(2) + "/Annots [$widget 0 R] >>")
+            }
+            appendObject(form, "<< /Fields [$widget 0 R] /SigFlags 3 >>")
+            val pageReference = page?.let { " /P $it 0 R" }.orEmpty()
+            appendObject(
+                widget,
+                "<< /Type /Annot /Subtype /Widget /FT /Sig /T (WalletSignature) /F 4 " +
+                    "/Rect [0 0 0 0] /V $signatureId 0 R$pageReference >>",
+            )
+            offsets[signatureId] = output.size()
             val beforeContents = (
-                "$nextObject 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached " +
+                "$signatureId 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached " +
                     "/M ($claimedSigningTime) " +
-                    "/ByteRange [0000000000 0000000000 0000000000 0000000000] /Contents <"
+                    "$RANGE_MARKER /Contents <"
                 ).toByteArray(StandardCharsets.US_ASCII)
+            output.write(beforeContents)
+            val hexStart = output.size()
             val placeholder = ByteArray(capacity * 2) { '0'.code.toByte() }
-            val afterContents = ">\n>>\nendobj\n".toByteArray(StandardCharsets.US_ASCII)
-            val objectOffset = prefix.size
-            val xrefOffset = prefix.size + beforeContents.size + placeholder.size + afterContents.size
+            output.write(placeholder)
+            val hexEnd = output.size()
+            output.write(">\n>>\nendobj\n".toByteArray(StandardCharsets.US_ASCII))
+            val xrefOffset = output.size()
             val xref = buildString {
-                append("xref\n$nextObject 1\n")
-                append(objectOffset.toString().padStart(10, '0'))
-                append(" 00000 n \ntrailer\n<< /Size ${nextObject + 1} /Prev $previousXref >>\n")
+                append("xref\n")
+                offsets.entries.sortedBy { it.key }.forEach { (id, offset) ->
+                    append("$id 1\n")
+                    append(offset.toString().padStart(10, '0'))
+                    append(" 00000 n \n")
+                }
+                append("trailer\n<< /Size ${signatureId + 1} /Root $root 0 R /Prev $previousXref >>\n")
                 append("startxref\n$xrefOffset\n%%EOF\n")
             }.toByteArray(StandardCharsets.US_ASCII)
-            val template = prefix + beforeContents + placeholder + afterContents + xref
-            val hexStart = prefix.size + beforeContents.size
-            val hexEnd = hexStart + placeholder.size
+            output.write(xref)
+            val template = output.toByteArray()
             val signature = PdfSignatureTemplate(template, hexStart, hexEnd)
             val range = listOf(0, signature.tokenStart, signature.tokenEnd, template.size - signature.tokenEnd)
                 .joinToString(" ") { it.toString().padStart(10, '0') }
             require(range.length == "0000000000 0000000000 0000000000 0000000000".length) {
                 "PDF ByteRange exceeds fixed-width representation"
             }
-            val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000]"
-                .toByteArray(StandardCharsets.US_ASCII)
-            val markerOffset = indexOf(template, marker, prefix.size)
+            val marker = RANGE_MARKER.toByteArray(StandardCharsets.US_ASCII)
+            val markerOffset = indexOf(template, marker, prefixSize)
             require(markerOffset >= 0)
             range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset + "/ByteRange [".length)
             return signature

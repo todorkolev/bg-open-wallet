@@ -468,11 +468,11 @@ async function initializePortal() {
 
   const disclosure = {
     bg: {
-      pid: ["Електронна услуга за вход", "Вход в електронната услуга.", "Администратор на услугата за вход", "Електронна услуга за вход", "Фамилно име, собствено име и личен административен номер"],
+      pid: ["Електронна услуга за вход", "Вход в електронната услуга.", "Администратор на услугата за вход", "Електронна услуга за вход", "Фамилно име, собствено име и ЕГН / ЛНЧ"],
       age: ["Доказателство за навършени 18 години", "Проверка само дали лицето е навършило 18 години.", "Услуга за членство Б", "Услуга за членство Б", "Навършени 18 години"],
       membership: ["Проверка на членство през браузъра", "Проверка на членството чрез собствено име и потвърждение за членство.", "Услуга за членство А", "Услуга за членство А", "Собствено име и потвърждение за членство"],
       mdl: ["Наем на автомобил (Шофьорска книжка)", "Проверка на правоспособност за управление на автомобил (категория B).", "Примерна компания за отдаване на автомобили", "Примерна компания за отдаване на автомобили", "Категории за управление, номер на книжката и срок на валидност"],
-      ehic: ["Здравно обслужване в ЕС (Европейска здравна карта)", "Потвърждение на здравноосигурителни права при спешна медицинска помощ в ЕС.", "Примерно лечебно заведение в ЕС", "Примерно лечебно заведение в ЕС", "Номер на здравната карта, осигурителна институция, личен идентификатор и срок на валидност"],
+      ehic: ["Здравно обслужване в ЕС (Европейска здравна карта)", "Потвърждение на здравноосигурителни права при спешна медицинска помощ в ЕС.", "Примерно лечебно заведение в ЕС", "Примерно лечебно заведение в ЕС", "Номер на здравната карта, осигурителна институция, ЕГН / ЛНЧ и срок на валидност"],
     },
     en: {
       pid: ["e-Government Sign-In Service", "Sign in to the e-government service.", "Sign-in service controller", "e-Government Sign-In Service", "Family name, given name and personal administrative number"],
@@ -491,6 +491,7 @@ async function initializePortal() {
   ]);
   const protocol = "openid4vp-v1-signed";
   const requestPath = "/api/portal/requests";
+  const FETCH_TIMEOUT_MS = 15_000;
   const $ = (id) => document.getElementById(id);
 
   let locale = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "bg";
@@ -511,6 +512,7 @@ async function initializePortal() {
   let ready = false;
   let canUseAlternative = false;
   let pageActive = true;
+  let pageController = new AbortController();
 
   function translate() {
     const language = copy[locale];
@@ -598,8 +600,10 @@ async function initializePortal() {
     const headers = {};
     if (csrf) headers["X-CSRF-Token"] = csrf;
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    const signals = [pageController.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)];
+    if (signal) signals.push(signal);
     const response = await fetch(path, {
-      method, headers, signal, credentials: "same-origin", redirect: "error", cache: "no-store",
+      method, headers, signal: AbortSignal.any(signals), credentials: "same-origin", redirect: "error", cache: "no-store",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (response.status === 204) {
@@ -815,6 +819,7 @@ async function initializePortal() {
       } else {
         finish();
         setMessage(undefined, "unavailable");
+        $("start").focus();
       }
     } finally {
       $("cancel").disabled = false;
@@ -884,8 +889,15 @@ async function initializePortal() {
       pollTimer = setTimeout(() => poll(request), 1200);
     } catch {
       if (!pageActive) return;
-      if (active) await cancel(active, "terminal");
-      else setMessage(undefined, "unavailable");
+      const pending = active;
+      busy = false;
+      if (pending) {
+        await cancel(pending, "terminal");
+      } else {
+        showControls();
+        setMessage(undefined, "unavailable");
+        $("start").focus();
+      }
     } finally {
       busy = false;
       showControls();
@@ -1018,9 +1030,13 @@ async function initializePortal() {
       setMessage("terminal");
     }
   });
-  window.addEventListener("pageshow", () => { pageActive = true; });
+  window.addEventListener("pageshow", () => {
+    pageActive = true;
+    if (pageController.signal.aborted) pageController = new AbortController();
+  });
   window.addEventListener("pagehide", () => {
     pageActive = false;
+    pageController.abort();
     assisted = undefined;
     finish();
     $("assisted").hidden = true;

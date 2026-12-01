@@ -973,18 +973,9 @@ internal class LiveSyntheticHttpGateway(
     override suspend fun startAgePredicate(): PredicateRequest = unavailable()
     override suspend fun finishAgePredicate(requestId: String, consent: Boolean): PredicateProofDetails? = unavailable()
     override suspend fun startPayment(type: PaymentType, scenario: PaymentScenario): PaymentReview = unavailable()
-    override suspend fun authorizePayment(review: PaymentReview, possession: Boolean, pin: CharArray, unsignedConfirmed: Boolean): PaymentAuthorization {
-        pin.fill('0')
-        unavailable()
-    }
     override suspend fun confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind, unsignedConfirmed: Boolean): PaymentAuthorization = unavailable()
     override suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus) = unavailable()
     override suspend fun cancelPayment(reviewId: String) = Unit
-    override suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray) {
-        currentPin?.fill('0')
-        newPin.fill('0')
-        unavailable()
-    }
     override suspend fun beginSecondUnit(): String = unavailable()
     override suspend fun enrollSecondUnit(challenge: String, recoveryVerified: Boolean, clonedKeyId: String?) = unavailable()
     override suspend fun migrationDocuments(): List<MigrationDocument> = unavailable()

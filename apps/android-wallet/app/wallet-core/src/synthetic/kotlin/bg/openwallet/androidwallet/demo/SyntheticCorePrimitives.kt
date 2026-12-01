@@ -11,6 +11,7 @@ import bg.openwallet.androidwallet.X509Certificates
 import java.math.BigInteger
 import java.security.PrivateKey
 import java.security.PublicKey
+import java.time.Instant
 
 /** Android demo-only access to the shared core's wire encodings and synthetic CA. */
 object SyntheticCorePrimitives {
@@ -19,9 +20,10 @@ object SyntheticCorePrimitives {
     fun verify(key: PublicKey, bytes: ByteArray, signature: ByteArray): Boolean =
         EcdsaP1363.verify(key, bytes, signature)
 
-    fun certificate(key: PublicKey, reader: Boolean) = X509Certificates.issue(
+    fun certificate(key: PublicKey, reader: Boolean, issuedAt: Instant = Instant.now()) = X509Certificates.issue(
         key,
         SyntheticLeafOptions(if (reader) SyntheticLeafPurpose.READER_AUTH else SyntheticLeafPurpose.DOCUMENT_SIGNING),
+        issuedAt = issuedAt,
     )
 
     fun json(value: Any): ByteArray = WalletWireJson.json(value)

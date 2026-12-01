@@ -17,4 +17,11 @@ internal fun jcsEdgeCases() {
         val failure = runCatching { Jcs.encodeRaw(invalid.toByteArray()) }.exceptionOrNull()
         check(failure is RegistryRefusal && failure.code == RefusalCode.WRONG_BODY) { "invalid JCS input passed: $invalid" }
     }
+
+    // Strict duplicate-key detection must also reject duplicate keys on direct JSON parsing.
+    for (duplicate in listOf("""{"a":1,"a":2}""", """{"outer":{"k":1,"k":2}}""")) {
+        check(runCatching { JSON.readTree(duplicate) }.isFailure) { "duplicate JSON key accepted by readTree: $duplicate" }
+        val failure = runCatching { parseExactObject(duplicate.toByteArray(), setOf("a", "outer"), emptySet()) }.exceptionOrNull()
+        check(failure is RegistryRefusal && failure.code == RefusalCode.WRONG_BODY) { "duplicate JSON key accepted by parseExactObject: $duplicate" }
+    }
 }

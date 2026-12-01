@@ -463,7 +463,12 @@ private fun testAuthenticationPrecedesIdempotencyAndFabricationFails() {
     // Malformed non-DER signature bytes must NOT escape as checked SignatureException and MUST count toward account lockout.
     lifecycleFixture().let { malformedLocked ->
         repeat(canon.accountFailureLimit) { index ->
-            val badDer = malformedLocked.assertion("bad-der-$index").copy(signature = byteArrayOf(0x00))
+            val valid = malformedLocked.assertion("bad-der-$index")
+            val badDer = HolderAssertion(
+                valid.requestId, valid.unitHandle, valid.accountHandle, valid.credentialId,
+                valid.challengeId, valid.sourceHandle, valid.clientDataJson, valid.authenticatorData,
+                byteArrayOf(0x00),
+            )
             check(lifecycleRefusedReason {
                 malformedLocked.service.applyUserRequestedHold(UserHoldCommand("bad-der-$index", badDer))
             } == LifecycleRejection.UNAUTHENTICATED)

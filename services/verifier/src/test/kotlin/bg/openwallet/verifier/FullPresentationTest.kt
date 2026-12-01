@@ -344,7 +344,7 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
                 check(ehicRevoked.statusCode() == 403 && ehicRevoked.json() == mapOf("state" to "RP_REVOKED"))
             }
         }
-    } },
+    },
     "portal-kotlin-bff-full-membership-and-four-age-findings" to { FullFixture().use { fixture ->
         withVerifierBff(fixture.backend, useCases = setOf("RP-SYN-DEMO-MEMBERSHIP-A", "RP-SYN-DEMO-MEMBERSHIP-B")) { client ->
             val portal = client.session()
@@ -484,7 +484,7 @@ private fun mdlHandoverContextAndExpiryRace() {
             CBORObject.NewArray().apply {
                 Add(context.audience)
                 Add(context.nonce)
-                Add(CBORObject.FromByteArray(expectedThumbprint))
+                Add(CBORObject.FromObject(expectedThumbprint))
                 Add(expectedResponseUri)
             }.EncodeToBytes(),
         )
@@ -773,12 +773,27 @@ private class FullFixture(
         val disclosure = claim?.let { b64Url(CanonicalJson.bytes(listOf(b64Url(entropy.bytes(16)), it.first, it.second))) }
         val digests = listOf(b64Url(sha256((disclosure ?: "undisclosed").toByteArray(US_ASCII))))
         val kid = if (issuer == pid) "pid-sd-jwt-signer.${b64Url(sha256(issuer.key.public.encoded))}" else issuer.name
+        val payload = buildMap<String, Any?> {
+            put("_sd", digests)
+            put("_sd_alg", "sha-256")
+            put("cnf", mapOf("jwk" to jwk))
+            if (vct == FullCredentialType.MEMBERSHIP.vct) {
+                put("disclosure_policy", mapOf(
+                    "catalogue_reference" to "cat-full-test-1",
+                    "claims" to listOf("member"),
+                    "rulebook" to "synthetic-membership-v1",
+                    "standard_pin" to "a".repeat(64),
+                ))
+            }
+            put("iss", origin)
+            put("vct", vct)
+            put("iat", TEST_TIME.epochSecond)
+            put("nbf", TEST_TIME.epochSecond)
+            put("exp", TEST_TIME.epochSecond + 3_600)
+            put("status", mapOf("status_list" to mapOf("uri" to statusUri(origin), "idx" to 7)))
+        }
         val token = signed(mapOf("alg" to "ES256", "typ" to "dc+sd-jwt", "kid" to kid,
-            "x5c" to listOf(B64_STANDARD.encodeToString(issuer.cert.encoded))), mapOf(
-            "_sd" to digests, "_sd_alg" to "sha-256", "cnf" to mapOf("jwk" to jwk),
-            "iss" to origin, "vct" to vct, "iat" to TEST_TIME.epochSecond, "nbf" to TEST_TIME.epochSecond,
-            "exp" to TEST_TIME.epochSecond + 3_600, "status" to mapOf("status_list" to mapOf("uri" to statusUri(origin), "idx" to 7)),
-        ), issuer.key)
+            "x5c" to listOf(B64_STANDARD.encodeToString(issuer.cert.encoded))), payload, issuer.key)
         val sd = if (disclosure == null) "$token~" else "$token~$disclosure~"
         return sd + signed(mapOf("alg" to "ES256", "typ" to "kb+jwt"), mapOf(
             "aud" to audience, "nonce" to nonce, "iat" to TEST_TIME.epochSecond,

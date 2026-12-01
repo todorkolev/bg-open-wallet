@@ -44,6 +44,7 @@ private val TESTS: Map<String, () -> Unit> = linkedMapOf(
     "portal-interactive-registry-refreshes-before-crl-expiry" to ::portalLoopbackRefreshesRegistry,
     "portal-kotlin-bff-pid-session-csrf-and-typed-results" to ::verifierBffPid,
     "portal-kotlin-bff-static-assets" to ::verifierBffStaticAssets,
+    "result-expiry-governed-by-result-ttl" to ::resultExpiryGovernedByResultTtl,
 ) + fullPresentationTests
 
 fun main(args: Array<String>) {
@@ -583,7 +584,7 @@ private fun assertStoreStateAfterErasure(
     expectedEvidence: EvidenceRecord,
 ) {
     val expectedStateInventory = setOf(
-        "clock", "destructionObserver", "sessions", "rawResponses", "results", "replayDigests", "evidence",
+        "clock", "destructionObserver", "maxReplayDigests", "sessions", "rawResponses", "results", "replayDigests", "evidence",
     )
     val fields = EphemeralVerifierStore::class.java.declaredFields
     check(fields.map { it.name }.toSet() == expectedStateInventory) {

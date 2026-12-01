@@ -35,7 +35,7 @@ RUN mkdir -p /src/nginx && \
         --http-fastcgi-temp-path=/var/cache/nginx/fastcgi_temp \
         --http-uwsgi-temp-path=/var/cache/nginx/uwsgi_temp \
         --http-scgi-temp-path=/var/cache/nginx/scgi_temp \
-        --with-http_ssl_module --without-http_gzip_module \
+        --with-http_ssl_module --with-http_v2_module --without-http_gzip_module \
         --with-cc-opt='-O2 -fstack-protector-strong -Wformat -Werror=format-security -D_FORTIFY_SOURCE=2 -fPIC' \
         --with-ld-opt='-Wl,-z,relro -Wl,-z,now -Wl,--as-needed -pie' && \
     make -j2 && \

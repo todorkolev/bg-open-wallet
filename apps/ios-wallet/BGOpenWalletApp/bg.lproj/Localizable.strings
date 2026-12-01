@@ -149,7 +149,6 @@
 "error.EHIC_REQUIRED" = "Първо добавете Европейската си здравна карта.";
 "error.MDL_REQUIRED" = "Първо добавете шофьорската си книжка.";
 "error.PID_REQUIRED" = "Първо добавете личната си карта.";
-"error.PIN_LOCKED" = "Опитите с ПИН са временно блокирани.";
 "error.PREDICATE_REPLAY" = "Тази заявка или доказателство вече не може да се използва.";
 "error.REAUTH_REQUIRED" = "Разрешете операцията отново на устройството.";
 "error.RECOVERY_REQUIRED" = "Потвърдете ключа за възстановяване, за да продължите.";
@@ -397,7 +396,7 @@
 "appearance.system" = "Системна";
 "credential.badge.age" = "18+";
 "credential.badge.membership" = "Членство";
-"credential.badge.pid" = "eID";
+"credential.badge.pid" = "ЛК";
 "disclosure.clearAll" = "Премахни избора";
 "disclosure.moreDetails" = "Подробности за заявителя";
 "disclosure.selectAll" = "Избери всички";
@@ -449,3 +448,11 @@
 "claim.sex" = "Пол";
 "claim.starting_date" = "Валидна от";
 "claim.un_distinguishing_sign" = "Международен знак";
+"field.issuerHost" = "Адрес на издателя";
+"field.rpHost" = "Адрес на услугата";
+"issuer.host.ehic" = "НЗОК · Европейска здравна карта (примерен издател)";
+"issuer.host.mdl" = "Министерство на вътрешните работи (примерен издател)";
+"issuer.host.pid" = "Български доставчик на данни за самоличност";
+"rp.host.carRental" = "Наем на автомобили в ЕС";
+"rp.host.egov" = "Портал за електронни услуги";
+"rp.host.euHealthcare" = "Спешна медицинска помощ в ЕС";

@@ -20,6 +20,8 @@ internal const val FULL_REALM = "bgow-synthetic-full-workforce"
 internal const val REALM_KEY_PROVIDER = "bgow-ops-keys"
 internal const val ES256 = "ES256"
 internal const val MAX_SIGNING_INPUT = 128 * 1024
+internal val TOKEN_OVERLAP_WINDOW: Duration = Duration.ofMinutes(15)
+internal val MAX_ROTATION_PROPAGATION_SKEW: Duration = Duration.ofMinutes(2)
 
 /** The only remote operation exposed to the provider. There is no private-key representation. */
 internal fun interface WorkforceKeyHandle {
@@ -108,7 +110,10 @@ internal class WorkforceSigner(
             val now = clock()
             if (next.previous != null) {
                 require(next.previous.generation == next.current.generation - 1 && next.previous.kid != next.current.kid)
-                require(next.previousUntil != null && !next.previousUntil.isAfter(now.plus(Duration.ofMinutes(15))))
+                require(
+                    next.previousUntil != null &&
+                        !next.previousUntil.isAfter(now.plus(TOKEN_OVERLAP_WINDOW).plus(MAX_ROTATION_PROPAGATION_SKEW)),
+                )
             } else require(next.previousUntil == null)
             val old = accepted
             if (old == null || next == old) {
@@ -124,7 +129,7 @@ internal class WorkforceSigner(
             require(next.current.kid != old.previous?.kid)
             // Keep enough overlap for any token minted immediately before the rotation.
             require(old.previousUntil?.let { !now.isBefore(it) } != false)
-            val latestExpiry = lastIssuedAt?.plus(Duration.ofMinutes(15))
+            val latestExpiry = lastIssuedAt?.plus(TOKEN_OVERLAP_WINDOW)
             require(next.previousUntil != null && next.previousUntil.isAfter(now) &&
                 (latestExpiry == null || !next.previousUntil.isBefore(latestExpiry)))
             readyUntil = Instant.MIN

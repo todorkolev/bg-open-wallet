@@ -1,8 +1,11 @@
 package bg.openwallet.synthetic.wallet
 
+import android.app.Application
 import bg.openwallet.androidwallet.CatalogueCheckpoint
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.net.LiveIssue
 import bg.openwallet.synthetic.wallet.net.LivePreferences
+import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
 import bg.openwallet.synthetic.wallet.net.ProductionTransport
@@ -110,5 +113,25 @@ class ProductionBoundaryTest {
         val stored = requireNotNull(ciphertext)
         stored[stored.lastIndex] = (stored.last().toInt() xor 1).toByte()
         assertThrows(GeneralSecurityException::class.java) { open().settings() }
+    }
+
+    @Test
+    fun productionLiveGatewayWrapsMalformedSettingsAsInvalidConfigurationRefusal() {
+        val application = Application()
+        val factory = WalletGatewayFactory(application, PlatformSigningPrompt(application))
+
+        val badPin = LiveSettings(releaseSpki = "not-valid-base64!!!")
+        val pinRefusal = assertThrows(LiveRefusal::class.java) {
+            factory.liveGateway(badPin)
+        }
+        assertEquals(LiveIssue.INVALID_CONFIGURATION, pinRefusal.issue)
+
+        val badEndpoint = LiveSettings(
+            bases = LiveService.entries.associateWith { "http://127.0.0.1:8080" },
+        )
+        val endpointRefusal = assertThrows(LiveRefusal::class.java) {
+            factory.liveGateway(badEndpoint)
+        }
+        assertEquals(LiveIssue.INVALID_CONFIGURATION, endpointRefusal.issue)
     }
 }

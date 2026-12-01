@@ -18,7 +18,7 @@ import sun.security.pkcs11.wrapper.CK_ECDH1_DERIVE_PARAMS;
 import sun.security.pkcs11.wrapper.PKCS11;
 
 /** Exact-domain SoftHSM2 token operations through the pinned JDK PKCS#11 wrapper. */
-public final class SoftHsmToken implements AutoCloseable {
+public class SoftHsmToken implements AutoCloseable {
     private static final Path MODULE = Path.of("/usr/lib/softhsm/libsofthsm2.so");
     private static final String MODULE_SHA256 = "10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e";
     private static final byte[] ED25519_OID = {6, 3, 43, 101, 112};
@@ -29,6 +29,12 @@ public final class SoftHsmToken implements AutoCloseable {
     private final long session;
     private final Map<String, Long> privateHandles = new HashMap<>();
     private final Map<String, byte[]> publicSpkis = new HashMap<>();
+
+    /** Package-private constructor for unit test doubles without a live PKCS#11 module. */
+    SoftHsmToken() {
+        this.pkcs11 = null;
+        this.session = -1L;
+    }
 
     public SoftHsmToken(String expectedTokenLabel, Path pinFile) throws Exception {
         String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(MODULE)));
@@ -374,9 +380,10 @@ public final class SoftHsmToken implements AutoCloseable {
 
     /** Destroy private signing custody while retaining the public verification object. */
     public synchronized void destroyPrivateRetainingPublic(String keyId) throws Exception {
-        Long privateHandle = privateHandles.remove(keyId);
+        Long privateHandle = privateHandles.get(keyId);
         if (privateHandle == null) throw new SecurityException("unknown token private key");
         pkcs11.C_DestroyObject(session, privateHandle);
+        privateHandles.remove(keyId);
         publicSpkis.remove(keyId);
     }
 

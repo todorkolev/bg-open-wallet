@@ -15,8 +15,10 @@ import bg.openwallet.synthetic.wallet.net.EncryptedLiveActivationStateStore
 import bg.openwallet.synthetic.wallet.net.InMemoryLiveActivationStateStore
 import bg.openwallet.synthetic.wallet.net.LiveActivationStateStore
 import bg.openwallet.synthetic.wallet.net.LiveDeferredMembership
+import bg.openwallet.synthetic.wallet.net.LiveIssue
 import bg.openwallet.synthetic.wallet.net.LivePreferences
 import bg.openwallet.synthetic.wallet.net.LiveRecoveryRegistrar
+import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
 import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
@@ -56,22 +58,51 @@ internal class WalletGatewayFactory(
         return liveGateway(settings)
     }
 
+    internal fun liveGateway(settings: LiveSettings): LiveSyntheticHttpGateway {
+        val releasePin = configuration { settings.releasePin()?.encoded }
+        val scope = configuration { keyScope(settings) }
+        return liveGateway(
+            settings = settings,
+            checkpointStore = checkpoints.scope(settings.runId, releasePin),
+            physicalWalletKeys = scope?.let(walletKeys::scoped) ?: walletKeys,
+            signingKeys = this.signingKeys,
+            ageProver = this.ageProver,
+            deferredMembership = this.deferredMembership,
+            activationStore = activationStoreForScope(scope),
+        )
+    }
+
     internal fun liveGateway(
         settings: LiveSettings,
-        checkpointStore: CatalogueCheckpointStore = checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
-        physicalWalletKeys: AndroidHardwareKeyStore = keyScope(settings)?.let(walletKeys::scoped) ?: walletKeys,
+        checkpointStore: CatalogueCheckpointStore? = null,
+        physicalWalletKeys: AndroidHardwareKeyStore? = null,
         signingKeys: PhysicalAndroidKeyBridge? = this.signingKeys,
         ageProver: AgePredicateProver? = this.ageProver,
         deferredMembership: LiveDeferredMembership? = this.deferredMembership,
-        activationStore: LiveActivationStateStore = activationStore(settings),
-    ) = LiveSyntheticHttpGateway(
-        settings, ProductionTransport, checkpointStore,
-        physicalWalletKeys = physicalWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
-        recoveryRegistrar = recovery,
-        fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
-        fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
-        activationStore = activationStore,
-    )
+        activationStore: LiveActivationStateStore? = null,
+    ): LiveSyntheticHttpGateway {
+        val releasePin = if (checkpointStore == null) configuration { settings.releasePin()?.encoded } else null
+        val scope = if (physicalWalletKeys == null || activationStore == null) configuration { keyScope(settings) } else null
+        val resolvedCheckpoints = checkpointStore ?: checkpoints.scope(settings.runId, releasePin)
+        val resolvedWalletKeys = physicalWalletKeys ?: scope?.let(walletKeys::scoped) ?: walletKeys
+        val resolvedActivationStore = activationStore ?: activationStoreForScope(scope)
+        return LiveSyntheticHttpGateway(
+            settings, ProductionTransport, resolvedCheckpoints,
+            physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
+            recoveryRegistrar = recovery,
+            fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
+            fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
+            activationStore = resolvedActivationStore,
+        )
+    }
+
+    private inline fun <T> configuration(block: () -> T): T = try {
+        block()
+    } catch (refusal: LiveRefusal) {
+        throw refusal
+    } catch (_: IllegalArgumentException) {
+        throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+    }
 
     private fun keyScope(settings: LiveSettings): String? {
         if (settings.bases.values.all(String::isBlank)) return null
@@ -79,8 +110,8 @@ internal class WalletGatewayFactory(
         return "${provider.toASCIIString()}\n${settings.runId}"
     }
 
-    private fun activationStore(settings: LiveSettings): LiveActivationStateStore {
-        val scope = keyScope(settings) ?: return InMemoryLiveActivationStateStore()
+    private fun activationStoreForScope(scope: String?): LiveActivationStateStore {
+        if (scope == null) return InMemoryLiveActivationStateStore()
         val id = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8)))
         return EncryptedLiveActivationStateStore(

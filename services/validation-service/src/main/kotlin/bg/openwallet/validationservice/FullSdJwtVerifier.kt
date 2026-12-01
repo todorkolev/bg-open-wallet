@@ -104,7 +104,23 @@ class FullSdJwtVerifier(private val clock: Clock, private val trust: FullCredent
             FullCredentialFinding.PROVIDER_NOT_ADMITTED)
         verifyEs256(issuer, leaf.publicKey)
         val payload = issuer.payload
-        payload.exact("_sd", "_sd_alg", "cnf", "exp", "iat", "iss", "nbf", "status", "vct")
+        when (type) {
+            FullCredentialType.MEMBERSHIP -> {
+                payload.exact("_sd", "_sd_alg", "cnf", "disclosure_policy", "exp", "iat", "iss", "nbf", "status", "vct")
+                val disclosurePolicy = payload.obj("disclosure_policy")
+                disclosurePolicy.exact("catalogue_reference", "claims", "rulebook", "standard_pin")
+                requireFinding(
+                    disclosurePolicy.string("rulebook").isNotBlank() &&
+                        disclosurePolicy.string("catalogue_reference").isNotBlank() &&
+                        disclosurePolicy.string("standard_pin").matches(Regex("[0-9a-f]{64}")) &&
+                        disclosurePolicy.array("claims").strings() == listOf("member"),
+                    FullCredentialFinding.CREDENTIAL_INVALID,
+                )
+            }
+            FullCredentialType.PSP_SCA -> {
+                payload.exact("_sd", "_sd_alg", "cnf", "exp", "iat", "iss", "nbf", "status", "vct")
+            }
+        }
         requireFinding(payload.string("vct") == type.vct && payload.string("iss") == type.issuerOrigin &&
             payload.string("_sd_alg") == "sha-256", FullCredentialFinding.CREDENTIAL_INVALID)
         val issued = epoch(payload.integer("iat"), "SD-JWT iat")

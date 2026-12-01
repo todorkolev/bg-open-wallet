@@ -2,6 +2,8 @@ package bg.openwallet.trustpublication
 
 import org.erdtman.jcs.JsonCanonicalizer
 import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
+import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
@@ -10,7 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
 
-internal val JSON: ObjectMapper = ObjectMapper()
+internal val JSON: ObjectMapper = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
 internal val B64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 internal val B64D: Base64.Decoder = Base64.getUrlDecoder()
 

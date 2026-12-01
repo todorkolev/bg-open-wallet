@@ -20,6 +20,13 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val signingPrompt = PlatformSigningPrompt(application)
     val navigation = WalletNavigation()
     val migration = MigrationJourney()
+    val peer = PeerFlowState()
+    val predicate = PredicateFlowState()
+    val payment = PaymentFlowState()
+    val secondUnit = SecondUnitFlowState()
+    val issuerPicker = IssuerPickerState()
+    val historyExport = HistoryExportState()
+    val rights = RightsFlowState()
     val fullActions = FullActions(this)
     var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
         private set
@@ -30,22 +37,38 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         journey = next
     }
 
-    override fun onCleared() {
-        closeLiveGateway()
-        transition(WalletJourney.Idle)
+    fun resetFullScreenStates() {
         migration.reset()
+        peer.reset()
+        predicate.reset()
+        payment.reset()
+        secondUnit.reset()
+        issuerPicker.reset()
+    }
+
+    override fun onCleared() {
         super.onCleared()
+        closeLiveGateway(markCleared = true)
+        transition(WalletJourney.Idle)
+        resetFullScreenStates()
+        historyExport.reset()
+        rights.reset()
     }
 
     private val factory = WalletGatewayFactory(application, signingPrompt)
     val physicalKeyLane = factory.physicalKeyLane
 
     private val livePreferences = LivePreferences.android(application)
+    private val gatewayLock = Any()
     private var liveGateway: WalletFlowGateway? = null
+    private var cleared = false
 
-    private fun closeLiveGateway() {
-        liveGateway?.close()
-        liveGateway = null
+    private fun closeLiveGateway(markCleared: Boolean = false) {
+        val existing = synchronized(gatewayLock) {
+            if (markCleared) cleared = true
+            liveGateway.also { liveGateway = null }
+        }
+        existing?.close()
     }
 
     var connectionMode by mutableStateOf(if (SYNTHETIC_UI) livePreferences.mode() else ConnectionMode.LIVE)
@@ -53,25 +76,51 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     var liveSettings by mutableStateOf(livePreferences.settings())
         private set
 
-    private fun gateway(): WalletFlowGateway {
-        if (connectionMode == ConnectionMode.DEMO) return factory.gateway(connectionMode, liveSettings, livePreferences)
-        return liveGateway ?: factory.gateway(connectionMode, liveSettings, livePreferences).also { liveGateway = it }
+    private fun gateway(mode: ConnectionMode, settings: LiveSettings): WalletFlowGateway {
+        if (mode == ConnectionMode.DEMO) {
+            synchronized(gatewayLock) {
+                if (cleared) throw CancellationException("WalletSession cleared")
+            }
+            return factory.gateway(mode, settings, livePreferences)
+        }
+        synchronized(gatewayLock) {
+            if (cleared) throw CancellationException("WalletSession cleared")
+            val existing = liveGateway
+            if (existing != null) return existing
+        }
+        val created = factory.gateway(mode, settings, livePreferences)
+        synchronized(gatewayLock) {
+            if (cleared) {
+                created.close()
+                throw CancellationException("WalletSession cleared")
+            }
+            val existing = liveGateway
+            if (existing != null) {
+                created.close()
+                return existing
+            }
+            liveGateway = created
+            return created
+        }
     }
 
     fun selectConnection(mode: ConnectionMode) {
         if (!SYNTHETIC_UI || busy || connectionMode == mode) return
         val previous = connectionMode
+        val settings = liveSettings
         execute(onDone = {
             connectionMode = mode
             livePreferences.saveMode(mode)
             closeLiveGateway()
             wallet = null
             transition(WalletJourney.Idle)
-            migration.reset()
+            resetFullScreenStates()
+            historyExport.reset()
+            rights.reset()
         }, after = ::open) {
             if (previous == ConnectionMode.DEMO && wallet != null) {
                 withContext(Dispatchers.IO) {
-                    gateway().apply {
+                    gateway(previous, settings).apply {
                         full.clearFullSession()
                         cancelPid()
                         cancelSigning()
@@ -113,8 +162,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     init { open() }
 
     fun open() {
+        val mode = connectionMode
+        val settings = liveSettings
         execute(failure = R.string.vault_failed, onDone = { wallet = it }) {
-            withContext(Dispatchers.IO) { gateway().snapshot() }
+            withContext(Dispatchers.IO) { gateway(mode, settings).snapshot() }
         }
     }
 
@@ -125,7 +176,9 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         after: (() -> Unit)? = null,
         operation: suspend WalletFlowGateway.() -> T,
     ): Boolean = execute(failure, onFailure, onDone, after, refreshOnFailure = true) {
-        val active = withContext(Dispatchers.IO) { gateway() }
+        val mode = connectionMode
+        val settings = liveSettings
+        val active = withContext(Dispatchers.IO) { gateway(mode, settings) }
         val result = withContext(Dispatchers.IO) { active.operation() }
         try {
             wallet = withContext(Dispatchers.IO) { active.snapshot() }
@@ -165,8 +218,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                     }
                 }
                 if (refreshOnFailure && wallet != null) {
+                    val mode = connectionMode
+                    val settings = liveSettings
                     try {
-                        wallet = withContext(Dispatchers.IO) { gateway().snapshot() }
+                        wallet = withContext(Dispatchers.IO) { gateway(mode, settings).snapshot() }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {

@@ -91,6 +91,7 @@ class ProviderRegistry(
     @Synchronized
     fun decide(command: RegistryCommand, maker: DetachedApproval, checker: DetachedApproval): ProviderEvent {
         val now = requireRun()
+        approvals.verify(command.digest(), maker, checker, now)
         requireUnusedCommand(command.commandId, now)
         val prior = record(command.application.providerId)
         val projection = prior.event.projection
@@ -100,8 +101,7 @@ class ProviderRegistry(
             (command.action == RegistryAction.ROLL_KEY) == (prior.event.keyDigest == command.application.publicKeySha256)) {
             reject(RegistryReason.ROLE_CONFLICT)
         }
-        if (prior.maker != maker.principal) reject(RegistryReason.UNAUTHORISED)
-        approvals.verify(command.digest(), maker, checker, now)
+        if (command.action == RegistryAction.APPROVE && prior.maker != maker.principal) reject(RegistryReason.UNAUTHORISED)
         val state = when (command.action) {
             RegistryAction.APPROVE -> when (projection.state) {
                 ProviderState.APPLIED -> ProviderState.REGISTERED

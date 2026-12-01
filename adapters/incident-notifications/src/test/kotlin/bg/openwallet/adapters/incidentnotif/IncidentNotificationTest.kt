@@ -223,6 +223,25 @@ private fun ac4PayloadFreeAuditAndRetention() {
     f.clock.now = snapshot.metadataExpiresAt
     f.adapter.expireAndPurge()
     check(f.adapter.metadataCount() == 0)
+
+    // ADP-11: capacity cap and inline expired-entry eviction on write.
+    val capClock = MutableClock(Instant.parse("2026-03-01T09:00:00Z"))
+    val capFixture = Fixture(
+        capClock,
+        SyntheticIncidentNotification(INCIDENT_NOTIFICATION_PROFILE_ID, "synthetic-run-0001", capClock::read, maxEntries = 2),
+    )
+    accepted(capFixture.adapter.submit(request(capFixture, recipient = Recipient.COMMISSION.name, version = 1)))
+    accepted(capFixture.adapter.submit(request(capFixture, recipient = Recipient.NATIONAL_SPOC.name, version = 1)))
+    check(capFixture.adapter.metadataCount() == 2)
+    refused(
+        IncidentRefusal.REJECTED_UPLOAD,
+        capFixture.adapter.submit(request(capFixture, recipient = Recipient.AFFECTED_USERS.name, version = 1)),
+    )
+    check(capFixture.adapter.metadataCount() == 2)
+    // Advance past 30-day metadata retention: inline eviction frees capacity on submit.
+    capClock.now = capClock.now.plus(Duration.ofDays(30))
+    accepted(capFixture.adapter.submit(request(capFixture, recipient = Recipient.AFFECTED_USERS.name, version = 1)))
+    check(capFixture.adapter.metadataCount() == 1)
 }
 
 private fun fullGovernedDispatch() {

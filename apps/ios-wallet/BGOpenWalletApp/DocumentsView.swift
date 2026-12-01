@@ -192,7 +192,8 @@ struct DocumentCard: View {
                             .foregroundStyle(.white)
                     }
                     Spacer()
-                    Text(walletText("field.expires", language) + ": " + item.expires.formatted(date: .abbreviated, time: .omitted))
+                    Text(walletText("field.expires", language) + ": " +
+                         item.expires.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(walletLocale(language))))
                         .font(.caption)
                         .foregroundStyle(WalletTheme.ice)
                 }

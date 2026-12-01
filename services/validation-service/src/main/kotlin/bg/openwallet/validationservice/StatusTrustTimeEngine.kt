@@ -88,7 +88,7 @@ internal object StatusTrustTimeEngine {
                 refuse(FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN, ValidationObservation.STATUS_UNKNOWN,
                     "PID status validation requires a requested credential format")
             }
-            validateSnapshot(request, jws, listUri, credentialFormat, budget)
+            validateSnapshot(request, jws, listUri, credentialFormat, budget, statusKeyResolver)
         }
         requireRule(request.index in 0 until 16_384, FindingDimension.STATUS, FindingCode.STATUS_INVALID,
             ValidationObservation.STATUS_INVALID, "status index outside list")
@@ -128,6 +128,7 @@ internal object StatusTrustTimeEngine {
         listUri: String,
         credentialFormat: PidCredentialFormat,
         budget: Budget,
+        statusKeyResolver: ((String, String) -> StatusVerificationKey?)? = null,
     ) {
         val compact = request.pidSnapshotJws ?: refuse(FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH,
             ValidationObservation.STATUS_INVALID, "PID list requires one complete signed snapshot")
@@ -144,6 +145,17 @@ internal object StatusTrustTimeEngine {
         requireRule(snapshot.header.string("kid") == expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
             ValidationObservation.SIGNATURE_INVALID, "snapshot signer mismatch")
         verifyEs256(snapshot, publicKey(spki))
+        if (statusKeyResolver != null) {
+            val brokerKey = statusKeyResolver("pid-status-signer", expectedKid) ?: refuse(
+                FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
+                "OPS-KEYS has no local lifecycle state for this snapshot signer version",
+            )
+            requireRule(brokerKey.spki.contentEquals(spki), FindingDimension.CHAIN,
+                FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID, "snapshot signer does not match the broker key")
+            requireRule(brokerKey.status == KeyStatus.CURRENT || brokerKey.status == KeyStatus.RETIRED_VALIDATION_ONLY,
+                FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
+                "snapshot signer state is not validation-capable")
+        }
         snapshot.payload.exact("expires_at", "issued_at", "pid_mdoc_lists", "pid_sd_jwt_vc_lists",
             "previous_digest", "profile_id", "run_id", "sequence")
         val sequence = snapshot.payload.integer("sequence")
@@ -156,7 +168,8 @@ internal object StatusTrustTimeEngine {
             "snapshot profile/run mismatch")
         val issued = instant(snapshot.payload.string("issued_at"), "snapshot issued_at")
         val expires = instant(snapshot.payload.string("expires_at"), "snapshot expires_at")
-        requireRule(expires == issued.plusSeconds(86_400) && !request.trustedNow.isBefore(issued) && request.trustedNow.isBefore(expires),
+        val validLifetime = expires == issued.plusSeconds(86_400) || expires == issued.plusSeconds(2_678_400)
+        requireRule(validLifetime && !request.trustedNow.isBefore(issued) && request.trustedNow.isBefore(expires),
             FindingDimension.TIME, FindingCode.EXPIRED, ValidationObservation.TIME_INVALID, "snapshot stale")
         val digest = Digests.sha256Hex(listJws.compact)
         val mdocRows = rows(snapshot.payload.array("pid_mdoc_lists"))

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,7 +51,13 @@ internal enum class FullDestination(
 }
 
 @Composable
-internal fun FullHub(modifier: Modifier, wallet: WalletSnapshot, onActivate: () -> Unit, onOpen: (FullDestination) -> Unit) {
+internal fun FullHub(
+    modifier: Modifier,
+    wallet: WalletSnapshot,
+    isLiveMode: Boolean,
+    onActivate: () -> Unit,
+    onOpen: (FullDestination) -> Unit,
+) {
     val operational = wallet.activation.state == WalletUnitActivationState.OPERATIONAL
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_title, R.string.full_intro)
@@ -64,12 +71,14 @@ internal fun FullHub(modifier: Modifier, wallet: WalletSnapshot, onActivate: () 
             Column {
                 FullDestination.entries.forEachIndexed { index, destination ->
                     if (index != 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                    val demoOnly = isLiveMode && destination != FullDestination.ISSUERS
                     FullRow(
                         destination.title,
                         destination.summary,
                         destination.icon,
                         "open_${destination.tag}",
-                        enabled = operational,
+                        enabled = operational && !demoOnly,
+                        badge = if (demoOnly) R.string.full_demo_only else null,
                     ) { onOpen(destination) }
                 }
             }
@@ -84,6 +93,7 @@ internal fun FullRow(
     @DrawableRes icon: Int,
     tag: String,
     enabled: Boolean = true,
+    @StringRes badge: Int? = null,
     onClick: () -> Unit,
 ) {
     val tagged = Modifier.fillMaxWidth().testTag(tag)
@@ -98,7 +108,25 @@ internal fun FullRow(
     ) {
         IconTile(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(title), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)
+                if (badge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            stringResource(badge),
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
             BodyText(description)
         }
         WalletIcon(if (enabled) R.drawable.ic_arrow_forward else R.drawable.ic_lock)
@@ -166,23 +194,24 @@ internal fun IssuerPicker(
     wallet: WalletSnapshot,
     actions: FullActions,
     mode: ConnectionMode,
+    state: IssuerPickerState,
     onDocuments: () -> Unit,
 ) {
-    var catalogue by remember { mutableStateOf(emptyList<FullIssuer>()) }
-    var picked by remember { mutableStateOf<FullIssuer?>(null) }
-    var progress by remember { mutableStateOf<MembershipProgress?>(null) }
     fun refreshCatalogue() {
-        catalogue = emptyList()
-        picked = null
-        progress = null
-        actions.run({ catalogue = it }) { issuerCatalogue() }
+        state.catalogue = emptyList()
+        state.picked = null
+        state.progress = null
+        state.loadedMode = mode
+        actions.run({ state.catalogue = it }) { issuerCatalogue() }
     }
-    androidx.compose.runtime.LaunchedEffect(mode) { refreshCatalogue() }
+    androidx.compose.runtime.LaunchedEffect(mode) {
+        if (state.loadedMode != mode) refreshCatalogue()
+    }
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_issuers, R.string.full_issuers_intro)
         FullProblem(actions)
-        val issuer = picked
-        if (issuer == null && catalogue.isEmpty()) {
+        val issuer = state.picked
+        if (issuer == null && state.catalogue.isEmpty()) {
             if (!actions.busy) {
                 if (actions.problem == null) BodyText(R.string.catalogue_no_issuers)
                 ActionButton(R.string.catalogue_refresh, "catalogue_refresh", secondary = true, onClick = ::refreshCatalogue)
@@ -190,15 +219,15 @@ internal fun IssuerPicker(
         } else if (issuer == null) {
             GroupSurface {
                 Column {
-                    catalogue.forEachIndexed { index, candidate ->
+                    state.catalogue.forEachIndexed { index, candidate ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                         FullRow(candidate.localizedLabel(), if (candidate.country != "BG") R.string.full_foreign_entry
                             else R.string.full_domestic_entry, R.drawable.ic_documents, "issuer_${candidate.uiId}") {
                             if (candidate.country != "BG") actions.run { startMembership(candidate, MembershipMode.IMMEDIATE) }
                             else {
                                 actions.clearIssue()
-                                picked = candidate
-                                actions.run({ progress = it.singleOrNull() }) { pendingMembership(candidate) }
+                                state.picked = candidate
+                                actions.run({ state.progress = it.singleOrNull() }) { pendingMembership(candidate) }
                             }
                         }
                     }
@@ -209,12 +238,12 @@ internal fun IssuerPicker(
             InfoGroup {
                 SectionHeading(issuer.localizedLabel())
                 InfoField(R.string.full_issuer_status, stringResource(R.string.full_domestic_entry))
-                val result = progress
+                val result = state.progress
                 if (result?.pending == true) {
                     BodyText(R.string.full_membership_pending)
                     ActionButton(R.string.full_issuer_finish, "membership_finish", !actions.busy) {
-                        actions.run(onDone = { progress = it }, onProblem = {
-                            if (it == FullFlowProblem.Operation(FullIssue.REQUEST_EXPIRED)) progress = null
+                        actions.run(onDone = { state.progress = it }, onProblem = {
+                            if (it == FullFlowProblem.Operation(FullIssue.REQUEST_EXPIRED)) state.progress = null
                         }) { finishMembership(result.reference) }
                     }
                 } else if (result != null) {
@@ -231,15 +260,15 @@ internal fun IssuerPicker(
                             !actions.busy,
                             secondary = choice == MembershipMode.DEFERRED || choice == MembershipMode.BATCH,
                         ) {
-                            actions.run({ progress = it }) { startMembership(issuer, choice) }
+                            actions.run({ state.progress = it }) { startMembership(issuer, choice) }
                         }
                     }
                 }
             }
             ActionButton(R.string.full_issuer_choose, "issuer_choose_another", secondary = true) {
                 actions.clearIssue()
-                picked = null
-                progress = null
+                state.picked = null
+                state.progress = null
             }
             TechnicalDetails("issuer_technical_details") {
                 InfoField(R.string.full_issuer_provenance, issuer.authority)

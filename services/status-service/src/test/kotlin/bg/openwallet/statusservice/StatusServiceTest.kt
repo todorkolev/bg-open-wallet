@@ -23,6 +23,8 @@ fun main(args: Array<String>) {
         "AC5_CRL_FAIL_CLOSED" to ::ac5,
         "PRODUCTION_LITE_MODE" to ::productionLiteMode,
         "SECURITY_ACKNOWLEDGEMENT_FRAMING" to ::securityAcknowledgementFraming,
+        "STATUS_LIST_1BIT_REJECTS_SUSPENDED" to ::statusListOneBitRejectsSuspended,
+        "CRL_EARLIEST_UNPUBLISHED_CHANGE_PRESERVED" to ::crlEarliestUnpublishedChangePreserved,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -173,16 +175,22 @@ private fun ac3() {
     val item = association(created)
     val service = LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID }, PrivateOperationSeal.inMemoryForTest())
     service.register(item)
-    check(service.checkDue(created.plusSeconds(86_399)).isEmpty())
-    val result = service.checkDue(created.plusSeconds(86_400)).single()
+    // Proactive check before the 24h SLA deadline (KBE-004): empty before checkInterval, cascades proactively after checkInterval
+    check(service.checkDue(created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).minusSeconds(1)).isEmpty())
+    val result = service.checkDue(created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusMillis(250)).single()
     check(result.invalidated.size == 30 && result.invalidated.map(StatusReference::statusIndex) == (0..29).toList())
     val retry = repository.cascade(item, created.plusSeconds(86_401))
     check(!retry.newlyCommitted && retry.invalidated == result.invalidated)
+    // Late check past the 24h SLA deadline MUST STILL cascade revoked credentials AND report LIFECYCLE_DEADLINE_MISSED
     val lateRepository = InMemoryAssociationRepository()
     val lateItem = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 8 }))
     val lateService = LifecycleCascadeService(lateRepository, UpstreamStatusReader { UpstreamState.INVALID }, PrivateOperationSeal.inMemoryForTest())
     lateService.register(lateItem)
     expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { lateService.checkDue(created.plusSeconds(86_401)) }
+    val lateRetry = lateRepository.cascade(lateItem, created.plusSeconds(86_402))
+    check(!lateRetry.newlyCommitted && lateRetry.invalidated.size == 30) {
+        "late SLA-breach check must still have cascaded all 30 credentials"
+    }
     val retirementRepository = InMemoryAssociationRepository().also { it.register(item) }
     val retirement = PoaRetirementService(retirementRepository, RetirementReceiptVerifier { receipt, dpop, _, _ ->
         if (receipt != "status-signed-receipt" || dpop != "fresh-bound-family-dpop") throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
@@ -376,4 +384,42 @@ private fun securityAcknowledgementFraming() {
         check(runCatching { service.acknowledgeWalletSourceCommit(bad, listOf("sub"), now) }.exceptionOrNull() is IllegalArgumentException)
         check(runCatching { service.acknowledgeWalletSourceCommit("cmd", listOf(bad), now) }.exceptionOrNull() is IllegalArgumentException)
     }
+}
+
+private fun statusListOneBitRejectsSuspended() {
+    for (type in listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PROOF_OF_AGE_MDOC)) {
+        val list = StatusList.create("one-bit-${type.name}", type, SecureRandom())
+        val index = list.allocate(RandomIndexSource { (0 until STATUS_ENTRY_COUNT).first { list.stateAt(it) == IndexState.UNUSED_ALLOCATABLE } })
+        expectRefusal(RefusalCode.INVALID_WIRE) { list.set(index, StatusCode.SUSPENDED) }
+        check(list.valueAt(index) == StatusCode.VALID.code) { "failed set(SUSPENDED) must not mutate 1-bit list value" }
+        check(list.packed().size == STATUS_ENTRY_COUNT / 8)
+        list.set(index, StatusCode.INVALID)
+        check(list.valueAt(index) == StatusCode.INVALID.code)
+    }
+    // 2-bit PID list continues to accept SUSPENDED
+    val twoBit = StatusList.create("two-bit-pid", StatusListType.PID_MDOC, SecureRandom())
+    val pidIdx = twoBit.allocate(RandomIndexSource { (0 until STATUS_ENTRY_COUNT).first { twoBit.stateAt(it) == IndexState.UNUSED_ALLOCATABLE } })
+    twoBit.set(pidIdx, StatusCode.SUSPENDED)
+    check(twoBit.valueAt(pidIdx) == StatusCode.SUSPENDED.code)
+    check(twoBit.packed().size == STATUS_ENTRY_COUNT * 2 / 8)
+}
+
+private fun crlEarliestUnpublishedChangePreserved() {
+    val t0 = Instant.parse("2026-08-01T00:00:00Z")
+    val keyPair = KeyPairGenerator.getInstance("EC").also { it.initialize(256) }.generateKeyPair()
+    val cert = selfSignedCa(keyPair, t0.minusSeconds(60), t0.plus(Duration.ofDays(62)))
+    val publisher = CrlPublisher("onboarding-synthetic-v1", "run", "mdoc-crl-root.v1", cert, keyPair.private)
+    publisher.noteRevocationChange(t0)
+    // A second revocation 10 minutes later must NOT reset the 15-minute SLA clock from t0
+    publisher.noteRevocationChange(t0.plus(Duration.ofMinutes(10)))
+    expectRefusal(RefusalCode.CRL_STALE) {
+        publisher.publish("eu.europa.ec.eudi.pid.1", CrlKind.DOCUMENT_SIGNER, t0.plus(Duration.ofMinutes(16)), listOf(BigInteger.ONE, BigInteger.TWO))
+    }
+    // Publishing at exactly t0 + 15m succeeds and clears the pending change timestamp
+    val published = publisher.publish("eu.europa.ec.eudi.pid.1", CrlKind.DOCUMENT_SIGNER, t0.plus(Duration.ofMinutes(15)), listOf(BigInteger.ONE, BigInteger.TWO))
+    check(published.crlNumber == 0L)
+    // Subsequent revocation starts a fresh SLA window
+    publisher.noteRevocationChange(t0.plus(Duration.ofMinutes(20)))
+    val second = publisher.publish("eu.europa.ec.eudi.pid.1", CrlKind.DOCUMENT_SIGNER, t0.plus(Duration.ofMinutes(35)), listOf(BigInteger.ONE, BigInteger.TWO))
+    check(second.crlNumber == 1L)
 }

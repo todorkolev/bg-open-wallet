@@ -31,7 +31,7 @@ data class OnlineResponseContext(
             require(responseEncryptionJwkThumbprint.size == 32) {
                 "OpenID4VP response encryption JWK thumbprint must be 32 octets"
             }
-            CBORObject.FromByteArray(responseEncryptionJwkThumbprint)
+            CBORObject.FromObject(responseEncryptionJwkThumbprint)
         }
         val handoverInfo = CBORObject.NewArray().apply {
             Add(audience)
@@ -42,7 +42,7 @@ data class OnlineResponseContext(
         val handoverInfoHash = sha256(handoverInfo.EncodeToBytes())
         return CBORObject.NewArray().apply {
             Add("OpenID4VPHandover")
-            Add(CBORObject.FromByteArray(handoverInfoHash))
+            Add(CBORObject.FromObject(handoverInfoHash))
         }.EncodeToBytes()
     }
 
@@ -214,7 +214,14 @@ class PresentationBackend(
                 store.createSession(artifact)
                 restoredArtifact = artifact
             } else if (ready) {
-                store.restoreResult(restorePortalResult(id, saved.obj("result")))
+                val restoredResult = restorePortalResult(id, saved.obj("result"))
+                store.restoreResult(restoredResult)
+                portalSessions.sessions.values.forEach { portalSession ->
+                    val current = portalSession.requests[key]
+                    if (current != null && restoredResult.expiresAt.isAfter(current)) {
+                        portalSession.requests[key] = restoredResult.expiresAt
+                    }
+                }
             } else {
                 // A crash during response validation cannot make that response admissible again.
                 terminated[key] = Terminal(RefusalCode.REQUEST_TERMINAL, expiry.plusSeconds(REPLAY_TTL_SECONDS))
@@ -345,12 +352,18 @@ class PresentationBackend(
         }
         synchronized(this) {
             if (sessions[requestId] !== session) {
-                refuse(terminated[requestKey(requestId)]?.code ?: RefusalCode.REQUEST_TERMINAL)
+                val reason = terminated[requestKey(requestId)]?.code
+                    ?: if (!clock.instant().isBefore(session.request.expiresAt)) RefusalCode.REQUEST_EXPIRED else RefusalCode.REQUEST_TERMINAL
+                refuse(reason)
             }
             active(requestId, submitting = true)
-            finishOrRefuse(session) {
+            val committed = finishOrRefuse(session) {
                 val verified = validation.getOrThrow()
                 store.commitVerified(requestId, slot, verified) { session.full?.onCommit?.invoke(verified) }
+            }
+            val key = requestKey(requestId)
+            portalSessions.sessions.values.forEach { portalSession ->
+                if (key in portalSession.requests) portalSession.requests[key] = committed.expiresAt
             }
             if (session.online != null && portalOwns(requestId)) persistPortalState()
         }
@@ -397,15 +410,17 @@ class PresentationBackend(
     fun cancel(requestId: String) = terminalize(active(requestId), RefusalCode.REQUEST_TERMINAL)
 
     @Synchronized
+    internal fun pendingResultExpiresAt(requestId: String): Instant? = store.pendingResult(requestId)?.expiresAt
+
+    @Synchronized
     fun purgeExpired() {
         requirePortalState()
         val now = clock.instant()
         val sessionExpired = portalSessions.purgeExpired(now)
-        sessions.values.filter { !now.isBefore(it.request.expiresAt) }
+        sessions.values.filter { !store.hasResult(it.request.requestId) && !now.isBefore(it.request.expiresAt) }
             .forEach { terminalize(it, RefusalCode.REQUEST_EXPIRED) }
-        val expiredResults = if (stateFile == null) emptyList() else sessions.values.filter { session ->
-            val id = session.request.requestId
-            session.online != null && store.pendingResult(id)?.let { !now.isBefore(it.expiresAt) } == true && portalOwns(id)
+        val expiredResults = sessions.values.filter { session ->
+            store.pendingResult(session.request.requestId)?.let { !now.isBefore(it.expiresAt) } == true
         }
         expiredResults.forEach { terminalize(it, RefusalCode.RESULT_EXPIRED) }
         val terminalExpired = terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
@@ -415,10 +430,15 @@ class PresentationBackend(
     }
 
     private fun active(requestId: String, submitting: Boolean = false): Active {
-        val expired = sessions[requestId]?.takeIf { !clock.instant().isBefore(it.request.expiresAt) }
+        val now = clock.instant()
+        val current = sessions[requestId]
+        val pendingResult = store.pendingResult(requestId)
+        val requestExpired = current?.takeIf { pendingResult == null && !now.isBefore(it.request.expiresAt) }
+        val resultExpired = current?.takeIf { pendingResult != null && !now.isBefore(pendingResult.expiresAt) }
         purgeExpired()
-        if (expired?.request?.channel == PAYMENT_SCA_ROUTE && submitting) refuse(RefusalCode.EXPIRED_CONSENT)
-        if (expired?.full != null) refuse(RefusalCode.REQUEST_EXPIRED)
+        if (requestExpired?.request?.channel == PAYMENT_SCA_ROUTE && submitting) refuse(RefusalCode.EXPIRED_CONSENT)
+        if (requestExpired?.full != null) refuse(RefusalCode.REQUEST_EXPIRED)
+        if (resultExpired?.full != null) refuse(RefusalCode.RESULT_EXPIRED)
         val session = sessions[requestId] ?: run {
             val code = terminated[requestKey(requestId)]?.code ?: RefusalCode.REQUEST_NOT_FOUND
             if (submitting && code in setOf(RefusalCode.RESULT_ALREADY_DELIVERED, RefusalCode.RESPONSE_ENCRYPTION_INVALID)) {
@@ -439,10 +459,12 @@ class PresentationBackend(
 
     private fun terminalize(session: Active, reason: RefusalCode) {
         val id = session.request.requestId
+        val resultExpiry = store.pendingResult(id)?.expiresAt
         store.cancel(id)
         if (reason != RefusalCode.RESULT_ALREADY_DELIVERED) session.full?.abort?.invoke()
         sessions.remove(id)
-        val expiry = if (session.full == null) session.request.expiresAt.plusSeconds(REPLAY_TTL_SECONDS) else session.request.expiresAt
+        val baseExpiry = maxOf(session.request.expiresAt, resultExpiry ?: session.request.expiresAt)
+        val expiry = if (session.full == null) baseExpiry.plusSeconds(REPLAY_TTL_SECONDS) else baseExpiry
         val now = clock.instant()
         terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
         val key = requestKey(id)

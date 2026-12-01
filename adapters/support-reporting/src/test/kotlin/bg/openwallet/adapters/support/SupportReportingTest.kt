@@ -771,6 +771,21 @@ private val TESTS = listOf(
         "AC1",
         ::testExifStrippingPipelineBypassRegression,
     ),
+    TestCase(
+        "preview-digest-attachment-smuggling-regression",
+        "AC1",
+        ::testPreviewDigestAttachmentSmugglingRegression,
+    ),
+    TestCase(
+        "broad-private-key-pem-headers-regression",
+        "AC1",
+        ::testBroadPrivateKeyPemHeadersRegression,
+    ),
+    TestCase(
+        "store-capacity-cap-and-inline-eviction-regression",
+        "AC3",
+        ::testStoreCapacityCapAndInlineEvictionRegression,
+    ),
 )
 
 private fun testExifStrippingPipelineBypassRegression() {
@@ -882,6 +897,103 @@ private fun testLinearRedactionAndEarlyOversizeRejection() {
     )
     // Size check must fire before marker scanning and preview digest hashing.
     refused(support.submit(oversizedRequest), SupportRefusal.OVERSIZE)
+}
+
+private fun testPreviewDigestAttachmentSmugglingRegression() {
+    val support = service()
+    val suppliedFields = fields()
+    val previewAttachments = listOf(
+        attachment(
+            id = "A1",
+            mediaType = "text/plain",
+            content = "clean-1",
+            metadata = mapOf("A2" to "text/plain", "USER_SELECTED_ATTACHMENT" to "smuggled-body"),
+        ),
+        attachment(
+            id = "A2",
+            mediaType = "text/plain",
+            content = "clean-2",
+            metadata = emptyMap(),
+        ),
+    )
+    val smuggledAttachments = listOf(
+        attachment(
+            id = "A1",
+            mediaType = "text/plain",
+            content = "clean-1",
+            metadata = emptyMap(),
+        ),
+        attachment(
+            id = "A2",
+            mediaType = "text/plain",
+            content = "smuggled-body",
+            metadata = mapOf("A2" to "text/plain", "USER_SELECTED_ATTACHMENT" to "clean-2"),
+        ),
+    )
+    val preview = support.preview(
+        suppliedFields,
+        previewAttachments,
+        suppliedFields.map { it.id }.toSet(),
+        setOf("A1", "A2"),
+    )
+    val smuggledPreview = support.preview(
+        suppliedFields,
+        smuggledAttachments,
+        suppliedFields.map { it.id }.toSet(),
+        setOf("A1", "A2"),
+    )
+    requireThat(preview.digest != smuggledPreview.digest) {
+        "previewDigest collided across attachment metadata/content smuggling boundary"
+    }
+    val smuggledRequest = SubmissionRequest(
+        requestId = "request-smuggle-adp01",
+        profileId = EXPECTED_PROFILE_ID,
+        runId = RUN_ID,
+        preview = preview,
+        attachmentAuthorization = support.authorizeAttachments(preview),
+        fields = suppliedFields,
+        attachments = smuggledAttachments,
+    )
+    refused(support.submit(smuggledRequest), SupportRefusal.HIDDEN_ATTACHMENT)
+    requireThat(support.metadataRecordCount() == 0) { "smuggled request reached storage" }
+}
+
+private fun testBroadPrivateKeyPemHeadersRegression() {
+    val headers = listOf(
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----\nSYNTHETIC_FIXTURE_ONLY\n-----END ENCRYPTED PRIVATE KEY-----",
+        "-----BEGIN DSA PRIVATE KEY-----\nSYNTHETIC_FIXTURE_ONLY\n-----END DSA PRIVATE KEY-----",
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHETIC_FIXTURE_ONLY\n-----END PGP PRIVATE KEY BLOCK-----",
+    )
+    headers.forEachIndexed { index, pem ->
+        val candidate = service()
+        val result = candidate.submit(
+            request(candidate, "request-pem-$index", suppliedFields = fields(pem)),
+        )
+        refused(result, SupportRefusal.PROHIBITED_CONTENT)
+        requireThat(candidate.metadataRecordCount() == 0) { "PEM header $index reached storage" }
+    }
+}
+
+private fun testStoreCapacityCapAndInlineEvictionRegression() {
+    val clock = MutableClock()
+    val support = SyntheticSupportReporting(
+        EXPECTED_PROFILE_ID,
+        RUN_ID,
+        clock,
+        intakeRateLimit = IntakeRateLimit(maxAdmittedPerWindow = 10),
+        maxEntries = 2,
+    )
+    accepted(support.submit(request(support, "cap-1")))
+    accepted(support.submit(request(support, "cap-2")))
+    refused(support.submit(request(support, "cap-3-full")), SupportRefusal.RATE_LIMITED)
+    requireThat(support.metadataRecordCount() == 2) { "store exceeded maxEntries" }
+
+    // Advance past 30-day metadata retention: inline eviction frees slots so the next submission succeeds.
+    clock.now = NOW.plus(Duration.ofDays(30))
+    accepted(support.submit(request(support, "cap-3-full")))
+    requireThat(support.metadataRecordCount() == 1) {
+        "inline eviction did not purge expired metadata entries: count=${support.metadataRecordCount()}"
+    }
 }
 
 private fun testControlMatrixClosure() {

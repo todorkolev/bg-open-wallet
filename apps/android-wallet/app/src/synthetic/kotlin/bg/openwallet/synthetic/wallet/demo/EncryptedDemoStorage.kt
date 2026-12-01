@@ -108,10 +108,6 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                 put("replay", paymentReplay)
                 put("verifierUses", verifierUses)
                 put("migrationItems", migrationItems.mapValues { (_, entry) -> encodeMigrationItem(entry) })
-                put("paymentPinFailures", paymentPinFailures)
-                paymentPinHash?.let { pin ->
-                    put("paymentPinHash", mapOf("salt" to pin.salt, "hash" to pin.hash, "iterations" to pin.iterations))
-                }
             }
         })
         put("credentials", value.credentials.map { credential ->
@@ -210,16 +206,6 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                 (it["migrationItems"] as? Map<*, *>)?.entries?.associate { (key, entry) ->
                     key as String to decodeMigrationItem(entry as Map<*, *>)
                 }.orEmpty(),
-                paymentPinFailures = it["paymentPinFailures"]?.let { timestamps ->
-                    (timestamps as List<*>).map { time -> time as Long }.also { failures ->
-                        require(failures.size <= 5)
-                    }
-                }.orEmpty(),
-                paymentPinHash = (it["paymentPinHash"] as? Map<*, *>)?.let { pin ->
-                    val iterations = (pin["iterations"] as? Long)?.toInt() ?: LEGACY_PIN_PBKDF2_ITERATIONS
-                    require(iterations >= LEGACY_PIN_PBKDF2_ITERATIONS)
-                    StoredPinHash(pin["salt"] as String, pin["hash"] as String, iterations)
-                },
             )
         } ?: FullWalletState()
         DemoWalletData(state, receipt, credentials, full)

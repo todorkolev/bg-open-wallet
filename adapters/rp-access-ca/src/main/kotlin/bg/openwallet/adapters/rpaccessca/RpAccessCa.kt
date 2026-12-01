@@ -15,6 +15,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
@@ -259,23 +260,45 @@ data class RpBinding(
     }
 }
 
-data class RunHorizon(
+class RunHorizon(
     val profileId: String,
     val runId: String,
-    val runStart: Instant,
-    val teardown: Instant,
+    runStart: Instant,
+    teardown: Instant,
     val selection: AccessSelection = AccessSelection.SYNTHETIC_E2E_V1,
 ) {
+    val runStart: Instant = runStart.truncatedTo(ChronoUnit.SECONDS)
+    val teardown: Instant = teardown.truncatedTo(ChronoUnit.SECONDS)
+
     init {
         require(profileId == selection.profileId)
         require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}$")))
-        val duration = Duration.between(runStart, teardown)
+        val duration = Duration.between(this.runStart, this.teardown)
         require(duration > Duration.ofHours(24) && duration <= Duration.ofDays(30))
     }
 
     // Canon's 61-day maximum is the composition of the validated 30-day run cap
     // and this 31-day publication tail. There is no independent local horizon.
-    val rootNotAfter: Instant = teardown.plus(ROOT_PUBLICATION_TAIL)
+    val rootNotAfter: Instant = this.teardown.plus(ROOT_PUBLICATION_TAIL)
+
+    override fun equals(other: Any?): Boolean = other is RunHorizon &&
+        profileId == other.profileId &&
+        runId == other.runId &&
+        runStart == other.runStart &&
+        teardown == other.teardown &&
+        selection == other.selection
+
+    override fun hashCode(): Int {
+        var result = profileId.hashCode()
+        result = 31 * result + runId.hashCode()
+        result = 31 * result + runStart.hashCode()
+        result = 31 * result + teardown.hashCode()
+        result = 31 * result + selection.hashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "RunHorizon(profileId=$profileId, runId=$runId, runStart=$runStart, teardown=$teardown, selection=$selection)"
 }
 
 data class IssueRequest(
@@ -375,7 +398,10 @@ class SyntheticRpAccessCa(
 
     @Synchronized
     fun issue(request: IssueRequest): IssuedAccessCertificate {
-        validateRequest(request)
+        val now = clock().truncatedTo(ChronoUnit.SECONDS)
+        val notBefore = request.notBefore.truncatedTo(ChronoUnit.SECONDS)
+        val notAfter = request.requestedNotAfter.truncatedTo(ChronoUnit.SECONDS)
+        validateRequest(request, now, notBefore)
         val digest = requestDigest(request)
         issuedByRequest[request.requestId]?.let { prior ->
             if (prior.first != digest) throw RequestRefused(Refusal.REPLAY_CONFLICT)
@@ -388,14 +414,13 @@ class SyntheticRpAccessCa(
             throw RequestRefused(Refusal.CROSS_CHANNEL_KEY_REUSE)
         }
 
-        val maximumNotAfter = minOf(request.notBefore.plus(MAX_LEAF_VALIDITY), horizon.teardown, horizon.rootNotAfter)
-        if (!request.notBefore.isBefore(request.requestedNotAfter) || request.requestedNotAfter > maximumNotAfter) {
+        val maximumNotAfter = minOf(notBefore.plus(MAX_LEAF_VALIDITY), horizon.teardown, horizon.rootNotAfter)
+        if (!notBefore.isBefore(notAfter) || notAfter > maximumNotAfter) {
             throw RequestRefused(Refusal.OUTSIDE_RUN_HORIZON)
         }
         val serial = randomSerial()
-        val notAfter = request.requestedNotAfter
         val subjectCn = "${horizon.runId}:${request.binding.rpId}"
-        val leafDer = createLeaf(serial, subjectCn, request, notAfter)
+        val leafDer = createLeaf(serial, subjectCn, request, notBefore, notAfter)
         val certificate = parseCertificate(leafDer)
         val reference = AccessCertificateReference(
             profileId = request.profileId,
@@ -406,8 +431,8 @@ class SyntheticRpAccessCa(
             issuerKeyId = CA_KEY_ID,
             serialHex = serial.toString(16),
             subjectCn = subjectCn,
-            notBefore = request.notBefore,
-            notAfter = notAfter,
+            notBefore = certificate.notBefore.toInstant(),
+            notAfter = certificate.notAfter.toInstant(),
             crlDistributionPoint = crlDistributionPoint(horizon.runId),
             purpose = request.purpose,
             binding = request.binding,
@@ -426,41 +451,54 @@ class SyntheticRpAccessCa(
     fun revoke(reference: AccessCertificateReference): CrlArtifact {
         if (reference.profileId != horizon.profileId) throw RequestRefused(Refusal.WRONG_PROFILE)
         if (reference.runId != horizon.runId) throw RequestRefused(Refusal.WRONG_RUN)
-        val serial = BigInteger(reference.serialHex, 16)
+        val serial = runCatching { BigInteger(reference.serialHex, 16) }
+            .getOrElse { throw RequestRefused(Refusal.UNKNOWN_CERTIFICATE) }
         val issued = issuedBySerial[serial] ?: throw RequestRefused(Refusal.UNKNOWN_CERTIFICATE)
         if (issued.reference != reference) throw RequestRefused(Refusal.BINDING_MISMATCH)
         if (revoked.containsKey(serial)) return currentCrl
 
         val revokedAt = clock()
-        val prospectiveRevocations = revoked.toMap() + (serial to revokedAt)
+        val revokedAtWholeSecond = revokedAt.truncatedTo(ChronoUnit.SECONDS)
+        val prospectiveRevocations = revoked.toMap() + (serial to revokedAtWholeSecond)
         val publication = createCrl(currentCrl.number.add(BigInteger.ONE), revokedAt, prospectiveRevocations)
         check(Duration.between(revokedAt, publication.publishedAt) <= Duration.ofMinutes(15))
 
         // Signing, DER construction and the publication-bound check all precede this
         // single commit point. A failed attempt therefore cannot reserve the serial,
         // advance the CRL number or replace the published CRL.
-        revoked[serial] = revokedAt
+        revoked[serial] = revokedAtWholeSecond
         currentCrl = publication
         return publication
     }
 
-    fun publishedCrl(): CrlArtifact = CrlArtifact(
-        currentCrl.der(),
-        currentCrl.artefactId,
-        currentCrl.profileId,
-        currentCrl.runId,
-        currentCrl.number,
-        currentCrl.thisUpdate,
-        currentCrl.nextUpdate,
-        currentCrl.publishedAt,
-    )
+    @Synchronized
+    fun refreshCrl(): CrlArtifact {
+        val refreshedAt = clock()
+        val publication = createCrl(currentCrl.number.add(BigInteger.ONE), refreshedAt, revoked.toMap())
+        currentCrl = publication
+        return publication
+    }
+
+    fun publishedCrl(): CrlArtifact {
+        val snapshot = currentCrl
+        return CrlArtifact(
+            snapshot.der(),
+            snapshot.artefactId,
+            snapshot.profileId,
+            snapshot.runId,
+            snapshot.number,
+            snapshot.thisUpdate,
+            snapshot.nextUpdate,
+            snapshot.publishedAt,
+        )
+    }
 
     fun attemptRealCa(endpoint: URI): RouteAttempt = RouteAttempt.Refused(Refusal.REAL_CA_ROUTE_ABSENT, endpoint)
 
-    private fun validateRequest(request: IssueRequest) {
+    private fun validateRequest(request: IssueRequest, now: Instant, notBefore: Instant) {
         if (request.profileId != horizon.profileId) throw RequestRefused(Refusal.WRONG_PROFILE)
         if (request.runId != horizon.runId) throw RequestRefused(Refusal.WRONG_RUN)
-        if (clock() < horizon.runStart || clock() >= horizon.teardown || request.notBefore < horizon.runStart || request.notBefore >= horizon.teardown) {
+        if (now < horizon.runStart || now >= horizon.teardown || notBefore < horizon.runStart || notBefore >= horizon.teardown) {
             throw RequestRefused(Refusal.OUTSIDE_RUN_HORIZON)
         }
         val correctBinding = when (request.purpose) {
@@ -514,13 +552,14 @@ class SyntheticRpAccessCa(
         serial: BigInteger,
         subjectCn: String,
         request: IssueRequest,
+        notBefore: Instant,
         notAfter: Instant,
     ): ByteArray {
         val spki = SubjectPublicKeyInfo.getInstance(request.keyBinding.publicKeySpki)
         val builder = X509v3CertificateBuilder(
             issuerName,
             serial,
-            Date.from(request.notBefore),
+            Date.from(notBefore),
             Date.from(notAfter),
             X500Name("CN=$subjectCn"),
             spki,
@@ -578,18 +617,21 @@ class SyntheticRpAccessCa(
         now: Instant,
         revocations: Map<BigInteger, Instant>,
     ): CrlArtifact {
-        require(now < horizon.rootNotAfter) { "CRL publication is outside root validity" }
-        val nextUpdate = minOf(now.plus(MAX_CRL_VALIDITY), horizon.rootNotAfter)
-        val builder = X509v2CRLBuilder(issuerName, Date.from(now))
+        val thisUpdate = now.truncatedTo(ChronoUnit.SECONDS)
+        require(thisUpdate < horizon.rootNotAfter) { "CRL publication is outside root validity" }
+        val nextUpdate = minOf(thisUpdate.plus(MAX_CRL_VALIDITY), horizon.rootNotAfter)
+        val builder = X509v2CRLBuilder(issuerName, Date.from(thisUpdate))
         builder.setNextUpdate(Date.from(nextUpdate))
         revocations.entries.sortedBy { it.key }.forEach { (serial, revokedAt) ->
-            builder.addCRLEntry(serial, Date.from(revokedAt), 0)
+            builder.addCRLEntry(serial, Date.from(revokedAt.truncatedTo(ChronoUnit.SECONDS)), 0)
         }
         val issuerSki = extensionUtils.createSubjectKeyIdentifier(issuerSpki)
         builder.addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(issuerSki.keyIdentifier))
         builder.addExtension(Extension.cRLNumber, false, CRLNumber(number))
         val der = builder.build(BrokerContentSigner(caBroker)).encoded
-        return CrlArtifact(der, CRL_ARTEFACT_ID, horizon.profileId, horizon.runId, number, now, nextUpdate, now)
+        val publishedAt = clock()
+        check(!publishedAt.isBefore(now)) { "CRL publication clock moved backwards" }
+        return CrlArtifact(der, CRL_ARTEFACT_ID, horizon.profileId, horizon.runId, number, thisUpdate, nextUpdate, publishedAt)
     }
 
     private fun randomSerial(): BigInteger {

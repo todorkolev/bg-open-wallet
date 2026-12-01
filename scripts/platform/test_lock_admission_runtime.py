@@ -437,9 +437,21 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
         pin_mode = deepcopy(compose)
         pin_mode["services"]["tls-edge"]["secrets"][0]["mode"] = 0o644
         cases.append((pin_mode, "COMPOSE-PIN"))
+        pin_target = deepcopy(compose)
+        pin_target["services"]["tls-edge"]["secrets"][0]["target"] = "edge-pin"
+        cases.append((pin_target, "COMPOSE-PIN"))
         pin_tmpfs = deepcopy(compose)
         pin_tmpfs["services"]["tls-edge"]["tmpfs"] = []
         cases.append((pin_tmpfs, "COMPOSE-PIN"))
+        missing_nginx_tmpfs = deepcopy(compose)
+        missing_nginx_tmpfs["services"]["tls-edge"]["tmpfs"] = [
+            entry for entry in missing_nginx_tmpfs["services"]["tls-edge"]["tmpfs"]
+            if not entry.startswith("/var/cache/nginx:")
+        ]
+        cases.append((missing_nginx_tmpfs, "COMPOSE-PIN"))
+        stale_token_mount = deepcopy(compose)
+        stale_token_mount["services"]["tls-edge"]["volumes"] = ["edge-token-state:/run/bgow-token"]
+        cases.append((stale_token_mount, "COMPOSE-HOST"))
         for candidate, reason in cases:
             with self.subTest(reason=reason), self.assertRaisesRegex(
                 PolicyError, rf"^{reason}:"
@@ -466,16 +478,22 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
 
     def test_edge_substrate_has_no_fallback_or_unresolved_normalization_guess(self) -> None:
         text = (ROOT / "infra/platform/local/nginx/nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("env SOFTHSM2_CONF;", text)
+        self.assertIn("pid /tmp/nginx.pid;", text)
         self.assertIn("ssl_protocols TLSv1.3", text)
         self.assertIn("ssl_conf_command Ciphersuites TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384", text)
         self.assertIn("http2 on", text)
         self.assertIn("ssl_early_data off", text)
         self.assertIn("ssl_session_tickets off", text)
-        self.assertIn("store:pkcs11:object=transport-tls-edge-signer", text)
+        self.assertIn("map $ssl_server_name $bgow_edge_key", text)
+        self.assertIn("store:pkcs11:object=transport-tls-edge-signer;type=private", text)
+        self.assertIn("ssl_certificate_key $bgow_edge_key;", text)
         self.assertNotIn("proxy_pass http://", text)
         self.assertNotIn("$http_host", text)
         self.assertNotIn("$http2", text)
         self.assertNotIn("ssl_verify_client optional", text)
+        dockerfile_edge = (ROOT / "infra/key-management/Dockerfile.edge").read_text(encoding="utf-8")
+        self.assertIn("--with-http_v2_module", dockerfile_edge)
 
     def test_workflow_runs_only_the_declared_non_docker_verification_lane(self) -> None:
         text = (ROOT / ".github/workflows/synthetic-runtime.yml").read_text(

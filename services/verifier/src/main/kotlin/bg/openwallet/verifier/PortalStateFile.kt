@@ -142,13 +142,14 @@ internal class PortalStateFile private constructor(
             if (key !in owned) return@filterKeys false
             val record = savedRequests.obj(id)
             val requestExpiry = record.instant("expiresAt")
-            val resultExpired = record["result"] != null && !now.isBefore(record.obj("result").instant("expiresAt"))
+            val hasResult = record["result"] != null
+            val effectiveExpiry = if (hasResult) record.obj("result").instant("expiresAt") else requestExpiry
             val reason = when {
-                !now.isBefore(requestExpiry) -> RefusalCode.REQUEST_EXPIRED
-                resultExpired -> RefusalCode.RESULT_EXPIRED
+                hasResult && !now.isBefore(effectiveExpiry) -> RefusalCode.RESULT_EXPIRED
+                !hasResult && !now.isBefore(requestExpiry) -> RefusalCode.REQUEST_EXPIRED
                 else -> return@filterKeys true
             }
-            val replayExpiry = requestExpiry.plusSeconds(REPLAY_TTL_SECONDS)
+            val replayExpiry = maxOf(requestExpiry, effectiveExpiry).plusSeconds(REPLAY_TTL_SECONDS)
             if (now.isBefore(replayExpiry)) terminal[key] = mapOf("code" to reason.name, "expiresAt" to replayExpiry.toString())
             false
         }

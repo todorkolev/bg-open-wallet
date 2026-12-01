@@ -3233,6 +3233,106 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
             check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId) == null)
         }
     }
+    put("main-status-uris-use-canonical-list-1") {
+        val runId = "AAAAAAAAAAAAAAAAAAAAAA"
+        val wiaUri = defaultWiaStatusUri(runId)
+        val kaUri = defaultKaStatusUri(runId)
+        check(wiaUri == "https://status.bg-open-wallet.test/wia/v1/$runId/list-1") { "unexpected WIA URI: $wiaUri" }
+        check(kaUri == "https://status.bg-open-wallet.test/ka/v1/$runId/list-1") { "unexpected KA URI: $kaUri" }
+        check(walletStatusListUri(wiaUri, 1) == wiaUri)
+        check(walletStatusListUri(wiaUri, 2) == "https://status.bg-open-wallet.test/wia/v1/$runId/list-2")
+        check(walletStatusListUri(kaUri, 2) == "https://status.bg-open-wallet.test/ka/v1/$runId/list-2")
+        // Verify compatibility with pid-provider's isWalletStatusListUri contract
+        fun matchesPidStatusListUri(initial: String, candidate: String): Boolean {
+            if (candidate == initial) return true
+            if (!initial.endsWith("/list-1")) return false
+            val prefix = initial.removeSuffix("1")
+            if (!candidate.startsWith(prefix)) return false
+            val gen = candidate.substring(prefix.length)
+            return gen.isNotEmpty() && gen[0] in '1'..'9' && gen.all { it in '0'..'9' }
+        }
+        check(matchesPidStatusListUri(wiaUri, walletStatusListUri(wiaUri, 1)))
+        check(matchesPidStatusListUri(wiaUri, walletStatusListUri(wiaUri, 2)))
+        check(matchesPidStatusListUri(kaUri, walletStatusListUri(kaUri, 3)))
+    }
+    put("lifecycle-accepts-native-android-recovery-passkey") {
+        val clock = MutableClock(Instant.parse("2026-08-29T12:00:00Z"))
+        val androidPackage = "bg.openwallet.android.physical"
+        val certDigest = ByteArray(32) { (it + 7).toByte() }
+        val androidOrigin = "android:apk-key-hash:${Encoding.base64Url(certDigest)}"
+        val rootCert = java.security.cert.CertificateFactory.getInstance("X.509")
+            .generateCertificate(java.util.Base64.getDecoder().decode(TestSigningMaterial.wiaRoot).inputStream()) as java.security.cert.X509Certificate
+        val hardwareVerifier = HardwareDeviceEvidenceVerifier(
+            android = AndroidKeyAttestationVerifier(
+                trustedRoots = listOf(rootCert),
+                expectedPackageNames = setOf(androidPackage),
+                expectedSignatureDigestsSha256 = setOf(certDigest),
+                revokedSerialsProvider = { emptySet() },
+            ),
+        )
+        val receiptSecret = ByteArray(32) { 9 }
+        val lifecycle = walletLifecycleServiceForEnvironment(
+            clock = clock,
+            lifecycleStore = InMemoryLifecycleStore(clock),
+            receiptAuthenticator = LifecycleReceiptAuthenticator(receiptSecret),
+            workloadAuthorizations = emptySet(),
+            hardwareVerifier = hardwareVerifier,
+        )
+        val recoveryKey = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        val credentialId = Encoding.base64Url(ByteArray(16) { (it + 3).toByte() })
+        val accountHandle = "acct-android-lifecycle"
+        val unitHandle = "unit-android-lifecycle"
+        fun register(target: WalletLifecycleService) {
+            target.registerUnit(LifecycleUnit(
+                accountHandle = accountHandle,
+                unitHandle = unitHandle,
+                deviceHandle = "device-android-physical",
+                state = UnitState.OPERATIONAL,
+                keys = setOf(AccountApprovedPublicKey("k1", "jwk1")),
+                attestations = setOf(AccountApprovedAttestation("a1", "k1")),
+                recoveryCredential = WebAuthnCredential(credentialId, recoveryKey.public.toJwk(), 0L, origin = androidOrigin),
+            ))
+        }
+        fun androidAssertion(target: WalletLifecycleService, requestId: String, pkg: String = androidPackage): HolderAssertion {
+            val challenge = target.issueChallenge(accountHandle, unitHandle, "127.0.0.1")
+            val clientData = Json.objectOf(
+                "type" to Json.quote("webauthn.get"),
+                "challenge" to Json.quote(challenge.challenge),
+                "origin" to Json.quote(androidOrigin),
+                "androidPackageName" to Json.quote(pkg),
+            ).toByteArray(Charsets.UTF_8)
+            val authData = Encoding.sha256(SELFCARE_RP_ID.toByteArray(Charsets.UTF_8)) +
+                byteArrayOf(0x05, 0, 0, 0, 1)
+            val sig = sign(recoveryKey.private, authData + Encoding.sha256(clientData))
+            return HolderAssertion(requestId, unitHandle, accountHandle, credentialId, challenge.challengeId, "127.0.0.1", clientData, authData, sig)
+        }
+        register(lifecycle)
+        // Wrong Android package name must be rejected
+        val wrongPkg = runCatching {
+            lifecycle.applyUserRequestedHold(UserHoldCommand("req-wrong-pkg", androidAssertion(lifecycle, "req-wrong-pkg", "bg.openwallet.evil")))
+        }.exceptionOrNull()
+        check(wrongPkg is LifecycleRejected) { "wrong Android package must be rejected: $wrongPkg" }
+
+        // Native Android physical-device recovery passkey succeeds when wired from HardwareDeviceEvidenceVerifier
+        val held = lifecycle.applyUserRequestedHold(UserHoldCommand("req-android-ok", androidAssertion(lifecycle, "req-android-ok")))
+        check(held.holdId == "req-android-ok")
+
+        // Without Android origins configured, the same native Android passkey assertion is rejected
+        val unconfigured = walletLifecycleServiceForEnvironment(
+            clock = clock,
+            lifecycleStore = InMemoryLifecycleStore(clock),
+            receiptAuthenticator = LifecycleReceiptAuthenticator(receiptSecret),
+            workloadAuthorizations = emptySet(),
+            hardwareVerifier = null,
+        )
+        register(unconfigured)
+        val rejected = runCatching {
+            unconfigured.applyUserRequestedHold(UserHoldCommand("req-unconfigured", androidAssertion(unconfigured, "req-unconfigured")))
+        }.exceptionOrNull()
+        check(rejected is LifecycleRejected) { "unconfigured lifecycle must reject Android passkey origin: $rejected" }
+    }
 }
 
 private fun serveSelfCareFixture(interactive: Boolean) = SelfCareFixture(

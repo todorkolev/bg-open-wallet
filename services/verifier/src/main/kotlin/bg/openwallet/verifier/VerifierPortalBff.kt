@@ -160,7 +160,11 @@ internal class VerifierPortalBff(
         if (path == ASSISTED_START || path == ASSISTED_COMPLETE) return assisted(exchange, session, path)
         if (owned == null) return start(exchange, session)
         val id = owned.groupValues[1]
-        val expiresAt = synchronized(backend) { session.requests[requestKey(id)] } ?: reject(404, "REQUEST_NOT_FOUND")
+        val expiresAt = synchronized(backend) {
+            val stored = session.requests[requestKey(id)] ?: return@synchronized null
+            val resultExpiry = backend.pendingResultExpiresAt(id)
+            if (resultExpiry != null && resultExpiry.isAfter(stored)) resultExpiry else stored
+        } ?: reject(404, "REQUEST_NOT_FOUND")
         require(exchange.requestBody.read() == -1)
         if (!backend.clock.instant().isBefore(expiresAt)) {
             return send(exchange, 410, mapOf("requestId" to id, "state" to "EXPIRED"))

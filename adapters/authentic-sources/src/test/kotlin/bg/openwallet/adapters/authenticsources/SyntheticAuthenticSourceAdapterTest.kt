@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.Base64
+import java.util.Locale
 
 private const val SOURCE_ID = "SYN-PERSON-0001"
 private val NOW: Instant = Instant.parse("2026-08-08T12:00:00Z")
@@ -188,6 +189,13 @@ private fun testResultBindingSubstitutionAndFailureDecisionsFailClosed() {
         ),
     )
     requireRefusal(
+        "SOURCE_ENVELOPE_BINDING_MISMATCH",
+        adapter.validateResult(
+            lookup,
+            valid.copy(messageId = "OTHER_MESSAGE________1"),
+        ),
+    )
+    requireRefusal(
         "SOURCE_PARTIAL_MATCH",
         adapter.validateResult(lookup, valid.copy(payload = valid.payload.copy(decision = "PARTIAL_MATCH"))),
     )
@@ -195,6 +203,15 @@ private fun testResultBindingSubstitutionAndFailureDecisionsFailClosed() {
         "SOURCE_AMBIGUOUS_MATCH",
         adapter.validateResult(lookup, valid.copy(payload = valid.payload.copy(decision = "AMBIGUOUS"))),
     )
+
+    // ADP-09: validateResult enforces freshness against clock().
+    val clock = MutableClock()
+    val timedAdapter = SyntheticAuthenticSourceAdapter(clock)
+    val timedLookup = request(freshUntil = NOW.plusSeconds(60))
+    val timedValid = requireNotNull(timedAdapter.lookup(timedLookup, SOURCE_ID).envelope)
+    requireThat(timedAdapter.validateResult(timedLookup, timedValid).accepted)
+    clock.now = timedLookup.payload.freshUntil
+    requireRefusal("SOURCE_RESULT_STALE", timedAdapter.validateResult(timedLookup, timedValid))
 }
 
 private fun testClosedEnvelopeRejectsProductionAndPrivacySubstitution() {
@@ -242,6 +259,42 @@ private fun testExpiryPurgeDoesNotResurrectState() {
     requireEquals(1, adapter.purgeExpired())
     clock.now = NOW
     requireEquals(null, adapter.persisted(lookup.payload.transactionId))
+}
+
+private fun testResultStoreCapacityCapAndInlineEviction() {
+    val clock = MutableClock()
+    val adapter = SyntheticAuthenticSourceAdapter.withTestRecords(
+        clock,
+        SyntheticRegistry.generate(),
+        BoundedResultStore(clock, maxEntries = 2),
+    )
+    val req1 = request(transactionId = "TRANSACTION__________1", freshUntil = NOW.plusSeconds(60))
+    val req2 = request(transactionId = "TRANSACTION__________2", freshUntil = NOW.plusSeconds(60))
+    val req3 = request(transactionId = "TRANSACTION__________3", freshUntil = NOW.plusSeconds(120))
+    requireThat(adapter.lookup(req1, SOURCE_ID).accepted)
+    requireThat(adapter.lookup(req2, SOURCE_ID).accepted)
+    // Idempotent replay still succeeds at capacity.
+    requireThat(adapter.lookup(req1, SOURCE_ID).accepted)
+    // New distinct transaction at capacity fails closed.
+    requireRefusal("PERSISTENCE_CAPACITY_EXCEEDED", adapter.lookup(req3, SOURCE_ID))
+    // Once prior entries expire, inline eviction on write frees slots.
+    clock.now = NOW.plusSeconds(60)
+    requireThat(adapter.lookup(req3, SOURCE_ID).accepted)
+    requireEquals(null, adapter.persisted(req1.payload.transactionId))
+    requireEquals(null, adapter.persisted(req2.payload.transactionId))
+    requireThat(adapter.persisted(req3.payload.transactionId) != null)
+}
+
+private fun testRegistryFormattingIsLocaleInvariant() {
+    val previous = Locale.getDefault()
+    try {
+        Locale.setDefault(Locale.forLanguageTag("ar-SA-u-nu-arab"))
+        val generated = SyntheticRegistry.generate()
+        requireEquals("SYN-PERSON-0001", generated.first().sourceId)
+        requireEquals("SYN-PAN-0001", generated.first().claims["personal_administrative_number"])
+    } finally {
+        Locale.setDefault(previous)
+    }
 }
 
 private fun testGeneratedOnlyAndSyntheticOnlyConstruction() {
@@ -301,6 +354,8 @@ private val tests = linkedMapOf(
     "ts11-gate" to ::testTs11RejectsWithoutCallOrState,
     "persistence-bound" to ::testPersistenceIsBoundedIdempotentAndDeletable,
     "expiry-purge" to ::testExpiryPurgeDoesNotResurrectState,
+    "result-store-capacity-cap" to ::testResultStoreCapacityCapAndInlineEviction,
+    "locale-invariant-registry" to ::testRegistryFormattingIsLocaleInvariant,
     "synthetic-only" to ::testGeneratedOnlyAndSyntheticOnlyConstruction,
     "compose-surface" to ::testComposeProfileIsClosedAndHasNoCredentialOrRouteSurface,
     "no-transport-surface" to ::testSourceContainsNoTransportCredentialOrOverrideSurface,

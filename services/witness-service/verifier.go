@@ -306,7 +306,7 @@ func verify(in VerifyInput, checkArchivedHead func(TreeHead) error) (Verificatio
 	if err != nil {
 		return Verification{}, fmt.Errorf("inclusion proof: %w", err)
 	}
-	checkpointPayload, err := verifyProjectJWS([]byte(b.CheckpointJWS), keys.Checkpoint, manifest.IssuedAt, keys, CheckpointType)
+	checkpointPayload, err := verifyProjectJWS([]byte(b.CheckpointJWS), keys.Checkpoint, CheckpointType)
 	if err != nil {
 		return Verification{}, fmt.Errorf("checkpoint binding: %w", err)
 	}
@@ -398,7 +398,7 @@ func verify(in VerifyInput, checkArchivedHead func(TreeHead) error) (Verificatio
 		if err != nil {
 			return Verification{}, fmt.Errorf("witness %s line: %w", row.Domain, err)
 		}
-		payload, err := verifyProjectJWS([]byte(row.BindingJWS), pair.Project, manifest.IssuedAt, keys, WitnessType)
+		payload, err := verifyProjectJWS([]byte(row.BindingJWS), pair.Project, WitnessType)
 		if err != nil {
 			return Verification{}, fmt.Errorf("witness %s binding: %w", row.Domain, err)
 		}
@@ -429,7 +429,7 @@ func verify(in VerifyInput, checkArchivedHead func(TreeHead) error) (Verificatio
 }
 
 func verifyManifest(compact []byte, key ProjectKey, keys KeySet) (releaseManifest, error) {
-	payload, err := verifyProjectJWS(compact, key, key.NotBefore, keys, ManifestType)
+	payload, err := verifyProjectJWS(compact, key, ManifestType)
 	if err != nil {
 		return releaseManifest{}, err
 	}
@@ -817,7 +817,7 @@ func isAllowedDeviceSigningLane(value string) bool {
 	return value == "PHYSICAL_DEVICE" || value == "SYNTHETIC_ADAPTER"
 }
 
-func verifyProjectJWS(compact []byte, key ProjectKey, signedAt time.Time, keys KeySet, expectedType string) ([]byte, error) {
+func verifyProjectJWS(compact []byte, key ProjectKey, expectedType string) ([]byte, error) {
 	if key.State != Current || key.Public == nil || key.Public.Curve != elliptic.P256() || key.Type != expectedType || key.VersionID == "" || key.LogicalID == "" || key.ObjectID == "" {
 		return nil, errors.New("project key is not the exact current P-256 key")
 	}
@@ -859,9 +859,6 @@ func verifyProjectJWS(compact []byte, key ProjectKey, signedAt time.Time, keys K
 	h := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if !ecdsa.Verify(key.Public, h[:], r, s) {
 		return nil, errors.New("JWS signature verification failed")
-	}
-	if !inside(signedAt, key.NotBefore, key.NotAfter) || !inside(signedAt, keys.RunStart, keys.RunEnd.Add(24*time.Hour)) {
-		return nil, errors.New("project signature outside key or run horizon")
 	}
 	return payload, nil
 }

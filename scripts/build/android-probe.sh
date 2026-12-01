@@ -51,7 +51,7 @@ trap cleanup EXIT
 timeout 60 adb wait-for-device || { tail -200 /work/emulator.log; fail "emulator device timeout"; }
 booted=""
 for _ in $(seq 1 120); do
-  booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+  booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
   [[ "$booted" == 1 ]] && break
   sleep 2
 done

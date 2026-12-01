@@ -145,8 +145,17 @@ class SignedAttestationStatusResolver internal constructor(
         val inflater = Inflater()
         try {
             inflater.setInput(compressed)
-            val size = inflater.inflate(packed)
-            if (size != packed.size || !inflater.finished() || inflater.remaining != 0) {
+            var offset = 0
+            while (!inflater.finished() && offset < packed.size) {
+                val read = inflater.inflate(packed, offset, packed.size - offset)
+                if (read == 0 && (inflater.needsDictionary() || inflater.needsInput())) break
+                offset += read
+            }
+            if (offset == packed.size && !inflater.finished()) {
+                val extra = ByteArray(1)
+                if (inflater.inflate(extra) != 0) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            if (offset != packed.size || !inflater.finished() || inflater.needsDictionary() || inflater.remaining != 0) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             return packed

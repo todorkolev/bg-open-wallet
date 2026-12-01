@@ -9,6 +9,8 @@ import bg.openwallet.androidwallet.MigrationImportResult
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
 import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.synthetic.wallet.gateway.*
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.zkp.PredicateProofDetails
 
 internal sealed interface WalletJourney {
     data object Idle : WalletJourney
@@ -67,5 +69,118 @@ internal class MigrationJourney {
         choices = emptyMap()
         documents = null
         deviceLockRequired = false
+    }
+}
+
+internal class PeerFlowState {
+    var uri by mutableStateOf<String?>(null)
+    var verifier by mutableStateOf(false)
+    var result by mutableStateOf<Boolean?>(null)
+
+    fun reset() {
+        uri = null
+        verifier = false
+        result = null
+    }
+}
+
+internal class PredicateFlowState {
+    var request by mutableStateOf<PredicateRequest?>(null)
+    var checked by mutableStateOf(false)
+    var result by mutableStateOf<PredicateProofDetails?>(null)
+    var finished by mutableStateOf(false)
+
+    fun reset() {
+        request = null
+        checked = false
+        result = null
+        finished = false
+    }
+}
+
+internal class PaymentFlowState {
+    var type by mutableStateOf(PaymentType.PAYMENT)
+    var review by mutableStateOf<PaymentReview?>(null)
+    var unsignedConfirmed by mutableStateOf(false)
+    var awaitingDeviceAuth by mutableStateOf(false)
+    var deviceLockRequired by mutableStateOf(false)
+    var deviceConfirmCancelled by mutableStateOf(false)
+    var authorization by mutableStateOf<PaymentAuthorization?>(null)
+    var accepted by mutableStateOf(false)
+
+    fun reset() {
+        type = PaymentType.PAYMENT
+        review = null
+        unsignedConfirmed = false
+        awaitingDeviceAuth = false
+        deviceLockRequired = false
+        deviceConfirmCancelled = false
+        authorization = null
+        accepted = false
+    }
+}
+
+internal class SecondUnitFlowState {
+    var challenge by mutableStateOf<String?>(null)
+    var enrolled by mutableStateOf(false)
+
+    fun reset() {
+        challenge = null
+        enrolled = false
+    }
+}
+
+internal class IssuerPickerState {
+    var catalogue by mutableStateOf(emptyList<FullIssuer>())
+    var picked by mutableStateOf<FullIssuer?>(null)
+    var progress by mutableStateOf<MembershipProgress?>(null)
+    var loadedMode by mutableStateOf<ConnectionMode?>(null)
+
+    fun reset() {
+        catalogue = emptyList()
+        picked = null
+        progress = null
+        loadedMode = null
+    }
+}
+
+internal class HistoryExportState {
+    var scope by mutableStateOf(emptySet<String>())
+    var auth by mutableStateOf<String?>(null)
+    var result by mutableStateOf<ExportResult?>(null)
+        private set
+    var saveStatus by mutableStateOf<Boolean?>(null)
+
+    fun updateResult(next: ExportResult?) {
+        val previous = result
+        if (previous != null && previous !== next) previous.ciphertext.fill(0)
+        result = next
+    }
+
+    fun reset() {
+        scope = emptySet()
+        auth = null
+        updateResult(null)
+        saveStatus = null
+    }
+}
+
+internal class RightsFlowState {
+    var initial by mutableStateOf<HandoffKind?>(null)
+        private set
+    var kind by mutableStateOf(HandoffKind.SELF_CARE)
+    var result by mutableStateOf<HandoffResult?>(null)
+
+    fun start(target: HandoffKind) {
+        if (initial != target) {
+            initial = target
+            kind = target
+            result = null
+        }
+    }
+
+    fun reset() {
+        initial = null
+        result = null
     }
 }

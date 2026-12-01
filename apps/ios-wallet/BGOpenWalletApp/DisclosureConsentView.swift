@@ -89,11 +89,17 @@ struct DisclosureConsentView: View {
         return Group {
             WalletCard {
                 WalletStatus(key: "disclosure.verified", icon: "checkmark.shield.fill", tint: .green)
-                WalletField(key: "field.rp", value: request.relyingParty)
+                let relyingPartyDisplay = request.relyingPartyLocalizationKey.map {
+                    walletText($0, language, fallback: request.relyingParty)
+                }
+                WalletField(key: "field.rp", value: relyingPartyDisplay ?? request.relyingParty)
                 WalletField(key: "field.purpose", value: walletText("purpose." + request.purpose, language, fallback: request.purpose))
                 WalletField(key: "field.retention", value: request.retentionSeconds.formatted(.number) + " " + walletText("value.seconds", language))
                 DisclosureGroup(walletText("disclosure.moreDetails", language)) {
                     VStack(alignment: .leading, spacing: 10) {
+                        if request.relyingPartyLocalizationKey != nil {
+                            WalletField(key: "field.rpHost", value: request.relyingParty)
+                        }
                         WalletField(key: "field.controller", value: request.controller)
                         WalletField(key: "field.recipients", value: request.recipients.joined(separator: ", "))
                         if let lawfulBasis = request.lawfulBasis {

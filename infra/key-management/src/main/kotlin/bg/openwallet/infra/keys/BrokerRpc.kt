@@ -265,10 +265,9 @@ class BrokerRpcServer(
     private fun servePeer(peer: SSLSocket) {
         try {
             peer.use { handle(it) }
-        } catch (_: IOException) {
-            // A malformed or unauthenticated connection cannot stop the broker listener.
-        } catch (_: RuntimeException) {
-            // An authenticated peer can still send fields that fail to parse.
+        } catch (_: Exception) {
+            // A malformed, unauthenticated, or failing peer operation (including checked
+            // exceptions from PKCS#11/crypto providers) cannot stop the broker listener.
         } catch (_: StackOverflowError) {
             // Request parsing rejects excessive nesting.
         } finally {

@@ -303,14 +303,25 @@ function makeCopyButton(value, fieldLabel) {
   const button = element("button", text("copy"));
   button.type = "button";
   button.className = "secondary copy-btn";
-  button.setAttribute("aria-label", `${text("copyField")}: ${fieldLabel}`);
+  const defaultLabel = `${text("copyField")}: ${fieldLabel}`;
+  const copiedLabel = `${text("copied")}: ${fieldLabel}`;
+  button.setAttribute("aria-label", defaultLabel);
   let timer;
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(String(value));
       button.textContent = text("copied");
+      button.setAttribute("aria-label", copiedLabel);
+      if (status) {
+        statusState = { key: null, tone: "info" };
+        delete status.dataset.tone;
+        status.textContent = copiedLabel;
+      }
       clearTimeout(timer);
-      timer = setTimeout(() => { button.textContent = text("copy"); }, 2000);
+      timer = setTimeout(() => {
+        button.textContent = text("copy");
+        button.setAttribute("aria-label", defaultLabel);
+      }, 2000);
     } catch {
       // Clipboard API unavailable; text remains selectable.
     }
@@ -469,6 +480,7 @@ function showFilters(values, preserved = null) {
   resetButton.type = "button";
   resetButton.className = "secondary";
   resetButton.addEventListener("click", () => {
+    if (submittingCommand) return;
     for (const select of filters.querySelectorAll("select")) select.value = "";
     void loadView();
   });
@@ -541,23 +553,33 @@ function renderTable({ kind, fields, rows }) {
   return section;
 }
 
-async function loadView() {
+function setNavigationControlsDisabled(disabled) {
+  refreshButton.disabled = disabled;
+  for (const control of filters.querySelectorAll("select, button")) {
+    control.disabled = disabled;
+  }
+}
+
+async function loadView({ allowDuringSubmit = false } = {}) {
   const active = session;
-  if (!active) return;
+  if (!active || (submittingCommand && !allowDuringSubmit)) return;
   const version = ++requestVersion;
-  const query = new URLSearchParams(new FormData(filters));
+  const query = new URLSearchParams();
+  for (const control of filters.querySelectorAll("select[name]")) {
+    query.append(control.name, control.value);
+  }
   refreshButton.disabled = true;
   refreshButton.setAttribute("aria-busy", "true");
   message("loading");
   try {
     const view = await request(`${api}/view?${query}`, { signal: active.controller.signal });
-    if (session !== active || version !== requestVersion) return;
+    if (session !== active || version !== requestVersion || (submittingCommand && !allowDuringSubmit)) return;
     lastView = view;
     tables.replaceChildren(...view.tables.map(renderTable));
     forms.replaceChildren(...active.commands.map((command) => renderCommand(command, active, view.tables)));
     message();
   } catch (error) {
-    if (version === requestVersion) {
+    if (version === requestVersion && !(submittingCommand && !allowDuringSubmit)) {
       lastView = null;
       tables.replaceChildren();
       forms.replaceChildren();
@@ -565,7 +587,7 @@ async function loadView() {
     }
   } finally {
     if (version === requestVersion) {
-      refreshButton.disabled = false;
+      refreshButton.disabled = submittingCommand;
       refreshButton.removeAttribute("aria-busy");
     }
   }
@@ -634,7 +656,10 @@ function renderReceipt(result) {
   const refresh = element("button", text("refresh"));
   refresh.type = "button";
   refresh.className = "secondary";
-  refresh.addEventListener("click", () => { void loadView(); });
+  refresh.addEventListener("click", () => {
+    if (submittingCommand) return;
+    void loadView();
+  });
   receipt.append(refresh);
 }
 
@@ -730,6 +755,7 @@ function renderCommand(command, active, views) {
     event.preventDefault();
     if (session !== active || submit.disabled || submittingCommand) return;
     submittingCommand = true;
+    setNavigationControlsDisabled(true);
     const body = new URLSearchParams(new FormData(form));
     body.set("action", command.action);
     body.set("csrf", active.csrf);
@@ -754,7 +780,7 @@ function renderCommand(command, active, views) {
       }
       message();
       if (result.state === "COMMITTED") {
-        await loadView();
+        await loadView({ allowDuringSubmit: true });
         if (session !== active) return;
       }
       receipt.focus();
@@ -762,6 +788,7 @@ function renderCommand(command, active, views) {
       handleError(error, active);
     } finally {
       submittingCommand = false;
+      setNavigationControlsDisabled(false);
       submit.removeAttribute("aria-busy");
       if (target) target.disabled = target.options.length <= 1;
       for (const button of submitButtons) {
@@ -883,7 +910,10 @@ async function begin() {
   }
 }
 
-refreshButton.addEventListener("click", () => { void loadView(); });
+refreshButton.addEventListener("click", () => {
+  if (submittingCommand) return;
+  void loadView();
+});
 
 for (const language of ["bg", "en"]) {
   find(`language-${language}`).addEventListener("click", (event) => {
@@ -895,6 +925,7 @@ for (const language of ["bg", "en"]) {
 
 filters.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (submittingCommand) return;
   void loadView();
 });
 

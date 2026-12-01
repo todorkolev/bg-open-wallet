@@ -41,15 +41,11 @@ public protocol WalletFlowGateway: Sendable {
     func beginAgePredicate() async throws -> AgePredicateRequest
     func finishAgePredicate(id: String, consent: Bool) async throws -> AgePredicateProof?
     func beginPayment(type: PaymentType, scenario: PaymentScenario) async throws -> PaymentReview
-    func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
-                          unsignedConfirmed: Bool) async throws -> PaymentAuthorization
     func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
                                   authorization: WalletDeviceEvidence,
                                   unsignedConfirmed: Bool) async throws -> PaymentAuthorization
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome
     func cancelPayment(reviewID: String) async throws
-    func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws
-    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws
     func beginSecondDevice() async throws -> SecondDeviceEnrollment
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws
     func cancelSecondDevice(challenge: String) async
@@ -95,8 +91,6 @@ public extension WalletFlowGateway {
     func beginAgePredicate() async throws -> AgePredicateRequest { throw WalletIssue.liveUnavailable }
     func finishAgePredicate(id: String, consent: Bool) async throws -> AgePredicateProof? { throw WalletIssue.liveUnavailable }
     func beginPayment(type: PaymentType, scenario: PaymentScenario) async throws -> PaymentReview { throw WalletIssue.liveUnavailable }
-    func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
-                          unsignedConfirmed: Bool) async throws -> PaymentAuthorization { throw WalletIssue.liveUnavailable }
     func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
                                   authorization: WalletDeviceEvidence,
                                   unsignedConfirmed: Bool) async throws -> PaymentAuthorization { throw WalletIssue.liveUnavailable }
@@ -107,10 +101,6 @@ public extension WalletFlowGateway {
     }
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome { throw WalletIssue.liveUnavailable }
     func cancelPayment(reviewID: String) async throws { throw WalletIssue.liveUnavailable }
-    func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws { throw WalletIssue.liveUnavailable }
-    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws {
-        try await configurePaymentPIN(currentPIN: currentPIN, newPIN: newPIN, authorization: nil)
-    }
     func beginSecondDevice() async throws -> SecondDeviceEnrollment { throw WalletIssue.liveUnavailable }
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws { throw WalletIssue.liveUnavailable }
     func cancelSecondDevice(challenge: String) async {}

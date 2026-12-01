@@ -62,9 +62,9 @@ struct BGOpenWalletApp: App {
                 captured = UIScreen.main.isCaptured
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { Task { await model?.clearSession() } }
+                if phase == .background { model?.noteEnteredBackground() }
                 if phase == .active {
-                    if let model { Task { await model.refresh() } }
+                    if let model { Task { await model.handleReturnedToActive() } }
                     else { start(language: language) }
                 }
             }

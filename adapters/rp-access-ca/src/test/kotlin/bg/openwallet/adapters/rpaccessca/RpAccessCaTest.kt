@@ -35,6 +35,7 @@ import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLNumber
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.ExtensionsGenerator
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.KeyPurposeId
@@ -603,14 +604,41 @@ private fun forgedCrl(
     nextUpdate: Instant = NOW.plus(Duration.ofHours(24)),
     revokedSerial: BigInteger? = null,
     wrongSigner: Boolean = false,
+    signatureAlgorithm: String = "SHA256withECDSA",
+    includeAki: Boolean = true,
+    mismatchedAki: Boolean = false,
+    criticalExtensionOid: String? = null,
+    criticalEntryExtensionOid: String? = null,
 ): ByteArray {
     val root = certificate(harness.ca.rootCertificate.der())
     val builder = X509v2CRLBuilder(X500Name.getInstance(root.subjectX500Principal.encoded), Date.from(thisUpdate))
     builder.setNextUpdate(Date.from(nextUpdate))
-    revokedSerial?.let { builder.addCRLEntry(it, Date.from(thisUpdate), 0) }
-    builder.addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(rootSki(root)))
+    revokedSerial?.let { serial ->
+        if (criticalEntryExtensionOid != null) {
+            val entryExtensions = ExtensionsGenerator()
+            entryExtensions.addExtension(ASN1ObjectIdentifier(criticalEntryExtensionOid), true, DERUTF8String("critical-entry"))
+            builder.addCRLEntry(serial, Date.from(thisUpdate), entryExtensions.generate())
+        } else {
+            builder.addCRLEntry(serial, Date.from(thisUpdate), 0)
+        }
+    }
+    if (includeAki) {
+        val akiKeyId = if (mismatchedAki) {
+            JcaX509ExtensionUtils().createSubjectKeyIdentifier(SubjectPublicKeyInfo.getInstance(p256().public.encoded)).keyIdentifier
+        } else {
+            rootSki(root)
+        }
+        builder.addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(akiKeyId))
+    }
     number?.let { builder.addExtension(Extension.cRLNumber, false, ASN1Integer(it)) }
-    val signer = if (wrongSigner) JcaContentSignerBuilder("SHA256withECDSA").build(p256().private) else requireNotNull(harness.fixtureBroker).signer()
+    criticalExtensionOid?.let { oid ->
+        builder.addExtension(ASN1ObjectIdentifier(oid), true, DERUTF8String("critical-crl-extension"))
+    }
+    val signer = if (wrongSigner) {
+        JcaContentSignerBuilder(signatureAlgorithm).build(p256().private)
+    } else {
+        requireNotNull(harness.fixtureBroker).signer(signatureAlgorithm)
+    }
     return builder.build(signer).encoded
 }
 
@@ -758,7 +786,56 @@ private fun testTypedBrokerIssuanceUsesRfc5280StructuresAndDistinctBindings() {
         // Production LeafKeyBinding construction owns the curve, before issuance.
     }
     proveApiByteArraysAreDefensivelyCopied()
+    proveSubSecondInstantTruncationAndSameSecondRejection()
     println("PROOF typed broker returned key version ${harness.onlineKey.keyVersionId} is the exact accepted online leaf binding")
+}
+
+private fun proveSubSecondInstantTruncationAndSameSecondRejection() {
+    val subRunStart = Instant.parse("2026-08-12T12:00:00.123456789Z")
+    val subTeardown = Instant.parse("2026-08-14T12:00:00.987654321Z")
+    val subNow = Instant.parse("2026-08-12T13:00:00.456789123Z")
+    val clock = MutableClock(subNow)
+    val broker = FixtureCaBroker()
+    val ca = SyntheticRpAccessCa(RunHorizon(CANON.profileId, RUN_ID, subRunStart, subTeardown), broker, clock)
+    val onlinePair = p256()
+    val readerPair = p256()
+    val online = OnlineLeafKeyBinding("${CANON.onlineKeyId}.${independentSha256(onlinePair.public.encoded)}", onlinePair.public.encoded)
+    val reader = ReaderAuthLeafKeyBinding("reader-device-local:subsecond-01", readerPair.public.encoded)
+    val harness = Harness(clock, ca, RpAccessValidator(ca.rootCertificate.der()), online, reader, broker)
+
+    val issued = ca.issue(
+        request(
+            harness,
+            requestId = "request-subsecond-valid",
+            notBefore = subNow,
+            requestedNotAfter = subTeardown,
+        ),
+    )
+    val parsedLeaf = certificate(issued.der())
+    requireThat(issued.reference.notBefore == parsedLeaf.notBefore.toInstant())
+    requireThat(issued.reference.notAfter == parsedLeaf.notAfter.toInstant())
+    val crlArtifact = ca.publishedCrl()
+    val parsedCrl = crl(crlArtifact.der())
+    requireThat(crlArtifact.thisUpdate == parsedCrl.thisUpdate.toInstant())
+    requireThat(crlArtifact.nextUpdate == parsedCrl.nextUpdate.toInstant())
+    requireValid(validate(harness, issued, crlArtifact, now = subNow))
+
+    // Same-second notBefore/notAfter must be rejected after whole-second truncation.
+    val sameSecondStart = Instant.parse("2026-08-12T13:00:00.100000000Z")
+    val sameSecondEnd = Instant.parse("2026-08-12T13:00:00.900000000Z")
+    val refusedSameSecond = runCatching {
+        ca.issue(
+            request(
+                harness,
+                requestId = "request-same-second",
+                notBefore = sameSecondStart,
+                requestedNotAfter = sameSecondEnd,
+            ),
+        )
+    }.exceptionOrNull()
+    requireThat(refusedSameSecond is RequestRefused && refusedSameSecond.reason == Refusal.OUTSIDE_RUN_HORIZON) {
+        "expected OUTSIDE_RUN_HORIZON for same-second notBefore/notAfter, got $refusedSameSecond"
+    }
 }
 
 private fun proveApiByteArraysAreDefensivelyCopied() {
@@ -1335,6 +1412,44 @@ private fun testCrlSignatureProfileFreshnessAndStatusHaveIndependentFourStepRefu
     fourStep(
         root,
         valid,
+        input(harness, leaf, forgedCrl(harness, signatureAlgorithm = "SHA384withECDSA")),
+        ValidationEnforcement(crlProfile = false),
+    ) { crl(it.crlDer).sigAlgOID != ECDSA_SHA256_OID }
+    fourStep(
+        root,
+        valid,
+        input(harness, leaf, forgedCrl(harness, includeAki = false)),
+        ValidationEnforcement(crlProfile = false),
+    ) { crl(it.crlDer).getExtensionValue(Extension.authorityKeyIdentifier.id) == null }
+    fourStep(
+        root,
+        valid,
+        input(harness, leaf, forgedCrl(harness, mismatchedAki = true)),
+        ValidationEnforcement(crlProfile = false),
+    ) { crl(it.crlDer).getExtensionValue(Extension.authorityKeyIdentifier.id) != null }
+    fourStep(
+        root,
+        valid,
+        input(harness, leaf, forgedCrl(harness, criticalExtensionOid = "1.3.6.1.4.1.55555.99.1")),
+        ValidationEnforcement(crlProfile = false),
+    ) { !crl(it.crlDer).criticalExtensionOIDs.isNullOrEmpty() }
+    fourStep(
+        root,
+        valid,
+        input(
+            harness,
+            leaf,
+            forgedCrl(
+                harness,
+                revokedSerial = positive128BitSerial(),
+                criticalEntryExtensionOid = "1.3.6.1.4.1.55555.99.2",
+            ),
+        ),
+        ValidationEnforcement(crlProfile = false),
+    ) { crl(it.crlDer).revokedCertificates.orEmpty().any { entry -> !entry.criticalExtensionOIDs.isNullOrEmpty() } }
+    fourStep(
+        root,
+        valid,
         input(harness, leaf, forgedCrl(harness, thisUpdate = NOW.minus(Duration.ofHours(25)), nextUpdate = NOW.minus(Duration.ofHours(1)))),
         ValidationEnforcement(crlFreshness = false),
     ) { crl(it.crlDer).nextUpdate.toInstant() <= it.now }
@@ -1451,6 +1566,34 @@ private fun testRevocationPublishesImmediatelyAndLocalValidationRefuses() {
     requireThat(parsed.getExtensionValue(Extension.cRLNumber.id) != null)
     requireThat(crl.artefactId == "STATUS_RP_ACCESS_CRL")
     parsed.verify(certificate(harness.ca.rootCertificate.der()).publicKey)
+
+    // ADP-12: malformed serialHex in revoke() must throw typed RequestRefused(UNKNOWN_CERTIFICATE).
+    val badSerialFailure = runCatching {
+        harness.ca.revoke(issued.reference.copy(serialHex = "not-valid-hex!"))
+    }.exceptionOrNull()
+    requireThat(badSerialFailure is RequestRefused && badSerialFailure.reason == Refusal.UNKNOWN_CERTIFICATE) {
+        "expected RequestRefused(UNKNOWN_CERTIFICATE) for bad serialHex, got $badSerialFailure"
+    }
+
+    // ADP-04: refreshCrl() refreshes CRL past 24h while preserving revocations.
+    val refreshHarness = fixtureHarness()
+    val keptLeaf = refreshHarness.ca.issue(request(refreshHarness, requestId = "request-kept-leaf"))
+    val revokedLeaf = refreshHarness.ca.issue(
+        request(
+            refreshHarness,
+            requestId = "request-revoked-leaf",
+            rpBinding = binding(CANON.proximity),
+            purpose = AccessPurpose.PROXIMITY_READER_AUTH,
+            keyBinding = refreshHarness.readerKey,
+        ),
+    )
+    val afterRevoke = refreshHarness.ca.revoke(revokedLeaf.reference)
+    refreshHarness.clock.now = NOW.plus(Duration.ofHours(25))
+    requireFinding(validate(refreshHarness, keptLeaf, afterRevoke), "STALE_CRL")
+    val refreshed = refreshHarness.ca.refreshCrl()
+    requireThat(refreshed.number == afterRevoke.number.add(BigInteger.ONE))
+    requireValid(validate(refreshHarness, keptLeaf, refreshed))
+    requireFinding(validate(refreshHarness, revokedLeaf, refreshed), "REVOKED")
 }
 
 private fun testIssuanceSigningFailureLeavesNoStateAndRetrySucceeds() {
@@ -1501,7 +1644,55 @@ private fun testRevocationSigningFailureLeavesNoStateAndRetryPublishes() {
     requireThat(retried.number > prior.number)
     requireThat(crl(retried.der()).isRevoked(certificate(issued.der())))
     requireThat(ca.revoke(issued.reference).der().contentEquals(retried.der()))
+    proveCrlPublicationSlaAndMonotonicClockCheck()
     println("PROOF revoke/publication: first signer failure left CRL ${prior.number} byte-identical and unrevoked; retry published ${retried.number} containing the leaf")
+}
+
+private fun proveCrlPublicationSlaAndMonotonicClockCheck() {
+    val clock = MutableClock()
+    val innerBroker = FixtureCaBroker()
+    var advanceOnSign: Duration = Duration.ZERO
+    val slowBroker = object : CaKeyBroker {
+        override val keyVersionId: String get() = innerBroker.keyVersionId
+        override fun publicKeySpki(): ByteArray = innerBroker.publicKeySpki()
+        override fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray {
+            val sig = innerBroker.signCertificateOrCrl(tbsDer)
+            if (advanceOnSign != Duration.ZERO) {
+                clock.now = clock.now.plus(advanceOnSign)
+            }
+            return sig
+        }
+    }
+    val ca = SyntheticRpAccessCa(horizon(), slowBroker, clock)
+    val keyPair = p256()
+    val online = OnlineLeafKeyBinding("${CANON.onlineKeyId}.${independentSha256(keyPair.public.encoded)}", keyPair.public.encoded)
+    val reader = ReaderAuthLeafKeyBinding("reader-device-local:sla-control", p256().public.encoded)
+    val harness = Harness(clock, ca, RpAccessValidator(ca.rootCertificate.der()), online, reader, null)
+    val issued = ca.issue(request(harness, requestId = "request-sla-check"))
+    val prior = ca.publishedCrl()
+
+    // Exceeding the 15-minute publication SLA during signing must fail without mutating CRL state.
+    advanceOnSign = Duration.ofMinutes(16)
+    requireThat(runCatching { ca.revoke(issued.reference) }.exceptionOrNull() is IllegalStateException) {
+        "expected SLA failure when signing elapsed > 15 minutes"
+    }
+    requireThat(ca.publishedCrl().number == prior.number) { "CRL number advanced after SLA failure" }
+    requireThat(!crl(ca.publishedCrl().der()).isRevoked(certificate(issued.der()))) { "leaf revoked after SLA failure" }
+
+    // Clock moving backwards during signing must fail in createCrl().
+    clock.now = NOW
+    advanceOnSign = Duration.ofSeconds(-5)
+    requireThat(runCatching { ca.revoke(issued.reference) }.exceptionOrNull() is IllegalStateException) {
+        "expected failure when clock moved backwards during CRL signing"
+    }
+    requireThat(ca.publishedCrl().number == prior.number)
+
+    // Within SLA succeeds.
+    clock.now = NOW
+    advanceOnSign = Duration.ofMinutes(15)
+    val published = ca.revoke(issued.reference)
+    requireThat(published.number == prior.number.add(BigInteger.ONE))
+    requireThat(published.publishedAt == NOW.plus(Duration.ofMinutes(15)))
 }
 
 private fun testRejectedValidationDoesNotAdvanceCrlRollbackState() {

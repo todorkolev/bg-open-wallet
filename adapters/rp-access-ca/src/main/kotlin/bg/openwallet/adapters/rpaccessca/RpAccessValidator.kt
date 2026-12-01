@@ -263,7 +263,16 @@ class RpAccessValidator(
                 }
             }
             val crlNumber = crlNumber(crl)
-            if (enforcement.crlProfile && (crl.version != 2 || crlNumber == null || !crl.issuerX500Principal.equals(presentedRoot.subjectX500Principal))) {
+            if (enforcement.crlProfile && (
+                    crl.version != 2 ||
+                        crlNumber == null ||
+                        !crl.issuerX500Principal.equals(presentedRoot.subjectX500Principal) ||
+                        crl.sigAlgOID != ECDSA_SHA256_OID ||
+                        !crlAkiMatches(crl, presentedRoot) ||
+                        !crl.criticalExtensionOIDs.isNullOrEmpty() ||
+                        hasCriticalEntryExtensions(crl)
+                    )
+            ) {
                 return ValidationResult.invalid(ValidationFinding.WRONG_CRL_PROFILE)
             }
             if (enforcement.crlFreshness && (crl.nextUpdate == null || Duration.between(crl.thisUpdate.toInstant(), crl.nextUpdate.toInstant()) > MAX_CRL_VALIDITY || now < crl.thisUpdate.toInstant() || now >= crl.nextUpdate.toInstant())) {
@@ -473,6 +482,20 @@ private fun crlNumber(crl: X509CRL): BigInteger? = try {
 } catch (_: Exception) {
     null
 }
+
+private fun crlAkiMatches(crl: X509CRL, root: X509Certificate): Boolean = try {
+    val outer = crl.getExtensionValue(Extension.authorityKeyIdentifier.id) ?: return false
+    val aki = AuthorityKeyIdentifier.getInstance(ASN1Primitive.fromByteArray(ASN1OctetString.getInstance(outer).octets))
+    val ski = extensionValue(root, Extension.subjectKeyIdentifier.id)?.let(SubjectKeyIdentifier::getInstance) ?: return false
+    aki.keyIdentifierOctets != null && aki.keyIdentifierOctets.contentEquals(ski.keyIdentifier)
+} catch (_: Exception) {
+    false
+}
+
+private fun hasCriticalEntryExtensions(crl: X509CRL): Boolean =
+    crl.revokedCertificates.orEmpty().any { entry ->
+        !entry.criticalExtensionOIDs.isNullOrEmpty() || entry.hasUnsupportedCriticalExtension()
+    }
 
 private fun crlDistributionPoint(certificate: X509Certificate): String? = try {
     val primitive = extensionValue(certificate, Extension.cRLDistributionPoints.id) ?: return null

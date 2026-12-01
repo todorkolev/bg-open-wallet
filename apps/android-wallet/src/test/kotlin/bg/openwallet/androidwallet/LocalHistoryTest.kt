@@ -473,6 +473,7 @@ private fun runSyntheticSigning(complete: Boolean): SigningRun {
             java.security.KeyFactory.getInstance("EC")
                 .generatePublic(java.security.spec.X509EncodedKeySpec(client.publicKeySpki())),
             SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING),
+            issuedAt = SIGNING_CLOCK_INSTANT,
         ),
     )
     client.signPdf(stage.handle, adapter.freshAuthorization(stage.handle, "SIGN", 2), minimalPdf())

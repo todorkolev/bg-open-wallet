@@ -148,3 +148,67 @@ test("browser forward rejects oversized JAR stream even when content-length is s
   }, async (id) => { terminated.push(id); }, { origin, fetch: send, now: () => now }), /BROWSER_PRESENTATION_TERMINAL/);
   assert.deepEqual(terminated, [requestId]);
 });
+
+test("FULL mDL car rental and EHIC health lanes enforce exact claims and RP origins", async () => {
+  const mdl = {
+    channel: "SYNTHETIC_MDL_CAR_RENTAL",
+    requestedClaims: ["driving_privileges", "document_number", "expiry_date"],
+  };
+  const ehic = {
+    channel: "SYNTHETIC_EHIC_HEALTH",
+    requestedClaims: ["personal_administrative_number", "document_number", "authentic_source", "ending_date"],
+  };
+  const mdlOrigin = "https://car-rental.rp.bg-open-wallet.test";
+  const ehicOrigin = "https://eu-health.rp.bg-open-wallet.test";
+  const makeEngagement = (rpOrigin: string) =>
+    `openid4vp://?client_id=x509_hash%3A${"B".repeat(43)}&request_uri=${encodeURIComponent(`${rpOrigin}/oid4vp/request/${requestId}`)}`;
+
+  for (const lane of [mdl, ehic]) {
+    assert.throws(() => requireExactStartRequest(lane), /UNSUPPORTED_ROUTE_BEFORE_REQUEST/);
+    assert.doesNotThrow(() => requireExactStartRequest(lane, profile));
+    assert.throws(
+      () => requireExactStartRequest({ ...lane, requestedClaims: [...lane.requestedClaims, "given_name"] }, profile),
+      /CLAIM_NOT_ALLOWED:given_name/,
+    );
+    assert.throws(
+      () => requireExactStartRequest({ ...lane, requestedClaims: lane.requestedClaims.slice(0, -1) }, profile),
+      /CLAIM_SET_MISMATCH/,
+    );
+  }
+
+  const mdlSession = { requestId, channel: mdl.channel, expiresAt: expiry, engagement: makeEngagement(mdlOrigin) };
+  const mdlClaims = { driving_privileges: "B", document_number: "BG-MDL-0001", expiry_date: "2030-12-31" };
+  let activeSession = mdlSession;
+  let activeResult: unknown = { requestId, state: "VALID", findingCodes: ["VALIDATED"], claims: mdlClaims };
+  const portalClient = new PortalVerifierClient({
+    async start() { return activeSession; },
+    async session() { return activeSession; },
+    async takeResult() { return activeResult; },
+    async cancel() {},
+  }, () => now, profile);
+
+  assert.deepEqual(await portalClient.start(mdl), mdlSession);
+  assert.deepEqual(await portalClient.session(requestId), mdlSession);
+  assert.deepEqual((await portalClient.takeResult(requestId, mdl)).claims, mdlClaims);
+
+  // Wrong origin for mDL must be rejected.
+  activeSession = { ...mdlSession, engagement: makeEngagement(ehicOrigin) };
+  await assert.rejects(portalClient.start(mdl), /BACKEND_PAYLOAD_REJECTED/);
+
+  const ehicSession = { requestId, channel: ehic.channel, expiresAt: expiry, engagement: makeEngagement(ehicOrigin) };
+  const ehicClaims = {
+    personal_administrative_number: "SYN-0001",
+    document_number: "BG-EHIC-0001",
+    authentic_source: "NHIF-BG",
+    ending_date: "2028-06-30",
+  };
+  activeSession = ehicSession;
+  activeResult = { requestId, state: "VALID", findingCodes: ["VALIDATED"], claims: ehicClaims };
+  assert.deepEqual(await portalClient.start(ehic), ehicSession);
+  assert.deepEqual(await portalClient.session(requestId), ehicSession);
+  assert.deepEqual((await portalClient.takeResult(requestId, ehic)).claims, ehicClaims);
+
+  // Wrong origin for EHIC must be rejected.
+  activeSession = { ...ehicSession, engagement: makeEngagement(mdlOrigin) };
+  await assert.rejects(portalClient.start(ehic), /BACKEND_PAYLOAD_REJECTED/);
+});

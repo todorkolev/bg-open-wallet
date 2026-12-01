@@ -203,6 +203,65 @@ private val regressions: List<Regression> = listOf(
             GovernanceEngine().activateBreakGlass(grant, grant.expiresAt)
         }
     },
+    Regression("governance-control-char-rejection-rfc8785-escaping-and-binding-injectivity") {
+        val value = fixture()
+        val badChars = listOf("\u0000", "\u0007", "\b", "\t", "\n", "\u000c", "\r", "\u001f", "\u007f")
+        for (ctrl in badChars) {
+            val badAction = "DESTROY${ctrl}KEY"
+            val badScope = "key-version/${ctrl}7"
+            expectFailure("IAM_ACTION_INVALID", "EXECUTE_CTRL_ACTION:${ctrl.first().code}") {
+                GovernanceEngine().execute(
+                    value.request.copy(action = badAction),
+                    value.approval.copy(approvedAction = badAction),
+                    value.now,
+                )
+            }
+            expectFailure("IAM_ACTION_INVALID", "EXECUTE_CTRL_SCOPE:${ctrl.first().code}") {
+                GovernanceEngine().execute(
+                    value.request.copy(resourceScope = badScope),
+                    value.approval.copy(approvedScope = badScope),
+                    value.now,
+                )
+            }
+            val baseGrant = BreakGlassGrant(
+                "break-glass-0000000002", value.request.maker, "incident-0000000000002",
+                value.request.action, value.request.resourceScope, value.request.exactChange,
+                value.now.plusSeconds(60), value.now.plusSeconds(600), "auditor-00000000000001",
+            )
+            expectFailure("IAM_ACTION_INVALID", "BREAK_GLASS_CTRL_ACTION:${ctrl.first().code}") {
+                GovernanceEngine().activateBreakGlass(baseGrant.copy(action = badAction), value.now)
+            }
+            expectFailure("IAM_ACTION_INVALID", "BREAK_GLASS_CTRL_SCOPE:${ctrl.first().code}") {
+                GovernanceEngine().activateBreakGlass(baseGrant.copy(resourceScope = badScope), value.now)
+            }
+        }
+
+        // RFC 8785 control-character escaping in AuditRecord.canonicalBytes().
+        val escaped = AuditRecord(
+            sequence = 1,
+            state = PrivilegedState.AUTHORIZED,
+            actionId = "action-000000000000001",
+            principalId = "maker-0000000000000001",
+            action = "a\"b\\c\u0000\b\t\n\u000c\r\u001f",
+            scope = "scope\u0001\u000e",
+            exactChangeDigest = "0".repeat(64),
+            previousRecordDigest = "0".repeat(64),
+        ).canonicalBytes()
+        checkThat(escaped.none { (it.toInt() and 0xff) <= 0x1f }, "AUDIT_RECORD_RAW_CONTROL_BYTE")
+        val json = escaped.toString(Charsets.UTF_8)
+        checkThat("\"action\":\"a\\\"b\\\\c\\u0000\\b\\t\\n\\f\\r\\u001f\"" in json, "AUDIT_RECORD_RFC8785_ACTION:$json")
+        checkThat("\"scope\":\"scope\\u0001\\u000e\"" in json, "AUDIT_RECORD_RFC8785_SCOPE:$json")
+
+        // Length-prefixed breakGlassBinding eliminates NUL-delimiter collisions.
+        val engine = GovernanceEngine()
+        val g1 = BreakGlassGrant(
+            "break-glass-0000000003", value.request.maker, "incident-0000000000003",
+            "A\u0000B", "C", value.request.exactChange,
+            value.now.plusSeconds(60), value.now.plusSeconds(600), "auditor-00000000000001",
+        )
+        val g2 = g1.copy(action = "A", resourceScope = "B\u0000C")
+        checkThat(engine.breakGlassBinding(g1) != engine.breakGlassBinding(g2), "BREAK_GLASS_NUL_COLLISION")
+    },
     Regression("rfc6962-log-inclusion-and-c2sp-checkpoint-are-real") {
         checkThat(
             Canon.hex(Rfc6962Log.leafHash("a".toByteArray())) ==

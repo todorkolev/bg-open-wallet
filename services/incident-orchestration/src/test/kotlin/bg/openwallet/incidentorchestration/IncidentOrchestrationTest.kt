@@ -97,6 +97,46 @@ private fun ac2NamedDistinctFourEyes() = fixture().use { f ->
     check(record.metadata["decision_owner"] == "synthetic-owner-a")
     check(record.metadata["maker_role"] != record.metadata["checker_role"])
     check(record.metadata["authority_scope"] == "SYNTHETIC_ONLY")
+
+    // Exact replay of prior assessment succeeds after suspension, while new assessments
+    // cannot bypass four-eyes / workflow state machine from SUSPENDED, WITHDRAWAL_PENDING,
+    // REESTABLISHED, or WITHDRAWN.
+    val initialAssessment = IncidentAssessment(ReliabilityImpact.UNDETERMINED, "solution-and-validation-mechanism", NamedRole("reviewer-a", "ASSESSOR"), true)
+    check(f.service.assess("cmd-assess", "case-001", initialAssessment) is CommandResult.Replayed)
+    val bypassAttempt = IncidentAssessment(ReliabilityImpact.NOT_AFFECTED, "solution-and-validation-mechanism", NamedRole("reviewer-a", "ASSESSOR"), false)
+    expectRefusal(
+        IncidentRefusal.INVALID_WORKFLOW_TRANSITION,
+        f.service.assess("bypass-suspended", "case-001", bypassAttempt),
+    )
+    check(f.service.state("case-001") == WorkflowState.SUSPENDED)
+    val drill = f.service.runCompressedDrill("case-001", f.clock.now)
+    f.clock.now = drill.remediationDeadline
+    check(f.service.escalateDeadlines().any { it.kind == EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED })
+    check(f.service.state("case-001") == WorkflowState.WITHDRAWAL_PENDING)
+    expectRefusal(
+        IncidentRefusal.INVALID_WORKFLOW_TRANSITION,
+        f.service.assess("bypass-withdrawal-pending", "case-001", bypassAttempt),
+    )
+    check(f.service.state("case-001") == WorkflowState.WITHDRAWAL_PENDING)
+    check(f.service.decide("withdraw-case-001", "case-001", "decision-withdraw", SyntheticDecisionValue.SYNTHETIC_ONLY_WITHDRAW, valid) is CommandResult.Accepted)
+    check(f.service.state("case-001") == WorkflowState.WITHDRAWN)
+    expectRefusal(
+        IncidentRefusal.INVALID_WORKFLOW_TRANSITION,
+        f.service.assess("bypass-withdrawn", "case-001", bypassAttempt),
+    )
+    check(f.service.state("case-001") == WorkflowState.WITHDRAWN)
+
+    fixture().use { f2 ->
+        val approval2 = seedDecisionPending(f2)
+        check(f2.service.decide("suspend-2", "case-001", "decision-suspend-2", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval2) is CommandResult.Accepted)
+        check(f2.service.decide("reestablish-2", "case-001", "decision-reestablish-2", SyntheticDecisionValue.SYNTHETIC_ONLY_REESTABLISH, approval2) is CommandResult.Accepted)
+        check(f2.service.state("case-001") == WorkflowState.REESTABLISHED)
+        expectRefusal(
+            IncidentRefusal.INVALID_WORKFLOW_TRANSITION,
+            f2.service.assess("bypass-reestablished", "case-001", bypassAttempt),
+        )
+        check(f2.service.state("case-001") == WorkflowState.REESTABLISHED)
+    }
 }
 
 private fun ac3DrillRestartReplayEscalation() = fixture().use { f ->

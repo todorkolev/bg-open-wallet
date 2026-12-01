@@ -336,17 +336,19 @@ private fun scheduledAssociationCascadeProof(repository: R2dbcStatusRepository) 
         "lifecycleCascadeScheduler", LifecycleCascadeService::class.java, StatusRuntimeInputs::class.java,
     )
     check(beanMethod.getAnnotation(Bean::class.java) != null)
-    clock.advanceSeconds(86_400)
+    // Proactive check well before 24h SLA (with realistic non-exact wall-clock offset) cascades immediately
+    clock.advanceSeconds(DEFAULT_CASCADE_CHECK_INTERVAL.seconds + 1)
     scheduler.observeDue()
     check(repository.poaInvalidCount(item.associationId) == 30L)
     check(repository.outboxCount(item.associationId, "POA_CASCADE_INVALID") == 1L)
 
+    // Late check past the 24h SLA still cascades all 30 credentials AND reports LIFECYCLE_DEADLINE_MISSED
     val late = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 10 }))
     repository.register(late)
-    clock.advanceSeconds(1)
+    clock.advanceSeconds(86_400)
     expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { scheduler.observeDue() }
-    check(repository.poaInvalidCount(late.associationId) == 0L)
-    check(repository.outboxCount(late.associationId, "POA_CASCADE_INVALID") == 0L)
+    check(repository.poaInvalidCount(late.associationId) == 30L)
+    check(repository.outboxCount(late.associationId, "POA_CASCADE_INVALID") == 1L)
     println("PASS POSTGRES_AC3_PRODUCTION_SCHEDULED_CASCADE")
     println("PROOF AC#3-scheduler bean=production-@Scheduled repository=PostgreSQL device_contact=absent invalidated=30 outbox=one attack=late-first-completion red=LIFECYCLE_DEADLINE_MISSED")
 }

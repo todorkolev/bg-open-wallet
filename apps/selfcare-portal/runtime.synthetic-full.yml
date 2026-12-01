@@ -17,11 +17,14 @@ services:
       - full
     read_only: true
     user: "101:101"
-    tmpfs: ["/tmp:uid=101,gid=101,mode=0700"]
+    tmpfs: ["/tmp:uid=101,gid=101,mode=0700,size=16m"]
     cap_drop:
       - "ALL"
     security_opt:
       - "no-new-privileges:true"
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
 networks:
   full:
     external: true

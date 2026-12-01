@@ -231,3 +231,107 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(enclaveFacade.components(separatedBy: "box.context.invalidate()").count >= 3)
     #expect(enclaveFacade.contains("#if canImport(LocalAuthentication)\nprivate final class AuthenticatedContextBox"))
 }
+
+@Test func mobileAuditFindingsRegressionChecksOnIOSAppSources() throws {
+    let en = try localized("en")
+    let bg = try localized("bg")
+
+    // F-01: Local-only expiring clipboard in WalletTheme.swift
+    let theme = try String(contentsOf: appRoot.appendingPathComponent("WalletTheme.swift"), encoding: .utf8)
+    #expect(!theme.contains("UIPasteboard.general.string ="))
+    #expect(theme.contains("UIPasteboard.general.setItems("))
+    #expect(theme.contains(".localOnly: true"))
+    #expect(theme.contains(".expirationDate:"))
+
+    // F-03 & F-11: MigrationView uses onCancellation without racy onChange(of: saving), and offloads FileHandle I/O
+    let migration = try String(contentsOf: appRoot.appendingPathComponent("MigrationView.swift"), encoding: .utf8)
+    #expect(!migration.contains(".onChange(of: saving)"))
+    #expect(migration.contains("onCancellation:"))
+    #expect(migration.contains("Task.detached(priority: .userInitiated)"))
+
+    // F-04: BGOpenWalletApp uses grace timeout instead of immediate clearSession on background
+    let app = try String(contentsOf: appRoot.appendingPathComponent("BGOpenWalletApp.swift"), encoding: .utf8)
+    #expect(app.contains("noteEnteredBackground()"))
+    #expect(app.contains("handleReturnedToActive()"))
+    #expect(!app.contains("if phase == .background { Task { await model?.clearSession() } }"))
+
+    // F-06: Feature Hub gates non-issuer features in live mode and disables rows when inactive
+    let fullFeatures = try String(contentsOf: appRoot.appendingPathComponent("FullFeaturesViews.swift"), encoding: .utf8)
+    #expect(fullFeatures.contains("feature != .issuers"))
+    #expect(!fullFeatures.contains("feature != .issuers && feature != .browser"))
+    #expect(fullFeatures.contains("disabled: !model.state.snapshot.isActive || demoOnly"))
+
+    // F-07: PaymentSCAView clears stale review on all non-retryable failures
+    let payment = try String(contentsOf: appRoot.appendingPathComponent("PaymentSCAView.swift"), encoding: .utf8)
+    #expect(payment.contains("code != WalletIssue.missingFactor.rawValue"))
+    #expect(payment.contains("code != WalletIssue.unsignedConfirmation.rawValue"))
+
+    // F-10: HistoryExportView requires passphrase confirmation
+    let history = try String(contentsOf: appRoot.appendingPathComponent("HistoryAndRightsView.swift"), encoding: .utf8)
+    #expect(history.contains("@State private var confirmPassword = \"\""))
+    #expect(history.contains("history-export-passphrase-confirm"))
+    #expect(history.contains("password != confirmPassword"))
+
+    // F-12: No leftover custom PIN strings
+    #expect(en["error.PIN_LOCKED"] == nil)
+    #expect(bg["error.PIN_LOCKED"] == nil)
+
+    // F-13: Bulgarian PID badge, localized issuer/RP hostnames, and locale-bound date formatting
+    #expect(bg["credential.badge.pid"] == "ЛК")
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    for (host, expectedKey) in [
+        ("pid.bg-open-wallet.test", "issuer.host.pid"),
+        ("mdl.bg-open-wallet.test", "issuer.host.mdl"),
+        ("ehic.bg-open-wallet.test", "issuer.host.ehic"),
+    ] {
+        let doc = WalletDocument(id: "d", kind: .pid, issuer: host, issuedAt: date, expires: date, formats: [], receipt: nil, count: 1)
+        #expect(doc.issuerLocalizationKey == expectedKey)
+        #expect(en[expectedKey] != nil && bg[expectedKey] != nil)
+    }
+    for (host, expectedKey) in [
+        ("egov-login.rp.bg-open-wallet.test", "rp.host.egov"),
+        ("car-rental.rp.bg-open-wallet.test", "rp.host.carRental"),
+        ("eu-healthcare.rp.bg-open-wallet.test", "rp.host.euHealthcare"),
+    ] {
+        let consent = try WalletConsent(
+            id: "c", relyingParty: host, purpose: "p", controller: "ctrl", recipients: ["r"],
+            retentionSeconds: 0, claims: ["given_name": .text("Ivan")], intermediary: nil,
+            expires: date, credentialExpiresAt: date
+        )
+        #expect(consent.relyingPartyLocalizationKey == expectedKey)
+        #expect(en[expectedKey] != nil && bg[expectedKey] != nil)
+    }
+    let detail = try String(contentsOf: appRoot.appendingPathComponent("DocumentDetailView.swift"), encoding: .utf8)
+    let consentView = try String(contentsOf: appRoot.appendingPathComponent("DisclosureConsentView.swift"), encoding: .utf8)
+    let docsView = try String(contentsOf: appRoot.appendingPathComponent("DocumentsView.swift"), encoding: .utf8)
+    let peerView = try String(contentsOf: appRoot.appendingPathComponent("PeerExchangeView.swift"), encoding: .utf8)
+    #expect(detail.contains("field.issuerHost"))
+    #expect(consentView.contains("relyingPartyLocalizationKey"))
+    #expect(consentView.contains("field.rpHost"))
+    #expect(detail.contains(".locale(walletLocale(language))"))
+    #expect(docsView.contains(".locale(walletLocale(language))"))
+    #expect(peerView.contains(".locale(walletLocale(language))"))
+}
+
+@Test @MainActor func backgroundGraceWindowPreservesNavigationShortTermAndClearsAfterTimeout() async throws {
+    let clock = AuditClock()
+    let gateway = try SyntheticDemoGateway(clock: clock.read)
+    try await activate(gateway)
+    let model = WalletViewModel(demo: gateway, live: gateway, locale: .bg, clock: clock.read)
+    await model.refresh()
+    model.open(.fullHub)
+    model.open(.feature(.migration))
+    #expect(model.state.routes[.home]?.count == 2)
+
+    // Short background (30s < 120s grace): preserves navigation stack on return to active.
+    model.noteEnteredBackground()
+    clock.set(clock.read().addingTimeInterval(30))
+    await model.handleReturnedToActive()
+    #expect(model.state.routes[.home]?.count == 2)
+
+    // Long background (125s >= 120s grace): clears session and navigation stack on return to active.
+    model.noteEnteredBackground()
+    clock.set(clock.read().addingTimeInterval(125))
+    await model.handleReturnedToActive()
+    #expect(model.state.routes.isEmpty)
+}

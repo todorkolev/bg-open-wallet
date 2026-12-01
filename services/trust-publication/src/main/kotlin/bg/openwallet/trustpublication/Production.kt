@@ -156,14 +156,9 @@ private class LockedChainFile(private val path: Path) {
         Files.createDirectories(requireNotNull(path.parent))
         require(!Files.isSymbolicLink(path) && !Files.isSymbolicLink(lockPath))
     }
-    fun read(): ByteArray? = locked {
-        if (!Files.exists(path)) null else {
-            require(Files.isRegularFile(path) && !Files.isSymbolicLink(path) && Files.size(path) <= 67_108_864L)
-            Files.readAllBytes(path)
-        }
-    }
+    fun read(): ByteArray? = locked { readUnlocked() }
     fun update(replacement: (ByteArray?) -> ByteArray?): Boolean = locked {
-        val current = if (Files.exists(path)) Files.readAllBytes(path) else null
+        val current = readUnlocked()
         val next = replacement(current) ?: return@locked false
         require(next.size <= 67_108_864 && next.contentEquals(Jcs.encodeRaw(next)))
         val staging = path.resolveSibling(".${path.fileName}.staging")
@@ -173,6 +168,11 @@ private class LockedChainFile(private val path: Path) {
         Files.move(staging, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         FileChannel.open(requireNotNull(path.parent), StandardOpenOption.READ).use { it.force(true) }
         true
+    }
+    private fun readUnlocked(): ByteArray? {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) <= 67_108_864L)
+        return Files.readAllBytes(path)
     }
     private fun <T> locked(action: () -> T): T {
         val guard = locks.computeIfAbsent(lockPath.toAbsolutePath().normalize()) { ReentrantLock() }

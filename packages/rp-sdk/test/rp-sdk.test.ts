@@ -9,6 +9,7 @@ import {
   RpVerifierClient,
   VERIFIER_OUTCOMES,
   VERIFIER_STATES,
+  VerifierClientError,
   mapVerifierState,
   type MinimizedVerifierResponse,
   type SessionGuard,
@@ -536,4 +537,120 @@ test("RpVerifierClient records replay tombstone after normal consumption and rej
   nextExpiry = new Date(now + 300_000).toISOString();
   const restarted = await client.start(ageReq);
   assert.equal(restarted.requestId, "req-once");
+});
+
+test("RpVerifierClient never evicts unexpired replay tombstones and fails closed on replay capacity overflow", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  const ageReq: StartRequest = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
+
+  // 1) Default replay tombstone capacity exceeds MAX_GUARD_BINDINGS (4,096): unexpired tombstones are never evicted.
+  let seq = 0;
+  let takeCallsForFirst = 0;
+  const noIsActiveGuard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() {},
+  };
+  const largeClient = new RpVerifierClient({
+    async start() {
+      seq += 1;
+      return {
+        requestId: `bulk-${seq}`,
+        expiresAt: new Date(now + 300_000).toISOString(),
+        engagement: `openid4vp://?id=bulk-${seq}`,
+      };
+    },
+    async takeResult(requestId) {
+      if (requestId === "bulk-1") takeCallsForFirst += 1;
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  }, noIsActiveGuard, () => now);
+
+  for (let i = 0; i < 4_200; i++) {
+    const started = await largeClient.start(ageReq);
+    await largeClient.takeResult(started.requestId);
+  }
+  assert.equal(takeCallsForFirst, 1);
+  // bulk-1 must STILL be protected by its unexpired replay tombstone after 4,200 subsequent tombstones.
+  await assert.rejects(largeClient.takeResult("bulk-1"), /RESULT_BINDING_REJECTED/);
+  assert.equal(takeCallsForFirst, 1);
+
+  // 2) When replay tombstone capacity is exhausted by unexpired entries, fail closed with VerifierClientError
+  //    without evicting existing live tombstones; recover cleanly once tombstones genuinely expire.
+  let smallSeq = 0;
+  let createCalls = 0;
+  const smallGuard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() { createCalls += 1; },
+    consume() {},
+  };
+  const smallClient = new RpVerifierClient({
+    async start() {
+      smallSeq += 1;
+      return {
+        requestId: `cap-replay-${smallSeq}`,
+        expiresAt: new Date(now + 300_000).toISOString(),
+        engagement: `openid4vp://?id=cap-replay-${smallSeq}`,
+      };
+    },
+    async takeResult(requestId) {
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  }, smallGuard, () => now, { maxReplayTombstones: 3 });
+
+  for (let i = 0; i < 3; i++) {
+    const started = await smallClient.start(ageReq);
+    await smallClient.takeResult(started.requestId);
+  }
+  assert.equal(createCalls, 3);
+
+  // 4th start fails closed with VerifierClientError(REPLAY_GUARD_CAPACITY_EXCEEDED) before calling guard.create.
+  await assert.rejects(
+    smallClient.start(ageReq),
+    (err: unknown) => err instanceof VerifierClientError && err.code === "REPLAY_GUARD_CAPACITY_EXCEEDED",
+  );
+  assert.equal(createCalls, 3);
+
+  // All 3 live tombstones remain intact (none evicted).
+  for (const id of ["cap-replay-1", "cap-replay-2", "cap-replay-3"]) {
+    await assert.rejects(smallClient.takeResult(id), /RESULT_BINDING_REJECTED/);
+  }
+
+  // Concurrent active request when replay table fills before takeResult also fails closed without evicting.
+  let raceSeq = 0;
+  const raceClient = new RpVerifierClient({
+    async start() {
+      raceSeq += 1;
+      return {
+        requestId: `race-${raceSeq}`,
+        expiresAt: new Date(now + 300_000).toISOString(),
+        engagement: `openid4vp://?id=race-${raceSeq}`,
+      };
+    },
+    async takeResult(requestId) {
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  }, {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() {},
+  }, () => now, { maxReplayTombstones: 2 });
+
+  const r1 = await raceClient.start(ageReq);
+  const r2 = await raceClient.start(ageReq);
+  const r3 = await raceClient.start(ageReq);
+  await raceClient.takeResult(r1.requestId);
+  await raceClient.takeResult(r2.requestId);
+  await assert.rejects(
+    raceClient.takeResult(r3.requestId),
+    (err: unknown) => err instanceof VerifierClientError && err.code === "REPLAY_GUARD_CAPACITY_EXCEEDED",
+  );
+  // Existing live tombstones r1 and r2 must still block replay.
+  await assert.rejects(raceClient.takeResult(r1.requestId), /RESULT_BINDING_REJECTED/);
+  await assert.rejects(raceClient.takeResult(r2.requestId), /RESULT_BINDING_REJECTED/);
+
+  // Advance past replay TTL (15m result TTL + 24h replay TTL) -> expired tombstones are pruned and start succeeds again.
+  now += 2_000_000 + 86_400_000;
+  const recovered = await smallClient.start(ageReq);
+  assert.equal(recovered.requestId, `cap-replay-${smallSeq}`);
 });

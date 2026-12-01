@@ -157,7 +157,9 @@ struct PaymentSCAView: View {
             authorization = result
             outcome = authorization?.outcome
             if authorization == nil,
-               model.state.issueCode == WalletIssue.requestExpired.rawValue {
+               let code = model.state.issueCode,
+               code != WalletIssue.missingFactor.rawValue,
+               code != WalletIssue.unsignedConfirmation.rawValue {
                 self.review = nil
                 self.confirmedUnsigned = false
             }

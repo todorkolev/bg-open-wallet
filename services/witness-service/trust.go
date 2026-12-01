@@ -165,6 +165,7 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 		var signer *ecdsa.PublicKey
 		var version string
 		var rotatedFromNext bool
+		var priorCurrent, priorNext *keyHistoryRow
 		if index == 0 {
 			signer, version = initialSigner.Public, initialSigner.VersionID
 		} else {
@@ -177,11 +178,11 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 			if timeErr != nil {
 				return KeySet{}, resolvedTrust{}, timeErr
 			}
-			row, wasNext, findErr := resolveTrustProjectionSigner(previousRows, unsignedHeader.Kid, signerAt)
+			row, prevCur, prevNext, wasNext, findErr := resolveTrustProjectionSigner(previousRows, unsignedHeader.Kid, signerAt)
 			if findErr != nil {
 				return KeySet{}, resolvedTrust{}, fmt.Errorf("projection signer transition: %w", findErr)
 			}
-			signer, version, rotatedFromNext = row.Public, row.VersionID, wasNext
+			signer, version, priorCurrent, priorNext, rotatedFromNext = row.Public, row.VersionID, prevCur, prevNext, wasNext
 		}
 		parsed, verifyErr := verifyProjection(encoded, signer, version, capsule.RunID, bootstrapDigest, uint64(index), previousDigest)
 		if verifyErr != nil {
@@ -191,6 +192,14 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 		if issuedErr != nil {
 			return KeySet{}, resolvedTrust{}, issuedErr
 		}
+		if parsedIssued.Before(bootstrap.RunStart) || parsedIssued.After(bootstrap.ExpiresAt) {
+			return KeySet{}, resolvedTrust{}, errors.New("projection issuance timestamp outside bootstrap horizon")
+		}
+		if index == 0 {
+			if !inside(parsedIssued, initialSigner.NotBefore, initialSigner.NotAfter) || !inside(parsedIssued, bootstrap.RunStart, bootstrap.ExpiresAt) {
+				return KeySet{}, resolvedTrust{}, errors.New("initial projection issuance timestamp outside signer or bootstrap interval")
+			}
+		}
 		if index > 0 && !parsedIssued.After(previousIssued) {
 			return KeySet{}, resolvedTrust{}, errors.New("projection issuance timestamp is not strictly increasing")
 		}
@@ -199,8 +208,28 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 		}
 		if rotatedFromNext {
 			cur, curErr := findP256Row(parsed.payload.KeyHistory, "trust-projection-signer", "", parsed.wire.IssuedAt)
-			if curErr != nil || cur.VersionID != version || cur.ActivationSequence != parsed.wire.Sequence {
+			if curErr != nil || cur.VersionID != version || priorCurrent == nil || priorNext == nil ||
+				cur.ActivationSequence != priorNext.ActivationSequence || cur.ActivationSequence <= priorCurrent.ActivationSequence {
 				return KeySet{}, resolvedTrust{}, errors.New("rotated projection signer is not CURRENT with matching activation sequence")
+			}
+			var retired *keyHistoryRow
+			for i := range parsed.payload.KeyHistory {
+				row := &parsed.payload.KeyHistory[i]
+				if row.LogicalKeyID == "trust-projection-signer" && row.KeyVersionID == priorCurrent.KeyVersionID {
+					if retired != nil {
+						return KeySet{}, resolvedTrust{}, errors.New("duplicate retired trust-projection-signer row")
+					}
+					retired = row
+				}
+			}
+			if retired == nil || retired.State != RetiredValidationOnly ||
+				retired.ActivationSequence != priorCurrent.ActivationSequence ||
+				!keyMaterialEqual(*retired, *priorCurrent, false) {
+				return KeySet{}, resolvedTrust{}, errors.New("prior CURRENT trust-projection-signer did not transition cleanly to RETIRED_VALIDATION_ONLY")
+			}
+			_, _, _, retiredAfter, retiredErr := parseP256Row(*retired)
+			if retiredErr != nil || !retiredAfter.Equal(cur.NotBefore) {
+				return KeySet{}, resolvedTrust{}, errors.New("retired trust-projection-signer signing_not_after does not match rotated CURRENT signing_not_before")
 			}
 		}
 		head = parsed
@@ -210,6 +239,11 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 	}
 	if head.wire.Sequence != capsule.RequiredTrustHeadSequence || previousDigest != capsule.RequiredTrustHeadDigest {
 		return KeySet{}, resolvedTrust{}, errors.New("projection chain did not reach required head")
+	}
+	headIssued, headIssuedErr := parseTime(head.wire.IssuedAt)
+	headExpires, headExpiresErr := parseTime(head.wire.ExpiresAt)
+	if headIssuedErr != nil || headExpiresErr != nil || createdAt.Before(headIssued) || !createdAt.Before(headExpires) {
+		return KeySet{}, resolvedTrust{}, errors.New("capsule created_at outside trust projection head validity interval")
 	}
 	keys, err := keySetFromRows(capsule.RunID, bootstrap.RunStart, bootstrap.ExpiresAt, createdAt, head.payload.KeyHistory)
 	if err != nil {
@@ -383,7 +417,7 @@ type resolvedP256Row struct {
 	ActivationSequence  uint64
 }
 
-func resolveTrustProjectionSigner(rows []keyHistoryRow, kid string, at time.Time) (resolvedP256Row, bool, error) {
+func resolveTrustProjectionSigner(rows []keyHistoryRow, kid string, at time.Time) (resolvedP256Row, *keyHistoryRow, *keyHistoryRow, bool, error) {
 	var current, next *keyHistoryRow
 	for i := range rows {
 		if rows[i].LogicalKeyID != "trust-projection-signer" {
@@ -392,12 +426,12 @@ func resolveTrustProjectionSigner(rows []keyHistoryRow, kid string, at time.Time
 		switch rows[i].State {
 		case Current:
 			if current != nil {
-				return resolvedP256Row{}, false, errors.New("duplicate CURRENT trust-projection-signer row")
+				return resolvedP256Row{}, nil, nil, false, errors.New("duplicate CURRENT trust-projection-signer row")
 			}
 			current = &rows[i]
 		case Next:
 			if next != nil {
-				return resolvedP256Row{}, false, errors.New("duplicate NEXT trust-projection-signer row")
+				return resolvedP256Row{}, nil, nil, false, errors.New("duplicate NEXT trust-projection-signer row")
 			}
 			next = &rows[i]
 		}
@@ -405,18 +439,21 @@ func resolveTrustProjectionSigner(rows []keyHistoryRow, kid string, at time.Time
 	if current != nil && current.KeyVersionID == kid {
 		public, spki, before, after, err := parseP256Row(*current)
 		if err != nil || !inside(at, before, after) {
-			return resolvedP256Row{}, false, errors.New("CURRENT trust-projection-signer material or interval invalid")
+			return resolvedP256Row{}, nil, nil, false, errors.New("CURRENT trust-projection-signer material or interval invalid")
 		}
-		return resolvedP256Row{public, current.KeyVersionID, spki, before, after, current.State, current.ActivationSequence}, false, nil
+		return resolvedP256Row{public, current.KeyVersionID, spki, before, after, current.State, current.ActivationSequence}, current, next, false, nil
 	}
 	if next != nil && next.KeyVersionID == kid {
+		if current == nil {
+			return resolvedP256Row{}, nil, nil, false, errors.New("NEXT trust-projection-signer rotation requires prior CURRENT row")
+		}
 		public, spki, before, after, err := parseP256Row(*next)
 		if err != nil || !inside(at, before, after) {
-			return resolvedP256Row{}, false, errors.New("NEXT trust-projection-signer material or interval invalid")
+			return resolvedP256Row{}, nil, nil, false, errors.New("NEXT trust-projection-signer material or interval invalid")
 		}
-		return resolvedP256Row{public, next.KeyVersionID, spki, before, after, next.State, next.ActivationSequence}, true, nil
+		return resolvedP256Row{public, next.KeyVersionID, spki, before, after, next.State, next.ActivationSequence}, current, next, true, nil
 	}
-	return resolvedP256Row{}, false, errors.New("projection signer kid matches neither CURRENT nor NEXT row")
+	return resolvedP256Row{}, nil, nil, false, errors.New("projection signer kid matches neither CURRENT nor NEXT row")
 }
 
 func keyMaterialEqual(a, b keyHistoryRow, checkStateAndExpiry bool) bool {

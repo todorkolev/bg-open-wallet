@@ -110,6 +110,7 @@ button[aria-busy="true"] { cursor: wait; }
 #language:hover { background: #e0eafd; color: var(--navy); border-color: #e0eafd; }
 a { color: var(--accent); text-underline-offset: .18em; }
 :focus-visible { outline: 3px solid #1d6fa5; outline-offset: 3px; }
+header :focus-visible { outline-color: #93c5fd; }
 ::selection { background: var(--accent-soft); color: var(--accent-soft-ink); }
 .skip { position: absolute; top: -5rem; left: 1rem; padding: .6rem .9rem; background: #fff; color: var(--navy); border-radius: .4rem; }
 .skip:focus { top: .5rem; }

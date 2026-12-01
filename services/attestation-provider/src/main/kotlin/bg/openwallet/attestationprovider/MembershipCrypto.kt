@@ -12,6 +12,7 @@ import java.time.Instant
 interface MembershipSigning {
     val publicKey: PublicKey
     val expiresAt: Instant
+    val certificateChainDer: List<ByteArray>
     fun sign(input: ByteArray): ByteArray
 }
 
@@ -28,7 +29,16 @@ class OpsKeysMembershipCryptography(
     private val svid: WorkloadSvid,
     override val publicKey: PublicKey,
     override val expiresAt: Instant,
+    certificateChainDer: List<ByteArray>,
 ) : MembershipSigning, MembershipDeferredCryptography {
+    private val chain = certificateChainDer.map(ByteArray::copyOf)
+    override val certificateChainDer: List<ByteArray> get() = chain.map(ByteArray::copyOf)
+
+    init {
+        require(chain.isNotEmpty() && chain.all(ByteArray::isNotEmpty)) {
+            "membership signer requires a non-empty DER certificate chain"
+        }
+    }
     private class Sealed(val envelope: OpaqueWrappedObject) : MembershipSealedState
 
     override fun sign(input: ByteArray): ByteArray {

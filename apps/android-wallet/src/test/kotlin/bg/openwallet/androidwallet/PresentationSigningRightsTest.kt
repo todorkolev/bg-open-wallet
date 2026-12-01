@@ -503,14 +503,19 @@ internal val presentationSigningRightsRegressions = listOf(
             verify(Encoding.decodeBase64Url(proof[2], "challenge signature"))
         })
 
-        fun chain(options: SyntheticLeafOptions = SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING)) =
-            X509Certificates.issue(readerPublicKey(client.publicKeySpki()), options)
-        assertPsrFails { client.acceptCertificate(X509Certificates.issue(p256Pair().public, SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING))) }
+        fun chain(
+            options: SyntheticLeafOptions = SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING),
+            issuedAt: Instant = claimedSigningTime,
+        ) = X509Certificates.issue(readerPublicKey(client.publicKeySpki()), options, issuedAt = issuedAt)
+        assertPsrFails { client.acceptCertificate(X509Certificates.issue(p256Pair().public, SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING), issuedAt = claimedSigningTime)) }
         assertPsrFails { client.acceptCertificate(chain(SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, emptySubject = false))) }
         assertPsrFails { client.acceptCertificate(chain(SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, serialOctets = 15))) }
         assertPsrFails { client.acceptCertificate(chain(SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, digitalSignatureOnly = false))) }
         assertPsrFails { client.acceptCertificate(chain(SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, includeQcStatements = true))) }
         assertPsrFails { client.acceptCertificate(chain(SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, validityDays = 31))) }
+        // Injected clock enforcement: expired and not-yet-valid certificates relative to clock.instant() are rejected.
+        assertPsrFails { client.acceptCertificate(chain(issuedAt = claimedSigningTime.minusSeconds(31L * 24 * 60 * 60))) }
+        assertPsrFails { client.acceptCertificate(chain(issuedAt = claimedSigningTime.plusSeconds(3_600))) }
         val signingChain = chain()
         client.acceptCertificate(signingChain)
 
@@ -519,6 +524,10 @@ internal val presentationSigningRightsRegressions = listOf(
         check(OpaqueKeyHandle::class.java.declaredMethods.map { it.name.lowercase() }.none { "export" in it || "private" in it })
         val freshAuthorization = adapter.freshAuthorization(stage.handle, "SIGN", 2)
         val signed = client.signPdf(stage.handle, freshAuthorization, minimalPdf())
+        val signedText = signed.toString(StandardCharsets.ISO_8859_1)
+        check("/AcroForm 3 0 R" in signedText)
+        check("/Subtype /Widget /FT /Sig" in signedText)
+        check("/Root 1 0 R /Prev " in signedText)
         val parsed = inspectPades(signed, claimedSigningTime)
         check(parsed.claimedSigningTime == claimedSigningTime)
         check(parsed.embeddedLeaf.encoded.contentEquals(signingChain.leafDer))
@@ -590,7 +599,7 @@ internal val presentationSigningRightsRegressions = listOf(
     Regression("Round 4 X.509 constraint, critical-extension and purpose isolation for ReaderAuth and PAdES leaves", 14) {
         val now = Instant.now().minusSeconds(60)
         fun x509Name(cn: String): ByteArray = DerEncoding.sequence(
-            DerEncoding.set(DerEncoding.sequence(DerEncoding.oid("2.5.4.3"), DerEncoding.utf8String(cn))),
+            DerEncoding.set(DerEncoding.sequence(DerEncoding.oid("2.5.4.3"), DerEncoding.utf8(cn))),
         )
         fun x509Ext(oid: String, critical: Boolean, value: ByteArray): ByteArray = DerEncoding.sequence(
             *buildList {
@@ -609,14 +618,14 @@ internal val presentationSigningRightsRegressions = listOf(
         ): ByteArray {
             val serial = BigInteger(1, ByteArray(16) { (it + 11).toByte() }.also { it[0] = 0x11 })
             val tbs = DerEncoding.sequence(
-                DerEncoding.explicit(0, DerEncoding.integer(BigInteger.valueOf(2))),
+                DerEncoding.context(0, DerEncoding.integer(BigInteger.valueOf(2))),
                 DerEncoding.integer(serial),
                 DerEncoding.sequence(DerEncoding.oid(X509Certificates.ECDSA_SHA256_OID)),
                 x509Name(issuerCn),
                 DerEncoding.sequence(DerEncoding.utcTime(now), DerEncoding.utcTime(now.plusSeconds(days * 86_400L))),
                 x509Name(subjectCn),
                 subjectKey.encoded,
-                DerEncoding.explicit(3, DerEncoding.sequence(*extensions.toTypedArray())),
+                DerEncoding.context(3, DerEncoding.sequence(*extensions.toTypedArray())),
             )
             val signature = Signature.getInstance("SHA256withECDSA").run {
                 initSign(issuerPrivate)
@@ -643,13 +652,21 @@ internal val presentationSigningRightsRegressions = listOf(
         val noKeyCertSignReaderRoot = signCert(readerCa.public, "rp-access-ca-v1", "rp-access-ca-v1", readerCa.private, listOf(bcTrue, kuDigSig), 31)
         val caReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcTrue, kuDigSig, ekuReader))
         val critReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcFalse, kuDigSig, ekuReader, unknownCrit))
-        val qcReaderChain = X509Certificates.issue(readerLeafKey.public, SyntheticCertificateOptions(SyntheticLeafPurpose.READER_AUTH, includeQcStatements = true))
+        val qcReaderChain = X509Certificates.issue(readerLeafKey.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH, includeQcStatements = true))
         val goodReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcFalse, kuDigSig, ekuReader))
         val readerAuthPayload = "reader-auth-payload".toByteArray()
         val readerSig = CoseSign1.signDetached(readerLeafKey.private, readerAuthPayload)
+        val readerBinding = HolderReaderBinding("rp-syn-age-check", "rp-syn-age-check-v1", "reader-leaf-v1", HolderReaderKeyPurpose.READER_AUTH_ONLY)
         fun checkReaderRejected(leafDer: ByteArray, rootDer: ByteArray) {
-            val binding = AcceptedReaderBinding("ref", digestPsr(leafDer), leafDer, rootDer)
-            assertPsrFails { HolderReaderAuthVerifier().verify(binding, readerAuthPayload, readerSig) }
+            assertPsrFails {
+                HolderReaderAuthVerifier.verify(
+                    readerBinding,
+                    readerAuthPayload,
+                    readerSig,
+                    X509Certificates.parse(leafDer),
+                    X509Certificates.parse(rootDer),
+                )
+            }
         }
         checkReaderRejected(caReaderLeaf, goodReaderRoot)
         checkReaderRejected(critReaderLeaf, goodReaderRoot)
@@ -661,9 +678,21 @@ internal val presentationSigningRightsRegressions = listOf(
         val goodSignRoot = signCert(signCa.public, "synthetic-signing-ca-v1", "synthetic-signing-ca-v1", signCa.private, listOf(bcTrue, kuCertSign), 31)
         val noKeyCertSignRoot = signCert(signCa.public, "synthetic-signing-ca-v1", "synthetic-signing-ca-v1", signCa.private, listOf(bcTrue, kuDigSig), 31)
         fun checkSigningRejected(leafExtensions: List<ByteArray>, rootDer: ByteArray) {
-            val client = SyntheticDeviceSigningClient(SyntheticTestSigningKeyAdapter())
-            val proof = client.startCertificateRequest(SyntheticSigningChallenge(psrB64(71, 32), 1_000, 1_300))
-            val leafPub = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(proof.publicKeySpki))
+            val adapter = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC)
+            val client = signingClient(
+                KeyLaneManifest(true, listOf(KeyLane.SYNTHETIC_TEST), AdmissionProfile.SYNTHETIC),
+                adapter,
+                Clock.fixed(now.plusSeconds(120), ZoneOffset.UTC),
+            )
+            client.stage(
+                "r4-sign-key",
+                "synthetic-pkcs10-csr-der".toByteArray(),
+                psrB64(70, 16),
+                psrB64(71, 16),
+                SyntheticSigningChallenge(psrB64(72, 32), 1_000, 1_300),
+                1_001,
+            )
+            val leafPub = readerPublicKey(client.publicKeySpki())
             val leafDer = signCert(leafPub, "synthetic-signing-ca-v1", "Synthetic Test Signer No Identity", signCa.private, leafExtensions)
             assertPsrFails { client.acceptCertificate(SyntheticCertificateChain(leafDer, rootDer)) }
         }
@@ -671,6 +700,65 @@ internal val presentationSigningRightsRegressions = listOf(
         checkSigningRejected(listOf(bcFalse, kuDigSig, unknownCrit), goodSignRoot)
         checkSigningRejected(listOf(bcFalse, kuDigSig, ekuReader), goodSignRoot)
         checkSigningRejected(listOf(bcFalse, kuDigSig), noKeyCertSignRoot)
+    },
+    Regression("F-02 PAdES incremental PDF trailer emits /Root /AcroForm /Annots /Widget and validates against injected Clock", 14) {
+        val fixedTime = Instant.parse("2030-05-01T12:00:00Z")
+        val adapter = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC)
+        val client = signingClient(
+            KeyLaneManifest(true, listOf(KeyLane.SYNTHETIC_TEST), AdmissionProfile.SYNTHETIC),
+            adapter,
+            Clock.fixed(fixedTime, ZoneOffset.UTC),
+        )
+        val stage = client.stage(
+            "pades-f02-key",
+            "synthetic-pkcs10-csr-der".toByteArray(),
+            psrB64(81, 16),
+            psrB64(82, 16),
+            SyntheticSigningChallenge(psrB64(83, 32), 1_000, 1_300),
+            1_001,
+        )
+        val pub = readerPublicKey(client.publicKeySpki())
+        val expiredAtFixedClock = X509Certificates.issue(
+            pub,
+            SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, validityDays = 10),
+            issuedAt = fixedTime.minusSeconds(15L * 86_400),
+        )
+        assertPsrFails { client.acceptCertificate(expiredAtFixedClock) }
+
+        val validAtFixedClock = X509Certificates.issue(
+            pub,
+            SyntheticLeafOptions(SyntheticLeafPurpose.DOCUMENT_SIGNING, validityDays = 10),
+            issuedAt = fixedTime,
+        )
+        client.acceptCertificate(validAtFixedClock)
+
+        val pagedPdf = run {
+            val header = "%PDF-1.7\n"
+            val objects = listOf(
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+            )
+            buildString {
+                append(header)
+                val offsets = objects.mapIndexed { idx, body ->
+                    length.also { append("${idx + 1} 0 obj\n$body\nendobj\n") }
+                }
+                val xref = length
+                append("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
+                offsets.forEach { append(it.toString().padStart(10, '0')).append(" 00000 n \n") }
+                append("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+            }.toByteArray(StandardCharsets.US_ASCII)
+        }
+        val signed = client.signPdf(stage.handle, adapter.freshAuthorization(stage.handle, "SIGN", 2), pagedPdf)
+        val text = signed.toString(StandardCharsets.ISO_8859_1)
+        check("/AcroForm 4 0 R >>" in text)
+        check("/Annots [5 0 R] >>" in text)
+        check("/Fields [5 0 R] /SigFlags 3 >>" in text)
+        check("/Subtype /Widget /FT /Sig /T (WalletSignature) /F 4 /Rect [0 0 0 0] /V 6 0 R /P 3 0 R >>" in text)
+        check("/Size 7 /Root 1 0 R /Prev " in text)
+        val parsed = inspectPades(signed, fixedTime)
+        check(parsed.claimedSigningTime == fixedTime)
     },
 )
 

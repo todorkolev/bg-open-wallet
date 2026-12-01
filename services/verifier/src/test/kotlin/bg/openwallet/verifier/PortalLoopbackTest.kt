@@ -383,6 +383,73 @@ private fun fixtureRpAccess(directory: Path, at: Instant, entropy: Entropy): Onl
     return loadSyntheticPidRpAccess(file)
 }
 
+internal fun resultExpiryGovernedByResultTtl() {
+    val clock = MutableClock(START)
+    val entropy = SystemEntropy()
+    val access = verifierCredentials()
+    val issuerRoot = entropy.p256KeyPair()
+    val issuer = entropy.p256KeyPair()
+    val rootCert = certificate("PID root", "PID root", issuerRoot, issuerRoot, true, 25)
+    val issuerCert = certificate("PID root", "PID issuer", issuer, issuerRoot, false, 26)
+    val registryKey = entropy.p256KeyPair()
+    val registry = SignedRpRegistryProjection(RUN, clock, registryKey.public)
+    registry.accept(listOf(registryProjection(access.projection, registryKey, START, "REGISTERED")))
+    val backend = PresentationBackend(
+        RUN,
+        clock,
+        OnlineRequestBuilder(clock, entropy, access, ByteArray(20) { 2 }),
+        registry,
+        ValidatedPidPresentation(
+            clock,
+            rootCert.encoded,
+            PidStatusProjection { _, index, _ -> if (index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN },
+            ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuer.public.encoded))),
+        ),
+    )
+
+    withVerifierBff(backend, listOf("127.0.0.0/24")) { client ->
+        val session = client.session()
+        fun start(): String {
+            val reply = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session)
+            check(reply.statusCode() == 201)
+            return reply.json().getValue("requestId") as String
+        }
+        val unsubmittedId = start()
+        val pollableResultId = start()
+        val expiringResultId = start()
+
+        // Submit responses for pollableResultId and expiringResultId at t=10s (result.expiresAt = t + 910s)
+        clock.advance(10)
+        for (id in listOf(pollableResultId, expiringResultId)) {
+            val jar = backend.fetch(id).body
+            backend.submit(id, walletResponse(jar, "valid", clock.instant(), issuer, issuerCert))
+        }
+
+        // Advance to t=350s (past 300s request.expiresAt, well before 900s session & 910s result.expiresAt)
+        clock.advance(340)
+        backend.purgeExpired()
+
+        // 1. Unsubmitted request expired at 300s with REQUEST_EXPIRED (410)
+        val expiredPending = client.request("$PORTAL_REQUESTS/$unsubmittedId", "GET", session = session)
+        check(expiredPending.statusCode() == 410 && expiredPending.json()["state"] == "EXPIRED") {
+            "expected 410 EXPIRED for unsubmitted request, got ${expiredPending.statusCode()} ${expiredPending.body().decodeToString()}"
+        }
+
+        // 2. Committed result survives 300s and is pollable via VerifierPortalBff at t=350s!
+        val delivered = client.request("$PORTAL_REQUESTS/$pollableResultId", "GET", session = session)
+        check(delivered.statusCode() == 200 && delivered.json()["state"] == "VALID") {
+            "expected 200 VALID after 300s within 900s result TTL, got ${delivered.statusCode()} ${delivered.body().decodeToString()}"
+        }
+
+        // 3. Direct backend takeResult on expiringResultId after 910s fails with RESULT_EXPIRED (not REQUEST_EXPIRED)
+        clock.advance(560) // now t=910s == result.expiresAt
+        val failure = runCatching { backend.takeResult(expiringResultId) }.exceptionOrNull()
+        check(failure is VerifierRefusal && failure.code == RefusalCode.RESULT_EXPIRED) {
+            "expected RESULT_EXPIRED at 900s result TTL, got $failure"
+        }
+    }
+}
+
 internal fun verifierBffPid() {
     val clock = MutableClock(START)
     val entropy = SystemEntropy()

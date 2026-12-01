@@ -21,7 +21,6 @@ internal sealed interface FullFlowProblem {
 internal fun FullFlowProblem.title(): Int = when (this) {
     is FullFlowProblem.Operation -> when (reason) {
         FullIssue.MISSING_FACTOR -> R.string.error_device_auth_title
-        FullIssue.INVALID_PIN, FullIssue.PIN_LOCKED -> R.string.error_pin_title
         FullIssue.REQUEST_EXPIRED -> R.string.refusal_expired_title
         FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED,
         FullIssue.PEER_UNTRUSTED, FullIssue.PEER_REVOKED, FullIssue.PEER_REPLAY, FullIssue.PEER_QUOTA_EXCEEDED,
@@ -69,8 +68,6 @@ internal fun FullIssue.label(): Int = when (this) {
     FullIssue.INVALID_REQUEST_SIGNATURE -> R.string.full_bad_signature
     FullIssue.ALTERED_PAYMENT -> R.string.full_altered_payment
     FullIssue.MISSING_FACTOR -> R.string.full_factors_failed
-    FullIssue.PIN_LOCKED -> R.string.full_pin_locked
-    FullIssue.INVALID_PIN -> R.string.full_pin_invalid
     FullIssue.PSP_STATUS_UNAVAILABLE -> R.string.full_psp_unavailable
     FullIssue.MAX_UNITS_EXCEEDED -> R.string.full_units_limit
     FullIssue.KEY_CLONING_FORBIDDEN -> R.string.full_key_cloning

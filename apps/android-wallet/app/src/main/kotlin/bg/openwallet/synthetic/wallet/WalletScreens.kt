@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -379,8 +380,8 @@ internal fun CredentialDetailScreen(
     onReplenishAge: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var format by remember { mutableStateOf(PidFormat.PID_MDOC) }
-    var confirm by remember { mutableStateOf(false) }
+    var format by rememberSaveable { mutableStateOf(PidFormat.PID_MDOC) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     ScreenContent(modifier) {
         ScreenHeading(R.string.document_detail, R.string.document_detail_intro)
         InfoGroup {
@@ -493,10 +494,10 @@ internal fun CredentialDetailScreen(
             val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims[format] ?: item.claims else item.claims
             claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + rawClaimValue(value)) }
         }
-        ActionButton(R.string.delete_local, "credential_delete", secondary = true, destructive = true) { confirm = true }
+        ActionButton(R.string.delete_local, "credential_delete", enabled = !busy, secondary = true, destructive = true) { confirm = true }
     }
     if (confirm) Confirmation(R.string.delete_credential_title, R.string.delete_credential_warning, R.string.delete_local,
-        "credential_delete_confirm", destructive = true, onDismiss = { confirm = false }) { onDelete() }
+        "credential_delete_confirm", destructive = true, confirmEnabled = !busy, onDismiss = { confirm = false }) { onDelete() }
 }
 
 @Composable

@@ -564,6 +564,8 @@ class WalletLifecycleService internal constructor(
     private val crashInjector: TerminalCrashInjector = TerminalCrashInjector {},
     private val outboxStager: TerminalOutboxStager = TerminalOutboxStager { it.toList() },
     workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
+    additionalAndroidOrigins: Set<String> = emptySet(),
+    allowedAndroidPackages: Set<String> = emptySet(),
 ) {
     internal constructor(
         clock: Clock,
@@ -572,13 +574,20 @@ class WalletLifecycleService internal constructor(
         crashInjector: TerminalCrashInjector = TerminalCrashInjector {},
         outboxStager: TerminalOutboxStager = TerminalOutboxStager { it.toList() },
         workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
+        additionalAndroidOrigins: Set<String> = emptySet(),
+        allowedAndroidPackages: Set<String> = emptySet(),
     ) : this(
         clock, InMemoryLifecycleStore(clock), LifecycleReceiptAuthenticator(receiptSecret), SecureValues(),
         rateLimitedSources, crashInjector, outboxStager, workloadAuthorizations,
+        additionalAndroidOrigins, allowedAndroidPackages,
     )
 
     private val rateLimitedSources = rateLimitedSources.toSet()
-    private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(clock)
+    private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(
+        clock,
+        additionalAndroidOrigins = additionalAndroidOrigins,
+        allowedAndroidPackages = allowedAndroidPackages,
+    )
     private val workloadAuthorizations = workloadAuthorizations.associateBy { it.credentialId }.also {
         require(it.size == workloadAuthorizations.size) { "duplicate lifecycle workload credential" }
     }

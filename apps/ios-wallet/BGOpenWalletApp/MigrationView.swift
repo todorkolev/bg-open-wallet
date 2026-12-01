@@ -121,27 +121,31 @@ struct MigrationView: View {
                 }
             }
         }
-        .fileExporter(isPresented: $saving, document: output, contentType: .data, defaultFilename: "wallet-migration.jwe") { result in
-            switch result {
-            case .success:
-                ownerDigest = pendingOwnerDigest
-                saved = true
-            case let .failure(error):
-                model.reportIssue(error)
+        .fileExporter(
+            isPresented: $saving,
+            document: output,
+            contentType: .data,
+            defaultFilename: "wallet-migration.jwe",
+            onCompletion: { result in
+                switch result {
+                case .success:
+                    ownerDigest = pendingOwnerDigest
+                    saved = true
+                case let .failure(error):
+                    model.reportIssue(error)
+                }
+                pendingOwnerDigest = ""
+                output = nil
+            },
+            onCancellation: {
+                pendingOwnerDigest = ""
+                output = nil
             }
-            pendingOwnerDigest = ""
-            output = nil
-        }
+        )
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             switch result {
             case let .success(url): importFile(url)
             case let .failure(error): model.reportIssue(error)
-            }
-        }
-        .onChange(of: saving) { _, isPresented in
-            if !isPresented && !saved {
-                pendingOwnerDigest = ""
-                output = nil
             }
         }
         .onDisappear { password = ""; confirmPassword = ""; importPassword = ""; pendingOwnerDigest = ""; output = nil }
@@ -204,12 +208,16 @@ struct MigrationView: View {
         Task {
             defer { passphraseBuffer.erase() }
             if let result = await model.perform({ gateway in
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                let file = try FileHandle(forReadingFrom: url)
-                defer { try? file.close() }
-                let compact = try file.read(upToCount: TS10Migration.maximumBytes + 1) ?? Data()
-                guard compact.count <= TS10Migration.maximumBytes else { throw MigrationReason.tooLarge }
+                let compact = try await Task.detached(priority: .userInitiated) {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    let file = try FileHandle(forReadingFrom: url)
+                    defer { try? file.close() }
+                    let bytes = try file.read(upToCount: TS10Migration.maximumBytes + 1) ?? Data()
+                    guard bytes.count <= TS10Migration.maximumBytes else { throw MigrationReason.tooLarge }
+                    return bytes
+                }.value
+                try Task.checkCancellation()
                 let lock = try MigrationOwnerLock(profileID: TS10Migration.profileID, schemaSHA256: TS10Migration.schemaDigest,
                                                   objectSHA256: expected)
                 return try await gateway.importMigration(compact: compact, lock: lock, passphrase: passphraseBuffer.unsafeUnownedDataView)

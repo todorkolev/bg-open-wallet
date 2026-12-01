@@ -21,6 +21,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.RequestPredicates.path
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 
 data class StatusRuntimeInputs(
@@ -86,7 +87,13 @@ class StatusServiceConfiguration {
         repository: R2dbcStatusRepository,
         inputs: StatusRuntimeInputs,
         seal: PrivateOperationSeal,
-    ): LifecycleCascadeService = LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal)
+    ): LifecycleCascadeService {
+        val interval = System.getenv("BGOW_STATUS_CASCADE_CHECK_INTERVAL_SECONDS")
+            ?.takeIf(String::isNotBlank)
+            ?.let { Duration.ofSeconds(it.toLong()) }
+            ?: DEFAULT_CASCADE_CHECK_INTERVAL
+        return LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal, interval)
+    }
     @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
         LifecycleCascadeScheduler(service, inputs.clock)
     @DependsOn("migrations")

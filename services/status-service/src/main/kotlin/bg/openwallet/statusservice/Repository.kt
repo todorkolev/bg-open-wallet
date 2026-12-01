@@ -5,6 +5,7 @@ import org.springframework.r2dbc.connection.SingleConnectionFactory
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Mono
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -83,15 +84,18 @@ class R2dbcStatusRepository(
         return loadAssociation(association.associationId) ?: throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
     }
 
-    override fun due(at: Instant): List<DueAssociation> {
+    override fun due(at: Instant, checkInterval: Duration): List<DueAssociation> {
+        require(!checkInterval.isNegative && !checkInterval.isZero && checkInterval <= LIFECYCLE_CASCADE_SLA) {
+            "checkInterval must be in (0, 24h]"
+        }
         val rows = database.sql(
             """SELECT association_id,last_upstream_check_at FROM poa_association WHERE cascaded_at IS NULL AND expires_at>:at
-               AND last_upstream_check_at<=:deadline ORDER BY association_id""",
-        ).bind("at", at).bind("deadline", at.minusSeconds(86_400)).map { row, _ ->
+               AND last_upstream_check_at<=:checkCutoff ORDER BY association_id""",
+        ).bind("at", at).bind("checkCutoff", at.minus(checkInterval)).map { row, _ ->
             row.get("association_id", String::class.java)!! to row.get("last_upstream_check_at", Instant::class.java)!!
         }.all()
             .collectList().block().orEmpty()
-        return rows.mapNotNull { (id, lastCheck) -> loadAssociation(id)?.let { DueAssociation(it, lastCheck.plusSeconds(86_400)) } }
+        return rows.mapNotNull { (id, lastCheck) -> loadAssociation(id)?.let { DueAssociation(it, lastCheck.plus(LIFECYCLE_CASCADE_SLA)) } }
     }
 
     override fun completeValidCheck(associationId: String, at: Instant) {

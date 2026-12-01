@@ -149,7 +149,6 @@
 "error.EHIC_REQUIRED" = "Add your European Health Card first.";
 "error.MDL_REQUIRED" = "Add your driving licence first.";
 "error.PID_REQUIRED" = "Add your identity card first.";
-"error.PIN_LOCKED" = "PIN attempts are temporarily locked.";
 "error.PREDICATE_REPLAY" = "This request or proof can no longer be used.";
 "error.REAUTH_REQUIRED" = "Authorize this operation again on the device.";
 "error.RECOVERY_REQUIRED" = "Confirm the recovery passkey to continue.";
@@ -449,3 +448,11 @@
 "claim.sex" = "Sex";
 "claim.starting_date" = "Valid from";
 "claim.un_distinguishing_sign" = "Country code";
+"field.issuerHost" = "Issuer address";
+"field.rpHost" = "Service address";
+"issuer.host.ehic" = "NHIF · European Health Insurance Card (sample issuer)";
+"issuer.host.mdl" = "Ministry of Interior (sample issuer)";
+"issuer.host.pid" = "Bulgarian identity data provider";
+"rp.host.carRental" = "EU Car Rental";
+"rp.host.egov" = "e-Government portal";
+"rp.host.euHealthcare" = "EU Emergency Clinic";

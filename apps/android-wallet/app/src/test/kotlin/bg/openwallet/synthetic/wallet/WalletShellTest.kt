@@ -139,6 +139,74 @@ class WalletShellTest {
         assertTrue(sources.none { file -> blocked.any { file.readText().contains(it, ignoreCase = true) } })
     }
 
+    @Test
+    fun mobileAuditFindingsRegressionChecksOnAndroidSources() {
+        val ktRoot = mainSources.resolve("kotlin/bg/openwallet/synthetic/wallet")
+        val components = ktRoot.resolve("WalletComponents.kt").readText()
+        val migration = ktRoot.resolve("FullDeviceMigrationScreens.kt").readText()
+        val historyRights = ktRoot.resolve("HistoryRightsScreens.kt").readText()
+        val walletScreens = ktRoot.resolve("WalletScreens.kt").readText()
+        val fullScreens = ktRoot.resolve("FullScreens.kt").readText()
+        val session = ktRoot.resolve("WalletSession.kt").readText()
+        val journey = ktRoot.resolve("WalletJourney.kt").readText()
+
+        // F-01: Sensitive clipboard helper with EXTRA_IS_SENSITIVE and no LocalClipboardManager
+        assertTrue(components.contains("ClipDescription.EXTRA_IS_SENSITIVE"))
+        assertTrue(components.contains("fun copySensitiveText("))
+        assertFalse(migration.contains("LocalClipboardManager"))
+        assertFalse(historyRights.contains("LocalClipboardManager"))
+        assertTrue(migration.contains("copySensitiveText("))
+        assertTrue(historyRights.contains("copySensitiveText("))
+        assertFalse(walletScreens.contains("copySensitiveText"))
+        assertFalse(walletScreens.contains("SelectionContainer"))
+
+        // F-05: WalletSession thread safety and post-onCleared refusal
+        assertTrue(session.contains("private val gatewayLock = Any()"))
+        assertTrue(session.contains("private var cleared = false"))
+        assertTrue(session.contains("closeLiveGateway(markCleared = true)"))
+        assertTrue(session.contains("private fun gateway(mode: ConnectionMode, settings: LiveSettings)"))
+
+        // F-06: FullHub gates non-issuer destinations in Live mode
+        assertTrue(fullScreens.contains("val demoOnly = isLiveMode && destination != FullDestination.ISSUERS"))
+        assertTrue(fullScreens.contains("enabled = operational && !demoOnly"))
+        assertTrue(fullScreens.contains("R.string.full_demo_only"))
+
+        // F-08: State holders hoisted on WalletSession / WalletJourney for all 7 screens
+        for (holder in listOf(
+            "class PeerFlowState",
+            "class PredicateFlowState",
+            "class PaymentFlowState",
+            "class SecondUnitFlowState",
+            "class IssuerPickerState",
+            "class HistoryExportState",
+            "class RightsFlowState",
+        )) {
+            assertTrue(holder, journey.contains(holder))
+        }
+
+        // F-09: Delete buttons and confirmation dialogs disabled while busy
+        assertTrue(walletScreens.contains("ActionButton(R.string.delete_local, \"credential_delete\", enabled = !busy"))
+        assertTrue(historyRights.contains("ActionButton(R.string.history_delete, \"history_delete\", enabled = !busy"))
+        assertTrue(historyRights.contains("confirmEnabled = !busy"))
+        assertTrue(walletScreens.contains("confirmEnabled = !busy"))
+
+        // F-12: Removed custom 6-digit PIN strings absent from EN and BG
+        val en = localizedStrings("values")
+        val bg = localizedStrings("values-bg")
+        val removedPinStrings = listOf(
+            "full_pin", "full_pin_locked", "full_pin_invalid", "pin_setup_title", "pin_setup_body",
+            "pin_setup_action", "pin_change", "pin_current_label", "pin_new_label", "pin_confirm_label",
+            "pin_save", "pin_saved", "pin_mismatch", "pin_status_configured", "pin_status_unset",
+            "pin_digits_entered", "error_pin_title", "pin_current_incorrect", "pin_device_confirm_cancelled",
+        )
+        for (removed in removedPinStrings) {
+            assertNull(removed, en[removed])
+            assertNull(removed, bg[removed])
+        }
+        assertEquals("Sample data only", en["full_demo_only"])
+        assertEquals("Само с примерни данни", bg["full_demo_only"])
+    }
+
     private fun localizedStrings(directory: String): Map<String, String> =
         xml("res/$directory/strings.xml").children("string").associate { it.getAttribute("name") to it.textContent }
 

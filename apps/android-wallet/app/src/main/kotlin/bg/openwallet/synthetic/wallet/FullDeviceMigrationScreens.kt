@@ -31,14 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -48,9 +46,13 @@ import bg.openwallet.synthetic.wallet.gateway.*
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions, onMigration: () -> Unit) {
-    var challenge by remember { mutableStateOf<String?>(null) }
-    var enrolled by remember { mutableStateOf(false) }
+internal fun SecondUnitScreen(
+    modifier: Modifier,
+    wallet: WalletSnapshot,
+    actions: FullActions,
+    state: SecondUnitFlowState,
+    onMigration: () -> Unit,
+) {
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_device, R.string.full_device_intro)
         InfoGroup {
@@ -58,16 +60,16 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
             if (wallet.units.isEmpty()) BodyText(R.string.full_activation_required)
             else Text(stringResource(R.string.full_units_in_use, wallet.units.size))
         }
-        if (enrolled) {
+        if (state.enrolled) {
             Notice(R.string.full_device_enrolled_title, R.string.full_device_enrolled_body, "device_enrolled_notice")
         }
         FullProblem(actions)
-        val pending = challenge
+        val pending = state.challenge
         if (pending == null) {
             if (wallet.units.size == 1) {
                 ActionButton(R.string.full_device_enroll, "device_enroll", !actions.busy) {
-                    enrolled = false
-                    actions.run({ challenge = it }) { beginSecondUnit() }
+                    state.enrolled = false
+                    actions.run({ state.challenge = it }) { beginSecondUnit() }
                 }
             }
         } else {
@@ -75,12 +77,12 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
                 BodyText(R.string.full_recovery_required)
                 ActionButton(R.string.full_device_recovery, "device_recovery", !actions.busy) {
                     actions.run({
-                        challenge = null
-                        enrolled = true
+                        state.challenge = null
+                        state.enrolled = true
                     }) { enrollSecondUnit(pending, recoveryVerified = true) }
                 }
                 ActionButton(R.string.cancel, "device_recovery_cancel", !actions.busy, secondary = true) {
-                    actions.run({ challenge = null }) { clearFullSession() }
+                    actions.run({ state.challenge = null }) { clearFullSession() }
                 }
             }
         }
@@ -95,7 +97,7 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
                 }
                 if (SYNTHETIC_UI && pending == null && wallet.units.size >= 2) {
                     ActionButton(R.string.full_device_attempt_third, "device_enroll", !actions.busy, secondary = true) {
-                        actions.run({ challenge = it }) { beginSecondUnit() }
+                        actions.run({ state.challenge = it }) { beginSecondUnit() }
                     }
                 }
             }
@@ -103,14 +105,13 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
     }
 }
 
-@Suppress("DEPRECATION")
 @Composable
 internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: MigrationJourney) {
     val context = LocalContext.current
     val resolver = context.contentResolver
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val exportFilename = stringResource(R.string.migration_filename)
+    val digestClipboardLabel = stringResource(R.string.migration_expected_digest)
     val step = journey.step
     val documents = journey.documents.orEmpty()
     val choices = journey.choices
@@ -292,7 +293,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                     }
                     TextButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(exportedPacket.ownerLock.objectSha256))
+                            copySensitiveText(context, digestClipboardLabel, exportedPacket.ownerLock.objectSha256)
                             digestCopied = true
                         },
                         modifier = Modifier.testTag("migration_copy_digest"),

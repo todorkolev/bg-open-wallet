@@ -129,21 +129,22 @@ class Pkcs11KeyBroker(
     runId: String? = null,
     monotonicNanos: () -> Long = System::nanoTime,
     private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+    tokenStateRoot: Path = Path.of("/var/lib/softhsm/tokens"),
 ) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, AutoCloseable {
     private val approvalRunId: String = runId.orEmpty()
     private val approvalReplayTracker = ApprovalReplayTracker()
     private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
     private val temporal = runId?.let {
-        TemporalRunState(Path.of("/var/lib/softhsm/tokens/.bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
+        TemporalRunState(tokenStateRoot.resolve(".bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
     }
     private val nextTrustObjectId = "trust-projection-signer#next"
     private val keys = ConcurrentHashMap<String, TokenKey>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
     private val envelopes = ConcurrentHashMap<String, EnvelopeRing>()
     private val envelopeVersionIds = ConcurrentHashMap.newKeySet<String>()
-    private val envelopeStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-envelope")
-    private val staticStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-static")
-    private val lifecycleStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-lifecycle")
+    private val envelopeStateDir = tokenStateRoot.resolve(".bgow-envelope")
+    private val staticStateDir = tokenStateRoot.resolve(".bgow-static")
+    private val lifecycleStateDir = tokenStateRoot.resolve(".bgow-lifecycle")
     private val lives = ConcurrentHashMap<String, KeyLife>()
     private val lifeLock = Any()
     /** Ids of the records that have not ended: the only ones the expiry tick has to look at. */
@@ -1416,9 +1417,10 @@ class Pkcs11KeyBroker(
                 }
                 // Retain the public verification object and its history. A missing
                 // record can never mint a replacement for this logical key.
+                try { token.destroyPrivateRetainingPublic(keyId) }
+                catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 persistStatic(key, KeyStatus.DESTROYED)
                 key.status.set(KeyStatus.DESTROYED)
-                token.destroyPrivateRetainingPublic(keyId)
             } else {
                 key.status.set(KeyStatus.DESTROYED)
                 endLife(lives[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY), KeyLifeEnd.DESTROYED)

@@ -82,7 +82,9 @@ function readSession(value: unknown, now: number, profile: VerifierExecutionProf
   const full = profile === "SYNTHETIC_FULL_V1";
   const origin = channel === "ONLINE_OPENID4VP" ? "https://egov-login.rp.bg-open-wallet.test" :
     full && channel === "AGE_AT_LEAST_18_V1" ? "https://membership.rp.bg-open-wallet.test" :
-    full && channel === "SYNTHETIC_TS12_SCA" ? "https://payment.rp.bg-open-wallet.test" : null;
+    full && channel === "SYNTHETIC_TS12_SCA" ? "https://payment.rp.bg-open-wallet.test" :
+    full && channel === "SYNTHETIC_MDL_CAR_RENTAL" ? "https://car-rental.rp.bg-open-wallet.test" :
+    full && channel === "SYNTHETIC_EHIC_HEALTH" ? "https://eu-health.rp.bg-open-wallet.test" : null;
   if (origin !== null) {
     if (typeof engagement !== "string" || !engagement.startsWith("openid4vp://?") ||
         /[\x00-\x1f\x7f#]/.test(engagement)) throw new Error("BACKEND_PAYLOAD_REJECTED");

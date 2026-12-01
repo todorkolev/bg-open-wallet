@@ -24,7 +24,6 @@ public enum WalletIssue: String, Error, Sendable, CaseIterable {
     case alteredPayment = "ALTERED_PAYMENT"
     case duplicateJTI = "DUPLICATE_JTI"
     case missingFactor = "MISSING_FACTOR"
-    case pinLocked = "PIN_LOCKED"
     case unsignedConfirmation = "UNSIGNED_CONFIRMATION_REQUIRED"
     case maxUnits = "MAX_UNITS_EXCEEDED"
     case cloningForbidden = "KEY_CLONING_FORBIDDEN"
@@ -439,7 +438,6 @@ public struct PaymentAuthorization: Equatable, Sendable {
 }
 
 struct PaymentFlow {
-    static let fixturePIN = "482619"
     private let issuer: WalletECDSAKey
     private let possession: WalletECDSAKey
     private let encryptionKey: Data
@@ -490,86 +488,6 @@ struct PaymentFlow {
         review = next
         self.nonce = nonce
         return next
-    }
-
-    static let pinPBKDF2Iterations = 600_000
-    static let legacyPINPBKDF2Iterations = 100_000
-
-    static func isValidPIN(_ pin: Data) -> Bool {
-        pin.count == 6 && pin.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
-    }
-
-    static func verifyPIN(_ supplied: Data, storedHash: StoredPINHash?, now: Date, failures: [Date],
-                          commitFailures: ([Date]) throws -> Void) throws {
-        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
-        guard recentFailures.count < 5 else { throw WalletIssue.pinLocked }
-        let matched: Bool
-        if let storedHash {
-            var derived = try WalletCrypto.pbkdf2SHA256(password: supplied, salt: storedHash.salt,
-                                                        iterations: storedHash.iterations, bytes: 32)
-            defer { derived.eraseWalletBytes() }
-            matched = derived.count == storedHash.hash.count &&
-                zip(derived, storedHash.hash).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
-        } else {
-            let expected = Data(Self.fixturePIN.utf8)
-            matched = supplied.count == expected.count &&
-                zip(supplied, expected).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
-        }
-        guard matched else {
-            try commitFailures(recentFailures + [now])
-            throw WalletIssue.missingFactor
-        }
-        if !recentFailures.isEmpty {
-            try commitFailures([])
-        }
-    }
-
-    static func configurePIN(currentPIN: inout Data?, newPIN: inout Data, storedHash: StoredPINHash?,
-                             now: Date, failures: [Date],
-                             commitFailures: ([Date]) throws -> Void) throws -> StoredPINHash {
-        defer {
-            currentPIN?.eraseWalletBytes()
-            newPIN.eraseWalletBytes()
-        }
-        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
-        guard recentFailures.count < 5 else { throw WalletIssue.pinLocked }
-        guard isValidPIN(newPIN) else { throw WalletIssue.missingFactor }
-        if let storedHash {
-            guard let suppliedCurrent = currentPIN else { throw WalletIssue.missingFactor }
-            try verifyPIN(suppliedCurrent, storedHash: storedHash, now: now, failures: failures, commitFailures: commitFailures)
-        }
-        var random = OSRandomOctets()
-        let salt = try random.next(count: 16)
-        let hash = try WalletCrypto.pbkdf2SHA256(password: newPIN, salt: salt, iterations: pinPBKDF2Iterations, bytes: 32)
-        return StoredPINHash(salt: salt, hash: hash, iterations: pinPBKDF2Iterations)
-    }
-
-    mutating func authorize(_ supplied: PaymentReview, hasPossession: Bool, pin: inout Data,
-                            unsignedConfirmed: Bool, now: Date, failures: [Date],
-                            storedPINHash: StoredPINHash? = nil,
-                            commitFailures: ([Date]) throws -> Void) throws -> PaymentAuthorization {
-        defer { pin.eraseWalletBytes() }
-        guard let review, let nonce, let transactionHash, now < review.expires else { clear(); throw WalletIssue.requestExpired }
-        guard review == supplied else { clear(); throw WalletIssue.alteredPayment }
-        guard !review.unsigned || unsignedConfirmed else { throw WalletIssue.unsignedConfirmation }
-        guard hasPossession else { throw WalletIssue.missingFactor }
-        do {
-            try Self.verifyPIN(pin, storedHash: storedPINHash, now: now, failures: failures, commitFailures: commitFailures)
-        } catch WalletIssue.pinLocked {
-            clear()
-            throw WalletIssue.pinLocked
-        }
-        let token = try WalletFixtureJWS.sign(type: "kb+jwt", claims: [
-            "aud": "https://payment.rp.bg-open-wallet.test", "nonce": nonce, "response_mode": "direct_post.jwt",
-            "jti": walletReference(), "amr": PaymentDeviceAuthKind.deviceCredential.amr, "transaction_id": review.id,
-            "transaction_data_hashes": [transactionHash], "exp": Int(review.expires.timeIntervalSince1970),
-        ], key: possession)
-        let authorization = PaymentAuthorization(reviewID: review.id, authKind: .deviceCredential, token: token)
-        self.review = nil
-        self.nonce = nil
-        self.transactionHash = nil
-        response = authorization
-        return authorization
     }
 
     mutating func confirmPaymentWithDevice(
@@ -725,6 +643,15 @@ public struct WalletConsent: Equatable, Sendable {
     }
 
     func isCurrent(at date: Date) -> Bool { date < expires && date < credentialExpiresAt }
+
+    public var relyingPartyLocalizationKey: String? {
+        switch relyingParty {
+        case "egov-login.rp.bg-open-wallet.test": return "rp.host.egov"
+        case "car-rental.rp.bg-open-wallet.test": return "rp.host.carRental"
+        case "eu-healthcare.rp.bg-open-wallet.test": return "rp.host.euHealthcare"
+        default: return nil
+        }
+    }
 }
 
 public struct DisclosureSelection: Equatable, Sendable {

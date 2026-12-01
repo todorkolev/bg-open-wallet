@@ -246,8 +246,8 @@ internal class PlatformSigningPrompt internal constructor(
 
         fun cancel() {
             cancelled.set(true)
-            result.completeExceptionally(SecurityException("Biometric authorization cancelled"))
             cancelSignal?.invoke()
+            result.completeExceptionally(SecurityException("Biometric authorization cancelled"))
         }
     }
 
@@ -269,8 +269,8 @@ internal class PlatformSigningPrompt internal constructor(
 
         fun cancel() {
             cancelled.set(true)
-            deliver(DeviceAuthOutcome.Cancelled)
             cancelSignal?.invoke()
+            deliver(DeviceAuthOutcome.Cancelled)
         }
     }
 
