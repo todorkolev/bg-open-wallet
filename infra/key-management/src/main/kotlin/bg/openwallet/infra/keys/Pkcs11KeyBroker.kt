@@ -291,10 +291,10 @@ class Pkcs11KeyBroker(
     private fun endLife(life: KeyLife, how: KeyLifeEnd) {
         synchronized(lifeLock) {
             if (life.end != null) return
-            keys.remove(life.keyId)?.status?.set(KeyStatus.DESTROYED)
-            agreements.remove(life.keyId)
             try { token.destroyIfPresent(life.keyId) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+            keys.remove(life.keyId)?.status?.set(KeyStatus.DESTROYED)
+            agreements.remove(life.keyId)
             life.end = how
             pending -= life.keyId
             persistLife(life)
@@ -1382,13 +1382,12 @@ class Pkcs11KeyBroker(
                 if (!identityMatches(svid, domain, ring.definition) ||
                     !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, ring.current.key.versionId)) return false
                 val retiredObjectId = ring.retired?.tokenObjectId
-                ring.current.key.status.set(KeyStatus.DESTROYED)
-                ring.retired?.key?.status?.set(KeyStatus.DESTROYED)
-                persistEnvelope(keyId, ring)
                 try {
                     token.destroyIfPresent(ring.current.tokenObjectId)
                     retiredObjectId?.let { token.destroyIfPresent(it) }
                 } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+                ring.current.key.status.set(KeyStatus.DESTROYED)
+                ring.retired?.key?.status?.set(KeyStatus.DESTROYED)
                 ring.retired = null
                 ring.retiredUntil = null
                 persistEnvelope(keyId, ring)
@@ -1422,7 +1421,6 @@ class Pkcs11KeyBroker(
                 persistStatic(key, KeyStatus.DESTROYED)
                 key.status.set(KeyStatus.DESTROYED)
             } else {
-                key.status.set(KeyStatus.DESTROYED)
                 endLife(lives[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY), KeyLifeEnd.DESTROYED)
             }
             return true

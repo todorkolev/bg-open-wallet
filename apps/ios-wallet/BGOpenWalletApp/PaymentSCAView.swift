@@ -159,7 +159,8 @@ struct PaymentSCAView: View {
             if authorization == nil,
                let code = model.state.issueCode,
                code != WalletIssue.missingFactor.rawValue,
-               code != WalletIssue.unsignedConfirmation.rawValue {
+               code != WalletIssue.unsignedConfirmation.rawValue,
+               code != WalletIssue.reauthentication.rawValue {
                 self.review = nil
                 self.confirmedUnsigned = false
             }

@@ -352,9 +352,10 @@ public class SoftHsmToken implements AutoCloseable {
     }
 
     public synchronized void destroy(String keyId) throws Exception {
-        Long privateHandle = privateHandles.remove(keyId);
+        Long privateHandle = privateHandles.get(keyId);
         if (privateHandle == null) throw new SecurityException("unknown token key");
         pkcs11.C_DestroyObject(session, privateHandle);
+        privateHandles.remove(keyId);
         byte[] id = MessageDigest.getInstance("SHA-256").digest(keyId.getBytes(StandardCharsets.UTF_8));
         for (long publicHandle : find(CKO_PUBLIC_KEY, id)) pkcs11.C_DestroyObject(session, publicHandle);
         publicSpkis.remove(keyId);

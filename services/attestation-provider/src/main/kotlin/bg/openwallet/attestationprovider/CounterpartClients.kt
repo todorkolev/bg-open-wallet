@@ -185,7 +185,7 @@ internal class HttpStatusLifecycleCounterpart(
         return try {
             UpstreamStatus(
                 uri = response["uri"].requireText(FailureReason.STATUS_UNAVAILABLE),
-                index = response["index"].requireLong(FailureReason.STATUS_UNAVAILABLE).toInt(),
+                index = response["index"].requireInt(FailureReason.STATUS_UNAVAILABLE),
                 expiresAt = response["expires_at"].requireEpochInstant(FailureReason.STATUS_UNAVAILABLE),
             )
         } catch (_: ProtocolFailure) {
@@ -205,9 +205,9 @@ internal class HttpStatusLifecycleCounterpart(
             (0 until rows.size()).map { i ->
                 val row = rows[i] as? ObjectNode ?: throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
                 StatusReference(
-                    ordinal = row["credential_ordinal"].requireLong(FailureReason.STATUS_UNAVAILABLE).toInt(),
+                    ordinal = row["credential_ordinal"].requireInt(FailureReason.STATUS_UNAVAILABLE),
                     uri = row["list_uri"].requireText(FailureReason.STATUS_UNAVAILABLE),
-                    index = row["status_index"].requireLong(FailureReason.STATUS_UNAVAILABLE).toInt(),
+                    index = row["status_index"].requireInt(FailureReason.STATUS_UNAVAILABLE),
                     validUntil = row["credential_valid_until"].requireEpochInstant(FailureReason.STATUS_UNAVAILABLE),
                 )
             }

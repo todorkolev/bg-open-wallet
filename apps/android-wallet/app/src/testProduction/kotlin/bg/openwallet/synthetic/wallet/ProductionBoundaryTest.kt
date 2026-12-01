@@ -126,6 +126,12 @@ class ProductionBoundaryTest {
         }
         assertEquals(LiveIssue.INVALID_CONFIGURATION, pinRefusal.issue)
 
+        val badSpkiBytes = LiveSettings(runId = "run-valid-01", releaseSpki = "AAAA")
+        val spkiRefusal = assertThrows(LiveRefusal::class.java) {
+            factory.liveGateway(badSpkiBytes)
+        }
+        assertEquals(LiveIssue.INVALID_CONFIGURATION, spkiRefusal.issue)
+
         val badEndpoint = LiveSettings(
             bases = LiveService.entries.associateWith { "http://127.0.0.1:8080" },
         )
@@ -133,5 +139,13 @@ class ProductionBoundaryTest {
             factory.liveGateway(badEndpoint)
         }
         assertEquals(LiveIssue.INVALID_CONFIGURATION, endpointRefusal.issue)
+
+        val badUriSyntax = LiveSettings(
+            bases = LiveService.entries.associateWith { "https://bad host" },
+        )
+        val syntaxRefusal = assertThrows(LiveRefusal::class.java) {
+            factory.liveGateway(badUriSyntax)
+        }
+        assertEquals(LiveIssue.INVALID_CONFIGURATION, syntaxRefusal.issue)
     }
 }

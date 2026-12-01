@@ -963,6 +963,8 @@ private fun testBroadPrivateKeyPemHeadersRegression() {
         "-----BEGIN ENCRYPTED PRIVATE KEY-----\nSYNTHETIC_FIXTURE_ONLY\n-----END ENCRYPTED PRIVATE KEY-----",
         "-----BEGIN DSA PRIVATE KEY-----\nSYNTHETIC_FIXTURE_ONLY\n-----END DSA PRIVATE KEY-----",
         "-----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHETIC_FIXTURE_ONLY\n-----END PGP PRIVATE KEY BLOCK-----",
+        "-----BEGIN SSH2 ENCRYPTED PRIVATE KEY-----\nSYNTHETIC_FIXTURE_ONLY\n-----END SSH2 ENCRYPTED PRIVATE KEY-----",
+        "-----begin private key-----\nSYNTHETIC_FIXTURE_ONLY\n-----end private key-----",
     )
     headers.forEachIndexed { index, pem ->
         val candidate = service()

@@ -440,6 +440,11 @@ internal fun resultExpiryGovernedByResultTtl() {
         check(delivered.statusCode() == 200 && delivered.json()["state"] == "VALID") {
             "expected 200 VALID after 300s within 900s result TTL, got ${delivered.statusCode()} ${delivered.body().decodeToString()}"
         }
+        // 2b. Subsequent takeResult on the delivered request preserves RESULT_ALREADY_DELIVERED (not REQUEST_NOT_FOUND)
+        val duplicateTake = runCatching { backend.takeResult(pollableResultId) }.exceptionOrNull()
+        check(duplicateTake is VerifierRefusal && duplicateTake.code == RefusalCode.RESULT_ALREADY_DELIVERED) {
+            "expected RESULT_ALREADY_DELIVERED on second takeResult after 300s, got $duplicateTake"
+        }
 
         // 3. Direct backend takeResult on expiringResultId after 910s fails with RESULT_EXPIRED (not REQUEST_EXPIRED)
         clock.advance(560) // now t=910s == result.expiresAt

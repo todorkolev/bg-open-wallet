@@ -402,7 +402,7 @@ class PresentationBackend(
         val session = active(requestId)
         if (!store.hasResult(requestId)) return null
         val result = store.deliver(requestId)
-        terminalize(session, RefusalCode.RESULT_ALREADY_DELIVERED)
+        terminalize(session, RefusalCode.RESULT_ALREADY_DELIVERED, result.expiresAt)
         return result
     }
 
@@ -457,9 +457,9 @@ class PresentationBackend(
         checkNotNull(fullLanes).isCurrent(runId, it)
     } ?: (registry.registeredBinding(runId, session.binding.rpId) == session.binding)
 
-    private fun terminalize(session: Active, reason: RefusalCode) {
+    private fun terminalize(session: Active, reason: RefusalCode, deliveredResultExpiry: Instant? = null) {
         val id = session.request.requestId
-        val resultExpiry = store.pendingResult(id)?.expiresAt
+        val resultExpiry = deliveredResultExpiry ?: store.pendingResult(id)?.expiresAt
         store.cancel(id)
         if (reason != RefusalCode.RESULT_ALREADY_DELIVERED) session.full?.abort?.invoke()
         sessions.remove(id)

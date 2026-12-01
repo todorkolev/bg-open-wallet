@@ -755,6 +755,8 @@ function renderCommand(command, active, views) {
     event.preventDefault();
     if (session !== active || submit.disabled || submittingCommand) return;
     submittingCommand = true;
+    ++requestVersion;
+    refreshButton.removeAttribute("aria-busy");
     setNavigationControlsDisabled(true);
     const body = new URLSearchParams(new FormData(form));
     body.set("action", command.action);

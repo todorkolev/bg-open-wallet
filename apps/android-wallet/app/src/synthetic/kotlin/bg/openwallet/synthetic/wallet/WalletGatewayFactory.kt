@@ -69,10 +69,18 @@ internal class WalletGatewayFactory(application: Application, @Suppress("UNUSED_
         when (mode) {
             ConnectionMode.DEMO -> demoGateway
             ConnectionMode.LIVE -> LiveSyntheticHttpGateway(
-                settings, transport, preferences.checkpoints(settings),
+                settings, transport, configuration { preferences.checkpoints(settings) },
                 deferredMembership = deferredMembership,
             )
         }
+
+    private inline fun <T> configuration(block: () -> T): T = try {
+        block()
+    } catch (refusal: LiveRefusal) {
+        throw refusal
+    } catch (_: Exception) {
+        throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+    }
 
     fun validate(liveSettings: LiveSettings) {
         liveSettings.endpoints(transport)

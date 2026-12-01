@@ -804,7 +804,7 @@ private val prohibitedMarkers = listOf(
 private val prohibitedContentPatterns = listOf(
     Regex("(?i)(password|api[_-]?key|access[_-]?token)\\s*[:=]\\s*\\S+"),
     Regex("(?i)authorization\\s*:\\s*bearer\\s+[A-Za-z0-9._~+/-]+"),
-    Regex("-----BEGIN (?:[A-Z0-9-]+ )?PRIVATE KEY(?: BLOCK)?-----"),
+    Regex("(?i)-----BEGIN (?:[A-Z0-9._-]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----"),
     Regex("(?i)(recovery|seed)\\s+(phrase|words?)\\s*[:=]"),
 )
 

@@ -100,7 +100,7 @@ internal class WalletGatewayFactory(
         block()
     } catch (refusal: LiveRefusal) {
         throw refusal
-    } catch (_: IllegalArgumentException) {
+    } catch (_: Exception) {
         throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
     }
 
