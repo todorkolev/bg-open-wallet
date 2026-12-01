@@ -56,4 +56,10 @@
     <string name="hide_protocol_details">Hide technical details</string>
     <string name="verifier_role">Verifier</string>
     <string name="age_badge">18+</string>
+    <string name="radio_scan_start">Listen for NFC / BLE wallet</string>
+    <string name="radio_scan_stop">Stop NFC / BLE scan</string>
+    <string name="radio_status_scanning">Ready for NFC tap and Bluetooth LE…</string>
+    <string name="radio_status_connected">BLE GATT link established with wallet</string>
+    <string name="radio_status_permission_required">Grant Bluetooth and camera permissions to scan</string>
+    <string name="radio_status_unavailable">NFC or Bluetooth radio is unavailable on this device</string>
 </resources>

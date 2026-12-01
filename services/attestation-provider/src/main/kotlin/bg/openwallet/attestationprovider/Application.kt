@@ -1,10 +1,36 @@
 package bg.openwallet.attestationprovider
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
 import java.net.InetAddress
-import java.nio.file.Path
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
 import java.security.PublicKey
+import java.security.SecureRandom
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.nio.file.Path
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.ExtendedSSLSession
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
 internal data class AttestationConfiguration(
     val runId: String,
@@ -27,12 +53,24 @@ internal data class AttestationConfiguration(
 /** The production inner application composition used by the entry point and protocol tests. */
 internal class AttestationApplication private constructor(
     val service: AttestationService,
+    documentSigner: DocumentSignerMaterial,
+    clock: Clock,
+    teardown: Instant,
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
     onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
 ) : AutoCloseable {
-    private val ingress = CanonicalH2Server(service, tlsMaterial, bindAddress, port, onResponseRelease = onResponseRelease)
+    private val ingress = AttestationH2Ingress(
+        service = service,
+        documentSigner = documentSigner,
+        clock = clock,
+        teardown = teardown,
+        tlsMaterial = tlsMaterial,
+        bindAddress = bindAddress,
+        port = port,
+        onResponseRelease = onResponseRelease,
+    )
     val localPort: Int get() = ingress.localPort
     override fun close() = ingress.close()
 
@@ -53,7 +91,760 @@ internal class AttestationApplication private constructor(
                 configuration.statusLifecycle, configuration.terminalizer,
                 admittedKaSignerSpkiSha256 = configuration.admittedKaSignerSpkiSha256,
                 upstreamStatusResolver = configuration.upstreamStatusResolver)
-            return AttestationApplication(service, tlsMaterial, bindAddress, port, onResponseRelease)
+            return AttestationApplication(
+                service = service,
+                documentSigner = configuration.documentSigner,
+                clock = configuration.clock,
+                teardown = configuration.teardown,
+                tlsMaterial = tlsMaterial,
+                bindAddress = bindAddress,
+                port = port,
+                onResponseRelease = onResponseRelease,
+            )
         }
     }
+}
+
+private const val APP_H2_DEFAULT_WINDOW = 65_535
+private const val APP_H2_FRAME_BYTES = 16_384
+private const val APP_H2_STREAM = 1
+private const val APP_MAX_H2_CONTROL_FRAMES = 16
+private const val APP_MAX_H2_WINDOW_UPDATE_FRAMES = 256
+private const val MAX_EXTENDED_REQUEST_BYTES = 65_536
+
+private val EXTENDED_CONFIG_PATH = Regex("^/openid4vci/([^/?#]+)/extended-credential-configurations$")
+private val EXTENDED_MDL_PATH = Regex("^/openid4vci/([^/?#]+)/mdl-credential$")
+private val EXTENDED_EHIC_PATH = Regex("^/openid4vci/([^/?#]+)/ehic-credential$")
+
+private data class AppHeader(val name: String, val value: String)
+private data class AppRawRequest(val headers: List<AppHeader>, val body: ByteArray, val completedAtNanos: Long) {
+    fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
+}
+private data class AppWireResponse(val status: Int, val headers: List<AppHeader>, val body: ByteArray, val timed: Boolean)
+private class AppRequestWireFailure(
+    val requestHeaders: List<AppHeader>,
+    val path: String?,
+    val completedAtNanos: Long,
+    val genericRefusal: Boolean = false,
+    val extendedBadRequest: Boolean = false,
+) : RuntimeException()
+
+/**
+ * Inner HTTP/2 ingress for [AttestationApplication]. Preserves exact canonical PoA padded framing
+ * and release timing while additionally exposing non-breaking OpenID4VCI mDL & EHIC endpoints.
+ */
+private class AttestationH2Ingress(
+    private val service: AttestationService,
+    private val documentSigner: DocumentSignerMaterial,
+    private val clock: Clock,
+    private val teardown: Instant,
+    tlsMaterial: TlsServerMaterial,
+    bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
+    port: Int = 0,
+    private val random: SecureRandom = SecureRandom(),
+    private val exchangeTimeout: Duration = Duration.ofSeconds(30),
+    maxConcurrentExchanges: Int = 32,
+    private val onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
+) : AutoCloseable {
+    private val statusAllocator = ExtendedCredentialStatusAllocator(service.runId(), random)
+    private val tlsSockets = appTlsContext(tlsMaterial).socketFactory
+    private val server = ServerSocket(port, 50, bindAddress)
+    private val running = AtomicBoolean(true)
+    private val executor = Executors.newVirtualThreadPerTaskExecutor()
+    private val permits = Semaphore(maxConcurrentExchanges)
+    private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    private val active = ConcurrentHashMap.newKeySet<Socket>()
+
+    private val acceptor = Thread.ofVirtual().name("svc-attest-app-h2-accept").start {
+        while (running.get()) {
+            val socket = try { server.accept() } catch (_: java.net.SocketException) { break }
+            val deadline = System.nanoTime() + exchangeTimeout.toNanos()
+            if (!permits.tryAcquire()) {
+                closeSocket(socket)
+                continue
+            }
+            active.add(socket)
+            executor.execute {
+                val worker = Thread.currentThread()
+                val timeout = deadlines.schedule({
+                    closeSocket(socket)
+                    worker.interrupt()
+                }, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+                try {
+                    handle(socket, deadline)
+                } catch (_: IOException) {
+                    // TLS or transport failure before a request could be attributed.
+                } finally {
+                    timeout.cancel(false)
+                    closeSocket(socket)
+                    active.remove(socket)
+                    permits.release()
+                }
+            }
+        }
+    }
+    val localPort: Int get() = server.localPort
+
+    override fun close() {
+        if (!running.getAndSet(false)) return
+        server.close()
+        acceptor.join()
+        active.forEach(::closeSocket)
+        executor.close()
+        deadlines.shutdownNow()
+    }
+
+    private fun closeSocket(socket: Socket) {
+        try { socket.close() } catch (_: IOException) { }
+    }
+
+    private fun handle(socket: Socket, deadline: Long) {
+        requireExchangeTime(deadline)
+        val layered = tlsSockets.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
+        layered.use { tls ->
+            tls.useClientMode = false
+            tls.enabledProtocols = arrayOf("TLSv1.3")
+            tls.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
+            tls.sslParameters = tls.sslParameters.apply {
+                applicationProtocols = arrayOf("h2")
+                useCipherSuitesOrder = true
+            }
+            tls.soTimeout = 5_000
+            tls.startHandshake()
+            val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
+            if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
+            tls.soTimeout = 0
+            tls.tcpNoDelay = true
+            val input = BufferedInputStream(tls.getInputStream())
+            val output = BufferedOutputStream(tls.getOutputStream())
+            val flow = FlowControl(input, output, deadline)
+            try {
+                try {
+                    val request = readRequest(flow)
+                    flow.writeResponse(route(request, deadline), request.completedAtNanos)
+                } catch (failure: AppRequestWireFailure) {
+                    val response = when {
+                        failure.extendedBadRequest -> jsonError(400, "wrong_body")
+                        failure.genericRefusal -> generic(404)
+                        else -> attributedFailure(failure.path, failure.requestHeaders)
+                    }
+                    if (response != null) flow.writeResponse(response, failure.completedAtNanos)
+                }
+            } catch (_: Exception) {
+                // An unframeable or unauthenticated message cannot be attributed; close without an oracle.
+            } finally {
+                try {
+                    requireExchangeTime(deadline)
+                    writeFrame(output, 7, 0, 0, ByteBuffer.allocate(8).putInt(1).putInt(0).array())
+                    output.flush()
+                } catch (_: Exception) { }
+                tls.session.invalidate()
+            }
+        }
+    }
+
+    private fun isExtendedPostPath(path: String?): Boolean =
+        path != null && (EXTENDED_MDL_PATH.matches(path) || EXTENDED_EHIC_PATH.matches(path))
+
+    private fun readRequest(flow: FlowControl): AppRawRequest {
+        flow.start()
+        val headerFrame = flow.readStreamFrame()
+        if (headerFrame.type != 1 || headerFrame.stream != 1 || headerFrame.flags and 4 == 0 || headerFrame.flags and (8 or 32) != 0) {
+            throw EOFException()
+        }
+        val headers = try { decodeNeverIndexed(headerFrame.payload) } catch (_: Exception) {
+            throw AppRequestWireFailure(emptyList(), null, System.nanoTime())
+        }
+        val path = headers.singleOrNull { it.name == ":path" }?.value
+        try { validateHeaderShape(headers) } catch (_: Exception) {
+            throw AppRequestWireFailure(headers, path, System.nanoTime())
+        }
+        if (headerFrame.flags and 1 != 0) return AppRawRequest(headers, ByteArray(0), System.nanoTime())
+
+        if (isExtendedPostPath(path)) {
+            return readExtendedBody(flow, headers, path)
+        }
+
+        val declared = when (path) {
+            URI(service.nonceEndpoint()).rawPath -> CanonicalAttestationProfile.nonceRequestBytes
+            URI(service.credentialEndpoint()).rawPath -> CanonicalAttestationProfile.credentialRequestBytes
+            else -> throw AppRequestWireFailure(headers, path, System.nanoTime(), genericRefusal = true)
+        }
+        if (headers.singleOrNull { it.name == "content-length" }?.value != declared.toString()) {
+            throw AppRequestWireFailure(headers, path, System.nanoTime())
+        }
+        val body = ByteArray(declared)
+        var offset = 0
+        while (true) {
+            val frame = flow.readStreamFrame()
+            val receivedAt = System.nanoTime()
+            val end = offset + frame.payload.size
+            if (frame.type != 0 || frame.stream != 1 || frame.flags and 8 != 0 || frame.payload.size != minOf(APP_H2_FRAME_BYTES, declared - offset) ||
+                (frame.flags and 1 != 0) != (end == declared)
+            ) {
+                throw AppRequestWireFailure(headers, path, receivedAt)
+            }
+            frame.payload.copyInto(body, offset)
+            if (end == declared) return AppRawRequest(headers, body, receivedAt)
+            offset = end
+        }
+    }
+
+    private fun readExtendedBody(flow: FlowControl, headers: List<AppHeader>, path: String?): AppRawRequest {
+        val contentLengthHeader = headers.singleOrNull { it.name == "content-length" }?.value
+        val declaredLength = if (contentLengthHeader != null) {
+            val parsed = contentLengthHeader.toIntOrNull()
+            if (parsed == null || parsed < 0 || parsed > MAX_EXTENDED_REQUEST_BYTES) {
+                throw AppRequestWireFailure(headers, path, System.nanoTime(), extendedBadRequest = true)
+            }
+            parsed
+        } else {
+            null
+        }
+        val output = ByteArrayOutputStream()
+        while (true) {
+            val frame = flow.readStreamFrame()
+            val receivedAt = System.nanoTime()
+            if (frame.type != 0 || frame.stream != 1 || frame.flags and 8 != 0) {
+                throw AppRequestWireFailure(headers, path, receivedAt, extendedBadRequest = true)
+            }
+            if (output.size() + frame.payload.size > MAX_EXTENDED_REQUEST_BYTES) {
+                throw AppRequestWireFailure(headers, path, receivedAt, extendedBadRequest = true)
+            }
+            output.write(frame.payload)
+            if (frame.flags and 1 != 0) {
+                val bytes = output.toByteArray()
+                if (declaredLength != null && bytes.size != declaredLength) {
+                    throw AppRequestWireFailure(headers, path, receivedAt, extendedBadRequest = true)
+                }
+                return AppRawRequest(headers, bytes, receivedAt)
+            }
+        }
+    }
+
+    private fun validateHeaderShape(headers: List<AppHeader>) {
+        if (headers.map(AppHeader::name).distinct().size != headers.size || headers.any { it.name != it.name.lowercase() } ||
+            headers.take(4).map(AppHeader::name) != listOf(":method", ":scheme", ":authority", ":path") ||
+            headers.drop(4).any { it.name.startsWith(':') }
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+    }
+
+    private fun route(request: AppRawRequest, deadline: Long): AppWireResponse {
+        val path = request.value(":path") ?: return generic(404)
+        if (path == "/.well-known/openid-credential-issuer") {
+            if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
+                request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()
+            ) {
+                return generic(404)
+            }
+            return AppWireResponse(
+                200,
+                listOf(
+                    AppHeader("content-type", "application/json"),
+                    AppHeader("cache-control", "public, max-age=900, must-revalidate"),
+                ),
+                service.metadata().bytes(),
+                false,
+            )
+        }
+        if (path == URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true)
+        if (path == URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
+
+        EXTENDED_CONFIG_PATH.matchEntire(path)?.let { match ->
+            return handleExtendedConfigurations(request, match.groupValues[1])
+        }
+        EXTENDED_MDL_PATH.matchEntire(path)?.let { match ->
+            return handleMdlIssuance(request, match.groupValues[1])
+        }
+        EXTENDED_EHIC_PATH.matchEntire(path)?.let { match ->
+            return handleEhicIssuance(request, match.groupValues[1])
+        }
+        return generic(404)
+    }
+
+    private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String): AppWireResponse {
+        if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
+            request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()
+        ) {
+            return jsonError(400, "wrong_header")
+        }
+        if (pathRunId != service.runId()) {
+            return jsonError(400, "wrong_run")
+        }
+        val payload = Jcs.encode(MdlAndEhicIssuer.extendedCredentialConfigurationsMetadata(service.runId()))
+        return AppWireResponse(
+            200,
+            listOf(
+                AppHeader("content-type", "application/json"),
+                AppHeader("content-length", payload.size.toString()),
+                AppHeader("cache-control", "public, max-age=900, must-revalidate"),
+            ),
+            payload,
+            false,
+        )
+    }
+
+    private fun handleMdlIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
+        validateExtendedPostRequest(request, pathRunId)
+        val (holderKey, record) = MdlAndEhicIssuer.parseMdlCredentialRequest(request.body)
+        val statusRef = statusAllocator.allocate("mdl", teardown)
+        val encoded = MdlAndEhicIssuer.issueMdlMdoc(
+            record = record,
+            holderDeviceKey = holderKey,
+            statusRef = statusRef,
+            issuedAt = clock.instant(),
+            issuerKey = documentSigner.keyPair,
+            issuerCert = documentSigner.signer(),
+            random = random,
+        )
+        val responseNode = JSON.createObjectNode()
+            .put("format", "mso_mdoc")
+            .put("doctype", MDL_DOC_TYPE)
+            .put("credential", B64.encodeToString(encoded.bytes()))
+        responseNode.set(
+            "status",
+            JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
+        )
+        jsonOk(responseNode)
+    } catch (failure: ProtocolFailure) {
+        extendedProtocolError(failure.reason)
+    }
+
+    private fun handleEhicIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
+        validateExtendedPostRequest(request, pathRunId)
+        val (holderKey, record) = MdlAndEhicIssuer.parseEhicCredentialRequest(request.body)
+        val statusRef = statusAllocator.allocate("ehic", teardown)
+        val sdJwt = MdlAndEhicIssuer.issueEhicSdJwt(
+            record = record,
+            holderDeviceKey = holderKey,
+            statusRef = statusRef,
+            issuedAt = clock.instant(),
+            issuerKey = documentSigner.keyPair,
+            issuerCert = documentSigner.signer(),
+            issuerIdentifier = CanonicalAttestationProfile.issuer,
+            random = random,
+        )
+        val responseNode = JSON.createObjectNode()
+            .put("format", EHIC_SD_JWT_TYP)
+            .put("vct", EHIC_VCT)
+            .put("credential", sdJwt)
+        responseNode.set(
+            "status",
+            JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
+        )
+        jsonOk(responseNode)
+    } catch (failure: ProtocolFailure) {
+        extendedProtocolError(failure.reason)
+    }
+
+    private fun validateExtendedPostRequest(request: AppRawRequest, pathRunId: String) {
+        if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
+            request.value(":authority") != "attest.bg-open-wallet.test"
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        if (pathRunId != service.runId()) {
+            throw ProtocolFailure(FailureReason.WRONG_RUN)
+        }
+        val contentType = request.value("content-type")?.substringBefore(';')?.trim()?.lowercase()
+        if (contentType != "application/json") {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        val authorization = request.value("authorization")
+            ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+        val validAuth = when {
+            authorization.startsWith("Bearer ") -> authorization.substring(7).isNotBlank()
+            authorization.startsWith("DPoP ") -> authorization.substring(5).isNotBlank() &&
+                !request.value("dpop").isNullOrBlank()
+            else -> false
+        }
+        if (!validAuth) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        if (request.body.isEmpty() || request.body.size > MAX_EXTENDED_REQUEST_BYTES) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+    }
+
+    private fun extendedProtocolError(reason: FailureReason): AppWireResponse {
+        val status = when (reason) {
+            FailureReason.WRONG_ATH -> 401
+            else -> 400
+        }
+        return jsonError(status, reason.name.lowercase())
+    }
+
+    private fun jsonOk(node: tools.jackson.databind.node.ObjectNode): AppWireResponse {
+        val bytes = Jcs.encode(node)
+        return AppWireResponse(
+            200,
+            listOf(
+                AppHeader("content-type", "application/json"),
+                AppHeader("content-length", bytes.size.toString()),
+                AppHeader("cache-control", "no-store"),
+            ),
+            bytes,
+            false,
+        )
+    }
+
+    private fun jsonError(status: Int, errorCode: String): AppWireResponse {
+        val bytes = Jcs.encode(JSON.createObjectNode().put("error", errorCode))
+        return AppWireResponse(
+            status,
+            listOf(
+                AppHeader("content-type", "application/json"),
+                AppHeader("content-length", bytes.size.toString()),
+                AppHeader("cache-control", "no-store"),
+            ),
+            bytes,
+            false,
+        )
+    }
+
+    private fun timedEndpoint(request: AppRawRequest, deadline: Long, nonce: Boolean): AppWireResponse = try {
+        if (nonce) {
+            requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
+            padded(200, service.nonce(ExactBytes(request.body)), CanonicalAttestationProfile.nonceResponseBytes)
+        } else {
+            requireHeaders(request, CanonicalAttestationProfile.credentialRequestHeaders, CanonicalAttestationProfile.credentialRequestBytes)
+            val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            if (!authorization.startsWith("DPoP ") || authorization.length <= 5) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
+            val result = service.credential(command, deadline)
+            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes)
+        }
+    } catch (failure: ProtocolFailure) {
+        paddedError(failure.reason, if (nonce) CanonicalAttestationProfile.nonceResponseBytes else CanonicalAttestationProfile.credentialResponseBytes)
+    }
+
+    private fun requireHeaders(request: AppRawRequest, expected: List<String>, bytes: Int) {
+        if (request.headers.map(AppHeader::name) != expected || request.value(":method") != "POST" || request.value(":scheme") != "https" ||
+            request.value(":authority") != "attest.bg-open-wallet.test" || request.value("content-encoding") != "bgow-pad-v1" ||
+            request.value("accept-encoding") != "bgow-pad-v1" || request.value("cache-control") != "no-store" ||
+            request.value("content-length") != bytes.toString() || request.body.size != bytes ||
+            (bytes == CanonicalAttestationProfile.credentialRequestBytes && request.value("content-type") != "application/json")
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+    }
+
+    private fun attributedFailure(path: String?, headers: List<AppHeader>): AppWireResponse? {
+        val authenticated = headers.any { it.name == "authorization" && it.value.startsWith("DPoP ") } && headers.any { it.name == "dpop" }
+        return when {
+            path == URI(service.credentialEndpoint()).rawPath && authenticated -> paddedError(FailureReason.WRONG_HEADER, CanonicalAttestationProfile.credentialResponseBytes)
+            path == URI(service.nonceEndpoint()).rawPath -> paddedError(FailureReason.WRONG_HEADER, CanonicalAttestationProfile.nonceResponseBytes)
+            else -> null
+        }
+    }
+
+    private fun padded(status: Int, body: ExactBytes, size: Int): AppWireResponse = AppWireResponse(
+        status,
+        listOf(
+            AppHeader("content-type", "application/json"),
+            AppHeader("content-encoding", "bgow-pad-v1"),
+            AppHeader("content-length", size.toString()),
+            AppHeader("cache-control", "no-store"),
+        ),
+        body.bytes(),
+        true,
+    )
+
+    private fun paddedError(reason: FailureReason, size: Int): AppWireResponse {
+        val inner = Jcs.encode(
+            JSON.createObjectNode().put(
+                "error",
+                when (reason) {
+                    FailureReason.INVALID_NONCE -> "invalid_nonce"
+                    else -> reason.name.lowercase()
+                },
+            ),
+        )
+        val status = when (reason) {
+            FailureReason.WRONG_ATH, FailureReason.WRONG_KEY -> 401
+            FailureReason.NONCE_CAPACITY -> 429
+            else -> 400
+        }
+        return padded(status, BgowPad.encode(inner, size, random), size)
+    }
+
+    private fun generic(status: Int): AppWireResponse = AppWireResponse(
+        status,
+        listOf(AppHeader("content-type", "application/json"), AppHeader("cache-control", "no-store")),
+        Jcs.encode(JSON.createObjectNode().put("error", "not_found")),
+        false,
+    )
+
+    private fun awaitResponseRelease(completedAt: Long): Long {
+        val minimum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMinimumMillis)
+        val maximum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)
+        var now = System.nanoTime()
+        while (now - completedAt < minimum) {
+            Thread.sleep(Duration.ofNanos(minimum - (now - completedAt)))
+            now = System.nanoTime()
+        }
+        if (now - completedAt > maximum) throw ReleaseDeadlineExceeded()
+        return now
+    }
+
+    private inner class FlowControl(
+        private val input: BufferedInputStream,
+        private val output: BufferedOutputStream,
+        private val deadline: Long,
+    ) {
+        private var peerInitialWindow = APP_H2_DEFAULT_WINDOW
+        private var outboundStream = APP_H2_DEFAULT_WINDOW.toLong()
+        private var outboundConnection = APP_H2_DEFAULT_WINDOW.toLong()
+        private val receiveWindow = maxOf(APP_H2_DEFAULT_WINDOW, CanonicalAttestationProfile.credentialRequestBytes)
+        private var inboundStream = receiveWindow
+        private var inboundConnection = receiveWindow
+        private var requestEnded = false
+        private var controlFrames = 0
+        private var windowUpdateFrames = 0
+
+        fun start() {
+            requireExchangeTime(deadline)
+            val preface = input.readNBytes(24)
+            if (!preface.contentEquals("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))) throw EOFException()
+            val settings = nextFrame()
+            if (settings.type != 4 || settings.flags != 0) throw EOFException()
+            applySettings(settings, initial = true)
+
+            val localSettings = ByteBuffer.allocate(12).putShort(1).putInt(0).putShort(4).putInt(receiveWindow).array()
+            writeFrame(output, 4, 0, 0, localSettings)
+            if (receiveWindow > APP_H2_DEFAULT_WINDOW) {
+                writeFrame(output, 8, 0, 0, ByteBuffer.allocate(4).putInt(receiveWindow - APP_H2_DEFAULT_WINDOW).array())
+            }
+            writeFrame(output, 4, 1, 0, ByteArray(0))
+            output.flush()
+        }
+
+        fun readStreamFrame(): Frame {
+            while (true) {
+                val frame = nextFrame()
+                if (handleControl(frame)) continue
+                trackRequest(frame)
+                return frame
+            }
+        }
+
+        fun writeResponse(response: AppWireResponse, completedAt: Long) {
+            requireExchangeTime(deadline)
+            val headers = listOf(AppHeader(":status", response.status.toString())) + response.headers
+            val headerBlock = encodeNeverIndexed(headers)
+            val releasedAt = if (response.timed) awaitResponseRelease(completedAt) else null
+            requireExchangeTime(deadline)
+            writeFrame(output, 1, 4, APP_H2_STREAM, headerBlock)
+            output.flush()
+            if (releasedAt != null) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
+            val bodySize = response.body.size
+            if (bodySize == 0) writeFrame(output, 0, 1, APP_H2_STREAM, ByteArray(0))
+            var offset = 0
+            while (offset < bodySize) {
+                val count = minOf(APP_H2_FRAME_BYTES, bodySize - offset)
+                while (outboundConnection < count || outboundStream < count) {
+                    val frame = nextFrame()
+                    if (!handleControl(frame)) {
+                        if (frame.type != 0 || requestEnded) throw EOFException()
+                        trackRequest(frame)
+                    }
+                }
+                requireExchangeTime(deadline)
+                val end = offset + count
+                writeFrame(output, 0, if (end == bodySize) 1 else 0, APP_H2_STREAM, response.body.copyOfRange(offset, end))
+                outboundConnection -= count
+                outboundStream -= count
+                offset = end
+                output.flush()
+            }
+            output.flush()
+        }
+
+        private fun nextFrame(): Frame {
+            requireExchangeTime(deadline)
+            val frame = readFrame(input)
+            requireExchangeTime(deadline)
+            return frame
+        }
+
+        private fun trackRequest(frame: Frame) {
+            if (frame.type == 0) {
+                if (frame.stream != APP_H2_STREAM || requestEnded) throw EOFException()
+                inboundStream -= frame.payload.size
+                inboundConnection -= frame.payload.size
+                if (inboundStream < 0 || inboundConnection < 0) throw EOFException()
+            }
+            if (frame.stream == APP_H2_STREAM && (frame.type == 0 || frame.type == 1) && frame.flags and 1 != 0) {
+                requestEnded = true
+            }
+        }
+
+        private fun handleControl(frame: Frame): Boolean {
+            when (frame.type) {
+                4 -> {
+                    if (++controlFrames > APP_MAX_H2_CONTROL_FRAMES) throw EOFException()
+                    if (frame.flags and 1 != 0) {
+                        if (frame.stream != 0 || frame.payload.isNotEmpty()) throw EOFException()
+                    } else {
+                        applySettings(frame)
+                        writeFrame(output, 4, 1, 0, ByteArray(0))
+                        output.flush()
+                    }
+                }
+                6 -> {
+                    if (++controlFrames > APP_MAX_H2_CONTROL_FRAMES) throw EOFException()
+                    if (frame.stream != 0 || frame.payload.size != 8) throw EOFException()
+                    if (frame.flags and 1 == 0) {
+                        writeFrame(output, 6, 1, 0, frame.payload)
+                        output.flush()
+                    }
+                }
+                8 -> {
+                    if (++windowUpdateFrames > APP_MAX_H2_WINDOW_UPDATE_FRAMES) throw EOFException()
+                    if (frame.payload.size != 4 || (frame.stream != 0 && frame.stream != APP_H2_STREAM)) throw EOFException()
+                    val increment = ByteBuffer.wrap(frame.payload).int and Int.MAX_VALUE
+                    if (increment == 0) throw EOFException()
+                    if (frame.stream == 0) {
+                        outboundConnection += increment
+                        if (outboundConnection > Int.MAX_VALUE) throw EOFException()
+                    } else {
+                        outboundStream += increment
+                        if (outboundStream > Int.MAX_VALUE) throw EOFException()
+                    }
+                }
+                3 -> {
+                    if (frame.stream != APP_H2_STREAM || frame.payload.size != 4) throw EOFException("invalid RST_STREAM")
+                    throw EOFException()
+                }
+                7 -> throw EOFException()
+                else -> return false
+            }
+            return true
+        }
+
+        private fun applySettings(frame: Frame, initial: Boolean = false) {
+            if (frame.stream != 0 || frame.payload.size % 6 != 0) throw EOFException()
+            val settings = ByteBuffer.wrap(frame.payload)
+            var headerTableSize: Int? = null
+            while (settings.hasRemaining()) {
+                val id = settings.short.toInt() and 0xffff
+                val value = settings.int
+                when (id) {
+                    1 -> headerTableSize = value
+                    2 -> if (value !in 0..1) throw EOFException()
+                    4 -> {
+                        if (value < 0) throw EOFException()
+                        outboundStream += value.toLong() - peerInitialWindow
+                        if (outboundStream > Int.MAX_VALUE) throw EOFException()
+                        peerInitialWindow = value
+                    }
+                    5 -> if (value !in APP_H2_FRAME_BYTES..0xffffff) throw EOFException()
+                }
+            }
+            if ((initial || headerTableSize != null) && headerTableSize != 0) throw EOFException()
+        }
+    }
+
+    private class ReleaseDeadlineExceeded : RuntimeException()
+
+    private data class Frame(val type: Int, val flags: Int, val stream: Int, val payload: ByteArray)
+
+    private fun readFrame(input: BufferedInputStream): Frame {
+        val header = input.readNBytes(9); if (header.size != 9) throw EOFException()
+        val length = ((header[0].toInt() and 0xff) shl 16) or ((header[1].toInt() and 0xff) shl 8) or (header[2].toInt() and 0xff)
+        if (length > APP_H2_FRAME_BYTES) throw EOFException()
+        val stream = ByteBuffer.wrap(header, 5, 4).int and 0x7fffffff
+        val payload = input.readNBytes(length); if (payload.size != length) throw EOFException()
+        return Frame(header[3].toInt() and 0xff, header[4].toInt() and 0xff, stream, payload)
+    }
+
+    private fun writeFrame(output: BufferedOutputStream, type: Int, flags: Int, stream: Int, payload: ByteArray) {
+        output.write(byteArrayOf((payload.size ushr 16).toByte(), (payload.size ushr 8).toByte(), payload.size.toByte(), type.toByte(), flags.toByte()))
+        output.write(ByteBuffer.allocate(4).putInt(stream).array())
+        output.write(payload)
+    }
+
+    private fun decodeNeverIndexed(block: ByteArray): List<AppHeader> {
+        val buffer = ByteBuffer.wrap(block)
+        val result = mutableListOf<AppHeader>()
+        while (buffer.hasRemaining()) {
+            if ((buffer.get().toInt() and 0xff) != 0x10) throw IllegalArgumentException()
+            result += AppHeader(readString(buffer), readString(buffer))
+        }
+        return result
+    }
+
+    private fun readString(buffer: ByteBuffer): String {
+        val first = buffer.get().toInt() and 0xff
+        if (first and 0x80 != 0) throw IllegalArgumentException("Huffman is prohibited")
+        var length = first and 0x7f
+        if (length == 0x7f) {
+            var shift = 0
+            while (true) {
+                require(buffer.hasRemaining() && shift <= 28) { "invalid HPACK string length" }
+                val next = buffer.get().toInt() and 0xff
+                val part = next and 0x7f
+                require(part <= (Int.MAX_VALUE - length) ushr shift) { "HPACK string length overflow" }
+                length += part shl shift
+                if (next and 0x80 == 0) break
+                shift += 7
+            }
+        }
+        require(length <= buffer.remaining()) { "HPACK string exceeds header block" }
+        val bytes = ByteArray(length)
+        buffer.get(bytes)
+        return bytes.toString(StandardCharsets.US_ASCII).also {
+            if (it.any { c -> c.code !in 0x20..0x7e }) throw IllegalArgumentException()
+        }
+    }
+
+    private fun encodeNeverIndexed(headers: List<AppHeader>): ByteArray {
+        val output = ByteArrayOutputStream()
+        headers.forEach { output.write(0x10); writeString(output, it.name); writeString(output, it.value) }
+        return output.toByteArray()
+    }
+
+    private fun writeString(output: ByteArrayOutputStream, value: String) {
+        val bytes = value.toByteArray(StandardCharsets.US_ASCII)
+        var length = bytes.size
+        if (length < 0x7f) {
+            output.write(length)
+        } else {
+            output.write(0x7f)
+            length -= 0x7f
+            while (length >= 128) {
+                output.write((length and 0x7f) or 0x80)
+                length = length ushr 7
+            }
+            output.write(length)
+        }
+        output.write(bytes)
+    }
+}
+
+private fun appTlsContext(material: TlsServerMaterial): SSLContext {
+    val certificates = material.certificateChainDer().map { der ->
+        CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream())
+    }.toTypedArray()
+    val leaf = certificates.first() as X509Certificate
+    val root = certificates.last() as X509Certificate
+    try {
+        leaf.verify(root.publicKey)
+        root.verify(root.publicKey)
+    } catch (_: Exception) {
+        throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+    }
+    if (!leaf.publicKey.encoded.contentEquals(material.keyPair.public.encoded)) {
+        throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+    }
+    val password = randomB64(32, SecureRandom()).toCharArray()
+    val store = KeyStore.getInstance("PKCS12").apply {
+        load(null, null)
+        setKeyEntry("transport", material.keyPair.private, password, certificates)
+    }
+    val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
+    return SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, null, SecureRandom()) }
 }

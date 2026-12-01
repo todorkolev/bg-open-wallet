@@ -26,6 +26,11 @@ import java.security.cert.X509Certificate
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Date
 
@@ -690,6 +695,153 @@ object MdlAndEhicIssuer {
         return root
     }
 
+    fun extendedCredentialConfigurationsMetadata(
+        runId: String,
+        issuerIdentifier: String = CanonicalAttestationProfile.issuer,
+    ): ObjectNode = JSON.createObjectNode()
+        .put("credential_issuer", issuerIdentifier)
+        .put("mdl_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/mdl-credential")
+        .put("ehic_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/ehic-credential")
+        .also { root ->
+            root.set("credential_configurations_supported", supportedCredentialConfigurationsJson())
+        }
+
+    fun parseMdlCredentialRequest(body: ByteArray): Pair<PublicJwk, MdlSourceRecord> {
+        val root = parseStrictJsonObject(body)
+        if (root.propertyNames().toSet() != setOf("holder_public_key", "mdl_record")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val holderKey = PublicJwk.from(root["holder_public_key"])
+        val recordNode = root["mdl_record"] as? ObjectNode
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val requiredFields = setOf(
+            "family_name",
+            "given_name",
+            "birth_date",
+            "issue_date",
+            "expiry_date",
+            "document_number",
+            "driving_privileges",
+        )
+        val optionalFields = setOf(
+            "issuing_country",
+            "issuing_authority",
+            "un_distinguishing_sign",
+        )
+        val presentedFields = recordNode.propertyNames().toSet()
+        if (!presentedFields.containsAll(requiredFields) || !presentedFields.all { it in requiredFields || it in optionalFields }) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val privilegesNode = recordNode["driving_privileges"]?.takeIf { it.isArray && it.size() > 0 }
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val privileges = (0 until privilegesNode.size()).map { idx ->
+            val entry = privilegesNode[idx] as? ObjectNode
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val entryKeys = entry.propertyNames().toSet()
+            val privRequired = setOf("vehicle_category_code", "issue_date", "expiry_date")
+            val privOptional = setOf("codes")
+            if (!entryKeys.containsAll(privRequired) || !entryKeys.all { it in privRequired || it in privOptional }) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            val codes = entry["codes"]?.let { codesNode ->
+                if (!codesNode.isArray) throw ProtocolFailure(FailureReason.WRONG_BODY)
+                (0 until codesNode.size()).map { cIdx ->
+                    codesNode[cIdx].requireText(FailureReason.WRONG_BODY)
+                }
+            }.orEmpty()
+            try {
+                DrivingPrivilegeRecord(
+                    vehicleCategoryCode = entry["vehicle_category_code"].requireText(FailureReason.WRONG_BODY),
+                    issueDate = parseIsoDate(entry["issue_date"].requireText(FailureReason.WRONG_BODY)),
+                    expiryDate = parseIsoDate(entry["expiry_date"].requireText(FailureReason.WRONG_BODY)),
+                    codes = codes,
+                )
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+        }
+        val record = try {
+            MdlSourceRecord(
+                familyName = recordNode["family_name"].requireText(FailureReason.WRONG_BODY),
+                givenName = recordNode["given_name"].requireText(FailureReason.WRONG_BODY),
+                birthDate = parseIsoDate(recordNode["birth_date"].requireText(FailureReason.WRONG_BODY)),
+                issueDate = parseIsoDate(recordNode["issue_date"].requireText(FailureReason.WRONG_BODY)),
+                expiryDate = parseIsoDate(recordNode["expiry_date"].requireText(FailureReason.WRONG_BODY)),
+                issuingCountry = recordNode["issuing_country"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
+                issuingAuthority = recordNode["issuing_authority"]?.requireText(FailureReason.WRONG_BODY) ?: "МВР / MVR",
+                documentNumber = recordNode["document_number"].requireText(FailureReason.WRONG_BODY),
+                drivingPrivileges = privileges,
+                unDistinguishingSign = recordNode["un_distinguishing_sign"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
+            )
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        return holderKey to record
+    }
+
+    fun parseEhicCredentialRequest(body: ByteArray): Pair<PublicJwk, EhicSourceRecord> {
+        val root = parseStrictJsonObject(body)
+        if (root.propertyNames().toSet() != setOf("holder_public_key", "ehic_record")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val holderKey = PublicJwk.from(root["holder_public_key"])
+        val recordNode = root["ehic_record"] as? ObjectNode
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val requiredFields = setOf(
+            "personal_administrative_number",
+            "document_number",
+            "date_of_issuance",
+            "date_of_expiry",
+        )
+        val optionalFields = setOf(
+            "issuing_country",
+            "issuing_authority_name",
+            "issuing_authority_id",
+        )
+        val presentedFields = recordNode.propertyNames().toSet()
+        if (!presentedFields.containsAll(requiredFields) || !presentedFields.all { it in requiredFields || it in optionalFields }) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val record = try {
+            EhicSourceRecord(
+                personalAdministrativeNumber = recordNode["personal_administrative_number"].requireText(FailureReason.WRONG_BODY),
+                issuingCountry = recordNode["issuing_country"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
+                issuingAuthorityName = recordNode["issuing_authority_name"]?.requireText(FailureReason.WRONG_BODY) ?: "НЗОК / NHIF",
+                issuingAuthorityId = recordNode["issuing_authority_id"]?.requireText(FailureReason.WRONG_BODY) ?: "BG-NHIF",
+                documentNumber = recordNode["document_number"].requireText(FailureReason.WRONG_BODY),
+                dateOfIssuance = parseIsoDate(recordNode["date_of_issuance"].requireText(FailureReason.WRONG_BODY)),
+                dateOfExpiry = parseIsoDate(recordNode["date_of_expiry"].requireText(FailureReason.WRONG_BODY)),
+            )
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        return holderKey to record
+    }
+
+    private fun parseStrictJsonObject(body: ByteArray): ObjectNode {
+        if (body.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(body.copyOf()))
+        } catch (_: CharacterCodingException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        return try {
+            JSON.readTree(body.copyOf()) as? ObjectNode
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        } catch (_: tools.jackson.core.JacksonException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+    }
+
+    private fun parseIsoDate(raw: String): LocalDate = try {
+        LocalDate.parse(raw)
+    } catch (_: DateTimeParseException) {
+        throw ProtocolFailure(FailureReason.WRONG_BODY)
+    }
+
     private fun validateIssuerSigningMaterial(issuerKey: KeyPair, issuerCert: X509Certificate, now: Instant) {
         requireP256PublicKey(issuerKey.public, FailureReason.SIGNER_UNAVAILABLE)
         requireP256PublicKey(issuerCert.publicKey, FailureReason.SIGNER_UNAVAILABLE)
@@ -864,5 +1016,26 @@ object MdlAndEhicIssuer {
         }
         node.isArray -> (0 until node.size()).map { decodeJsonClaimValue(node[it]) }
         else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
+    }
+}
+
+internal class ExtendedCredentialStatusAllocator(
+    private val runId: String,
+    private val random: SecureRandom = SecureRandom(),
+    private val shards: Int = 16,
+) {
+    private val allocated = mutableSetOf<Pair<String, Int>>()
+
+    @Synchronized
+    fun allocate(kind: String, validUntil: Instant): StatusReference {
+        repeat(256) {
+            val shard = 1 + random.nextInt(shards)
+            val uri = "https://status.bg-open-wallet.test/$kind/v1/$runId/list-$shard"
+            val idx = random.nextInt(CanonicalAttestationProfile.statusEntriesPerList)
+            if (allocated.add(uri to idx)) {
+                return StatusReference(ordinal = 0, uri = uri, index = idx, validUntil = validUntil)
+            }
+        }
+        throw ProtocolFailure(FailureReason.CONFLICT)
     }
 }

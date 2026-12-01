@@ -8,7 +8,7 @@ import struct
 import subprocess
 import xml.etree.ElementTree as ET
 
-PACKAGE = "bg.openwallet.synthetic.verifier"
+PACKAGE = "bg.openwallet.verifier"
 ACTIVITY = f"{PACKAGE}/.MainActivity"
 WINDOW_DUMP = "/data/local/tmp/bgow-verifier-window.xml"
 

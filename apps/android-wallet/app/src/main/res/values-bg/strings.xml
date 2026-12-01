@@ -614,4 +614,14 @@
     <string name="full_demo_only">Само с примерни данни</string>
     <string name="iso18013_nfc_service_description">Предаване на документ на място</string>
     <string name="iso18013_nfc_aid_group_description">ISO/IEC 18013-5 NDEF предаване</string>
+    <string name="full_peer_scan_qr">Сканирай QR код</string>
+    <string name="full_peer_stop_scan">Спри сканирането</string>
+    <string name="full_peer_radio_active">Bluetooth и NFC предаването са активни</string>
+    <string name="full_peer_radio_nfc_only">NFC предаването е активно · Bluetooth е недостъпен</string>
+    <string name="full_peer_radio_ble_only">Bluetooth е активен · NFC е недостъпен</string>
+    <string name="full_peer_radio_qr_only">QR кодът е готов · локалните радиомодули са недостъпни</string>
+    <string name="full_peer_radio_permission_required">Разрешете достъп до Bluetooth или камера за безжично предаване</string>
+    <string name="full_peer_camera_scanning">Камерата сканира за QR код…</string>
+    <string name="full_peer_camera_unavailable">Камерата е недостъпна на това устройство</string>
+    <string name="full_peer_qr_scanned">Открит е QR код за свързване</string>
 </resources>

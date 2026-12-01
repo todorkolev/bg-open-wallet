@@ -614,4 +614,14 @@
     <string name="full_demo_only">Sample data only</string>
     <string name="iso18013_nfc_service_description">In-person document handover</string>
     <string name="iso18013_nfc_aid_group_description">ISO/IEC 18013-5 NDEF handover</string>
+    <string name="full_peer_scan_qr">Scan QR code</string>
+    <string name="full_peer_stop_scan">Stop camera scan</string>
+    <string name="full_peer_radio_active">Bluetooth and NFC handover active</string>
+    <string name="full_peer_radio_nfc_only">NFC handover active · Bluetooth unavailable</string>
+    <string name="full_peer_radio_ble_only">Bluetooth active · NFC unavailable</string>
+    <string name="full_peer_radio_qr_only">QR code ready · local radios unavailable</string>
+    <string name="full_peer_radio_permission_required">Grant Bluetooth or camera permission for wireless handover</string>
+    <string name="full_peer_camera_scanning">Camera scanning for engagement QR…</string>
+    <string name="full_peer_camera_unavailable">Camera unavailable on this device</string>
+    <string name="full_peer_qr_scanned">QR engagement code detected</string>
 </resources>

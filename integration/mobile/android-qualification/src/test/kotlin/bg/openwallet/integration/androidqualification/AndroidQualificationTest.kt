@@ -71,7 +71,7 @@ private val regressions = listOf(
             "build.gradle.kts",
             "settings.gradle.kts",
             "src/main/AndroidManifest.xml",
-            "src/main/kotlin/bg/openwallet/synthetic/verifier/MainActivity.kt",
+            "src/main/kotlin/bg/openwallet/verifier/MainActivity.kt",
         )) {
             checkThat(Files.isRegularFile(verifierRoot.resolve(required)), "VERIFIER_ANDROID_BUILD_INPUT_MISSING:$required")
         }

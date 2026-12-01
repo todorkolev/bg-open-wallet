@@ -7,20 +7,29 @@ import bg.openwallet.infra.keys.TypedKeyBroker
 class ValidationService private constructor(
     private val statusKeyResolver: ((String, String) -> StatusVerificationKey?)?,
     private val pidSdJwtIssuerTrust: PidSdJwtIssuerTrust?,
+    private val minimumKeyAssurance: MinimumKeyAssurance,
 ) {
     private val crlHeads = CrlHeads()
 
-    constructor() : this(null, null)
+    constructor() : this(null, null, MinimumKeyAssurance.HIGH)
+
+    constructor(minimumKeyAssurance: MinimumKeyAssurance) : this(null, null, minimumKeyAssurance)
 
     /** Read-only OPS-KEYS adapter for the broker's immutable signing key versions. */
-    constructor(broker: TypedKeyBroker) : this({ logicalId, kid ->
+    constructor(
+        broker: TypedKeyBroker,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
+    ) : this({ logicalId, kid ->
         broker.signingPublicKeys(logicalId)[kid]?.let { spki ->
             // This broker provisions one immutable signing version per logical ID.
             broker.status(logicalId)?.let { StatusVerificationKey(spki, it) }
         }
-    }, null)
+    }, null, minimumKeyAssurance)
 
-    constructor(pidSdJwtIssuerTrust: PidSdJwtIssuerTrust) : this(null, pidSdJwtIssuerTrust)
+    constructor(
+        pidSdJwtIssuerTrust: PidSdJwtIssuerTrust,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
+    ) : this(null, pidSdJwtIssuerTrust, minimumKeyAssurance)
 
     fun validate(request: ValidationRequest): ValidationReport {
         val context = request.context
@@ -40,8 +49,8 @@ class ValidationService private constructor(
                 is StatusTrustTimeRequest -> StatusTrustTimeEngine.validate(
                     request, budget, statusKeyResolver,
                 )
-                is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
-                is PoaRequest -> PoaEngine.validate(request, budget)
+                is WiaKaRequest -> WalletAttestationEngine.validate(request, budget, minimumKeyAssurance)
+                is PoaRequest -> PoaEngine.validate(request, budget, minimumKeyAssurance)
                 is MdocRequest -> MdocEngine.validate(request, budget, crlHeads, statusKeyResolver)
                 is SdJwtRequest -> SdJwtEngine.validate(request, budget, resolvePidIssuerTrust(request.issuerTrust))
                 is PadesRequest -> PadesEngine.validate(request, budget, crlHeads)

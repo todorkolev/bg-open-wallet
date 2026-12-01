@@ -48,7 +48,7 @@ val selfCareTlsSpkiSha256 = providers.gradleProperty("bgowSelfCareTlsSpkiSha256"
 }.orElse("")
 
 android {
-    namespace = "bg.openwallet.synthetic.wallet"
+    namespace = "bg.openwallet.wallet"
     compileSdk = 37
     buildToolsVersion = walletBuildTools
 
@@ -179,17 +179,17 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         )
         val required = setOf(
             "Lbg/openwallet/wallet/ProductionWalletEntrypoint;",
-            "Lbg/openwallet/synthetic/wallet/WalletGatewayFactory;",
-            "Lbg/openwallet/synthetic/wallet/AndroidKeystorePhysicalBridge;",
-            "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
-            "Lbg/openwallet/synthetic/wallet/PlatformRecoveryRegistrar;",
-            "Lbg/openwallet/synthetic/wallet/net/LiveWalletHttpGateway;",
-            "Lbg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage;",
-            "Lbg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver;",
+            "Lbg/openwallet/wallet/WalletGatewayFactory;",
+            "Lbg/openwallet/wallet/AndroidKeystorePhysicalBridge;",
+            "Lbg/openwallet/wallet/AndroidHardwareKeyStore;",
+            "Lbg/openwallet/wallet/PlatformRecoveryRegistrar;",
+            "Lbg/openwallet/wallet/net/LiveWalletHttpGateway;",
+            "Lbg/openwallet/wallet/storage/EncryptedWalletStorage;",
+            "Lbg/openwallet/wallet/zkp/LongfellowAndroidProver;",
         )
         val classes = mutableSetOf<String>()
         val fields = mutableSetOf<Pair<String, String>>()
-        val liveGateway = "Lbg/openwallet/synthetic/wallet/net/LiveWalletHttpGateway;"
+        val liveGateway = "Lbg/openwallet/wallet/net/LiveWalletHttpGateway;"
         val hits = mutableSetOf<String>()
         ZipFile(apk).use { zip ->
             val dexFiles = zip.entries().asSequence()
@@ -215,11 +215,11 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         check(hits.isEmpty()) { "Forbidden production DEX markers: ${hits.sorted().joinToString()}" }
         check(classes.containsAll(required)) { "Missing production class definitions: ${required - classes}" }
         check(fields.containsAll(setOf(
-            "physicalWalletKeys" to "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
-            "recoveryRegistrar" to "Lbg/openwallet/synthetic/wallet/net/LiveRecoveryRegistrar;",
-            "fullSelfCareRegistrar" to "Lbg/openwallet/synthetic/wallet/net/LiveRecoveryRegistrar;",
+            "physicalWalletKeys" to "Lbg/openwallet/wallet/AndroidHardwareKeyStore;",
+            "recoveryRegistrar" to "Lbg/openwallet/wallet/net/LiveRecoveryRegistrar;",
+            "fullSelfCareRegistrar" to "Lbg/openwallet/wallet/net/LiveRecoveryRegistrar;",
             "signingKeys" to "Lbg/openwallet/androidwallet/PhysicalAndroidKeyBridge;",
-            "ageProver" to "Lbg/openwallet/synthetic/wallet/zkp/AgePredicateProver;",
+            "ageProver" to "Lbg/openwallet/wallet/zkp/AgePredicateProver;",
         ))) { "Missing hardware keys, passkey recovery, physical signing or native proof wiring in the live gateway: $fields" }
 
         val manifest = xmlTree(apk, "AndroidManifest.xml")

@@ -3,7 +3,7 @@ plugins {
 }
 
 configure<com.android.build.api.dsl.LibraryExtension> {
-    namespace = "bg.openwallet.synthetic.verifier.proximity"
+    namespace = "bg.openwallet.verifier.proximity"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 

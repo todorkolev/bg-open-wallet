@@ -44,6 +44,16 @@ data class CredentialCommand(
     val configurations: List<String>,
     val proof: String,
 )
+data class BatchCredentialCommand(
+    val runId: String,
+    val endpoint: String,
+    val accessToken: String,
+    val dpop: String,
+    val clientAttestation: String,
+    val configuration: PidConfiguration,
+    val nonce: String,
+    val holderPublicKeys: List<PublicJwk>,
+)
 data class ActivationChallenge(val requestId: String, val challenge: String, val orderedPairDigest: String, val expiresAt: Instant)
 data class ActivationCommand(val runId: String, val issuanceId: String, val endpoint: String, val idempotencyKey: String, val proofs: List<String>)
 data class FlowMetrics(val par: Int, val token: Int, val nonce: Int, val mdocCredential: Int, val sdJwtCredential: Int)
@@ -113,6 +123,10 @@ class PidIssuanceService(
     private val certificateVerifier = PidCertificateVerifier(
         attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
     )
+    private val batchEngine: PidBatchIssuanceEngine by lazy {
+        PidBatchIssuanceEngine(mdocIssuer, sdJwtIssuer, activeRunId, clock)
+    }
+    private val batchUsedDpop = mutableSetOf<String>()
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
@@ -841,7 +855,91 @@ class PidIssuanceService(
 
     @Synchronized fun metrics(): FlowMetrics = metrics.copy()
 
+    @Synchronized fun verifyBatchJwtProof(compact: String): Pair<PublicJwk, String> {
+        val jws = Jose.decode(compact)
+        val alg = jws.header["alg"].requireText(FailureReason.WRONG_HEADER)
+        val typ = jws.header["typ"].requireText(FailureReason.WRONG_HEADER)
+        if (alg != "ES256" || typ != CanonicalPidProfile.credentialProofType) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        val jwkNode = jws.header["jwk"] ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val jwk = try {
+            PublicJwk.from(jwkNode)
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        Jose.verify(jws, jwk.publicKey())
+        Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) {
+            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        }
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val now = clock.instant()
+        if (issuedAt.isBefore(now.minusSeconds(60)) || issuedAt.isAfter(now.plusSeconds(5))) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
+        val nonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
+        if (nonce.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        return jwk to nonce
+    }
+
+    @Synchronized fun issueBatchCredential(command: BatchCredentialCommand): PidBatchResponse {
+        requireAdmissionOpen()
+        requireRun(command.runId)
+        if (command.endpoint != batchCredentialEndpoint(command.runId)) {
+            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        }
+        val transaction = store.findByAccessToken(command.accessToken)
+            ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+        if (transaction.state !in setOf(PairState.READY_TO_ISSUE, PairState.ACTIVE)) {
+            throw ProtocolFailure(FailureReason.PENDING)
+        }
+        if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
+        val dpopReservation = Jose.verifyDpop(
+            command.dpop,
+            "POST",
+            command.endpoint,
+            clock.instant(),
+            transaction.dpopJkt,
+            command.accessToken,
+            store::replaySeen,
+        )
+        val dpopReplayKey = "${dpopReservation.keyThumbprint}:${dpopReservation.jti}"
+        if (dpopReplayKey in batchUsedDpop) throw ProtocolFailure(FailureReason.REPLAY)
+        if (command.clientAttestation != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val wia = certificateVerifier.verifyWia(command.clientAttestation, command.runId)
+        val nonceState = store.loadNonce(command.nonce)
+            ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (nonceState.used || !clock.instant().isBefore(nonceState.expiresAt)) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
+        val ecKeys = command.holderPublicKeys.map { jwk ->
+            if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            if (jwk.thumbprint() == transaction.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
+            jwk.publicKey() as? java.security.interfaces.ECPublicKey
+                ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        val record = transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val response = batchEngine.issueBatch(
+            record,
+            PidBatchRequest(
+                transactionId = transaction.issuanceId,
+                format = command.configuration,
+                holderPublicKeys = ecKeys,
+                wiaThumbprint = wia.key.thumbprint(),
+                dpopThumbprint = transaction.dpopJkt,
+                nonce = command.nonce,
+            ),
+        )
+        batchUsedDpop.add(dpopReplayKey)
+        return response
+    }
+
     fun activationEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-pair-activation"
+    fun batchCredentialEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-batch-credential"
     fun credentialEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.credentialEndpointTemplate, runId)
     fun nonceEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.nonceEndpointTemplate, runId)
     fun oauthEndpoint(runId: String, leaf: String): String = when (leaf) {

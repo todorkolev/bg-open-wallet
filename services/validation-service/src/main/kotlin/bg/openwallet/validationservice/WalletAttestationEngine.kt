@@ -5,8 +5,23 @@ import java.nio.charset.StandardCharsets
 import java.security.cert.X509Certificate
 import java.time.Instant
 
+enum class MinimumKeyAssurance(val wireValue: String, val rank: Int) {
+    BASIC("iso_18045_basic", 1),
+    ENHANCED_BASIC("iso_18045_enhanced-basic", 2),
+    MODERATE("iso_18045_moderate", 3),
+    HIGH("iso_18045_high", 4);
+
+    companion object {
+        fun parseOrNull(value: String): MinimumKeyAssurance? = entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 internal object WalletAttestationEngine {
-    fun validate(request: WiaKaRequest, budget: Budget): List<ValidationFinding> {
+    fun validate(
+        request: WiaKaRequest,
+        budget: Budget,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
+    ): List<ValidationFinding> {
         budget.check()
         requireUse(request.useState)
         val signerTrust = requireSignerTrust(request.signerTrust)
@@ -27,7 +42,9 @@ internal object WalletAttestationEngine {
             FindingCode.EXPIRED, ValidationObservation.TIME_INVALID, "WIA expired")
         val wiaStatusExpiry = statusExpiry(wia.payload.obj("client_status"))
 
-        val ka = validateKa(request.kaJwt, root, request.expectedNonce, request.expectedKeyCount, now, signerTrust)
+        val ka = validateKa(
+            request.kaJwt, root, request.expectedNonce, request.expectedKeyCount, now, signerTrust, minimumKeyAssurance,
+        )
         val kaStatusExpiry = statusExpiry(ka.payload.obj("key_storage_status"))
         val exactStatusExpiry = minOf(request.teardown.plusSeconds(31L * 86_400), request.statusRootNotAfter)
         requireRule(wiaStatusExpiry == exactStatusExpiry && kaStatusExpiry == exactStatusExpiry,
@@ -51,6 +68,7 @@ internal object WalletAttestationEngine {
         expectedKeyCount: Int,
         now: Instant,
         signerTrust: WalletAttestationSignerTrust,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
     ): KaValidation {
         val ka = decodeJws(compact)
         verifyAttestation(ka, "key-attestation+jwt", root, now, signerTrust.kaSpkis)
@@ -71,8 +89,8 @@ internal object WalletAttestationEngine {
         requireRule(keys.map { Digests.sha256Hex(bg.openwallet.infra.keys.CanonicalJson.bytes(it)) }.distinct().size == keys.size,
             FindingDimension.BINDING, FindingCode.KEY_COUNT, ValidationObservation.BINDING_INVALID,
             "KA attested keys are not distinct")
-        exactStringArray(ka.payload, "key_storage", "iso_18045_high")
-        exactStringArray(ka.payload, "user_authentication", "iso_18045_high")
+        requireAssuranceArray(ka.payload, "key_storage", minimumKeyAssurance)
+        requireAssuranceArray(ka.payload, "user_authentication", minimumKeyAssurance)
         return KaValidation(ka.payload, keys)
     }
 
@@ -105,9 +123,11 @@ internal object WalletAttestationEngine {
         return epoch(node.integer("exp"), "status reference exp")
     }
 
-    private fun exactStringArray(node: JsonObject, name: String, value: String) {
-        requireRule(node.array(name).strings() == listOf(value), FindingDimension.POLICY, FindingCode.WRONG_PROFILE,
-            ValidationObservation.POLICY_INVALID, "$name profile mismatch")
+    private fun requireAssuranceArray(node: JsonObject, name: String, minimumKeyAssurance: MinimumKeyAssurance) {
+        val values = node.array(name).strings()
+        val parsed = values.singleOrNull()?.let(MinimumKeyAssurance::parseOrNull)
+        requireRule(parsed != null && parsed.rank >= minimumKeyAssurance.rank, FindingDimension.POLICY,
+            FindingCode.WRONG_PROFILE, ValidationObservation.POLICY_INVALID, "$name profile mismatch")
     }
 
     private fun requireUse(state: OneUseState) {
@@ -128,7 +148,11 @@ private fun requireSignerTrust(trust: WalletAttestationSignerTrust?): WalletAtte
         "admitted wallet attestation signers unavailable")
 
 internal object PoaEngine {
-    fun validate(request: PoaRequest, budget: Budget): List<ValidationFinding> {
+    fun validate(
+        request: PoaRequest,
+        budget: Budget,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
+    ): List<ValidationFinding> {
         budget.check()
         when (request.useState) {
             OneUseState.FRESH -> Unit
@@ -139,7 +163,8 @@ internal object PoaEngine {
         }
         val root = parseCertificate(request.trustedRootDer)
         val ka = WalletAttestationEngine.validateKa(request.kaJwt, root, request.expectedNonce,
-            request.expectedKeyCount, request.context.validatedAt, requireSignerTrust(request.signerTrust))
+            request.expectedKeyCount, request.context.validatedAt, requireSignerTrust(request.signerTrust),
+            minimumKeyAssurance)
         val proof = decodeJws(request.proofJwt)
         proof.header.exact("alg", "jwk", "key_attestation", "typ")
         requireRule(proof.header.string("alg") == "ES256", FindingDimension.SIGNATURE, FindingCode.WRONG_ALGORITHM,

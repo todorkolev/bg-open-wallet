@@ -3,15 +3,12 @@ package bg.openwallet.wallet
 import android.app.Application
 import bg.openwallet.androidwallet.CatalogueCheckpointStore
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
-import bg.openwallet.synthetic.wallet.AndroidHardwareKeyStore
-import bg.openwallet.synthetic.wallet.PlatformSigningPrompt
-import bg.openwallet.synthetic.wallet.WalletGatewayFactory
-import bg.openwallet.synthetic.wallet.gateway.WalletFlowGateway
-import bg.openwallet.synthetic.wallet.net.LiveActivationStateStore
-import bg.openwallet.synthetic.wallet.net.LiveDeferredMembership
-import bg.openwallet.synthetic.wallet.net.LiveSettings
-import bg.openwallet.synthetic.wallet.net.LiveWalletHttpGateway
-import bg.openwallet.synthetic.wallet.zkp.AgePredicateProver
+import bg.openwallet.wallet.gateway.WalletFlowGateway
+import bg.openwallet.wallet.net.LiveActivationStateStore
+import bg.openwallet.wallet.net.LiveDeferredMembership
+import bg.openwallet.wallet.net.LiveSettings
+import bg.openwallet.wallet.net.LiveWalletHttpGateway
+import bg.openwallet.wallet.zkp.AgePredicateProver
 
 /** Production-package entrypoint exposing the live wallet HTTP gateway cleanly under `bg.openwallet.wallet`. */
 class ProductionWalletEntrypoint internal constructor(

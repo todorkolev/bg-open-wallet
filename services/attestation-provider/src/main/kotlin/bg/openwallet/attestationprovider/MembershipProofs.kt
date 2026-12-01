@@ -76,6 +76,7 @@ internal class MembershipProofs(
     private val walletStatus: MembershipWalletStatus,
     private val runId: String,
     private val teardown: Instant,
+    private val minimumKeyAssurance: AttestationKeyAssurance = AttestationKeyAssurance.HIGH,
 ) {
     fun token(compact: String, now: Instant): MembershipToken = guarded(MembershipFailure.INVALID_TOKEN) {
         val token = Jose.decode(compact)
@@ -161,8 +162,7 @@ internal class MembershipProofs(
                 check(iat in now.minusSeconds(60)..now.plusSeconds(5) && exp > maxOf(iat, now) && exp <= iat.plusSeconds(900))
                 check(ka.payload.memberText("certification") == CanonicalAttestationProfile.kaCertificationUri &&
                     listOf("key_storage", "user_authentication").all { field ->
-                        val values = ka.payload[field]
-                        values.isArray && values.size() == 1 && values[0].asString() == "iso_18045_high"
+                        satisfiesKeyAssurance(ka.payload[field], minimumKeyAssurance)
                     })
                 statuses += walletStatus(ka.payload["key_storage_status"], CanonicalAttestationProfile.kaStatusUriTemplate, now)
                 Triple(nonce, holder, exp)

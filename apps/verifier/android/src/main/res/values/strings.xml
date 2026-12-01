@@ -56,4 +56,10 @@
     <string name="hide_protocol_details">Скрий техническите подробности</string>
     <string name="verifier_role">Проверяващ</string>
     <string name="age_badge">18+</string>
+    <string name="radio_scan_start">Слушай за NFC / BLE портфейл</string>
+    <string name="radio_scan_stop">Спри NFC / BLE сканирането</string>
+    <string name="radio_status_scanning">Готовност за NFC докосване и Bluetooth LE…</string>
+    <string name="radio_status_connected">Установена е BLE GATT връзка с портфейла</string>
+    <string name="radio_status_permission_required">Разрешете достъп до Bluetooth и камера за сканиране</string>
+    <string name="radio_status_unavailable">NFC или Bluetooth радиото не е налично на това устройство</string>
 </resources>

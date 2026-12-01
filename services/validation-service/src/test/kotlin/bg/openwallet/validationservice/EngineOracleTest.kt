@@ -303,8 +303,101 @@ internal fun wiaKaEngineKat() {
     check(runCatching {
         WalletAttestationSignerTrust(listOf(chain.leafPair.public.encoded), listOf(chain.leafPair.public.encoded))
     }.exceptionOrNull() is IllegalArgumentException)
+    keyAssurancePolicyKat(fixture)
     println("ATTACKED WIA/KA red=${red.findings.single().code} no_hyphen_ts3_erratum=true " +
         "indeterminate=${unavailableReplayState.findings.single().observation}")
+}
+
+private fun keyAssurancePolicyKat(fixture: WalletFixture) {
+    fun kaWithAssurance(keyStorage: List<String>, userAuthentication: List<String> = keyStorage): ByteArray =
+        Oracle.jws(
+            mapOf("alg" to "ES256", "typ" to "key-attestation+jwt", "x5c" to Oracle.x5c(fixture.kaLeaf)),
+            fixture.kaPayload + mapOf(
+                "key_storage" to keyStorage,
+                "user_authentication" to userAuthentication,
+            ),
+            fixture.kaPair,
+        )
+
+    fun validateWith(service: ValidationService, ka: ByteArray): ValidationReport =
+        service.validate(WiaKaRequest(
+            context("wia-ka-v1"), fixture.wia, ka, fixture.chain.root.encoded, CLIENT, NONCE,
+            NOW.plusSeconds(86_400), fixture.teardown, fixture.statusRootNotAfter, 1, OneUseState.FRESH, fixture.signerTrust,
+        ))
+
+    val basicKa = kaWithAssurance(listOf("iso_18045_basic"))
+    val enhancedBasicKa = kaWithAssurance(listOf("iso_18045_enhanced-basic"))
+    val moderateKa = kaWithAssurance(listOf("iso_18045_moderate"))
+    val highKa = kaWithAssurance(listOf("iso_18045_high"))
+    val unknownKa = kaWithAssurance(listOf("unknown"))
+    val emptyKa = kaWithAssurance(emptyList())
+    val multiKa = kaWithAssurance(listOf("iso_18045_moderate", "iso_18045_high"))
+    val mixedHighModerateKa = kaWithAssurance(listOf("iso_18045_high"), listOf("iso_18045_moderate"))
+    val mixedModerateEnhancedKa = kaWithAssurance(listOf("iso_18045_moderate"), listOf("iso_18045_enhanced-basic"))
+    val mixedEnhancedModerateKa = kaWithAssurance(listOf("iso_18045_enhanced-basic"), listOf("iso_18045_moderate"))
+
+    // Production StrongBox / Secure Enclave policy: MODERATE accepts moderate and high, rejects lower/unknown/malformed.
+    val moderatePolicy = ValidationService(MinimumKeyAssurance.MODERATE)
+    expect(validateWith(moderatePolicy, moderateKa), ValidationOutcome.VALID)
+    expect(validateWith(moderatePolicy, highKa), ValidationOutcome.VALID)
+    expect(validateWith(moderatePolicy, mixedHighModerateKa), ValidationOutcome.VALID)
+    expect(validateWith(moderatePolicy, enhancedBasicKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, basicKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, unknownKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, emptyKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, multiKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, mixedModerateEnhancedKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(moderatePolicy, mixedEnhancedModerateKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+
+    // TEE policy: ENHANCED_BASIC accepts enhanced-basic, moderate, high; rejects basic and unknown.
+    val enhancedBasicPolicy = ValidationService(MinimumKeyAssurance.ENHANCED_BASIC)
+    expect(validateWith(enhancedBasicPolicy, enhancedBasicKa), ValidationOutcome.VALID)
+    expect(validateWith(enhancedBasicPolicy, moderateKa), ValidationOutcome.VALID)
+    expect(validateWith(enhancedBasicPolicy, highKa), ValidationOutcome.VALID)
+    expect(validateWith(enhancedBasicPolicy, basicKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(enhancedBasicPolicy, unknownKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+
+    // Default / certified Remote HSM WSCD policy: HIGH accepts ONLY iso_18045_high.
+    for (highPolicy in listOf(ValidationService(), ValidationService(MinimumKeyAssurance.HIGH))) {
+        expect(validateWith(highPolicy, highKa), ValidationOutcome.VALID)
+        expect(validateWith(highPolicy, moderateKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+        expect(validateWith(highPolicy, enhancedBasicKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+        expect(validateWith(highPolicy, basicKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+        expect(validateWith(highPolicy, mixedHighModerateKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    }
+
+    // BASIC policy accepts all valid ISO 18045 levels and still rejects unknown/empty/multi-element arrays.
+    val basicPolicy = ValidationService(MinimumKeyAssurance.BASIC)
+    expect(validateWith(basicPolicy, basicKa), ValidationOutcome.VALID)
+    expect(validateWith(basicPolicy, enhancedBasicKa), ValidationOutcome.VALID)
+    expect(validateWith(basicPolicy, moderateKa), ValidationOutcome.VALID)
+    expect(validateWith(basicPolicy, highKa), ValidationOutcome.VALID)
+    expect(validateWith(basicPolicy, unknownKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(basicPolicy, emptyKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(validateWith(basicPolicy, multiKa), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+
+    // PoA engine also enforces the configured minimum key assurance policy.
+    val poaFixture = walletFixture(30)
+    fun poaRequestWith(level: String): PoaRequest {
+        val ka = Oracle.jws(
+            mapOf("alg" to "ES256", "typ" to "key-attestation+jwt", "x5c" to Oracle.x5c(poaFixture.kaLeaf)),
+            poaFixture.kaPayload + mapOf("key_storage" to listOf(level), "user_authentication" to listOf(level)),
+            poaFixture.kaPair,
+        )
+        val proofHeader = mapOf(
+            "alg" to "ES256", "jwk" to poaFixture.keys.first(),
+            "key_attestation" to ka.toString(StandardCharsets.US_ASCII),
+            "typ" to "openid4vci-proof+jwt",
+        )
+        val proof = Oracle.jws(proofHeader, mapOf("aud" to AUDIENCE, "iat" to NOW.epochSecond, "nonce" to NONCE),
+            poaFixture.targetPairs.first())
+        return PoaRequest(context("openid4vci-proof+jwt"), proof, ka, poaFixture.chain.root.encoded,
+            AUDIENCE, NONCE, 30, OneUseState.FRESH, poaFixture.signerTrust)
+    }
+    expect(moderatePolicy.validate(poaRequestWith("iso_18045_moderate")), ValidationOutcome.VALID)
+    expect(moderatePolicy.validate(poaRequestWith("iso_18045_high")), ValidationOutcome.VALID)
+    expect(moderatePolicy.validate(poaRequestWith("iso_18045_enhanced-basic")), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
+    expect(ValidationService().validate(poaRequestWith("iso_18045_moderate")), ValidationOutcome.INVALID, FindingCode.WRONG_PROFILE)
 }
 
 internal fun poaEngineKat() {

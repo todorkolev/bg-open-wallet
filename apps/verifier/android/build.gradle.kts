@@ -4,13 +4,21 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val runSuffix = providers.gradleProperty("bgowRunSuffix")
+val verifierApplicationId = runSuffix.map { suffix ->
+    require(suffix.matches(Regex("[0-9a-f]{32}"))) {
+        "bgowRunSuffix must be the 32 lowercase hexadecimal digits of the run-scoped identity."
+    }
+    "bg.openwallet.synthetic.r$suffix.verifier"
+}.orElse("bg.openwallet.verifier")
+
 android {
-    namespace = "bg.openwallet.synthetic.verifier"
+    namespace = "bg.openwallet.verifier"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "bg.openwallet.synthetic.verifier"
+        applicationId = verifierApplicationId.get()
         minSdk = 29
         targetSdk = 37
         versionCode = 1

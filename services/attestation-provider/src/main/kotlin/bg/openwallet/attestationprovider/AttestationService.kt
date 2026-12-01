@@ -19,6 +19,28 @@ import java.util.Date
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
+enum class AttestationKeyAssurance(val wireValue: String, val rank: Int) {
+    BASIC("iso_18045_basic", 1),
+    ENHANCED_BASIC("iso_18045_enhanced-basic", 2),
+    MODERATE("iso_18045_moderate", 3),
+    HIGH("iso_18045_high", 4);
+
+    fun acceptedWireValues(): List<String> = entries.filter { it.rank >= rank }.map { it.wireValue }
+
+    companion object {
+        fun parseOrNull(value: String): AttestationKeyAssurance? = entries.firstOrNull { it.wireValue == value }
+    }
+}
+
+internal fun satisfiesKeyAssurance(
+    node: tools.jackson.databind.JsonNode?,
+    minimumKeyAssurance: AttestationKeyAssurance,
+): Boolean {
+    if (node == null || !node.isArray || node.size() != 1 || node[0] !is StringNode) return false
+    val parsed = AttestationKeyAssurance.parseOrNull(node[0].asString()) ?: return false
+    return parsed.rank >= minimumKeyAssurance.rank
+}
+
 internal class AttestationService(
     private val runId: String,
     private val clock: Clock,
@@ -36,6 +58,7 @@ internal class AttestationService(
     private val random: SecureRandom = SecureRandom(),
     admittedKaSignerSpkiSha256: Set<String> = emptySet(),
     private val upstreamStatusResolver: UpstreamStatusResolver = UnavailableUpstreamStatusResolver,
+    private val minimumKeyAssurance: AttestationKeyAssurance = AttestationKeyAssurance.HIGH,
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
@@ -45,10 +68,11 @@ internal class AttestationService(
     fun credentialEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.credentialEndpointTemplate, runId)
 
     fun metadata(): ExactBytes {
+        val acceptedAssurances = minimumKeyAssurance.acceptedWireValues()
         val proof = linkedMapOf("proof_signing_alg_values_supported" to listOf("ES256"),
-            "key_attestations_required" to linkedMapOf("key_storage" to listOf("iso_18045_high"),
+            "key_attestations_required" to linkedMapOf("key_storage" to acceptedAssurances,
                 "preferred_key_storage_status_period" to CanonicalAttestationProfile.preferredStatusPeriod,
-                "user_authentication" to listOf("iso_18045_high")))
+                "user_authentication" to acceptedAssurances))
         val row = linkedMapOf("cryptographic_binding_methods_supported" to listOf("jwk"),
             "credential_signing_alg_values_supported" to listOf(-7), "doctype" to CanonicalAttestationProfile.docType,
             "format" to "mso_mdoc", "proof_types_supported" to linkedMapOf("attestation" to proof, "jwt" to proof),
@@ -321,12 +345,8 @@ internal class AttestationService(
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        val keyStorage = ka.payload["key_storage"]
-        val userAuthentication = ka.payload["user_authentication"]
-        if (!keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
-            keyStorage[0].asString() != "iso_18045_high" ||
-            !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
-            userAuthentication[0].asString() != "iso_18045_high") {
+        if (!satisfiesKeyAssurance(ka.payload["key_storage"], minimumKeyAssurance) ||
+            !satisfiesKeyAssurance(ka.payload["user_authentication"], minimumKeyAssurance)) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         if (ka.payload["certification"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.kaCertificationUri) {

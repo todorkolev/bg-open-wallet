@@ -1791,9 +1791,13 @@ fun main(args: Array<String>) {
             null -> {
                 TESTS.forEach { (name, test) -> test(); println("PASS $name") }
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
+                runKeyAssurancePolicyTests(); println("PASS key-assurance-policy")
             }
             "mdl-and-ehic-backend-issuance" -> {
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
+            }
+            "key-assurance-policy" -> {
+                runKeyAssurancePolicyTests(); println("PASS key-assurance-policy")
             }
             else -> (TESTS[selected] ?: error("unknown test: $selected"))().also { println("PASS $selected") }
         }

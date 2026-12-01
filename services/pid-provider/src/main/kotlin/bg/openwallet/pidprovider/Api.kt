@@ -335,6 +335,211 @@ class PidController @Autowired constructor(
             } }
     }
 
+    @RequestMapping("/openid4vci/{runId}/pid-batch-credential")
+    fun batchCredential(
+        @PathVariable runId: String,
+        exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<Map<String, Any>>> {
+        val endpoint = requestEndpoint(exchange)
+        val method = exchange.request.method.name()
+        val rawQuery = exchange.request.uri.rawQuery
+        val authorization = exactHeader(exchange, HttpHeaders.AUTHORIZATION)
+        val dpop = exactHeader(exchange, "DPoP")
+        val clientAttestation = exactHeader(exchange, "OAuth-Client-Attestation")
+        val contentTypeHeader = exactHeader(exchange, HttpHeaders.CONTENT_TYPE)
+        val acceptValues = exchange.request.headers[HttpHeaders.ACCEPT]
+        val acceptHeader = acceptValues?.singleOrNull()
+        val hasContentEncoding = exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null
+        val hasCookie = exchange.request.headers[HttpHeaders.COOKIE] != null
+        val transferEncodingValues = exchange.request.headers[HttpHeaders.TRANSFER_ENCODING]
+        val transferEncoding = transferEncodingValues?.singleOrNull()
+        val contentLengthValues = exchange.request.headers[HttpHeaders.CONTENT_LENGTH]
+        val declaredLength = contentLengthValues?.singleOrNull()?.toLongOrNull()
+
+        return Mono.fromCallable {
+            if (method != "POST" || rawQuery != null) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            if (authorization == null || !authorization.startsWith("DPoP ") || authorization.length <= 5) {
+                throw ProtocolFailure(FailureReason.WRONG_ATH)
+            }
+            if (dpop.isNullOrBlank() || clientAttestation.isNullOrBlank()) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (contentTypeHeader != MediaType.APPLICATION_JSON_VALUE ||
+                (acceptValues != null && acceptHeader != MediaType.APPLICATION_JSON_VALUE && acceptHeader != MediaType.ALL_VALUE) ||
+                hasContentEncoding ||
+                hasCookie ||
+                (transferEncodingValues != null && (transferEncoding == null || !transferEncoding.equals("chunked", ignoreCase = true)))
+            ) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            if (contentLengthValues != null && (declaredLength == null || declaredLength < 0L)) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            if (declaredLength != null && declaredLength > MAX_CREDENTIAL_REQUEST_BYTES) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            authorization.substring(5)
+        }.subscribeOn(Schedulers.boundedElastic()).flatMap { accessToken ->
+            exactBodyBytes(exchange, MAX_CREDENTIAL_REQUEST_BYTES).flatMap { requestBytes ->
+                blocking {
+                    requireUtf8(requestBytes) { throw ProtocolFailure(it) }
+                    val request = try {
+                        STRICT_JSON.readTree(requestBytes.copyOf()) as? ObjectNode
+                            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    } catch (_: tools.jackson.core.JacksonException) {
+                        throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    }
+                    val configurationId = (request["credential_configuration_id"] as? StringNode)?.asString()
+                        ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    val configuration = when (configurationId) {
+                        "bgow_pid_mdoc", CanonicalPidProfile.mdoc.configurationId -> PidConfiguration.MDOC
+                        "bgow_pid_sd_jwt", CanonicalPidProfile.sdJwt.configurationId -> PidConfiguration.SD_JWT
+                        else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    }
+                    val (nonce, holderKeys) = parseBatchCredentialPayload(request)
+                    val issued = service.issueBatchCredential(
+                        BatchCredentialCommand(
+                            runId = runId,
+                            endpoint = endpoint,
+                            accessToken = accessToken,
+                            dpop = dpop!!,
+                            clientAttestation = clientAttestation!!,
+                            configuration = configuration,
+                            nonce = nonce,
+                            holderPublicKeys = holderKeys,
+                        ),
+                    )
+                    val formatWire = when (configuration) {
+                        PidConfiguration.MDOC -> CanonicalPidProfile.mdoc.format
+                        PidConfiguration.SD_JWT -> CanonicalPidProfile.sdJwt.format
+                    }
+                    val credentials = issued.credentials.map { instance ->
+                        val encoded = when (instance.format) {
+                            PidConfiguration.MDOC -> B64.encodeToString(instance.encodedCredential.bytes())
+                            PidConfiguration.SD_JWT -> instance.encodedCredential.bytes().toString(Charsets.US_ASCII)
+                        }
+                        linkedMapOf<String, Any>(
+                            "instance_id" to instance.instanceId,
+                            "max_uses" to instance.maxUses,
+                            "credential" to encoded,
+                            "status_index" to instance.statusRef.idx,
+                            "status_uri" to instance.statusRef.uri,
+                        )
+                    }
+                    noStore<Map<String, Any>>(
+                        linkedMapOf(
+                            "batch_id" to issued.batchId,
+                            "format" to formatWire,
+                            "single_use" to issued.singleUse,
+                            "issued_count" to issued.issuedCount,
+                            "credentials" to credentials,
+                        ),
+                    )
+                }
+            }
+        }.onErrorResume(ProtocolFailure::class.java) { failure ->
+            Mono.just(batchError(failure.reason))
+        }
+    }
+
+    private fun parseBatchCredentialPayload(request: ObjectNode): Pair<String, List<PublicJwk>> {
+        val keys = request.propertyNames().toSet()
+        return when (keys) {
+            setOf("credential_configuration_id", "nonce", "holder_public_keys") -> {
+                val nonce = (request["nonce"] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                val keysNode = request["holder_public_keys"]?.takeIf { it.isArray }
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                val parsedKeys = (0 until keysNode.size()).map { idx ->
+                    parseBatchPublicJwk(keysNode[idx])
+                }
+                nonce to parsedKeys
+            }
+            setOf("credential_configuration_id", "proofs") -> {
+                val proofsNode = request["proofs"] as? ObjectNode
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                if (proofsNode.propertyNames().toSet() != setOf("jwt")) {
+                    throw ProtocolFailure(FailureReason.WRONG_BODY)
+                }
+                val jwtArray = proofsNode["jwt"]?.takeIf { it.isArray }
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                if (jwtArray.size() == 0) throw ProtocolFailure(FailureReason.WRONG_BODY)
+                var batchNonce: String? = null
+                val parsedKeys = (0 until jwtArray.size()).map { idx ->
+                    val compact = (jwtArray[idx] as? StringNode)?.asString()
+                        ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    val (jwk, proofNonce) = service.verifyBatchJwtProof(compact)
+                    if (batchNonce == null) batchNonce = proofNonce
+                    else if (batchNonce != proofNonce) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+                    jwk
+                }
+                batchNonce!! to parsedKeys
+            }
+            setOf("credential_configuration_id", "nonce", "proofs") -> {
+                val nonce = (request["nonce"] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                val proofsNode = request["proofs"] as? ObjectNode
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                val proofKeys = proofsNode.propertyNames().toSet()
+                when (proofKeys) {
+                    setOf("jwk") -> {
+                        val jwkArray = proofsNode["jwk"]?.takeIf { it.isArray }
+                            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                        val parsedKeys = (0 until jwkArray.size()).map { idx ->
+                            parseBatchPublicJwk(jwkArray[idx])
+                        }
+                        nonce to parsedKeys
+                    }
+                    setOf("jwt") -> {
+                        val jwtArray = proofsNode["jwt"]?.takeIf { it.isArray }
+                            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                        val parsedKeys = (0 until jwtArray.size()).map { idx ->
+                            val compact = (jwtArray[idx] as? StringNode)?.asString()
+                                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+                            val (jwk, proofNonce) = service.verifyBatchJwtProof(compact)
+                            if (proofNonce != nonce) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+                            jwk
+                        }
+                        nonce to parsedKeys
+                    }
+                    else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
+                }
+            }
+            else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+    }
+
+    private fun parseBatchPublicJwk(node: tools.jackson.databind.JsonNode): PublicJwk {
+        val jwk = try {
+            PublicJwk.from(node)
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        jwk.publicKey()
+        return jwk
+    }
+
+    private fun batchError(reason: FailureReason): ResponseEntity<Map<String, Any>> {
+        val code = when (reason) {
+            FailureReason.WRONG_KEY,
+            FailureReason.KEY_REUSE,
+            FailureReason.WRONG_JKT,
+            FailureReason.WRONG_ATH,
+            FailureReason.REPLAY,
+            FailureReason.INVALID_NONCE,
+            -> "invalid_proof"
+            else -> "invalid_credential_request"
+        }
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_JSON)
+            .cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.PRAGMA, "no-cache")
+            .body(mapOf("error" to code))
+    }
+
     @PostMapping("/{*unsupported}")
     fun rejectUnsupportedCredentialEndpoint(
         @RequestHeader("Authorization", required = false) authorization: String?,
