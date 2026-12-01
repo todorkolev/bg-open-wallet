@@ -1209,7 +1209,26 @@ private fun testUtf8PlainTextAttachmentRedactionRegression() {
         "EXIF{gps=1}".toByteArray(Charsets.US_ASCII) +
         byteArrayOf(0xBF.toByte()) +
         "ример.бг".toByteArray(Charsets.UTF_8)
-    listOf("exif-invalid.txt" to exifInvalidBytes, "exif-split.txt" to exifSplitCharBytes).forEachIndexed { idx, (name, raw) ->
+    val exifCorruptedLeadBytes = "a@b.comб user@пример.бг EXIF{".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xFF.toByte()) +
+        "}".toByteArray(Charsets.UTF_8)
+    val exifSubDomainLeakBytes = "user@sub.bg.пример.бг EXIF{".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xFF.toByte()) +
+        "}".toByteArray(Charsets.UTF_8)
+    val exifLocalLeakBytes = "иван.petrov@example.com EXIF{".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xFF.toByte()) +
+        "}".toByteArray(Charsets.UTF_8)
+    val exifDotTldBypassBytes = "a@b.EXIF{".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xFF.toByte()) +
+        "} user@пример.бг".toByteArray(Charsets.UTF_8)
+    listOf(
+        "exif-invalid.txt" to exifInvalidBytes,
+        "exif-split.txt" to exifSplitCharBytes,
+        "exif-corrupted-lead.txt" to exifCorruptedLeadBytes,
+        "exif-subdomain-leak.txt" to exifSubDomainLeakBytes,
+        "exif-local-leak.txt" to exifLocalLeakBytes,
+        "exif-dot-tld.txt" to exifDotTldBypassBytes,
+    ).forEachIndexed { idx, (name, raw) ->
         val s = service()
         val att = SuppliedAttachment(
             id = name,
@@ -1220,9 +1239,12 @@ private fun testUtf8PlainTextAttachmentRedactionRegression() {
         )
         val acc = accepted(s.submit(request(s, "request-post-strip-utf8-$idx", suppliedAttachments = listOf(att))))
         val stored = requireNotNull(s.snapshot(acc.handle)?.payload).attachments.single().content().toString(Charsets.UTF_8)
-        requireThat("пример.бг" !in stored && "user@" !in stored && "[REDACTED]" in stored) {
-            "post-EXIF-strip UTF-8 email bypass survived in $name: $stored"
+        listOf("пример.бг", "user@", "иван", "EXIF{").forEach { leaked ->
+            requireThat(leaked !in stored) {
+                "post-EXIF-strip UTF-8 email bypass leaked '$leaked' in $name: $stored"
+            }
         }
+        requireThat("[REDACTED]" in stored) { "missing redaction marker in $name: $stored" }
     }
 }
 

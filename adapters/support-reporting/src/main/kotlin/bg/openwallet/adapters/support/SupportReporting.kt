@@ -708,15 +708,17 @@ class SyntheticSupportReporting(
             field.id to clean
         }
         val attachments = request.attachments.map { attachment ->
-            val (original, charset) = decodeAttachmentText(attachment.mediaType, attachment.content())
-            val clean = redactText(original)
+            val (original, _) = decodeAttachmentText(attachment.mediaType, attachment.content())
             prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(original)
             attachment.metadata().forEach { (metadataKey, metadataValue) ->
                 prohibitedContentDetected = prohibitedContentDetected ||
                     containsProhibitedContent(metadataKey) ||
                     containsProhibitedContent(metadataValue)
             }
-            StoredAttachment(attachment.id, attachment.mediaType, clean.toByteArray(charset))
+            // Defer attachment text redaction until stripMetadata() removes EXIF{...} spans
+            // and resolves the final charset so ISO-8859-1 fallback or .EXIF{...} matching cannot
+            // corrupt UTF-8 sequences or swallow EXIF delimiters before stripping.
+            StoredAttachment(attachment.id, attachment.mediaType, attachment.content())
         }
         return RedactionResult(SanitizedPayload(fields, attachments), prohibitedContentDetected)
     }
@@ -741,7 +743,7 @@ class SyntheticSupportReporting(
             } else {
                 text to charset
             }
-            val cleaned = redactText(postStripText)
+            val cleaned = redactText(postStripText, asciiOnly = finalCharset != Charsets.UTF_8)
             StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(finalCharset))
         }
         return redacted.copy(payload = redacted.payload.copy(attachments = strippedAttachments))
@@ -838,10 +840,14 @@ private val prohibitedContentPatterns = listOf(
 
 private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 private fun isAsciiDigit(c: Char): Boolean = c in '0'..'9'
-private fun isEmailLocalChar(c: Char): Boolean =
-    Character.isLetterOrDigit(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'
-private fun isEmailDomainChar(c: Char): Boolean =
-    Character.isLetterOrDigit(c) || c == '.' || c == '-'
+private fun isEmailLetter(c: Char, asciiOnly: Boolean): Boolean =
+    if (asciiOnly) isAsciiLetter(c) else Character.isLetter(c)
+private fun isEmailLetterOrDigit(c: Char, asciiOnly: Boolean): Boolean =
+    if (asciiOnly) isAsciiLetter(c) || isAsciiDigit(c) else Character.isLetterOrDigit(c)
+private fun isEmailLocalChar(c: Char, asciiOnly: Boolean): Boolean =
+    isEmailLetterOrDigit(c, asciiOnly) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'
+private fun isEmailDomainChar(c: Char, asciiOnly: Boolean): Boolean =
+    isEmailLetterOrDigit(c, asciiOnly) || c == '.' || c == '-'
 
 private fun utf8ByteLength(value: String): Long {
     var bytes = 0L
@@ -859,7 +865,7 @@ private fun utf8ByteLength(value: String): Long {
     return bytes
 }
 
-internal fun redactText(value: String): String {
+internal fun redactText(value: String, asciiOnly: Boolean = false): String {
     var searchFrom = 0
     var lastCopied = 0
     var builder: StringBuilder? = null
@@ -867,11 +873,11 @@ internal fun redactText(value: String): String {
         val at = value.indexOf('@', searchFrom)
         if (at < 0) break
         var localStart = at
-        while (localStart > lastCopied && isEmailLocalChar(value[localStart - 1])) {
+        while (localStart > lastCopied && isEmailLocalChar(value[localStart - 1], asciiOnly)) {
             localStart--
         }
         var domainEnd = at + 1
-        while (domainEnd < value.length && isEmailDomainChar(value[domainEnd])) {
+        while (domainEnd < value.length && isEmailDomainChar(value[domainEnd], asciiOnly)) {
             domainEnd++
         }
         var matchEnd = -1
@@ -893,10 +899,10 @@ internal fun redactText(value: String): String {
                             break
                         }
                     } else if (tldStart + 1 < domainEnd &&
-                        Character.isLetter(value[tldStart]) && Character.isLetter(value[tldStart + 1])
+                        isEmailLetter(value[tldStart], asciiOnly) && isEmailLetter(value[tldStart + 1], asciiOnly)
                     ) {
                         var tldEnd = tldStart + 2
-                        while (tldEnd < domainEnd && Character.isLetter(value[tldEnd])) {
+                        while (tldEnd < domainEnd && isEmailLetter(value[tldEnd], asciiOnly)) {
                             tldEnd++
                         }
                         matchEnd = tldEnd
