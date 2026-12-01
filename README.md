@@ -11,11 +11,13 @@
 <p align="center"><sub><a href="#архитектура-и-потоци-на-данни"><strong>Архитектура</strong></a> &nbsp;·&nbsp; <a href="#екрани-от-системата">Екрани</a> &nbsp;·&nbsp; <a href="#бърз-старт">Бърз старт</a> &nbsp;·&nbsp; <a href="#сигурност-и-поверителност">Сигурност</a> &nbsp;·&nbsp; <a href="docs/README.md">Документация</a></sub></p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/screenshots/preview-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="media/screenshots/preview-light.png">
-    <img src="media/screenshots/preview-light.png" width="100%" alt="Активен Android портфейл с лична карта, шофьорска книжка и ЕЗОК, екран за избирателно споделяне и проверка на място">
-  </picture>
+  <a href="media/screenshots/preview-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="media/screenshots/preview-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="media/screenshots/preview-light.png">
+      <img src="media/screenshots/preview-light.png" width="100%" alt="Активен Android портфейл с лична карта, шофьорска книжка и ЕЗОК, екран за избирателно споделяне и проверка на място">
+    </picture>
+  </a>
   <br/>
   <sub><i>Портфейл с лична карта, шофьорска книжка и ЕЗОК · Избирателно споделяне със съгласие · Проверка на място без съхранение на данни</i></sub>
 </p>
@@ -42,31 +44,37 @@ BG Open Wallet е пълна референтна реализация на ев
 ### 1. Екосистема, независими участници и протоколи
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/ecosystem-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/ecosystem-light.png">
-    <img src="media/diagrams/ecosystem-light.png" width="100%" alt="Екосистема на BG Open Wallet — независими участници, граници на доверие и протоколи">
-  </picture>
+  <a href="media/diagrams/ecosystem-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/ecosystem-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="media/diagrams/ecosystem-light.png">
+      <img src="media/diagrams/ecosystem-light.png" width="100%" alt="Екосистема на BG Open Wallet — независими участници, граници на доверие и протоколи">
+    </picture>
+  </a>
 </p>
 
 ### 2. Основни потоци на данни (от активиране до ZKP и офлайн проверка)
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/workflows-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/workflows-light.png">
-    <img src="media/diagrams/workflows-light.png" width="100%" alt="Основни потоци на данни в BG Open Wallet — активиране и издаване, OpenID4VP, Longfellow ZKP 18+, офлайн проверка, PAdES и плащания">
-  </picture>
+  <a href="media/diagrams/workflows-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/workflows-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="media/diagrams/workflows-light.png">
+      <img src="media/diagrams/workflows-light.png" width="100%" alt="Основни потоци на данни в BG Open Wallet — активиране и издаване, OpenID4VP, Longfellow ZKP 18+, офлайн проверка, PAdES и плащания">
+    </picture>
+  </a>
 </p>
 
 ### 3. Компонентна архитектура и защита в дълбочина
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.png">
-    <img src="media/diagrams/architecture-light.png" width="100%" alt="Пълна компонентна архитектура и технологичен стек на BG Open Wallet (39 компонента, 20 интеграции)">
-  </picture>
+  <a href="media/diagrams/architecture-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.png">
+      <img src="media/diagrams/architecture-light.png" width="100%" alt="Пълна компонентна архитектура и технологичен стек на BG Open Wallet (39 компонента, 20 интеграции)">
+    </picture>
+  </a>
 </p>
 
 ## Екрани от системата
@@ -77,14 +85,14 @@ BG Open Wallet е пълна референтна реализация на ев
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-active-bg.png" width="250" alt="Активен портфейл с лична карта, шофьорска книжка и ЕЗОК"/><br/><sub><i>Активен портфейл · 3 документа + 18+</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/consent-bg.png" width="250" alt="Избор на данни за споделяне"/><br/><sub><i>Избирателно споделяне на данни</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/zkp-longfellow-native-bg.png" width="250" alt="Анонимна проверка 18+ с Longfellow ZKP"/><br/><sub><i>Анонимна проверка 18+ (Longfellow ZKP)</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/home-active-bg.png"><img src="media/screenshots/android-wallet/home-active-bg.png" width="250" alt="Активен портфейл с лична карта, шофьорска книжка и ЕЗОК"/></a><br/><sub><i>Активен портфейл · 3 документа + 18+</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/consent-bg.png"><img src="media/screenshots/android-wallet/consent-bg.png" width="250" alt="Избор на данни за споделяне"/></a><br/><sub><i>Избирателно споделяне на данни</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/zkp-longfellow-native-bg.png"><img src="media/screenshots/android-wallet/zkp-longfellow-native-bg.png" width="250" alt="Анонимна проверка 18+ с Longfellow ZKP"/></a><br/><sub><i>Анонимна проверка 18+ (Longfellow ZKP)</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/signing-bg.png" width="250" alt="Подписване на PDF документ"/><br/><sub><i>Подписване на PDF (PAdES)</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/payment-sca-bg.png" width="250" alt="Потвърждение на плащане със системната защита на устройството"/><br/><sub><i>Потвърждение на плащане (TS12 SCA)</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-verifier/verifier-result-bg.png" width="250" alt="Потвърдено пълнолетие на място"/><br/><sub><i>Проверка на място · 18+ потвърдено</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/signing-bg.png"><img src="media/screenshots/android-wallet/signing-bg.png" width="250" alt="Подписване на PDF документ"/></a><br/><sub><i>Подписване на PDF (PAdES)</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/payment-sca-bg.png"><img src="media/screenshots/android-wallet/payment-sca-bg.png" width="250" alt="Потвърждение на плащане със системната защита на устройството"/></a><br/><sub><i>Потвърждение на плащане (TS12 SCA)</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-verifier/verifier-result-bg.png"><img src="media/screenshots/android-verifier/verifier-result-bg.png" width="250" alt="Потвърдено пълнолетие на място"/></a><br/><sub><i>Проверка на място · 18+ потвърдено</i></sub></td>
   </tr>
 </table>
 
@@ -92,12 +100,12 @@ BG Open Wallet е пълна референтна реализация на ев
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/verifier-home-bg.png" width="100%" alt="Уеб проверител — избор на проверка с ясна цел и срок за изтриване"/><br/><sub><i>Уеб проверител · ясни цел, получател и срок за изтриване</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/operator-audit-bg.png" width="100%" alt="Операторски портал — одитен преглед"/><br/><sub><i>Операторски портал · одитен преглед и контрол на ролите</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/verifier-home-bg.png"><img src="media/screenshots/web-portals/verifier-home-bg.png" width="100%" alt="Уеб проверител — избор на проверка с ясна цел и срок за изтриване"/></a><br/><sub><i>Уеб проверител · ясни цел, получател и срок за изтриване</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/operator-audit-bg.png"><img src="media/screenshots/web-portals/operator-audit-bg.png" width="100%" alt="Операторски портал — одитен преглед"/></a><br/><sub><i>Операторски портал · одитен преглед и контрол на ролите</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/selfcare-migration-bg.png" width="100%" alt="Портал за самообслужване — възстановяване и прехвърляне"/><br/><sub><i>Портал за самообслужване · ключ за възстановяване и замяна</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/psp-demo-bg.png" width="100%" alt="Потвърждение на плащане в реално време"/><br/><sub><i>Потвърждение на плащане · етапи и статус в реално време</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/selfcare-migration-bg.png"><img src="media/screenshots/web-portals/selfcare-migration-bg.png" width="100%" alt="Портал за самообслужване — възстановяване и прехвърляне"/></a><br/><sub><i>Портал за самообслужване · ключ за възстановяване и замяна</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/psp-demo-bg.png"><img src="media/screenshots/web-portals/psp-demo-bg.png" width="100%" alt="Потвърждение на плащане в реално време"/></a><br/><sub><i>Потвърждение на плащане · етапи и статус в реално време</i></sub></td>
   </tr>
 </table>
 
@@ -109,24 +117,24 @@ BG Open Wallet е пълна референтна реализация на ев
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/documents-bg.png" width="240" alt="Лична карта, шофьорска книжка и ЕЗОК"/><br/><sub><i>Лична карта, шофьорска книжка и ЕЗОК</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/pid-detail-bg.png" width="240" alt="Преглед на лична карта и статус 18+"/><br/><sub><i>Лична карта и анонимно 18+</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/history-bg.png" width="240" alt="Локална история и криптиран експорт"/><br/><sub><i>Локална история и експорт</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/documents-bg.png"><img src="media/screenshots/android-wallet/documents-bg.png" width="240" alt="Лична карта, шофьорска книжка и ЕЗОК"/></a><br/><sub><i>Лична карта, шофьорска книжка и ЕЗОК</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/pid-detail-bg.png"><img src="media/screenshots/android-wallet/pid-detail-bg.png" width="240" alt="Преглед на лична карта и статус 18+"/></a><br/><sub><i>Лична карта и анонимно 18+</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/history-bg.png"><img src="media/screenshots/android-wallet/history-bg.png" width="240" alt="Локална история и криптиран експорт"/></a><br/><sub><i>Локална история и експорт</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/full-hub-bg.png" width="240" alt="Разширени функции"/><br/><sub><i>Разширени функции</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/second-device-migration-bg.png" width="240" alt="Второ устройство и прехвърляне"/><br/><sub><i>Второ устройство и прехвърляне</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/w2w-proximity-bg.png" width="240" alt="Обмен между портфейли"/><br/><sub><i>Обмен между портфейли (QR)</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/full-hub-bg.png"><img src="media/screenshots/android-wallet/full-hub-bg.png" width="240" alt="Разширени функции"/></a><br/><sub><i>Разширени функции</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/second-device-migration-bg.png"><img src="media/screenshots/android-wallet/second-device-migration-bg.png" width="240" alt="Второ устройство и прехвърляне"/></a><br/><sub><i>Второ устройство и прехвърляне</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/w2w-proximity-bg.png"><img src="media/screenshots/android-wallet/w2w-proximity-bg.png" width="240" alt="Обмен между портфейли"/></a><br/><sub><i>Обмен между портфейли (QR)</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/settings-bg.png" width="240" alt="Настройки за поверителност"/><br/><sub><i>Настройки и поверителност</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/activation-bg.png" width="240" alt="Активиране на портфейла"/><br/><sub><i>Активиране и възстановяване</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/issuer-picker-bg.png" width="240" alt="Каталог на издателите"/><br/><sub><i>Каталог на издателите</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/settings-bg.png"><img src="media/screenshots/android-wallet/settings-bg.png" width="240" alt="Настройки за поверителност"/></a><br/><sub><i>Настройки и поверителност</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/activation-bg.png"><img src="media/screenshots/android-wallet/activation-bg.png" width="240" alt="Активиране на портфейла"/></a><br/><sub><i>Активиране и възстановяване</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/issuer-picker-bg.png"><img src="media/screenshots/android-wallet/issuer-picker-bg.png" width="240" alt="Каталог на издателите"/></a><br/><sub><i>Каталог на издателите</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-setup-bg.png" width="240" alt="Начален екран преди активиране"/><br/><sub><i>Начало · преди активиране</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-setup-en.png" width="240" alt="Начален екран на английски"/><br/><sub><i>Начален екран (English)</i></sub></td>
-    <td align="center" width="33%"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="240" alt="Съгласие за анонимна проверка 18+"/><br/><sub><i>Съгласие за проверка 18+</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/home-setup-bg.png"><img src="media/screenshots/android-wallet/home-setup-bg.png" width="240" alt="Начален екран преди активиране"/></a><br/><sub><i>Начало · преди активиране</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/home-setup-en.png"><img src="media/screenshots/android-wallet/home-setup-en.png" width="240" alt="Начален екран на английски"/></a><br/><sub><i>Начален екран (English)</i></sub></td>
+    <td align="center" width="33%"><a href="media/screenshots/android-wallet/zkp-age18-bg.png"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="240" alt="Съгласие за анонимна проверка 18+"/></a><br/><sub><i>Съгласие за проверка 18+</i></sub></td>
   </tr>
 </table>
 
@@ -134,8 +142,8 @@ BG Open Wallet е пълна референтна реализация на ев
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-home-bg.png" width="250" alt="Проверка на възраст на място"/><br/><sub><i>Проверка на място · 18+</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-refusal-bg.png" width="250" alt="Отказ поради непознат издател"/><br/><sub><i>Отказ при непознат издател</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/android-verifier/verifier-home-bg.png"><img src="media/screenshots/android-verifier/verifier-home-bg.png" width="250" alt="Проверка на възраст на място"/></a><br/><sub><i>Проверка на място · 18+</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/android-verifier/verifier-refusal-bg.png"><img src="media/screenshots/android-verifier/verifier-refusal-bg.png" width="250" alt="Отказ поради непознат издател"/></a><br/><sub><i>Отказ при непознат издател</i></sub></td>
   </tr>
 </table>
 
@@ -143,12 +151,12 @@ BG Open Wallet е пълна референтна реализация на ев
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="100%" alt="Уеб проверител — QR код и връзка за портфейла"/><br/><sub><i>Уеб проверител · OpenID4VP заявка с QR код</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/operator-registrar-bg.png" width="100%" alt="Операторски портал — регистър на услугите"/><br/><sub><i>Операторски портал · регистър на доверяващите се услуги</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/verifier-waiting-bg.png"><img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="100%" alt="Уеб проверител — QR код и връзка за портфейла"/></a><br/><sub><i>Уеб проверител · OpenID4VP заявка с QR код</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/operator-registrar-bg.png"><img src="media/screenshots/web-portals/operator-registrar-bg.png" width="100%" alt="Операторски портал — регистър на услугите"/></a><br/><sub><i>Операторски портал · регистър на доверяващите се услуги</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/selfcare-home-bg.png" width="100%" alt="Портал за управление — вход с ключ за достъп"/><br/><sub><i>Портал за управление · вход с ключ за достъп</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/web-portals/mailbox-viewer-bg.png" width="100%" alt="Пощенска кутия за известия"/><br/><sub><i>Известия · достъп с еднократен код и SMTP поддръжка</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/selfcare-home-bg.png"><img src="media/screenshots/web-portals/selfcare-home-bg.png" width="100%" alt="Портал за управление — вход с ключ за достъп"/></a><br/><sub><i>Портал за управление · вход с ключ за достъп</i></sub></td>
+    <td align="center" width="50%"><a href="media/screenshots/web-portals/mailbox-viewer-bg.png"><img src="media/screenshots/web-portals/mailbox-viewer-bg.png" width="100%" alt="Пощенска кутия за известия"/></a><br/><sub><i>Известия · достъп с еднократен код и SMTP поддръжка</i></sub></td>
   </tr>
 </table>
 
