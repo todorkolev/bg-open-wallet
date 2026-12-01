@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import bg.openwallet.synthetic.wallet.net.LiveService
@@ -157,8 +161,18 @@ private fun LanguageOption(option: WalletLocale, selectedLocale: WalletLocale, o
 @Composable
 private fun DeviceSecuritySettings() {
     val context = LocalContext.current
-    val deviceSecure = remember(context) {
-        context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var deviceSecure by remember(context) {
+        mutableStateOf(context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true)
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                deviceSecure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         SectionHeading(R.string.device_security_heading)

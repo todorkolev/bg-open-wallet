@@ -29,6 +29,8 @@ private val PAYLOAD_PURGE_WINDOW: Duration = Duration.ofHours(24)
 private val METADATA_RETENTION: Duration = Duration.ofDays(30)
 private const val SYNTHETIC_BAD_SIGNATURE =
     "X5O!P%@AP[4\\PZX54(P^)7CC)7}${'$'}EICAR-STANDARD-ANTIVIRUS-TEST-FILE!${'$'}H+H*"
+private val SYNTHETIC_EXIF_REGEX = Regex("EXIF\\{[^}]*}")
+private const val MAX_METADATA_STRIP_ITERATIONS = 16
 
 /** The canonical hand-off states. Their order is part of CTR-016. */
 enum class HandoffState {
@@ -646,27 +648,17 @@ class SyntheticSupportReporting(
         ) {
             throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
         }
-        val prohibitedMarkers = listOf(
-            "credentialsubject",
-            "full_credential:",
-            "device_fingerprint:",
-            "device-fingerprint:",
-            "automatic_diagnostics:",
-            "automatic-diagnostics:",
-            "presentation_history:",
-            "presentation-history:",
-        )
         val suppliedText = buildList {
-            request.fields.forEach { add(it.value.lowercase()) }
+            request.fields.forEach { add(it.value) }
             request.attachments.forEach { attachment ->
-                add(attachment.content().toString(Charsets.ISO_8859_1).lowercase())
+                add(attachment.content().toString(Charsets.ISO_8859_1))
                 attachment.metadata().forEach { (key, value) ->
-                    add(key.lowercase())
-                    add(value.lowercase())
+                    add(key)
+                    add(value)
                 }
             }
         }
-        if (suppliedText.any { text -> prohibitedMarkers.any(text::contains) }) {
+        if (suppliedText.any(::containsProhibitedMarker)) {
             throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
         }
         if (previewDigest(request.fields, request.attachments) != request.preview.digest) {
@@ -711,18 +703,31 @@ class SyntheticSupportReporting(
 
     private fun stripMetadata(redacted: RedactionResult): RedactionResult {
         val strippedAttachments = redacted.payload.attachments.map { attachment ->
-            val text = attachment.content().toString(Charsets.ISO_8859_1)
-            val withoutSyntheticExif = Regex("EXIF\\{[^}]*}").replace(text, "")
-            StoredAttachment(attachment.id, attachment.mediaType, withoutSyntheticExif.toByteArray(Charsets.ISO_8859_1))
+            var text = attachment.content().toString(Charsets.ISO_8859_1)
+            var iterations = 0
+            while (SYNTHETIC_EXIF_REGEX.containsMatchIn(text)) {
+                if (iterations >= MAX_METADATA_STRIP_ITERATIONS) {
+                    throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+                }
+                text = SYNTHETIC_EXIF_REGEX.replace(text, "")
+                iterations += 1
+            }
+            if ("EXIF{" in text) {
+                throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+            }
+            val cleaned = redactText(text)
+            StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(Charsets.ISO_8859_1))
         }
         return redacted.copy(payload = redacted.payload.copy(attachments = strippedAttachments))
     }
 
     private fun secretCheck(redacted: RedactionResult) {
-        val residual = redacted.payload.fields.values.any { containsProhibitedContent(it) } ||
-            redacted.payload.attachments.any {
-                containsProhibitedContent(it.content().toString(Charsets.ISO_8859_1))
-            }
+        val residual = redacted.payload.fields.values.any { value ->
+            containsProhibitedContent(value) || containsProhibitedMarker(value) || value.contains(SYNTHETIC_BAD_SIGNATURE)
+        } || redacted.payload.attachments.any { attachment ->
+            val text = attachment.content().toString(Charsets.ISO_8859_1)
+            containsProhibitedContent(text) || containsProhibitedMarker(text) || text.contains(SYNTHETIC_BAD_SIGNATURE)
+        }
         if (redacted.prohibitedContentDetected || residual) {
             throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
         }
@@ -770,6 +775,17 @@ class SyntheticSupportReporting(
         )
     }
 }
+
+private val prohibitedMarkers = listOf(
+    "credentialsubject",
+    "full_credential:",
+    "device_fingerprint:",
+    "device-fingerprint:",
+    "automatic_diagnostics:",
+    "automatic-diagnostics:",
+    "presentation_history:",
+    "presentation-history:",
+)
 
 private val prohibitedContentPatterns = listOf(
     Regex("(?i)(password|api[_-]?key|access[_-]?token)\\s*[:=]\\s*\\S+"),
@@ -850,6 +866,11 @@ internal fun redactText(value: String): String {
 
 private fun containsProhibitedContent(value: String): Boolean =
     prohibitedContentPatterns.any { it.containsMatchIn(value) }
+
+private fun containsProhibitedMarker(value: String): Boolean {
+    val lowered = value.lowercase()
+    return prohibitedMarkers.any(lowered::contains)
+}
 
 private fun previewDigest(fields: List<SuppliedField>, attachments: List<SuppliedAttachment>): Sha256Digest {
     val parts = mutableListOf<ByteArray>()

@@ -9,15 +9,37 @@ import Glibc
 /// (PINs, passphrases) are never silently duplicated by Swift `Data` copy-on-write and
 /// are scrubbed in-place via a non-optimizable memory wipe on `erase()` and `deinit`.
 public final class SecretBuffer: @unchecked Sendable {
+    private let lock = NSLock()
     private var storage: UnsafeMutableRawBufferPointer
     private var erased = false
 
-    public var count: Int { erased ? 0 : storage.count }
+    public var count: Int { lock.withLock { erased ? 0 : storage.count } }
     public var isEmpty: Bool { count == 0 }
+    public var isErased: Bool { lock.withLock { erased } }
 
-    public convenience init(utf8 string: String) {
-        let utf8 = Array(string.utf8)
-        self.init(bytes: utf8)
+    public init(utf8 string: String) {
+        let utf8 = string.utf8
+        let byteCount = utf8.count
+        if byteCount == 0 {
+            storage = UnsafeMutableRawBufferPointer(start: nil, count: 0)
+            return
+        }
+        let allocated = UnsafeMutableRawBufferPointer.allocate(byteCount: byteCount, alignment: 1)
+        let copied = utf8.withContiguousStorageIfAvailable { source -> Bool in
+            if let base = source.baseAddress, let dest = allocated.baseAddress {
+                dest.copyMemory(from: base, byteCount: byteCount)
+                return true
+            }
+            return false
+        } ?? false
+        if !copied {
+            var offset = 0
+            for byte in utf8 {
+                allocated.storeBytes(of: byte, toByteOffset: offset, as: UInt8.self)
+                offset += 1
+            }
+        }
+        storage = allocated
     }
 
     public init(data: Data) {
@@ -52,22 +74,28 @@ public final class SecretBuffer: @unchecked Sendable {
     /// Callers must ensure this `SecretBuffer` stays alive (e.g., via `defer { buffer.erase() }`)
     /// for the entire lifetime of any operation using the returned view.
     public var unsafeUnownedDataView: Data {
-        guard !erased, let base = storage.baseAddress, storage.count > 0 else { return Data() }
-        return Data(bytesNoCopy: base, count: storage.count, deallocator: .none)
+        lock.withLock {
+            guard !erased, let base = storage.baseAddress, storage.count > 0 else { return Data() }
+            return Data(bytesNoCopy: base, count: storage.count, deallocator: .none)
+        }
     }
 
     public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
-        if erased {
-            return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+        try lock.withLock {
+            if erased {
+                return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+            }
+            return try body(UnsafeRawBufferPointer(storage))
         }
-        return try body(UnsafeRawBufferPointer(storage))
     }
 
     @inline(never)
     public func erase() {
-        guard !erased else { return }
-        erased = true
-        Self.secureZero(storage)
+        lock.withLock {
+            guard !erased else { return }
+            erased = true
+            Self.secureZero(storage)
+        }
     }
 
     deinit {

@@ -737,16 +737,17 @@ enum DemoPresentation {
         let dsCount: UInt64
         do { dsCount = try dsReader.readHead(major: 5) } catch { throw WalletIssue.invalidSignature }
         guard dsCount == 2 else { throw WalletIssue.invalidSignature }
-        var sawDeviceNameSpaces = false
+        var deviceNameSpacesRaw: Data?
         var deviceSignature: Data?
         for _ in 0..<dsCount {
             let key: String
             do { key = try dsReader.readText() } catch { throw WalletIssue.invalidSignature }
             switch key {
             case "nameSpaces":
-                guard !sawDeviceNameSpaces else { throw WalletIssue.invalidSignature }
-                _ = try dsReader.readRawItem()
-                sawDeviceNameSpaces = true
+                guard deviceNameSpacesRaw == nil else { throw WalletIssue.invalidSignature }
+                let deviceNS: Data
+                do { deviceNS = try dsReader.readRawItem() } catch { throw WalletIssue.invalidSignature }
+                deviceNameSpacesRaw = deviceNS
             case "deviceAuth":
                 guard deviceSignature == nil else { throw WalletIssue.invalidSignature }
                 let authCount: UInt64
@@ -761,8 +762,10 @@ enum DemoPresentation {
                 throw WalletIssue.invalidSignature
             }
         }
+        let expectedDeviceNameSpaces = CborEncoding.tag(24, CborEncoding.bytes(CborEncoding.map()))
         guard dsReader.offset == dsReader.bytes.count,
-              sawDeviceNameSpaces,
+              let deviceNS = deviceNameSpacesRaw,
+              deviceNS == expectedDeviceNameSpaces,
               let deviceSigBytes = deviceSignature
         else { throw WalletIssue.invalidSignature }
 

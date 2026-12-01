@@ -3,6 +3,7 @@ package bg.openwallet.integration.controlplane
 import bg.openwallet.infra.evidence.Dsse
 import bg.openwallet.infra.evidence.EvidenceBatchClass
 import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.approvalSigningPayload
 import bg.openwallet.infra.keys.CanonicalJson
 import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonBoolean
@@ -12,7 +13,12 @@ import bg.openwallet.infra.keys.KeyBrokerRefusalReason
 import bg.openwallet.infra.keys.StrictJson
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.time.Instant
+import java.util.Base64
 
 private val obligationRows = listOf(
     "AC1 exact scoped approvals and separate roles" to "privileged-operation-matrix",
@@ -140,7 +146,14 @@ private fun testPrivilegedOperationMatrix() {
 
 private fun testOperationalAuditCounterpart() {
     val now = Instant.parse("2026-08-25T12:00:00Z")
-    val pipeline = OperationalAuditPipeline.provision(Canon.root, "control-plane-audit-run")
+    val ecGen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+    val makerKey = ecGen.generateKeyPair()
+    val checkerKey = ecGen.generateKeyPair()
+    val pipeline = OperationalAuditPipeline.provision(
+        Canon.root,
+        "control-plane-audit-run",
+        operatorApprovalKeys = mapOf("maker" to makerKey.public, "checker" to checkerKey.public),
+    )
     val approvals = listOf(
         ScopedApproval("MAKER", "operator-maker", PrivilegedOperation.SERVICE_RESTART.scope, now.plusSeconds(300)),
         ScopedApproval("CHECKER", "operator-checker", PrivilegedOperation.SERVICE_RESTART.scope, now.plusSeconds(300)),
@@ -162,12 +175,36 @@ private fun testOperationalAuditCounterpart() {
             Dsse.preAuthenticationEncoding(OperationalAuditPipeline.PAYLOAD_TYPE, stored.payloadBytes),
         )
     }
+    val auditKeyVersionId = pipeline.broker.signingPublicKeys(OperationalAuditPipeline.KEY_ID).keys.single()
+    val revokeExp = Instant.now().epochSecond + 600L
+    fun signAuditApproval(role: String, subject: String, pair: KeyPair, jti: String): Approval {
+        val payload = approvalSigningPayload(
+            action = "REVOKE",
+            domain = OperationalAuditPipeline.KEY_DOMAIN,
+            keyId = OperationalAuditPipeline.KEY_ID,
+            role = role,
+            subject = subject,
+            runId = "control-plane-audit-run",
+            keyVersionId = auditKeyVersionId,
+            jti = jti,
+            expiresAtEpochSecond = revokeExp,
+        )
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(pair.private)
+            update(payload)
+            sign()
+        }
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, revokeExp)
+    }
     checkThat(
         pipeline.broker.revoke(
             pipeline.opsObsSvid,
             OperationalAuditPipeline.KEY_ID,
             OperationalAuditPipeline.KEY_DOMAIN,
-            setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker")),
+            setOf(
+                signAuditApproval("MAKER", "maker", makerKey, "audit-revoke-maker-1"),
+                signAuditApproval("CHECKER", "checker", checkerKey, "audit-revoke-checker-1"),
+            ),
         ),
         "audit signer revoke failed",
     )

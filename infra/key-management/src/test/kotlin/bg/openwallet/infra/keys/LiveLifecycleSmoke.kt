@@ -71,11 +71,9 @@ private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.to
 
 private fun sha256Hex(text: String) = hex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 
-private val MAKER_CHECKER = setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))
-private val CUSTODIAN_CHECKER = setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))
-
 private class LifecycleLab(val domain: String, moduleRoot: Path) {
     val catalogue: KeyCatalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val approver = TestOperatorApprover()
     private val issuer = TypedKeyBroker("lifecycle-probe", catalogue, SecureRandom(), Instant::now).provisionStaticCatalogue()
     private val root = CertificateFactory.getInstance("X.509")
         .generateCertificate(issuer.trustRootDer().inputStream()) as X509Certificate
@@ -90,13 +88,20 @@ private class LifecycleLab(val domain: String, moduleRoot: Path) {
 
     fun ownerSvid(definition: StaticKeyDefinition): WorkloadSvid = issuer.issue(authorisedSpiffeId(definition))
 
+    fun makerChecker(action: String, keyId: String, keyVersionId: String): Set<Approval> =
+        approver.makerChecker(action, domain, keyId, "", keyVersionId)
+
+    fun custodianChecker(action: String, keyId: String, keyVersionId: String): Set<Approval> =
+        approver.custodianChecker(action, domain, keyId, "", keyVersionId)
+
     /** A (re)start: a new token session and a new broker on the same volume, reading the same clock seam. */
     fun open(provision: Boolean = true): Pkcs11KeyBroker {
         val token = SoftHsmToken(label, pin)
         session = token
         val broker = try {
             Pkcs11KeyBroker(catalogue, domain, token, root, SecureRandom(), Instant::now,
-                lifecycleClock = { clockRefusal.get()?.let { throw it }; now.get() })
+                lifecycleClock = { clockRefusal.get()?.let { throw it }; now.get() },
+                operatorApprovalKeys = approver.publicKeys)
         } catch (failure: Throwable) {
             token.close()  // a start that fails closed must not leave the token logged in
             session = null
@@ -151,6 +156,7 @@ private class Row(
     val lifetime: Duration,
     val keyId: (String) -> String,
     val create: (Pkcs11KeyBroker, String) -> Any,
+    val versionOf: (Any) -> String,
     val use: (Pkcs11KeyBroker, String, Any) -> Unit,
     val expired: KeyBrokerRefusalReason,
     val terminal: (Pkcs11KeyBroker, String, Any) -> Unit,
@@ -169,6 +175,7 @@ private fun recordRow(lab: LifecycleLab, lifetime: Duration): Row {
     fun owner(id: String) = lab.ownerSvid(StaticKeyDefinition(id, pattern.purpose, pattern.keyClass, pattern.serviceOwner, lab.domain))
     return Row(lab.domain, lifetime, ::keyId,
         { broker, id -> broker.wrap(owner(id), id, pattern.purpose, lab.domain, aad, plaintext.inputStream(), digest, 1024) },
+        { handle -> (handle as OpaqueWrappedObject).keyVersionId },
         { broker, id, handle ->
             check(broker.unwrap(owner(id), handle as OpaqueWrappedObject, pattern.purpose, lab.domain, aad, 1024)
                 .contentEquals(plaintext))
@@ -187,15 +194,17 @@ private fun ephemeralRow(lab: LifecycleLab): Row {
     fun digestOf(compact: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(compact))
     return Row(lab.domain, Duration.ofMinutes(15), ::keyId,
         { broker, id ->
-            joseCompact(broker.agreementPublic(owner(id), id, pattern.purpose, lab.domain, partyV, setOf("A128GCM")),
-                id, partyV, plaintext)
+            val pub = broker.agreementPublic(owner(id), id, pattern.purpose, lab.domain, partyV, setOf("A128GCM"))
+            pub.keyVersionId to joseCompact(pub, id, partyV, plaintext)
         },
+        { handle -> (handle as Pair<*, *>).first as String },
         { broker, id, handle ->
-            check(broker.decryptAgreement(owner(id), id, pattern.purpose, lab.domain, handle as ByteArray).contentEquals(plaintext))
+            val compact = (handle as Pair<*, *>).second as ByteArray
+            check(broker.decryptAgreement(owner(id), id, pattern.purpose, lab.domain, compact).contentEquals(plaintext))
         },
         KeyBrokerRefusalReason.AGREEMENT_EXPIRED,
         { broker, id, handle ->
-            val compact = handle as ByteArray
+            val compact = (handle as Pair<*, *>).second as ByteArray
             check(broker.decryptAgreement(owner(id), id, pattern.purpose, lab.domain, compact).contentEquals(plaintext))
             check(broker.finishAgreement(owner(id), id, pattern.purpose, lab.domain, digestOf(compact)))
         },
@@ -250,7 +259,9 @@ private fun rowMatrix(lab: LifecycleLab, row: Row, mode: String) {
         check(it.size == 6 && it[0] == "BGOW-LIFECYCLE-1" && it[1] == a) { "lifecycle record shape $it" }
         check(it[3] == t1.toString() && it[4] == t1.plus(lifetime).toString() && it[5] == "CURRENT") { "record $it" }
     }
-    check(broker.destroy(row.owner(c), c, domain, CUSTODIAN_CHECKER)) { "the approved destroy of $c was refused" }
+    check(broker.destroy(row.owner(c), c, domain, lab.custodianChecker("DESTROY", c, row.versionOf(handles.getValue(c))))) {
+        "the approved destroy of $c was refused"
+    }
     check(!lab.listed(c)) { "$c still has a token object after destroy" }
     refuses(KeyBrokerRefusalReason.KEY_REUSE) { row.create(broker, c) }
     row.terminal(broker, d, handles.getValue(d))
@@ -278,8 +289,8 @@ private fun rowMatrix(lab: LifecycleLab, row: Row, mode: String) {
     val e = row.keyId("e1")
     val g = row.keyId("g1")
     val handleE = row.create(broker, e)
-    row.create(broker, g)
-    check(broker.destroy(row.owner(g), g, domain, CUSTODIAN_CHECKER))
+    val handleG = row.create(broker, g)
+    check(broker.destroy(row.owner(g), g, domain, lab.custodianChecker("DESTROY", g, row.versionOf(handleG))))
     val recordBefore = lab.life(e)
     lab.now.set(t2.plus(lifetime.dividedBy(2)))
     lab.close(broker)
@@ -328,7 +339,13 @@ private fun aead30(lab: LifecycleLab) {
     var broker = lab.open()
     fun wrap() = broker.wrap(svid, keyId, pattern.purpose, domain, aad, plaintext.inputStream(), digest, 1024)
     fun unwrap(wrapped: OpaqueWrappedObject) = broker.unwrap(svid, wrapped, pattern.purpose, domain, aad, 1024)
-    fun rotate(approvals: Set<Approval> = MAKER_CHECKER) = broker.rotateEnvelope(svid, keyId, pattern.purpose, domain, approvals)
+    fun rotate(approvals: Set<Approval>? = null) = broker.rotateEnvelope(
+        svid,
+        keyId,
+        pattern.purpose,
+        domain,
+        approvals ?: lab.makerChecker("ROTATE_ENVELOPE", keyId, lab.ring(keyId)[3]),
+    )
     fun currentObject() = lab.ring(keyId)[4]
     fun retiredObject() = lab.ring(keyId)[9]
     val t0 = lab.start
@@ -428,7 +445,13 @@ private class AeadProbe(val lab: LifecycleLab) {
     fun wrap() = broker.wrap(svid, keyId, pattern.purpose, lab.domain, aad, plaintext.inputStream(),
         hex(MessageDigest.getInstance("SHA-256").digest(plaintext)), 1024)
     fun unwrap(wrapped: OpaqueWrappedObject) = broker.unwrap(svid, wrapped, pattern.purpose, lab.domain, aad, 1024)
-    fun rotate() = broker.rotateEnvelope(svid, keyId, pattern.purpose, lab.domain, MAKER_CHECKER)
+    fun rotate() = broker.rotateEnvelope(
+        svid,
+        keyId,
+        pattern.purpose,
+        lab.domain,
+        lab.makerChecker("ROTATE_ENVELOPE", keyId, lab.ring(keyId)[3]),
+    )
     fun restart() { lab.close(broker); broker = lab.open() }
     fun currentObject() = lab.ring(keyId)[4]
     fun retiredObject() = lab.ring(keyId)[9]
@@ -537,7 +560,13 @@ private fun mac30Rotation(lab: LifecycleLab) {
     var broker = lab.open()
     fun mac() = broker.mac(svid, keyId, definition.purpose, domain, payload)
     fun lookup() = broker.macLookup(svid, keyId, definition.purpose, domain, payload)
-    fun rotate(approvals: Set<Approval> = MAKER_CHECKER) = broker.rotateEnvelope(svid, keyId, definition.purpose, domain, approvals)
+    fun rotate(approvals: Set<Approval>? = null) = broker.rotateEnvelope(
+        svid,
+        keyId,
+        definition.purpose,
+        domain,
+        approvals ?: lab.makerChecker("ROTATE_ENVELOPE", keyId, lab.ring(keyId)[3]),
+    )
     fun tags(list: List<ByteArray>) = list.map(::hex)
     fun currentObject() = lab.ring(keyId)[4]
     fun retiredObject() = lab.ring(keyId)[9]
@@ -607,10 +636,10 @@ private fun mac30Rotation(lab: LifecycleLab) {
     check(tags(lookup()) == listOf(hex(tagC))) { "macLookup returned ${tags(lookup())}" }
 
     // A revoked or destroyed current key refuses the lookup entirely.
-    check(broker.revoke(svid, keyId, domain, MAKER_CHECKER))
+    check(broker.revoke(svid, keyId, domain, lab.makerChecker("REVOKE", keyId, lab.ring(keyId)[3])))
     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { lookup() }
     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { mac() }
-    check(broker.destroy(svid, keyId, domain, CUSTODIAN_CHECKER))
+    check(broker.destroy(svid, keyId, domain, lab.custodianChecker("DESTROY", keyId, lab.ring(keyId)[3])))
     check(!lab.listed(currentObject()))
     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { lookup() }
     lab.close(broker)
@@ -632,7 +661,10 @@ private fun mac30HardStop(lab: LifecycleLab) {
     lab.now.set(t0.plus(day.multipliedBy(30)))
     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.mac(svid, keyId, definition.purpose, lab.domain, payload) }
     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.macLookup(svid, keyId, definition.purpose, lab.domain, payload) }
-    refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.rotateEnvelope(svid, keyId, definition.purpose, lab.domain, MAKER_CHECKER) }
+    refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
+        broker.rotateEnvelope(svid, keyId, definition.purpose, lab.domain,
+            lab.makerChecker("ROTATE_ENVELOPE", keyId, lab.ring(keyId)[3]))
+    }
     lab.close(broker)
 }
 

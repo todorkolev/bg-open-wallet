@@ -6,6 +6,7 @@ import bg.openwallet.infra.keys.TypedKeyBroker
 import bg.openwallet.infra.keys.WorkloadSvid
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.PublicKey
 
 class EvidenceCompositionError(message: String) : RuntimeException(message)
 
@@ -58,6 +59,7 @@ class SyntheticEvidenceComposition private constructor(
             keyCataloguePath: Path,
             counterpartDeclarationPath: Path,
             historicalSigningKeys: Map<EvidenceBatchClass, Map<String, ByteArray>> = emptyMap(),
+            operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
         ): SyntheticEvidenceComposition {
             val catalogueBytes = Files.readAllBytes(keyCataloguePath)
             val catalogue = KeyCatalogue.load(keyCataloguePath)
@@ -79,7 +81,7 @@ class SyntheticEvidenceComposition private constructor(
             val workloadIdentity =
                 EvidenceProfile.WORKLOAD_TRUST_DOMAIN_PREFIX + componentId.lowercase()
 
-            val broker = TypedKeyBroker(runId, catalogue)
+            val broker = TypedKeyBroker(runId, catalogue, operatorApprovalKeys = operatorApprovalKeys)
             val issuer = broker.provisionStaticCatalogue()
             val svid = issuer.issue(workloadIdentity)
             val counterparts = CounterpartRegistry.load(counterpartDeclarationPath)

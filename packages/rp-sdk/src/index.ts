@@ -187,6 +187,7 @@ interface BoundRequest {
 const MAX_GUARD_BINDINGS = 4_096;
 const GUARD_BINDINGS = new WeakMap<SessionGuard, Map<string, BoundRequest>>();
 const GUARD_IN_FLIGHT = new WeakMap<SessionGuard, Set<string>>();
+const GUARD_EXPIRED = new WeakMap<SessionGuard, Map<string, number>>();
 
 function guardBindingsFor(guard: SessionGuard): Map<string, BoundRequest> {
   let map = GUARD_BINDINGS.get(guard);
@@ -206,9 +207,57 @@ function guardInFlightFor(guard: SessionGuard): Set<string> {
   return set;
 }
 
-function pruneExpiredBindings(map: Map<string, BoundRequest>, nowMs: number): void {
-  for (const [id, entry] of map) {
-    if (entry.expiresAtMs <= nowMs) map.delete(id);
+function guardExpiredFor(guard: SessionGuard): Map<string, number> {
+  let map = GUARD_EXPIRED.get(guard);
+  if (!map) {
+    map = new Map<string, number>();
+    GUARD_EXPIRED.set(guard, map);
+  }
+  return map;
+}
+
+function pruneExpiredTombstones(expired: Map<string, number>, nowMs: number): void {
+  for (const [id, untilMs] of expired) {
+    if (untilMs <= nowMs) expired.delete(id);
+  }
+}
+
+function recordExpiredBinding(
+  guard: SessionGuard,
+  expired: Map<string, number>,
+  id: string,
+  expiresAtMs: number,
+  nowMs: number,
+): void {
+  const replayTtlMs = guard.profile.replayTtlSeconds * 1000;
+  const untilMs = Math.max(expiresAtMs, nowMs) + replayTtlMs;
+  if (expired.has(id)) expired.delete(id);
+  while (expired.size >= MAX_GUARD_BINDINGS) {
+    const oldest = expired.keys().next().value;
+    if (oldest === undefined) break;
+    expired.delete(oldest);
+  }
+  expired.set(id, untilMs);
+  try {
+    guard.consume(id);
+  } catch {
+    // Best-effort consumption in the underlying guard; tombstone still blocks replay.
+  }
+}
+
+function pruneExpiredBindings(
+  guard: SessionGuard,
+  bindings: Map<string, BoundRequest>,
+  expired: Map<string, number>,
+  inFlight: Set<string>,
+  nowMs: number,
+): void {
+  pruneExpiredTombstones(expired, nowMs);
+  for (const [id, entry] of bindings) {
+    if (!inFlight.has(id) && entry.expiresAtMs <= nowMs) {
+      bindings.delete(id);
+      recordExpiredBinding(guard, expired, id, entry.expiresAtMs, nowMs);
+    }
   }
 }
 
@@ -249,9 +298,10 @@ export class RpVerifierClient {
     }
     const bindings = guardBindingsFor(this.guard);
     const inFlight = guardInFlightFor(this.guard);
+    const expired = guardExpiredFor(this.guard);
     const nowMs = this.now();
-    pruneExpiredBindings(bindings, nowMs);
-    if (bindings.has(response.requestId) || inFlight.has(response.requestId)) {
+    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs);
+    if (bindings.has(response.requestId) || inFlight.has(response.requestId) || expired.has(response.requestId)) {
       throw new Error("DUPLICATE_REQUEST_BINDING_REJECTED");
     }
     if (bindings.size >= MAX_GUARD_BINDINGS) {
@@ -261,7 +311,8 @@ export class RpVerifierClient {
     const resultTtlMs = this.guard.profile.resultTtlSeconds * 1000;
     const maxExpiresAtMs = nowMs + requestTtlMs + resultTtlMs;
     const expiresAtMs = Math.min(Math.max(parsedExpiry, nowMs + resultTtlMs), maxExpiresAtMs);
-    this.guard.create(response.requestId, response.expiresAt);
+    const effectiveExpiresAt = parsedExpiry > maxExpiresAtMs ? new Date(expiresAtMs).toISOString() : response.expiresAt;
+    this.guard.create(response.requestId, effectiveExpiresAt);
     bindings.set(response.requestId, { claims: new Set(requestedClaims), expiresAtMs });
     return Object.freeze({ ...response });
   }
@@ -274,17 +325,16 @@ export class RpVerifierClient {
     if (inFlight.has(requestId)) {
       throw new Error("RESULT_BINDING_REJECTED");
     }
+    const bindings = guardBindingsFor(this.guard);
+    const expired = guardExpiredFor(this.guard);
+    const nowMs = this.now();
+    pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs);
+    if (expired.has(requestId)) {
+      throw new Error("RESULT_BINDING_REJECTED");
+    }
     if (typeof this.guard.isActive === "function" && !this.guard.isActive(requestId)) {
       throw new Error("RESULT_BINDING_REJECTED");
     }
-    const bindings = guardBindingsFor(this.guard);
-    const nowMs = this.now();
-    const existing = bindings.get(requestId);
-    if (existing && existing.expiresAtMs <= nowMs) {
-      bindings.delete(requestId);
-      throw new Error("RESULT_BINDING_REJECTED");
-    }
-    pruneExpiredBindings(bindings, nowMs);
     const bound = bindings.get(requestId);
     inFlight.add(requestId);
     try {

@@ -10,6 +10,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import vm from "node:vm";
 
+import { toCdpResponseHeaders } from "../../integration/accessibility/browser-suite.mjs";
 import { portalHttp } from "../../integration/accessibility/portal-http.mjs";
 import { createOperatorPeers, HOST, moduleConfig, opaque, operatorOrigin } from "./local-peers.mjs";
 import { closeServer, listen, operatorEdge } from "./operator-stack.mjs";
@@ -278,6 +279,15 @@ test("portalHttp preserves multiple Set-Cookie headers and localPortal replies 4
     "__Host-bgow-verifier=aaa; Path=/; HttpOnly; Secure; SameSite=Strict",
     "__Host-extra=bbb; Path=/; HttpOnly; Secure; SameSite=Strict",
   ]);
+  const cdpHeaders = toCdpResponseHeaders(multi.headers);
+  assert.ok(cdpHeaders.every((entry) => typeof entry.name === "string" && typeof entry.value === "string"));
+  assert.deepEqual(
+    cdpHeaders.filter((entry) => entry.name === "set-cookie"),
+    [
+      { name: "set-cookie", value: "__Host-bgow-verifier=aaa; Path=/; HttpOnly; Secure; SameSite=Strict" },
+      { name: "set-cookie", value: "__Host-extra=bbb; Path=/; HttpOnly; Secure; SameSite=Strict" },
+    ],
+  );
   const single = await forward("/api/portal/single", "GET", new Headers());
   assert.equal(single.headers["set-cookie"], "__Host-bgow-verifier=single; Path=/; HttpOnly; Secure; SameSite=Strict");
 

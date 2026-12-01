@@ -397,17 +397,17 @@ private fun revokedDestroyed(catalogue: KeyCatalogue, root: X509Certificate, man
                              producer: WorkloadSvid, fixture: TemporalFixture) {
     val horizon = fixture.binding.horizon
     val world = World(fixture, horizon.generatedAt.minusSeconds(10))
+    val approver = TestOperatorApprover()
     fun token() = SoftHsmToken("bgow-probe-ka-status", Path.of("/tmp/token.pin"))
     fun broker(handle: SoftHsmToken) = Pkcs11KeyBroker(catalogue, "ka-status", handle, root,
-        SecureRandom(), Instant::now, world.now::get, horizon.runId, world.mono)
+        SecureRandom(), Instant::now, world.now::get, horizon.runId, world.mono, approver.publicKeys)
     val bootstrap = RunBootstrapJws.sign(fixture.payload, fixture.binding) { message ->
         Signature.getInstance("SHA256withECDSA").run { initSign(fixture.key.private); update(message); sign() }
     }
     val keyId = "ka-status-signer"
     val purpose = "KA_KEY_STORAGE_STATUS_LIST_SIGNING"
     val payload = "non-live-revoke-destroy".toByteArray()
-    val revoke = setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))
-    val destroy = setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))
+    var keyVersionId = ""
     val handle = token()
     broker(handle).use { active ->
         check(active.prepareProspective(manager, horizon, fixture.binding.lockSha256))
@@ -417,9 +417,12 @@ private fun revokedDestroyed(catalogue: KeyCatalogue, root: X509Certificate, man
         check(active.acceptBootstrap(manager, bootstrap))
         world.now.set(horizon.runStart.plusNanos(250_000_000))
         check(active.acceptTimeAnchor(manager, fixture.anchor0))
-        check(active.sign(producer, keyId, purpose, "ka-status", payload).keyVersionId.startsWith("$keyId."))
+        val signed = active.sign(producer, keyId, purpose, "ka-status", payload)
+        keyVersionId = signed.keyVersionId
+        check(keyVersionId.startsWith("$keyId."))
         check(!active.revoke(producer, keyId, "ka-status", setOf(Approval("MAKER", "same"), Approval("MAKER", "same"))))
-        check(active.revoke(producer, keyId, "ka-status", revoke))
+        check(active.revoke(producer, keyId, "ka-status",
+            approver.makerChecker("REVOKE", "ka-status", keyId, horizon.runId, keyVersionId)))
         check(active.status(keyId) == KeyStatus.REVOKED)
         refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { active.sign(producer, keyId, purpose, "ka-status", payload) }
     }
@@ -431,7 +434,8 @@ private fun revokedDestroyed(catalogue: KeyCatalogue, root: X509Certificate, man
         check(recovered.acceptTimeAnchor(manager, timeAnchor(fixture, 1, horizon.runStart.plusSeconds(1),
             exactExpiry(horizon.runStart.plusSeconds(1)), fixture.anchor0)))
         refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { recovered.sign(producer, keyId, purpose, "ka-status", payload) }
-        check(recovered.destroy(producer, keyId, "ka-status", destroy))
+        check(recovered.destroy(producer, keyId, "ka-status",
+            approver.custodianChecker("DESTROY", "ka-status", keyId, horizon.runId, keyVersionId)))
         check(recovered.status(keyId) == KeyStatus.DESTROYED)
         revokedToken.requirePublicRetainedWithoutPrivate(keyId)
     }

@@ -11,6 +11,7 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
@@ -19,8 +20,11 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
@@ -94,7 +98,7 @@ fun main(args: Array<String>) {
     if (args.size == 3) {
         when (args[2]) {
             "agreement" -> liveAgreement(client, WorkloadSvid(listOf(leaf.encoded)))
-            "envelope" -> liveEnvelope(client, WorkloadSvid(listOf(leaf.encoded)), tls, args[0])
+            "envelope" -> liveEnvelope(client, WorkloadSvid(listOf(leaf.encoded)), tls, args[0], identity)
             else -> error("unknown client-only mode")
         }
         return
@@ -109,7 +113,13 @@ fun main(args: Array<String>) {
     println("LIVE_CLIENT_ONLY_MTLS_SIGN=PASS")
 }
 
-private fun liveEnvelope(client: RemoteKeyBrokerClient, svid: WorkloadSvid, tls: SSLContext, brokerHost: String) {
+private fun liveEnvelope(
+    client: RemoteKeyBrokerClient,
+    svid: WorkloadSvid,
+    tls: SSLContext,
+    brokerHost: String,
+    identityDir: Path,
+) {
     val keyId = "syn-data-wallet-provider"
     val purpose = "WALLET_PROVIDER_DATA_ENVELOPE_ENCRYPTION"
     val domain = "wallet-data"
@@ -117,6 +127,25 @@ private fun liveEnvelope(client: RemoteKeyBrokerClient, svid: WorkloadSvid, tls:
     val plaintext = "synthetic remote wallet envelope".toByteArray(Charsets.US_ASCII)
     val digest = MessageDigest.getInstance("SHA-256").digest(plaintext)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    val runId = Files.readString(identityDir.resolve("run.id")).trim()
+    fun loadOperatorKey(subject: String): PrivateKey {
+        val der = Files.readAllBytes(identityDir.resolve("operator-$subject.pkcs8.der"))
+        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
+    }
+    val operatorKeys = mapOf(
+        "maker" to loadOperatorKey("maker"),
+        "checker" to loadOperatorKey("checker"),
+        "custodian" to loadOperatorKey("custodian"),
+    )
+    fun signApproval(subject: String, role: String, action: String, keyVersionId: String): Approval {
+        val jti = UUID.randomUUID().toString()
+        val exp = Instant.now().epochSecond + 300L
+        val sig = Signature.getInstance("SHA256withECDSA").apply {
+            initSign(operatorKeys.getValue(subject))
+            update(approvalSigningPayload(action, domain, keyId, role, subject, runId, keyVersionId, jti, exp))
+        }.sign()
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, exp)
+    }
     fun refused(reason: KeyBrokerRefusalReason, call: () -> Unit) {
         val failure = runCatching(call).exceptionOrNull() as? KeyBrokerRefusalException
         check(failure?.reason == reason) { "wrong envelope refusal: ${failure?.reason}" }
@@ -156,16 +185,25 @@ private fun liveEnvelope(client: RemoteKeyBrokerClient, svid: WorkloadSvid, tls:
     }
     refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE) {
         client.rotateEnvelope(svid, keyId, purpose, domain,
-            setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker")))
+            setOf(
+                signApproval("maker", "MAKER", "ROTATE_ENVELOPE", wrapped.keyVersionId),
+                signApproval("checker", "CHECKER", "ROTATE_ENVELOPE", wrapped.keyVersionId),
+            ))
     }
     check(client.status(keyId) == KeyStatus.CURRENT)
     check(client.revoke(svid, keyId, domain,
-        setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+        setOf(
+            signApproval("maker", "MAKER", "REVOKE", wrapped.keyVersionId),
+            signApproval("checker", "CHECKER", "REVOKE", wrapped.keyVersionId),
+        )))
     refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
         client.unwrap(svid, wrapped, purpose, domain, aad, 1024)
     }
     check(client.destroy(svid, keyId, domain,
-        setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))))
+        setOf(
+            signApproval("custodian", "KEY_CUSTODIAN", "DESTROY", wrapped.keyVersionId),
+            signApproval("checker", "CHECKER", "DESTROY", wrapped.keyVersionId),
+        )))
     check(client.status(keyId) == KeyStatus.DESTROYED)
     println("LIVE_CLIENT_ONLY_MTLS_AEAD30_ENVELOPE=PASS")
 }

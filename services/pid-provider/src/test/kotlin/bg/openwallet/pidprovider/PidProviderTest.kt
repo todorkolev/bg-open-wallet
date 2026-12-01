@@ -4250,6 +4250,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "defensive-copies" to ::testDefensiveCopies,
     "memory-replay-admissions-prune-and-capacity" to ::testMemoryReplayAdmissionsPruneAndCapacity,
     "bulgarian-personal-id-validation" to ::testBulgarianPersonalIdValidation,
+    "ec-curve-validation-and-fail-closed-crypto" to ::testEcCurveValidationAndFailClosedCrypto,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -4270,11 +4271,164 @@ private fun testBulgarianPersonalIdValidation() {
     val lnch = BulgarianPersonalId.parse("1000000012", allowSynthetic = false)
     check(lnch != null && lnch.kind == PersonalIdKind.LNCH && lnch.birthDate == null)
     check(BulgarianPersonalId.parseLnch("1000000013") == null)
+    // All-zero sentinel must never be accepted as a valid LNCh or production ID
+    check(BulgarianPersonalId.parseLnch("0000000000") == null)
+    check(!BulgarianPersonalId.isValidProductionId("0000000000"))
     // Synthetic identifiers rejected in production mode, accepted only with explicit allowSynthetic = true
     check(!BulgarianPersonalId.isValidProductionId("9099990001"))
     check(!BulgarianPersonalId.isValidProductionId("SYN-BG-0001"))
     check(BulgarianPersonalId.parse("9099990001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
     check(BulgarianPersonalId.parse("SYN-BG-0001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
+}
+
+private fun testEcCurveValidationAndFailClosedCrypto() {
+    fun ecKeyOn(stdName: String): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+        initialize(java.security.spec.ECGenParameterSpec(stdName))
+    }.generateKeyPair()
+
+    val p256Key = ecKeyOn("secp256r1")
+    val p384Key = ecKeyOn("secp384r1")
+    val p521Key = ecKeyOn("secp521r1")
+    val p384Jwk = PublicJwk.fromKey(p384Key.public)
+    check(p384Jwk.crv == "P-384" && p384Jwk.publicKey().encoded.contentEquals(p384Key.public.encoded))
+    val p521Jwk = PublicJwk.fromKey(p521Key.public)
+    check(p521Jwk.crv == "P-521" && p521Jwk.publicKey().encoded.contentEquals(p521Key.public.encoded))
+
+    // 1. Disallowed curve names are rejected at JWK construction / parsing
+    val zero32 = B64.encodeToString(ByteArray(32))
+    val one32 = B64.encodeToString(ByteArray(32).apply { this[31] = 1 })
+    val allFF32 = B64.encodeToString(ByteArray(32) { 0xff.toByte() })
+    for (badCurve in listOf("P-0", "P--8", "P-1", "P-192", "P-999", "secp256k1", "Ed25519")) {
+        val node = ORACLE_JSON.createObjectNode().put("crv", badCurve).put("kty", "EC").put("x", one32).put("y", one32)
+        val err = runCatching { PublicJwk.from(node) }.exceptionOrNull()
+        check(err is IllegalArgumentException) { "expected IllegalArgumentException for $badCurve, got $err" }
+    }
+
+    // 2. Off-curve coordinates and out-of-range field elements fail closed with ProtocolFailure(WRONG_KEY)
+    for ((x, y) in listOf(zero32 to zero32, one32 to one32, allFF32 to one32)) {
+        val offCurve = PublicJwk("P-256", "EC", x, y)
+        expectReason(FailureReason.WRONG_KEY) { offCurve.publicKey() }
+    }
+    val zero48 = B64.encodeToString(ByteArray(48))
+    expectReason(FailureReason.WRONG_KEY) { PublicJwk("P-384", "EC", zero48, zero48).publicKey() }
+    val allFF66 = B64.encodeToString(ByteArray(66) { 0xff.toByte() })
+    expectReason(FailureReason.WRONG_KEY) { PublicJwk("P-521", "EC", allFF66, allFF66).publicKey() }
+
+    // 3. Jose.verify enforces alg-curve match, non-EC rejection, and 0 < r < n, 0 < s <= floor(n/2)
+    val es256Signed = Jose.sign(
+        ORACLE_JSON.createObjectNode().put("alg", "ES256").put("typ", "JWT"),
+        ORACLE_JSON.createObjectNode().put("sub", "test"),
+        p256Key,
+    )
+    val es256Jws = Jose.decode(es256Signed)
+    expectReason(FailureReason.WRONG_KEY) { Jose.verify(es256Jws, p384Key.public) }
+    val es384Signed = Jose.sign(
+        ORACLE_JSON.createObjectNode().put("alg", "ES384").put("typ", "JWT"),
+        ORACLE_JSON.createObjectNode().put("sub", "test"),
+        p384Key,
+    )
+    expectReason(FailureReason.WRONG_KEY) { Jose.verify(Jose.decode(es384Signed), p256Key.public) }
+    val rsaKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    expectReason(FailureReason.WRONG_KEY) { Jose.verify(es256Jws, rsaKey.public) }
+
+    val parts = es256Signed.split('.')
+    val zeroRSig = ByteArray(64).apply { this[63] = 1 }
+    expectReason(FailureReason.WRONG_KEY) {
+        Jose.verify(Jose.decode("${parts[0]}.${parts[1]}.${B64.encodeToString(zeroRSig)}"), p256Key.public)
+    }
+    val zeroSSig = ByteArray(64).apply { this[31] = 1 }
+    expectReason(FailureReason.WRONG_KEY) {
+        Jose.verify(Jose.decode("${parts[0]}.${parts[1]}.${B64.encodeToString(zeroSSig)}"), p256Key.public)
+    }
+
+    // 4. Non-P-256 and off-curve DPoP proofs fail closed with ProtocolFailure
+    val now = Instant.parse("2026-08-29T12:00:00Z")
+    val endpoint = "https://pid.bg-open-wallet.test/oauth/test/token"
+    val dpopPayload = ORACLE_JSON.createObjectNode()
+        .put("htm", "POST").put("htu", endpoint).put("iat", now.epochSecond).put("jti", "dpop-p384-jti")
+    val p384DpopHeader = ORACLE_JSON.createObjectNode()
+        .put("alg", "ES256").set("jwk", p384Jwk.canonicalNode()).put("typ", BaselineOracle.dpopType)
+    val p384DpopCompact = "${B64.encodeToString(Jcs.encode(p384DpopHeader))}.${B64.encodeToString(Jcs.encode(dpopPayload))}.${B64.encodeToString(ByteArray(64) { 1 })}"
+    expectReason(FailureReason.WRONG_KEY) {
+        Jose.verifyDpop(p384DpopCompact, "POST", endpoint, now, p384Jwk.thumbprint(), null) { false }
+    }
+    val offCurveJwk = PublicJwk("P-256", "EC", one32, one32)
+    val offCurveDpopHeader = ORACLE_JSON.createObjectNode()
+        .put("alg", "ES256").set("jwk", offCurveJwk.canonicalNode()).put("typ", BaselineOracle.dpopType)
+    val offCurveDpopCompact = "${B64.encodeToString(Jcs.encode(offCurveDpopHeader))}.${B64.encodeToString(Jcs.encode(dpopPayload))}.${B64.encodeToString(ByteArray(64) { 1 })}"
+    expectReason(FailureReason.WRONG_KEY) {
+        Jose.verifyDpop(offCurveDpopCompact, "POST", endpoint, now, offCurveJwk.thumbprint(), null) { false }
+    }
+
+    // 5. Non-P-256 WIA cnf.jwk fails closed at PAR
+    val f = Fixture()
+    val parEndpoint = f.service.oauthEndpoint(f.runId, "par")
+    val p384Wia = f.wia(p384Key, f.runId)
+    val ordinary = ecKey()
+    val poa = ecKey()
+    expectReason(FailureReason.WRONG_KEY) {
+        f.service.par(ParCommand(
+            f.runId, "issuance-p384-wia", parEndpoint, p384Wia, f.wiaPop(ecKey(), parEndpoint),
+            jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, parEndpoint),
+            canonicalScopes(),
+        ))
+    }
+
+    // 6. Non-P-256 and off-curve credential proof fails closed with ProtocolFailure
+    val flow = f.begin()
+    val credEndpoint = f.service.credentialEndpoint(f.runId)
+    val nonce = f.http.nonce(f.runId).nonce
+    val validProof = Jose.decode(f.credentialProof(ecKey(), nonce))
+    val p384ProofHeader = ORACLE_JSON.createObjectNode().put("alg", "ES256")
+        .set("jwk", p384Jwk.canonicalNode())
+        .put("key_attestation", validProof.header["key_attestation"].asString())
+        .put("typ", BaselineOracle.credentialProofType)
+    val p384ProofCompact = "${B64.encodeToString(Jcs.encode(p384ProofHeader))}.${B64.encodeToString(validProof.payloadBytes())}.${B64.encodeToString(ByteArray(64) { 1 })}"
+    expectReason(FailureReason.WRONG_KEY) {
+        f.service.credential(CredentialCommand(
+            f.runId, flow.issuanceId, credEndpoint, flow.token.accessToken,
+            f.dpop(flow.ordinaryDpop, credEndpoint, flow.token.accessToken),
+            listOf(PidConfiguration.MDOC.wireId), p384ProofCompact,
+        ))
+    }
+    val offCurveFlow = f.begin()
+    val offCurveProofHeader = ORACLE_JSON.createObjectNode().put("alg", "ES256")
+        .set("jwk", offCurveJwk.canonicalNode())
+        .put("key_attestation", validProof.header["key_attestation"].asString())
+        .put("typ", BaselineOracle.credentialProofType)
+    val offCurveProofCompact = "${B64.encodeToString(Jcs.encode(offCurveProofHeader))}.${B64.encodeToString(validProof.payloadBytes())}.${B64.encodeToString(ByteArray(64) { 1 })}"
+    expectReason(FailureReason.WRONG_KEY) {
+        f.service.credential(CredentialCommand(
+            f.runId, offCurveFlow.issuanceId, credEndpoint, offCurveFlow.token.accessToken,
+            f.dpop(offCurveFlow.ordinaryDpop, credEndpoint, offCurveFlow.token.accessToken),
+            listOf(PidConfiguration.MDOC.wireId), offCurveProofCompact,
+        ))
+    }
+
+    // 7. Non-P-256 and off-curve PoA ordered_target_public_keys fail closed with ProtocolFailure
+    val poaFixture = Fixture()
+    val epoch = activePoaEpoch(poaFixture)
+    val (grantCommand, _) = poaGrantRequest(poaFixture, epoch)
+    val grantRequestNode = ORACLE_JSON.readTree(oracleUnpad(grantCommand.exactPaddedRequest.bytes(), BaselineOracle.poaGrantRequestBytes)) as tools.jackson.databind.node.ObjectNode
+    val grantEndpoint = grantCommand.endpoint
+
+    val withP384Target = grantRequestNode.deepCopy()
+    (withP384Target["ordered_target_public_keys"] as tools.jackson.databind.node.ArrayNode).set(0, p384Jwk.canonicalNode())
+    val p384GrantCmd = PoaGrantCommand(
+        poaFixture.runId, grantEndpoint, epoch.accessToken,
+        poaFixture.dpop(epoch.flow.poaDpop, grantEndpoint, epoch.accessToken),
+        ExactBytes(oraclePad(Jcs.encode(withP384Target), BaselineOracle.poaGrantRequestBytes)),
+    )
+    expectReason(FailureReason.WRONG_KEY) { poaFixture.service.grantPoa(p384GrantCmd) }
+
+    val withOffCurveTarget = grantRequestNode.deepCopy()
+    (withOffCurveTarget["ordered_target_public_keys"] as tools.jackson.databind.node.ArrayNode).set(0, offCurveJwk.canonicalNode())
+    val offCurveGrantCmd = PoaGrantCommand(
+        poaFixture.runId, grantEndpoint, epoch.accessToken,
+        poaFixture.dpop(epoch.flow.poaDpop, grantEndpoint, epoch.accessToken),
+        ExactBytes(oraclePad(Jcs.encode(withOffCurveTarget), BaselineOracle.poaGrantRequestBytes)),
+    )
+    expectReason(FailureReason.WRONG_KEY) { poaFixture.service.grantPoa(offCurveGrantCmd) }
 }
 
 private fun testMemoryReplayAdmissionsPruneAndCapacity() {

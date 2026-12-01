@@ -345,7 +345,7 @@ export async function sendSmtpMail({
         socket.destroy();
         throw new Error("Unexpected buffered plaintext bytes after STARTTLS");
       }
-      const upgraded = tls.connect({ socket, ...tlsOptions(host, rejectUnauthorized, ca) });
+      const upgraded = tls.connect({ socket, host, ...tlsOptions(host, rejectUnauthorized, ca) });
       socket = upgraded;
       await waitForConnect(upgraded, "secureConnect");
       reader = createLineReader(socket);
@@ -419,8 +419,9 @@ export function createSmtpHandoff(env = process.env) {
   };
   validateSmtpConfig(config);
   return async (delivery) => {
-    const template = TEMPLATES[delivery.template_id];
-    if (!template) return false;
+    const templateId = delivery?.template_id;
+    if (typeof templateId !== "string" || !Object.hasOwn(TEMPLATES, templateId)) return false;
+    const template = TEMPLATES[templateId];
     try {
       await sendSmtpMail({ ...config, subject: template.subject, body: template.body });
       return true;

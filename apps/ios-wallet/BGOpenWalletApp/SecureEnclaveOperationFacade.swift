@@ -57,31 +57,92 @@ enum SecureEnclaveOperationFacade {
             return (.deviceCredential, evidence)
         }
         #if canImport(LocalAuthentication)
-        let context = LAContext()
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        defer { context.invalidate() }
+        let probeContext = LAContext()
+        probeContext.touchIDAuthenticationAllowableReuseDuration = 0
+        let deviceCredentialReady = probeContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        let biometricsReady = probeContext.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            && probeContext.biometryType != .none
 
-        var policyError: NSError?
         let authKind: PaymentDeviceAuthKind
-        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) {
-            let biometricsReady = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-                && context.biometryType != .none
-            do {
-                let verified = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-                guard verified else { throw WalletIssue.reauthentication }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw WalletIssue.reauthentication
+        let authenticatedContext: LAContext
+        if deviceCredentialReady || biometricsReady {
+            if !biometricsReady {
+                probeContext.invalidate()
             }
-            authKind = (biometricsReady && context.evaluatedPolicyDomainState != nil) ? .biometric : .deviceCredential
+            let outcome = try await PaymentDeviceAuthPolicy.authenticate(
+                biometricsReady: biometricsReady,
+                deviceCredentialReady: deviceCredentialReady,
+                evaluateBiometrics: {
+                    do {
+                        let verified = try await probeContext.evaluatePolicy(
+                            .deviceOwnerAuthenticationWithBiometrics,
+                            localizedReason: reason
+                        )
+                        guard verified else {
+                            probeContext.invalidate()
+                            return .failed
+                        }
+                        return .succeeded(probeContext)
+                    } catch is CancellationError {
+                        probeContext.invalidate()
+                        return .cancelled
+                    } catch let error as LAError {
+                        probeContext.invalidate()
+                        switch error.code {
+                        case .userFallback, .biometryLockout:
+                            return .fallbackToPasscode
+                        case .userCancel, .appCancel, .systemCancel:
+                            return .cancelled
+                        default:
+                            return .failed
+                        }
+                    } catch {
+                        probeContext.invalidate()
+                        return .failed
+                    }
+                },
+                evaluateDeviceCredential: {
+                    let fallbackContext = LAContext()
+                    fallbackContext.touchIDAuthenticationAllowableReuseDuration = 0
+                    do {
+                        let verified = try await fallbackContext.evaluatePolicy(
+                            .deviceOwnerAuthentication,
+                            localizedReason: reason
+                        )
+                        guard verified else {
+                            fallbackContext.invalidate()
+                            return .failed
+                        }
+                        return .succeeded(fallbackContext)
+                    } catch is CancellationError {
+                        fallbackContext.invalidate()
+                        return .cancelled
+                    } catch let error as LAError {
+                        fallbackContext.invalidate()
+                        switch error.code {
+                        case .userCancel, .appCancel, .systemCancel:
+                            return .cancelled
+                        default:
+                            return .failed
+                        }
+                    } catch {
+                        fallbackContext.invalidate()
+                        return .failed
+                    }
+                }
+            )
+            authKind = outcome.authKind
+            authenticatedContext = outcome.context
         } else {
+            probeContext.invalidate()
             #if targetEnvironment(simulator)
             authKind = .deviceCredential
+            authenticatedContext = LAContext()
             #else
             throw WalletIssue.reauthentication
             #endif
         }
+        defer { authenticatedContext.invalidate() }
 
         #if targetEnvironment(simulator)
         let evidence = try await PlatformOperationSigner().sign(
@@ -90,7 +151,7 @@ enum SecureEnclaveOperationFacade {
         return (authKind, evidence)
         #else
         let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: reference)
-        let box = AuthenticatedContextBox(context: context)
+        let box = AuthenticatedContextBox(context: authenticatedContext)
         let digest = unit.keyDigest
         let signing = Task.detached(priority: .userInitiated) {
             try SecureEnclaveOperationFacade.physicalKeys.signWithAuthenticatedContext(

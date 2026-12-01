@@ -122,6 +122,11 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(!settingsView.contains("configurePaymentPIN"))
     #expect(paymentView.contains("confirmPaymentWithDevice"))
     #expect(enclaveFacade.contains(".deviceOwnerAuthentication"))
+    #expect(enclaveFacade.contains(".deviceOwnerAuthenticationWithBiometrics"))
+    #expect(enclaveFacade.contains("PaymentDeviceAuthPolicy.authenticate"))
+    #expect(enclaveFacade.contains("case .userFallback, .biometryLockout:"))
+    #expect(enclaveFacade.contains("case .userCancel, .appCancel, .systemCancel:"))
+    #expect(!enclaveFacade.contains("evaluatedPolicyDomainState"))
     #expect(contentView.contains("\"bg_BG\""))
     var payment = try PaymentFlow()
     for type in PaymentType.allCases {

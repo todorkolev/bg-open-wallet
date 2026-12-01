@@ -317,3 +317,131 @@ test("RpVerifierClient guards concurrent takeResult calls against TOCTOU replay"
   assert.equal(consumeCalls, 1);
   await assert.rejects(client.takeResult("req-race"), /RESULT_BINDING_REJECTED/);
 });
+
+test("RpVerifierClient passes capped expiresAt to guard and blocks retry bypass after expiry", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  const created: Array<{ requestId: string; expiresAt: string }> = [];
+  const consumed: string[] = [];
+  let transportTakeCalls = 0;
+
+  // Guard intentionally omits isActive (and uses a no-op consume) to prove client-side
+  // tombstones prevent falling through to unbound claims on repeated retries.
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create(requestId, expiresAt) { created.push({ requestId, expiresAt }); },
+    consume(requestId) { consumed.push(requestId); },
+  };
+  const transport: VerifierTransport = {
+    async start() {
+      return {
+        requestId: "req-far-future",
+        expiresAt: "2099-01-01T00:00:00Z",
+        engagement: "openid4vp://?request_uri=https://rp.example.test/req-far-future",
+      };
+    },
+    async takeResult(requestId) {
+      transportTakeCalls += 1;
+      // Attacker attempts to swap in ONLINE_OPENID4VP claims for a PROXIMITY request.
+      return {
+        requestId,
+        state: "VALID",
+        findingCodes: [],
+        claims: { family_name: "SYNTHETIC", given_name: "USER", personal_administrative_number: "SYN-0001" },
+      };
+    },
+  };
+
+  const client = new RpVerifierClient(transport, guard, () => now);
+  const ageReq: StartRequest = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
+  await client.start(ageReq);
+
+  assert.equal(created.length, 1);
+  assert.equal(created[0].requestId, "req-far-future");
+  assert.equal(Date.parse(created[0].expiresAt), now + 1_200_000, "guard.create must receive capped expiry");
+
+  // Advance clock past the 1200s cap.
+  now += 1_200_000;
+  await assert.rejects(client.takeResult("req-far-future"), /RESULT_BINDING_REJECTED/);
+  // Second retry MUST still fail and never fall through to unbound fallback.
+  await assert.rejects(client.takeResult("req-far-future"), /RESULT_BINDING_REJECTED/);
+  // Re-starting the same expired requestId while tombstoned is also rejected.
+  await assert.rejects(client.start(ageReq), /DUPLICATE_REQUEST_BINDING_REJECTED/);
+  assert.equal(transportTakeCalls, 0);
+  assert.deepEqual(consumed, ["req-far-future"]);
+});
+
+test("RpVerifierClient blocks expired requestId even after another start() or takeResult() prunes it", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  const active = new Set<string>();
+  const consumed: string[] = [];
+  let seq = 0;
+  let takeCallsForReq1 = 0;
+
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create(requestId) { active.add(requestId); },
+    consume(requestId) { consumed.push(requestId); active.delete(requestId); },
+    isActive(requestId) { return active.has(requestId); },
+  };
+  const transport: VerifierTransport = {
+    async start() {
+      seq += 1;
+      return {
+        requestId: `req-${seq}`,
+        expiresAt: "2099-01-01T00:00:00Z",
+        engagement: `openid4vp://?request_uri=https://rp.example.test/req-${seq}`,
+      };
+    },
+    async takeResult(requestId) {
+      if (requestId === "req-1") takeCallsForReq1 += 1;
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  };
+
+  const client = new RpVerifierClient(transport, guard, () => now);
+  const ageReq: StartRequest = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
+
+  // Start req-1, then advance clock past cap.
+  await client.start(ageReq);
+  now += 1_200_000;
+
+  // Another start() and takeResult() trigger pruneExpiredBindings before req-1 is ever taken.
+  const started2 = await client.start(ageReq);
+  assert.equal(started2.requestId, "req-2");
+  const result2 = await client.takeResult("req-2");
+  assert.equal(result2.outcome, "VALID");
+
+  // 1st takeResult("req-1") MUST STILL fail with RESULT_BINDING_REJECTED!
+  await assert.rejects(client.takeResult("req-1"), /RESULT_BINDING_REJECTED/);
+  assert.equal(takeCallsForReq1, 0);
+  assert.ok(consumed.includes("req-1"), "pruned expired binding must best-effort consume in guard");
+
+  // Also verify pruning without isActive on guard still blocks req-1 on 1st takeResult via tombstone.
+  let noIsActiveSeq = 0;
+  let noIsActiveReq1Calls = 0;
+  const noIsActiveClient = new RpVerifierClient({
+    async start() {
+      noIsActiveSeq += 1;
+      return {
+        requestId: `unbound-${noIsActiveSeq}`,
+        expiresAt: "2099-01-01T00:00:00Z",
+        engagement: `openid4vp://?id=${noIsActiveSeq}`,
+      };
+    },
+    async takeResult(requestId) {
+      if (requestId === "unbound-1") noIsActiveReq1Calls += 1;
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  }, {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() { throw new Error("guard consume failed"); },
+  }, () => now);
+
+  await noIsActiveClient.start(ageReq);
+  now += 1_200_000;
+  await noIsActiveClient.start(ageReq); // prunes unbound-1
+  await assert.rejects(noIsActiveClient.takeResult("unbound-1"), /RESULT_BINDING_REJECTED/);
+  await assert.rejects(noIsActiveClient.takeResult("unbound-1"), /RESULT_BINDING_REJECTED/);
+  assert.equal(noIsActiveReq1Calls, 0);
+});

@@ -888,13 +888,26 @@ struct CoseReader {
         try requireContract(head >> 5 == major, "unexpected CBOR major type")
         switch head & 0x1f {
         case 0...23: return UInt64(head & 0x1f)
-        case 24: return UInt64(try readByte())
-        case 25: return (UInt64(try readByte()) << 8) | UInt64(try readByte())
-        case 26: return (UInt64(try readByte()) << 24) | (UInt64(try readByte()) << 16) | (UInt64(try readByte()) << 8) | UInt64(try readByte())
+        case 24:
+            let value = UInt64(try readByte())
+            try requireContract(value >= 24, "non-minimal CBOR integer encoding")
+            return value
+        case 25:
+            let value = (UInt64(try readByte()) << 8) | UInt64(try readByte())
+            try requireContract(value >= 0x100, "non-minimal CBOR integer encoding")
+            return value
+        case 26:
+            let value = (UInt64(try readByte()) << 24)
+                | (UInt64(try readByte()) << 16)
+                | (UInt64(try readByte()) << 8)
+                | UInt64(try readByte())
+            try requireContract(value >= 0x1_0000, "non-minimal CBOR integer encoding")
+            return value
         case 27:
-            var length: UInt64 = 0
-            for _ in 0..<8 { length = (length << 8) | UInt64(try readByte()) }
-            return length
+            var value: UInt64 = 0
+            for _ in 0..<8 { value = (value << 8) | UInt64(try readByte()) }
+            try requireContract(value >= 0x1_0000_0000, "non-minimal CBOR integer encoding")
+            return value
         default: throw WalletContractError.rejected("unsupported CBOR length")
         }
     }

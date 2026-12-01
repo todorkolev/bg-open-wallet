@@ -39,8 +39,18 @@ fun main(args: Array<String>) {
             if (bytes.size == 12) bytes.fill(7.toByte()) else super.nextBytes(bytes)
         }
     }
+    val approver = TestOperatorApprover()
     val token = SoftHsmToken("bgow-probe-wallet-data", Path.of("/tmp/token.pin"))
-    Pkcs11KeyBroker(catalogue, "wallet-data", token, root, repeatedNonce, Instant::now, now::get).use { broker ->
+    Pkcs11KeyBroker(
+        catalogue,
+        "wallet-data",
+        token,
+        root,
+        repeatedNonce,
+        Instant::now,
+        now::get,
+        operatorApprovalKeys = approver.publicKeys,
+    ).use { broker ->
             broker.provisionStaticCatalogue()
             fun wrap() = broker.wrap(svid, keyId, pattern.purpose, "wallet-data", aad,
                 plaintext.inputStream(), digest, 1024)
@@ -58,13 +68,14 @@ fun main(args: Array<String>) {
                     broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data",
                         setOf(Approval("MAKER", "same"), Approval("CHECKER", "same")))
                 }
-                val approved = setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))
                 refuses(KeyBrokerRefusalReason.ROTATION_NOT_DUE) {
-                    broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data", approved)
+                    broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data",
+                        approver.makerChecker("ROTATE_ENVELOPE", "wallet-data", keyId, "", original.keyVersionId))
                 }
                 now.set(initial.plus(Duration.ofDays(23)))
                 refuses(KeyBrokerRefusalReason.ROTATION_REQUIRED) { wrap() }
-                val successorId = broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data", approved)
+                val successorId = broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data",
+                    approver.makerChecker("ROTATE_ENVELOPE", "wallet-data", keyId, "", original.keyVersionId))
                 val successor = wrap()
                 check(successor.keyVersionId == successorId)
                 check(unwrap(original).contentEquals(plaintext))
@@ -111,10 +122,10 @@ fun main(args: Array<String>) {
                 refuses(KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED) { unwrap(original) }
                 check(unwrap(successor).contentEquals(plaintext))
                 check(broker.revoke(svid, keyId, "wallet-data",
-                    setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+                    approver.makerChecker("REVOKE", "wallet-data", keyId, "", successor.keyVersionId)))
                 refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { unwrap(successor) }
                 check(broker.destroy(svid, keyId, "wallet-data",
-                    setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))))
+                    approver.custodianChecker("DESTROY", "wallet-data", keyId, "", successor.keyVersionId)))
                 check(broker.status(keyId) == KeyStatus.DESTROYED)
                 println("LIVE_ENVELOPE_RESTART_RECOVER_OVERLAP_NONCE_ERASURE=PASS")
             }

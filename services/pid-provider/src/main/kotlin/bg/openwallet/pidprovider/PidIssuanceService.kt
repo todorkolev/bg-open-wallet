@@ -448,11 +448,14 @@ class PidIssuanceService(
             val key = keyNodes[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
             Jose.exact(key, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_BODY)
             if (key.any { !it.isString }) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            try {
+            val parsed = try {
                 PublicJwk.from(key)
             } catch (_: IllegalArgumentException) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
+            if (parsed.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
+            parsed.publicKey()
+            parsed
         }
         val keyThumbprints = keys.map(PublicJwk::thumbprint)
         val kaCompact = request["ka_compact_jwt"].asString()

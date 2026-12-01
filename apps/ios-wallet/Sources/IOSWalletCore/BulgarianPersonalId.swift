@@ -94,7 +94,7 @@ public enum BulgarianPersonalId {
     }
 
     public static func parseLNCh(_ value: String) -> ParsedPersonalId? {
-        guard let digits = tenASCIIDigits(value) else { return nil }
+        guard value != "0000000000", let digits = tenASCIIDigits(value) else { return nil }
         var sum = 0
         for index in 0..<9 {
             sum += digits[index] * lnchWeights[index]

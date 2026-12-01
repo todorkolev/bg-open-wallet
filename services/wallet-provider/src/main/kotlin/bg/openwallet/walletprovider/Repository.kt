@@ -14,6 +14,8 @@ internal const val FULL_MAX_ACTIVE_UNITS = 2
 internal const val DEFAULT_MAX_ACTIVE_BOOTSTRAPS = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT = 16
+internal const val DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES = 4096
+internal const val DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT = 16
 
 private fun UnitState.occupiesUnitSlot() = this == UnitState.OPERATIONAL || this == UnitState.VALID
 
@@ -79,6 +81,8 @@ class InMemoryWalletRepository internal constructor(
     private val maxActiveBootstraps: Int = DEFAULT_MAX_ACTIVE_BOOTSTRAPS,
     private val maxActiveUnitSessionChallenges: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES,
     private val maxActiveUnitSessionChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT,
+    private val maxActiveAppAttestChallenges: Int = DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES,
+    private val maxActiveAppAttestChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT,
 ) : WalletRepository {
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val enrollments = linkedMapOf<String, WebAuthnCredential>()
@@ -266,7 +270,12 @@ class InMemoryWalletRepository internal constructor(
     }
 
     override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = synchronized(this) {
-        appAttestChallenges.values.removeIf { it.unitHandle == challenge.unitHandle && !now.isBefore(it.expiresAt) }
+        appAttestChallenges.values.removeIf { !now.isBefore(it.expiresAt) }
+        if (appAttestChallenges.size >= maxActiveAppAttestChallenges ||
+            appAttestChallenges.values.count { it.unitHandle == challenge.unitHandle } >= maxActiveAppAttestChallengesPerUnit
+        ) {
+            throw WalletProviderException("WUA_RATE_LIMITED")
+        }
         appAttestChallenges.putIfAbsent(challenge.id, challenge) == null
     }
 
@@ -393,6 +402,8 @@ class JdbcWalletRepository internal constructor(
     private val maxActiveBootstraps: Int = DEFAULT_MAX_ACTIVE_BOOTSTRAPS,
     private val maxActiveUnitSessionChallenges: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES,
     private val maxActiveUnitSessionChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT,
+    private val maxActiveAppAttestChallenges: Int = DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES,
+    private val maxActiveAppAttestChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT,
 ) : WalletRepository {
     init { Class.forName("org.postgresql.Driver") }
 
@@ -770,23 +781,44 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
-    override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = connection().use {
-        it.prepareStatement(
-            "DELETE FROM wallet_app_attest_challenges WHERE unit_handle = ? AND expires_at <= ?",
-        ).use { statement ->
-            statement.setString(1, challenge.unitHandle)
-            statement.setTimestamp(2, Timestamp.from(now))
-            statement.executeUpdate()
-        }
-        it.prepareStatement(
-            """INSERT INTO wallet_app_attest_challenges (challenge_id, unit_handle, challenge, expires_at)
-               VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
-        ).use { statement ->
-            statement.setString(1, challenge.id)
-            statement.setString(2, challenge.unitHandle)
-            statement.setString(3, challenge.value)
-            statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
-            statement.executeUpdate() == 1
+    override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 114)").use { it.execute() }
+            connection.prepareStatement("DELETE FROM wallet_app_attest_challenges WHERE expires_at <= ?").use { statement ->
+                statement.setTimestamp(1, Timestamp.from(now))
+                statement.executeUpdate()
+            }
+            val globalCount = checkNotNull(
+                connection.prepareStatement("SELECT count(*) FROM wallet_app_attest_challenges").use { statement ->
+                    statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
+                },
+            )
+            val unitCount = checkNotNull(
+                queryOne(
+                    connection,
+                    "SELECT count(*) FROM wallet_app_attest_challenges WHERE unit_handle = ?",
+                    challenge.unitHandle,
+                ) { it.getInt(1) },
+            )
+            if (globalCount >= maxActiveAppAttestChallenges || unitCount >= maxActiveAppAttestChallengesPerUnit) {
+                throw WalletProviderException("WUA_RATE_LIMITED")
+            }
+            val inserted = connection.prepareStatement(
+                """INSERT INTO wallet_app_attest_challenges (challenge_id, unit_handle, challenge, expires_at)
+                   VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
+            ).use { statement ->
+                statement.setString(1, challenge.id)
+                statement.setString(2, challenge.unitHandle)
+                statement.setString(3, challenge.value)
+                statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
+                statement.executeUpdate() == 1
+            }
+            connection.commit()
+            inserted
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
         }
     }
 

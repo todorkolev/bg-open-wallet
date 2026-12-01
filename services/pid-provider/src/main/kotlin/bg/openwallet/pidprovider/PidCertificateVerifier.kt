@@ -79,13 +79,16 @@ internal class PidCertificateVerifier(
         val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
         if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val statusDeadline = verifyStatus(jws.payload["client_status"], AttestationSignerRole.WIA, attestationProfile.wiaStatusUri, runId)
-        Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
+        val cnf = jws.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        Jose.exact(cnf, setOf("jwk"), FailureReason.WRONG_BODY)
         val artifactExpiresAt = minOf(expires, signerDeadline)
         val cnfJwk = try {
-            PublicJwk.from(jws.payload["cnf"]["jwk"])
+            PublicJwk.from(cnf["jwk"])
         } catch (_: IllegalArgumentException) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
+        if (cnfJwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
+        cnfJwk.publicKey()
         return VerifiedWia(cnfJwk, artifactExpiresAt, minOf(artifactExpiresAt, statusDeadline))
     }
 
@@ -148,6 +151,7 @@ internal class PidCertificateVerifier(
         if (jws.payload["aud"].asString() != CanonicalPidProfile.authorizationServerIssuer || jws.payload["iss"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         Jose.verify(jws, jwk.publicKey())
         val jti = jws.payload["jti"].asString()
         val reservation = ReplayReservation(jwk.thumbprint(), wiaPopReplayIdentity(runId, jti),
@@ -182,6 +186,8 @@ internal class PidCertificateVerifier(
             } catch (_: IllegalArgumentException) {
                 throw ProtocolFailure(FailureReason.WRONG_KEY)
             }
+            if (presentedJwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
+            presentedJwk.publicKey()
             if (presentedJwk != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         if (ka.payload["nonce"].asString().isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -199,6 +205,7 @@ internal class PidCertificateVerifier(
         } catch (_: IllegalArgumentException) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
+        if (proofJwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         val proofKey = try {
             proofJwk.publicKey()
         } catch (_: IllegalArgumentException) {
@@ -211,7 +218,7 @@ internal class PidCertificateVerifier(
         if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
         val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
-        val attestedKey = if (ka.payload["attested_keys"].size() == 1) {
+        val attestedKey = if (ka.payload["attested_keys"].isArray && ka.payload["attested_keys"].size() == 1) {
             try {
                 PublicJwk.from(ka.payload["attested_keys"][0])
             } catch (_: IllegalArgumentException) {
@@ -220,7 +227,7 @@ internal class PidCertificateVerifier(
         } else {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        if (attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        if (attestedKey.crv != "P-256" || attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (ka.payload["nonce"].asString() != jws.payload["nonce"].asString()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)

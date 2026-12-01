@@ -11,6 +11,7 @@ import bg.openwallet.integration.truststatus.statusPairFixture
 import bg.openwallet.integration.truststatus.statusRequest
 import bg.openwallet.integration.truststatus.trustedSeed
 import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.approvalSigningPayload
 import bg.openwallet.infra.keys.KeyBrokerRefusalException
 import bg.openwallet.infra.keys.KeyBrokerRefusalReason
 import bg.openwallet.infra.keys.KeyCatalogue
@@ -59,9 +60,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.Comparator
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -424,12 +430,42 @@ private fun postTeardownRoutingAndHorizon(postgres: EmbeddedPostgres) {
     )
 
     val catalogue = KeyCatalogue.load(Path.of("infra/key-management/catalogue.json"))
-    val broker = TypedKeyBroker("disposable-clone-plus-31d", catalogue)
+    val ecGen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+    val custodianKey = ecGen.generateKeyPair()
+    val checkerKey = ecGen.generateKeyPair()
+    val broker = TypedKeyBroker(
+        "disposable-clone-plus-31d",
+        catalogue,
+        operatorApprovalKeys = mapOf("custodian-1" to custodianKey.public, "checker-1" to checkerKey.public),
+    )
     val issuer = broker.provisionStaticCatalogue()
     val signer = requireNotNull(catalogue.static("supply-chain-tool-signer"))
     val signerSvid = issuer.issue("spiffe://bg-open-wallet.test/${signer.serviceOwner.lowercase()}")
-    broker.sign(signerSvid, signer.keyId, signer.purpose, signer.domain, "before-expiry".toByteArray())
-    val approvals = setOf(Approval("KEY_CUSTODIAN", "custodian-1"), Approval("CHECKER", "checker-1"))
+    val signedBeforeExpiry = broker.sign(signerSvid, signer.keyId, signer.purpose, signer.domain, "before-expiry".toByteArray())
+    val destroyExp = Instant.now().epochSecond + 600L
+    fun signDestroyApproval(role: String, subject: String, pair: KeyPair, jti: String): Approval {
+        val payload = approvalSigningPayload(
+            action = "DESTROY",
+            domain = signer.domain,
+            keyId = signer.keyId,
+            role = role,
+            subject = subject,
+            runId = "disposable-clone-plus-31d",
+            keyVersionId = signedBeforeExpiry.keyVersionId,
+            jti = jti,
+            expiresAtEpochSecond = destroyExp,
+        )
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(pair.private)
+            update(payload)
+            sign()
+        }
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, destroyExp)
+    }
+    val approvals = setOf(
+        signDestroyApproval("KEY_CUSTODIAN", "custodian-1", custodianKey, "clone-destroy-custodian-1"),
+        signDestroyApproval("CHECKER", "checker-1", checkerKey, "clone-destroy-checker-1"),
+    )
     checkThat(broker.destroy(signerSvid, signer.keyId, signer.domain, approvals), "real signer key is destroyed at accelerated +31d")
     checkThat(broker.status(signer.keyId) == KeyStatus.DESTROYED, "real key broker reports DESTROYED")
     expectBroker(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {

@@ -29,7 +29,23 @@ readonly jdk_only
 
 fail() { printf >&2 'android provisioning error: %s\n' "$1"; exit 1; }
 [[ -d "$scratch_root" && ! -L "$scratch_root" ]] || fail "scratch root must be a regular directory"
-[[ "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* ]] || fail "unsafe toolchain root"
+is_safe_toolchain_root() {
+  local candidate="$1"
+  [[ -n "$candidate" && ! -L "$candidate" ]] || return 1
+  python3 -B -c '
+import os, re, sys
+scratch, target = sys.argv[1], sys.argv[2]
+if "\x00" in target or "\n" in target or target.endswith("/") or ".." in target.split("/"):
+    sys.exit(1)
+expected_parent = os.path.join(os.path.realpath(scratch), "copies", "BGOW-001.82")
+parent, base = os.path.split(target)
+if not re.fullmatch(r"toolchain-[A-Za-z0-9._-]+", base):
+    sys.exit(1)
+if os.path.realpath(parent) != expected_parent:
+    sys.exit(1)
+' "$scratch_root" "$candidate"
+}
+is_safe_toolchain_root "$toolchain_root" || fail "unsafe toolchain root"
 
 verify_jdk_only() {
   local target_jdk="$1"
@@ -63,11 +79,11 @@ if [[ "$jdk_only" == 1 ]]; then
   provisioned=0
   cleanup() {
     if [[ "$staging_dir" == "$scratch_root"/bgow-android-toolchain.* && -d "$staging_dir" ]]; then rm -r -- "$staging_dir"; fi
-    if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
+    if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && -d "$toolchain_root" ]] && is_safe_toolchain_root "$toolchain_root"; then rm -r -- "$toolchain_root"; fi
   }
   trap cleanup EXIT
   mkdir -p "$staging_dir/toolchain/jdk"
-  curl --fail --location --output "$staging_dir/jdk.tar.gz" "$jdk_url"
+  curl --proto '=https' --tlsv1.2 --fail --location --output "$staging_dir/jdk.tar.gz" "$jdk_url"
   printf '%s  %s\n' "$jdk_sha256" "$staging_dir/jdk.tar.gz" | sha256sum --check
   tar -xzf "$staging_dir/jdk.tar.gz" --strip-components=1 -C "$staging_dir/toolchain/jdk"
   chmod -R a+rX "$staging_dir/toolchain"
@@ -97,17 +113,17 @@ created_toolchain_root=0
 provisioned=0
 cleanup() {
   if [[ "$staging_dir" == "$scratch_root"/bgow-android-toolchain.* && -d "$staging_dir" ]]; then rm -r -- "$staging_dir"; fi
-  if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
+  if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && -d "$toolchain_root" ]] && is_safe_toolchain_root "$toolchain_root"; then rm -r -- "$toolchain_root"; fi
 }
 trap cleanup EXIT
 
 mkdir -p "$staging_dir/toolchain/sdk/cmdline-tools/latest" "$staging_dir/toolchain/jdk"
 python3 -B "$script_dir/android_toolchain.py" verify-archives
-curl --fail --location --output "$staging_dir/cmdline.zip" "$cmdline_url"
+curl --proto '=https' --tlsv1.2 --fail --location --output "$staging_dir/cmdline.zip" "$cmdline_url"
 printf '%s  %s\n' "$cmdline_sha256" "$staging_dir/cmdline.zip" | sha256sum --check
 unzip -q "$staging_dir/cmdline.zip" -d "$staging_dir/cmdline"
 cp -R "$staging_dir/cmdline/cmdline-tools/." "$staging_dir/toolchain/sdk/cmdline-tools/latest/"
-curl --fail --location --output "$staging_dir/jdk.tar.gz" "$jdk_url"
+curl --proto '=https' --tlsv1.2 --fail --location --output "$staging_dir/jdk.tar.gz" "$jdk_url"
 printf '%s  %s\n' "$jdk_sha256" "$staging_dir/jdk.tar.gz" | sha256sum --check
 tar -xzf "$staging_dir/jdk.tar.gz" --strip-components=1 -C "$staging_dir/toolchain/jdk"
 

@@ -1,6 +1,7 @@
 package bg.openwallet.validationservice
 
 import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.approvalSigningPayload
 import bg.openwallet.infra.keys.KeyCatalogue
 import bg.openwallet.infra.keys.TypedKeyBroker
 import bg.openwallet.infra.keys.CanonicalJson
@@ -12,8 +13,10 @@ import org.bouncycastle.asn1.ASN1Sequence
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.security.KeyPair
+import java.security.Signature
 import java.security.cert.X509Certificate
 import java.time.Instant
+import java.util.Base64
 
 internal fun statusTrustTimeEngineKat() {
     val chain = Oracle.chain("status-root", "status-leaf")
@@ -44,7 +47,13 @@ internal fun statusTrustTimeEngineKat() {
 
     expect(validation.validate(request()), ValidationOutcome.VALID)
     val catalogue = KeyCatalogue.load(Path.of("infra/key-management/catalogue.json"))
-    val broker = TypedKeyBroker("status-validation-test", catalogue)
+    val makerKey = Oracle.p256()
+    val checkerKey = Oracle.p256()
+    val broker = TypedKeyBroker(
+        "status-validation-test",
+        catalogue,
+        operatorApprovalKeys = mapOf("maker" to makerKey.public, "checker" to checkerKey.public),
+    )
     val brokerBackedValidation = ValidationService(broker)
     expect(brokerBackedValidation.validate(request()), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
     val issuer = broker.provisionStaticCatalogue()
@@ -66,7 +75,37 @@ internal fun statusTrustTimeEngineKat() {
     val brokerList = "$brokerInput.${Oracle.b64(Oracle.lowS(raw))}".toByteArray(Charsets.US_ASCII)
     val brokerRequest = request(brokerList, expectedKid = brokerKid, signerSpki = brokerSpki)
     expect(brokerBackedValidation.validate(brokerRequest), ValidationOutcome.VALID)
-    check(broker.revoke(signerIdentity, signer.keyId, signer.domain, setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+    val revokeExp = Instant.now().epochSecond + 600L
+    fun signRevokeApproval(role: String, subject: String, pair: KeyPair, jti: String): Approval {
+        val payload = approvalSigningPayload(
+            action = "REVOKE",
+            domain = signer.domain,
+            keyId = signer.keyId,
+            role = role,
+            subject = subject,
+            runId = "status-validation-test",
+            keyVersionId = brokerKid,
+            jti = jti,
+            expiresAtEpochSecond = revokeExp,
+        )
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(pair.private)
+            update(payload)
+            sign()
+        }
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, revokeExp)
+    }
+    check(
+        broker.revoke(
+            signerIdentity,
+            signer.keyId,
+            signer.domain,
+            setOf(
+                signRevokeApproval("MAKER", "maker", makerKey, "oracle-revoke-maker-1"),
+                signRevokeApproval("CHECKER", "checker", checkerKey, "oracle-revoke-checker-1"),
+            ),
+        ),
+    )
     expect(brokerBackedValidation.validate(brokerRequest), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
     val siblingKey = Oracle.p256()
     val siblingLeaf = Oracle.certificate("other-status-leaf", "status-root", siblingKey, chain.rootPair, null, chain.root)

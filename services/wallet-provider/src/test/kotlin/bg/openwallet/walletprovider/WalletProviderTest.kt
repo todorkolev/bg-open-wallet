@@ -3412,6 +3412,55 @@ fun main(args: Array<String>) {
             val later = now.plusSeconds(300)
             check(repo.saveUnitSessionChallenge(challenge("unit-c", "c5", later), later))
         }
+        put("security-apple-app-attest-challenge-bounds") {
+            check(DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES == 4096)
+            check(DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT == 16)
+            val repo = InMemoryWalletRepository(
+                maxActiveAppAttestChallenges = 3,
+                maxActiveAppAttestChallengesPerUnit = 2,
+            )
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            fun appChallenge(unit: String, id: String, at: Instant) =
+                AppleAppAttestChallenge(unit, id, "v-$id", at.plusSeconds(300))
+
+            // Per-unit cap enforcement
+            check(repo.saveAppleAppAttestChallenge(appChallenge("unit-a", "a1", now), now))
+            check(repo.saveAppleAppAttestChallenge(appChallenge("unit-a", "a2", now), now))
+            refusedWith("WUA_RATE_LIMITED") {
+                repo.saveAppleAppAttestChallenge(appChallenge("unit-a", "a3", now), now)
+            }
+            // Global cap enforcement across units
+            check(repo.saveAppleAppAttestChallenge(appChallenge("unit-b", "b1", now), now))
+            refusedWith("WUA_RATE_LIMITED") {
+                repo.saveAppleAppAttestChallenge(appChallenge("unit-c", "c1", now), now)
+            }
+            // Global expired-row pruning across other units frees capacity for a third unit
+            val later = now.plusSeconds(300)
+            check(repo.saveAppleAppAttestChallenge(appChallenge("unit-c", "c1", later), later))
+            check(repo.consumeAppleAppAttestChallenge("unit-a", "a1", later) == null)
+            check(repo.consumeAppleAppAttestChallenge("unit-b", "b1", later) == null)
+            check(repo.consumeAppleAppAttestChallenge("unit-c", "c1", later) != null)
+
+            // Service + HTTP route enforcement with default per-unit cap (16)
+            val fixture = PhysicalActivationFixture()
+            val context = TestContext(hardwareVerifier = fixture.verifier)
+            RunningRoutes(context.service).use { routes ->
+                val start = routes.startPhysicalBootstrap()
+                val activated = routes.post("/v1/bootstrap/activate", physicalActivationBody(start, fixture.apple(start)))
+                    .requireStatus(200).json()
+                val authHeaders = noStoreRequest + ("Authorization" to "Bearer ${activated.string("session_token")}")
+                repeat(DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT) {
+                    routes.post("/v1/device-evidence/apple-assertion/challenge", "{}", headers = authHeaders)
+                        .requireStatus(200)
+                }
+                val rateLimited = routes.post("/v1/device-evidence/apple-assertion/challenge", "{}", headers = authHeaders)
+                    .requireStatus(429)
+                check(rateLimited.json().string("code") == "WUA_RATE_LIMITED")
+                context.testClock.advance(Duration.ofMinutes(5))
+                routes.post("/v1/device-evidence/apple-assertion/challenge", "{}", headers = authHeaders)
+                    .requireStatus(200)
+            }
+        }
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }

@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -218,14 +219,22 @@ internal fun PaymentScreen(
     var type by remember { mutableStateOf(PaymentType.PAYMENT) }
     var review by remember { mutableStateOf<PaymentReview?>(null) }
     var unsignedConfirmed by remember { mutableStateOf(false) }
+    var awaitingDeviceAuth by remember { mutableStateOf(false) }
     var deviceLockRequired by remember { mutableStateOf(false) }
     var deviceConfirmCancelled by remember { mutableStateOf(false) }
     var authorization by remember { mutableStateOf<PaymentAuthorization?>(null) }
     var accepted by remember { mutableStateOf(false) }
     val pending = review
 
-    fun submitDeviceAuthorization(activeReview: PaymentReview, authKind: PaymentDeviceAuthKind) {
-        val confirmedUnsigned = unsignedConfirmed
+    DisposableEffect(Unit) {
+        onDispose { signingPrompt.cancelDeviceAuth() }
+    }
+
+    fun submitDeviceAuthorization(
+        activeReview: PaymentReview,
+        authKind: PaymentDeviceAuthKind,
+        confirmedUnsigned: Boolean,
+    ) {
         actions.run(
             onDone = {
                 authorization = it
@@ -316,7 +325,13 @@ internal fun PaymentScreen(
                 if (pending.unsigned) {
                     Notice(R.string.full_payment_unsigned, R.string.full_payment_warning, "payment_unsigned_warning")
                     GroupSurface {
-                        CheckRow(stringResource(R.string.full_payment_ack), "", unsignedConfirmed, "payment_unsigned_confirm", !actions.busy) {
+                        CheckRow(
+                            stringResource(R.string.full_payment_ack),
+                            "",
+                            unsignedConfirmed,
+                            "payment_unsigned_confirm",
+                            !awaitingDeviceAuth && !actions.busy,
+                        ) {
                             unsignedConfirmed = it
                         }
                     }
@@ -330,28 +345,34 @@ internal fun PaymentScreen(
             }
         }
         if (pending != null) Surface(tonalElevation = 2.dp) {
-            val canConfirm = !actions.busy && (!pending.unsigned || unsignedConfirmed)
+            val canCancel = !awaitingDeviceAuth && !actions.busy
+            val canConfirm = !awaitingDeviceAuth && !actions.busy && (!pending.unsigned || unsignedConfirmed)
             fun onCancelClick() {
+                if (awaitingDeviceAuth || actions.busy) return
                 unsignedConfirmed = false
                 deviceLockRequired = false
                 deviceConfirmCancelled = false
                 actions.run({ review = null }) { cancelPayment(pending.id) }
             }
             fun onConfirmClick() {
-                if (actions.busy) return
+                if (awaitingDeviceAuth || actions.busy) return
+                val confirmedUnsigned = unsignedConfirmed
+                if (pending.unsigned && !confirmedUnsigned) return
                 deviceLockRequired = false
                 deviceConfirmCancelled = false
                 val keyguard = context.getSystemService(KeyguardManager::class.java)
                 if (keyguard?.isDeviceSecure == true) {
+                    awaitingDeviceAuth = true
                     signingPrompt.authenticateDevice(confirmTitle, confirmSubtitle) { outcome ->
+                        awaitingDeviceAuth = false
                         val activeReview = review
                         when (outcome) {
                             is DeviceAuthOutcome.Authenticated -> {
-                                if (activeReview != null) submitDeviceAuthorization(activeReview, outcome.kind)
+                                if (activeReview != null) submitDeviceAuthorization(activeReview, outcome.kind, confirmedUnsigned)
                             }
                             DeviceAuthOutcome.LockScreenRequired -> {
                                 if (SYNTHETIC_UI && activeReview != null) {
-                                    submitDeviceAuthorization(activeReview, PaymentDeviceAuthKind.DEVICE_CREDENTIAL)
+                                    submitDeviceAuthorization(activeReview, PaymentDeviceAuthKind.DEVICE_CREDENTIAL, confirmedUnsigned)
                                 } else {
                                     deviceLockRequired = true
                                 }
@@ -363,7 +384,7 @@ internal fun PaymentScreen(
                     }
                 } else if (SYNTHETIC_UI) {
                     // Seamless headless emulator fallback without a configured lock screen.
-                    submitDeviceAuthorization(pending, PaymentDeviceAuthKind.DEVICE_CREDENTIAL)
+                    submitDeviceAuthorization(pending, PaymentDeviceAuthKind.DEVICE_CREDENTIAL, confirmedUnsigned)
                 } else {
                     deviceLockRequired = true
                 }
@@ -373,12 +394,12 @@ internal fun PaymentScreen(
             ) {
                 if (maxWidth < 230.dp || LocalDensity.current.fontScale > 1.6f) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ActionButton(R.string.cancel, "payment_cancel", !actions.busy, secondary = true, onClick = ::onCancelClick)
+                        ActionButton(R.string.cancel, "payment_cancel", canCancel, secondary = true, onClick = ::onCancelClick)
                         ActionButton(R.string.full_payment_confirm_device, "payment_authorize", canConfirm, onClick = ::onConfirmClick)
                     }
                 } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ActionButton(
-                        R.string.cancel, "payment_cancel", !actions.busy, secondary = true,
+                        R.string.cancel, "payment_cancel", canCancel, secondary = true,
                         modifier = Modifier.weight(1f), onClick = ::onCancelClick,
                     )
                     ActionButton(

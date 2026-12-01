@@ -3,13 +3,18 @@ package bg.openwallet.infra.keys
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.spec.X509EncodedKeySpec
 import java.util.Arrays
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -52,10 +57,19 @@ fun main() {
         CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
     }
     val tls = serverTls(Path.of(required("BGOW_TLS_KEYSTORE")), Path.of(required("BGOW_TLS_PASSWORD_FILE")), trustRoot)
+    val operatorApprovalKeys = loadOperatorApprovalKeys(Path.of(required("BGOW_OPERATOR_APPROVAL_KEYS_FILE")))
     val token = SoftHsmToken(brokerTokenLabel(runId, domain), Path.of(required("BGOW_TOKEN_PIN_FILE")))
     if (domain == "workload-identity") token.loadExistingP256(CA_KEY)
     val clock = MonotonicTrustedClock()
-    Pkcs11KeyBroker(catalogue, domain, token, trustRoot, clock = clock::now, runId = runId).use { broker ->
+    Pkcs11KeyBroker(
+        catalogue,
+        domain,
+        token,
+        trustRoot,
+        clock = clock::now,
+        runId = runId,
+        operatorApprovalKeys = operatorApprovalKeys,
+    ).use { broker ->
         // SPIRE's initial CA exists before a normal SVID can select the run.
         // Other run keys are created only by the manager's prospective route.
         if (domain == "workload-identity") broker.provisionStaticCatalogue() else broker.resumeRun()
@@ -79,6 +93,50 @@ fun main() {
             caFailure.get()?.let { throw IllegalStateException("normal SPIRE CA endpoint failed", it) }
         }
     }
+}
+
+/** Loads pinned operator approval public keys (JSON map of subject -> Base64/Base64URL X.509 SPKI DER). */
+internal fun loadOperatorApprovalKeys(keysFile: Path): Map<String, PublicKey> {
+    require(Files.isRegularFile(keysFile, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(keysFile)) {
+        "operator approval keys file must be a regular non-symlink file"
+    }
+    val permissions = Files.getPosixFilePermissions(keysFile, LinkOption.NOFOLLOW_LINKS)
+    val allowed0400 = setOf(PosixFilePermission.OWNER_READ)
+    val allowed0600 = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+    require(permissions == allowed0400 || permissions == allowed0600) {
+        "operator approval keys file must be 0400 or 0600"
+    }
+    val size = Files.size(keysFile)
+    require(size in 1..65_536) { "operator approval keys file is empty or exceeds size limit" }
+    val root = StrictJson.parse(Files.readAllBytes(keysFile)) as? JsonObject
+        ?: throw IllegalArgumentException("operator approval keys file must contain a JSON object")
+    require(root.members.isNotEmpty()) { "operator approval keys file must contain at least one pinned operator key" }
+    val keys = LinkedHashMap<String, PublicKey>(root.members.size)
+    for ((subject, rawValue) in root.members) {
+        require(subject.isNotBlank() && subject.length <= 256 && subject.none(Char::isISOControl)) {
+            "invalid operator approval subject"
+        }
+        val encoded = (rawValue as? JsonString)?.value?.trim()
+            ?: throw IllegalArgumentException("operator approval key for $subject must be a Base64 SPKI string")
+        require(encoded.isNotEmpty() && encoded.length <= 4096 && encoded.none(Char::isISOControl)) {
+            "invalid operator approval key encoding for $subject"
+        }
+        val der = runCatching {
+            if ('-' in encoded || '_' in encoded) Base64.getUrlDecoder().decode(encoded)
+            else Base64.getDecoder().decode(encoded)
+        }.getOrElse { throw IllegalArgumentException("malformed Base64 SPKI for $subject", it) }
+        keys[subject] = parseOperatorPublicKey(der)
+    }
+    return keys
+}
+
+private fun parseOperatorPublicKey(spkiDer: ByteArray): PublicKey {
+    val spec = X509EncodedKeySpec(spkiDer)
+    for (algorithm in listOf("EC", "Ed25519")) {
+        val parsed = runCatching { KeyFactory.getInstance(algorithm).generatePublic(spec) }.getOrNull()
+        if (parsed != null) return parsed
+    }
+    throw IllegalArgumentException("unsupported operator approval public key algorithm")
 }
 
 /** SoftHSM2 permits at most 32 label bytes; hash long run/domain pairs deterministically. */

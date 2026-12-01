@@ -4,6 +4,8 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -284,6 +286,56 @@ class AndroidToolchainTest(unittest.TestCase):
         self.assertIn("-partition-size 2048", probe)
         self.assertIn("timeout 60 adb wait-for-device", probe)
         self.assertIn("tail -200 /work/emulator.log", probe)
+
+    def test_provision_script_rejects_toolchain_root_path_traversal_and_enforces_https(self) -> None:
+        script = ROOT / "scripts/build/provision-android-toolchain.sh"
+        text = script.read_text(encoding="utf-8")
+        curl_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("curl ")]
+        self.assertEqual(len(curl_lines), 3)
+        for line in curl_lines:
+            self.assertIn("--proto '=https' --tlsv1.2", line)
+
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory) / "scratch"
+            scratch.mkdir()
+            outside = Path(directory) / "outside"
+            outside.mkdir()
+            bad_roots = [
+                f"{scratch}/copies/BGOW-001.82/toolchain-x/../../../escaped",
+                f"{scratch}/copies/BGOW-001.82/toolchain-x/../../../toolchain-escaped",
+                f"{scratch}/copies/BGOW-001.82/toolchain-x/nested",
+                f"{scratch}/copies/BGOW-001.82/not-a-toolchain",
+            ]
+            for bad_root in bad_roots:
+                with self.subTest(bad_root=bad_root):
+                    env = os.environ.copy()
+                    env["BGOW_DEPENDENCY_SCRATCH_ROOT"] = str(scratch)
+                    env["BGOW_ANDROID_TOOLCHAIN_ROOT"] = bad_root
+                    result = subprocess.run(
+                        ["bash", str(script), "--jdk-only"],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("unsafe toolchain root", result.stderr)
+
+            # Symlink parent escaping scratch_root is also rejected.
+            (scratch / "copies").mkdir()
+            (scratch / "copies/BGOW-001.82").symlink_to(outside)
+            env = os.environ.copy()
+            env["BGOW_DEPENDENCY_SCRATCH_ROOT"] = str(scratch)
+            env["BGOW_ANDROID_TOOLCHAIN_ROOT"] = f"{scratch}/copies/BGOW-001.82/toolchain-symlinked"
+            result = subprocess.run(
+                ["bash", str(script), "--jdk-only"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unsafe toolchain root", result.stderr)
 
 
 if __name__ == "__main__":

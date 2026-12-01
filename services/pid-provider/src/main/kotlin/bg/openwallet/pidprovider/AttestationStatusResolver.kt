@@ -83,7 +83,12 @@ class SignedAttestationStatusResolver internal constructor(
             AttestationSignerRole.WIA -> CanonicalPidProfile.wiaStatusSigner
             AttestationSignerRole.KA -> CanonicalPidProfile.kaStatusSigner
         }
-        if (PublicJwk.fromKey(leaf.publicKey).crv != "P-256" ||
+        val leafJwk = try {
+            PublicJwk.fromKey(leaf.publicKey)
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (leafJwk.crv != "P-256" ||
             jws.header["kid"].asString() != deriveKeyVersionId(logicalKeyId, leaf.publicKey)) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }

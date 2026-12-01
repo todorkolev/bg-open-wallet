@@ -1331,7 +1331,8 @@ private fun testCatalogueAndTypedBroker() {
     checkThat(catalogue.pattern("syn-verifier-transient-AAAAAAAAAAAAAAAAAAAAAA")?.serviceOwner == "SVC-VERIFIER", "pattern resolution")
     checkThat(catalogue.pattern("syn-unknown-value") == null, "unknown pattern refused")
 
-    val broker = TypedKeyBroker("run-1", catalogue)
+    val approver = TestOperatorApprover()
+    val broker = TypedKeyBroker("run-1", catalogue, operatorApprovalKeys = approver.publicKeys)
     val issuer = broker.provisionStaticCatalogue()
     checkThat(broker.status("transport-tls-root-ca") == null, "generic broker does not duplicate transport root")
     checkThat(broker.status("transport-tls-edge-signer") == null, "generic broker does not duplicate certified edge key")
@@ -1348,7 +1349,15 @@ private fun testCatalogueAndTypedBroker() {
     expectFailure("wrong purpose") { broker.sign(svid, definition.keyId, "WRONG", definition.domain, payload) }
     expectFailure("wrong domain") { broker.sign(svid, definition.keyId, definition.purpose, "wrong-domain", payload) }
 
-    val approvals = setOf(Approval("MAKER", "maker-1"), Approval("CHECKER", "checker-1"))
+    val approvals = approver.makerChecker(
+        action = "REVOKE",
+        domain = definition.domain,
+        keyId = definition.keyId,
+        runId = "run-1",
+        keyVersionId = signed.keyVersionId,
+        makerSubject = "maker-1",
+        checkerSubject = "checker-1",
+    )
     checkThat(broker.revoke(svid, definition.keyId, definition.domain, approvals), "distinct approval revokes")
     expectFailure("revoked key") { broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload) }
 
@@ -1677,10 +1686,26 @@ private fun testNamedBrokerRefusalReasons() {
         )
     }
 
-    val revocableBroker = TypedKeyBroker("non-current-run", catalogue, clock = { now })
+    val revocableApprover = TestOperatorApprover()
+    val revocableBroker = TypedKeyBroker(
+        "non-current-run",
+        catalogue,
+        clock = { now },
+        operatorApprovalKeys = revocableApprover.publicKeys,
+    )
     val revocableIssuer = revocableBroker.provisionStaticCatalogue()
     val revocableSvid = revocableIssuer.issue(policy.expectedIdentity(definition))
-    val approvals = setOf(Approval("MAKER", "maker-1"), Approval("CHECKER", "checker-1"))
+    val revocableVersion = revocableBroker.signingPublicKeys(definition.keyId).keys.single()
+    val approvals = revocableApprover.makerChecker(
+        action = "REVOKE",
+        domain = definition.domain,
+        keyId = definition.keyId,
+        runId = "non-current-run",
+        keyVersionId = revocableVersion,
+        now = now,
+        makerSubject = "maker-1",
+        checkerSubject = "checker-1",
+    )
     checkThat(revocableBroker.revoke(revocableSvid, definition.keyId, definition.domain, approvals), "key becomes non-current")
     assertBrokerRefusal(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
         revocableBroker.sign(revocableSvid, definition.keyId, definition.purpose, definition.domain, payload)

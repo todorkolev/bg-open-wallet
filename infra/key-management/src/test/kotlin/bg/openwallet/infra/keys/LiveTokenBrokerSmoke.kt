@@ -34,9 +34,10 @@ fun main(args: Array<String>) {
             if (bytes.size == 12) bytes.fill(7.toByte()) else super.nextBytes(bytes)
         }
     }
+    val approver = TestOperatorApprover()
     Pkcs11KeyBroker(catalogue, domain, token, root,
         if (domain == "wallet-data") nonceCollisionRandom else SecureRandom(),
-        Instant::now, lifecycleNow::get).use { broker ->
+        Instant::now, lifecycleNow::get, operatorApprovalKeys = approver.publicKeys).use { broker ->
             broker.provisionStaticCatalogue()
             when (domain) {
                 "workload-identity" -> {
@@ -46,6 +47,8 @@ fun main(args: Array<String>) {
                     if (args[2] in setOf("bootstrap", "bootstrap-restart", "revoke")) {
                         val signature = broker.signCaDigestForVerifiedSpire(digest)
                         val publicSpki = token.loadExistingP256(CA_KEY)
+                        val caVersionId = CA_KEY + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                            MessageDigest.getInstance("SHA-256").digest(publicSpki))
                         val verifier = Signature.getInstance("SHA256withECDSA")
                         verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(publicSpki)))
                         verifier.update(payload)
@@ -53,9 +56,9 @@ fun main(args: Array<String>) {
                         if (args[2] == "revoke") {
                             val svid = issuer.issue("spiffe://bg-open-wallet.test/ops-iam")
                             check(broker.revoke(svid, CA_KEY, domain,
-                                setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+                                approver.makerChecker("REVOKE", domain, CA_KEY, "", caVersionId)))
                             val premature = runCatching { broker.destroy(svid, CA_KEY, domain,
-                                setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))) }
+                                approver.custodianChecker("DESTROY", domain, CA_KEY, "", caVersionId)) }
                                 .exceptionOrNull() as? KeyBrokerRefusalException
                             check(premature?.reason == KeyBrokerRefusalReason.UNPROVEN_VERIFICATION_HORIZON)
                             check(broker.status(CA_KEY) == KeyStatus.REVOKED)
@@ -123,7 +126,7 @@ fun main(args: Array<String>) {
                                 val signed = broker.sign(svid, keyId, definition.purpose, domain, payload)
                                 check(signed.publicKeySpki.isNotEmpty())
                                 check(broker.revoke(svid, keyId, domain,
-                                    setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+                                    approver.makerChecker("REVOKE", domain, keyId, "", signed.keyVersionId)))
                                 denied()
                                 check(broker.status(keyId) == KeyStatus.REVOKED)
                             }
@@ -133,8 +136,11 @@ fun main(args: Array<String>) {
                             }
                             "destroy" -> {
                                 check(broker.status(keyId) == KeyStatus.REVOKED)
+                                val publicSpki = token.loadExistingP256(keyId)
+                                val versionId = keyId + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                                    MessageDigest.getInstance("SHA-256").digest(publicSpki))
                                 check(broker.destroy(svid, keyId, domain,
-                                    setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))))
+                                    approver.custodianChecker("DESTROY", domain, keyId, "", versionId)))
                                 check(broker.status(keyId) == KeyStatus.DESTROYED)
                                 denied()
                             }
@@ -206,14 +212,15 @@ fun main(args: Array<String>) {
                     refuses(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL) {
                         broker.rotateEnvelope(svid, keyId, pattern.purpose, domain, sameActor)
                     }
-                    val approved = setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))
                     refuses(KeyBrokerRefusalReason.ROTATION_NOT_DUE) {
-                        broker.rotateEnvelope(svid, keyId, pattern.purpose, domain, approved)
+                        broker.rotateEnvelope(svid, keyId, pattern.purpose, domain,
+                            approver.makerChecker("ROTATE_ENVELOPE", domain, keyId, "", original.keyVersionId))
                     }
                     val start = lifecycleNow.get()
                     lifecycleNow.set(start.plus(Duration.ofDays(23)))
                     refuses(KeyBrokerRefusalReason.ROTATION_REQUIRED) { wrap() }
-                    val nextVersion = broker.rotateEnvelope(svid, keyId, pattern.purpose, domain, approved)
+                    val nextVersion = broker.rotateEnvelope(svid, keyId, pattern.purpose, domain,
+                        approver.makerChecker("ROTATE_ENVELOPE", domain, keyId, "", original.keyVersionId))
                     check(nextVersion != original.keyVersionId)
                     check(unwrap(original).contentEquals(plaintext))
                     val successor = wrap()
@@ -221,10 +228,11 @@ fun main(args: Array<String>) {
                     lifecycleNow.set(start.plus(Duration.ofDays(24)))
                     refuses(KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED) { unwrap(original) }
                     check(unwrap(successor).contentEquals(plaintext))
-                    check(broker.revoke(svid, keyId, domain, approved))
+                    check(broker.revoke(svid, keyId, domain,
+                        approver.makerChecker("REVOKE", domain, keyId, "", successor.keyVersionId)))
                     refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { unwrap(successor) }
                     check(broker.destroy(svid, keyId, domain,
-                        setOf(Approval("KEY_CUSTODIAN", "custodian"), Approval("CHECKER", "checker"))))
+                        approver.custodianChecker("DESTROY", domain, keyId, "", successor.keyVersionId)))
                     check(broker.status(keyId) == KeyStatus.DESTROYED)
                     println("LIVE_TOKEN_BROKER_INVALID_OVERLAP_POLICY_REFUSED=PASS")
                     println("LIVE_TOKEN_BROKER_AEAD30_ROTATION_NONCE_OVERLAP=PASS")

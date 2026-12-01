@@ -150,6 +150,115 @@ private let testClockDate = Date(timeIntervalSince1970: 1_800_000_000)
 
     #expect(WalletClaimDisplay.format(name: "sex", value: .text("M"), locale: .bg) == "Мъж")
     #expect(WalletClaimDisplay.format(name: "sex", value: .text("M"), locale: .en) == "Male")
+
+    #expect(WalletClaimDisplay.transliterateBulgarian("ГЕОРГИЕВИЧ") == "GEORGIEVICH")
+    #expect(WalletClaimDisplay.transliterateBulgarian("Пловдив, България") == "Plovdiv, Bulgaria")
+    #expect(WalletClaimDisplay.transliterateBulgarian("БЪЛГАРИЯ") == "BULGARIA")
+    #expect(WalletClaimDisplay.transliterateBulgarian("българия") == "bulgaria")
+    #expect(WalletClaimDisplay.transliterateBulgarian("СОФИЯ") == "SOFIA")
+    #expect(WalletClaimDisplay.transliterateBulgarian("ЩЪРКЕЛ") == "SHTARKEL")
+    #expect(WalletClaimDisplay.transliterateBulgarian("Щъркел") == "Shtarkel")
+    #expect(WalletClaimDisplay.format(name: "birth_place", value: .text("Пловдив, България"), locale: .en) == "Plovdiv, Bulgaria")
+}
+
+@Test @MainActor func paymentDeviceAuthPolicyReportsDeviceCredentialOnPasscodeFallbackAndPropagatesCancellation() async throws {
+    final class FakeAuthContext {
+        let label: String
+        init(_ label: String) { self.label = label }
+    }
+
+    // 1. Biometric succeeds -> .biometric (["pop", "bio"]) and device credential fallback is never invoked.
+    var fallbackCalled = false
+    let bioResult = try await PaymentDeviceAuthPolicy.authenticate(
+        biometricsReady: true,
+        deviceCredentialReady: true,
+        evaluateBiometrics: { .succeeded(FakeAuthContext("bio-ctx")) },
+        evaluateDeviceCredential: {
+            fallbackCalled = true
+            return .succeeded(FakeAuthContext("pin-ctx"))
+        }
+    )
+    #expect(bioResult.authKind == .biometric)
+    #expect(bioResult.authKind.amr == ["pop", "bio"])
+    #expect(bioResult.context.label == "bio-ctx")
+    #expect(!fallbackCalled)
+
+    // 2. Biometric falls back to passcode (userFallback / biometryLockout) -> fresh context, ALWAYS .deviceCredential (["pop", "pin"]).
+    let fallbackResult = try await PaymentDeviceAuthPolicy.authenticate(
+        biometricsReady: true,
+        deviceCredentialReady: true,
+        evaluateBiometrics: { .fallbackToPasscode },
+        evaluateDeviceCredential: { .succeeded(FakeAuthContext("fresh-passcode-ctx")) }
+    )
+    #expect(fallbackResult.authKind == .deviceCredential)
+    #expect(fallbackResult.authKind.amr == ["pop", "pin"])
+    #expect(fallbackResult.context.label == "fresh-passcode-ctx")
+
+    // 3. Biometric cancellation propagates CancellationError cleanly without attempting passcode fallback.
+    fallbackCalled = false
+    await #expect(throws: CancellationError.self) {
+        _ = try await PaymentDeviceAuthPolicy.authenticate(
+            biometricsReady: true,
+            deviceCredentialReady: true,
+            evaluateBiometrics: { .cancelled },
+            evaluateDeviceCredential: {
+                fallbackCalled = true
+                return .succeeded(FakeAuthContext("unexpected"))
+            }
+        )
+    }
+    #expect(!fallbackCalled)
+
+    // 4. Biometric non-fallback failure throws reauthentication without attempting passcode fallback.
+    fallbackCalled = false
+    await #expect(throws: WalletIssue.reauthentication) {
+        _ = try await PaymentDeviceAuthPolicy.authenticate(
+            biometricsReady: true,
+            deviceCredentialReady: true,
+            evaluateBiometrics: { .failed },
+            evaluateDeviceCredential: {
+                fallbackCalled = true
+                return .succeeded(FakeAuthContext("unexpected"))
+            }
+        )
+    }
+    #expect(!fallbackCalled)
+
+    // 5. Biometrics unavailable, passcode available -> .deviceCredential (["pop", "pin"]) without evaluating biometrics.
+    var biometricsCalled = false
+    let passcodeOnlyResult = try await PaymentDeviceAuthPolicy.authenticate(
+        biometricsReady: false,
+        deviceCredentialReady: true,
+        evaluateBiometrics: {
+            biometricsCalled = true
+            return .succeeded(FakeAuthContext("unexpected"))
+        },
+        evaluateDeviceCredential: { .succeeded(FakeAuthContext("passcode-only-ctx")) }
+    )
+    #expect(passcodeOnlyResult.authKind == .deviceCredential)
+    #expect(passcodeOnlyResult.authKind.amr == ["pop", "pin"])
+    #expect(passcodeOnlyResult.context.label == "passcode-only-ctx")
+    #expect(!biometricsCalled)
+
+    // 6. Passcode fallback cancelled -> propagates CancellationError.
+    await #expect(throws: CancellationError.self) {
+        _ = try await PaymentDeviceAuthPolicy.authenticate(
+            biometricsReady: true,
+            deviceCredentialReady: true,
+            evaluateBiometrics: { PaymentAuthEvaluationResult<FakeAuthContext>.fallbackToPasscode },
+            evaluateDeviceCredential: { .cancelled }
+        )
+    }
+
+    // 7. Neither biometric nor device credential ready -> reauthentication.
+    await #expect(throws: WalletIssue.reauthentication) {
+        _ = try await PaymentDeviceAuthPolicy.authenticate(
+            biometricsReady: false,
+            deviceCredentialReady: false,
+            evaluateBiometrics: { .succeeded(FakeAuthContext("unused")) },
+            evaluateDeviceCredential: { .succeeded(FakeAuthContext("unused")) }
+        )
+    }
 }
 
 @Test func localDisclosureCacheAcceptsCyrillicUTF8AndRejectsControlCharsOrNFD() throws {

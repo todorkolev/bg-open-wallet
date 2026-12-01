@@ -129,7 +129,9 @@ class Pkcs11KeyBroker(
     runId: String? = null,
     monotonicNanos: () -> Long = System::nanoTime,
     private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
-) : OpaqueKeyOperations, TemporalRunOperations, PreReadWrapAuthorizer, AutoCloseable {
+) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, AutoCloseable {
+    private val approvalRunId: String = runId.orEmpty()
+    private val approvalReplayTracker = ApprovalReplayTracker()
     private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
     private val temporal = runId?.let {
         TemporalRunState(Path.of("/var/lib/softhsm/tokens/.bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
@@ -960,6 +962,26 @@ class Pkcs11KeyBroker(
         return ring
     }
 
+    override fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val key = authorised(svid, keyId, purpose, domain)
+        if (key.definition.keyClass !in setOf(
+                KeyClass.ONLINE_SIGNER_P256,
+                KeyClass.SYNTHETIC_CA_P256,
+                KeyClass.ONLINE_C2SP_COSIGNER_ED25519,
+            )
+        ) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+    }
+
+    override fun requireMacAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        macRing(svid, keyId, purpose, domain)
+    }
+
+    override fun requireMacLookupAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        macRing(svid, keyId, purpose, domain)
+    }
+
     override fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
         val definition = if (catalogue.pattern(keyId)?.keyClass == KeyClass.ENVELOPE_AEAD_AES256) {
             resolveEnvelope(keyId, purpose, domain)
@@ -972,16 +994,42 @@ class Pkcs11KeyBroker(
     }
 
     override fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String) {
+        val identity = verifier.verifiedSpiffeId(svid)
         val pattern = catalogue.pattern(keyId)
+        val existing = keys[keyId]
         val expectedOwner = when {
             pattern != null && (pattern.keyClass == KeyClass.ENVELOPE_AEAD_AES256 ||
-                pattern.keyClass == KeyClass.PER_RECORD_AEAD_AES256) ->
+                pattern.keyClass == KeyClass.PER_RECORD_AEAD_AES256) -> {
+                if (pattern.domains != setOf(domain)) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
                 authorisedSpiffeId(StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain))
-            keys[keyId] != null -> authorisedSpiffeId(keys.getValue(keyId).definition)
-            else -> return
+            }
+            existing != null -> {
+                if (existing.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256 &&
+                    existing.definition.keyClass != KeyClass.ENVELOPE_AEAD_AES256) {
+                    refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+                }
+                if (existing.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+                authorisedSpiffeId(existing.definition)
+            }
+            lives[keyId] != null -> refused(endedRefusal(lives[keyId]))
+            else -> refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         }
-        if (verifier.verifiedSpiffeId(svid) != expectedOwner) {
+        if (identity != expectedOwner) {
             refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        }
+    }
+
+    override fun requireAgreementPublicAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val definition = resolveAgreement(keyId, purpose, domain)
+        if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
+            refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        }
+    }
+
+    override fun requireDecryptAgreementAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val key = authorised(svid, keyId, purpose, domain)
+        if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         }
     }
 
@@ -1273,13 +1321,13 @@ class Pkcs11KeyBroker(
         val definition = macRow(keyId)?.let { resolveMac(it, purpose, domain) } ?: resolveEnvelope(keyId, purpose, domain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
-        if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId)) {
-            refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
-        }
         val ring = existingEnvelope(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         synchronized(ring) {
-            val now = lifecycleNow()
             val current = ring.current
+            if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId, current.key.versionId)) {
+                refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
+            }
+            val now = lifecycleNow()
             if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
                 refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
@@ -1302,8 +1350,9 @@ class Pkcs11KeyBroker(
     override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
+                if (ring.current.key.status.get() != KeyStatus.CURRENT) return false
                 if (!identityMatches(svid, domain, ring.definition) ||
-                    !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId)) return false
+                    !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId, ring.current.key.versionId)) return false
                 val changed = ring.current.key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
                 if (changed) persistEnvelope(keyId, ring)
                 return changed
@@ -1311,8 +1360,9 @@ class Pkcs11KeyBroker(
         }
         val key = keys[keyId] ?: return false
         synchronized(key) {
+            if (key.status.get() != KeyStatus.CURRENT) return false
             if (!identityMatches(svid, domain, key.definition) ||
-                !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId) || key.status.get() != KeyStatus.CURRENT) return false
+                !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId, key.versionId)) return false
             if (key.tokenObjectId == nextTrustObjectId) {
                 temporal?.abort()
                 key.status.set(KeyStatus.REVOKED)
@@ -1327,9 +1377,9 @@ class Pkcs11KeyBroker(
     override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
-                if (!identityMatches(svid, domain, ring.definition) ||
-                    !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId)) return false
                 if (ring.current.key.status.get() == KeyStatus.DESTROYED) return false
+                if (!identityMatches(svid, domain, ring.definition) ||
+                    !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, ring.current.key.versionId)) return false
                 val retiredObjectId = ring.retired?.tokenObjectId
                 ring.current.key.status.set(KeyStatus.DESTROYED)
                 ring.retired?.key?.status?.set(KeyStatus.DESTROYED)
@@ -1346,9 +1396,9 @@ class Pkcs11KeyBroker(
         }
         val key = keys[keyId] ?: return false
         synchronized(key) {
+            if (key.status.get() == KeyStatus.DESTROYED) return false
             if (!identityMatches(svid, domain, key.definition) ||
-                !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId) ||
-                key.status.get() == KeyStatus.DESTROYED) return false
+                !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.versionId)) return false
             if (key.tokenObjectId == nextTrustObjectId) {
                 temporal?.abort()
                 try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
@@ -1441,7 +1491,20 @@ class Pkcs11KeyBroker(
         action: String,
         domain: String,
         keyId: String,
-    ): Boolean = hasDistinctFourEyesApprovals(approvals, first, second, action, domain, keyId, operatorApprovalKeys)
+        keyVersionId: String,
+    ): Boolean = hasDistinctFourEyesApprovals(
+        approvals = approvals,
+        first = first,
+        second = second,
+        action = action,
+        domain = domain,
+        keyId = keyId,
+        runId = approvalRunId,
+        keyVersionId = keyVersionId,
+        operatorApprovalKeys = operatorApprovalKeys,
+        now = clock(),
+        replayTracker = approvalReplayTracker,
+    )
 
     override fun close() {
         stopReaper.countDown()
@@ -1462,6 +1525,35 @@ class Pkcs11KeyBroker(
     }
 }
 
+internal const val MAX_APPROVAL_TTL_SECONDS = 3600L
+private const val MAX_CONSUMED_APPROVAL_JTIS = 16_384
+
+internal class ApprovalReplayTracker(
+    private val maxEntries: Int = MAX_CONSUMED_APPROVAL_JTIS,
+) {
+    private val consumed = HashMap<String, Long>()
+
+    @Synchronized
+    fun tryConsumePair(
+        firstKey: String,
+        firstExp: Long,
+        secondKey: String,
+        secondExp: Long,
+        nowEpochSecond: Long,
+    ): Boolean {
+        val iterator = consumed.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value <= nowEpochSecond) iterator.remove()
+        }
+        if (firstKey == secondKey) return false
+        if (consumed.containsKey(firstKey) || consumed.containsKey(secondKey)) return false
+        if (consumed.size + 2 > maxEntries) return false
+        consumed[firstKey] = firstExp
+        consumed[secondKey] = secondExp
+        return true
+    }
+}
+
 internal fun hasDistinctFourEyesApprovals(
     approvals: Set<Approval>,
     first: String,
@@ -1469,20 +1561,44 @@ internal fun hasDistinctFourEyesApprovals(
     action: String,
     domain: String,
     keyId: String,
-    operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+    runId: String,
+    keyVersionId: String,
+    operatorApprovalKeys: Map<String, PublicKey>,
+    now: Instant = Instant.now(),
+    replayTracker: ApprovalReplayTracker? = null,
 ): Boolean {
-    fun validSubjects(role: String): Set<String> = approvals
+    // Fail CLOSED: never bypass cryptographic verification when no operator keys are pinned.
+    if (operatorApprovalKeys.isEmpty()) return false
+    val nowEpoch = now.epochSecond
+    fun validApprovals(role: String): List<Approval> = approvals
         .asSequence()
         .filter { it.role == role && it.subject.isNotBlank() && it.subject.none(Char::isISOControl) }
         .filter { approval ->
-            if (operatorApprovalKeys.isEmpty()) true
-            else verifyOperatorApprovalProof(approval, action, domain, keyId, operatorApprovalKeys)
+            approval.jti.isNotBlank() &&
+                approval.jti.length <= 128 &&
+                approval.jti.none(Char::isISOControl) &&
+                approval.expiresAtEpochSecond > nowEpoch &&
+                approval.expiresAtEpochSecond - nowEpoch <= MAX_APPROVAL_TTL_SECONDS &&
+                verifyOperatorApprovalProof(approval, action, domain, keyId, runId, keyVersionId, operatorApprovalKeys)
         }
-        .map { it.subject }
-        .toSet()
-    val left = validSubjects(first)
-    val right = validSubjects(second)
-    return left.isNotEmpty() && right.isNotEmpty() && left.any { l -> right.any { r -> l != r } }
+        .toList()
+    val left = validApprovals(first)
+    val right = validApprovals(second)
+    for (l in left) {
+        for (r in right) {
+            if (l.subject == r.subject) continue
+            if (l.jti == r.jti) continue
+            if (replayTracker != null) {
+                val leftKey = "$action\u0000$domain\u0000$keyId\u0000${l.jti}"
+                val rightKey = "$action\u0000$domain\u0000$keyId\u0000${r.jti}"
+                if (!replayTracker.tryConsumePair(leftKey, l.expiresAtEpochSecond, rightKey, r.expiresAtEpochSecond, nowEpoch)) {
+                    continue
+                }
+            }
+            return true
+        }
+    }
+    return false
 }
 
 private fun verifyOperatorApprovalProof(
@@ -1490,6 +1606,8 @@ private fun verifyOperatorApprovalProof(
     action: String,
     domain: String,
     keyId: String,
+    runId: String,
+    keyVersionId: String,
     operatorApprovalKeys: Map<String, PublicKey>,
 ): Boolean {
     val publicKey = operatorApprovalKeys[approval.subject] ?: return false
@@ -1503,7 +1621,19 @@ private fun verifyOperatorApprovalProof(
     return runCatching {
         val verifier = Signature.getInstance(algorithm)
         verifier.initVerify(publicKey)
-        verifier.update(approvalSigningPayload(action, domain, keyId, approval.role, approval.subject))
+        verifier.update(
+            approvalSigningPayload(
+                action = action,
+                domain = domain,
+                keyId = keyId,
+                role = approval.role,
+                subject = approval.subject,
+                runId = runId,
+                keyVersionId = keyVersionId,
+                jti = approval.jti,
+                expiresAtEpochSecond = approval.expiresAtEpochSecond,
+            )
+        )
         verifier.verify(signatureBytes)
     }.getOrDefault(false)
 }

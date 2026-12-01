@@ -64,102 +64,83 @@ public enum WalletClaimDisplay {
         }
     }
 
+    private static let transliterationWordExceptions: [String: String] = [
+        "България": "Bulgaria",
+        "БЪЛГАРИЯ": "BULGARIA",
+        "българия": "bulgaria",
+    ]
+
+    private static let transliterationLowercaseMap: [Character: String] = [
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d",
+        "е": "e", "ж": "zh", "з": "z", "и": "i", "й": "y",
+        "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
+        "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+        "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh",
+        "щ": "sht", "ъ": "a", "ь": "y", "ю": "yu", "я": "ya",
+    ]
+
     /// Official Bulgarian Transliteration Act (Закон за транслитерацията).
     public static func transliterateBulgarian(_ input: String) -> String {
+        guard input.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) else {
+            return input
+        }
         let chars = Array(input)
         var result = ""
         result.reserveCapacity(chars.count * 2)
         var index = 0
         while index < chars.count {
-            let current = chars[index]
-            let next: Character? = (index + 1 < chars.count) ? chars[index + 1] : nil
-            let afterNext: Character? = (index + 2 < chars.count) ? chars[index + 2] : nil
-            let atWordEnd = afterNext == nil || !afterNext!.isLetter
-            // Article 5: word-final "ия" -> "ia"
-            if atWordEnd, let next {
-                if current == "и" && next == "я" {
-                    result.append("ia")
-                    index += 2
-                    continue
+            if isBulgarianCyrillic(chars[index]) {
+                let start = index
+                while index < chars.count && isBulgarianCyrillic(chars[index]) {
+                    index += 1
                 }
-                if current == "И" && next == "Я" {
-                    result.append("IA")
-                    index += 2
-                    continue
-                }
-                if current == "И" && next == "я" {
-                    result.append("Ia")
-                    index += 2
-                    continue
-                }
+                result.append(transliterateBulgarianWord(chars[start..<index]))
+            } else {
+                result.append(chars[index])
+                index += 1
             }
-            let uppercaseWord = current.isUppercase && (next?.isUppercase == true)
-            switch current {
-            case "А": result.append("A")
-            case "а": result.append("a")
-            case "Б": result.append("B")
-            case "б": result.append("b")
-            case "В": result.append("V")
-            case "в": result.append("v")
-            case "Г": result.append("G")
-            case "г": result.append("g")
-            case "Д": result.append("D")
-            case "д": result.append("d")
-            case "Е": result.append("E")
-            case "е": result.append("e")
-            case "Ж": result.append(uppercaseWord ? "ZH" : "Zh")
-            case "ж": result.append("zh")
-            case "З": result.append("Z")
-            case "з": result.append("z")
-            case "И": result.append("I")
-            case "и": result.append("i")
-            case "Й": result.append("Y")
-            case "й": result.append("y")
-            case "К": result.append("K")
-            case "к": result.append("k")
-            case "Л": result.append("L")
-            case "л": result.append("l")
-            case "М": result.append("M")
-            case "м": result.append("m")
-            case "Н": result.append("N")
-            case "н": result.append("n")
-            case "О": result.append("O")
-            case "о": result.append("o")
-            case "П": result.append("P")
-            case "п": result.append("p")
-            case "Р": result.append("R")
-            case "р": result.append("r")
-            case "С": result.append("S")
-            case "с": result.append("s")
-            case "Т": result.append("T")
-            case "т": result.append("t")
-            case "У": result.append("U")
-            case "у": result.append("u")
-            case "Ф": result.append("F")
-            case "ф": result.append("f")
-            case "Х": result.append("H")
-            case "х": result.append("h")
-            case "Ц": result.append(uppercaseWord ? "TS" : "Ts")
-            case "ц": result.append("ts")
-            case "Ч": result.append(uppercaseWord ? "CH" : "Ch")
-            case "ч": result.append("ch")
-            case "Ш": result.append(uppercaseWord ? "SH" : "Sh")
-            case "ш": result.append("sh")
-            case "Щ": result.append(uppercaseWord ? "SHT" : "Sht")
-            case "щ": result.append("sht")
-            case "Ъ": result.append("A")
-            case "ъ": result.append("a")
-            case "Ь": result.append("Y")
-            case "ь": result.append("y")
-            case "Ю": result.append(uppercaseWord ? "YU" : "Yu")
-            case "ю": result.append("yu")
-            case "Я": result.append(uppercaseWord ? "YA" : "Ya")
-            case "я": result.append("ya")
-            default: result.append(current)
-            }
-            index += 1
         }
         return result
+    }
+
+    private static func isBulgarianCyrillic(_ ch: Character) -> Bool {
+        let lower = ch.lowercased()
+        guard lower.count == 1, let first = lower.first else { return false }
+        return transliterationLowercaseMap[first] != nil
+    }
+
+    private static func transliterateBulgarianWord(_ slice: ArraySlice<Character>) -> String {
+        let word = String(slice)
+        if let exception = transliterationWordExceptions[word] {
+            return exception
+        }
+        let chars = Array(slice)
+        let allUpper = chars.count > 1 && chars.allSatisfy(\.isUppercase)
+        // Statutory rule (Art. 5): word-final "-ия" transliterates as "-ia".
+        let finalIa = word.lowercased().hasSuffix("ия")
+        let limit = finalIa ? chars.count - 2 : chars.count
+        var out = ""
+        out.reserveCapacity(chars.count * 2)
+        for index in 0..<limit {
+            let ch = chars[index]
+            let lower = ch.lowercased().first ?? ch
+            let mapped = transliterationLowercaseMap[lower] ?? String(ch)
+            if !ch.isUppercase {
+                out.append(mapped)
+            } else if allUpper {
+                out.append(mapped.uppercased())
+            } else {
+                out.append(mapped.prefix(1).uppercased())
+                out.append(contentsOf: mapped.dropFirst())
+            }
+        }
+        if finalIa {
+            let iUpper = chars[chars.count - 2].isUppercase
+            let aUpper = chars[chars.count - 1].isUppercase
+            out.append((allUpper || iUpper) ? "I" : "i")
+            out.append((allUpper || aUpper) ? "A" : "a")
+        }
+        return out
     }
 }
 

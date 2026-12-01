@@ -200,6 +200,7 @@ class ConnectedRun:
         self.run = "b151" + secrets.token_hex(4)  # SoftHSM token labels are at most 32 bytes.
         self.root = Path("/dev/shm") / self.run
         self.secrets = self.root / "secrets"
+        self.operator_keys = self.root / "operator-keys"
         self.spire_secrets = self.root / "spire-secrets"  # least privilege: the SPIRE server needs the bootstrap root only
         self.state = self.root / "state"
         self.server_data = self.root / "spire-data"
@@ -222,9 +223,25 @@ class ConnectedRun:
         self.certificate_tests: dict[str, str] = {}
 
     def prepare(self) -> None:
-        for directory in (self.root, self.secrets, self.spire_secrets, self.state, self.server_data, self.server_socket,
+        for directory in (self.root, self.secrets, self.operator_keys, self.spire_secrets, self.state, self.server_data, self.server_socket,
                           self.agent_socket):
             directory.mkdir(mode=0o700)
+        approval_pins: dict[str, str] = {}
+        for subject in ("maker", "checker", "custodian"):
+            key_pem = self.operator_keys / f"operator-{subject}.pem"
+            key_der = self.operator_keys / f"operator-{subject}.pkcs8.der"
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(key_pem)],
+                           capture_output=True, check=True, timeout=30)
+            subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", str(key_pem), "-outform", "DER", "-out", str(key_der)],
+                           capture_output=True, check=True, timeout=30)
+            spki = subprocess.run(["openssl", "ec", "-in", str(key_pem), "-pubout", "-outform", "DER"],
+                                  capture_output=True, check=True, timeout=30).stdout
+            key_pem.unlink()
+            key_der.chmod(0o600)
+            approval_pins[subject] = base64.b64encode(spki).decode("ascii")
+        private_file(self.secrets / "operator-approval-keys.json",
+                     (json.dumps(approval_pins, sort_keys=True) + "\n").encode("ascii"))
+        (self.secrets / "operator-approval-keys.json").chmod(0o400)
         private_file(self.state / "bootstrap.cred", (
             f"{self.run}\nSYNTHETIC_E2E_V1\nspire-keymanager\n{int(time.time()) + 3600}\n"
             f"{secrets.token_hex(32)}\n"
@@ -683,6 +700,7 @@ class ConnectedRun:
             "BGOW_TRUST_ROOT_DER": "/run/agent/trust-root.der",
             "BGOW_TLS_KEYSTORE": "/run/agent/broker.p12",
             "BGOW_TLS_PASSWORD_FILE": "/run/agent/broker.pass",
+            "BGOW_OPERATOR_APPROVAL_KEYS_FILE": "/run/secrets/operator-approval-keys.json",
         }
         for key, value in settings.items():
             command += ["-e", f"{key}={value}"]
@@ -709,6 +727,8 @@ class ConnectedRun:
         domain_secrets = self.root / (domain + "-secrets")
         domain_secrets.mkdir(mode=0o700)
         private_file(domain_secrets / "token.pin", pin)
+        shutil.copyfile(self.secrets / "operator-approval-keys.json", domain_secrets / "operator-approval-keys.json")
+        (domain_secrets / "operator-approval-keys.json").chmod(0o400)
         run_with_tty([
             "docker", "run", "--rm", "-i", "-t", "--network", "none", "--read-only",
             "--user", "1000:1000",
@@ -737,6 +757,7 @@ class ConnectedRun:
             "BGOW_TRUST_ROOT_DER": "/run/agent/trust-root.der",
             "BGOW_TLS_KEYSTORE": "/run/agent/broker.p12",
             "BGOW_TLS_PASSWORD_FILE": "/run/agent/broker.pass",
+            "BGOW_OPERATOR_APPROVAL_KEYS_FILE": "/run/secrets/operator-approval-keys.json",
         }
         for key, value in settings.items():
             command += ["-e", f"{key}={value}"]
@@ -1458,6 +1479,12 @@ class ConnectedRun:
             "-out", str(caller / "client.p12"), "-passout", "file:" + str(caller / "client.pass"),
         ], capture_output=True, check=True, timeout=30)
         (caller / "client.p12").chmod(0o600)
+        if mode == "envelope":
+            private_file(caller / "run.id", (self.run + "\n").encode("ascii"))
+            for subject in ("maker", "checker", "custodian"):
+                dst = caller / f"operator-{subject}.pkcs8.der"
+                shutil.copyfile(self.operator_keys / f"operator-{subject}.pkcs8.der", dst)
+                dst.chmod(0o600)
         result = docker(
             "run", "--rm", "--network", self.network, "--read-only", "--user", "1000:1000",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",

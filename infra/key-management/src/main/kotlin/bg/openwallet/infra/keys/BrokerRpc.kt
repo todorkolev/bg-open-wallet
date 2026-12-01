@@ -133,7 +133,7 @@ class RemoteKeyBrokerClient(
     ) = call(svid, 9, {
         require(advertisedEnc.size in 1..2 && advertisedEnc.all { it in setOf("A128GCM", "A256GCM") })
         writeUTF(keyId); writeUTF(purpose); writeUTF(domain)
-        writeBounded(expectedPartyV)
+        writeBounded(expectedPartyV, MAX_PARTY_V_BYTES)
         writeByte(advertisedEnc.size)
         advertisedEnc.sorted().forEach { writeUTF(it) }
     }, {
@@ -296,15 +296,27 @@ class BrokerRpcServer(
             val response = ByteArrayOutputStream()
             val result = DataOutputStream(response)
             when (input.readUnsignedByte()) {
-                1 -> operations.sign(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()).let {
-                    result.writeUTF(it.keyVersionId); result.writeBounded(it.signature); result.writeBounded(it.publicKeySpki)
+                1 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    (operations as? PreReadOperationAuthorizer)?.requireSignAuthorised(svid, keyId, purpose, domain)
+                    operations.sign(svid, keyId, purpose, domain, input.readBounded()).let {
+                        result.writeUTF(it.keyVersionId); result.writeBounded(it.signature); result.writeBounded(it.publicKeySpki)
+                    }
                 }
-                2 -> result.writeBounded(operations.mac(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()))
+                2 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    (operations as? PreReadOperationAuthorizer)?.requireMacAuthorised(svid, keyId, purpose, domain)
+                    result.writeBounded(operations.mac(svid, keyId, purpose, domain, input.readBounded()))
+                }
                 3 -> {
                     val keyId = input.readUTF()
                     val purpose = input.readUTF()
                     val domain = input.readUTF()
-                    (operations as? PreReadWrapAuthorizer)?.requireWrapAuthorised(svid, keyId, purpose, domain)
+                    (operations as? PreReadOperationAuthorizer)?.requireWrapAuthorised(svid, keyId, purpose, domain)
                     val aad = input.readBounded(MAX_AAD_BYTES)
                     val plaintext = input.readBounded()
                     val expectedSha = input.readUTF()
@@ -317,7 +329,7 @@ class BrokerRpcServer(
                 4 -> {
                     val logicalKeyId = input.readUTF()
                     val keyVersionId = input.readUTF()
-                    (operations as? PreReadWrapAuthorizer)?.requireUnwrapAuthorised(svid, logicalKeyId)
+                    (operations as? PreReadOperationAuthorizer)?.requireUnwrapAuthorised(svid, logicalKeyId)
                     val wrapped = OpaqueWrappedObject(
                         logicalKeyId, keyVersionId,
                         input.readBounded(MAX_NONCE_BYTES),
@@ -337,7 +349,8 @@ class BrokerRpcServer(
                     val keyId = input.readUTF()
                     val purpose = input.readUTF()
                     val domain = input.readUTF()
-                    val partyV = input.readBounded()
+                    (operations as? PreReadOperationAuthorizer)?.requireAgreementPublicAuthorised(svid, keyId, purpose, domain)
+                    val partyV = input.readBounded(MAX_PARTY_V_BYTES)
                     val count = input.readUnsignedByte()
                     if (count !in 1..2) throw IOException("invalid advertised encryption count")
                     val advertised = (0 until count).map { input.readUTF() }.toSet()
@@ -348,9 +361,15 @@ class BrokerRpcServer(
                         result.writeBounded(it.y)
                     }
                 }
-                10 -> result.writeBounded(operations.decryptAgreement(
-                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded(),
-                ))
+                10 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    (operations as? PreReadOperationAuthorizer)?.requireDecryptAgreementAuthorised(svid, keyId, purpose, domain)
+                    result.writeBounded(operations.decryptAgreement(
+                        svid, keyId, purpose, domain, input.readBounded(),
+                    ))
+                }
                 11 -> result.writeBoolean(operations.finishAgreement(
                     svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF(),
                 ))
@@ -476,10 +495,16 @@ class BrokerRpcServer(
                     result.writeBounded(temporal.signRunCertificate(svid, input.readUTF(),
                         input.readBounded(MAX_TEMPORAL_BYTES), input.readBounded(MAX_TEMPORAL_BYTES)))
                 }
-                28 -> operations.macLookup(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()).let { tags ->
-                    if (tags.size !in 1..2 || tags.any { it.size != MAC_TAG_BYTES }) throw IOException("invalid MAC lookup result")
-                    result.writeByte(tags.size)
-                    tags.forEach(result::writeBounded)
+                28 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    (operations as? PreReadOperationAuthorizer)?.requireMacLookupAuthorised(svid, keyId, purpose, domain)
+                    operations.macLookup(svid, keyId, purpose, domain, input.readBounded()).let { tags ->
+                        if (tags.size !in 1..2 || tags.any { it.size != MAC_TAG_BYTES }) throw IOException("invalid MAC lookup result")
+                        result.writeByte(tags.size)
+                        tags.forEach(result::writeBounded)
+                    }
                 }
                 else -> throw IOException("unknown broker operation")
             }
@@ -510,6 +535,7 @@ private const val MAX_BYTES = 16 * 1024 * 1024
 private const val MAX_CIPHERTEXT_BYTES = MAX_BYTES + 16 // AES-GCM 16-byte authentication tag
 private const val MAX_NONCE_BYTES = 64
 private const val MAX_WRAPPED_DEK_BYTES = 1024
+private const val MAX_PARTY_V_BYTES = 1024
 private const val MAX_AAD_BYTES = 65_536
 private const val MAC_TAG_BYTES = 32       // HMAC-SHA-256
 private const val MAX_LINK_BYTES = 16_384    // the anchor verifier's own limit (a real anchor is under 1 KiB)
@@ -549,13 +575,21 @@ private fun DataInputStream.readWrapped() = OpaqueWrappedObject(
 private fun DataOutputStream.writeApprovals(approvals: Set<Approval>) {
     require(approvals.size <= 8)
     writeByte(approvals.size)
-    approvals.forEach { writeUTF(it.role); writeUTF(it.subject); writeUTF(it.proof) }
+    approvals.forEach {
+        writeUTF(it.role)
+        writeUTF(it.subject)
+        writeUTF(it.proof)
+        writeUTF(it.jti)
+        writeLong(it.expiresAtEpochSecond)
+    }
 }
 
 private fun DataInputStream.readApprovals(): Set<Approval> {
     val count = readUnsignedByte()
     if (count > 8) throw IOException("too many approvals")
-    return (0 until count).map { Approval(readUTF(), readUTF(), readUTF()) }.toSet()
+    return (0 until count).map {
+        Approval(readUTF(), readUTF(), readUTF(), readUTF(), readLong())
+    }.toSet()
 }
 
 private fun X509Certificate.hasOnlySpiffeId(expected: String): Boolean =

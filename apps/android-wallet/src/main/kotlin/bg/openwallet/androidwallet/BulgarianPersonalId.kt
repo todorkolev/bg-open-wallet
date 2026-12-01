@@ -64,7 +64,7 @@ object BulgarianPersonalId {
     }
 
     fun parseLnch(value: String): ParsedPersonalId? {
-        if (!TEN_DIGITS.matches(value)) return null
+        if (!TEN_DIGITS.matches(value) || value == "0000000000") return null
         var sum = 0
         for (i in 0 until 9) {
             sum += (value[i] - '0') * LNCH_WEIGHTS[i]

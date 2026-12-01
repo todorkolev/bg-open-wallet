@@ -21,6 +21,7 @@ import bg.openwallet.infra.keys.TypedKeyBroker
 import bg.openwallet.infra.keys.WorkloadSvid
 import bg.openwallet.infra.observability.LedgerFiles
 import java.nio.file.Path
+import java.security.PublicKey
 import java.time.Instant
 
 class OperationalAuditCompositionError(message: String) : RuntimeException(message)
@@ -55,7 +56,11 @@ class OperationalAuditPipeline private constructor(
         const val KEY_ID = "audit-dsse-signer"
         const val KEY_DOMAIN = "operations-audit"
 
-        fun provision(repositoryRoot: Path, runId: String): OperationalAuditPipeline {
+        fun provision(
+            repositoryRoot: Path,
+            runId: String,
+            operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+        ): OperationalAuditPipeline {
             val cataloguePath = repositoryRoot.resolve("infra/key-management/catalogue.json")
             val declarationPath = repositoryRoot.resolve(
                 "integration/control-plane/observability-evidence/required-counterpart-artefact.json",
@@ -89,7 +94,7 @@ class OperationalAuditPipeline private constructor(
             ) {
                 throw OperationalAuditCompositionError("operational-audit counterpart declaration drift")
             }
-            val broker = TypedKeyBroker(runId, catalogue)
+            val broker = TypedKeyBroker(runId, catalogue, operatorApprovalKeys = operatorApprovalKeys)
             val issuer = broker.provisionStaticCatalogue()
             val opsObsSvid = issuer.issue(WORKLOAD_IDENTITY)
             val opsEvidenceSvid = issuer.issue("spiffe://bg-open-wallet.test/ops-evidence")

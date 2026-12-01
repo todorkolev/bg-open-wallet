@@ -52,6 +52,9 @@ import Testing
     #expect(BulgarianPersonalId.parseEGN("9053146240") == nil)
     // Invalid day 31 in April
     #expect(BulgarianPersonalId.parseEGN("9004310000") == nil)
+    // All-zero placeholder is never a valid production LNCh
+    #expect(BulgarianPersonalId.parseLNCh("0000000000") == nil)
+    #expect(!BulgarianPersonalId.isValidProductionId("0000000000"))
     // Bad EGN and LNCh checksums
     #expect(BulgarianPersonalId.parse("9005146248") == nil)
     #expect(BulgarianPersonalId.parse("1000000013") == nil)

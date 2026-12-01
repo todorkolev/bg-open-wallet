@@ -61,7 +61,7 @@ private fun testBrokerOpcodeParity(moduleRoot: Path) {
     check(calls.size == calls.toSet().size) { "duplicate client call number in $calls" }
     check(arms.toSet() == calls.toSet()) { "server arms $arms differ from client calls $calls" }
     check(arms.toSet() == (1..arms.size).toSet()) { "dispatch arms have a gap: ${arms.sorted()}" }
-    check(28 in arms && Regex("28 -> operations\\.macLookup").containsMatchIn(source)) { "macLookup is opcode 28" }
+    check(28 in arms && Regex("28 ->[\\s\\S]*?operations\\.macLookup").containsMatchIn(source)) { "macLookup is opcode 28" }
 }
 
 internal fun testBrokerRpc(moduleRoot: Path) {

@@ -352,6 +352,53 @@ public enum PaymentDeviceAuthKind: String, CaseIterable, Codable, Sendable {
         }
     }
 }
+
+public enum PaymentAuthEvaluationResult<Context> {
+    case succeeded(Context)
+    case fallbackToPasscode
+    case cancelled
+    case failed
+}
+
+public enum PaymentDeviceAuthPolicy {
+    public static func authenticate<Context>(
+        isolation: isolated (any Actor)? = #isolation,
+        biometricsReady: Bool,
+        deviceCredentialReady: Bool,
+        evaluateBiometrics: () async throws -> PaymentAuthEvaluationResult<Context>,
+        evaluateDeviceCredential: () async throws -> PaymentAuthEvaluationResult<Context>
+    ) async throws -> (authKind: PaymentDeviceAuthKind, context: Context) {
+        if biometricsReady {
+            switch try await evaluateBiometrics() {
+            case let .succeeded(context):
+                return (.biometric, context)
+            case .fallbackToPasscode:
+                guard deviceCredentialReady else { throw WalletIssue.reauthentication }
+                switch try await evaluateDeviceCredential() {
+                case let .succeeded(fallbackContext):
+                    return (.deviceCredential, fallbackContext)
+                case .cancelled:
+                    throw CancellationError()
+                case .fallbackToPasscode, .failed:
+                    throw WalletIssue.reauthentication
+                }
+            case .cancelled:
+                throw CancellationError()
+            case .failed:
+                throw WalletIssue.reauthentication
+            }
+        }
+        guard deviceCredentialReady else { throw WalletIssue.reauthentication }
+        switch try await evaluateDeviceCredential() {
+        case let .succeeded(context):
+            return (.deviceCredential, context)
+        case .cancelled:
+            throw CancellationError()
+        case .fallbackToPasscode, .failed:
+            throw WalletIssue.reauthentication
+        }
+    }
+}
 public enum PaymentOutcome: Equatable, Sendable {
     case walletAuthenticated, verifierAccepted, verifierRefused(PaymentStatus)
 }

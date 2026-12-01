@@ -577,6 +577,104 @@ class SyntheticDemoGatewayTest {
         }
     }
 
+    @Test
+    fun mdlSelectivePresentationRejectsNonEmptyOrMalformedDeviceSignedNameSpaces() {
+        val now = DemoClock().instant().epochSecond
+        val mdl = issueMdl(now)
+        val nonce = "nonce-mdl-r2"
+        val validBytes = mdl.mdoc.presentSelective(
+            MDL_DISCLOSURE_CLAIMS,
+            privateKey(mdl.holderPrivate),
+            nonce,
+            MDL_RP_AUTHORITY,
+            MDL_DOC_TYPE,
+        )
+        // Baseline passes.
+        val baseline = StoredMdoc.verifySelectivePresentation(
+            validBytes,
+            publicKey(mdl.issuerSpki),
+            mdl.mdoc.issuerRoot,
+            MDL_DOC_TYPE,
+            MDL_DISCLOSURE_CLAIMS,
+            nonce,
+            MDL_RP_AUTHORITY,
+            now,
+        )
+        assertEquals(MDL_DISCLOSURE_CLAIMS, baseline.keys)
+
+        // Decode valid DeviceResponse and tamper with deviceSigned while preserving the valid deviceSignature.
+        val decoded = bg.openwallet.androidwallet.demo.DemoCbor.decode(validBytes) as Map<*, *>
+        val document = (decoded["documents"] as List<*>).single() as Map<*, *>
+        val deviceSigned = document["deviceSigned"] as Map<*, *>
+        val deviceAuth = deviceSigned["deviceAuth"] as Map<*, *>
+
+        fun rebuildWithDeviceSigned(modifiedDeviceSigned: Map<String, Any?>): ByteArray {
+            val modifiedDoc = document.toMutableMap().apply { put("deviceSigned", modifiedDeviceSigned) }
+            val modifiedResp = decoded.toMutableMap().apply { put("documents", listOf(modifiedDoc)) }
+            return bg.openwallet.androidwallet.demo.DemoCbor.encode(modifiedResp)
+        }
+
+        // 1. Non-empty deviceSigned.nameSpaces must be rejected.
+        val injectedNameSpaces = bg.openwallet.androidwallet.demo.DemoCbor.Tag(
+            24,
+            bg.openwallet.androidwallet.demo.DemoCbor.encode(
+                mapOf(MDL_DOC_TYPE to mapOf("injected_claim" to "forged")),
+            ),
+        )
+        val withInjected = rebuildWithDeviceSigned(
+            mapOf("nameSpaces" to injectedNameSpaces, "deviceAuth" to deviceAuth),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            StoredMdoc.verifySelectivePresentation(
+                withInjected,
+                publicKey(mdl.issuerSpki),
+                mdl.mdoc.issuerRoot,
+                MDL_DOC_TYPE,
+                MDL_DISCLOSURE_CLAIMS,
+                nonce,
+                MDL_RP_AUTHORITY,
+                now,
+            )
+        }
+
+        // 2. Extra key in deviceSigned must be rejected.
+        val withExtraDeviceSignedKey = rebuildWithDeviceSigned(
+            mapOf("nameSpaces" to deviceSigned["nameSpaces"], "deviceAuth" to deviceAuth, "extra" to true),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            StoredMdoc.verifySelectivePresentation(
+                withExtraDeviceSignedKey,
+                publicKey(mdl.issuerSpki),
+                mdl.mdoc.issuerRoot,
+                MDL_DOC_TYPE,
+                MDL_DISCLOSURE_CLAIMS,
+                nonce,
+                MDL_RP_AUTHORITY,
+                now,
+            )
+        }
+
+        // 3. Extra key in deviceAuth must be rejected.
+        val withExtraDeviceAuthKey = rebuildWithDeviceSigned(
+            mapOf(
+                "nameSpaces" to deviceSigned["nameSpaces"],
+                "deviceAuth" to mapOf("deviceSignature" to deviceAuth["deviceSignature"], "deviceMac" to byteArrayOf(1)),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            StoredMdoc.verifySelectivePresentation(
+                withExtraDeviceAuthKey,
+                publicKey(mdl.issuerSpki),
+                mdl.mdoc.issuerRoot,
+                MDL_DOC_TYPE,
+                MDL_DISCLOSURE_CLAIMS,
+                nonce,
+                MDL_RP_AUTHORITY,
+                now,
+            )
+        }
+    }
+
     private suspend fun activate(gateway: SyntheticDemoGateway): ActivationReceipt {
         assertEquals(ActivationStep.RECOVERY, gateway.beginActivation().step)
         assertEquals(ActivationStep.COMPLETE, gateway.confirmRecovery().step)

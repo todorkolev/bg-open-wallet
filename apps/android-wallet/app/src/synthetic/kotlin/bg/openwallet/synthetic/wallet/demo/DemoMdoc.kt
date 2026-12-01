@@ -150,7 +150,10 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             require(disclosed.keys == expectedClaims)
 
             val deviceSigned = document["deviceSigned"] as Map<*, *>
+            require(deviceSigned.keys == setOf("nameSpaces", "deviceAuth"))
+            require(DemoCbor.encode(deviceSigned["nameSpaces"]).contentEquals(DemoCbor.encode(tagged(emptyMap<String, Any>()))))
             val deviceAuth = deviceSigned["deviceAuth"] as Map<*, *>
+            require(deviceAuth.keys == setOf("deviceSignature"))
             val deviceSignature = deviceAuth["deviceSignature"] as ByteArray
             val deviceAuthBytes = deviceAuthenticationBytes(expectedClientId, expectedNonce, expectedDocType)
             require(CoseSign1.verifyDetached(verifiedAuth.devicePublicKey, deviceAuthBytes, deviceSignature))

@@ -4,9 +4,13 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PublicKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -14,10 +18,79 @@ import java.security.spec.ECGenParameterSpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
+
+internal class TestOperatorApprover(
+    subjects: List<String> = listOf("maker", "checker", "custodian", "maker-1", "checker-1"),
+) {
+    private val keyPairs: Map<String, KeyPair> = run {
+        val gen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        subjects.associateWith { gen.generateKeyPair() }
+    }
+    private val counter = AtomicLong(0)
+
+    val publicKeys: Map<String, PublicKey>
+        get() = keyPairs.mapValues { it.value.public }
+
+    fun sign(
+        subject: String,
+        role: String,
+        action: String,
+        domain: String,
+        keyId: String,
+        runId: String,
+        keyVersionId: String,
+        now: Instant = Instant.now(),
+        ttlSeconds: Long = 300L,
+        jti: String = "jti-${counter.incrementAndGet()}",
+    ): Approval {
+        val exp = now.epochSecond + ttlSeconds
+        val key = keyPairs[subject] ?: error("unknown test operator: $subject")
+        val sig = Signature.getInstance("SHA256withECDSA").apply {
+            initSign(key.private)
+            update(approvalSigningPayload(action, domain, keyId, role, subject, runId, keyVersionId, jti, exp))
+        }.sign()
+        return Approval(
+            role = role,
+            subject = subject,
+            proof = Base64.getUrlEncoder().withoutPadding().encodeToString(sig),
+            jti = jti,
+            expiresAtEpochSecond = exp,
+        )
+    }
+
+    fun makerChecker(
+        action: String,
+        domain: String,
+        keyId: String,
+        runId: String,
+        keyVersionId: String,
+        now: Instant = Instant.now(),
+        makerSubject: String = "maker",
+        checkerSubject: String = "checker",
+    ): Set<Approval> = setOf(
+        sign(makerSubject, "MAKER", action, domain, keyId, runId, keyVersionId, now),
+        sign(checkerSubject, "CHECKER", action, domain, keyId, runId, keyVersionId, now),
+    )
+
+    fun custodianChecker(
+        action: String,
+        domain: String,
+        keyId: String,
+        runId: String,
+        keyVersionId: String,
+        now: Instant = Instant.now(),
+        custodianSubject: String = "custodian",
+        checkerSubject: String = "checker",
+    ): Set<Approval> = setOf(
+        sign(custodianSubject, "KEY_CUSTODIAN", action, domain, keyId, runId, keyVersionId, now),
+        sign(checkerSubject, "CHECKER", action, domain, keyId, runId, keyVersionId, now),
+    )
+}
 
 private fun testTlsContext(identity: IssuedWorkloadIdentity, root: X509Certificate): SSLContext {
     val password = charArrayOf('t', 'e', 's', 't')
@@ -37,24 +110,11 @@ private fun testTlsContext(identity: IssuedWorkloadIdentity, root: X509Certifica
 }
 
 internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
-    // Regression: left={alice}, right={alice, bob} MUST succeed because (alice, bob) are distinct.
-    val overlappingDistinct = setOf(
-        Approval("MAKER", "alice"),
-        Approval("CHECKER", "alice"),
-        Approval("CHECKER", "bob"),
-    )
-    check(hasDistinctFourEyesApprovals(overlappingDistinct, "MAKER", "CHECKER", "REVOKE", "evidence", "k1")) {
-        "distinctApprovals falsely rejected left={alice}, right={alice, bob}"
-    }
-    val sameSubjectOnly = setOf(
-        Approval("MAKER", "alice"),
-        Approval("CHECKER", "alice"),
-    )
-    check(!hasDistinctFourEyesApprovals(sameSubjectOnly, "MAKER", "CHECKER", "REVOKE", "evidence", "k1")) {
-        "distinctApprovals accepted identical single subject"
-    }
+    val fixedNow = Instant.ofEpochSecond(1_800_000_000L)
+    val runId = "run-hardening-1"
+    val keyVersionId = "k1.ver1"
 
-    // Blank / control-character role and subject rejection.
+    // Blank / control-character role, subject, proof, jti, and negative expiry rejection.
     for (bad in listOf(
         { Approval("", "alice") },
         { Approval("   ", "alice") },
@@ -63,6 +123,8 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
         { Approval("MAKER", "   ") },
         { Approval("MAKER", "alice\u0000") },
         { Approval("MAKER", "alice", "bad\nproof") },
+        { Approval("MAKER", "alice", "", "bad\njti", fixedNow.epochSecond + 60) },
+        { Approval("MAKER", "alice", "", "ok-jti", -1L) },
     )) {
         val caught = runCatching(bad).exceptionOrNull()
         check(caught is IllegalArgumentException) { "invalid approval was not rejected: $caught" }
@@ -82,42 +144,210 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
         action: String = "REVOKE",
         domain: String = "evidence",
         keyId: String = "k1",
+        boundRunId: String = runId,
+        boundVersionId: String = keyVersionId,
+        jti: String = "jti-$subject-$role",
+        exp: Long = fixedNow.epochSecond + 300L,
     ): Approval {
         val sig = Signature.getInstance("SHA256withECDSA").apply {
             initSign(key)
-            update(approvalSigningPayload(action, domain, keyId, role, subject))
+            update(approvalSigningPayload(action, domain, keyId, role, subject, boundRunId, boundVersionId, jti, exp))
         }.sign()
-        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig))
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, exp)
     }
 
-    // Unsigned approvals rejected when operator pins are configured.
-    check(!hasDistinctFourEyesApprovals(overlappingDistinct, "MAKER", "CHECKER", "REVOKE", "evidence", "k1", pins)) {
-        "unsigned approvals accepted when operator keys were pinned"
-    }
-    // Forged signature rejected.
+    // 1. Fail CLOSED: empty operatorApprovalKeys MUST reject unsigned and signed approvals.
+    val unsignedDistinct = setOf(
+        Approval("MAKER", "alice", "", "u1", fixedNow.epochSecond + 300L),
+        Approval("CHECKER", "bob", "", "u2", fixedNow.epochSecond + 300L),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            unsignedDistinct, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, emptyMap(), fixedNow,
+        )
+    ) { "empty operatorApprovalKeys failed open on unsigned approvals" }
+
+    val validPair = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, jti = "jti-a1"),
+        signApproval("bob", "CHECKER", bobKey.private, jti = "jti-b1"),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            validPair, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, emptyMap(), fixedNow,
+        )
+    ) { "empty operatorApprovalKeys failed open on signed approvals" }
+
+    // 2. Unsigned approvals rejected when operator keys are pinned.
+    check(
+        !hasDistinctFourEyesApprovals(
+            unsignedDistinct, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "unsigned approvals accepted when operator keys were pinned" }
+
+    // 3. Same-subject-only signed approvals rejected.
+    val sameSubjectSigned = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, jti = "jti-same-1"),
+        signApproval("alice", "CHECKER", aliceKey.private, jti = "jti-same-2"),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            sameSubjectSigned, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "distinctApprovals accepted identical single subject" }
+
+    // 4. Forged signature rejected.
     val forged = setOf(
-        signApproval("alice", "MAKER", attackerKey.private),
-        signApproval("bob", "CHECKER", bobKey.private),
+        signApproval("alice", "MAKER", attackerKey.private, jti = "jti-f1"),
+        signApproval("bob", "CHECKER", bobKey.private, jti = "jti-f2"),
     )
-    check(!hasDistinctFourEyesApprovals(forged, "MAKER", "CHECKER", "REVOKE", "evidence", "k1", pins)) {
-        "forged operator approval accepted"
-    }
-    // Wrong action / replay across actions rejected.
+    check(
+        !hasDistinctFourEyesApprovals(
+            forged, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "forged operator approval accepted" }
+
+    // 5. Cross-action replay rejected.
     val wrongAction = setOf(
-        signApproval("alice", "MAKER", aliceKey.private, action = "ROTATE_ENVELOPE"),
-        signApproval("bob", "CHECKER", bobKey.private, action = "REVOKE"),
+        signApproval("alice", "MAKER", aliceKey.private, action = "ROTATE_ENVELOPE", jti = "jti-wa1"),
+        signApproval("bob", "CHECKER", bobKey.private, action = "REVOKE", jti = "jti-wa2"),
     )
-    check(!hasDistinctFourEyesApprovals(wrongAction, "MAKER", "CHECKER", "REVOKE", "evidence", "k1", pins)) {
-        "cross-action approval replay accepted"
+    check(
+        !hasDistinctFourEyesApprovals(
+            wrongAction, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "cross-action approval replay accepted" }
+
+    // 6. Wrong runId rejected.
+    val wrongRunId = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, boundRunId = "other-run", jti = "jti-wr1"),
+        signApproval("bob", "CHECKER", bobKey.private, boundRunId = runId, jti = "jti-wr2"),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            wrongRunId, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "wrong runId in signed approval accepted" }
+
+    // 7. Wrong keyVersionId rejected.
+    val wrongVersion = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, boundVersionId = "k1.ver2", jti = "jti-wv1"),
+        signApproval("bob", "CHECKER", bobKey.private, boundVersionId = keyVersionId, jti = "jti-wv2"),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            wrongVersion, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "wrong keyVersionId in signed approval accepted" }
+
+    // 8. Expired approvals (exp == now and exp < now) and excessive TTL (> 3600s) rejected.
+    for (badExp in listOf(
+        fixedNow.epochSecond,
+        fixedNow.epochSecond - 1L,
+        fixedNow.epochSecond + MAX_APPROVAL_TTL_SECONDS + 1L,
+    )) {
+        val badExpiryPair = setOf(
+            signApproval("alice", "MAKER", aliceKey.private, jti = "jti-exp-a-$badExp", exp = badExp),
+            signApproval("bob", "CHECKER", bobKey.private, jti = "jti-exp-b-$badExp", exp = fixedNow.epochSecond + 300L),
+        )
+        check(
+            !hasDistinctFourEyesApprovals(
+                badExpiryPair, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+                runId, keyVersionId, pins, fixedNow,
+            )
+        ) { "invalid approval expiry ($badExp) was accepted" }
     }
-    // Valid signed distinct approvals (including overlapping roles) accepted.
-    val validSigned = setOf(
-        signApproval("alice", "MAKER", aliceKey.private),
-        signApproval("alice", "CHECKER", aliceKey.private),
-        signApproval("bob", "CHECKER", bobKey.private),
+
+    // 9. Blank jti or identical jti across the two operators rejected.
+    val blankJti = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, jti = ""),
+        signApproval("bob", "CHECKER", bobKey.private, jti = "jti-b-nonblank"),
     )
-    check(hasDistinctFourEyesApprovals(validSigned, "MAKER", "CHECKER", "REVOKE", "evidence", "k1", pins)) {
-        "valid cryptographically signed four-eyes approvals rejected"
+    check(
+        !hasDistinctFourEyesApprovals(
+            blankJti, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "blank jti accepted" }
+
+    val duplicateJti = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, jti = "same-jti"),
+        signApproval("bob", "CHECKER", bobKey.private, jti = "same-jti"),
+    )
+    check(
+        !hasDistinctFourEyesApprovals(
+            duplicateJti, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow,
+        )
+    ) { "duplicate jti across both operators accepted" }
+
+    // 10. Valid signed distinct approvals (including overlapping roles left={alice}, right={alice, bob}) accepted once,
+    //     and replaying the exact same accepted approval pair MUST be rejected!
+    val replayTracker = ApprovalReplayTracker()
+    val validSigned = setOf(
+        signApproval("alice", "MAKER", aliceKey.private, jti = "jti-ok-1"),
+        signApproval("alice", "CHECKER", aliceKey.private, jti = "jti-ok-2"),
+        signApproval("bob", "CHECKER", bobKey.private, jti = "jti-ok-3"),
+    )
+    check(
+        hasDistinctFourEyesApprovals(
+            validSigned, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow, replayTracker,
+        )
+    ) { "valid cryptographically signed four-eyes approvals rejected" }
+    check(
+        !hasDistinctFourEyesApprovals(
+            validSigned, "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow.plusSeconds(1), replayTracker,
+        )
+    ) { "replayed signed four-eyes approval pair was accepted" }
+
+    // 11. BrokerMain pinned operator approval keys file loader checks (0400/0600, regular non-symlink, non-empty, EC + Ed25519).
+    val tempDir = Files.createTempDirectory("bgow-operator-keys-test-")
+    try {
+        val edKey = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val json = """{"alice":"${Base64.getEncoder().encodeToString(aliceKey.public.encoded)}","bob":"${Base64.getUrlEncoder().withoutPadding().encodeToString(edKey.public.encoded)}"}"""
+        val valid0400 = tempDir.resolve("keys-0400.json")
+        Files.writeString(valid0400, json)
+        Files.setPosixFilePermissions(valid0400, setOf(PosixFilePermission.OWNER_READ))
+        val loaded0400 = loadOperatorApprovalKeys(valid0400)
+        check(loaded0400.keys == setOf("alice", "bob")) { "0400 operator keys did not load" }
+
+        val valid0600 = tempDir.resolve("keys-0600.json")
+        Files.writeString(valid0600, json)
+        Files.setPosixFilePermissions(valid0600, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+        val loaded0600 = loadOperatorApprovalKeys(valid0600)
+        check(loaded0600.keys == setOf("alice", "bob")) { "0600 operator keys did not load" }
+
+        val worldReadable = tempDir.resolve("keys-0644.json")
+        Files.writeString(worldReadable, json)
+        Files.setPosixFilePermissions(
+            worldReadable,
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OTHERS_READ),
+        )
+        check(runCatching { loadOperatorApprovalKeys(worldReadable) }.isFailure) { "0644 operator keys file was accepted" }
+
+        val emptyJson = tempDir.resolve("keys-empty.json")
+        Files.writeString(emptyJson, "{}")
+        Files.setPosixFilePermissions(emptyJson, setOf(PosixFilePermission.OWNER_READ))
+        check(runCatching { loadOperatorApprovalKeys(emptyJson) }.isFailure) { "empty operator keys object was accepted" }
+
+        val link = tempDir.resolve("keys-link.json")
+        Files.createSymbolicLink(link, valid0400)
+        check(runCatching { loadOperatorApprovalKeys(link) }.isFailure) { "symlink operator keys file was accepted" }
+
+        check(runCatching { loadOperatorApprovalKeys(tempDir.resolve("missing.json")) }.isFailure) {
+            "missing operator keys file was accepted"
+        }
+    } finally {
+        tempDir.toFile().deleteRecursively()
     }
 }
 
@@ -187,7 +417,9 @@ internal fun testSoftHsmTokenLowSEcdsaNormalization() {
 
 internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
     val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
-    val broker = TypedKeyBroker("rpc-hardening-run", catalogue)
+    val approver = TestOperatorApprover()
+    val runId = "rpc-hardening-run"
+    val broker = TypedKeyBroker(runId, catalogue, operatorApprovalKeys = approver.publicKeys)
     val issuer = broker.provisionStaticCatalogue()
     val now = Instant.now()
     val issue = { id: String ->
@@ -197,7 +429,23 @@ internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
         .generateCertificate(issuer.trustRootDer().inputStream()) as X509Certificate
     val serverIdentity = issue("spiffe://bg-open-wallet.test/ops-keys")
     val evidenceIdentity = issue("spiffe://bg-open-wallet.test/ops-evidence")
+    val verifierIdentity = issue("spiffe://bg-open-wallet.test/svc-verifier")
+    val signerDefinition = requireNotNull(catalogue.static("supply-chain-tool-signer"))
+    val signerIdentity = issue("spiffe://bg-open-wallet.test/${signerDefinition.serviceOwner.lowercase()}")
+    val macDefinition = requireNotNull(catalogue.static("pid-provider-abca-mac"))
     val wrongIdentity = issue("spiffe://bg-open-wallet.test/unrelated")
+
+    // Instantiate an agreement key so op 10 (decryptAgreement) targets an existing key.
+    val agreementKey = "syn-verifier-response-ecdh-hardening_1"
+    val agreementPurpose = "OPENID4VP_RESPONSE_DECRYPTION"
+    broker.agreementPublic(
+        verifierIdentity.svid,
+        agreementKey,
+        agreementPurpose,
+        "verifier-response",
+        "party-v".toByteArray(),
+        setOf("A128GCM"),
+    )
 
     val server = BrokerRpcServer(testTlsContext(serverIdentity, root), InetSocketAddress("127.0.0.1", 0), broker)
     val serverThread = Thread { runCatching { server.serve() } }
@@ -207,44 +455,109 @@ internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
         val recordId = "syn-evidence-object-hardening_test"
         val recordPurpose = "SYNTHETIC_EVIDENCE_OBJECT_ENCRYPTION_AND_CRYPTO_ERASURE"
 
-        // 1. Pre-read authorization on op 3 (wrap): unauthorized peer gets WRONG_IDENTITY BEFORE sending payload frames.
-        (testTlsContext(wrongIdentity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
-            sock.enabledProtocols = arrayOf("TLSv1.3")
-            sock.soTimeout = 3_000
-            sock.connect(addr, 3_000)
-            sock.startHandshake()
-            val out = DataOutputStream(sock.outputStream)
-            out.writeInt(0x42474b31)
-            out.writeByte(3)
-            out.writeUTF(recordId)
-            out.writeUTF(recordPurpose)
-            out.writeUTF("evidence")
-            out.flush()
-            val inp = DataInputStream(sock.inputStream)
-            check(inp.readUnsignedByte() == 1 && inp.readUTF() == KeyBrokerRefusalReason.WRONG_IDENTITY.name) {
-                "wrap did not refuse unauthorized peer before reading payload frames"
+        fun expectPreReadRefusal(
+            identity: IssuedWorkloadIdentity,
+            expected: KeyBrokerRefusalReason,
+            label: String,
+            writeHeader: DataOutputStream.() -> Unit,
+        ) {
+            (testTlsContext(identity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
+                sock.enabledProtocols = arrayOf("TLSv1.3")
+                sock.soTimeout = 3_000
+                sock.connect(addr, 3_000)
+                sock.startHandshake()
+                val out = DataOutputStream(sock.outputStream)
+                out.writeInt(0x42474b31)
+                out.writeHeader()
+                out.flush()
+                val inp = DataInputStream(sock.inputStream)
+                val status = inp.readUnsignedByte()
+                val reason = inp.readUTF()
+                check(status == 1 && reason == expected.name) {
+                    "$label: expected $expected before payload read, got status=$status reason=$reason"
+                }
             }
+        }
+
+        // 1. Pre-read authorization on op 3 (wrap): unauthorized peer gets WRONG_IDENTITY BEFORE sending payload frames.
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 3 wrap") {
+            writeByte(3)
+            writeUTF(recordId)
+            writeUTF(recordPurpose)
+            writeUTF("evidence")
         }
 
         // 2. Pre-read authorization on op 4 (unwrap): unauthorized peer gets WRONG_IDENTITY BEFORE sending ciphertext.
-        (testTlsContext(wrongIdentity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 4 unwrap wrong identity") {
+            writeByte(4)
+            writeUTF(recordId)
+            writeUTF("$recordId.v1")
+        }
+
+        // 3. Pre-read authorization on op 4 (unwrap): unknown logicalKeyId = "nonexistent" is refused BEFORE reading ciphertext.
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.UNKNOWN_KEY, "op 4 unwrap unknown key (wrong peer)") {
+            writeByte(4)
+            writeUTF("nonexistent")
+            writeUTF("nonexistent.v1")
+        }
+        expectPreReadRefusal(evidenceIdentity, KeyBrokerRefusalReason.UNKNOWN_KEY, "op 4 unwrap unknown key (valid peer)") {
+            writeByte(4)
+            writeUTF("nonexistent")
+            writeUTF("nonexistent.v1")
+        }
+
+        // 4. Pre-read authorization on ops 1 (sign), 2 (mac), 9 (agreementPublic), 10 (decryptAgreement), 28 (macLookup):
+        //    unauthorized peer is refused BEFORE sending payload / partyV / compactJwe frames.
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 1 sign") {
+            writeByte(1)
+            writeUTF(signerDefinition.keyId)
+            writeUTF(signerDefinition.purpose)
+            writeUTF(signerDefinition.domain)
+        }
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 2 mac") {
+            writeByte(2)
+            writeUTF(macDefinition.keyId)
+            writeUTF(macDefinition.purpose)
+            writeUTF(macDefinition.domain)
+        }
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 9 agreementPublic") {
+            writeByte(9)
+            writeUTF("syn-verifier-response-ecdh-unauth_1")
+            writeUTF(agreementPurpose)
+            writeUTF("verifier-response")
+        }
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 10 decryptAgreement") {
+            writeByte(10)
+            writeUTF(agreementKey)
+            writeUTF(agreementPurpose)
+            writeUTF("verifier-response")
+        }
+        expectPreReadRefusal(wrongIdentity, KeyBrokerRefusalReason.WRONG_IDENTITY, "op 28 macLookup") {
+            writeByte(28)
+            writeUTF(macDefinition.keyId)
+            writeUTF(macDefinition.purpose)
+            writeUTF(macDefinition.domain)
+        }
+
+        // 5. Op 9 rejects partyV > 1024 bytes immediately before allocating/buffering oversized frame.
+        (testTlsContext(verifierIdentity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
             sock.enabledProtocols = arrayOf("TLSv1.3")
             sock.soTimeout = 3_000
             sock.connect(addr, 3_000)
             sock.startHandshake()
             val out = DataOutputStream(sock.outputStream)
             out.writeInt(0x42474b31)
-            out.writeByte(4)
-            out.writeUTF(recordId)
-            out.writeUTF("$recordId.v1")
+            out.writeByte(9)
+            out.writeUTF("syn-verifier-response-ecdh-oversize_partyv")
+            out.writeUTF(agreementPurpose)
+            out.writeUTF("verifier-response")
+            out.writeInt(1025) // exceeds MAX_PARTY_V_BYTES (1024)
             out.flush()
-            val inp = DataInputStream(sock.inputStream)
-            check(inp.readUnsignedByte() == 1 && inp.readUTF() == KeyBrokerRefusalReason.WRONG_IDENTITY.name) {
-                "unwrap did not refuse unauthorized peer before reading ciphertext frame"
-            }
+            val first = try { sock.inputStream.read() } catch (_: Exception) { -1 }
+            check(first == -1) { "oversized partyV frame (> 1024 bytes) on op 9 was not rejected immediately" }
         }
 
-        // 3. Oversized objectNonce (> 64 bytes) on op 4 is rejected immediately by frame bound.
+        // 6. Oversized objectNonce (> 64 bytes) on op 4 is rejected immediately by frame bound.
         (testTlsContext(evidenceIdentity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
             sock.enabledProtocols = arrayOf("TLSv1.3")
             sock.soTimeout = 3_000
@@ -261,7 +574,7 @@ internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
             check(first == -1) { "oversized objectNonce frame was not rejected immediately" }
         }
 
-        // 4. Oversized wrappedDek (> 1024 bytes) on op 4 is rejected immediately by frame bound.
+        // 7. Oversized wrappedDek (> 1024 bytes) on op 4 is rejected immediately by frame bound.
         (testTlsContext(evidenceIdentity, root).socketFactory.createSocket() as SSLSocket).use { sock ->
             sock.enabledProtocols = arrayOf("TLSv1.3")
             sock.soTimeout = 3_000
@@ -281,7 +594,56 @@ internal fun testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot: Path) {
             check(first == -1) { "oversized wrappedDek frame was not rejected immediately" }
         }
 
-        // 5. Verify BootstrapCaServer chain count bound constant.
+        // 8. Live mTLS four-eyes revoke serialization & enforcement (jti + exp + proof + runId + keyVersionId).
+        val signerClient = RemoteKeyBrokerClient(
+            testTlsContext(signerIdentity, root),
+            addr,
+            "spiffe://bg-open-wallet.test/ops-keys",
+        )
+        val signerVersion = broker.signingPublicKeys(signerDefinition.keyId).keys.single()
+        check(
+            !signerClient.revoke(
+                signerIdentity.svid,
+                signerDefinition.keyId,
+                signerDefinition.domain,
+                setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker")),
+            )
+        ) { "unsigned revoke accepted over mTLS" }
+        check(
+            !signerClient.revoke(
+                signerIdentity.svid,
+                signerDefinition.keyId,
+                signerDefinition.domain,
+                approver.makerChecker("REVOKE", signerDefinition.domain, signerDefinition.keyId, "wrong-run", signerVersion),
+            )
+        ) { "wrong-runId revoke accepted over mTLS" }
+        check(
+            !signerClient.revoke(
+                signerIdentity.svid,
+                signerDefinition.keyId,
+                signerDefinition.domain,
+                approver.makerChecker("REVOKE", signerDefinition.domain, signerDefinition.keyId, runId, "wrong-version"),
+            )
+        ) { "wrong-versionId revoke accepted over mTLS" }
+        val expiredNow = Instant.now().minusSeconds(600)
+        check(
+            !signerClient.revoke(
+                signerIdentity.svid,
+                signerDefinition.keyId,
+                signerDefinition.domain,
+                approver.makerChecker("REVOKE", signerDefinition.domain, signerDefinition.keyId, runId, signerVersion, expiredNow),
+            )
+        ) { "expired revoke accepted over mTLS" }
+        check(
+            signerClient.revoke(
+                signerIdentity.svid,
+                signerDefinition.keyId,
+                signerDefinition.domain,
+                approver.makerChecker("REVOKE", signerDefinition.domain, signerDefinition.keyId, runId, signerVersion),
+            )
+        ) { "valid cryptographically signed revoke failed over mTLS" }
+
+        // 9. Verify BootstrapCaServer chain count bound constant.
         check(CA_MAX_CERT_CHAIN_COUNT == 8) { "unexpected BootstrapCaServer cert chain cap: $CA_MAX_CERT_CHAIN_COUNT" }
     } finally {
         server.close()

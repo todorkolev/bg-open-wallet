@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { exactAxeSource } from "./axe-pin.mjs";
 import { preparePortalFixtures, repositoryRoot as defaultRoot, startPortalFixture } from "./portal-fixtures.mjs";
 import { portalHosts, portalHttp, selfcarePages } from "./portal-http.mjs";
@@ -117,6 +118,12 @@ async function stopChrome(chrome) {
   execFileSync("find", [chrome.profile, "-depth", "-delete"]);
 }
 
+export function toCdpResponseHeaders(headers) {
+  return Object.entries(headers).flatMap(([name, value]) =>
+    Array.isArray(value) ? value.map((entry) => ({ name, value: String(entry) })) : [{ name, value: String(value) }],
+  );
+}
+
 async function connectPortals(chrome, fixtures) {
   const routes = new Map(Object.entries(fixtures).map(([name, fixture]) =>
     [portalHosts[name], portalHttp(name, fixture.base, repositoryRoot)]));
@@ -128,7 +135,7 @@ async function connectPortals(chrome, fixtures) {
       const reply = await route(path.pathname + path.search, request.request.method,
         new Headers(request.request.headers), request.request.postData);
       chrome.observeRequest?.(path, request.request, reply.status);
-      const responseHeaders = Object.entries(reply.headers).map(([name, value]) => ({ name, value }));
+      const responseHeaders = toCdpResponseHeaders(reply.headers);
       await chrome.cdp.send("Fetch.fulfillRequest", {
         requestId: request.requestId, responseCode: reply.status, responseHeaders,
         body: Buffer.from(reply.body).toString("base64"),
@@ -339,7 +346,7 @@ async function canonicalProfile() {
 
 const origin = name => "https://" + portalHosts[name];
 const url = (name, path, locale) => origin(name) + path + "?lang=" + locale;
-const fixturesRoot = await preparePortalFixtures(["selfcare", "verifier"]);
+let fixturesRoot;
 
 async function withBrowser(names, run, options) {
   const fixtures = {};
@@ -547,17 +554,29 @@ async function runSelfCarePublicIntake() {
   }, { mailboxUrl });
 }
 
-const tests = [
-  ["web-axe-pin-and-rules", runAxePinAndRules],
-  ["web-keyboard-reflow-zoom-contrast-ax", runKeyboardReflowZoomContrastAx],
-  ["web-dynamic-state-error-timeout-no-colour", runDynamicStateErrorTimeoutNoColour],
-  ["web-verifier-handoff", runVerifierHandoff],
-  ["web-selfcare-public-intake", runSelfCarePublicIntake],
-];
-const runnable = selected === undefined ? tests : tests.filter(([name]) => name === selected);
-assert(runnable.length > 0, `UNKNOWN_WEB_ACCESSIBILITY_TEST:${selected ?? "all"}`);
-for (const [name, test] of runnable) {
-  await test();
-  console.log(`ACCESSIBILITY_TEST PASS ${name}`);
+function isDirectRun() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1]));
+  } catch {
+    return false;
+  }
 }
-console.log(`WEB_ACCESSIBILITY PASS tests=${runnable.length} axe_scans=${axeScans}`);
+
+if (isDirectRun()) {
+  fixturesRoot = await preparePortalFixtures(["selfcare", "verifier"]);
+  const tests = [
+    ["web-axe-pin-and-rules", runAxePinAndRules],
+    ["web-keyboard-reflow-zoom-contrast-ax", runKeyboardReflowZoomContrastAx],
+    ["web-dynamic-state-error-timeout-no-colour", runDynamicStateErrorTimeoutNoColour],
+    ["web-verifier-handoff", runVerifierHandoff],
+    ["web-selfcare-public-intake", runSelfCarePublicIntake],
+  ];
+  const runnable = selected === undefined ? tests : tests.filter(([name]) => name === selected);
+  assert(runnable.length > 0, `UNKNOWN_WEB_ACCESSIBILITY_TEST:${selected ?? "all"}`);
+  for (const [name, test] of runnable) {
+    await test();
+    console.log(`ACCESSIBILITY_TEST PASS ${name}`);
+  }
+  console.log(`WEB_ACCESSIBILITY PASS tests=${runnable.length} axe_scans=${axeScans}`);
+}

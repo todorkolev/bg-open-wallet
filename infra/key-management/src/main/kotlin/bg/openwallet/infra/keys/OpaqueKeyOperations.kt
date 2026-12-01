@@ -58,6 +58,8 @@ data class Approval(
     val role: String,
     val subject: String,
     val proof: String = "",
+    val jti: String = "",
+    val expiresAtEpochSecond: Long = 0L,
 ) {
     init {
         require(role.isNotBlank() && role.length <= 64 && role.none(Char::isISOControl)) {
@@ -69,16 +71,38 @@ data class Approval(
         require(proof.length <= 4096 && proof.none(Char::isISOControl)) {
             "invalid approval proof"
         }
+        require(jti.length <= 128 && jti.none(Char::isISOControl)) {
+            "invalid approval jti"
+        }
+        require(expiresAtEpochSecond >= 0L) {
+            "invalid approval expiry"
+        }
     }
 }
 
-fun approvalSigningPayload(action: String, domain: String, keyId: String, role: String, subject: String): ByteArray =
-    "BGOW-KEY-APPROVAL-V1\n$action\n$domain\n$keyId\n$role\n$subject".toByteArray(Charsets.UTF_8)
+fun approvalSigningPayload(
+    action: String,
+    domain: String,
+    keyId: String,
+    role: String,
+    subject: String,
+    runId: String,
+    keyVersionId: String,
+    jti: String,
+    expiresAtEpochSecond: Long,
+): ByteArray =
+    "BGOW-KEY-APPROVAL-V2\n$action\n$domain\n$keyId\n$runId\n$keyVersionId\n$role\n$subject\n$jti\n$expiresAtEpochSecond"
+        .toByteArray(Charsets.UTF_8)
 
-/** Optional fast-path check allowing the RPC listener to reject unauthorized wrap/unwrap peers before buffering large payloads. */
-interface PreReadWrapAuthorizer {
+/** Optional fast-path check allowing the RPC listener to reject unauthorized peers before buffering large payloads. */
+interface PreReadOperationAuthorizer {
+    fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
+    fun requireMacAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
+    fun requireMacLookupAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
     fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
     fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String)
+    fun requireAgreementPublicAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
+    fun requireDecryptAgreementAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
 }
 
 class OpaqueSignature internal constructor(

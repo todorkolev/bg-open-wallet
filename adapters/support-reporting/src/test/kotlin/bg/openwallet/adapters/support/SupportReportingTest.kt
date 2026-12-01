@@ -766,7 +766,98 @@ private val TESTS = listOf(
         "AC4",
         ::testLinearRedactionAndEarlyOversizeRejection,
     ),
+    TestCase(
+        "exif-stripping-pipeline-bypass-regression",
+        "AC1",
+        ::testExifStrippingPipelineBypassRegression,
+    ),
 )
+
+private fun testExifStrippingPipelineBypassRegression() {
+    // 1. Split email across EXIF{} is redacted after stripping and 7-stage pipeline is preserved.
+    val emailSupport = service()
+    val emailAttachment = attachment(content = "contact reporter@exEXIF{}ample.com for follow-up")
+    val emailAccepted = accepted(
+        emailSupport.submit(
+            request(emailSupport, "request-split-email", suppliedAttachments = listOf(emailAttachment)),
+        ),
+    )
+    requireThat(emailAccepted.pipeline == EXPECTED_PIPELINE) {
+        "pipeline drifted: ${emailAccepted.pipeline}"
+    }
+    val emailStored = requireNotNull(emailSupport.snapshot(emailAccepted.handle)?.payload)
+        .attachments.single().content().toString(Charsets.ISO_8859_1)
+    requireThat("reporter@example.com" !in emailStored && "[REDACTED]" in emailStored && "EXIF{" !in emailStored) {
+        "split email survived EXIF stripping: $emailStored"
+    }
+
+    // 2. Nested EXEXIF{}IF{gps=42,23} is stripped to fixed point.
+    val nestedSupport = service()
+    val nestedAttachment = attachment(content = "JPEG EXEXIF{}IF{gps=42,23} visible pixels")
+    val nestedAccepted = accepted(
+        nestedSupport.submit(
+            request(nestedSupport, "request-nested-exif", suppliedAttachments = listOf(nestedAttachment)),
+        ),
+    )
+    requireThat(nestedAccepted.pipeline == EXPECTED_PIPELINE)
+    val nestedStored = requireNotNull(nestedSupport.snapshot(nestedAccepted.handle)?.payload)
+        .attachments.single().content().toString(Charsets.ISO_8859_1)
+    requireThat("EXIF{" !in nestedStored && "gps" !in nestedStored && "visible pixels" in nestedStored) {
+        "nested EXIF survived stripping: $nestedStored"
+    }
+
+    // 3. Unclosed EXIF{ and deeply nested (>16 layers) EXIF fail closed with PROHIBITED_CONTENT.
+    val unclosedSupport = service()
+    refused(
+        unclosedSupport.submit(
+            request(unclosedSupport, "request-unclosed-exif", suppliedAttachments = listOf(attachment(content = "JPEG EXIF{gps=42,23"))),
+        ),
+        SupportRefusal.PROHIBITED_CONTENT,
+    )
+    requireThat(unclosedSupport.metadataRecordCount() == 0)
+
+    val deepPrefix = "EX".repeat(20)
+    val deepSuffix = "IF{}".repeat(20)
+    val deepSupport = service()
+    refused(
+        deepSupport.submit(
+            request(deepSupport, "request-deep-exif", suppliedAttachments = listOf(attachment(content = "${deepPrefix}EXIF{}$deepSuffix"))),
+        ),
+        SupportRefusal.PROHIBITED_CONTENT,
+    )
+    requireThat(deepSupport.metadataRecordCount() == 0)
+
+    // 4. Split prohibited marker (credentialEXIF{}subject) is rejected with PROHIBITED_CONTENT.
+    val markerSupport = service()
+    val markerResult = markerSupport.submit(
+        request(
+            markerSupport,
+            "request-split-marker",
+            suppliedAttachments = listOf(attachment(content = "{\"credentialEXIF{}subject\":{\"given_name\":\"Synthetic\"}}")),
+        ),
+    )
+    refused(markerResult, SupportRefusal.PROHIBITED_CONTENT)
+    requireThat((markerResult as SubmissionResult.Refused).pipeline == EXPECTED_PIPELINE.take(5)) {
+        "split marker was not caught at secretCheck: ${markerResult.pipeline}"
+    }
+    requireThat(markerSupport.metadataRecordCount() == 0)
+
+    // 5. Split SYNTHETIC_BAD_SIGNATURE across EXIF{} is rejected with PROHIBITED_CONTENT.
+    val splitBadSignature = BAD_SIGNATURE.substring(0, 15) + "EXIF{}" + BAD_SIGNATURE.substring(15)
+    val malwareSupport = service()
+    val malwareResult = malwareSupport.submit(
+        request(
+            malwareSupport,
+            "request-split-malware",
+            suppliedAttachments = listOf(attachment(content = splitBadSignature)),
+        ),
+    )
+    refused(malwareResult, SupportRefusal.PROHIBITED_CONTENT)
+    requireThat((malwareResult as SubmissionResult.Refused).pipeline == EXPECTED_PIPELINE.take(5)) {
+        "split malware signature was not caught at secretCheck: ${malwareResult.pipeline}"
+    }
+    requireThat(malwareSupport.metadataRecordCount() == 0)
+}
 
 private fun testLinearRedactionAndEarlyOversizeRejection() {
     requireThat(redactText("contact alice.test+1@sub.example.org and bob@example.co.uk.") == "contact [REDACTED] and [REDACTED].")

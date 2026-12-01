@@ -53,10 +53,11 @@ class TypedKeyBroker(
     private val random: SecureRandom = SecureRandom(),
     private val clock: () -> Instant = Instant::now,
     private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
-) : OpaqueKeyOperations, PreReadWrapAuthorizer {
+) : OpaqueKeyOperations, PreReadOperationAuthorizer {
     private val keys = ConcurrentHashMap<String, StoredKey>()
     private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
+    private val approvalReplayTracker = ApprovalReplayTracker()
     private val provisioningLock = Any()
     private val keyLifecycleLock = Any()
     private var workloadTrustRoot: X509Certificate? = null
@@ -125,18 +126,54 @@ class TypedKeyBroker(
         return mac.doFinal(input).clone()
     }
 
+    override fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass !in setOf(
+                KeyClass.ONLINE_SIGNER_P256,
+                KeyClass.SYNTHETIC_CA_P256,
+                KeyClass.ONLINE_C2SP_COSIGNER_ED25519,
+            )
+        ) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+    }
+
+    override fun requireMacAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.HMAC_SHA256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+    }
+
+    override fun requireMacLookupAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+    }
+
     override fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
         val definition = resolvePerRecordDefinition(keyId, purpose, domain)
         if (verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
     }
 
     override fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String) {
+        val identity = verifiedSpiffeId(svid)
         val definition = keys[keyId]?.definition ?: run {
-            val pattern = catalogue.pattern(keyId) ?: return
-            if (pattern.keyClass != KeyClass.PER_RECORD_AEAD_AES256 || pattern.domains.size != 1) return
+            if (keyId in destroyedKeys) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+            if (pattern.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            if (pattern.domains.size != 1) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
             StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, pattern.domains.single())
         }
+        if (definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (identity != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+    }
+
+    override fun requireAgreementPublicAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val definition = resolveAgreementDefinition(keyId, purpose, domain)
         if (verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+    }
+
+    override fun requireDecryptAgreementAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
     }
 
     /**
@@ -402,16 +439,18 @@ class TypedKeyBroker(
 
     override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         val key = keys[keyId] ?: return false
+        if (key.status.get() != KeyStatus.CURRENT) return false
         if (!identityMatches(svid, domain, key.definition) ||
-            !distinctApproval(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId)) return false
+            !distinctApproval(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId, key.material.versionId)) return false
         return key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
     }
 
     override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         synchronized(keyLifecycleLock) {
             val key = keys[keyId] ?: return false
+            if (key.status.get() == KeyStatus.DESTROYED) return false
             if (!identityMatches(svid, domain, key.definition) ||
-                !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId)) return false
+                !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.material.versionId)) return false
             while (true) {
                 val current = key.status.get()
                 if (current == KeyStatus.DESTROYED) return false
@@ -492,7 +531,20 @@ class TypedKeyBroker(
         action: String,
         domain: String,
         keyId: String,
-    ): Boolean = hasDistinctFourEyesApprovals(approvals, first, second, action, domain, keyId, operatorApprovalKeys)
+        keyVersionId: String,
+    ): Boolean = hasDistinctFourEyesApprovals(
+        approvals = approvals,
+        first = first,
+        second = second,
+        action = action,
+        domain = domain,
+        keyId = keyId,
+        runId = runId,
+        keyVersionId = keyVersionId,
+        operatorApprovalKeys = operatorApprovalKeys,
+        now = clock(),
+        replayTracker = approvalReplayTracker,
+    )
 
     private fun createStored(definition: StaticKeyDefinition): StoredKey {
         val material = when (definition.keyClass) {

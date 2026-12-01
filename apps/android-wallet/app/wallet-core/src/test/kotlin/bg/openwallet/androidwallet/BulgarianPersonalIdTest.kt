@@ -88,6 +88,8 @@ class BulgarianPersonalIdTest {
         assertTrue(BulgarianPersonalId.isValidProductionId(lnch))
 
         val badLnch = lnch.substring(0, 9) + (((lnch[9] - '0') + 1) % 10)
+        assertNull(BulgarianPersonalId.parseLnch("0000000000"))
+        assertFalse(BulgarianPersonalId.isValidProductionId("0000000000"))
         assertNull(BulgarianPersonalId.parseLnch(badLnch))
         assertFalse(BulgarianPersonalId.isValidProductionId(badLnch))
     }

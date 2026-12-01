@@ -2,6 +2,7 @@ package bg.openwallet.infra.evidence
 
 import bg.openwallet.infra.keys.CanonicalJson
 import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.approvalSigningPayload
 import bg.openwallet.infra.keys.Digests
 import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonBoolean
@@ -20,6 +21,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
@@ -242,11 +246,13 @@ private val counterpartPath: Path =
 
 private fun provisionComposition(
     counterpartDeclaration: Path = counterpartPath,
+    operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
 ): SyntheticEvidenceComposition =
     SyntheticEvidenceComposition.provision(
         runId = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { 7 }),
         keyCataloguePath = keyCataloguePath,
         counterpartDeclarationPath = counterpartDeclaration,
+        operatorApprovalKeys = operatorApprovalKeys,
     )
 
 // ---------------------------------------------------------------------------
@@ -1553,14 +1559,42 @@ private fun testProtectedReceiptRestoreAdmission() {
         "valid receipt-only restore was not published",
     )
 
-    val revokedComposition = provisionComposition()
+    val ecGen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+    val makerKey = ecGen.generateKeyPair()
+    val checkerKey = ecGen.generateKeyPair()
+    val revokedComposition = provisionComposition(
+        operatorApprovalKeys = mapOf("receipt-maker" to makerKey.public, "receipt-checker" to checkerKey.public),
+    )
     val (revokedStore, revokedRecord) = submit(revokedComposition)
+    val revokeExp = Instant.now().epochSecond + 600L
+    fun signEvidenceApproval(role: String, subject: String, pair: java.security.KeyPair, jti: String): Approval {
+        val payload = approvalSigningPayload(
+            action = "REVOKE",
+            domain = "evidence",
+            keyId = revokedRecord.wrappedObject.logicalKeyId,
+            role = role,
+            subject = subject,
+            runId = revokedComposition.runId,
+            keyVersionId = revokedRecord.wrappedObject.keyVersionId,
+            jti = jti,
+            expiresAtEpochSecond = revokeExp,
+        )
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(pair.private)
+            update(payload)
+            sign()
+        }
+        return Approval(role, subject, Base64.getUrlEncoder().withoutPadding().encodeToString(sig), jti, revokeExp)
+    }
     checkThat(
         revokedComposition.broker.revoke(
             revokedComposition.svid,
             revokedRecord.wrappedObject.logicalKeyId,
             "evidence",
-            setOf(Approval("MAKER", "receipt-maker"), Approval("CHECKER", "receipt-checker")),
+            setOf(
+                signEvidenceApproval("MAKER", "receipt-maker", makerKey, "evidence-revoke-maker-1"),
+                signEvidenceApproval("CHECKER", "receipt-checker", checkerKey, "evidence-revoke-checker-1"),
+            ),
         ) && revokedComposition.broker.status(revokedRecord.wrappedObject.logicalKeyId) == KeyStatus.REVOKED,
         "non-destroyed receipt setup did not revoke custody",
     )
