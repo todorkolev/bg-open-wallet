@@ -1,0 +1,25 @@
+{{- range $serviceName, $svc := .Values.services }}
+{{- if $svc.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $serviceName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: {{ $svc.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}
+{{- end }}

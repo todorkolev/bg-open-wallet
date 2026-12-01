@@ -1,0 +1,643 @@
+global:
+  environment: staging
+  imageRegistry: registry.wallet.egov.bg/bgow
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  timezone: Europe/Sofia
+  podSecurity:
+    enforce: restricted
+    enforceVersion: latest
+  spire:
+    enabled: true
+    trustDomain: staging.bgow.eudi.bg
+    csiDriver: csi.spiffe.io
+    socketDir: /run/spire/sockets
+    socketPath: /run/spire/sockets/agent.sock
+  postgres:
+    host: postgres-ha.bgow-data.svc.cluster.local
+    port: 5432
+    databasePrefix: bgow_
+    tlsMode: verify-full
+    tlsMinVersion: "1.3"
+    caCertSecretName: bgow-postgres-ca
+    credentialsSecretPrefix: bgow-pg-cred-
+    cidr: 10.40.20.0/24
+  hsm:
+    mode: pkcs11
+    provider: hardware-hsm
+    softHsmEnabled: false
+    forbidSoftHsm: true
+    pkcs11ConfigConfigMap: bgow-pkcs11-config
+    pkcs11ClientCertSecret: bgow-hsm-mtls-client
+    libraryPath: /opt/hsm/lib/libCryptoki2_64.so
+    clusterCidr: 10.40.30.0/24
+    clusterPort: 1792
+  networkPolicy:
+    enabled: true
+    defaultDenyAll: true
+    ingressControllerNamespace: ingress-nginx
+    ingressControllerPodSelector:
+      app.kubernetes.io/name: ingress-nginx
+    dnsNamespace: kube-system
+    dnsPodSelector:
+      k8s-app: kube-dns
+  ingress:
+    enabled: true
+    className: nginx
+    tlsMinVersion: "1.3"
+    tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+    hstsMaxAge: 63072000
+    clusterIssuer: bgow-qualified-ca
+
+services:
+  wallet-provider:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: wallet-provider
+      digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: wallet-provider.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: wallet-provider-tls
+    allowedIngressServices:
+      - operator-portal
+    egressTargets:
+      - service: wallet-unit-services
+        port: 8080
+      - service: status-service
+        port: 8080
+      - service: transparency-service
+        port: 8080
+
+  pid-provider:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: pid-provider
+      digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: pid.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: pid-provider-tls
+    allowedIngressServices: []
+    egressTargets:
+      - service: status-service
+        port: 8080
+      - service: wallet-unit-services
+        port: 8080
+      - service: trust-publication
+        port: 8080
+
+  attestation-provider:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: attestation-provider
+      digest: "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: attest.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: attestation-provider-tls
+    allowedIngressServices: []
+    egressTargets:
+      - service: status-service
+        port: 8080
+      - service: wallet-unit-services
+        port: 8080
+      - service: trust-publication
+        port: 8080
+
+  trust-publication:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: trust-publication
+      digest: "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: trust.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: trust-publication-tls
+    allowedIngressServices:
+      - pid-provider
+      - attestation-provider
+      - validation-service
+      - verifier
+      - rp-registry
+    egressTargets:
+      - service: transparency-service
+        port: 8080
+
+  status-service:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: status-service
+      digest: "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: status.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: status-service-tls
+    allowedIngressServices:
+      - wallet-provider
+      - wallet-unit-services
+      - pid-provider
+      - attestation-provider
+      - validation-service
+      - verifier
+    egressTargets: []
+
+  rp-registry:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: rp-registry
+      digest: "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: rp-registry.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: rp-registry-tls
+    allowedIngressServices:
+      - operator-portal
+      - validation-service
+      - verifier
+    egressTargets:
+      - service: trust-publication
+        port: 8080
+      - service: transparency-service
+        port: 8080
+
+  validation-service:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: validation-service
+      digest: "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+    hsmAccess: false
+    databaseAccess: false
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 384Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: false
+      host: ""
+      path: /
+      tlsSecretName: ""
+    allowedIngressServices:
+      - verifier
+      - operator-portal
+    egressTargets:
+      - service: trust-publication
+        port: 8080
+      - service: status-service
+        port: 8080
+      - service: rp-registry
+        port: 8080
+
+  verifier:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: verifier
+      digest: "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    hsmAccess: false
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: verifier.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: verifier-tls
+    allowedIngressServices: []
+    egressTargets:
+      - service: validation-service
+        port: 8080
+      - service: trust-publication
+        port: 8080
+      - service: status-service
+        port: 8080
+      - service: rp-registry
+        port: 8080
+
+  transparency-service:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: transparency-service
+      digest: "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: transparency.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: transparency-service-tls
+    allowedIngressServices:
+      - wallet-provider
+      - trust-publication
+      - rp-registry
+      - witness-service
+    egressTargets:
+      - service: witness-service
+        port: 8080
+
+  witness-service:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: witness-service
+      digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: false
+      host: ""
+      path: /
+      tlsSecretName: ""
+    allowedIngressServices:
+      - transparency-service
+    egressTargets:
+      - service: transparency-service
+        port: 8080
+
+  catalogue:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: catalogue
+      digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    hsmAccess: false
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: catalogue.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: catalogue-tls
+    allowedIngressServices:
+      - operator-portal
+      - provider-registry
+    egressTargets:
+      - service: provider-registry
+        port: 8080
+
+  provider-registry:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: provider-registry
+      digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    hsmAccess: false
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: false
+      host: ""
+      path: /
+      tlsSecretName: ""
+    allowedIngressServices:
+      - operator-portal
+      - catalogue
+    egressTargets: []
+
+  operator-portal:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: operator-portal
+      digest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    hsmAccess: false
+    databaseAccess: false
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: ops.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: operator-portal-tls
+    allowedIngressServices: []
+    egressTargets:
+      - service: wallet-provider
+        port: 8080
+      - service: wallet-unit-services
+        port: 8080
+      - service: rp-registry
+        port: 8080
+      - service: validation-service
+        port: 8080
+      - service: catalogue
+        port: 8080
+      - service: provider-registry
+        port: 8080
+
+  wallet-unit-services:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: wallet-unit-services
+      digest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    hsmAccess: true
+    databaseAccess: true
+    probes:
+      livenessPath: /health/live
+      readinessPath: /health/ready
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: false
+      host: ""
+      path: /
+      tlsSecretName: ""
+    allowedIngressServices:
+      - wallet-provider
+      - pid-provider
+      - attestation-provider
+      - operator-portal
+    egressTargets:
+      - service: status-service
+        port: 8080

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- LiveSyntheticHttpGateway supplies the configured synthetic root per HTTPS connection. -->
+    <!-- LiveWalletHttpGateway supplies the configured root per HTTPS connection. -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors />
     </base-config>

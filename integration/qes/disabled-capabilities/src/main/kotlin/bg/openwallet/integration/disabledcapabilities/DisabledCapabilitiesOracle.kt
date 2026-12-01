@@ -125,18 +125,24 @@ internal object DisabledCapabilitiesOracle {
     private val disabledSettingsRoute: Regex
         get() = when (selected) {
             SelectedProfile.SYNTHETIC_E2E_V1 -> Regex("(^|[:_.-])(qtsp|payment)([:_.-]|$)", RegexOption.IGNORE_CASE)
-            // DEC-030 admits CAP-033 and activates ADP-SCA, so a payment-named
-            // project is no longer a disabled entry point under FULL. QTSP
-            // stays refused: J-25/J-26 remain deferred.
-            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex("(^|[:_.-])qtsp([:_.-]|$)", RegexOption.IGNORE_CASE)
+            // DEC-030 admits CAP-033 and activates ADP-SCA. Under FULL, :adp-qtsp is
+            // admitted solely as a fail-closed CSC API v2.0 protocol client library
+            // (inactive in the registry, no compose/Dockerfile, no control-plane binding,
+            // and runtime QES remains refused with UNSUPPORTED_QES). Any QES/QTSP runtime
+            // or compose project remains forbidden.
+            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex("(^|[:_.-])(qtsp-runtime|qes|qseal)([:_.-]|$)", RegexOption.IGNORE_CASE)
         }
     private val forbiddenSettingsProjects: Set<String>
         get() = when (selected) {
             SelectedProfile.SYNTHETIC_E2E_V1 -> setOf(":adp-qtsp", ":adp-sca")
-            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf(":adp-qtsp")
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf(":adp-qtsp-runtime", ":qes-runtime")
         }
     private val disabledFutureDirectory = setOf("identity-transparency", "payment", "qtsp-adapter")
-    private val disabledAdapterBuildFile = setOf("build.gradle", "build.gradle.kts", "compose.yaml", "Dockerfile")
+    private val disabledAdapterBuildFile: Set<String>
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> setOf("build.gradle", "build.gradle.kts", "compose.yaml", "Dockerfile")
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf("compose.yaml", "Dockerfile")
+        }
     private val disabledWalletDeclaration: Regex
         get() = when (selected) {
             SelectedProfile.SYNTHETIC_E2E_V1 -> Regex(
@@ -353,8 +359,25 @@ internal object DisabledCapabilitiesOracle {
     fun inspectAdapterStubs(adaptersRoot: Path) {
         inactiveDisabledAdapterRoots.sorted().forEach { adapter ->
             val files = regularFiles(adaptersRoot.resolve(adapter))
-            prove(files == setOf("COMPONENT.yaml"), "ADAPTER_STUB_TOPOLOGY_DRIFT $adapter actual=${files.sorted()}")
-            prove(childDirectories(adaptersRoot.resolve(adapter)).isEmpty(), "ADAPTER_STUB_DIRECTORY_DRIFT $adapter")
+            val children = childDirectories(adaptersRoot.resolve(adapter))
+            when (selected) {
+                SelectedProfile.SYNTHETIC_E2E_V1 -> {
+                    prove(files == setOf("COMPONENT.yaml"), "ADAPTER_STUB_TOPOLOGY_DRIFT $adapter actual=${files.sorted()}")
+                    prove(children.isEmpty(), "ADAPTER_STUB_DIRECTORY_DRIFT $adapter")
+                }
+                SelectedProfile.SYNTHETIC_FULL_V1 -> {
+                    // Fail-closed protocol client library (build.gradle.kts + src/) is admitted,
+                    // while runtime deployment files (compose.yaml / Dockerfile) stay forbidden.
+                    prove(
+                        files.all { it in setOf("COMPONENT.yaml", "build.gradle.kts") } && "COMPONENT.yaml" in files,
+                        "ADAPTER_STUB_TOPOLOGY_DRIFT $adapter actual=${files.sorted()}",
+                    )
+                    prove(
+                        children.all { it == "src" },
+                        "ADAPTER_STUB_DIRECTORY_DRIFT $adapter actual=${children.sorted()}",
+                    )
+                }
+            }
         }
     }
 

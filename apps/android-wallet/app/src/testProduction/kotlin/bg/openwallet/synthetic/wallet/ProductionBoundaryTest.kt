@@ -148,4 +148,35 @@ class ProductionBoundaryTest {
         }
         assertEquals(LiveIssue.INVALID_CONFIGURATION, syntaxRefusal.issue)
     }
+
+    @Test
+    fun productionEntrypointExposesCleanPackageAndLiveWalletHttpGateway() {
+        val application = Application()
+        val prompt = PlatformSigningPrompt(application)
+        val entrypoint = bg.openwallet.wallet.ProductionWalletEntrypoint(application, prompt)
+        assertEquals("bg.openwallet.wallet", entrypoint.applicationPackage)
+        assertTrue(entrypoint.usesHardwareKeyLane)
+        val checkpoints = object : bg.openwallet.androidwallet.CatalogueCheckpointStore {
+            override fun read(): CatalogueCheckpoint? = null
+            override fun commit(expected: CatalogueCheckpoint?, next: CatalogueCheckpoint): Boolean = true
+        }
+        val backend = object : HardwareKeyBackend {
+            override val hasStrongBox = false
+            override fun aliases() = emptyList<String>()
+            override fun contains(alias: String) = false
+            override fun generate(alias: String, biometric: Boolean, strongBox: Boolean, challenge: ByteArray?) = ByteArray(0)
+            override fun isHardware(alias: String, biometric: Boolean, expected: HardwareSecurityLevel?) = false
+            override fun certificateChain(alias: String) = emptyList<ByteArray>()
+            override fun publicKey(alias: String) = ByteArray(0)
+            override fun signer(alias: String): java.security.Signature = error("unused")
+            override fun destroy(alias: String) {}
+        }
+        val gateway = entrypoint.createLiveHttpGateway(
+            settings = LiveSettings(),
+            checkpointStore = checkpoints,
+            physicalWalletKeys = AndroidHardwareKeyStore(backend, { true }, {}),
+            activationStore = bg.openwallet.synthetic.wallet.net.InMemoryLiveActivationStateStore(),
+        )
+        assertEquals("LiveWalletHttpGateway", gateway::class.java.simpleName)
+    }
 }

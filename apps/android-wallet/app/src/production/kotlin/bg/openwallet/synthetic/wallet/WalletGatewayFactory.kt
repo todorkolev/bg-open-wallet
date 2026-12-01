@@ -21,7 +21,7 @@ import bg.openwallet.synthetic.wallet.net.LiveRecoveryRegistrar
 import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
-import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
+import bg.openwallet.synthetic.wallet.net.LiveWalletHttpGateway
 import bg.openwallet.synthetic.wallet.net.ProductionTransport
 import bg.openwallet.synthetic.wallet.storage.EncryptedCatalogueCheckpoints
 import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
@@ -58,7 +58,7 @@ internal class WalletGatewayFactory(
         return liveGateway(settings)
     }
 
-    internal fun liveGateway(settings: LiveSettings): LiveSyntheticHttpGateway {
+    internal fun liveGateway(settings: LiveSettings): LiveWalletHttpGateway {
         val releasePin = configuration { settings.releasePin()?.encoded }
         val scope = configuration { keyScope(settings) }
         return liveGateway(
@@ -80,13 +80,13 @@ internal class WalletGatewayFactory(
         ageProver: AgePredicateProver? = this.ageProver,
         deferredMembership: LiveDeferredMembership? = this.deferredMembership,
         activationStore: LiveActivationStateStore? = null,
-    ): LiveSyntheticHttpGateway {
+    ): LiveWalletHttpGateway {
         val releasePin = if (checkpointStore == null) configuration { settings.releasePin()?.encoded } else null
         val scope = if (physicalWalletKeys == null || activationStore == null) configuration { keyScope(settings) } else null
         val resolvedCheckpoints = checkpointStore ?: checkpoints.scope(settings.runId, releasePin)
         val resolvedWalletKeys = physicalWalletKeys ?: scope?.let(walletKeys::scoped) ?: walletKeys
         val resolvedActivationStore = activationStore ?: activationStoreForScope(scope)
-        return LiveSyntheticHttpGateway(
+        return LiveWalletHttpGateway(
             settings, ProductionTransport, resolvedCheckpoints,
             physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
             recoveryRegistrar = recovery,

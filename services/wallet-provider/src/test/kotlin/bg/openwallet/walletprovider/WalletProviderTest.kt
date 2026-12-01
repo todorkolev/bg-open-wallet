@@ -3650,6 +3650,7 @@ fun main(args: Array<String>) {
         }
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
+        put("key-assurance-evaluator-and-remote-hsm-wscd", ::runKeyAssuranceEvaluatorTests)
     }
     check(tests.keys.containsAll(NORMAL_RECONCILIATION_PROPERTIES)) {
         "a reconciliation obligation points to an unregistered test"

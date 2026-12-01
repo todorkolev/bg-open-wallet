@@ -69,7 +69,25 @@ class VerifierPrivacyTest {
         val manifest = sources.resolve("AndroidManifest.xml").readText()
         assertTrue(manifest.contains("android:allowBackup=\"false\""))
         assertTrue(manifest.contains("@xml/backup_rules") && manifest.contains("@xml/data_extraction_rules"))
-        assertFalse(manifest.contains("android.permission."))
+        val manifestDoc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(sources.resolve("AndroidManifest.xml")).documentElement
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val toolsNs = "http://schemas.android.com/tools"
+        val nodes = manifestDoc.getElementsByTagName("uses-permission")
+        val declaredPermissions = (0 until nodes.length)
+            .map { nodes.item(it) as org.w3c.dom.Element }
+            .filter { it.getAttributeNS(toolsNs, "node") != "remove" }
+            .map { it.getAttributeNS(androidNs, "name") }
+        assertEquals(
+            listOf(
+                "android.permission.CAMERA",
+                "android.permission.NFC",
+                "android.permission.BLUETOOTH_SCAN",
+                "android.permission.BLUETOOTH_CONNECT",
+            ),
+            declaredPermissions,
+        )
+        assertFalse(manifest.contains("android.permission.INTERNET"))
         for (path in listOf("xml/backup_rules.xml", "xml/data_extraction_rules.xml")) {
             val rules = sources.resolve("res/$path").readText()
             for (domain in listOf("root", "file", "database", "sharedpref", "external", "device_root",

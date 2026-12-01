@@ -68,7 +68,7 @@ internal class WalletGatewayFactory(application: Application, @Suppress("UNUSED_
     fun gateway(mode: ConnectionMode, settings: LiveSettings, preferences: LivePreferences): WalletFlowGateway =
         when (mode) {
             ConnectionMode.DEMO -> demoGateway
-            ConnectionMode.LIVE -> LiveSyntheticHttpGateway(
+            ConnectionMode.LIVE -> LiveWalletHttpGateway(
                 settings, transport, configuration { preferences.checkpoints(settings) },
                 deferredMembership = deferredMembership,
             )

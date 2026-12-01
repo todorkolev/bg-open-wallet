@@ -33,6 +33,12 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     }
 }
 
+val testCryptoRuntime by configurations.creating
+
+dependencies {
+    testCryptoRuntime(libs.bouncycastle.pkix)
+}
+
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles the ADP-IDPROOF Kotlin unit tests"
@@ -40,14 +46,14 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, testCryptoRuntime)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, kotlinRuntime).asPath,
+            "-classpath", files(mainClasses, kotlinRuntime, testCryptoRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -65,6 +71,15 @@ val adapterTest by tasks.registering(JavaExec::class) {
     workingDir(adapterRoot)
 }
 
+val eAuth2Test by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs Bulgarian eAuth 2.0 SAML 2.0 LoA High adapter tests"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.adapters.identityproofing.EAuth2IdentityProofingAdapterTestKt")
+    classpath = files(testClasses, mainClasses, kotlinRuntime, testCryptoRuntime)
+    workingDir(adapterRoot)
+}
+
 val conditionTest by tasks.registering(Exec::class) {
     group = "verification"
     description = "Checks the pinned 111-condition deferral ledger and owner mutation proofs"
@@ -73,7 +88,7 @@ val conditionTest by tasks.registering(Exec::class) {
 }
 
 val adpIdproofCheck = tasks.named("check") {
-    dependsOn(adapterTest, conditionTest)
+    dependsOn(adapterTest, eAuth2Test, conditionTest)
 }
 
 rootProject.tasks.named("check") {

@@ -187,9 +187,10 @@ private fun ac2BuildRuntimeTopology() {
     checkThat(active == rows.size - DisabledCapabilitiesOracle.inactiveComponentIds.size, "derived active count drifted")
     DisabledCapabilitiesOracle.inspectAdapterStubs(ROOT.resolve("adapters"))
     DisabledCapabilitiesOracle.inactiveDisabledAdapterRoots.forEach { adapter ->
+        val files = regularFiles(ROOT.resolve("adapters/$adapter"))
         checkThat(
-            regularFiles(ROOT.resolve("adapters/$adapter")) == setOf("COMPONENT.yaml"),
-            "$adapter stub gained topology",
+            "COMPONENT.yaml" in files && "compose.yaml" !in files && "Dockerfile" !in files,
+            "$adapter stub gained runtime deployment topology: ${files.sorted()}",
         )
     }
 
@@ -266,7 +267,7 @@ private fun ac6AbsenceOraclesAreForbiddenSetOnly() {
     // conversion above did not turn them into checks that cannot fail.
     expectFailure<ProofFailure>("DISABLED_SETTINGS_PROJECT_PRESENT") {
         DisabledCapabilitiesOracle.inspectSettings(
-            settings + "\ninclude(\":adp-qtsp\")\n",
+            settings + "\ninclude(\":adp-qtsp-runtime\")\n",
         )
     }
     expectFailure<ProofFailure>("DISABLED_ROUTE_POLICY_PRESENT") {
@@ -465,7 +466,7 @@ private fun mutationLoadBearing() {
     val settings = Files.readString(settingsPath)
     DisabledCapabilitiesOracle.inspectSettings(settings)
     expectRed("AC2_QTSP_SETTINGS_ADDITION_RED") {
-        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-qtsp\")\n")
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-qtsp-runtime\")\n")
     }
     DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-support\")\n")
 
@@ -580,9 +581,17 @@ private fun mutationLoadBearing() {
         DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
         DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
         Files.writeString(adapters.resolve("qtsp/build.gradle.kts"), "plugins { base }\n")
-        expectRed("AC2_QTSP_BUILD_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+        DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+        DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+        expectRed("AC2_QTSP_BUILD_ADDITION_RED") {
+            DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+                DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+            }
+        }
         expectRed("AC2_QTSP_BUILD_INVENTORY_ADDITION_RED") {
-            DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+            DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+                DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+            }
         }
         Files.delete(adapters.resolve("qtsp/build.gradle.kts"))
         Files.writeString(adapters.resolve("qtsp/compose.yaml"), "services: {}\n")

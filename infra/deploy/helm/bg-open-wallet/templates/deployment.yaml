@@ -1,0 +1,202 @@
+{{- include "bg-open-wallet.validateHsmPolicy" . -}}
+{{- range $serviceName, $svc := .Values.services }}
+{{- if $svc.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+spec:
+  {{- if not (and $svc.hpa $svc.hpa.enabled) }}
+  replicas: {{ $svc.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $svc.metricsPort | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ include "bg-open-wallet.serviceAccountName" (dict "root" $ "serviceName" $serviceName) }}
+      automountServiceAccountToken: false
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 14 }}
+      containers:
+        - name: {{ $serviceName }}
+          image: {{ include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageRegistry "image" $svc.image "serviceName" $serviceName) | quote }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ $svc.metricsPort }}
+              protocol: TCP
+          env:
+            - name: BGOW_ENVIRONMENT
+              value: {{ $.Values.global.environment | quote }}
+            - name: BGOW_SERVICE_NAME
+              value: {{ $serviceName | quote }}
+            - name: TZ
+              value: {{ $.Values.global.timezone | quote }}
+            {{- if $.Values.global.spire.enabled }}
+            - name: SPIFFE_ENDPOINT_SOCKET
+              value: {{ printf "unix://%s" $.Values.global.spire.socketPath | quote }}
+            - name: SPIFFE_TRUST_DOMAIN
+              value: {{ $.Values.global.spire.trustDomain | quote }}
+            {{- end }}
+            {{- if $svc.databaseAccess }}
+            - name: BGOW_DB_HOST
+              value: {{ $.Values.global.postgres.host | quote }}
+            - name: BGOW_DB_PORT
+              value: {{ $.Values.global.postgres.port | quote }}
+            - name: BGOW_DB_NAME
+              value: {{ printf "%s%s" $.Values.global.postgres.databasePrefix ($serviceName | replace "-" "_") | quote }}
+            - name: BGOW_DB_SSLMODE
+              value: {{ $.Values.global.postgres.tlsMode | quote }}
+            - name: BGOW_DB_TLS_MIN_VERSION
+              value: {{ $.Values.global.postgres.tlsMinVersion | quote }}
+            - name: BGOW_DB_SSLROOTCERT
+              value: /etc/bgow/postgres-ca/ca.crt
+            - name: BGOW_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s%s" $.Values.global.postgres.credentialsSecretPrefix $serviceName | quote }}
+                  key: username
+            - name: BGOW_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s%s" $.Values.global.postgres.credentialsSecretPrefix $serviceName | quote }}
+                  key: password
+            {{- end }}
+            {{- if $svc.hsmAccess }}
+            - name: BGOW_HSM_MODE
+              value: "pkcs11"
+            - name: BGOW_HSM_FORBID_SOFTHSM
+              value: "true"
+            - name: BGOW_HSM_PKCS11_CONFIG
+              value: /etc/bgow/hsm/pkcs11-production.cfg
+            - name: BGOW_HSM_PKCS11_LIBRARY
+              value: {{ $.Values.global.hsm.libraryPath | quote }}
+            - name: BGOW_HSM_PIN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-hsm-pin" $serviceName | quote }}
+                  key: pin
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: {{ $svc.probes.livenessPath }}
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: {{ $svc.probes.readinessPath }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: {{ $svc.probes.livenessPath }}
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $.Values.global.spire.enabled }}
+            - name: spire-agent-socket
+              mountPath: {{ $.Values.global.spire.socketDir }}
+              readOnly: true
+            {{- end }}
+            {{- if $svc.databaseAccess }}
+            - name: postgres-ca
+              mountPath: /etc/bgow/postgres-ca
+              readOnly: true
+            {{- end }}
+            {{- if $svc.hsmAccess }}
+            - name: hsm-pkcs11-config
+              mountPath: /etc/bgow/hsm
+              readOnly: true
+            - name: hsm-mtls-client
+              mountPath: /etc/bgow/hsm-certs
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+        {{- if $.Values.global.spire.enabled }}
+        - name: spire-agent-socket
+          csi:
+            driver: {{ $.Values.global.spire.csiDriver }}
+            readOnly: true
+        {{- end }}
+        {{- if $svc.databaseAccess }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ $.Values.global.postgres.caCertSecretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if $svc.hsmAccess }}
+        - name: hsm-pkcs11-config
+          configMap:
+            name: {{ $.Values.global.hsm.pkcs11ConfigConfigMap }}
+            defaultMode: 0440
+        - name: hsm-mtls-client
+          secret:
+            secretName: {{ $.Values.global.hsm.pkcs11ClientCertSecret }}
+            defaultMode: 0400
+        {{- end }}
+{{- end }}
+{{- end }}

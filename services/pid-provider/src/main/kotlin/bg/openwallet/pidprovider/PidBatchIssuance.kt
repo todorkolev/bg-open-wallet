@@ -1,0 +1,307 @@
+package bg.openwallet.pidprovider
+
+import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
+
+typealias EcPublicKey = ECPublicKey
+
+data class PidBatchPolicy(
+    val defaultBatchSize: Int = 10,
+    val minBatchSize: Int = 1,
+    val maxBatchSize: Int = 30,
+    val singleUseEnforced: Boolean = true,
+) {
+    init {
+        require(minBatchSize >= 1) { "minBatchSize must be at least 1" }
+        require(maxBatchSize >= minBatchSize) { "maxBatchSize must be >= minBatchSize" }
+        require(defaultBatchSize in minBatchSize..maxBatchSize) {
+            "defaultBatchSize must be within minBatchSize..maxBatchSize"
+        }
+        require(singleUseEnforced) { "single-use enforcement is required for unlinkable batch PID issuance" }
+    }
+}
+
+data class PidBatchRequest(
+    val transactionId: String,
+    val format: PidConfiguration,
+    val holderPublicKeys: List<EcPublicKey>,
+    val wiaThumbprint: String,
+    val dpopThumbprint: String,
+    val nonce: String,
+)
+
+data class BatchPidInstance(
+    val instanceId: String,
+    val keyThumbprint: String,
+    val statusRef: StatusReference,
+    val encodedCredential: CredentialBytes,
+    val format: PidConfiguration,
+    val maxUses: Int = 1,
+)
+
+data class PidBatchResponse(
+    val batchId: String,
+    val issuedCount: Int,
+    val singleUse: Boolean = true,
+    val credentials: List<BatchPidInstance>,
+)
+
+data class BatchRevocationResult(
+    val batchId: String,
+    val revokedStatusReferences: List<StatusReference>,
+    val alreadyRevoked: Boolean,
+)
+
+/**
+ * Issues batches of N single-use, unlinkable PID credentials (mDoc or SD-JWT VC).
+ *
+ * Unlinkability guarantees:
+ * - Every credential instance is bound to a fresh, unique holder EC public key that is
+ *   distinct from every other key in the batch, distinct from WIA and DPoP keys, and
+ *   never previously issued in any prior batch.
+ * - Every credential instance receives a distinct, randomized StatusReference (randomized
+ *   status-list shard URI + randomized non-sequential index) to prevent status-list
+ *   correlation across presentations.
+ * - Every credential instance is independently signed with fresh per-instance random salts
+ *   / IssuerSignedItem randomness, fresh digests, and distinct cryptographic signatures.
+ */
+class PidBatchIssuanceEngine(
+    private val mdocIssuer: MdocIssuer,
+    private val sdJwtIssuer: SdJwtIssuer,
+    private val runId: String,
+    private val clock: Clock = Clock.systemUTC(),
+    val policy: PidBatchPolicy = PidBatchPolicy(),
+    private val random: SecureRandom = SecureRandom(),
+    private val statusListShards: Int = DEFAULT_STATUS_LIST_SHARDS,
+    private val statusListCapacity: Int = CanonicalPidProfile.statusEntriesPerList,
+) {
+    private data class StoredInstance(
+        val batchId: String,
+        val instanceId: String,
+        val keyThumbprint: String,
+        val statusRef: StatusReference,
+        val format: PidConfiguration,
+        var revoked: Boolean = false,
+    )
+
+    private data class StoredBatch(
+        val batchId: String,
+        val transactionId: String,
+        val format: PidConfiguration,
+        val instanceIds: List<String>,
+        var revoked: Boolean = false,
+    )
+
+    private val issuedKeyThumbprints = mutableSetOf<String>()
+    private val usedNonces = mutableSetOf<String>()
+    private val allocatedStatuses = mutableSetOf<StatusReference>()
+    private val batches = linkedMapOf<String, StoredBatch>()
+    private val instances = linkedMapOf<String, StoredInstance>()
+
+    init {
+        require(runId.isNotBlank()) { "runId must not be blank" }
+        require(statusListShards >= 1) { "statusListShards must be at least 1" }
+        require(statusListCapacity >= policy.maxBatchSize) {
+            "statusListCapacity must be at least policy.maxBatchSize"
+        }
+    }
+
+    @Synchronized
+    fun issueBatch(record: CanonicalPidRecord, request: PidBatchRequest): PidBatchResponse {
+        val now = clock.instant()
+        validateRequest(request)
+        validateRecord(record, now)
+
+        val holderJwks = request.holderPublicKeys.map { key ->
+            val jwk = try {
+                PublicJwk.fromKey(key)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            jwk
+        }
+
+        val thumbprints = holderJwks.map { it.thumbprint() }
+        validateKeyUniqueness(thumbprints, request.wiaThumbprint, request.dpopThumbprint)
+
+        val statusRefs = allocateRandomizedStatuses(request.format, holderJwks.size)
+        val batchId = "batch-${UUID.randomUUID()}"
+
+        val issuedInstances = holderJwks.indices.map { index ->
+            val jwk = holderJwks[index]
+            val thumbprint = thumbprints[index]
+            val statusRef = statusRefs[index]
+            val encoded = when (request.format) {
+                PidConfiguration.MDOC -> mdocIssuer.issue(record, jwk, statusRef, now)
+                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, now)
+            }
+            BatchPidInstance(
+                instanceId = "pid-${UUID.randomUUID()}",
+                keyThumbprint = thumbprint,
+                statusRef = statusRef,
+                encodedCredential = encoded,
+                format = request.format,
+                maxUses = 1,
+            )
+        }
+
+        // Commit state atomically only after all N credentials succeed.
+        issuedKeyThumbprints.addAll(thumbprints)
+        usedNonces.add(request.nonce)
+        allocatedStatuses.addAll(statusRefs)
+
+        val instanceIds = issuedInstances.map { instance ->
+            instances[instance.instanceId] = StoredInstance(
+                batchId = batchId,
+                instanceId = instance.instanceId,
+                keyThumbprint = instance.keyThumbprint,
+                statusRef = instance.statusRef,
+                format = instance.format,
+            )
+            instance.instanceId
+        }
+        batches[batchId] = StoredBatch(
+            batchId = batchId,
+            transactionId = request.transactionId,
+            format = request.format,
+            instanceIds = instanceIds,
+        )
+
+        return PidBatchResponse(
+            batchId = batchId,
+            issuedCount = issuedInstances.size,
+            singleUse = policy.singleUseEnforced,
+            credentials = issuedInstances.map { it.copy(encodedCredential = CredentialBytes(it.encodedCredential.bytes())) },
+        )
+    }
+
+    @Synchronized
+    fun revokeBatch(batchId: String): BatchRevocationResult {
+        val batch = batches[batchId] ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val wasAlreadyRevoked = batch.revoked
+        val statusRefs = batch.instanceIds.map { instanceId ->
+            val stored = instances.getValue(instanceId)
+            stored.revoked = true
+            stored.statusRef
+        }
+        batch.revoked = true
+        return BatchRevocationResult(
+            batchId = batchId,
+            revokedStatusReferences = statusRefs,
+            alreadyRevoked = wasAlreadyRevoked,
+        )
+    }
+
+    @Synchronized
+    fun revokeInstance(instanceId: String): StatusReference {
+        val stored = instances[instanceId] ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        stored.revoked = true
+        val batch = batches.getValue(stored.batchId)
+        if (batch.instanceIds.all { instances.getValue(it).revoked }) {
+            batch.revoked = true
+        }
+        return stored.statusRef
+    }
+
+    @Synchronized
+    fun isInstanceRevoked(instanceId: String): Boolean =
+        instances[instanceId]?.revoked ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+
+    @Synchronized
+    fun isBatchRevoked(batchId: String): Boolean =
+        batches[batchId]?.revoked ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+
+    @Synchronized
+    fun statusReferencesForBatch(batchId: String): List<StatusReference> {
+        val batch = batches[batchId] ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        return batch.instanceIds.map { instances.getValue(it).statusRef }
+    }
+
+    @Synchronized
+    fun revokedStatusReferences(): Set<StatusReference> =
+        instances.values.filter { it.revoked }.map { it.statusRef }.toSet()
+
+    private fun validateRequest(request: PidBatchRequest) {
+        if (request.transactionId.isBlank() ||
+            request.wiaThumbprint.isBlank() ||
+            request.dpopThumbprint.isBlank() ||
+            request.nonce.isBlank()
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (request.holderPublicKeys.size !in policy.minBatchSize..policy.maxBatchSize) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (request.nonce in usedNonces) {
+            throw ProtocolFailure(FailureReason.REPLAY)
+        }
+    }
+
+    private fun validateRecord(record: CanonicalPidRecord, now: Instant) {
+        val required = CanonicalPidProfile.claimMapping.keys
+        if (record.matchResult != "EXACT_MATCH" ||
+            record.claims.keys != required ||
+            record.provenance.keys != required ||
+            record.retrievedAt.isAfter(now) ||
+            record.validFrom.isAfter(now) ||
+            !now.isBefore(record.validUntil)
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+    }
+
+    private fun validateKeyUniqueness(
+        thumbprints: List<String>,
+        wiaThumbprint: String,
+        dpopThumbprint: String,
+    ) {
+        val seenInBatch = mutableSetOf<String>()
+        for (thumbprint in thumbprints) {
+            if (!seenInBatch.add(thumbprint)) {
+                throw ProtocolFailure(FailureReason.KEY_REUSE)
+            }
+            if (thumbprint == wiaThumbprint || thumbprint == dpopThumbprint) {
+                throw ProtocolFailure(FailureReason.KEY_REUSE)
+            }
+            if (thumbprint in issuedKeyThumbprints) {
+                throw ProtocolFailure(FailureReason.KEY_REUSE)
+            }
+        }
+    }
+
+    private fun allocateRandomizedStatuses(format: PidConfiguration, count: Int): List<StatusReference> {
+        val result = mutableListOf<StatusReference>()
+        val batchIndices = mutableSetOf<Int>()
+        val batchRefs = mutableSetOf<StatusReference>()
+        val maxAttemptsPerSlot = 256
+
+        repeat(count) {
+            var allocated: StatusReference? = null
+            repeat(maxAttemptsPerSlot) {
+                if (allocated != null) return@repeat
+                val shard = 1 + random.nextInt(statusListShards)
+                val uri = pidStatusUri(runId, format, shard)
+                val idx = random.nextInt(statusListCapacity)
+                val candidate = StatusReference(idx = idx, uri = uri)
+                if (idx !in batchIndices && candidate !in batchRefs && candidate !in allocatedStatuses) {
+                    allocated = candidate
+                }
+            }
+            val chosen = allocated ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            batchIndices.add(chosen.idx)
+            batchRefs.add(chosen)
+            result.add(chosen)
+        }
+        return result
+    }
+
+    companion object {
+        const val DEFAULT_STATUS_LIST_SHARDS = 16
+    }
+}

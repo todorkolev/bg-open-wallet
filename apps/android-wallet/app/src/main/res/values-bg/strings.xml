@@ -612,4 +612,6 @@
     <string name="connection_device_lock_required">Задайте заключване на екрана на устройството, преди да променяте настройките за връзка.</string>
     <string name="connection_device_confirm_cancelled">Потвърждението на устройството беше отменено. Настройките за връзка не са променени.</string>
     <string name="full_demo_only">Само с примерни данни</string>
+    <string name="iso18013_nfc_service_description">Предаване на документ на място</string>
+    <string name="iso18013_nfc_aid_group_description">ISO/IEC 18013-5 NDEF предаване</string>
 </resources>

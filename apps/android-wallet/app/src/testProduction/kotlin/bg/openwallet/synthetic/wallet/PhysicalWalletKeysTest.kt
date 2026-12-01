@@ -16,7 +16,7 @@ import bg.openwallet.synthetic.wallet.net.LiveRecoveryRegistrar
 import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
-import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
+import bg.openwallet.synthetic.wallet.net.LiveWalletHttpGateway
 import bg.openwallet.synthetic.wallet.net.LiveTransportPolicy
 import bg.openwallet.synthetic.wallet.net.PendingLiveActivation
 import bg.openwallet.synthetic.wallet.net.ProductionTransport
@@ -843,7 +843,7 @@ class PhysicalWalletKeysTest {
         overlay: Boolean = false,
         store: LiveActivationStateStore = InMemoryLiveActivationStateStore(),
         fullSelfCareRegistrar: LiveRecoveryRegistrar? = registrar,
-    ) = LiveSyntheticHttpGateway(
+    ) = LiveWalletHttpGateway(
         provider?.settings ?: LiveSettings(), provider?.transport ?: ProductionTransport, checkpoints,
         physicalWalletKeys = keys, recoveryRegistrar = registrar, fullSelfCareOverlay = overlay, activationStore = store,
         fullSelfCareRegistrar = fullSelfCareRegistrar,

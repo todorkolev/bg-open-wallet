@@ -1,0 +1,98 @@
+{{- if .Values.global.networkPolicy.enabled }}
+{{- if .Values.global.networkPolicy.defaultDenyAll }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-default-deny-all" (include "bg-open-wallet.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: bg-open-wallet
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+{{- end }}
+{{- range $serviceName, $svc := .Values.services }}
+{{- if $svc.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-%s-netpol" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if and $svc.ingress $svc.ingress.exposed }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.ingressControllerNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $.Values.global.networkPolicy.ingressControllerPodSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $svc.port }}
+    {{- end }}
+    {{- range $caller := $svc.allowedIngressServices }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $caller) | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $svc.port }}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.dnsNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $.Values.global.networkPolicy.dnsPodSelector | nindent 14 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- range $target := $svc.egressTargets }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $target.service) | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $target.port }}
+    {{- end }}
+    {{- if $svc.databaseAccess }}
+    - to:
+        - ipBlock:
+            cidr: {{ $.Values.global.postgres.cidr }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.global.postgres.port }}
+    {{- end }}
+    {{- if $svc.hsmAccess }}
+    - to:
+        - ipBlock:
+            cidr: {{ $.Values.global.hsm.clusterCidr }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.global.hsm.clusterPort }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

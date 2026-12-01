@@ -39,6 +39,8 @@ fun main(args: Array<String>) {
         "trusted-time-rtt-and-teardown-bounds" to ::trustedTimeRttAndTeardownBounds,
         "locked-chain-file-update-guards" to ::lockedChainFileUpdateGuards,
         "obligation-map-completeness" to ::obligationMapCompleteness,
+        "etsi-lote-trust-framework" to ::runEtsiLoteTrustFrameworkTests,
+        "etsi-ts119612-xml-lotl" to ::runEtsiTs119612XmlLotlTests,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }

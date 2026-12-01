@@ -40,7 +40,11 @@ val compileKotlin by tasks.registering(JavaExec::class) {
 }
 
 val catalogueFixtures by configurations.creating
-dependencies { catalogueFixtures(project(path = ":svc-catalog", configuration = "catalogueTestFixtures")) }
+val testCryptoRuntime by configurations.creating
+dependencies {
+    catalogueFixtures(project(path = ":svc-catalog", configuration = "catalogueTestFixtures"))
+    testCryptoRuntime(libs.bouncycastle.pkix)
+}
 
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
@@ -49,14 +53,14 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources, catalogueFixtures)
+    inputs.files(testSources, catalogueFixtures, testCryptoRuntime)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, adapterRuntime, catalogueFixtures).asPath,
+            "-classpath", files(mainClasses, adapterRuntime, catalogueFixtures, testCryptoRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -71,6 +75,15 @@ val adapterTest by tasks.registering(JavaExec::class) {
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.adapters.authenticsources.SyntheticAuthenticSourceAdapterTestKt")
     classpath = files(testClasses, mainClasses, adapterRuntime)
+    workingDir(adapterRoot)
+}
+
+val regixTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs Bulgarian RegiX SOAP/XML + mTLS authentic-source adapter tests"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.adapters.authenticsources.RegiXAuthenticSourceAdapterTestKt")
+    classpath = files(testClasses, mainClasses, adapterRuntime, testCryptoRuntime)
     workingDir(adapterRoot)
 }
 
@@ -96,7 +109,7 @@ val conditionTest by tasks.registering(Exec::class) {
 }
 
 val adpRegCheck = tasks.named("check") {
-    dependsOn(adapterTest, conditionTest)
+    dependsOn(adapterTest, regixTest, conditionTest)
 }
 
 rootProject.tasks.named("check") {

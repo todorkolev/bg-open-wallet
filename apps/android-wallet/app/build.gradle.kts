@@ -178,17 +178,18 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
             "10.0.2.2", "127.0.0.1", "synthetic-test.pdf",
         )
         val required = setOf(
+            "Lbg/openwallet/wallet/ProductionWalletEntrypoint;",
             "Lbg/openwallet/synthetic/wallet/WalletGatewayFactory;",
             "Lbg/openwallet/synthetic/wallet/AndroidKeystorePhysicalBridge;",
             "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
             "Lbg/openwallet/synthetic/wallet/PlatformRecoveryRegistrar;",
-            "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;",
+            "Lbg/openwallet/synthetic/wallet/net/LiveWalletHttpGateway;",
             "Lbg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage;",
             "Lbg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver;",
         )
         val classes = mutableSetOf<String>()
         val fields = mutableSetOf<Pair<String, String>>()
-        val liveGateway = "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;"
+        val liveGateway = "Lbg/openwallet/synthetic/wallet/net/LiveWalletHttpGateway;"
         val hits = mutableSetOf<String>()
         ZipFile(apk).use { zip ->
             val dexFiles = zip.entries().asSequence()

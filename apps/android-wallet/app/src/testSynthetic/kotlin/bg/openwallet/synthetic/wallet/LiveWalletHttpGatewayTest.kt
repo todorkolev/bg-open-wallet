@@ -28,7 +28,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
-class LiveSyntheticHttpGatewayTest {
+class LiveWalletHttpGatewayTest {
     private class TestClock : Clock() {
         var now: Instant = Instant.parse("2026-11-27T00:00:00Z")
         override fun getZone() = ZoneOffset.UTC
@@ -133,7 +133,7 @@ class LiveSyntheticHttpGatewayTest {
         )
 
         fun gateway(auth: LiveMembershipAuthorization? = null, settings: LiveSettings = settings()) =
-            LiveSyntheticHttpGateway(settings, SyntheticTransport(true), checkpoints, membershipAuthorization = auth,
+            LiveWalletHttpGateway(settings, SyntheticTransport(true), checkpoints, membershipAuthorization = auth,
                 clock = clock, deferredMembership = journal())
 
         override fun close() = server.stop(0)
@@ -581,12 +581,12 @@ class LiveSyntheticHttpGatewayTest {
             val settings = runtime.settings()
             for (host in listOf("localhost", "127.0.0.2", "192.168.0.1", "127.0.0.1@example.org")) {
                 assertEquals(LiveIssue.INVALID_CONFIGURATION, liveFailure {
-                    LiveSyntheticHttpGateway(settings.copy(bases = settings.bases +
+                    LiveWalletHttpGateway(settings.copy(bases = settings.bases +
                         (LiveService.CATALOGUE to "http://$host:8899")), SyntheticTransport(true), runtime.checkpoints)
                 })
             }
             assertEquals(LiveIssue.INVALID_CONFIGURATION, liveFailure {
-                LiveSyntheticHttpGateway(settings, SyntheticTransport(false), runtime.checkpoints)
+                LiveWalletHttpGateway(settings, SyntheticTransport(false), runtime.checkpoints)
             })
             runtime.gateway()
         }
@@ -632,7 +632,7 @@ class LiveSyntheticHttpGatewayTest {
                 }
                 override suspend fun deny(requestId: String) { deniedIds += requestId }
             }
-            val gateway = LiveSyntheticHttpGateway(
+            val gateway = LiveWalletHttpGateway(
                 runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = concurrentAuth,
             )
             assertEquals(consent, gateway.requestDisclosure(RequestScenario.STANDARD))
@@ -652,7 +652,7 @@ class LiveSyntheticHttpGatewayTest {
                     throw IllegalStateException("encrypt boom")
                 override suspend fun deny(requestId: String) { deniedIds += requestId }
             }
-            val failingGateway = LiveSyntheticHttpGateway(
+            val failingGateway = LiveWalletHttpGateway(
                 runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = failingAuth,
             )
             assertEquals(consent, failingGateway.requestDisclosure(RequestScenario.STANDARD))
@@ -704,7 +704,7 @@ class LiveSyntheticHttpGatewayTest {
                 }
                 override suspend fun deny(requestId: String) { denied += requestId }
             }
-            val gateway = LiveSyntheticHttpGateway(
+            val gateway = LiveWalletHttpGateway(
                 runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = auth,
             )
 
@@ -808,7 +808,7 @@ class LiveSyntheticHttpGatewayTest {
                 override suspend fun encrypt(requestId: String, claims: Set<String>) = error("unused")
                 override suspend fun deny(requestId: String) { denied += requestId }
             }
-            val admitGateway = LiveSyntheticHttpGateway(
+            val admitGateway = LiveWalletHttpGateway(
                 runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = admitCancelAuth,
             )
             val requestJob = async { admitGateway.requestDisclosure(RequestScenario.STANDARD) }
@@ -829,7 +829,7 @@ class LiveSyntheticHttpGatewayTest {
                 }
                 override suspend fun deny(requestId: String) { denied += requestId }
             }
-            val encryptGateway = LiveSyntheticHttpGateway(
+            val encryptGateway = LiveWalletHttpGateway(
                 runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = encryptCancelAuth,
             )
             assertEquals("req-cancel-encrypt", (encryptGateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent).id)

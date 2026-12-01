@@ -1,0 +1,234 @@
+# Production override values for Bulgarian Open Wallet (BGOW).
+# Strict invariants:
+# - Digest-pinned OCI images ONLY (no floating tags, no :latest).
+# - Hardware FIPS 140-3 Level 3 / CC EAL4+ PKCS#11 HSM ONLY (SoftHSM explicitly forbidden).
+# - TLS 1.3 forced on ingress and PostgreSQL (verify-full).
+# - SPIFFE/SPIRE mTLS workload identities enabled across all namespaces.
+
+global:
+  environment: production
+  imageRegistry: registry.wallet.egov.bg/bgow-release
+  imagePullPolicy: IfNotPresent
+  podSecurity:
+    enforce: restricted
+    enforceVersion: v1.30
+  spire:
+    enabled: true
+    trustDomain: prod.bgow.eudi.bg
+    csiDriver: csi.spiffe.io
+    socketDir: /run/spire/sockets
+    socketPath: /run/spire/sockets/agent.sock
+  postgres:
+    host: postgres-ha-primary.bgow-prod-data.internal
+    port: 5432
+    databasePrefix: bgow_prod_
+    tlsMode: verify-full
+    tlsMinVersion: "1.3"
+    caCertSecretName: bgow-prod-postgres-ca
+    credentialsSecretPrefix: bgow-prod-pg-cred-
+    cidr: 10.50.20.0/24
+  hsm:
+    mode: pkcs11
+    provider: hardware-hsm-fips140-3-l3
+    softHsmEnabled: false
+    forbidSoftHsm: true
+    pkcs11ConfigConfigMap: bgow-prod-pkcs11-config
+    pkcs11ClientCertSecret: bgow-prod-hsm-mtls-client
+    libraryPath: /opt/hsm/lib/libCryptoki2_64.so
+    clusterCidr: 10.50.30.0/24
+    clusterPort: 1792
+  networkPolicy:
+    enabled: true
+    defaultDenyAll: true
+  ingress:
+    enabled: true
+    className: nginx
+    tlsMinVersion: "1.3"
+    tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+    hstsMaxAge: 63072000
+    clusterIssuer: bgow-prod-qca
+
+services:
+  wallet-provider:
+    replicaCount: 3
+    image:
+      repository: wallet-provider
+      digest: "sha256:1010101010101010101010101010101010101010101010101010101010101010"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 16
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: wallet-provider.wallet.egov.bg
+      tlsSecretName: prod-wallet-provider-tls
+
+  pid-provider:
+    replicaCount: 3
+    image:
+      repository: pid-provider
+      digest: "sha256:2020202020202020202020202020202020202020202020202020202020202020"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 20
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: pid.wallet.egov.bg
+      tlsSecretName: prod-pid-provider-tls
+
+  attestation-provider:
+    replicaCount: 3
+    image:
+      repository: attestation-provider
+      digest: "sha256:3030303030303030303030303030303030303030303030303030303030303030"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 20
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: attest.wallet.egov.bg
+      tlsSecretName: prod-attestation-provider-tls
+
+  trust-publication:
+    replicaCount: 3
+    image:
+      repository: trust-publication
+      digest: "sha256:4040404040404040404040404040404040404040404040404040404040404040"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 12
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: trust.wallet.egov.bg
+      tlsSecretName: prod-trust-publication-tls
+
+  status-service:
+    replicaCount: 3
+    image:
+      repository: status-service
+      digest: "sha256:5050505050505050505050505050505050505050505050505050505050505050"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 20
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: status.wallet.egov.bg
+      tlsSecretName: prod-status-service-tls
+
+  rp-registry:
+    replicaCount: 3
+    image:
+      repository: rp-registry
+      digest: "sha256:6060606060606060606060606060606060606060606060606060606060606060"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 10
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: rp-registry.wallet.egov.bg
+      tlsSecretName: prod-rp-registry-tls
+
+  validation-service:
+    replicaCount: 3
+    image:
+      repository: validation-service
+      digest: "sha256:7070707070707070707070707070707070707070707070707070707070707070"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 16
+    pdb:
+      minAvailable: 2
+
+  verifier:
+    replicaCount: 3
+    image:
+      repository: verifier
+      digest: "sha256:8080808080808080808080808080808080808080808080808080808080808080"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 20
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: verifier.wallet.egov.bg
+      tlsSecretName: prod-verifier-tls
+
+  transparency-service:
+    replicaCount: 3
+    image:
+      repository: transparency-service
+      digest: "sha256:9090909090909090909090909090909090909090909090909090909090909090"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 10
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: transparency.wallet.egov.bg
+      tlsSecretName: prod-transparency-service-tls
+
+  witness-service:
+    replicaCount: 3
+    image:
+      repository: witness-service
+      digest: "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 6
+    pdb:
+      minAvailable: 2
+
+  catalogue:
+    replicaCount: 3
+    image:
+      repository: catalogue
+      digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 10
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: catalogue.wallet.egov.bg
+      tlsSecretName: prod-catalogue-tls
+
+  provider-registry:
+    replicaCount: 3
+    image:
+      repository: provider-registry
+      digest: "sha256:c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 10
+    pdb:
+      minAvailable: 2
+
+  operator-portal:
+    replicaCount: 2
+    image:
+      repository: operator-portal
+      digest: "sha256:d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+    hpa:
+      minReplicas: 2
+      maxReplicas: 6
+    pdb:
+      minAvailable: 1
+    ingress:
+      host: ops.wallet.egov.bg
+      tlsSecretName: prod-operator-portal-tls
+
+  wallet-unit-services:
+    replicaCount: 3
+    image:
+      repository: wallet-unit-services
+      digest: "sha256:e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+    hpa:
+      minReplicas: 3
+      maxReplicas: 16
+    pdb:
+      minAvailable: 2

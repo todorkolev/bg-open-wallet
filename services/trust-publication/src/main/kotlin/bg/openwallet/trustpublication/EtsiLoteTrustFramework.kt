@@ -1,0 +1,1203 @@
+package bg.openwallet.trustpublication
+
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1Sequence
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.math.BigInteger
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.cert.CertPathValidator
+import java.security.cert.CertificateFactory
+import java.security.cert.PKIXParameters
+import java.security.cert.TrustAnchor
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECKey
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAKey
+import java.security.interfaces.RSAPublicKey
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.Base64
+import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
+
+const val LOTE_JWS_TYP: String = "application/lote+jwt"
+const val LOTE_MEDIA_TYPE: String = "application/lote+jwt"
+const val LOTE_MAX_RESPONSE_BYTES: Int = 4 * 1024 * 1024
+
+object LoteListTypes {
+    const val EU_LOTL: String = "http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists"
+    const val MEMBER_STATE_LOTE: String = "http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric"
+}
+
+object LoteServiceStatuses {
+    const val GRANTED: String = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
+    const val WITHDRAWN: String = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn"
+    const val REVOKED: String = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/revoked"
+    const val SUSPENDED: String = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/suspended"
+}
+
+/**
+ * Trusted entity service types defined for the EUDI Wallet trust framework per
+ * ETSI TS 119 602 and Commission Implementing Regulation (EU) 2024/2980.
+ */
+enum class LoteEntityServiceType(
+    val etsiUri: String,
+    val loteUri: String,
+) {
+    PID_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/PID/Issuance",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:pid-provider",
+    ),
+    WALLET_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/WalletProvider",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:wallet-provider",
+    ),
+    QEAA_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/EAA/Q",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:qeaa-provider",
+    ),
+    PUB_EAA_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/EAA/Pub",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:pub-eaa-provider",
+    ),
+    EAA_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/EAA/NonQ",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:eaa-provider",
+    ),
+    WRPAC_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/WRPAC/Issuance",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:wrpac-provider",
+    ),
+    WRPRC_PROVIDER(
+        etsiUri = "http://uri.etsi.org/TrstSvc/Svctype/WRPRC/Issuance",
+        loteUri = "urn:eu:europa:ec:eudi:lote:service:wrprc-provider",
+    );
+
+    companion object {
+        fun fromUri(uri: String): LoteEntityServiceType? =
+            entries.firstOrNull { it.etsiUri == uri || it.loteUri == uri }
+    }
+}
+
+class LotePointer(
+    val location: String,
+    val schemeTerritory: String,
+    schemeOperatorCertificatesDer: List<ByteArray>,
+    val mimeType: String = LOTE_MEDIA_TYPE,
+) {
+    private val storedCertificates: List<ByteArray> = schemeOperatorCertificatesDer.map(ByteArray::copyOf)
+
+    val schemeOperatorCertificatesDer: List<ByteArray>
+        get() = storedCertificates.map(ByteArray::copyOf)
+
+    init {
+        require(location.isNotBlank()) { "pointer location must not be blank" }
+        require(schemeTerritory.matches(TERRITORY_PATTERN)) { "invalid scheme territory: $schemeTerritory" }
+        require(storedCertificates.isNotEmpty()) { "pointer must pin at least one scheme operator certificate" }
+        require(mimeType.isNotBlank()) { "pointer mimeType must not be blank" }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LotePointer) return false
+        return location == other.location &&
+            schemeTerritory == other.schemeTerritory &&
+            mimeType == other.mimeType &&
+            storedCertificates.size == other.storedCertificates.size &&
+            storedCertificates.zip(other.storedCertificates).all { (a, b) -> a.contentEquals(b) }
+    }
+
+    override fun hashCode(): Int {
+        var result = location.hashCode()
+        result = 31 * result + schemeTerritory.hashCode()
+        result = 31 * result + mimeType.hashCode()
+        storedCertificates.forEach { result = 31 * result + it.contentHashCode() }
+        return result
+    }
+}
+
+data class LoteSchemeInformation(
+    val listType: String,
+    val schemeTerritory: String,
+    val schemeOperatorName: String,
+    val listIssueDateTime: Instant,
+    val nextUpdate: Instant,
+    val sequenceNumber: Long,
+    val pointersToOtherLotes: List<LotePointer> = emptyList(),
+) {
+    init {
+        require(listType.isNotBlank()) { "listType must not be blank" }
+        require(schemeTerritory.matches(TERRITORY_PATTERN)) { "invalid scheme territory: $schemeTerritory" }
+        require(schemeOperatorName.isNotBlank()) { "schemeOperatorName must not be blank" }
+        require(sequenceNumber >= 1L) { "sequenceNumber must be >= 1" }
+        require(nextUpdate.isAfter(listIssueDateTime)) { "nextUpdate must be strictly after listIssueDateTime" }
+    }
+}
+
+class LoteTrustedEntity(
+    val entityId: String,
+    val entityName: String,
+    val serviceType: LoteEntityServiceType,
+    val serviceStatus: String,
+    certificatesDer: List<ByteArray>,
+    val statusStartingTime: Instant,
+) {
+    private val storedCertificates: List<ByteArray> = certificatesDer.map(ByteArray::copyOf)
+
+    val certificatesDer: List<ByteArray>
+        get() = storedCertificates.map(ByteArray::copyOf)
+
+    init {
+        require(entityId.isNotBlank()) { "entityId must not be blank" }
+        require(entityName.isNotBlank()) { "entityName must not be blank" }
+        require(serviceStatus.isNotBlank()) { "serviceStatus must not be blank" }
+        require(storedCertificates.isNotEmpty()) { "trusted entity must include at least one certificate" }
+    }
+
+    fun isGranted(): Boolean =
+        serviceStatus == LoteServiceStatuses.GRANTED || serviceStatus.equals("granted", ignoreCase = true)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LoteTrustedEntity) return false
+        return entityId == other.entityId &&
+            entityName == other.entityName &&
+            serviceType == other.serviceType &&
+            serviceStatus == other.serviceStatus &&
+            statusStartingTime == other.statusStartingTime &&
+            storedCertificates.size == other.storedCertificates.size &&
+            storedCertificates.zip(other.storedCertificates).all { (a, b) -> a.contentEquals(b) }
+    }
+
+    override fun hashCode(): Int {
+        var result = entityId.hashCode()
+        result = 31 * result + entityName.hashCode()
+        result = 31 * result + serviceType.hashCode()
+        result = 31 * result + serviceStatus.hashCode()
+        result = 31 * result + statusStartingTime.hashCode()
+        storedCertificates.forEach { result = 31 * result + it.contentHashCode() }
+        return result
+    }
+}
+
+data class LoteDocument(
+    val schemeInformation: LoteSchemeInformation,
+    val trustedEntities: List<LoteTrustedEntity> = emptyList(),
+)
+
+data class VerifiedLote(
+    val document: LoteDocument,
+    val signerCertificateChain: List<X509Certificate>,
+    val algorithm: String,
+    val signingTime: Instant?,
+    val rawJws: String,
+    val sha256DigestHex: String,
+)
+
+data class CrossBorderResolutionResult(
+    val lotl: VerifiedLote,
+    val memberStateLotes: Map<String, VerifiedLote>,
+)
+
+data class VerifiedEntityTrust(
+    val entity: LoteTrustedEntity,
+    val schemeTerritory: String,
+    val sourceLote: VerifiedLote,
+    val verifiedLeafCertificate: X509Certificate,
+)
+
+enum class LoteRefusalReason {
+    INVALID_JWS_FORMAT,
+    UNSUPPORTED_ALGORITHM,
+    INVALID_HEADER,
+    MISSING_X5C,
+    UNTRUSTED_SIGNER_CHAIN,
+    INVALID_SIGNATURE,
+    NON_CANONICAL_SIGNATURE,
+    EXPIRED_NEXT_UPDATE,
+    FUTURE_ISSUE_TIME,
+    INVALID_PAYLOAD,
+    UNTRUSTED_ENTITY_CERTIFICATE,
+    WRONG_SERVICE_TYPE,
+    INACTIVE_SERVICE_STATUS,
+    TERRITORY_MISMATCH,
+    POINTER_RESOLUTION_FAILED,
+    INSECURE_TRANSPORT,
+    RESPONSE_TOO_LARGE,
+    HTTP_CLIENT_UNCONFIGURED,
+    HTTP_FETCH_FAILED,
+}
+
+class LoteVerificationException(
+    val reason: LoteRefusalReason,
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
+data class LoteFetchResult(
+    val body: String,
+    val etag: String?,
+    val fromCache: Boolean,
+    val statusCode: Int,
+)
+
+/**
+ * Signed LoTE / LoTL JWS Compact codec per ETSI TS 119 602 & JAdES (TS 119 182-1).
+ * Supports ES256 (low-S P-256), ES384 (low-S P-384), and RS256 (RSA >= 2048).
+ */
+class EtsiLoteCodec(
+    private val maxClockSkew: Duration = Duration.ofMinutes(5),
+) {
+    fun signLote(
+        document: LoteDocument,
+        signerKey: PrivateKey,
+        signerCertChain: List<X509Certificate>,
+        signingTime: Instant = document.schemeInformation.listIssueDateTime,
+        algorithm: String? = null,
+    ): String {
+        require(signerCertChain.isNotEmpty()) { "signerCertChain must not be empty" }
+        val resolvedAlg = algorithm ?: inferAlgorithm(signerKey)
+        validateKeyForAlgorithm(signerKey, signerCertChain.first(), resolvedAlg)
+
+        val header = JSON.createObjectNode()
+            .put("alg", resolvedAlg)
+            .put("typ", LOTE_JWS_TYP)
+            .put("sigT", signingTime.truncatedTo(ChronoUnit.SECONDS).toString())
+        val x5cArray = JSON.createArrayNode()
+        signerCertChain.forEach { cert ->
+            x5cArray.add(STD_B64.encodeToString(cert.encoded))
+        }
+        header.set("x5c", x5cArray)
+
+        val payload = encodeDocument(document)
+        val headerB64 = B64.encodeToString(Jcs.encode(header))
+        val payloadB64 = B64.encodeToString(Jcs.encode(payload))
+        val signingInput = ascii("$headerB64.$payloadB64")
+        val signatureBytes = signBytes(resolvedAlg, signerKey, signingInput)
+        return "$headerB64.$payloadB64.${B64.encodeToString(signatureBytes)}"
+    }
+
+    fun verifyLote(
+        jwsCompact: String,
+        pinnedOperatorRoots: Collection<X509Certificate>,
+        now: Instant,
+    ): VerifiedLote {
+        if (pinnedOperatorRoots.isEmpty()) {
+            throw LoteVerificationException(LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN, "no pinned operator roots configured")
+        }
+        val segments = jwsCompact.split('.')
+        if (segments.size != 3 || segments.any(String::isEmpty)) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_JWS_FORMAT, "JWS compact must have 3 non-empty segments")
+        }
+        val headerBytes = decodeJwsSegment(segments[0], LoteRefusalReason.INVALID_HEADER)
+        val payloadBytes = decodeJwsSegment(segments[1], LoteRefusalReason.INVALID_PAYLOAD)
+        val signatureBytes = decodeJwsSegment(segments[2], LoteRefusalReason.INVALID_SIGNATURE)
+
+        val headerNode = parseJsonObject(headerBytes, LoteRefusalReason.INVALID_HEADER)
+        val typ = requiredString(headerNode, "typ", LoteRefusalReason.INVALID_HEADER)
+        if (typ != LOTE_JWS_TYP) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_HEADER, "unexpected JWS typ: $typ")
+        }
+        val alg = requiredString(headerNode, "alg", LoteRefusalReason.UNSUPPORTED_ALGORITHM)
+        if (alg !in SUPPORTED_ALGORITHMS) {
+            throw LoteVerificationException(LoteRefusalReason.UNSUPPORTED_ALGORITHM, "unsupported JWS alg: $alg")
+        }
+        val signingTime = headerNode["sigT"]?.let { node ->
+            if (!node.isString) throw LoteVerificationException(LoteRefusalReason.INVALID_HEADER, "sigT must be a string")
+            parseInstant(node.asString(), LoteRefusalReason.INVALID_HEADER)
+        }
+
+        val x5cNode = headerNode["x5c"]
+        if (x5cNode == null || !x5cNode.isArray || x5cNode.size() == 0) {
+            throw LoteVerificationException(LoteRefusalReason.MISSING_X5C, "JWS header must include non-empty x5c chain")
+        }
+        val x5cChain = (0 until x5cNode.size()).map { idx ->
+            val entry = x5cNode[idx]
+            if (!entry.isString) {
+                throw LoteVerificationException(LoteRefusalReason.MISSING_X5C, "x5c[$idx] must be a base64 string")
+            }
+            parseX509Certificate(decodeStdBase64(entry.asString(), LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN))
+        }
+
+        verifyX5cChain(x5cChain, pinnedOperatorRoots, now)
+
+        val leafCert = x5cChain.first()
+        verifySignature(alg, leafCert, ascii("${segments[0]}.${segments[1]}"), signatureBytes)
+
+        val payloadNode = parseJsonObject(payloadBytes, LoteRefusalReason.INVALID_PAYLOAD)
+        val document = decodeDocument(payloadNode)
+
+        if (document.schemeInformation.listIssueDateTime.isAfter(now.plus(maxClockSkew))) {
+            throw LoteVerificationException(
+                LoteRefusalReason.FUTURE_ISSUE_TIME,
+                "listIssueDateTime ${document.schemeInformation.listIssueDateTime} exceeds clock skew at $now",
+            )
+        }
+        if (!now.isBefore(document.schemeInformation.nextUpdate)) {
+            throw LoteVerificationException(
+                LoteRefusalReason.EXPIRED_NEXT_UPDATE,
+                "LoTE nextUpdate ${document.schemeInformation.nextUpdate} has expired at $now",
+            )
+        }
+
+        return VerifiedLote(
+            document = document,
+            signerCertificateChain = x5cChain,
+            algorithm = alg,
+            signingTime = signingTime,
+            rawJws = jwsCompact,
+            sha256DigestHex = sha256Hex(jwsCompact.toByteArray(StandardCharsets.US_ASCII)),
+        )
+    }
+
+    private fun verifyX5cChain(
+        chain: List<X509Certificate>,
+        pinnedRoots: Collection<X509Certificate>,
+        now: Instant,
+    ) {
+        val leaf = chain.first()
+        try {
+            leaf.checkValidity(Date.from(now))
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN,
+                "signer leaf certificate is not valid at $now",
+                failure,
+            )
+        }
+        leaf.keyUsage?.let { ku ->
+            if (!ku[0] && !ku[1]) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN,
+                    "signer certificate lacks digitalSignature/contentCommitment keyUsage",
+                )
+            }
+        }
+
+        // Case 1: The leaf certificate itself is directly pinned as the scheme operator certificate.
+        if (pinnedRoots.any { it.encoded.contentEquals(leaf.encoded) }) {
+            return
+        }
+
+        // Case 2: Validate X.509 certificate path up to one of the pinned operator roots via PKIX.
+        validatePkixPath(
+            leaf = leaf,
+            intermediates = chain.drop(1),
+            trustAnchors = pinnedRoots,
+            now = now,
+            refusalReason = LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN,
+        )
+    }
+
+    private fun encodeDocument(document: LoteDocument): ObjectNode {
+        val scheme = document.schemeInformation
+        val schemeNode = JSON.createObjectNode()
+            .put("list_type", scheme.listType)
+            .put("scheme_territory", scheme.schemeTerritory)
+            .put("scheme_operator_name", scheme.schemeOperatorName)
+            .put("list_issue_date_time", scheme.listIssueDateTime.truncatedTo(ChronoUnit.SECONDS).toString())
+            .put("next_update", scheme.nextUpdate.truncatedTo(ChronoUnit.SECONDS).toString())
+            .put("sequence_number", scheme.sequenceNumber)
+
+        val pointersArray = JSON.createArrayNode()
+        scheme.pointersToOtherLotes.forEach { pointer ->
+            val certsArray = JSON.createArrayNode()
+            pointer.schemeOperatorCertificatesDer.forEach { der ->
+                certsArray.add(STD_B64.encodeToString(der))
+            }
+            val pointerNode = JSON.createObjectNode()
+                .put("location", pointer.location)
+                .put("scheme_territory", pointer.schemeTerritory)
+                .put("mime_type", pointer.mimeType)
+            pointerNode.set("scheme_operator_certificates", certsArray)
+            pointersArray.add(pointerNode)
+        }
+        schemeNode.set("pointers_to_other_lotes", pointersArray)
+
+        val entitiesArray = JSON.createArrayNode()
+        document.trustedEntities.forEach { entity ->
+            val certsArray = JSON.createArrayNode()
+            entity.certificatesDer.forEach { der ->
+                certsArray.add(STD_B64.encodeToString(der))
+            }
+            val entityNode = JSON.createObjectNode()
+                .put("entity_id", entity.entityId)
+                .put("entity_name", entity.entityName)
+                .put("service_type", entity.serviceType.etsiUri)
+                .put("service_status", entity.serviceStatus)
+                .put("status_starting_time", entity.statusStartingTime.truncatedTo(ChronoUnit.SECONDS).toString())
+            entityNode.set("certificates", certsArray)
+            entitiesArray.add(entityNode)
+        }
+
+        val root = JSON.createObjectNode()
+        root.set("list_and_scheme_information", schemeNode)
+        root.set("trusted_entities", entitiesArray)
+        return root
+    }
+
+    private fun decodeDocument(root: ObjectNode): LoteDocument {
+        val schemeNode = requiredObject(root, "list_and_scheme_information")
+        val listType = requiredString(schemeNode, "list_type", LoteRefusalReason.INVALID_PAYLOAD)
+        val schemeTerritory = requiredString(schemeNode, "scheme_territory", LoteRefusalReason.INVALID_PAYLOAD)
+        val schemeOperatorName = requiredString(schemeNode, "scheme_operator_name", LoteRefusalReason.INVALID_PAYLOAD)
+        val listIssueDateTime = parseInstant(
+            requiredString(schemeNode, "list_issue_date_time", LoteRefusalReason.INVALID_PAYLOAD),
+            LoteRefusalReason.INVALID_PAYLOAD,
+        )
+        val nextUpdate = parseInstant(
+            requiredString(schemeNode, "next_update", LoteRefusalReason.INVALID_PAYLOAD),
+            LoteRefusalReason.INVALID_PAYLOAD,
+        )
+        val seqNode = schemeNode["sequence_number"]
+        if (seqNode == null || !seqNode.isIntegralNumber) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "sequence_number must be an integer")
+        }
+        val sequenceNumber = seqNode.asLong()
+
+        val pointers = mutableListOf<LotePointer>()
+        val pointersNode = schemeNode["pointers_to_other_lotes"]
+        if (pointersNode != null) {
+            if (!pointersNode.isArray) {
+                throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "pointers_to_other_lotes must be an array")
+            }
+            for (i in 0 until pointersNode.size()) {
+                val pObj = pointersNode[i] as? ObjectNode
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "pointer[$i] must be an object")
+                val location = requiredString(pObj, "location", LoteRefusalReason.INVALID_PAYLOAD)
+                val territory = requiredString(pObj, "scheme_territory", LoteRefusalReason.INVALID_PAYLOAD)
+                val mimeType = pObj["mime_type"]?.takeIf(JsonNode::isString)?.asString() ?: LOTE_MEDIA_TYPE
+                val certsNode = pObj["scheme_operator_certificates"] as? ArrayNode
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "pointer[$i] missing scheme_operator_certificates")
+                val certsDer = decodeCertArray(certsNode, LoteRefusalReason.INVALID_PAYLOAD)
+                pointers += try {
+                    LotePointer(location, territory, certsDer, mimeType)
+                } catch (failure: IllegalArgumentException) {
+                    throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, failure.message ?: "invalid pointer", failure)
+                }
+            }
+        }
+
+        val entities = mutableListOf<LoteTrustedEntity>()
+        val entitiesNode = root["trusted_entities"]
+        if (entitiesNode != null) {
+            if (!entitiesNode.isArray) {
+                throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "trusted_entities must be an array")
+            }
+            for (i in 0 until entitiesNode.size()) {
+                val eObj = entitiesNode[i] as? ObjectNode
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "trusted_entities[$i] must be an object")
+                val entityId = requiredString(eObj, "entity_id", LoteRefusalReason.INVALID_PAYLOAD)
+                val entityName = requiredString(eObj, "entity_name", LoteRefusalReason.INVALID_PAYLOAD)
+                val serviceTypeUri = requiredString(eObj, "service_type", LoteRefusalReason.INVALID_PAYLOAD)
+                val serviceType = LoteEntityServiceType.fromUri(serviceTypeUri)
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "unknown service_type: $serviceTypeUri")
+                val serviceStatus = requiredString(eObj, "service_status", LoteRefusalReason.INVALID_PAYLOAD)
+                val statusStartingTime = parseInstant(
+                    requiredString(eObj, "status_starting_time", LoteRefusalReason.INVALID_PAYLOAD),
+                    LoteRefusalReason.INVALID_PAYLOAD,
+                )
+                val certsNode = eObj["certificates"] as? ArrayNode
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "trusted_entities[$i] missing certificates")
+                val certsDer = decodeCertArray(certsNode, LoteRefusalReason.INVALID_PAYLOAD)
+                entities += try {
+                    LoteTrustedEntity(entityId, entityName, serviceType, serviceStatus, certsDer, statusStartingTime)
+                } catch (failure: IllegalArgumentException) {
+                    throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, failure.message ?: "invalid entity", failure)
+                }
+            }
+        }
+
+        val schemeInfo = try {
+            LoteSchemeInformation(
+                listType = listType,
+                schemeTerritory = schemeTerritory,
+                schemeOperatorName = schemeOperatorName,
+                listIssueDateTime = listIssueDateTime,
+                nextUpdate = nextUpdate,
+                sequenceNumber = sequenceNumber,
+                pointersToOtherLotes = pointers,
+            )
+        } catch (failure: IllegalArgumentException) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, failure.message ?: "invalid scheme info", failure)
+        }
+
+        return LoteDocument(schemeInfo, entities)
+    }
+
+    private fun inferAlgorithm(key: PrivateKey): String = when (key) {
+        is ECKey -> when (key.params.curve.field.fieldSize) {
+            256 -> "ES256"
+            384 -> "ES384"
+            else -> throw IllegalArgumentException("unsupported EC curve size: ${key.params.curve.field.fieldSize}")
+        }
+        is RSAKey -> {
+            require(key.modulus.bitLength() >= 2048) { "RSA signing key must be >= 2048 bits" }
+            "RS256"
+        }
+        else -> throw IllegalArgumentException("unsupported private key algorithm: ${key.algorithm}")
+    }
+
+    private fun validateKeyForAlgorithm(key: PrivateKey, leafCert: X509Certificate, alg: String) {
+        when (alg) {
+            "ES256" -> {
+                val ecPriv = key as? ECKey ?: throw IllegalArgumentException("ES256 requires EC P-256 key")
+                val ecPub = leafCert.publicKey as? ECPublicKey ?: throw IllegalArgumentException("ES256 leaf cert must be EC")
+                require(ecPriv.params.curve.field.fieldSize == 256 && ecPub.params.curve.field.fieldSize == 256) {
+                    "ES256 requires P-256 curve"
+                }
+            }
+            "ES384" -> {
+                val ecPriv = key as? ECKey ?: throw IllegalArgumentException("ES384 requires EC P-384 key")
+                val ecPub = leafCert.publicKey as? ECPublicKey ?: throw IllegalArgumentException("ES384 leaf cert must be EC")
+                require(ecPriv.params.curve.field.fieldSize == 384 && ecPub.params.curve.field.fieldSize == 384) {
+                    "ES384 requires P-384 curve"
+                }
+            }
+            "RS256" -> {
+                val rsaPriv = key as? RSAKey ?: throw IllegalArgumentException("RS256 requires RSA key")
+                val rsaPub = leafCert.publicKey as? RSAPublicKey ?: throw IllegalArgumentException("RS256 leaf cert must be RSA")
+                require(rsaPriv.modulus.bitLength() >= 2048 && rsaPub.modulus.bitLength() >= 2048) {
+                    "RS256 requires RSA >= 2048 bits"
+                }
+            }
+            else -> throw IllegalArgumentException("unsupported JWS algorithm: $alg")
+        }
+    }
+
+    private fun signBytes(alg: String, key: PrivateKey, signingInput: ByteArray): ByteArray = when (alg) {
+        "ES256" -> {
+            val der = Signature.getInstance("SHA256withECDSA").run {
+                initSign(key)
+                update(signingInput)
+                sign()
+            }
+            derToLowSP1363(der, LOTE_P256_ORDER, LOTE_P256_HALF_ORDER, 32)
+        }
+        "ES384" -> {
+            val der = Signature.getInstance("SHA384withECDSA").run {
+                initSign(key)
+                update(signingInput)
+                sign()
+            }
+            derToLowSP1363(der, LOTE_P384_ORDER, LOTE_P384_HALF_ORDER, 48)
+        }
+        "RS256" -> Signature.getInstance("SHA256withRSA").run {
+            initSign(key)
+            update(signingInput)
+            sign()
+        }
+        else -> throw IllegalArgumentException("unsupported algorithm: $alg")
+    }
+
+    private fun verifySignature(alg: String, leafCert: X509Certificate, signingInput: ByteArray, signatureBytes: ByteArray) {
+        when (alg) {
+            "ES256" -> {
+                val pub = leafCert.publicKey as? ECPublicKey
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "ES256 requires EC public key")
+                if (pub.params.curve.field.fieldSize != 256) {
+                    throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "ES256 requires P-256 public key")
+                }
+                checkLowSP1363(signatureBytes, LOTE_P256_ORDER, LOTE_P256_HALF_ORDER, 32)
+                verifyJcaSignature("SHA256withECDSAinP1363Format", pub, signingInput, signatureBytes)
+            }
+            "ES384" -> {
+                val pub = leafCert.publicKey as? ECPublicKey
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "ES384 requires EC public key")
+                if (pub.params.curve.field.fieldSize != 384) {
+                    throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "ES384 requires P-384 public key")
+                }
+                checkLowSP1363(signatureBytes, LOTE_P384_ORDER, LOTE_P384_HALF_ORDER, 48)
+                verifyJcaSignature("SHA384withECDSAinP1363Format", pub, signingInput, signatureBytes)
+            }
+            "RS256" -> {
+                val pub = leafCert.publicKey as? RSAPublicKey
+                    ?: throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "RS256 requires RSA public key")
+                if (pub.modulus.bitLength() < 2048) {
+                    throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "RS256 key too weak")
+                }
+                verifyJcaSignature("SHA256withRSA", pub, signingInput, signatureBytes)
+            }
+            else -> throw LoteVerificationException(LoteRefusalReason.UNSUPPORTED_ALGORITHM, "unsupported algorithm: $alg")
+        }
+    }
+
+    private fun verifyJcaSignature(
+        jcaAlgorithm: String,
+        publicKey: java.security.PublicKey,
+        signingInput: ByteArray,
+        signatureBytes: ByteArray,
+    ) {
+        val valid = try {
+            Signature.getInstance(jcaAlgorithm).run {
+                initVerify(publicKey)
+                update(signingInput)
+                verify(signatureBytes)
+            }
+        } catch (failure: Exception) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "signature verification failed", failure)
+        }
+        if (!valid) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "JWS cryptographic signature invalid")
+        }
+    }
+}
+
+/**
+ * Cross-border trust resolver implementing 2-tier ETSI TS 119 602 resolution:
+ * EU LoTL -> PointersToOtherTSL -> Member State LoTEs (BG, DE, IT, FR, NL, etc.) -> Trusted Entity certificates.
+ */
+class CrossBorderTrustFramework(
+    private val codec: EtsiLoteCodec = EtsiLoteCodec(),
+    private val httpClient: LoteHttpClient? = null,
+) {
+    private val verifiedLotesByTerritory = ConcurrentHashMap<String, VerifiedLote>()
+
+    fun loadedTerritories(): Set<String> = verifiedLotesByTerritory.keys.toSet()
+
+    fun loadedLote(territory: String): VerifiedLote? = verifiedLotesByTerritory[territory.uppercase()]
+
+    /**
+     * Resolves an EU LoTL and all referenced Member State LoTEs using the configured [LoteHttpClient].
+     * Fails closed if [httpClient] is not configured.
+     */
+    fun resolveFromLotl(
+        lotlJws: String,
+        pinnedEuLotlRoots: Collection<X509Certificate>,
+        now: Instant,
+    ): CrossBorderResolutionResult {
+        val client = httpClient ?: throw LoteVerificationException(
+            LoteRefusalReason.HTTP_CLIENT_UNCONFIGURED,
+            "LoteHttpClient is not configured for remote LoTE resolution",
+        )
+        return resolveFromLotl(lotlJws, pinnedEuLotlRoots, now) { pointer ->
+            val uri = try {
+                URI(pointer.location)
+            } catch (failure: Exception) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.POINTER_RESOLUTION_FAILED,
+                    "invalid LoTE pointer URI: ${pointer.location}",
+                    failure,
+                )
+            }
+            client.fetch(uri).body
+        }
+    }
+
+    /**
+     * Resolves an EU LoTL -> PointersToOtherTSL -> Member State LoTEs using a custom loader
+     * (e.g., cached store, HTTP client, or deterministic test resolver).
+     */
+    fun resolveFromLotl(
+        lotlJws: String,
+        pinnedEuLotlRoots: Collection<X509Certificate>,
+        now: Instant,
+        fetchLote: (LotePointer) -> String,
+    ): CrossBorderResolutionResult {
+        val verifiedLotl = codec.verifyLote(lotlJws, pinnedEuLotlRoots, now)
+        val resolved = linkedMapOf<String, VerifiedLote>()
+        for (pointer in verifiedLotl.document.schemeInformation.pointersToOtherLotes) {
+            val pinnedOperatorCerts = pointer.schemeOperatorCertificatesDer.map(::parseX509Certificate)
+            val msLoteJws = try {
+                fetchLote(pointer)
+            } catch (failure: LoteVerificationException) {
+                throw failure
+            } catch (failure: Exception) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.POINTER_RESOLUTION_FAILED,
+                    "failed to fetch LoTE for ${pointer.schemeTerritory} from ${pointer.location}",
+                    failure,
+                )
+            }
+            val verifiedMsLote = codec.verifyLote(msLoteJws, pinnedOperatorCerts, now)
+            val declaredTerritory = verifiedMsLote.document.schemeInformation.schemeTerritory.uppercase()
+            val expectedTerritory = pointer.schemeTerritory.uppercase()
+            if (declaredTerritory != expectedTerritory) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.TERRITORY_MISMATCH,
+                    "LoTE schemeTerritory $declaredTerritory does not match pointer territory $expectedTerritory",
+                )
+            }
+            resolved[expectedTerritory] = verifiedMsLote
+        }
+        resolved.forEach { (territory, lote) -> verifiedLotesByTerritory[territory] = lote }
+        return CrossBorderResolutionResult(verifiedLotl, resolved.toMap())
+    }
+
+    fun loadMemberStateLote(
+        loteJws: String,
+        pinnedOperatorRoots: Collection<X509Certificate>,
+        now: Instant,
+    ): VerifiedLote {
+        val verified = codec.verifyLote(loteJws, pinnedOperatorRoots, now)
+        verifiedLotesByTerritory[verified.document.schemeInformation.schemeTerritory.uppercase()] = verified
+        return verified
+    }
+
+    /**
+     * Validates an entity's X.509 certificate chain against loaded Member State LoTEs,
+     * checking certificate validity dates, BasicConstraints, KeyUsage, expected service type,
+     * optional scheme territory, LoTE freshness (`nextUpdate`), and active `granted` status.
+     */
+    fun verifyEntityCertificate(
+        leafCert: X509Certificate,
+        intermediateCerts: List<X509Certificate> = emptyList(),
+        expectedServiceType: LoteEntityServiceType,
+        expectedTerritoryOrNull: String? = null,
+        now: Instant,
+    ): VerifiedEntityTrust {
+        try {
+            leafCert.checkValidity(Date.from(now))
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                "entity leaf certificate is outside validity period at $now",
+                failure,
+            )
+        }
+        if (leafCert.basicConstraints >= 0) {
+            throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                "entity leaf certificate must not have CA BasicConstraints=true",
+            )
+        }
+        leafCert.keyUsage?.let { ku ->
+            val canSign = ku[0] || ku[1]
+            val isCaUsage = ku[5] || ku[6]
+            if (!canSign || isCaUsage) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                    "entity leaf certificate has invalid KeyUsage",
+                )
+            }
+        }
+
+        val candidateLotes: List<VerifiedLote> = if (expectedTerritoryOrNull != null) {
+            val normalized = expectedTerritoryOrNull.uppercase()
+            val lote = verifiedLotesByTerritory[normalized]
+                ?: throw LoteVerificationException(
+                    LoteRefusalReason.TERRITORY_MISMATCH,
+                    "no verified LoTE loaded for territory $normalized",
+                )
+            listOf(lote)
+        } else {
+            verifiedLotesByTerritory.values.toList()
+        }
+
+        if (candidateLotes.isEmpty()) {
+            throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                "no verified Member State LoTEs are loaded",
+            )
+        }
+
+        var sawExpiredLote = false
+        var sawWrongServiceType = false
+        var sawInactiveStatus = false
+
+        for (lote in candidateLotes) {
+            if (!now.isBefore(lote.document.schemeInformation.nextUpdate)) {
+                sawExpiredLote = true
+                continue
+            }
+            for (entity in lote.document.trustedEntities) {
+                val anchorCerts = entity.certificatesDer.map(::parseX509Certificate)
+                if (!matchesEntityAnchors(leafCert, intermediateCerts, anchorCerts, now)) {
+                    continue
+                }
+                if (entity.serviceType != expectedServiceType) {
+                    sawWrongServiceType = true
+                    continue
+                }
+                if (!entity.isGranted() || now.isBefore(entity.statusStartingTime)) {
+                    sawInactiveStatus = true
+                    continue
+                }
+                return VerifiedEntityTrust(
+                    entity = entity,
+                    schemeTerritory = lote.document.schemeInformation.schemeTerritory,
+                    sourceLote = lote,
+                    verifiedLeafCertificate = leafCert,
+                )
+            }
+        }
+
+        when {
+            sawInactiveStatus -> throw LoteVerificationException(
+                LoteRefusalReason.INACTIVE_SERVICE_STATUS,
+                "matching trusted entity does not have active granted status at $now",
+            )
+            sawWrongServiceType -> throw LoteVerificationException(
+                LoteRefusalReason.WRONG_SERVICE_TYPE,
+                "certificate is trusted for another service type, not $expectedServiceType",
+            )
+            sawExpiredLote -> throw LoteVerificationException(
+                LoteRefusalReason.EXPIRED_NEXT_UPDATE,
+                "loaded LoTE has expired nextUpdate at $now",
+            )
+            else -> throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                "certificate does not chain to any trusted entity in loaded LoTEs",
+            )
+        }
+    }
+
+    private fun matchesEntityAnchors(
+        leafCert: X509Certificate,
+        intermediates: List<X509Certificate>,
+        anchors: List<X509Certificate>,
+        now: Instant,
+    ): Boolean {
+        // Direct certificate match (leaf cert itself published in the LoTE).
+        if (anchors.any { it.encoded.contentEquals(leafCert.encoded) }) {
+            return true
+        }
+        // Full X.509 PKIX path validation against the entity's published CA/trust-anchor certificates.
+        return try {
+            validatePkixPath(
+                leaf = leafCert,
+                intermediates = intermediates,
+                trustAnchors = anchors,
+                now = now,
+                refusalReason = LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+            )
+            true
+        } catch (_: LoteVerificationException) {
+            false
+        }
+    }
+}
+
+/**
+ * TLS 1.3 HTTPS client for fetching EU LoTL and Member State LoTEs.
+ * Enforces HTTPS-only transport (unless explicit loopback test override is enabled),
+ * strict TLS 1.3, bounded 4 MiB response size, If-None-Match ETag caching, and fail-closed
+ * behavior when unconfigured.
+ */
+class LoteHttpClient private constructor(
+    private val httpClient: HttpClient?,
+    private val requestTimeout: Duration,
+    private val maxResponseBytes: Int,
+    private val allowLoopbackHttpForTesting: Boolean,
+) : AutoCloseable {
+    private data class CachedEntry(val etag: String, val body: String)
+
+    private val etagCache = ConcurrentHashMap<URI, CachedEntry>()
+
+    constructor(
+        sslContext: SSLContext,
+        connectTimeout: Duration = Duration.ofSeconds(10),
+        requestTimeout: Duration = Duration.ofSeconds(15),
+        maxResponseBytes: Int = LOTE_MAX_RESPONSE_BYTES,
+        allowLoopbackHttpForTesting: Boolean = false,
+    ) : this(
+        httpClient = HttpClient.newBuilder()
+            .sslContext(sslContext)
+            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
+            .connectTimeout(connectTimeout)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build(),
+        requestTimeout = requestTimeout,
+        maxResponseBytes = maxResponseBytes,
+        allowLoopbackHttpForTesting = allowLoopbackHttpForTesting,
+    ) {
+        require(maxResponseBytes in 1..LOTE_MAX_RESPONSE_BYTES) {
+            "maxResponseBytes must be within 1..$LOTE_MAX_RESPONSE_BYTES"
+        }
+    }
+
+    companion object {
+        fun unconfigured(): LoteHttpClient = LoteHttpClient(
+            httpClient = null,
+            requestTimeout = Duration.ofSeconds(15),
+            maxResponseBytes = LOTE_MAX_RESPONSE_BYTES,
+            allowLoopbackHttpForTesting = false,
+        )
+    }
+
+    fun fetch(uri: URI): LoteFetchResult {
+        val client = httpClient ?: throw LoteVerificationException(
+            LoteRefusalReason.HTTP_CLIENT_UNCONFIGURED,
+            "LoteHttpClient is unconfigured (fail-closed)",
+        )
+        validateTransport(uri)
+
+        val requestBuilder = HttpRequest.newBuilder(uri)
+            .GET()
+            .timeout(requestTimeout)
+            .header("Accept", "$LOTE_MEDIA_TYPE, application/jose;q=0.9")
+
+        val cached = etagCache[uri]
+        if (cached != null) {
+            requestBuilder.header("If-None-Match", cached.etag)
+        }
+
+        val response = try {
+            client.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream())
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.HTTP_FETCH_FAILED,
+                "failed to fetch LoTE from $uri",
+                failure,
+            )
+        }
+
+        val status = response.statusCode()
+        response.body().use { stream ->
+            if (status == 304) {
+                if (cached == null) {
+                    throw LoteVerificationException(
+                        LoteRefusalReason.HTTP_FETCH_FAILED,
+                        "received HTTP 304 without a cached LoTE for $uri",
+                    )
+                }
+                return LoteFetchResult(
+                    body = cached.body,
+                    etag = cached.etag,
+                    fromCache = true,
+                    statusCode = 304,
+                )
+            }
+            if (status != 200) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.HTTP_FETCH_FAILED,
+                    "unexpected HTTP status $status fetching LoTE from $uri",
+                )
+            }
+            val declaredLength = response.headers().firstValueAsLong("content-length")
+            if (declaredLength.isPresent && declaredLength.asLong > maxResponseBytes.toLong()) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.RESPONSE_TOO_LARGE,
+                    "LoTE Content-Length ${declaredLength.asLong} exceeds $maxResponseBytes bytes",
+                )
+            }
+            val bodyBytes = readBounded(stream, maxResponseBytes)
+            val bodyText = String(bodyBytes, StandardCharsets.UTF_8)
+            val etag = response.headers().firstValue("etag").orElse(null)
+            if (!etag.isNullOrBlank()) {
+                etagCache[uri] = CachedEntry(etag, bodyText)
+            }
+            return LoteFetchResult(
+                body = bodyText,
+                etag = etag,
+                fromCache = false,
+                statusCode = 200,
+            )
+        }
+    }
+
+    private fun validateTransport(uri: URI) {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "https") return
+        val host = uri.host?.lowercase()
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        if (scheme == "http" && allowLoopbackHttpForTesting && isLoopback) return
+        throw LoteVerificationException(
+            LoteRefusalReason.INSECURE_TRANSPORT,
+            "LoTE fetch requires HTTPS (TLS 1.3); rejected URI: $uri",
+        )
+    }
+
+    private fun readBounded(stream: java.io.InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > limit) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.RESPONSE_TOO_LARGE,
+                    "LoTE response body exceeded $limit bytes",
+                )
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    override fun close() {
+        httpClient?.close()
+    }
+}
+
+private val TERRITORY_PATTERN = Regex("^[A-Z]{2}$")
+private val SUPPORTED_ALGORITHMS = setOf("ES256", "ES384", "RS256")
+private val STD_B64: Base64.Encoder = Base64.getEncoder()
+private val STD_B64_DECODER: Base64.Decoder = Base64.getDecoder()
+
+private val LOTE_P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
+private val LOTE_P256_HALF_ORDER = LOTE_P256_ORDER.shiftRight(1)
+private val LOTE_P384_ORDER = BigInteger(
+    "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+    16,
+)
+private val LOTE_P384_HALF_ORDER = LOTE_P384_ORDER.shiftRight(1)
+
+internal fun parseX509Certificate(der: ByteArray): X509Certificate = try {
+    CertificateFactory.getInstance("X.509")
+        .generateCertificate(ByteArrayInputStream(der.copyOf())) as X509Certificate
+} catch (failure: Exception) {
+    throw LoteVerificationException(LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN, "invalid X.509 DER certificate", failure)
+}
+
+private fun validatePkixPath(
+    leaf: X509Certificate,
+    intermediates: List<X509Certificate>,
+    trustAnchors: Collection<X509Certificate>,
+    now: Instant,
+    refusalReason: LoteRefusalReason,
+) {
+    val anchorEncodedSet = trustAnchors.map { it.encoded.contentHashCode() to it.encoded }
+    val isAnchor: (X509Certificate) -> Boolean = { candidate ->
+        val hash = candidate.encoded.contentHashCode()
+        anchorEncodedSet.any { (h, bytes) -> h == hash && bytes.contentEquals(candidate.encoded) }
+    }
+
+    // Build path [leaf, ...intermediates excluding any cert that is itself a trust anchor]
+    val pathCerts = mutableListOf(leaf)
+    for (intermediate in intermediates) {
+        if (isAnchor(intermediate)) break
+        if (intermediate.basicConstraints < 0) {
+            throw LoteVerificationException(refusalReason, "intermediate certificate is not a CA")
+        }
+        intermediate.keyUsage?.let { ku ->
+            if (!ku[5]) {
+                throw LoteVerificationException(refusalReason, "intermediate CA lacks keyCertSign")
+            }
+        }
+        pathCerts += intermediate
+    }
+
+    // Also verify every trust anchor is valid at `now` if it is a CA anchor.
+    val validAnchors = trustAnchors.filter { anchor ->
+        runCatching { anchor.checkValidity(Date.from(now)) }.isSuccess
+    }
+    if (validAnchors.isEmpty()) {
+        throw LoteVerificationException(refusalReason, "no trust anchor is valid at $now")
+    }
+
+    val certFactory = CertificateFactory.getInstance("X.509")
+    val certPath = certFactory.generateCertPath(pathCerts)
+    val pkixParams = PKIXParameters(validAnchors.map { TrustAnchor(it, null) }.toSet()).apply {
+        isRevocationEnabled = false
+        date = Date.from(now)
+    }
+    try {
+        CertPathValidator.getInstance("PKIX").validate(certPath, pkixParams)
+    } catch (failure: Exception) {
+        throw LoteVerificationException(refusalReason, "PKIX certificate path validation failed", failure)
+    }
+}
+
+private fun decodeJwsSegment(segment: String, reason: LoteRefusalReason): ByteArray = try {
+    decodeB64(segment)
+} catch (failure: Exception) {
+    throw LoteVerificationException(reason, "invalid base64url segment", failure)
+}
+
+private fun decodeStdBase64(value: String, reason: LoteRefusalReason): ByteArray = try {
+    STD_B64_DECODER.decode(value)
+} catch (failure: Exception) {
+    throw LoteVerificationException(reason, "invalid base64 certificate encoding", failure)
+}
+
+private fun parseJsonObject(bytes: ByteArray, reason: LoteRefusalReason): ObjectNode {
+    val node = try {
+        JSON.readTree(bytes.copyOf())
+    } catch (failure: Exception) {
+        throw LoteVerificationException(reason, "malformed JSON", failure)
+    }
+    if (!node.isObject) {
+        throw LoteVerificationException(reason, "expected JSON object")
+    }
+    return node as ObjectNode
+}
+
+private fun requiredObject(parent: ObjectNode, field: String): ObjectNode {
+    val child = parent[field]
+    if (child == null || !child.isObject) {
+        throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "missing or non-object field: $field")
+    }
+    return child as ObjectNode
+}
+
+private fun requiredString(parent: ObjectNode, field: String, reason: LoteRefusalReason): String {
+    val child = parent[field]
+    if (child == null || !child.isString || child.asString().isBlank()) {
+        throw LoteVerificationException(reason, "missing or blank string field: $field")
+    }
+    return child.asString()
+}
+
+private fun parseInstant(value: String, reason: LoteRefusalReason): Instant = try {
+    Instant.parse(value)
+} catch (failure: Exception) {
+    throw LoteVerificationException(reason, "invalid ISO-8601 timestamp: $value", failure)
+}
+
+private fun decodeCertArray(array: ArrayNode, reason: LoteRefusalReason): List<ByteArray> {
+    if (array.size() == 0) {
+        throw LoteVerificationException(reason, "certificate array must not be empty")
+    }
+    return (0 until array.size()).map { idx ->
+        val item = array[idx]
+        if (!item.isString) {
+            throw LoteVerificationException(reason, "certificate[$idx] must be a base64 string")
+        }
+        decodeStdBase64(item.asString(), reason)
+    }
+}
+
+private fun derToLowSP1363(der: ByteArray, order: BigInteger, halfOrder: BigInteger, componentBytes: Int): ByteArray {
+    val sequence = ASN1Sequence.getInstance(der.copyOf())
+    require(sequence.size() == 2) { "invalid ASN.1 ECDSA signature" }
+    val r = ASN1Integer.getInstance(sequence.getObjectAt(0)).positiveValue
+    var s = ASN1Integer.getInstance(sequence.getObjectAt(1)).positiveValue
+    require(r.signum() > 0 && r < order && s.signum() > 0 && s < order) { "ECDSA signature out of curve order range" }
+    if (s > halfOrder) {
+        s = order.subtract(s)
+    }
+    return fixedUnsignedBytes(r, componentBytes) + fixedUnsignedBytes(s, componentBytes)
+}
+
+private fun checkLowSP1363(signature: ByteArray, order: BigInteger, halfOrder: BigInteger, componentBytes: Int) {
+    if (signature.size != componentBytes * 2) {
+        throw LoteVerificationException(
+            LoteRefusalReason.INVALID_SIGNATURE,
+            "expected ${componentBytes * 2}-byte P1363 ECDSA signature, got ${signature.size}",
+        )
+    }
+    val r = BigInteger(1, signature.copyOfRange(0, componentBytes))
+    val s = BigInteger(1, signature.copyOfRange(componentBytes, componentBytes * 2))
+    if (r.signum() <= 0 || r >= order || s.signum() <= 0 || s >= order) {
+        throw LoteVerificationException(LoteRefusalReason.INVALID_SIGNATURE, "ECDSA signature component out of range")
+    }
+    if (s > halfOrder) {
+        throw LoteVerificationException(LoteRefusalReason.NON_CANONICAL_SIGNATURE, "high-S ECDSA signature rejected")
+    }
+}
+
+private fun fixedUnsignedBytes(value: BigInteger, width: Int): ByteArray {
+    val raw = value.toByteArray()
+    return when {
+        raw.size == width -> raw
+        raw.size == width + 1 && raw[0] == 0.toByte() -> raw.copyOfRange(1, raw.size)
+        raw.size < width -> ByteArray(width - raw.size) + raw
+        else -> throw IllegalArgumentException("integer exceeds $width bytes")
+    }
+}

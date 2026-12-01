@@ -4257,6 +4257,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "attestation-status-multi-block-zlib" to ::testAttestationStatusMultiBlockZlib,
     "wallet-status-list-uri-canonical-list-1" to ::testWalletStatusListUriCanonicalList1,
     "kot08-error-hardening-strict-activation-zero-nonce-and-netty-timeout" to ::testKot08ErrorHardeningStrictActivationZeroNonceAndNettyTimeout,
+    "pid-batch-single-use-issuance" to ::runPidBatchIssuanceTests,
     "obligation-map" to ::testObligationMap,
 )
 

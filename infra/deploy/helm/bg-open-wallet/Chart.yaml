@@ -1,0 +1,16 @@
+apiVersion: v2
+name: bg-open-wallet
+description: Production Helm chart for the Bulgarian Open Wallet (BGOW) EUDI Wallet sovereign deployment
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - eudi-wallet
+  - bg-open-wallet
+  - eidas2
+  - spiffe
+  - pkcs11
+maintainers:
+  - name: BG Open Wallet Platform Engineering
+    email: platform@wallet.egov.bg

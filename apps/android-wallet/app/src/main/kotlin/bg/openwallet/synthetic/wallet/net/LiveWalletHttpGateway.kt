@@ -61,7 +61,7 @@ internal interface LivePresentationAuthorization {
 }
 
 /** Owns the Live interface. Missing operations refuse explicitly and this gateway holds no demo provider. */
-internal class LiveSyntheticHttpGateway(
+internal class LiveWalletHttpGateway(
     settings: LiveSettings,
     private val transport: LiveTransportPolicy,
     checkpoints: CatalogueCheckpointStore,

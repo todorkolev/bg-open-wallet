@@ -118,6 +118,18 @@ project(":svc-incident").projectDir = file("services/incident-orchestration")
 include(":svc-verifier")
 project(":svc-verifier").projectDir = file("services/verifier")
 
+include(":adp-notif")
+project(":adp-notif").projectDir = file("adapters/notifications")
+
+include(":adp-qtsp")
+project(":adp-qtsp").projectDir = file("adapters/qtsp")
+
+include(":adp-rp-regcert-ca")
+project(":adp-rp-regcert-ca").projectDir = file("adapters/rp-registration-ca")
+
+include(":svc-wus")
+project(":svc-wus").projectDir = file("services/wallet-unit-services")
+
 include(":verifier-local")
 project(":verifier-local").projectDir = file("integration/verifier")
 

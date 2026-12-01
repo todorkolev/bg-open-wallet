@@ -1787,8 +1787,16 @@ private fun testUpstreamStatusMultiBlockZlib() = Fixture("upstream-multiblock-zl
 fun main(args: Array<String>) {
     val selected = args.singleOrNull()
     try {
-        if (selected == null) TESTS.forEach { (name, test) -> test(); println("PASS $name") }
-        else (TESTS[selected] ?: error("unknown test: $selected"))().also { println("PASS $selected") }
+        when (selected) {
+            null -> {
+                TESTS.forEach { (name, test) -> test(); println("PASS $name") }
+                runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
+            }
+            "mdl-and-ehic-backend-issuance" -> {
+                runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
+            }
+            else -> (TESTS[selected] ?: error("unknown test: $selected"))().also { println("PASS $selected") }
+        }
     } finally { }
 }
 

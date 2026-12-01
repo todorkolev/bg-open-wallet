@@ -38,6 +38,8 @@ class WalletProviderConfig(
     val executionOverlay: String? = null,
     val verifierWalletProvisioning: VerifierWalletProvisioning? = null,
     val pidCleanupWorkloadKey: PublicKey? = null,
+    val syntheticWireHighCompat: Boolean = true,
+    val evaluatedAssurance: EvaluatedKeyAssurance? = null,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
@@ -46,6 +48,12 @@ class WalletProviderConfig(
     init {
         require(!wiaSigner.leafPublicKey.encoded.contentEquals(kaSigner.leafPublicKey.encoded)) {
             "WIA and KA signers must be distinct"
+        }
+        evaluatedAssurance?.let { assurance ->
+            require(
+                (assurance.keyStorage != KeyAssuranceLevel.HIGH &&
+                    assurance.userAuthentication != KeyAssuranceLevel.HIGH) || assurance.wscdCertified,
+            ) { "HIGH key assurance requires certified WSCD evidence" }
         }
         verifierWalletProvisioning?.let { provisioning ->
             require(executionOverlay == FULL_EXECUTION_OVERLAY && provisioning.runId == runId)
@@ -486,7 +494,16 @@ class WalletProviderService(
         return record
     }
 
-    fun issue(command: IssueCommand): IssuanceResult {
+    fun issueWithHardwareEvidence(command: IssueCommand, evidence: HardwareKeyEvidence): IssuanceResult {
+        val evaluated = KeyAssuranceEvaluator.evaluate(evidence, clock.instant())
+        return issue(command, evaluatedAssurance = evaluated)
+    }
+
+    fun issue(
+        command: IssueCommand,
+        evaluatedAssurance: EvaluatedKeyAssurance? = config.evaluatedAssurance,
+    ): IssuanceResult {
+        val resolvedAssurance = resolveKeyAssurance(evaluatedAssurance)
         requireId(command.processId, "WUA_BINDING_FAILED")
         if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
         val presentedHash = Encoding.sha256(command.unitAuthorization.toByteArray(StandardCharsets.US_ASCII))
@@ -565,7 +582,7 @@ class WalletProviderService(
                 WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations, wia.status.index,
             )
             requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
-            val ka = issueKa(targetKeys, nonce, now, kaStatus)
+            val ka = issueKa(targetKeys, nonce, now, kaStatus, resolvedAssurance)
             val process = IssuanceProcess(
                 command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
                 existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,
@@ -708,18 +725,36 @@ class WalletProviderService(
         )
     }
 
+    private fun resolveKeyAssurance(evaluatedAssurance: EvaluatedKeyAssurance?): Pair<String, String> {
+        if (evaluatedAssurance != null) {
+            if ((evaluatedAssurance.keyStorage == KeyAssuranceLevel.HIGH ||
+                    evaluatedAssurance.userAuthentication == KeyAssuranceLevel.HIGH) &&
+                !evaluatedAssurance.wscdCertified
+            ) {
+                throw WalletProviderException("WUA_UNVERIFIED_HIGH_ASSURANCE_REJECTED")
+            }
+            return evaluatedAssurance.keyStorage.wireValue to evaluatedAssurance.userAuthentication.wireValue
+        }
+        if (config.syntheticWireHighCompat) {
+            return KA_HIGH_ASSURANCE to KA_HIGH_ASSURANCE
+        }
+        throw WalletProviderException("WUA_KEY_ASSURANCE_EVIDENCE_REQUIRED")
+    }
+
     private fun issueKa(
         targetKeys: List<DeviceKey>,
         nonce: IssuerNonce,
         now: Instant,
         status: StatusReference,
+        resolvedAssurance: Pair<String, String>,
     ): IssuedKa {
+        val (keyStorageWire, userAuthWire) = resolvedAssurance
         val payload = Json.objectOf(
             "attested_keys" to targetKeys.joinToString(prefix = "[", postfix = "]") { it.publicKey.canonicalJson() },
             "certification" to Json.quote(config.certificationUri),
             "exp" to now.plus(Duration.ofMinutes(15)).epochSecond.toString(),
             "iat" to now.epochSecond.toString(),
-            "key_storage" to "[${Json.quote(KA_HIGH_ASSURANCE)}]",
+            "key_storage" to "[${Json.quote(keyStorageWire)}]",
             "key_storage_status" to Json.objectOf(
                 "exp" to status.expiresAt.epochSecond.toString(),
                 "status" to Json.objectOf(
@@ -730,7 +765,7 @@ class WalletProviderService(
                 ),
             ),
             "nonce" to Json.quote(nonce.nonce),
-            "user_authentication" to "[${Json.quote(KA_HIGH_ASSURANCE)}]",
+            "user_authentication" to "[${Json.quote(userAuthWire)}]",
         )
         val compact = sign(config.kaSigner, "key-attestation+jwt", payload)
         return IssuedKa(
@@ -777,6 +812,51 @@ class WalletProviderService(
     companion object {
         const val WIA_POP_HANDLE = "wallet-instance-pop"
         internal const val READINESS_TOTAL_TIMEOUT_MILLIS = 2_500L
+
+        fun productionConfig(
+            profileId: String,
+            clientId: String,
+            runId: String,
+            plannedTeardown: Instant,
+            statusRootNotAfter: Instant,
+            wiaStatusUri: String,
+            kaStatusUri: String,
+            certificationUri: String,
+            walletCertificationUri: String,
+            walletVersion: String,
+            walletLink: String,
+            wiaSigner: SignerBinding,
+            kaSigner: SignerBinding,
+            cleanupSigner: SignerBinding,
+            expectedIssuers: Map<IssuanceKind, String>,
+            issuerCallbackSecret: ByteArray,
+            executionOverlay: String? = null,
+            verifierWalletProvisioning: VerifierWalletProvisioning? = null,
+            pidCleanupWorkloadKey: PublicKey? = null,
+            evaluatedAssurance: EvaluatedKeyAssurance? = null,
+        ): WalletProviderConfig = WalletProviderConfig(
+            profileId = profileId,
+            clientId = clientId,
+            runId = runId,
+            plannedTeardown = plannedTeardown,
+            statusRootNotAfter = statusRootNotAfter,
+            wiaStatusUri = wiaStatusUri,
+            kaStatusUri = kaStatusUri,
+            certificationUri = certificationUri,
+            walletCertificationUri = walletCertificationUri,
+            walletVersion = walletVersion,
+            walletLink = walletLink,
+            wiaSigner = wiaSigner,
+            kaSigner = kaSigner,
+            cleanupSigner = cleanupSigner,
+            expectedIssuers = expectedIssuers,
+            issuerCallbackSecret = issuerCallbackSecret,
+            executionOverlay = executionOverlay,
+            verifierWalletProvisioning = verifierWalletProvisioning,
+            pidCleanupWorkloadKey = pidCleanupWorkloadKey,
+            syntheticWireHighCompat = false,
+            evaluatedAssurance = evaluatedAssurance,
+        )
     }
 
     private data class ReadinessProbe(val inFlight: AtomicBoolean, val call: () -> Boolean)

@@ -612,4 +612,6 @@
     <string name="connection_device_lock_required">Set a device screen lock before editing service connection settings.</string>
     <string name="connection_device_confirm_cancelled">Device confirmation was cancelled. Service connection settings were not changed.</string>
     <string name="full_demo_only">Sample data only</string>
+    <string name="iso18013_nfc_service_description">In-person document handover</string>
+    <string name="iso18013_nfc_aid_group_description">ISO/IEC 18013-5 NDEF handover</string>
 </resources>
