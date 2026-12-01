@@ -195,9 +195,19 @@ public struct WalletAppState {
     public internal(set) var runningOperations: Set<WalletOperation> = []
     public func isRunning(_ operation: WalletOperation = .general) -> Bool { runningOperations.contains(operation) }
 
-    public init(locale: WalletLocale = .en, mode: WalletMode = .demo) {
+    #if PRODUCTION_BUILD
+    public static let defaultMode: WalletMode = .live
+    #else
+    public static let defaultMode: WalletMode = .demo
+    #endif
+
+    public init(locale: WalletLocale = .en, mode: WalletMode = WalletAppState.defaultMode) {
         self.locale = locale
+        #if PRODUCTION_BUILD
+        self.mode = .live
+        #else
         self.mode = mode
+        #endif
     }
 }
 
@@ -240,6 +250,9 @@ public final class WalletViewModel {
     }
 
     public func changeMode(_ mode: WalletMode) async {
+        #if PRODUCTION_BUILD
+        guard mode == .live else { return }
+        #endif
         guard state.mode != mode else { return }
         let previous = gateway
         revision += 1
@@ -334,6 +347,22 @@ public final class WalletViewModel {
         if state.membershipProgress?.pending == false { state.membershipProgress = nil }
     }
 
+    public func confirmPaymentWithDevice(
+        review: PaymentReview,
+        authKind: PaymentDeviceAuthKind,
+        authorization: WalletDeviceEvidence,
+        unsignedConfirmed: Bool = false
+    ) async -> PaymentAuthorization? {
+        await perform {
+            try await $0.confirmPaymentWithDevice(
+                review: review,
+                authKind: authKind,
+                authorization: authorization,
+                unsignedConfirmed: unsignedConfirmed
+            )
+        }
+    }
+
     public func clearSession() async {
         revision += 1
         cancelAll()
@@ -396,7 +425,11 @@ public final class WalletViewModel {
         state.runningOperations.removeAll()
     }
 
+    #if PRODUCTION_BUILD
+    private var gateway: any WalletFlowGateway { live }
+    #else
     private var gateway: any WalletFlowGateway { state.mode == .demo ? demo : live }
+    #endif
 
     private func clearConsent(keepIssue: Bool = false) {
         state.disclosure = nil

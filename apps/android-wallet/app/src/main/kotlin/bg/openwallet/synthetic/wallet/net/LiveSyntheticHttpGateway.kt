@@ -22,6 +22,7 @@ import java.time.format.DateTimeParseException
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
@@ -85,6 +86,7 @@ internal class LiveSyntheticHttpGateway(
             }
         }
     }
+    private val presentationLock = Mutex()
     private var activePresentation: String? = null
     private val activationLock get() = activationStore.lock
     private var inactiveProgress = ActivationProgress(WalletUnitActivationState.INSTALLED)
@@ -321,18 +323,30 @@ internal class LiveSyntheticHttpGateway(
     override suspend fun requestDisclosure(scenario: RequestScenario): DisclosureRequest {
         if (scenario != RequestScenario.STANDARD) unavailable()
         val authorizer = presentationAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-        val ref = authorizer.requestReference().presentationId()
-        val request = fetchPresentation(ref)
-        val result = try { authorizer.admit(ref, request) } finally { request.fill(0) }
-        activePresentation = ref.takeIf { result is DisclosureRequest.Consent }
-        return result
+        return presentationLock.withLock {
+            val ref = authorizer.requestReference().presentationId()
+            val request = fetchPresentation(ref)
+            val result = try { authorizer.admit(ref, request) } finally { request.fill(0) }
+            activePresentation = ref.takeIf { result is DisclosureRequest.Consent }
+            result
+        }
     }
 
     override suspend fun allowDisclosure(requestId: String, claims: Set<String>): DisclosureResult {
-        val ref = activePresentation ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val ref = presentationLock.withLock {
+            val current = activePresentation ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            activePresentation = null
+            current
+        }
         val authorizer = requireNotNull(presentationAuthorization)
-        val response = authorizer.encrypt(requestId, claims)
-        activePresentation = null
+        val response = try {
+            authorizer.encrypt(requestId, claims)
+        } catch (failure: Exception) {
+            withContext(NonCancellable) {
+                runCatching { authorizer.deny(requestId) }
+            }
+            throw failure
+        }
         try {
             submitPresentation(ref, response.compactJwe)
             return response
@@ -343,7 +357,9 @@ internal class LiveSyntheticHttpGateway(
     }
 
     override suspend fun denyDisclosure(requestId: String) {
-        activePresentation = null
+        presentationLock.withLock {
+            activePresentation = null
+        }
         presentationAuthorization?.deny(requestId)
     }
 
@@ -961,6 +977,7 @@ internal class LiveSyntheticHttpGateway(
         pin.fill('0')
         unavailable()
     }
+    override suspend fun confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind, unsignedConfirmed: Boolean): PaymentAuthorization = unavailable()
     override suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus) = unavailable()
     override suspend fun cancelPayment(reviewId: String) = Unit
     override suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray) {
@@ -980,7 +997,11 @@ internal class LiveSyntheticHttpGateway(
         passphrase.fill('0')
         unavailable()
     }
-    override suspend fun clearFullSession() { activePresentation = null }
+    override suspend fun clearFullSession() {
+        presentationLock.withLock {
+            activePresentation = null
+        }
+    }
 
     private companion object {
         // The membership issuer accepts access tokens with a lifetime of at most 15 minutes.

@@ -76,6 +76,21 @@ public enum WalletEncoding {
         try requireContract(value.unicodeScalars.allSatisfy(visibleASCII.contains), "\(field) is not visible ASCII")
     }
 
+    /// Validates UTF-8 claim text values (such as Cyrillic names and addresses):
+    /// NFC-normalized, bounded UTF-8 byte length, non-blank, and free of C0/DEL/C1 control characters and line separators.
+    public static func requireClaimText(_ value: String, bytes: ClosedRange<Int>, field: String) throws {
+        let encoded = Data(value.utf8)
+        try requireContract(bytes.contains(encoded.count), "\(field) length is out of range")
+        let nfc = value.precomposedStringWithCanonicalMapping
+        try requireContract(value.utf8.elementsEqual(nfc.utf8), "\(field) is not NFC normalized")
+        try requireContract(!value.trimmingCharacters(in: .whitespaces).isEmpty, "\(field) is blank")
+        try requireContract(value.unicodeScalars.allSatisfy { scalar in
+            let code = scalar.value
+            return !(0x00...0x1f).contains(code) && !(0x7f...0x9f).contains(code) &&
+                code != 0x2028 && code != 0x2029
+        }, "\(field) contains forbidden control characters")
+    }
+
     public static func requireUTCSeconds(_ value: String) throws {
         let expression = try NSRegularExpression(pattern: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"#)
         let range = NSRange(value.startIndex..<value.endIndex, in: value)

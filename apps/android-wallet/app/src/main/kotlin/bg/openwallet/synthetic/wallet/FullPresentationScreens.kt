@@ -1,67 +1,43 @@
 package bg.openwallet.synthetic.wallet
 
-import android.app.Activity
 import android.app.KeyguardManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import bg.openwallet.synthetic.wallet.zkp.PredicateProofDetails
@@ -232,38 +208,23 @@ internal fun PredicateScreen(
 @Composable
 internal fun PaymentScreen(
     modifier: Modifier,
-    wallet: WalletSnapshot,
+    signingPrompt: PlatformSigningPrompt,
     actions: FullActions,
-    mode: ConnectionMode,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
     val confirmTitle = stringResource(R.string.full_payment)
+    val confirmSubtitle = stringResource(R.string.full_payment_device_subtitle)
     var type by remember { mutableStateOf(PaymentType.PAYMENT) }
     var review by remember { mutableStateOf<PaymentReview?>(null) }
     var unsignedConfirmed by remember { mutableStateOf(false) }
-    var pin by remember { mutableStateOf("") }
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var pinMismatch by remember { mutableStateOf(false) }
     var deviceLockRequired by remember { mutableStateOf(false) }
     var deviceConfirmCancelled by remember { mutableStateOf(false) }
-    var stagedPin by remember { mutableStateOf<CharArray?>(null) }
     var authorization by remember { mutableStateOf<PaymentAuthorization?>(null) }
     var accepted by remember { mutableStateOf(false) }
     val pending = review
-    val operational = wallet.activation.state == WalletUnitActivationState.OPERATIONAL
-    val needsPinSetup = operational && mode == ConnectionMode.DEMO && !wallet.hasPaymentPin
-    val pinProblem = (actions.problem as? FullFlowProblem.Operation)?.reason?.takeIf {
-        it in setOf(FullIssue.MISSING_FACTOR, FullIssue.INVALID_PIN, FullIssue.PIN_LOCKED)
-    }
 
-    fun clearStagedPin() {
-        stagedPin?.fill('0')
-        stagedPin = null
-    }
-
-    fun submitAuthorization(activeReview: PaymentReview, supplied: CharArray) {
+    fun submitDeviceAuthorization(activeReview: PaymentReview, authKind: PaymentDeviceAuthKind) {
         val confirmedUnsigned = unsignedConfirmed
         actions.run(
             onDone = {
@@ -279,33 +240,7 @@ internal fun PaymentScreen(
                 }
             },
         ) {
-            try {
-                authorizePayment(activeReview, true, supplied, confirmedUnsigned)
-            } finally {
-                supplied.fill('0')
-            }
-        }
-    }
-
-    val confirmDevice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        val supplied = stagedPin
-        stagedPin = null
-        val activeReview = review
-        if (response.resultCode == Activity.RESULT_OK && supplied != null && activeReview != null) {
-            deviceConfirmCancelled = false
-            submitAuthorization(activeReview, supplied)
-        } else {
-            supplied?.fill('0')
-            if (activeReview != null) deviceConfirmCancelled = true
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            pin = ""
-            newPin = ""
-            confirmPin = ""
-            clearStagedPin()
+            confirmPaymentWithDevice(activeReview, authKind, confirmedUnsigned)
         }
     }
 
@@ -326,166 +261,120 @@ internal fun PaymentScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        val contentModifier = if (needsPinSetup) Modifier.weight(1f).imePadding() else Modifier.weight(1f)
-        ScreenContent(contentModifier, verticalSpacing = 14.dp) {
+        ScreenContent(Modifier.weight(1f), verticalSpacing = 14.dp) {
             ScreenHeading(R.string.full_payment, R.string.full_payment_intro)
             FullProblem(actions)
-            if (deviceLockRequired) BodyText(R.string.payment_device_lock_required)
+            if (deviceLockRequired) Notice(R.string.device_security_inactive, R.string.payment_device_lock_required, "payment_device_lock_notice")
             if (deviceConfirmCancelled) BodyText(R.string.payment_device_confirm_cancelled)
-            if (needsPinSetup) {
+            val response = authorization
+            if (response != null || accepted) {
                 InfoGroup {
-                    SectionHeading(R.string.pin_setup_title)
-                    BodyText(R.string.pin_setup_body)
-                    PaymentPinField(
-                        pin = newPin,
-                        onValue = { newPin = it; pinMismatch = false },
-                        tag = "payment_pin_new",
-                        label = R.string.pin_new_label,
-                        enabled = !actions.busy,
-                        imeAction = ImeAction.Next,
-                    )
-                    PaymentPinField(
-                        pin = confirmPin,
-                        onValue = { confirmPin = it; pinMismatch = false },
-                        tag = "payment_pin_confirm",
-                        label = R.string.pin_confirm_label,
-                        supporting = R.string.pin_mismatch.takeIf { pinMismatch },
-                        isError = pinMismatch,
-                        enabled = !actions.busy,
-                        imeAction = ImeAction.Done,
-                    )
-                    ActionButton(
-                        R.string.pin_save,
-                        "payment_pin_save",
-                        enabled = !actions.busy && newPin.length == 6 && confirmPin.length == 6,
-                    ) {
-                        if (newPin != confirmPin) {
-                            pinMismatch = true
-                            confirmPin = ""
-                        } else {
-                            val chosen = newPin.toCharArray()
-                            newPin = ""
-                            confirmPin = ""
-                            pinMismatch = false
-                            actions.run {
-                                try {
-                                    configurePaymentPin(null, chosen)
-                                } finally {
-                                    chosen.fill('0')
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                val response = authorization
-                if (response != null || accepted) {
-                    InfoGroup {
-                        SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
-                        if (SYNTHETIC_UI) BodyText(R.string.full_payment_boundary)
-                        if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
-                    }
-                    if (SYNTHETIC_UI && response != null) {
-                        ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
-                            actions.run({
-                                accepted = true
-                                authorization = null
-                            }) { acceptPayment(response, PaymentStatus.CURRENT) }
-                        }
-                    }
-                    val waitingSimulate = SYNTHETIC_UI && response != null && !accepted
-                    ActionButton(R.string.done, "payment_done", !actions.busy, secondary = waitingSimulate, onClick = onDone)
-                    ActionButton(R.string.payment_new_transaction, "payment_new", !actions.busy, secondary = true) {
-                        resetOutcome()
-                    }
-                }
-                if (pending == null && response == null && !accepted) {
-                    GroupSurface {
-                        Column(Modifier.selectableGroup()) {
-                            PaymentType.entries.forEachIndexed { index, candidate ->
-                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                                RadioRow(
-                                    title = stringResource(candidate.label()),
-                                    selected = type == candidate,
-                                    tag = "payment_type_${candidate.name.lowercase(Locale.ROOT)}",
-                                    enabled = !actions.busy,
-                                ) {
-                                    type = candidate
-                                    accepted = false
-                                }
-                            }
-                        }
-                    }
-                    ActionButton(R.string.full_payment_review, "payment_review", !actions.busy) { start(PaymentScenario.SIGNED) }
-                    if (SYNTHETIC_UI) ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
-                    if (SYNTHETIC_UI) ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
-                } else if (pending != null) {
-                    InfoGroup {
-                        SectionHeading(pending.type.label())
-                        TransactionFields(pending.payload)
-                    }
+                    SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
                     if (SYNTHETIC_UI) BodyText(R.string.full_payment_boundary)
-                    if (pending.unsigned) {
-                        Notice(R.string.full_payment_unsigned, R.string.full_payment_warning, "payment_unsigned_warning")
-                        GroupSurface {
-                            CheckRow(stringResource(R.string.full_payment_ack), "", unsignedConfirmed, "payment_unsigned_confirm", !actions.busy) {
-                                unsignedConfirmed = it
+                    if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
+                }
+                if (SYNTHETIC_UI && response != null) {
+                    ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
+                        actions.run({
+                            accepted = true
+                            authorization = null
+                        }) { acceptPayment(response, PaymentStatus.CURRENT) }
+                    }
+                }
+                val waitingSimulate = SYNTHETIC_UI && response != null && !accepted
+                ActionButton(R.string.done, "payment_done", !actions.busy, secondary = waitingSimulate, onClick = onDone)
+                ActionButton(R.string.payment_new_transaction, "payment_new", !actions.busy, secondary = true) {
+                    resetOutcome()
+                }
+            }
+            if (pending == null && response == null && !accepted) {
+                GroupSurface {
+                    Column(Modifier.selectableGroup()) {
+                        PaymentType.entries.forEachIndexed { index, candidate ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                            RadioRow(
+                                title = stringResource(candidate.label()),
+                                selected = type == candidate,
+                                tag = "payment_type_${candidate.name.lowercase(Locale.ROOT)}",
+                                enabled = !actions.busy,
+                            ) {
+                                type = candidate
+                                accepted = false
                             }
                         }
                     }
-                    PaymentPinField(
-                        pin = pin,
-                        onValue = {
-                            pin = it
-                            deviceConfirmCancelled = false
-                            if (pinProblem != null) actions.clearIssue()
-                        },
-                        tag = "payment_pin",
-                        supporting = pinProblem?.label(),
-                        isError = pinProblem != null,
-                        enabled = !actions.busy,
-                    )
-                    TechnicalDetails("payment_technical_details") {
-                        InfoField(R.string.full_payload_id, pending.id, "payment_transaction_id")
+                }
+                ActionButton(R.string.full_payment_review, "payment_review", !actions.busy) { start(PaymentScenario.SIGNED) }
+                if (SYNTHETIC_UI) ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
+                if (SYNTHETIC_UI) ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
+            } else if (pending != null) {
+                InfoGroup {
+                    SectionHeading(pending.type.label())
+                    TransactionFields(pending.payload)
+                }
+                if (SYNTHETIC_UI) BodyText(R.string.full_payment_boundary)
+                if (pending.unsigned) {
+                    Notice(R.string.full_payment_unsigned, R.string.full_payment_warning, "payment_unsigned_warning")
+                    GroupSurface {
+                        CheckRow(stringResource(R.string.full_payment_ack), "", unsignedConfirmed, "payment_unsigned_confirm", !actions.busy) {
+                            unsignedConfirmed = it
+                        }
                     }
+                }
+                InfoGroup(Modifier.testTag("payment_device_auth_info")) {
+                    DetailRow(R.drawable.ic_lock, R.string.device_security_heading, R.string.full_payment_device_subtitle)
+                }
+                TechnicalDetails("payment_technical_details") {
+                    InfoField(R.string.full_payload_id, pending.id, "payment_transaction_id")
                 }
             }
         }
-        if (pending != null && !needsPinSetup) Surface(tonalElevation = 2.dp) {
-            val canConfirm = !actions.busy && pin.length == 6 && (!pending.unsigned || unsignedConfirmed)
+        if (pending != null) Surface(tonalElevation = 2.dp) {
+            val canConfirm = !actions.busy && (!pending.unsigned || unsignedConfirmed)
             fun onCancelClick() {
-                pin = ""
-                clearStagedPin()
                 unsignedConfirmed = false
+                deviceLockRequired = false
                 deviceConfirmCancelled = false
                 actions.run({ review = null }) { cancelPayment(pending.id) }
             }
             fun onConfirmClick() {
-                val supplied = pin.toCharArray()
-                pin = ""
+                if (actions.busy) return
                 deviceLockRequired = false
                 deviceConfirmCancelled = false
-                val prompt = paymentDevicePrompt(context.getSystemService(KeyguardManager::class.java), confirmTitle)
-                when {
-                    prompt != null -> {
-                        clearStagedPin()
-                        stagedPin = supplied
-                        confirmDevice.launch(prompt)
+                val keyguard = context.getSystemService(KeyguardManager::class.java)
+                if (keyguard?.isDeviceSecure == true) {
+                    signingPrompt.authenticateDevice(confirmTitle, confirmSubtitle) { outcome ->
+                        val activeReview = review
+                        when (outcome) {
+                            is DeviceAuthOutcome.Authenticated -> {
+                                if (activeReview != null) submitDeviceAuthorization(activeReview, outcome.kind)
+                            }
+                            DeviceAuthOutcome.LockScreenRequired -> {
+                                if (SYNTHETIC_UI && activeReview != null) {
+                                    submitDeviceAuthorization(activeReview, PaymentDeviceAuthKind.DEVICE_CREDENTIAL)
+                                } else {
+                                    deviceLockRequired = true
+                                }
+                            }
+                            DeviceAuthOutcome.Cancelled -> {
+                                if (activeReview != null) deviceConfirmCancelled = true
+                            }
+                        }
                     }
-                    SYNTHETIC_UI -> submitAuthorization(pending, supplied)
-                    else -> {
-                        supplied.fill('0')
-                        deviceLockRequired = true
-                    }
+                } else if (SYNTHETIC_UI) {
+                    // Seamless headless emulator fallback without a configured lock screen.
+                    submitDeviceAuthorization(pending, PaymentDeviceAuthKind.DEVICE_CREDENTIAL)
+                } else {
+                    deviceLockRequired = true
                 }
             }
             BoxWithConstraints(
-                Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
                 if (maxWidth < 230.dp || LocalDensity.current.fontScale > 1.6f) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ActionButton(R.string.cancel, "payment_cancel", !actions.busy, secondary = true, onClick = ::onCancelClick)
-                        ActionButton(R.string.full_payment_authorize, "payment_authorize", canConfirm, onClick = ::onConfirmClick)
+                        ActionButton(R.string.full_payment_confirm_device, "payment_authorize", canConfirm, onClick = ::onConfirmClick)
                     }
                 } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ActionButton(
@@ -493,7 +382,7 @@ internal fun PaymentScreen(
                         modifier = Modifier.weight(1f), onClick = ::onCancelClick,
                     )
                     ActionButton(
-                        R.string.full_payment_authorize, "payment_authorize", canConfirm,
+                        R.string.full_payment_confirm_device, "payment_authorize", canConfirm,
                         modifier = Modifier.weight(1f), onClick = ::onConfirmClick,
                     )
                 }
@@ -501,10 +390,6 @@ internal fun PaymentScreen(
         }
     }
 }
-
-@Suppress("DEPRECATION")
-private fun paymentDevicePrompt(keyguard: KeyguardManager?, title: String) =
-    keyguard?.createConfirmDeviceCredentialIntent(title, null)
 
 @Composable
 private fun TransactionFields(fields: Map<*, *>) {
@@ -597,98 +482,4 @@ private fun PaymentType.label() = when (this) {
     PaymentType.LOGIN_RISK -> R.string.full_payment_login
     PaymentType.ACCOUNT_ACCESS -> R.string.full_payment_account
     PaymentType.E_MANDATE -> R.string.full_payment_mandate
-}
-
-@Composable
-internal fun PaymentPinField(
-    pin: String,
-    onValue: (String) -> Unit,
-    tag: String,
-    @StringRes label: Int = R.string.full_pin,
-    @StringRes supporting: Int? = null,
-    isError: Boolean = false,
-    enabled: Boolean = true,
-    imeAction: ImeAction = ImeAction.Done,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val labelText = stringResource(label)
-    val progressText = stringResource(R.string.pin_digits_entered, pin.length)
-    val scheme = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            labelText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isError) scheme.error else scheme.onSurface,
-        )
-        BasicTextField(
-            value = pin,
-            onValueChange = { if (it.length <= 6 && it.all { char -> char in '0'..'9' }) onValue(it) },
-            modifier = Modifier.fillMaxWidth().testTag(tag)
-                .onFocusChanged { focused = it.isFocused }
-                .semantics {
-                    contentDescription = labelText
-                    stateDescription = progressText
-                },
-            enabled = enabled,
-            singleLine = true,
-            textStyle = TextStyle(color = Color.Transparent),
-            cursorBrush = SolidColor(Color.Transparent),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                autoCorrectEnabled = false,
-                imeAction = imeAction,
-            ),
-            keyboardActions = keyboardActions,
-            decorationBox = { innerTextField ->
-                Box(Modifier.fillMaxWidth()) {
-                    Box(Modifier.size(1.dp).alpha(0f)) { innerTextField() }
-                    Row(
-                        Modifier.fillMaxWidth().clearAndSetSemantics {},
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        repeat(6) { index ->
-                            val filled = index < pin.length
-                            val active = focused && (index == pin.length || (pin.length == 6 && index == 5))
-                            val borderColor = when {
-                                isError -> scheme.error
-                                active -> scheme.primary
-                                filled -> scheme.primary.copy(alpha = 0.65f)
-                                else -> scheme.outline
-                            }
-                            val cellFill = when {
-                                active -> scheme.primaryContainer.copy(alpha = 0.35f)
-                                else -> scheme.surfaceContainerLowest
-                            }
-                            Box(
-                                Modifier.weight(1f).height(54.dp)
-                                    .background(cellFill, RoundedCornerShape(12.dp))
-                                    .border(if (active) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (filled) {
-                                    Box(
-                                        Modifier.size(12.dp).background(
-                                            if (isError) scheme.error else scheme.onSurface,
-                                            CircleShape,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-        )
-        supporting?.let { message ->
-            Text(
-                stringResource(message),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) scheme.error else scheme.onSurfaceVariant,
-            )
-        }
-    }
 }

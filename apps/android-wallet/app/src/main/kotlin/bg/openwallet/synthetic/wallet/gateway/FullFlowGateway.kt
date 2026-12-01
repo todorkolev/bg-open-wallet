@@ -22,6 +22,9 @@ internal interface FullFlowGateway {
     suspend fun authorizePayment(
         review: PaymentReview, possession: Boolean, pin: CharArray, unsignedConfirmed: Boolean,
     ): PaymentAuthorization
+    suspend fun confirmPaymentWithDevice(
+        review: PaymentReview, authKind: PaymentDeviceAuthKind, unsignedConfirmed: Boolean,
+    ): PaymentAuthorization
     suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus)
     suspend fun cancelPayment(reviewId: String)
     suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray)
@@ -75,6 +78,10 @@ internal enum class PaymentType(val urn: String) {
 }
 internal enum class PaymentScenario { SIGNED, UNSIGNED, INVALID_SIGNATURE }
 internal enum class PaymentStatus { CURRENT, STALE, UNKNOWN }
+internal enum class PaymentDeviceAuthKind(val amrValue: String) {
+    BIOMETRIC("bio"),
+    DEVICE_CREDENTIAL("pin"),
+}
 internal data class PaymentReview(
     val id: String,
     val type: PaymentType,

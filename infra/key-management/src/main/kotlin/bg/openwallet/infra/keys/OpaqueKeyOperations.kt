@@ -54,7 +54,32 @@ class KeyBrokerRefusalException internal constructor(
     cause: Throwable? = null,
 ) : IllegalStateException("key broker refused: ${reason.name}", cause)
 
-data class Approval(val role: String, val subject: String)
+data class Approval(
+    val role: String,
+    val subject: String,
+    val proof: String = "",
+) {
+    init {
+        require(role.isNotBlank() && role.length <= 64 && role.none(Char::isISOControl)) {
+            "invalid approval role"
+        }
+        require(subject.isNotBlank() && subject.length <= 256 && subject.none(Char::isISOControl)) {
+            "invalid approval subject"
+        }
+        require(proof.length <= 4096 && proof.none(Char::isISOControl)) {
+            "invalid approval proof"
+        }
+    }
+}
+
+fun approvalSigningPayload(action: String, domain: String, keyId: String, role: String, subject: String): ByteArray =
+    "BGOW-KEY-APPROVAL-V1\n$action\n$domain\n$keyId\n$role\n$subject".toByteArray(Charsets.UTF_8)
+
+/** Optional fast-path check allowing the RPC listener to reject unauthorized wrap/unwrap peers before buffering large payloads. */
+interface PreReadWrapAuthorizer {
+    fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
+    fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String)
+}
 
 class OpaqueSignature internal constructor(
     val keyVersionId: String,

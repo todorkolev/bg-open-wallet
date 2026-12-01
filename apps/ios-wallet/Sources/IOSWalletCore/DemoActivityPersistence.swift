@@ -5,10 +5,15 @@ extension SyntheticDemoGateway {
 
     func updateVault(_ kind: ActivityKind, _ disposition: MigrationDisposition = .success, reason: String? = nil,
                      transactionID: String? = nil, _ change: (inout DemoVault) -> Void) throws {
-        let entry = try activity(kind, disposition, reason: reason, transactionID: transactionID)
+        try updateVault(activities: [(kind, disposition, reason, transactionID)], change)
+    }
+
+    func updateVault(activities: [(kind: ActivityKind, disposition: MigrationDisposition, reason: String?, transactionID: String?)],
+                     _ change: (inout DemoVault) -> Void) throws {
+        let entries = try activities.map { try activity($0.kind, $0.disposition, reason: $0.reason, transactionID: $0.transactionID) }
         var next = vault
         change(&next)
-        next.pendingActivity = (vault.pendingActivity ?? []) + [entry]
+        next.pendingActivity = (vault.pendingActivity ?? []) + entries
         try saveVault(next)
 
         // The vault already committed. Keep the receipt in its outbox until history accepts it.

@@ -82,6 +82,18 @@ class OnlineRequestBuilder(
             "typ" to "oauth-authz-req+jwt",
             "x5c" to credentials.chainWithoutRoot.map(B64_STANDARD::encodeToString),
         )
+        val responseX = agreement?.x ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineX))
+        val responseY = agreement?.y ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineY))
+        val responseEncryptionJwkThumbprint = sha256(
+            CanonicalJson.bytes(
+                linkedMapOf(
+                    "crv" to "P-256",
+                    "kty" to "EC",
+                    "x" to responseX,
+                    "y" to responseY,
+                ),
+            ),
+        )
         val clientMetadata = linkedMapOf<String, Any?>(
             "encrypted_response_enc_values_supported" to listOf("A256GCM", "A128GCM"),
             "jwks" to mapOf(
@@ -92,8 +104,8 @@ class OnlineRequestBuilder(
                         "kid" to responseKid,
                         "kty" to "EC",
                         "use" to "enc",
-                        "x" to (agreement?.x ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineX))),
-                        "y" to (agreement?.y ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineY))),
+                        "x" to responseX,
+                        "y" to responseY,
                     ),
                 ),
             ),
@@ -142,6 +154,7 @@ class OnlineRequestBuilder(
             now,
             Instant.ofEpochSecond(expiresAt),
             agreement,
+            responseEncryptionJwkThumbprint,
         )
     }
 

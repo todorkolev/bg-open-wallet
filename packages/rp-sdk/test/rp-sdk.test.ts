@@ -195,3 +195,125 @@ test("takeResult enforces claim allowlist and freezes VERIFIER_STATES", async ()
   assert.equal(consumed, 0);
   void subject;
 });
+
+test("RpVerifierClient validates StartResponse, rejects duplicate active requestId, caps far-future expiresAt and bounds map size", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  let nextStart: unknown = {
+    requestId: "req-1",
+    expiresAt: "2099-01-01T00:00:00Z",
+    engagement: "openid4vp://?request_uri=https://rp.example.test/req-1",
+  };
+  let createCalls = 0;
+  const active = new Set<string>();
+  const transport: VerifierTransport = {
+    async start() { return nextStart as any; },
+    async takeResult(requestId) {
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  };
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create(requestId) { createCalls += 1; active.add(requestId); },
+    consume(requestId) { active.delete(requestId); },
+    isActive(requestId) { return active.has(requestId); },
+  };
+  const client = new RpVerifierClient(transport, guard, () => now);
+  const ageReq: StartRequest = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
+
+  // Invalid StartResponse shapes must be rejected before guard.create.
+  for (const invalid of [
+    null,
+    { requestId: "", expiresAt: "2026-08-22T22:05:00Z", engagement: "openid4vp://" },
+    { requestId: "   ", expiresAt: "2026-08-22T22:05:00Z", engagement: "openid4vp://" },
+    { requestId: "req-bad-exp", expiresAt: "not-a-date", engagement: "openid4vp://" },
+    { requestId: "req-no-eng", expiresAt: "2026-08-22T22:05:00Z", engagement: "" },
+  ]) {
+    nextStart = invalid;
+    await assert.rejects(client.start(ageReq), /START_RESPONSE_REJECTED/);
+  }
+  assert.equal(createCalls, 0);
+
+  // Valid start with far-future expiresAt must be accepted, duplicate active requestId rejected.
+  nextStart = {
+    requestId: "req-pin",
+    expiresAt: "2099-01-01T00:00:00Z",
+    engagement: "openid4vp://?request_uri=https://rp.example.test/req-pin",
+  };
+  await client.start(ageReq);
+  assert.equal(createCalls, 1);
+  await assert.rejects(client.start(ageReq), /DUPLICATE_REQUEST_BINDING_REJECTED/);
+  assert.equal(createCalls, 1);
+
+  // Far-future expiresAt must be capped at requestTtlSeconds + resultTtlSeconds (1200s), not year 2099.
+  now += 1_200_000;
+  await assert.rejects(client.takeResult("req-pin"), /RESULT_BINDING_REJECTED/);
+
+  // Capacity bound (4,096) fails closed when full and recovers after expiration eviction.
+  const capGuard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() {},
+  };
+  let seq = 0;
+  const capClient = new RpVerifierClient({
+    async start() {
+      seq += 1;
+      return {
+        requestId: `cap-${seq}`,
+        expiresAt: new Date(now + 300_000).toISOString(),
+        engagement: `openid4vp://?id=${seq}`,
+      };
+    },
+    async takeResult(requestId) {
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  }, capGuard, () => now);
+
+  for (let i = 0; i < 4_096; i++) {
+    await capClient.start(ageReq);
+  }
+  await assert.rejects(capClient.start(ageReq), /SESSION_GUARD_CAPACITY_EXCEEDED/);
+  now += 1_200_000;
+  const afterEviction = await capClient.start(ageReq);
+  assert.equal(afterEviction.requestId, `cap-${seq}`);
+});
+
+test("RpVerifierClient guards concurrent takeResult calls against TOCTOU replay", async () => {
+  let takeCalls = 0;
+  let consumeCalls = 0;
+  let releaseTake!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseTake = resolve; });
+  const active = new Set<string>();
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create(requestId) { active.add(requestId); },
+    consume(requestId) { consumeCalls += 1; active.delete(requestId); },
+    isActive(requestId) { return active.has(requestId); },
+  };
+  const transport: VerifierTransport = {
+    async start() {
+      return {
+        requestId: "req-race",
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        engagement: "openid4vp://?id=req-race",
+      };
+    },
+    async takeResult(requestId) {
+      takeCalls += 1;
+      await gate;
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  };
+  const client = new RpVerifierClient(transport, guard);
+  await client.start({ channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] });
+
+  const first = client.takeResult("req-race");
+  const second = client.takeResult("req-race");
+  await assert.rejects(second, /RESULT_BINDING_REJECTED/);
+  releaseTake();
+  const result = await first;
+  assert.equal(result.outcome, "VALID");
+  assert.equal(takeCalls, 1);
+  assert.equal(consumeCalls, 1);
+  await assert.rejects(client.takeResult("req-race"), /RESULT_BINDING_REJECTED/);
+});

@@ -27,11 +27,13 @@ fun main() {
         publicKey("BGOW_TRUST_PROJECTION_SIGNER_PUBLIC_KEY_X509"), runId)
     val tlsMaterial = TlsServerMaterial(keyPair("BGOW_TRANSPORT_TLS_EDGE"), listOf(
         decoded("BGOW_TRANSPORT_TLS_EDGE_CERTIFICATE_DER"), decoded("BGOW_TRANSPORT_TLS_ROOT_CERTIFICATE_DER")))
+    val admittedKaSpkis = System.getenv("BGOW_ADMITTED_KA_SIGNER_SPKI_SHA256").orEmpty()
+        .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
     val configuration = AttestationConfiguration(runId, Clock.systemUTC(), Instant.parse(required("BGOW_PLANNED_TEARDOWN")),
         publicKey("BGOW_PID_POA_GRANT_PUBLIC_KEY_X509"), publicKey("BGOW_PID_PROVIDER_REALM_PUBLIC_KEY_X509"),
         publicKey("BGOW_WALLET_ROOT_PUBLIC_KEY_X509"), publicKey("BGOW_STATUS_EVIDENCE_PUBLIC_KEY_X509"),
         publicKey("BGOW_PID_TERMINALIZATION_PUBLIC_KEY_X509"), publicKey("BGOW_WALLET_TERMINALIZATION_PUBLIC_KEY_X509"),
-        material, Path.of(required("BGOW_ATTEST_STATE_PATH")))
+        material, Path.of(required("BGOW_ATTEST_STATE_PATH")), admittedKaSignerSpkiSha256 = admittedKaSpkis)
     AttestationApplication.start(configuration, tlsMaterial, port = required("BGOW_ATTEST_PORT").toInt()).use {
         CountDownLatch(1).await()
     }

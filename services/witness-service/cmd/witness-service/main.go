@@ -29,6 +29,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if len(pins) == 0 && os.Getenv("BGOW_WITNESS_ALLOW_EMPTY_TRUST_PINS") != "true" {
+		return errors.New("BGOW_WITNESS_TRUST_PINS must configure at least one run pin (set BGOW_WITNESS_ALLOW_EMPTY_TRUST_PINS=true only for unconfigured demo mode)")
+	}
+	serverTLS, err := witness.BuildServerTLSConfig(address, witness.ServerTLSConfigFromEnv())
+	if err != nil {
+		return err
+	}
 	archive, err := witness.OpenArchive(root)
 	if err != nil {
 		return err
@@ -38,11 +45,25 @@ func run() error {
 		return err
 	}
 	runtime := witness.NewRuntimeVerifier(archive, time.Now, pins)
-	server := &http.Server{Addr: address, Handler: witness.NewRuntimeHandler(runtime), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
+	server := &http.Server{
+		Addr:              address,
+		Handler:           witness.NewRuntimeHandler(runtime),
+		TLSConfig:         serverTLS,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       30 * time.Second,
+	}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- server.ListenAndServe() }()
+	go func() {
+		if serverTLS != nil {
+			result <- server.ListenAndServeTLS("", "")
+		} else {
+			result <- server.ListenAndServe()
+		}
+	}()
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {

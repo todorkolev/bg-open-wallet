@@ -35,6 +35,19 @@ class SyntheticDemoGatewayTest {
         val activation = activate(gateway)
         val pair = issuePid(gateway)
         assertEquals(PID_CLAIMS, pair.claims.keys)
+        assertEquals(TextDisclosureValue("Петров"), pair.claims["family_name"])
+        assertEquals(TextDisclosureValue("Иван Георгиев"), pair.claims["given_name"])
+        assertEquals(TextDisclosureValue("9099990001"), pair.claims["personal_administrative_number"])
+        assertEquals(TextDisclosureValue("1990-05-14"), pair.claims["birth_date"])
+        assertEquals(TextDisclosureValue("София, България"), pair.claims["birth_place"])
+        assertEquals(TextDisclosureValue("BG"), pair.claims["nationality"])
+        assertEquals(TextDisclosureValue("M"), pair.claims["sex"])
+        assertEquals(TextDisclosureValue("гр. София, бул. Витоша 1"), pair.claims["resident_address"])
+        assertEquals(TextDisclosureValue("648219034"), pair.claims["document_number"])
+        assertEquals(TextDisclosureValue("2025-05-14"), pair.claims["issuance_date"])
+        assertEquals(TextDisclosureValue("2035-05-14"), pair.claims["expiry_date"])
+        assertEquals(TextDisclosureValue("МВР София"), pair.claims["issuing_authority"])
+        assertEquals(TextDisclosureValue("BG"), pair.claims["issuing_country"])
         assertEquals(pair.claims, pair.pidFormatClaims.getValue(PidFormat.PID_MDOC))
         assertEquals(pair.claims, pair.pidFormatClaims.getValue(PidFormat.PID_SD_JWT_VC))
         assertNotNull(pair.receiptDigest)
@@ -46,19 +59,24 @@ class SyntheticDemoGatewayTest {
         assertEquals(1L, age.credential.generation?.activeGenerationId)
         assertEquals(1, age.credential.generation?.selectableGenerationCount)
         assertEquals(mapOf("age_over_18" to BooleanDisclosureValue(true)), age.credential.claims)
-        assertFalse(String(requireNotNull(vault.bytes)).contains("SYN-BG-0001"))
+        assertFalse(String(requireNotNull(vault.bytes)).contains("9099990001"))
+        assertFalse(String(requireNotNull(vault.bytes)).contains("Петров"))
+        assertFalse(String(requireNotNull(vault.bytes)).contains("648219034"))
         assertFalse(String(requireNotNull(vault.bytes)).contains("age_over_18"))
 
         gateway = vault.open()
         assertEquals(activation, gateway.snapshot().activation.receipt)
         assertEquals(listOf(pair, age.credential), gateway.snapshot().credentials)
         val consent = gateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent
-        assertEquals(PID_CLAIMS, consent.claims.keys)
+        assertEquals(PID_DISCLOSURE_CLAIMS, consent.claims.keys)
+        assertFalse("birth_date" in consent.claims)
+        assertFalse("resident_address" in consent.claims)
+        assertFalse("document_number" in consent.claims)
         assertEquals(RP_LAWFUL_BASIS, consent.lawfulBasis)
         assertEquals(0L, consent.retentionSeconds)
         expectFailure<IllegalArgumentException> { gateway.allowDisclosure(consent.id, setOf("family_name")) }
         val disclosed = gateway.allowDisclosure(consent.id, consent.claims.keys)
-        assertEquals(PID_CLAIMS, disclosed.fields)
+        assertEquals(PID_DISCLOSURE_CLAIMS, disclosed.fields)
         val jwe = String(disclosed.compactJwe).split('.')
         assertEquals(5, jwe.size)
         assertEquals("", jwe[1])
@@ -101,9 +119,9 @@ class SyntheticDemoGatewayTest {
         assertEquals(6, records.size)
         records.forEach(LocalHistoryFieldOracle::verify)
         val historyPresentation = records.first { it.payload is PresentationPayload }.payload as PresentationPayload
-        assertEquals(PID_CLAIMS, historyPresentation.presentedClaimIdentifiers.toSet())
+        assertEquals(PID_DISCLOSURE_CLAIMS, historyPresentation.presentedClaimIdentifiers.toSet())
         val reportRecord = records.first { it.payload is DpaReportPayload }.payload as DpaReportPayload
-        assertEquals(PID_CLAIMS, reportRecord.requestedClaimIdentifiers.toSet())
+        assertEquals(PID_DISCLOSURE_CLAIMS, reportRecord.requestedClaimIdentifiers.toSet())
 
         val signing = records.last()
         val selection = setOf(records.first().envelope.transactionIdentifier, signing.envelope.transactionIdentifier)
@@ -264,33 +282,52 @@ class SyntheticDemoGatewayTest {
         assertEquals(CredentialKind.MDL, mdl.kind)
         assertEquals(MDL_ISSUER, mdl.issuer)
         assertEquals(MDL_CLAIMS, mdl.claims.keys)
-        assertEquals(TextDisclosureValue("BG284719034"), mdl.claims["document_number"])
-        assertEquals(TextDisclosureValue("AM,B"), mdl.claims["driving_privileges"])
+        assertEquals(TextDisclosureValue("Петров"), mdl.claims["family_name"])
+        assertEquals(TextDisclosureValue("Иван Георгиев"), mdl.claims["given_name"])
+        assertEquals(TextDisclosureValue("1990-05-14"), mdl.claims["birth_date"])
+        assertEquals(TextDisclosureValue("София, България"), mdl.claims["birth_place"])
+        assertEquals(TextDisclosureValue("9099990001"), mdl.claims["personal_administrative_number"])
+        assertEquals(TextDisclosureValue("284910375"), mdl.claims["document_number"])
+        assertEquals(TextDisclosureValue("AM, B1, B"), mdl.claims["driving_privileges"])
+        assertEquals(TextDisclosureValue("2022-06-01"), mdl.claims["issue_date"])
+        assertEquals(TextDisclosureValue("2032-06-01"), mdl.claims["expiry_date"])
+        assertEquals(TextDisclosureValue("МВР София"), mdl.claims["issuing_authority"])
         assertEquals(TextDisclosureValue("BG"), mdl.claims["issuing_country"])
+        assertEquals(TextDisclosureValue("BG"), mdl.claims["un_distinguishing_sign"])
 
         val ehic = gateway.issueHealthCard()
         assertEquals(CredentialKind.EHIC, ehic.kind)
         assertEquals(EHIC_ISSUER, ehic.issuer)
         assertEquals(EHIC_CLAIMS, ehic.claims.keys)
-        assertEquals(TextDisclosureValue("80100001234567890123"), ehic.claims["document_number"])
+        assertEquals(TextDisclosureValue("Петров"), ehic.claims["family_name"])
+        assertEquals(TextDisclosureValue("Иван Георгиев"), ehic.claims["given_name"])
+        assertEquals(TextDisclosureValue("1990-05-14"), ehic.claims["birth_date"])
+        assertEquals(TextDisclosureValue("9099990001"), ehic.claims["personal_administrative_number"])
         assertEquals(TextDisclosureValue(EHIC_AUTHENTIC_SOURCE_CODE), ehic.claims["authentic_source"])
-        assertEquals(TextDisclosureValue("SYN-BG-0001"), ehic.claims["personal_administrative_number"])
+        assertEquals(TextDisclosureValue("80100100009099990001"), ehic.claims["document_number"])
+        assertEquals(TextDisclosureValue("2026-01-01"), ehic.claims["starting_date"])
+        assertEquals(TextDisclosureValue("2028-01-01"), ehic.claims["ending_date"])
+        assertEquals(TextDisclosureValue("BG"), ehic.claims["issuing_country"])
 
         // Encrypted vault must not leak plaintext claims.
         val rawVault = String(requireNotNull(vault.bytes))
-        assertFalse(rawVault.contains("BG284719034"))
-        assertFalse(rawVault.contains("80100001234567890123"))
+        assertFalse(rawVault.contains("284910375"))
+        assertFalse(rawVault.contains("80100100009099990001"))
+        assertFalse(rawVault.contains("9099990001"))
+        assertFalse(rawVault.contains("Петров"))
 
         // Reload across vault restart and verify both credentials survive intact.
         gateway = vault.open(clock)
         assertEquals(listOf(mdl, ehic), gateway.snapshot().credentials)
 
-        // Selective disclosure for mDL: only driving_privileges, document_number, expiry_date.
+        // Selective disclosure for mDL: only family_name, given_name, document_number, driving_privileges, expiry_date.
         val mdlConsent = gateway.requestDisclosure(RequestScenario.MDL) as DisclosureRequest.Consent
         assertEquals(MDL_RP_AUTHORITY, mdlConsent.relyingParty)
         assertEquals(MDL_DISCLOSURE_CLAIMS, mdlConsent.claims.keys)
-        assertFalse("family_name" in mdlConsent.claims)
-        assertFalse("given_name" in mdlConsent.claims)
+        assertFalse("personal_administrative_number" in mdlConsent.claims)
+        assertFalse("birth_date" in mdlConsent.claims)
+        assertFalse("birth_place" in mdlConsent.claims)
+        assertFalse("issuing_authority" in mdlConsent.claims)
         expectFailure<IllegalArgumentException> { gateway.allowDisclosure(mdlConsent.id, setOf("document_number")) }
         val mdlResult = gateway.allowDisclosure(mdlConsent.id, mdlConsent.claims.keys)
         assertEquals(MDL_DISCLOSURE_CLAIMS, mdlResult.fields)
@@ -299,12 +336,14 @@ class SyntheticDemoGatewayTest {
         assertEquals("ECDH-ES", objectOf(unb64(mdlJwe[0]))["alg"])
         assertEquals("A256GCM", objectOf(unb64(mdlJwe[0]))["enc"])
 
-        // Selective disclosure for EHIC: only document_number, authentic_source, personal_administrative_number, ending_date.
+        // Selective disclosure for EHIC: only personal_administrative_number, document_number, authentic_source, ending_date.
         val ehicConsent = gateway.requestDisclosure(RequestScenario.EHIC) as DisclosureRequest.Consent
         assertEquals(EHIC_RP_AUTHORITY, ehicConsent.relyingParty)
         assertEquals(EHIC_DISCLOSURE_CLAIMS, ehicConsent.claims.keys)
         assertFalse("family_name" in ehicConsent.claims)
         assertFalse("given_name" in ehicConsent.claims)
+        assertFalse("birth_date" in ehicConsent.claims)
+        assertFalse("starting_date" in ehicConsent.claims)
         val ehicResult = gateway.allowDisclosure(ehicConsent.id, ehicConsent.claims.keys)
         assertEquals(EHIC_DISCLOSURE_CLAIMS, ehicResult.fields)
         val ehicJwe = String(ehicResult.compactJwe).split('.')
@@ -328,6 +367,214 @@ class SyntheticDemoGatewayTest {
         assertEquals(DisclosureRequest.Refusal(DisclosureIssue.MDL_REQUIRED), gateway.requestDisclosure(RequestScenario.MDL))
         assertEquals(DisclosureRequest.Refusal(DisclosureIssue.EHIC_REQUIRED), gateway.requestDisclosure(RequestScenario.EHIC))
         gateway.snapshot().history.forEach(LocalHistoryFieldOracle::verify)
+    }
+
+    @Test
+    fun pidCommitOrAgeFailureLeavesPidRecoverableWithoutPartialState() = runBlocking<Unit> {
+        // Case 1: Failure during auto-derived 18+ PoA issuance must not leave PID stuck in ACTIVE or partially committed.
+        val clock = DemoClock()
+        var failAge = true
+        val vault = Vault()
+        val gateway = SyntheticDemoGateway(
+            vault.storage(),
+            clock,
+            issueAgeFn = { now ->
+                if (failAge) throw IllegalStateException("age issuance fault")
+                issueAge(now)
+            },
+        )
+        activate(gateway)
+        assertEquals(PidTransactionState.MDOC_PENDING, gateway.beginPid(PidScenario.STANDARD).core?.state)
+        assertEquals(PidTransactionState.SD_JWT_PENDING, gateway.advancePid().core?.state)
+        assertEquals(PidTransactionState.PAIR_PENDING, gateway.advancePid().core?.state)
+
+        expectFailure<IllegalStateException> { gateway.advancePid() }
+        assertTrue(gateway.snapshot().credentials.isEmpty())
+
+        // Recoverable: once fault clears, advancing PID succeeds and commits both PID and Age atomically.
+        failAge = false
+        assertEquals(PidTransactionState.ACTIVE, gateway.advancePid().core?.state)
+        assertEquals(setOf(CredentialKind.PID, CredentialKind.AGE), gateway.snapshot().credentials.map { it.kind }.toSet())
+
+        // Case 2: Storage commit failure during PAIR_PENDING leaves transaction recoverable and vault clean.
+        var failWrite = false
+        var bytes: ByteArray? = null
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val flakyStorage = EncryptedDemoStorage(EncryptedWalletStorage(
+            { bytes?.copyOf() },
+            {
+                if (failWrite) throw java.io.IOException("disk full")
+                bytes = it.copyOf()
+            },
+            AesGcmWalletCipher(key),
+        ))
+        val flakyGateway = SyntheticDemoGateway(flakyStorage, clock)
+        activate(flakyGateway)
+        flakyGateway.beginPid(PidScenario.STANDARD)
+        flakyGateway.advancePid()
+        assertEquals(PidTransactionState.PAIR_PENDING, flakyGateway.advancePid().core?.state)
+
+        failWrite = true
+        expectFailure<java.io.IOException> { flakyGateway.advancePid() }
+        failWrite = false
+        assertTrue(flakyGateway.snapshot().credentials.isEmpty())
+        assertEquals(PidTransactionState.ACTIVE, flakyGateway.advancePid().core?.state)
+        assertEquals(setOf(CredentialKind.PID, CredentialKind.AGE), flakyGateway.snapshot().credentials.map { it.kind }.toSet())
+    }
+
+    @Test
+    fun mdlAndEhicSelectiveDisclosureRejectExpiredTamperedDuplicateAndMismatchedKeys() = runBlocking<Unit> {
+        val clock = DemoClock()
+        val now = clock.instant().epochSecond
+
+        // 1. Expired mDL is rejected by StoredMdoc.verifySelectivePresentation(..., now).
+        val mdl = issueMdl(now)
+        val mdlProjected = mdl.project()
+        val expiredNow = mdlProjected.validUntil + 10
+        val presentation = mdl.mdoc.presentSelective(
+            MDL_DISCLOSURE_CLAIMS,
+            privateKey(mdl.holderPrivate),
+            "nonce-1",
+            MDL_RP_AUTHORITY,
+            MDL_DOC_TYPE,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            StoredMdoc.verifySelectivePresentation(
+                presentation,
+                publicKey(mdl.issuerSpki),
+                mdl.mdoc.issuerRoot,
+                MDL_DOC_TYPE,
+                MDL_DISCLOSURE_CLAIMS,
+                "nonce-1",
+                MDL_RP_AUTHORITY,
+                expiredNow,
+            )
+        }
+
+        // 2. Mismatched holderPrivate key rejected on project() for PID, mDL, and EHIC.
+        val wrongPrivate = p256().private.encoded
+        assertThrows(IllegalArgumentException::class.java) { mdl.copy(holderPrivate = wrongPrivate).project() }
+        val ehic = issueEhic(now)
+        assertThrows(IllegalArgumentException::class.java) { ehic.copy(holderPrivate = wrongPrivate).project() }
+        val pidTx = DemoPidTransaction(PidScenario.STANDARD) { now }
+        pidTx.submit()
+        pidTx.submit()
+        val (pidCred, _) = pidTx.prepareActivation()
+        assertThrows(IllegalArgumentException::class.java) { pidCred.copy(holderPrivate = wrongPrivate).project() }
+
+        // 3. JWE decryption enforces exact kid and apv == nonce.
+        val rpKey = p256()
+        val nonce = "nonce-jwe-check"
+        val ephemeral = p256()
+        val apu = OsCsprng.next(16)
+        val iv = OsCsprng.next(12)
+        val apv = nonce.toByteArray(Charsets.UTF_8)
+        val protectedHeader = b64(json(mapOf(
+            "alg" to "ECDH-ES", "apu" to b64(apu), "apv" to b64(apv), "enc" to "A256GCM",
+            "epk" to ecJwk(ephemeral.public), "kid" to "rp-kid-1",
+        )))
+        val shared = javax.crypto.KeyAgreement.getInstance("ECDH").run {
+            init(ephemeral.private)
+            doPhase(rpKey.public, true)
+            generateSecret()
+        }
+        val cek = deriveSelectiveA256GcmKey(shared, apu, apv)
+        val encrypted = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(cek, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
+            updateAAD(protectedHeader.toByteArray(Charsets.US_ASCII))
+            doFinal(json(mapOf("vp_token" to mapOf("ehic" to listOf("x")))))
+        }
+        val validJwe = "$protectedHeader..${b64(iv)}.${b64(encrypted.copyOfRange(0, encrypted.size - 16))}.${b64(encrypted.copyOfRange(encrypted.size - 16, encrypted.size))}"
+            .toByteArray(Charsets.US_ASCII)
+        assertEquals(mapOf("vp_token" to mapOf("ehic" to listOf("x"))), decryptSelectiveJwe(validJwe, rpKey.private, "rp-kid-1", nonce))
+        assertThrows(IllegalArgumentException::class.java) {
+            decryptSelectiveJwe(validJwe, rpKey.private, "wrong-kid", nonce)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            decryptSelectiveJwe(validJwe, rpKey.private, "rp-kid-1", "wrong-nonce")
+        }
+
+        // 4. EHIC RP verification rejects duplicate disclosures, wrong salt length, expired exp, wrong iss, and bad kb+jwt iat.
+        val issuerKey = p256()
+        val holderKey = p256()
+        fun buildEhicToken(
+            iss: String = EHIC_AUTHORITY,
+            iat: Long = now - 60,
+            exp: Long = now + 3600,
+            kbIat: Long = now,
+            saltBytes: ByteArray = ByteArray(16) { it.toByte() },
+            duplicateDisclosure: Boolean = false,
+        ): String {
+            val d1 = b64(json(listOf(b64(saltBytes), "document_number", "80100100009099990001")))
+            val d2 = b64(json(listOf(b64(ByteArray(16) { (it + 1).toByte() }), "authentic_source", EHIC_AUTHENTIC_SOURCE_CODE)))
+            val d3 = b64(json(listOf(b64(ByteArray(16) { (it + 2).toByte() }), "personal_administrative_number", "9099990001")))
+            val d4 = b64(json(listOf(b64(ByteArray(16) { (it + 3).toByte() }), "ending_date", "2028-01-01")))
+            val d1Dup = b64(json(listOf(b64(ByteArray(16) { (it + 4).toByte() }), "document_number", "80100100009099990001")))
+            val disclosures = if (duplicateDisclosure) listOf(d1, d1Dup, d2, d3, d4) else listOf(d1, d2, d3, d4)
+            val sd = disclosures.map { b64(sha(it.toByteArray(Charsets.US_ASCII))) }
+            val jwt = jws(
+                mapOf("alg" to "ES256", "typ" to "dc+sd-jwt"),
+                mapOf(
+                    "iss" to iss,
+                    "vct" to EHIC_TYPE,
+                    "iat" to iat,
+                    "exp" to exp,
+                    "_sd_alg" to "sha-256",
+                    "_sd" to sd,
+                    "cnf" to mapOf("jwk" to ecJwk(holderKey.public)),
+                ),
+                issuerKey.private,
+            )
+            val prefix = (listOf(jwt) + disclosures).joinToString("~") + "~"
+            val kb = jws(
+                mapOf("alg" to "ES256", "typ" to "kb+jwt"),
+                mapOf(
+                    "aud" to EHIC_RP_AUTHORITY,
+                    "nonce" to nonce,
+                    "iat" to kbIat,
+                    "sd_hash" to b64(sha(prefix.toByteArray(Charsets.US_ASCII))),
+                ),
+                holderKey.private,
+            )
+            return prefix + kb
+        }
+
+        // Valid baseline passes
+        val verified = verifyEhicSelectivePresentation(
+            buildEhicToken(), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+        )
+        assertEquals(EHIC_DISCLOSURE_CLAIMS, verified.keys)
+
+        // Wrong iss rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyEhicSelectivePresentation(
+                buildEhicToken(iss = "https://evil.example"), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+            )
+        }
+        // Expired exp rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyEhicSelectivePresentation(
+                buildEhicToken(exp = now - 1), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+            )
+        }
+        // Stale kb+jwt iat rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyEhicSelectivePresentation(
+                buildEhicToken(kbIat = now - 600), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+            )
+        }
+        // Short salt rejected (not 16 bytes)
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyEhicSelectivePresentation(
+                buildEhicToken(saltBytes = ByteArray(8)), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+            )
+        }
+        // Duplicate claim disclosure rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyEhicSelectivePresentation(
+                buildEhicToken(duplicateDisclosure = true), issuerKey.public, EHIC_DISCLOSURE_CLAIMS, nonce, EHIC_RP_AUTHORITY, now,
+            )
+        }
     }
 
     private suspend fun activate(gateway: SyntheticDemoGateway): ActivationReceipt {

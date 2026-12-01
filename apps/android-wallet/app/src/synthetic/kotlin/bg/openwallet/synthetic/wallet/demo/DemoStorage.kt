@@ -27,6 +27,7 @@ internal interface DemoStorage {
 internal data class StoredPinHash(
     val salt: String,
     val hash: String,
+    val iterations: Int = LEGACY_PIN_PBKDF2_ITERATIONS,
 )
 
 internal data class FullWalletState(

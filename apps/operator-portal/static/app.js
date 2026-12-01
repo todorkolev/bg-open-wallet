@@ -266,6 +266,7 @@ let session;
 let expiryTimer;
 let requestVersion = 0;
 let submittingCommand = false;
+let pendingLocale = null;
 let lastView = null;
 let lastReceipt = null;
 let statusState = { key: null, tone: "info" };
@@ -406,6 +407,7 @@ function updateCommandHelp() {
 function clearSession() {
   session?.controller.abort();
   session = undefined;
+  pendingLocale = null;
   lastView = null;
   lastReceipt = null;
   ++requestVersion;
@@ -768,6 +770,9 @@ function renderCommand(command, active, views) {
         const ownerTarget = ownerForm?.querySelector("select:not([name])");
         button.disabled = Boolean(ownerTarget && (ownerTarget.options.length <= 1 || !ownerTarget.value));
       }
+      const next = pendingLocale;
+      pendingLocale = null;
+      if (next && session === active) switchLocale(next.nextLocale, next.href);
     }
   });
   return detail;
@@ -813,6 +818,10 @@ function restoreFormStates(states) {
 }
 
 function switchLocale(nextLocale, href) {
+  if (submittingCommand) {
+    pendingLocale = { nextLocale, href };
+    return;
+  }
   if (nextLocale === locale) return;
   const savedFilters = session && !filters.hidden ? new FormData(filters) : null;
   const savedForms = session ? captureFormStates() : null;
@@ -844,9 +853,10 @@ async function begin() {
   try {
     const result = await request(`${api}/session`);
     if (version !== requestVersion) return;
-    const deadline = started + result.remaining * 1000;
+    const remainingSeconds = result?.remaining;
+    const deadline = typeof remainingSeconds === "number" ? started + remainingSeconds * 1000 : NaN;
     const remaining = deadline - performance.now();
-    if (remaining <= 0) {
+    if (!Number.isFinite(remaining) || remaining <= 0) {
       signedOut("expired", false, "error");
       return;
     }
@@ -933,7 +943,9 @@ logout.addEventListener("click", async () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (session && performance.now() >= session.deadline) signedOut("expired", true, "error");
+  if (session && (!Number.isFinite(session.deadline) || performance.now() >= session.deadline)) {
+    signedOut("expired", true, "error");
+  }
 });
 window.addEventListener("pagehide", clearSession);
 window.addEventListener("pageshow", (event) => {

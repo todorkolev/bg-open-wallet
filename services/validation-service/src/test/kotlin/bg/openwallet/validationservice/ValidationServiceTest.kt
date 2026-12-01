@@ -18,6 +18,7 @@ private val regressions = listOf(
     Regression("disabled-capabilities") { disabledCapabilities() },
     Regression("boundary-negative-matrix") { boundaryNegativeMatrix() },
     Regression("dsse-primitive") { dssePrimitiveKat() },
+    Regression("exact-nist-curve-parameters") { exactNistCurveParametersKat() },
     Regression("status-trust-time-engine") { statusTrustTimeEngineKat() },
     Regression("pid-status-list-binding") { pidStatusListBindingKat() },
     Regression("wia-ka-engine") { wiaKaEngineKat() },
@@ -222,6 +223,39 @@ private fun dssePrimitiveKat() {
     }
     check(red.code == FindingCode.SIGNATURE_FAILED)
     println("ATTACKED DSSE primitive red=${red.code} exact_payload_type_and_signature=true")
+}
+
+private fun exactNistCurveParametersKat() {
+    val genuineP256 = Oracle.p256().public as java.security.interfaces.ECPublicKey
+    check(isExactNistCurve(genuineP256, "secp256r1"))
+    check(!isExactNistCurve(genuineP256, "secp384r1"))
+    val genuineSpec = genuineP256.params
+    val forgedSpec = java.security.spec.ECParameterSpec(
+        genuineSpec.curve,
+        genuineSpec.generator,
+        genuineSpec.order.subtract(java.math.BigInteger.ONE),
+        genuineSpec.cofactor,
+    )
+    val nonNistKey = object : java.security.interfaces.ECPublicKey {
+        override fun getAlgorithm(): String = "EC"
+        override fun getFormat(): String = "X.509"
+        override fun getEncoded(): ByteArray = genuineP256.encoded
+        override fun getW(): java.security.spec.ECPoint = genuineP256.w
+        override fun getParams(): java.security.spec.ECParameterSpec = forgedSpec
+    }
+    check(nonNistKey.params.curve.field.fieldSize == 256)
+    check(!isExactNistCurve(nonNistKey, "secp256r1"))
+    val jwsBytes = "${Oracle.b64(CanonicalJson.bytes(Oracle.obj(mapOf("alg" to "ES256"))))}" +
+        ".${Oracle.b64(CanonicalJson.bytes(Oracle.obj(mapOf("k" to "v"))))}" +
+        ".${Oracle.b64(ByteArray(64) { 1 })}"
+    val jws = decodeJws(jwsBytes.toByteArray(Charsets.US_ASCII))
+    val refusal = try {
+        verifyEcJose(jws, nonNistKey, setOf("ES256"))
+        error("non-NIST 256-bit curve was accepted")
+    } catch (failure: Refusal) {
+        failure
+    }
+    check(refusal.code == FindingCode.WRONG_KEY)
 }
 
 internal fun context(

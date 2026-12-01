@@ -281,7 +281,7 @@ class RpAccessValidator(
                     ) {
                         rollback = true
                         current
-                    } else if (!leafRevoked && !leafExpired && (current == null || crlNumber > current.first)) {
+                    } else if (current == null || crlNumber > current.first) {
                         crlNumber to digest
                     } else {
                         current

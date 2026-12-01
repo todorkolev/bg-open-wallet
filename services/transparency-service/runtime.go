@@ -1,7 +1,6 @@
 package transparency
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,14 +39,12 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maximumRequestBytes))
-		if err != nil || releasewire.RejectDuplicateMembers(body) != nil {
+		if err != nil {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		decoder := json.NewDecoder(bytes.NewReader(body))
-		decoder.DisallowUnknownFields()
 		var wire PublishHTTPRequest
-		if decoder.Decode(&wire) != nil || decoder.Decode(new(any)) != io.EOF {
+		if releasewire.DecodeExactJSON(body, &wire) != nil {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}

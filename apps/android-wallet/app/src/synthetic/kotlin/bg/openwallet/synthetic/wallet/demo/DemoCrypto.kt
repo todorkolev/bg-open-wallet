@@ -31,6 +31,20 @@ internal fun p256(): KeyPair = KeyPairGenerator.getInstance("EC").run {
 internal fun privateKey(pkcs8: ByteArray): PrivateKey =
     KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
 
+private val HOLDER_KEY_PROBE = "bgow-holder-key-binding-v1".toByteArray(Charsets.US_ASCII)
+
+internal fun requireHolderKeyMatch(holderPrivatePkcs8: ByteArray, expectedPublic: PublicKey) {
+    val private = try {
+        privateKey(holderPrivatePkcs8)
+    } catch (failure: Exception) {
+        throw IllegalArgumentException("Invalid holder private key", failure)
+    }
+    val signature = SyntheticCorePrimitives.sign(private, HOLDER_KEY_PROBE)
+    require(SyntheticCorePrimitives.verify(expectedPublic, HOLDER_KEY_PROBE, signature)) {
+        "Holder private key does not match embedded credential public key"
+    }
+}
+
 internal fun utc(epochSeconds: Long): String = Instant.ofEpochSecond(epochSeconds).toString()
 
 internal fun utcDate(epochSeconds: Long): LocalDate =

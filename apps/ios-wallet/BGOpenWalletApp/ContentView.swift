@@ -28,7 +28,7 @@ struct ContentView: View {
         .tint(WalletTheme.accent(effectiveScheme))
         .preferredColorScheme(preferredScheme)
         .environment(\.walletLanguage, model.state.locale)
-        .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg" : "en"))
+        .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg_BG" : "en"))
         .onChange(of: model.state.routes) { oldValue, newValue in
             let tab = model.state.tab
             let oldCount = oldValue[tab]?.count ?? 0

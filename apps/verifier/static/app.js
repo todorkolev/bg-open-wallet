@@ -238,6 +238,71 @@ export function walletQrSvg(engagement, label) {
   return `<svg class="wallet-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="220" height="220" shape-rendering="crispEdges" role="img" aria-label="${accessibleLabel}"><rect width="${size}" height="${size}" fill="#fff"/><path fill="#151515" d="${modules.join("")}"/></svg>`;
 }
 
+const membership = "RP-SYN-DEMO-MEMBERSHIP-A";
+const age = "RP-SYN-DEMO-MEMBERSHIP-B";
+const mdl = "RP-SYN-CAR-RENTAL-MDL";
+const ehic = "RP-SYN-EU-HEALTH-EHIC";
+const useCases = {
+  "RP-SYN-EGOV-LOGIN": "pid",
+  [age]: "age",
+  [membership]: "membership",
+  [mdl]: "mdl",
+  [ehic]: "ehic",
+};
+const allowedClaimsByUseCase = {
+  pid: new Set(["family_name", "given_name", "personal_administrative_number"]),
+  age: new Set(["age_over_18"]),
+  membership: new Set(["given_name", "member"]),
+  mdl: new Set(["driving_privileges", "document_number", "expiry_date"]),
+  ehic: new Set(["personal_administrative_number", "document_number", "authentic_source", "ending_date"]),
+};
+const nonSuccessStates = new Set(["INVALID", "INDETERMINATE", "UNSUPPORTED", "EXPIRED", "RP_REVOKED"]);
+
+export function validateResultForRequest(value, request) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value.requestId !== undefined && (typeof value.requestId !== "string" || value.requestId !== request.requestId)) return false;
+  const key = useCases[request.useCaseId];
+  const allowedClaims = allowedClaimsByUseCase[key];
+  if (!allowedClaims) return false;
+  if (value.age_at_least_18 !== undefined) {
+    const f = value.findings;
+    return typeof value.requestId === "string" && value.requestId.length > 0 && value.requestId === request.requestId &&
+      key === "age" && value.state === "INDETERMINATE" && value.age_at_least_18 === true && value.claims === undefined &&
+      value.profile_id === "bg.openwallet.zkp.age-over-18.mdoc" && value.profile_version === 1 &&
+      Boolean(f && typeof f === "object" && !Array.isArray(f) &&
+        Object.keys(f).length === 4 &&
+        f.proof_cryptography === "VALID" && f.holder_binding === "EXPERIMENTAL_NOT_APPROVED" &&
+        f.status === "NOT_EVALUATED_SYNTHETIC_ONLY" && f.overall === "NON_PRODUCTION");
+  }
+  if (value.findings !== undefined) return false;
+  if (value.state !== "VALID") {
+    if (!nonSuccessStates.has(value.state)) return false;
+    return value.claims === undefined ||
+      (typeof value.claims === "object" && value.claims !== null && !Array.isArray(value.claims) &&
+        Object.keys(value.claims).length === 0);
+  }
+  if (key === "age") return false;
+  if (typeof value.requestId !== "string" || value.requestId.length === 0 || value.requestId !== request.requestId) return false;
+  if (!value.claims || typeof value.claims !== "object" || Array.isArray(value.claims)) return false;
+  const entries = Object.entries(value.claims);
+  if (entries.length !== allowedClaims.size) return false;
+  for (const [claimKey, claimValue] of entries) {
+    if (!allowedClaims.has(claimKey)) return false;
+    if (claimKey === "age_over_18" || claimKey === "member") {
+      if (claimValue !== true) return false;
+    } else if (typeof claimValue !== "string" || claimValue.length === 0 || claimValue.length > 256) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function validateImmediateCreationResult(value, useCaseId) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value.state === "VALID" || value.age_at_least_18 !== undefined) return false;
+  return validateResultForRequest(value, { requestId: value.requestId, useCaseId });
+}
+
 // Only the static page initializes the browser controller. The legacy renderer imports the QR encoder.
 if (typeof document !== "undefined") await initializePortal();
 
@@ -276,7 +341,7 @@ async function initializePortal() {
       STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
       proof_cryptography: "Криптографско доказателство", holder_binding: "Обвързване с притежателя",
       status: "Проверка на статуса", overall: "Обща оценка", family_name: "Фамилно име", given_name: "Собствено име",
-      personal_administrative_number: "Личен административен номер", member: "Членство",
+      personal_administrative_number: "ЕГН / ЛНЧ", member: "Членство",
       driving_privileges: "Категории за управление", document_number: "Номер на документа",
       expiry_date: "Валиден до", authentic_source: "Осигурителна институция", ending_date: "Срок на валидност",
       yes: "Да", no: "Не",
@@ -316,7 +381,7 @@ async function initializePortal() {
       STATUS_UNKNOWN: "Credential status could not be confirmed.",
       proof_cryptography: "Proof cryptography", holder_binding: "Holder binding",
       status: "Status evaluation", overall: "Overall assessment", family_name: "Family name", given_name: "Given name",
-      personal_administrative_number: "Personal administrative number", member: "Membership",
+      personal_administrative_number: "Personal ID number", member: "Membership",
       driving_privileges: "Driving categories", document_number: "Document number",
       expiry_date: "Expiry date", authentic_source: "Competent institution", ending_date: "Valid until",
       yes: "Yes", no: "No",
@@ -420,24 +485,6 @@ async function initializePortal() {
 
   const membershipOrigin = "https://membership.rp.bg-open-wallet.test";
   const intermediary = "https://egov-login.rp.bg-open-wallet.test";
-  const membership = "RP-SYN-DEMO-MEMBERSHIP-A";
-  const age = "RP-SYN-DEMO-MEMBERSHIP-B";
-  const mdl = "RP-SYN-CAR-RENTAL-MDL";
-  const ehic = "RP-SYN-EU-HEALTH-EHIC";
-  const useCases = {
-    "RP-SYN-EGOV-LOGIN": "pid",
-    [age]: "age",
-    [membership]: "membership",
-    [mdl]: "mdl",
-    [ehic]: "ehic",
-  };
-  const allowedClaimsByUseCase = {
-    pid: new Set(["family_name", "given_name", "personal_administrative_number"]),
-    age: new Set(["age_over_18"]),
-    membership: new Set(["given_name", "member"]),
-    mdl: new Set(["driving_privileges", "document_number", "expiry_date"]),
-    ehic: new Set(["personal_administrative_number", "document_number", "authentic_source", "ending_date"]),
-  };
   const terminalErrors = new Set([
     "RESULT_ALREADY_DELIVERED", "REQUEST_TERMINAL", "REQUEST_NOT_FOUND", "SESSION_REJECTED",
     "RESPONSE_ENCRYPTION_INVALID", "BROWSER_ORIGIN_MISMATCH",
@@ -655,47 +702,6 @@ async function initializePortal() {
     $("result-heading").focus();
   }
 
-  const nonSuccessStates = new Set(["INVALID", "INDETERMINATE", "UNSUPPORTED", "EXPIRED", "RP_REVOKED"]);
-
-  function validateResultForRequest(value, request) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-    if (value.requestId !== undefined && value.requestId !== request.requestId) return false;
-    const key = useCases[request.useCaseId];
-    const allowedClaims = allowedClaimsByUseCase[key];
-    if (!allowedClaims) return false;
-    if (value.age_at_least_18 !== undefined) {
-      const f = value.findings;
-      return value.requestId === request.requestId && key === "age" &&
-        value.state === "INDETERMINATE" && value.age_at_least_18 === true && value.claims === undefined &&
-        value.profile_id === "bg.openwallet.zkp.age-over-18.mdoc" && value.profile_version === 1 &&
-        Boolean(f && typeof f === "object" && !Array.isArray(f) &&
-          Object.keys(f).length === 4 &&
-          f.proof_cryptography === "VALID" && f.holder_binding === "EXPERIMENTAL_NOT_APPROVED" &&
-          f.status === "NOT_EVALUATED_SYNTHETIC_ONLY" && f.overall === "NON_PRODUCTION");
-    }
-    if (value.findings !== undefined) return false;
-    if (value.state !== "VALID") {
-      if (!nonSuccessStates.has(value.state)) return false;
-      return value.claims === undefined ||
-        (typeof value.claims === "object" && value.claims !== null && !Array.isArray(value.claims) &&
-          Object.keys(value.claims).length === 0);
-    }
-    if (key === "age") return false;
-    if (value.requestId !== request.requestId) return false;
-    if (!value.claims || typeof value.claims !== "object" || Array.isArray(value.claims)) return false;
-    const entries = Object.entries(value.claims);
-    if (entries.length !== allowedClaims.size) return false;
-    for (const [claimKey, claimValue] of entries) {
-      if (!allowedClaims.has(claimKey)) return false;
-      if (claimKey === "age_over_18" || claimKey === "member") {
-        if (claimValue !== true) return false;
-      } else if (typeof claimValue !== "string" || claimValue.length === 0 || claimValue.length > 256) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   async function poll(request) {
     if (active !== request || request.cancelling || request.polling) return;
     if (Date.now() >= Date.parse(request.expiresAt)) return expire();
@@ -834,6 +840,9 @@ async function initializePortal() {
       const value = await api(requestPath, "POST", { useCaseId });
       if (!pageActive) return;
       if (value.state !== "PENDING") {
+        if (!validateImmediateCreationResult(value, useCaseId)) {
+          throw new Error("unavailable");
+        }
         finish(value);
         showOutcomeMessage(value);
         $("result-heading").focus();

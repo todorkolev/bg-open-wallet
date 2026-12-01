@@ -127,8 +127,8 @@ internal object PadesEngine {
     private fun validateSyntheticChain(leaf: X509Certificate, root: X509Certificate, request: PadesRequest) {
         validateCertificateTime(leaf, request.trustedNow)
         validateCertificateTime(root, request.trustedNow)
-        requireRule((leaf.publicKey as? java.security.interfaces.ECPublicKey)?.params?.curve?.field?.fieldSize == 256 &&
-            (root.publicKey as? java.security.interfaces.ECPublicKey)?.params?.curve?.field?.fieldSize == 256 &&
+        requireRule(isExactNistCurve(leaf.publicKey, "secp256r1") &&
+            isExactNistCurve(root.publicKey, "secp256r1") &&
             leaf.sigAlgOID == X9_ECDSA_SHA256 && root.basicConstraints >= 0 && leaf.basicConstraints < 0,
             FindingDimension.CHAIN, FindingCode.PADES_CERTIFICATE, ValidationObservation.CHAIN_INVALID,
             "synthetic signing certificate algorithm/basic constraints mismatch")

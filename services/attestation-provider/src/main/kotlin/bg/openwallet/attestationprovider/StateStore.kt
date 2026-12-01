@@ -49,11 +49,13 @@ internal data class BatchRecord(
 }
 
 private const val MAX_LIVE_NONCES = 4096
+private const val MAX_DPOP_REPLAY = 4096
 
 internal class AttestationStateStore(
     private val path: Path,
     private val clock: Clock = Clock.systemUTC(),
     private val maxLiveNonces: Int = MAX_LIVE_NONCES,
+    private val maxDpopReplay: Int = MAX_DPOP_REPLAY,
 ) {
     private val nonces = linkedMapOf<String, NonceState>()
     private val batches = linkedMapOf<String, BatchRecord>()
@@ -62,6 +64,7 @@ internal class AttestationStateStore(
     private val invalidNonceEpochs = linkedMapOf<String, Int>()
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
+        require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
         load()
     }
 
@@ -86,10 +89,14 @@ internal class AttestationStateStore(
     }
 
     @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) {
-        dpopReplay.entries.removeIf { !now.isBefore(it.value) }
+        val live = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         val key = "$jkt:$jti"
-        if (dpopReplay.containsKey(key)) throw ProtocolFailure(FailureReason.REPLAY)
-        dpopReplay[key] = expiresAt; persist()
+        if (live.containsKey(key)) throw ProtocolFailure(FailureReason.REPLAY)
+        if (live.size >= maxDpopReplay) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+        live[key] = expiresAt
+        persist(dpopReplayRows = live)
+        dpopReplay.clear()
+        dpopReplay.putAll(live)
     }
 
     @Synchronized fun findByGrant(jti: String): BatchRecord? = batches[jti]?.copySafe()
@@ -162,6 +169,7 @@ internal class AttestationStateStore(
     @Synchronized fun committedGenerations(): List<BatchRecord> = batches.values.filter { it.phase == BatchPhase.COMMITTED }.map(BatchRecord::copySafe)
     @Synchronized fun snapshot(): List<BatchRecord> = batches.values.map(BatchRecord::copySafe)
     @Synchronized fun nonceCount(): Int = nonces.size
+    @Synchronized fun dpopReplayCount(): Int = dpopReplay.size
 
     @Synchronized fun requireFirstInvalidNonce(epochId: String) {
         if (invalidNonceEpochs.getOrDefault(epochId, 0) >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
@@ -173,9 +181,13 @@ internal class AttestationStateStore(
         invalidNonceEpochs[epochId] = 1; persist()
     }
 
-    private fun persist(replacement: BatchRecord? = null, nonceRows: Collection<NonceState> = nonces.values) {
+    private fun persist(
+        replacement: BatchRecord? = null,
+        nonceRows: Collection<NonceState> = nonces.values,
+        dpopReplayRows: Map<String, Instant> = dpopReplay,
+    ) {
         val parent = Files.createDirectories(path.toAbsolutePath().parent)
-        val bytes = Jcs.encode(toNode(replacement, nonceRows))
+        val bytes = Jcs.encode(toNode(replacement, nonceRows, dpopReplayRows))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -242,12 +254,16 @@ internal class AttestationStateStore(
         if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persist()
     }
 
-    private fun toNode(replacement: BatchRecord?, storedNonces: Collection<NonceState>): ObjectNode {
+    private fun toNode(
+        replacement: BatchRecord?,
+        storedNonces: Collection<NonceState>,
+        storedDpopReplay: Map<String, Instant>,
+    ): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         storedNonces.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
             .put("request_digest", it.requestDigest).put("value", it.value)) }
         root.set("nonces", nonceRows)
-        val replayRows = JSON.createArrayNode(); dpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
+        val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
         root.set("dpop_replay", replayRows)
         root.set("allocation_intents", JSON.createArrayNode().also { rows -> allocationIntents.values.forEach { value ->
             rows.add(JSON.createObjectNode().put("association_id", value.associationId).put("grant_jti", value.grantJti)

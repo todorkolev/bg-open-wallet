@@ -24,7 +24,14 @@ func run() error {
 	if root == "" || address == "" || witnessEndpoint == "" {
 		return errors.New("BGOW_TRANSPARENCY_ROOT, BGOW_TRANSPARENCY_LISTEN, and BGOW_WITNESS_ENDPOINT are required")
 	}
-	httpClient := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	serverTLS, err := transparency.BuildServerTLSConfig(address, transparency.ServerTLSConfigFromEnv())
+	if err != nil {
+		return err
+	}
+	httpClient, err := transparency.NewWitnessHTTPClient(witnessEndpoint, 15*time.Second, transparency.WitnessTLSConfigFromEnv())
+	if err != nil {
+		return err
+	}
 	witnessClient, err := transparency.NewWitnessClient(witnessEndpoint, httpClient)
 	if err != nil {
 		return err
@@ -40,7 +47,15 @@ func run() error {
 	if err := publisher.PurgeJournals(time.Now()); err != nil {
 		return err
 	}
-	server := &http.Server{Addr: address, Handler: transparency.NewRuntimeHandler(publisher), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
+	server := &http.Server{
+		Addr:              address,
+		Handler:           transparency.NewRuntimeHandler(publisher),
+		TLSConfig:         serverTLS,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      40 * time.Second,
+		IdleTimeout:       30 * time.Second,
+	}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	purgeTicker := time.NewTicker(time.Hour)
@@ -51,12 +66,20 @@ func run() error {
 			case <-stop.Done():
 				return
 			case now := <-purgeTicker.C:
-				_ = publisher.PurgeJournals(now)
+				if err := publisher.PurgeJournals(now); err != nil {
+					log.Printf("transparency journal maintenance: %v", err)
+				}
 			}
 		}
 	}()
 	result := make(chan error, 1)
-	go func() { result <- server.ListenAndServe() }()
+	go func() {
+		if serverTLS != nil {
+			result <- server.ListenAndServeTLS("", "")
+		} else {
+			result <- server.ListenAndServe()
+		}
+	}()
 	select {
 	case err := <-result:
 		return err

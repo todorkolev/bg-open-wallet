@@ -22,6 +22,7 @@ fun main(args: Array<String>) {
         "AC4_FIVE_COVER_TOMBSTONE" to ::ac4,
         "AC5_CRL_FAIL_CLOSED" to ::ac5,
         "PRODUCTION_LITE_MODE" to ::productionLiteMode,
+        "SECURITY_ACKNOWLEDGEMENT_FRAMING" to ::securityAcknowledgementFraming,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -356,4 +357,23 @@ private fun productionLiteMode() {
     val config = StatusServiceConfiguration::class.java.getAnnotation(Configuration::class.java)
     check(!boot.proxyBeanMethods && !config.proxyBeanMethods)
     println("PROOF spring-lite-mode proxyBeanMethods=false cglib-finality-hazard=removed")
+}
+
+private fun securityAcknowledgementFraming() {
+    val secret = ByteArray(32) { (it + 7).toByte() }
+    val service = StatusLifecycleAcknowledgementService(secret)
+    val now = Instant.parse("2026-08-01T00:00:00Z")
+    val ack = service.acknowledgeWalletSourceCommit("cmd-1", listOf("WIA_CLIENT_STATUS:uri#1"), now).single()
+    val expectedInput = listOf(
+        "BGOW_DOWNSTREAM_RECEIPT_V1", ack.receiptId, ack.commandId, ack.kind, ack.subject, ack.observedAt.toString(),
+    ).joinToString("\n") { field -> "${field.toByteArray(Charsets.UTF_8).size}:$field" }.toByteArray(Charsets.UTF_8)
+    val expectedMac = javax.crypto.Mac.getInstance("HmacSHA256").run {
+        init(javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"))
+        doFinal(expectedInput)
+    }
+    check(ack.mac.contentEquals(expectedMac))
+    for (bad in listOf("cmd\n1", "cmd\r1", "cmd\u00001")) {
+        check(runCatching { service.acknowledgeWalletSourceCommit(bad, listOf("sub"), now) }.exceptionOrNull() is IllegalArgumentException)
+        check(runCatching { service.acknowledgeWalletSourceCommit("cmd", listOf(bad), now) }.exceptionOrNull() is IllegalArgumentException)
+    }
 }

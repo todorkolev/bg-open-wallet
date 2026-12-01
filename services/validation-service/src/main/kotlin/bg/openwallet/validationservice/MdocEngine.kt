@@ -45,7 +45,7 @@ internal object MdocEngine {
         val ds = parseCertificate(dsDer)
         val iaca = parseCertificate(request.iacaDer)
         validateMdocCertificatePath(ds, iaca, request.trustedNow)
-        requireRule((ds.publicKey as? java.security.interfaces.ECPublicKey)?.params?.curve?.field?.fieldSize == 256,
+        requireRule(isExactNistCurve(ds.publicKey, "secp256r1"),
             FindingDimension.SIGNATURE, FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID,
             "DS key is not P-256")
         val signatureValid = try { sign1.validate(OneKey(ds.publicKey, null)) } catch (_: Exception) { false }

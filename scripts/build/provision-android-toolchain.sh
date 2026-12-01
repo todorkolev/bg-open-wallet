@@ -59,10 +59,11 @@ if [[ "$jdk_only" == 1 ]]; then
     exit 0
   fi
   staging_dir="$(mktemp -d "$scratch_root/bgow-android-toolchain.XXXXXXXX")"
+  created_toolchain_root=0
   provisioned=0
   cleanup() {
     if [[ "$staging_dir" == "$scratch_root"/bgow-android-toolchain.* && -d "$staging_dir" ]]; then rm -r -- "$staging_dir"; fi
-    if [[ "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
+    if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
   }
   trap cleanup EXIT
   mkdir -p "$staging_dir/toolchain/jdk"
@@ -71,8 +72,10 @@ if [[ "$jdk_only" == 1 ]]; then
   tar -xzf "$staging_dir/jdk.tar.gz" --strip-components=1 -C "$staging_dir/toolchain/jdk"
   chmod -R a+rX "$staging_dir/toolchain"
   verify_jdk_only "$staging_dir/toolchain/jdk"
+  [[ ! -e "$toolchain_root" ]] || fail "toolchain root already exists: $toolchain_root"
   mkdir -p "$(dirname -- "$toolchain_root")"
   mv -- "$staging_dir/toolchain" "$toolchain_root"
+  created_toolchain_root=1
   verify_jdk_only "$toolchain_root/jdk"
   provisioned=1
   printf 'android_toolchain_root=%s state=provisioned-jdk-only lock_sha256=%s\n' "$toolchain_root" "$lock_sha256"
@@ -90,10 +93,11 @@ if [[ -d "$toolchain_root" && ! -L "$toolchain_root" ]]; then
 fi
 
 staging_dir="$(mktemp -d "$scratch_root/bgow-android-toolchain.XXXXXXXX")"
+created_toolchain_root=0
 provisioned=0
 cleanup() {
   if [[ "$staging_dir" == "$scratch_root"/bgow-android-toolchain.* && -d "$staging_dir" ]]; then rm -r -- "$staging_dir"; fi
-  if [[ "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
+  if [[ "$created_toolchain_root" == 1 && "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
 }
 trap cleanup EXIT
 
@@ -129,8 +133,10 @@ docker run --rm --network none --read-only --cap-drop ALL \
     --sdk /android-toolchain/sdk --jdk /android-toolchain/jdk \
     --maven /dependencies/maven --adoption /android-toolchain/adoption
 chmod -R a+rX "$staging_dir/toolchain"
+[[ ! -e "$toolchain_root" ]] || fail "toolchain root already exists: $toolchain_root"
 mkdir -p "$(dirname -- "$toolchain_root")"
 mv -- "$staging_dir/toolchain" "$toolchain_root"
+created_toolchain_root=1
 verify_root
 provisioned=1
 printf 'android_toolchain_root=%s state=provisioned lock_sha256=%s\n' "$toolchain_root" "$lock_sha256"

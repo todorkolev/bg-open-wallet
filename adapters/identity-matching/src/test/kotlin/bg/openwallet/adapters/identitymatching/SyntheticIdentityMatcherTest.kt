@@ -34,6 +34,7 @@ fun main() {
         "source-outage-is-typed" to ::sourceOutage,
         "source-timeout-interrupts-lookup" to ::sourceTimeout,
         "duplicate-request-race" to ::duplicateRequestRace,
+        "replay-marker-inline-prune-and-capacity" to ::replayMarkerInlinePruneAndCapacity,
     )
     tests.forEach { (name, test) -> test(); println("PASS $name") }
     println("IDENTITY_MATCHER_TESTS passed=${tests.size}")
@@ -226,6 +227,31 @@ private fun duplicateRequestRace() {
         }
         check(first.get(5, TimeUnit.SECONDS).outcome == MatchingOutcome.MATCH)
     }
+}
+
+private fun replayMarkerInlinePruneAndCapacity() {
+    val clock = MutableClock()
+    val matcher = SyntheticIdentityMatcher(
+        MatchingOverlay.SYNTHETIC_FULL_V1,
+        binding.runId,
+        MatchingFixtureSource { _, currentBinding -> evidence(binding = currentBinding, observedAt = clock.now) },
+        clock,
+        Duration.ofSeconds(5),
+        maxReplayMarkers = 2,
+    )
+    fun bindingFor(prefix: Char): MatchingBinding = binding.copy(transactionReference = "${prefix}".repeat(21) + "A")
+    val b1 = bindingFor('1')
+    val b2 = bindingFor('2')
+    val b3 = bindingFor('3')
+    check(matcher.match(MatchingActor.SVC_PID, b1, request(binding = b1, submittedAt = clock.now)).outcome == MatchingOutcome.MATCH)
+    check(matcher.match(MatchingActor.SVC_PID, b2, request(binding = b2, submittedAt = clock.now)).outcome == MatchingOutcome.MATCH)
+    check(matcher.retainedReplayMarkers() == 2)
+    refusal(MatchingRefusalReason.SOURCE_UNAVAILABLE) {
+        matcher.match(MatchingActor.SVC_PID, b3, request(binding = b3, submittedAt = clock.now))
+    }
+    clock.now = start.plusSeconds(MATCH_REPLAY_TTL_SECONDS)
+    check(matcher.match(MatchingActor.SVC_PID, b3, request(binding = b3, submittedAt = clock.now)).outcome == MatchingOutcome.MATCH)
+    check(matcher.retainedReplayMarkers() == 1)
 }
 
 private class MutableClock(var now: Instant = start) : Clock() {

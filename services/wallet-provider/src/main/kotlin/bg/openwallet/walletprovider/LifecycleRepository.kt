@@ -209,13 +209,14 @@ internal class JdbcLifecycleStore(
 
     private companion object {
         const val SNAPSHOT_REFERENCES = 100_000L
-        const val LEGACY_SNAPSHOT_REFERENCES = 2_000_000L
+        const val LEGACY_SNAPSHOT_REFERENCES = 250_000L
         const val MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
         const val SELECT_SNAPSHOT = "SELECT CASE WHEN octet_length(payload) <= $MAX_SNAPSHOT_BYTES THEN payload END," +
             " octet_length(payload) FROM wp_lifecycle_state WHERE singleton_id=1"
     }
 }
 
+private const val MAX_DESERIALIZATION_ARRAY_LENGTH = 65_536L
 private const val PARENT_WEBAUTHN_CREDENTIAL_UID = 2006805292913767092L
 private val PARENT_WEBAUTHN_CREDENTIAL_FIELDS = listOf(
     "signCount" to "J",
@@ -223,6 +224,68 @@ private val PARENT_WEBAUTHN_CREDENTIAL_FIELDS = listOf(
     "origin" to "Ljava/lang/String;",
     "publicKey" to "Lbg/openwallet/walletprovider/P256PublicJwk;",
 )
+
+private val ALLOWED_LIFECYCLE_SNAPSHOT_CLASSES = setOf(
+    "bg.openwallet.walletprovider.AccountApprovedAttestation",
+    "bg.openwallet.walletprovider.AccountApprovedPublicKey",
+    "bg.openwallet.walletprovider.CertificateRevocation",
+    "bg.openwallet.walletprovider.EvidenceBasedRiskHold",
+    "bg.openwallet.walletprovider.LifecycleChallenge",
+    "bg.openwallet.walletprovider.LifecycleSnapshot",
+    "bg.openwallet.walletprovider.LifecycleUnit",
+    "bg.openwallet.walletprovider.NotificationDelivery",
+    "bg.openwallet.walletprovider.P256PublicJwk",
+    "bg.openwallet.walletprovider.PendingTerminalOperation",
+    "bg.openwallet.walletprovider.PoaStatusAssociation",
+    "bg.openwallet.walletprovider.ReplacementEvidence",
+    "bg.openwallet.walletprovider.ReplacementResult",
+    "bg.openwallet.walletprovider.StatusIndexKind",
+    "bg.openwallet.walletprovider.StatusIndexRef",
+    "bg.openwallet.walletprovider.StatusInvalidation",
+    "bg.openwallet.walletprovider.StatusValue",
+    "bg.openwallet.walletprovider.TerminalOperation",
+    "bg.openwallet.walletprovider.TerminalProgress",
+    "bg.openwallet.walletprovider.TerminalResult",
+    "bg.openwallet.walletprovider.UnitState",
+    "bg.openwallet.walletprovider.UserRequestedHold",
+    "bg.openwallet.walletprovider.WebAuthnCredential",
+    "java.lang.Boolean",
+    "java.lang.Enum",
+    "java.lang.Integer",
+    "java.lang.Long",
+    "java.lang.Number",
+    "java.lang.String",
+    "java.time.Instant",
+    "java.time.Ser",
+    "java.util.ArrayList",
+    "java.util.Arrays\$ArrayList",
+    "java.util.Collections\$EmptyList",
+    "java.util.Collections\$EmptyMap",
+    "java.util.Collections\$EmptySet",
+    "java.util.Collections\$SingletonList",
+    "java.util.Collections\$SingletonMap",
+    "java.util.Collections\$SingletonSet",
+    "java.util.Collections\$UnmodifiableCollection",
+    "java.util.Collections\$UnmodifiableList",
+    "java.util.Collections\$UnmodifiableMap",
+    "java.util.Collections\$UnmodifiableRandomAccessList",
+    "java.util.Collections\$UnmodifiableSet",
+    "java.util.HashMap",
+    "java.util.HashSet",
+    "java.util.LinkedHashMap",
+    "java.util.LinkedHashSet",
+    "kotlin.collections.EmptyList",
+    "kotlin.collections.EmptyMap",
+    "kotlin.collections.EmptySet",
+)
+
+private fun isAllowedSnapshotType(type: Class<*>): Boolean {
+    var current: Class<*> = type
+    while (current.isArray) {
+        current = current.componentType ?: return false
+    }
+    return current.name in ALLOWED_LIFECYCLE_SNAPSHOT_CLASSES
+}
 
 internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_000L): LifecycleSnapshot =
     ByteArrayInputStream(payload).use { input ->
@@ -239,14 +302,15 @@ internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_
             }
         }.use { stream ->
             stream.setObjectInputFilter { info ->
-                if (info.depth() > 64 || info.references() > limit || info.arrayLength() > limit) {
+                if (info.depth() > 64 || info.references() > limit ||
+                    info.arrayLength() > minOf(limit, MAX_DESERIALIZATION_ARRAY_LENGTH)
+                ) {
                     ObjectInputFilter.Status.REJECTED
                 } else {
                     val type = info.serialClass()
                     when {
                         type == null -> ObjectInputFilter.Status.UNDECIDED
-                        type.isArray || type.name.startsWith("java.") || type.name.startsWith("kotlin.") ||
-                            type.name.startsWith("bg.openwallet.walletprovider.") -> ObjectInputFilter.Status.ALLOWED
+                        isAllowedSnapshotType(type) -> ObjectInputFilter.Status.ALLOWED
                         else -> ObjectInputFilter.Status.REJECTED
                     }
                 }

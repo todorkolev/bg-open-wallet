@@ -5,6 +5,7 @@ import bg.openwallet.androidwallet.CatalogueCheckpointStore
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
 import bg.openwallet.synthetic.wallet.gateway.FullFlowGateway
 import bg.openwallet.synthetic.wallet.gateway.FullIssuer
+import bg.openwallet.synthetic.wallet.gateway.HandoffKind
 import bg.openwallet.synthetic.wallet.gateway.MigrationDocument
 import bg.openwallet.synthetic.wallet.gateway.PeerTrust
 import bg.openwallet.synthetic.wallet.gateway.WalletCredential
@@ -132,3 +133,6 @@ internal fun fixtureCredentialTypeLabel(type: String?): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
 internal fun claimValueLabel(id: String, value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun defaultRightsAuthorityHost(kind: HandoffKind): String = ""

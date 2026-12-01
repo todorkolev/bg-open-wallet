@@ -6,6 +6,7 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
@@ -51,7 +52,8 @@ class TypedKeyBroker(
     private val catalogue: KeyCatalogue,
     private val random: SecureRandom = SecureRandom(),
     private val clock: () -> Instant = Instant::now,
-) : OpaqueKeyOperations {
+    private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+) : OpaqueKeyOperations, PreReadWrapAuthorizer {
     private val keys = ConcurrentHashMap<String, StoredKey>()
     private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
@@ -121,6 +123,20 @@ class TypedKeyBroker(
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(material.key)
         return mac.doFinal(input).clone()
+    }
+
+    override fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val definition = resolvePerRecordDefinition(keyId, purpose, domain)
+        if (verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+    }
+
+    override fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String) {
+        val definition = keys[keyId]?.definition ?: run {
+            val pattern = catalogue.pattern(keyId) ?: return
+            if (pattern.keyClass != KeyClass.PER_RECORD_AEAD_AES256 || pattern.domains.size != 1) return
+            StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, pattern.domains.single())
+        }
+        if (verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
     }
 
     /**
@@ -386,14 +402,16 @@ class TypedKeyBroker(
 
     override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         val key = keys[keyId] ?: return false
-        if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "MAKER", "CHECKER")) return false
+        if (!identityMatches(svid, domain, key.definition) ||
+            !distinctApproval(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId)) return false
         return key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
     }
 
     override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         synchronized(keyLifecycleLock) {
             val key = keys[keyId] ?: return false
-            if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
+            if (!identityMatches(svid, domain, key.definition) ||
+                !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId)) return false
             while (true) {
                 val current = key.status.get()
                 if (current == KeyStatus.DESTROYED) return false
@@ -467,11 +485,14 @@ class TypedKeyBroker(
         return StaticKeyDefinition(keyId, purpose, pattern.keyClass, pattern.serviceOwner, domain)
     }
 
-    private fun distinctApproval(approvals: Set<Approval>, first: String, second: String): Boolean {
-        val left = approvals.filter { it.role == first }.map { it.subject }.toSet()
-        val right = approvals.filter { it.role == second }.map { it.subject }.toSet()
-        return left.isNotEmpty() && right.isNotEmpty() && left.any { it !in right }
-    }
+    private fun distinctApproval(
+        approvals: Set<Approval>,
+        first: String,
+        second: String,
+        action: String,
+        domain: String,
+        keyId: String,
+    ): Boolean = hasDistinctFourEyesApprovals(approvals, first, second, action, domain, keyId, operatorApprovalKeys)
 
     private fun createStored(definition: StaticKeyDefinition): StoredKey {
         val material = when (definition.keyClass) {

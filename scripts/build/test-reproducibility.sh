@@ -10,7 +10,7 @@ readonly image_input_digest="$(
 )"
 readonly test_id="$(printf '%s' "$repository_root-$$" | sha256sum | awk '{print substr($1, 1, 16)}')"
 readonly cache_name="bgow-b10-repro-$test_id"
-readonly output_root="/tmp/bgow-b10-repro-$test_id"
+readonly output_root="$(mktemp -d /tmp/bgow-b10-repro.XXXXXXXX)"
 readonly first_log="$output_root/first.log"
 readonly second_log="$output_root/second.log"
 readonly rebuild_log="$output_root/rebuild.log"
@@ -27,12 +27,11 @@ cleanup() {
   if [[ "$alternate_tag" =~ ^bgow-build-foundation:alternate-[0-9a-f]{16}$ ]]; then
     docker image rm "$alternate_tag" >/dev/null 2>&1 || true
   fi
-  if [[ "$output_root" =~ ^/tmp/bgow-b10-repro-[0-9a-f]{16}$ ]]; then
-    rm -r "$output_root"
+  if [[ "$output_root" =~ ^/tmp/bgow-b10-repro\.[A-Za-z0-9]{8}$ && -d "$output_root" ]]; then
+    rm -r -- "$output_root"
   fi
 }
 trap cleanup EXIT
-mkdir -p "$output_root"
 
 grep -F -- 'RUN --mount=type=bind,source=scripts/build/toolchains.lock.json,target=/tmp/bgow-toolchains.lock.json,ro \' \
   "$script_dir/Dockerfile" >/dev/null

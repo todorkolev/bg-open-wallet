@@ -175,6 +175,11 @@ struct HistoryDetailView: View {
                 }
                 WalletAction(key: "history.delete", icon: "trash", prominent: false,
                              disabled: model.state.isRunning(), destructive: true) { confirm = true }
+            } else {
+                WalletCard {
+                    WalletStatus(key: "history.unavailable", icon: "clock", tint: .secondary)
+                }
+                .task { dismiss() }
             }
         }
         .navigationTitle(walletText("history.detail", language))
@@ -250,19 +255,20 @@ struct HistoryExportView: View {
 
     private func exportFile() {
         let selection = scope
-        let initialPassphrase = Data(password.utf8)
+        let passphraseBuffer = SecretBuffer(utf8: password)
         password = ""
         saved = false
         Task {
-            var passphrase = initialPassphrase
-            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
+            defer { passphraseBuffer.erase() }
             if let bytes = await model.perform({ gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .history(selection))
                 let proof = try await SecureEnclaveOperationFacade.authorize(
                     challenge: challenge, reason: walletText("history.export.authorize", language),
                     unit: model.state.snapshot.units.first
                 )
-                return try await gateway.exportHistory(scope: selection, passphrase: passphrase, authorization: proof)
+                return try await gateway.exportHistory(
+                    scope: selection, passphrase: passphraseBuffer.unsafeUnownedDataView, authorization: proof
+                )
             }) {
                 output = JWEFile(bytes: bytes)
                 saving = true

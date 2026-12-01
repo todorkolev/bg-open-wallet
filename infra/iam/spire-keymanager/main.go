@@ -16,8 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
+	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	"github.com/spiffe/go-spiffe/v2/workloadapi"
 	"github.com/spiffe/spire-plugin-sdk/pluginmain"
 	keymanagerv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/plugin/server/keymanager/v1"
@@ -32,10 +34,80 @@ type credential struct {
 	run, profile, audience, secret string
 }
 
+type x509Source interface {
+	x509svid.Source
+	x509bundle.Source
+	io.Closer
+}
+
 type plugin struct {
 	keymanagerv1.UnimplementedKeyManagerServer
-	mu     sync.Mutex
-	source *workloadapi.X509Source
+	mu         sync.Mutex
+	closed     bool
+	source     x509Source
+	dialSource func(context.Context, string) (x509Source, error)
+}
+
+func defaultDialSource(ctx context.Context, addr string) (x509Source, error) {
+	return workloadapi.NewX509Source(ctx, workloadapi.WithClientOptions(workloadapi.WithAddr(addr)))
+}
+
+func (p *plugin) getSource(ctx context.Context) (x509Source, error) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, errors.New("keymanager plugin closed")
+	}
+	if p.source != nil {
+		src := p.source
+		p.mu.Unlock()
+		return src, nil
+	}
+	dial := p.dialSource
+	p.mu.Unlock()
+
+	if dial == nil {
+		dial = defaultDialSource
+	}
+	created, err := dial(ctx, os.Getenv("BGOW_SPIFFE_SOCKET"))
+	if err != nil {
+		return nil, err
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = created.Close()
+		return nil, errors.New("keymanager plugin closed")
+	}
+	if p.source != nil {
+		existing := p.source
+		p.mu.Unlock()
+		_ = created.Close()
+		return existing, nil
+	}
+	p.source = created
+	p.mu.Unlock()
+	return created, nil
+}
+
+func (p *plugin) Close() error {
+	p.mu.Lock()
+	p.closed = true
+	src := p.source
+	p.source = nil
+	p.mu.Unlock()
+	if src != nil {
+		return src.Close()
+	}
+	return nil
+}
+
+func normalMTLSConfig(source x509Source) *tls.Config {
+	broker := spiffeid.RequireFromString("spiffe://bg-open-wallet.test/ops-keys")
+	config := tlsconfig.MTLSClientConfig(source, source, tlsconfig.AuthorizeID(broker))
+	config.MinVersion = tls.VersionTLS13
+	return config
 }
 
 func readCredential(path string) (credential, error) {
@@ -83,7 +155,7 @@ func (p *plugin) connect(ctx context.Context) (net.Conn, credential, error) {
 	if file == "" || retired == "" {
 		return nil, credential{}, errors.New("bootstrap paths absent")
 	}
-	if _, err := os.Stat(retired); errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Lstat(retired); errors.Is(err, os.ErrNotExist) {
 		capability, err := readCredential(file)
 		if err != nil {
 			return nil, credential{}, err
@@ -101,25 +173,19 @@ func (p *plugin) connect(ctx context.Context) (net.Conn, credential, error) {
 		return conn, capability, err
 	} else if err != nil {
 		return nil, credential{}, err
+	} else if !info.Mode().IsRegular() {
+		return nil, credential{}, errors.New("bootstrap retired marker is not a regular file")
 	}
-	if _, err := os.Stat(file); err == nil {
+	if _, err := os.Lstat(file); err == nil {
 		return nil, credential{}, errors.New("retired bootstrap credential still present")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, credential{}, err
 	}
-	p.mu.Lock()
-	if p.source == nil {
-		source, err := workloadapi.NewX509Source(ctx, workloadapi.WithClientOptions(workloadapi.WithAddr(os.Getenv("BGOW_SPIFFE_SOCKET"))))
-		if err != nil {
-			p.mu.Unlock()
-			return nil, credential{}, err
-		}
-		p.source = source
+	source, err := p.getSource(ctx)
+	if err != nil {
+		return nil, credential{}, err
 	}
-	source := p.source
-	p.mu.Unlock()
-	broker := spiffeid.RequireFromString("spiffe://bg-open-wallet.test/ops-keys")
-	config := tlsconfig.MTLSClientConfig(source, source, tlsconfig.AuthorizeID(broker))
+	config := normalMTLSConfig(source)
 	conn, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: config}).DialContext(ctx, "tcp", os.Getenv("BGOW_CA_NORMAL_ADDRESS"))
 	return conn, credential{}, err
 }
@@ -298,4 +364,8 @@ func (p *plugin) SignData(ctx context.Context, req *keymanagerv1.SignDataRequest
 	return &keymanagerv1.SignDataResponse{Signature: signature, KeyFingerprint: fingerprint}, nil
 }
 
-func main() { pluginmain.Serve(keymanagerv1.KeyManagerPluginServer(new(plugin))) }
+func main() {
+	p := new(plugin)
+	defer p.Close()
+	pluginmain.Serve(keymanagerv1.KeyManagerPluginServer(p))
+}

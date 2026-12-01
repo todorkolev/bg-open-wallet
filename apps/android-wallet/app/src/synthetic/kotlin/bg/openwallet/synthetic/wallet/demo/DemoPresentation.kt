@@ -68,6 +68,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
     override val requestReference = reference()
     private val nonce = reference(32)
     private val state = reference(32)
+    private val responseKeyId = reference()
     private val issuedAt = now()
     private var validated: ValidatedOpenId4VpRequest? = null
     private var policyDigest: String? = null
@@ -89,7 +90,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         val aki = sha(pid.issuerSpki).copyOf(20)
         val projection = SignedRelyingPartyProjection(
             RP_ID, "egov-login", "egov-login-primary", RP_PURPOSE, "rp-policy-v1",
-            prefix, PID_CLAIMS, aki, digest(chain.leafDer), digest(partyKey.public.encoded),
+            prefix, PID_DISCLOSURE_CLAIMS, aki, digest(chain.leafDer), digest(partyKey.public.encoded),
             issuedAt - 5, issuedAt + 600, AccessCertificateStatus.CURRENT, registryKey.public, byteArrayOf(),
         )
         val projectionFields = mapOf(
@@ -131,7 +132,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
             "encrypted_response_enc_values_supported" to
                 if (scenario == RequestScenario.DOWNGRADE) listOf("none") else listOf("A256GCM", "A128GCM"),
             "jwks" to mapOf("keys" to listOf(ecJwk(responseKey.public) + mapOf(
-                "alg" to "ECDH-ES", "kid" to reference(), "use" to "enc",
+                "alg" to "ECDH-ES", "kid" to responseKeyId, "use" to "enc",
             ))),
             "vp_formats_supported" to mapOf("dc+sd-jwt" to mapOf(
                 "kb-jwt_alg_values" to listOf("ES256"), "sd-jwt_alg_values" to listOf("ES256"),
@@ -139,7 +140,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         )
         val dcql = mapOf("credentials" to listOf(mapOf(
             "id" to "pid", "format" to "dc+sd-jwt", "meta" to mapOf("vct_values" to listOf(PID_TYPE)),
-            "claims" to PID_CLAIMS.sorted().map { mapOf("id" to it, "path" to listOf(it)) },
+            "claims" to PID_DISCLOSURE_CLAIMS.sorted().map { mapOf("id" to it, "path" to listOf(it)) },
             "trusted_authorities" to listOf(mapOf("type" to "aki", "values" to listOf(b64(aki)))),
         )))
         val jar = jws(
@@ -198,7 +199,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         val digest = requireNotNull(policyDigest)
         val authorization = DisclosureAuthorization(reference(), digest, chosen, at, at + 60, true)
         val minimized = client.authorize(LocalDisclosureCache(pid.receipt, digest, pid.project().claims), request.requestedClaims,
-            PID_CLAIMS, authorization, at)
+            PID_DISCLOSURE_CLAIMS, authorization, at)
         val recipientClaims = browser?.let { handoff ->
             minimized.attributes.keys.intersect(handoff.relyingPartyClaims)
         } ?: minimized.attributes.keys
@@ -237,7 +238,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         PresentationPayload(
             party, true, BROWSER_INTERMEDIARY, "$RP_PROTOCOL_ORIGIN/registration", listOf(RP_PURPOSE, INTERMEDIARY_PURPOSE),
             listOf("$RP_PROTOCOL_ORIGIN/privacy", "$BROWSER_ORIGIN/privacy"), REPORT_SUPERVISOR, listOf(PID_TYPE),
-            PID_CLAIMS.sorted(), emptyList(), DisclosureIssue.INTERMEDIARY_UNVERIFIED.name,
+            PID_DISCLOSURE_CLAIMS.sorted(), emptyList(), DisclosureIssue.INTERMEDIARY_UNVERIFIED.name,
         ),
     )
 
@@ -256,6 +257,9 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         require(parts.size == 5 && parts[1].isEmpty())
         val header = objectOf(unb64(parts[0]))
         require(header["alg"] == "ECDH-ES" && header["enc"] == "A256GCM")
+        require(header["kid"] == responseKeyId) { "JWE kid mismatch" }
+        val apvBytes = unb64(header.getValue("apv") as String)
+        require(apvBytes.contentEquals(nonce.toByteArray(Charsets.UTF_8))) { "JWE apv nonce mismatch" }
         val epk = header.getValue("epk") as Map<*, *>
         val curve = AlgorithmParameters.getInstance("EC").run {
             init(ECGenParameterSpec("secp256r1"))
@@ -270,7 +274,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         }
         fun lengthPrefix(value: ByteArray) = ByteBuffer.allocate(4).putInt(value.size).array() + value
         val contentKey = sha(byteArrayOf(0, 0, 0, 1) + shared + lengthPrefix("A256GCM".toByteArray()) +
-            lengthPrefix(unb64(header.getValue("apu") as String)) + lengthPrefix(unb64(header.getValue("apv") as String)) +
+            lengthPrefix(unb64(header.getValue("apu") as String)) + lengthPrefix(apvBytes) +
             ByteBuffer.allocate(4).putInt(256).array())
         try {
             val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
@@ -302,9 +306,9 @@ internal class DemoSelectivePresentation(
     override val requestReference = reference()
     private val nonce = reference(32)
     private val state = reference(32)
+    private val responseKeyId = reference()
     private val issuedAt = now()
     private val expiresAt = issuedAt + 300
-    private val responseKeyId = reference()
 
     private val isMdl = credential is StoredCredential.Mdl
     private val rpAuthority = if (isMdl) MDL_RP_AUTHORITY else EHIC_RP_AUTHORITY
@@ -368,7 +372,7 @@ internal class DemoSelectivePresentation(
             else -> error("Unsupported credential for selective presentation")
         }
         val encrypted = encryptResponse(presentationToken)
-        verifyAtRelyingParty(encrypted, chosen)
+        verifyAtRelyingParty(encrypted, chosen, at)
         fetched = false
         val record = LocalHistoryRecord(
             HistoryEnvelope(reference(), utc(at), TransactionType.Presentation, TransactionResult.Completed),
@@ -426,85 +430,126 @@ internal class DemoSelectivePresentation(
         }
     }
 
-    private fun verifyAtRelyingParty(compact: ByteArray, expectedClaims: Set<String>) {
-        val parts = compact.toString(Charsets.US_ASCII).split('.')
-        require(parts.size == 5 && parts[1].isEmpty())
-        val header = objectOf(unb64(parts[0]))
-        require(header["alg"] == "ECDH-ES" && header["enc"] == "A256GCM")
-        val epk = header.getValue("epk") as Map<*, *>
-        val peer = ecPublicKeyFromJwk(epk)
-        val shared = KeyAgreement.getInstance("ECDH").run {
-            init(responseKey.private)
-            doPhase(peer, true)
-            generateSecret()
-        }
-        val contentKey = deriveA256GcmKey(shared, unb64(header.getValue("apu") as String), unb64(header.getValue("apv") as String))
-        try {
-            val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, unb64(parts[2])))
-                updateAAD(parts[0].toByteArray(Charsets.US_ASCII))
-                doFinal(unb64(parts[3]) + unb64(parts[4]))
+    private fun verifyAtRelyingParty(compact: ByteArray, expectedClaims: Set<String>, at: Long) {
+        val decoded = decryptSelectiveJwe(compact, responseKey.private, responseKeyId, nonce)
+        require(decoded["state"] == state)
+        val vpToken = decoded.getValue("vp_token") as Map<*, *>
+        val token = (vpToken[vpKey] as List<*>).single() as String
+        when (credential) {
+            is StoredCredential.Mdl -> {
+                val disclosed = StoredMdoc.verifySelectivePresentation(
+                    unb64(token),
+                    bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
+                    credential.mdoc.issuerRoot,
+                    MDL_DOC_TYPE,
+                    expectedClaims,
+                    nonce,
+                    clientId,
+                    at,
+                )
+                require(disclosed.keys == expectedClaims)
             }
-            try {
-                val decoded = objectOf(plaintext)
-                require(decoded["state"] == state)
-                val vpToken = decoded.getValue("vp_token") as Map<*, *>
-                val token = (vpToken[vpKey] as List<*>).single() as String
-                when (credential) {
-                    is StoredCredential.Mdl -> {
-                        val disclosed = StoredMdoc.verifySelectivePresentation(
-                            unb64(token),
-                            bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
-                            credential.mdoc.issuerRoot,
-                            MDL_DOC_TYPE,
-                            expectedClaims,
-                            nonce,
-                            clientId,
-                        )
-                        require(disclosed.keys == expectedClaims)
-                    }
-                    is StoredCredential.Ehic -> {
-                        val segments = token.split('~')
-                        require(segments.size >= 3)
-                        val issuerJwt = segments.first()
-                        val kbJwt = segments.last()
-                        val disclosures = segments.subList(1, segments.lastIndex)
-                        val issuerPayload = verifyJws(
-                            issuerJwt,
-                            bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
-                            SD_JWT_TYPE,
-                        )
-                        require(issuerPayload["vct"] == EHIC_TYPE && issuerPayload["_sd_alg"] == "sha-256")
-                        val allowedDigests = (issuerPayload["_sd"] as List<*>).filterIsInstance<String>().toSet()
-                        val disclosedNames = disclosures.map { encoded ->
-                            require(b64(sha(encoded.toByteArray())) in allowedDigests)
-                            val array = SyntheticCorePrimitives.decode(unb64(encoded)) as List<*>
-                            require(array.size == 3)
-                            array[1] as String
-                        }.toSet()
-                        require(disclosedNames == expectedClaims)
-                        val holderPublic = ecPublicKeyFromJwk((issuerPayload.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>)
-                        val kbPayload = verifyJws(kbJwt, holderPublic, "kb+jwt")
-                        val prefix = (listOf(issuerJwt) + disclosures).joinToString("~", postfix = "~")
-                        require(kbPayload["aud"] == clientId && kbPayload["nonce"] == nonce &&
-                            kbPayload["sd_hash"] == b64(sha(prefix.toByteArray())))
-                    }
-                    else -> error("Unsupported credential")
-                }
-            } finally {
-                plaintext.fill(0)
+            is StoredCredential.Ehic -> {
+                verifyEhicSelectivePresentation(
+                    token = token,
+                    issuerPublicKey = bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
+                    expectedClaims = expectedClaims,
+                    expectedNonce = nonce,
+                    expectedClientId = clientId,
+                    now = at,
+                )
             }
-        } finally {
-            shared.fill(0)
-            contentKey.fill(0)
+            else -> error("Unsupported credential")
         }
     }
 
-    private fun deriveA256GcmKey(shared: ByteArray, apu: ByteArray, apv: ByteArray): ByteArray {
-        fun lengthPrefix(value: ByteArray) = ByteBuffer.allocate(4).putInt(value.size).array() + value
-        return sha(
-            byteArrayOf(0, 0, 0, 1) + shared + lengthPrefix("A256GCM".toByteArray()) +
-                lengthPrefix(apu) + lengthPrefix(apv) + ByteBuffer.allocate(4).putInt(256).array(),
-        )
+    private fun deriveA256GcmKey(shared: ByteArray, apu: ByteArray, apv: ByteArray): ByteArray =
+        deriveSelectiveA256GcmKey(shared, apu, apv)
+}
+
+internal fun decryptSelectiveJwe(
+    compact: ByteArray,
+    recipientPrivate: java.security.PrivateKey,
+    expectedKid: String,
+    expectedNonce: String,
+): Map<String, Any> {
+    val parts = compact.toString(Charsets.US_ASCII).split('.')
+    require(parts.size == 5 && parts[1].isEmpty())
+    val header = objectOf(unb64(parts[0]))
+    require(header["alg"] == "ECDH-ES" && header["enc"] == "A256GCM")
+    require(header["kid"] == expectedKid) { "JWE kid mismatch" }
+    val apvBytes = unb64(header.getValue("apv") as String)
+    require(apvBytes.contentEquals(expectedNonce.toByteArray(Charsets.UTF_8))) { "JWE apv nonce mismatch" }
+    val epk = header.getValue("epk") as Map<*, *>
+    val peer = ecPublicKeyFromJwk(epk)
+    val shared = KeyAgreement.getInstance("ECDH").run {
+        init(recipientPrivate)
+        doPhase(peer, true)
+        generateSecret()
     }
+    val contentKey = deriveSelectiveA256GcmKey(shared, unb64(header.getValue("apu") as String), apvBytes)
+    try {
+        val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, unb64(parts[2])))
+            updateAAD(parts[0].toByteArray(Charsets.US_ASCII))
+            doFinal(unb64(parts[3]) + unb64(parts[4]))
+        }
+        return try {
+            objectOf(plaintext)
+        } finally {
+            plaintext.fill(0)
+        }
+    } finally {
+        shared.fill(0)
+        contentKey.fill(0)
+    }
+}
+
+internal fun verifyEhicSelectivePresentation(
+    token: String,
+    issuerPublicKey: java.security.PublicKey,
+    expectedClaims: Set<String>,
+    expectedNonce: String,
+    expectedClientId: String,
+    now: Long,
+): Map<String, String> {
+    val segments = token.split('~')
+    require(segments.size >= 3)
+    val issuerJwt = segments.first()
+    val kbJwt = segments.last()
+    val disclosures = segments.subList(1, segments.lastIndex)
+    val issuerPayload = verifyJws(issuerJwt, issuerPublicKey, SD_JWT_TYPE)
+    require(issuerPayload["iss"] == EHIC_AUTHORITY && issuerPayload["vct"] == EHIC_TYPE &&
+        issuerPayload["_sd_alg"] == "sha-256")
+    val iat = issuerPayload["iat"] as Long
+    val exp = issuerPayload["exp"] as Long
+    require(iat <= now && now < exp) { "EHIC credential outside validity window" }
+    val allowedDigests = (issuerPayload["_sd"] as List<*>).filterIsInstance<String>().toSet()
+    val disclosed = linkedMapOf<String, String>()
+    for (encoded in disclosures) {
+        require(b64(sha(encoded.toByteArray())) in allowedDigests)
+        val array = SyntheticCorePrimitives.decode(unb64(encoded)) as List<*>
+        require(array.size == 3)
+        require(unb64(array[0] as String).size == 16) { "Invalid EHIC disclosure salt length" }
+        val name = array[1] as String
+        require(name !in disclosed) { "Duplicate EHIC disclosure claim" }
+        disclosed[name] = array[2] as String
+    }
+    require(disclosures.size == disclosed.size && disclosed.keys == expectedClaims)
+    val holderPublic = ecPublicKeyFromJwk((issuerPayload.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>)
+    val kbPayload = verifyJws(kbJwt, holderPublic, "kb+jwt")
+    val kbIat = kbPayload["iat"] as Long
+    require(kbIat in maxOf(iat, now - 300)..(now + 5)) { "Invalid kb+jwt iat" }
+    val prefix = (listOf(issuerJwt) + disclosures).joinToString("~", postfix = "~")
+    require(kbPayload["aud"] == expectedClientId && kbPayload["nonce"] == expectedNonce &&
+        kbPayload["sd_hash"] == b64(sha(prefix.toByteArray())))
+    return disclosed
+}
+
+internal fun deriveSelectiveA256GcmKey(shared: ByteArray, apu: ByteArray, apv: ByteArray): ByteArray {
+    fun lengthPrefix(value: ByteArray) = ByteBuffer.allocate(4).putInt(value.size).array() + value
+    return sha(
+        byteArrayOf(0, 0, 0, 1) + shared + lengthPrefix("A256GCM".toByteArray()) +
+            lengthPrefix(apu) + lengthPrefix(apv) + ByteBuffer.allocate(4).putInt(256).array(),
+    )
 }

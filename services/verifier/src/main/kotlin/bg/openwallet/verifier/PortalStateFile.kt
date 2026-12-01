@@ -209,6 +209,7 @@ internal fun RequestArtifact.portalSnapshot(): Map<String, Any?> {
             "id" to requestId, "requestUri" to requestUri, "responseUri" to responseUri, "clientId" to clientId,
             "nonce" to nonce, "jar" to b64Url(jar), "keyId" to responseKeyId, "state" to state,
             "key" to b64Url(key), "createdAt" to createdAt.toString(), "expiresAt" to expiresAt.toString(),
+            "responseEncryptionJwkThumbprint" to b64Url(responseEncryptionJwkThumbprint),
         )
     } finally {
         key.fill(0)
@@ -222,11 +223,16 @@ internal fun restorePortalArtifact(data: Map<String, Any?>): RequestArtifact {
     } finally {
         key.fill(0)
     }
+    val thumbprint = (data["responseEncryptionJwkThumbprint"] as? String)
+        ?.takeIf(String::isNotEmpty)
+        ?.let { Base64.getUrlDecoder().decode(it) }
+        ?: ByteArray(0)
     // The public key is already in the signed JAR. Only the private key is needed to decrypt the response.
     return RequestArtifact(
         data.text("id"), data.text("requestUri"), data.text("responseUri"), data.text("clientId"),
         data.text("nonce"), Base64.getUrlDecoder().decode(data.text("jar")), data.text("keyId"), data.text("state"),
         KeyPair(null, privateKey), data.instant("createdAt"), data.instant("expiresAt"),
+        responseEncryptionJwkThumbprint = thumbprint,
     )
 }
 

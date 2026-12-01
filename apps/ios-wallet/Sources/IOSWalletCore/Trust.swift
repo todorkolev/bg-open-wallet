@@ -90,7 +90,11 @@ public struct LiveTrustStore: Sendable {
     private let root: Data
 
     public init() throws {
+        #if PRODUCTION_BUILD
+        throw LiveWalletError.trustRequired
+        #else
         root = try SyntheticTransportTrust.bundledRootDER()
+        #endif
     }
 
     public init(pinnedRootPEM: String) throws {

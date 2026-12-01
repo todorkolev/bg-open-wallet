@@ -12,7 +12,9 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.spec.X509EncodedKeySpec
@@ -126,7 +128,8 @@ class Pkcs11KeyBroker(
     private val lifecycleClock: () -> Instant = clock,
     runId: String? = null,
     monotonicNanos: () -> Long = System::nanoTime,
-) : OpaqueKeyOperations, TemporalRunOperations, AutoCloseable {
+    private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+) : OpaqueKeyOperations, TemporalRunOperations, PreReadWrapAuthorizer, AutoCloseable {
     private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
     private val temporal = runId?.let {
         TemporalRunState(Path.of("/var/lib/softhsm/tokens/.bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
@@ -250,11 +253,27 @@ class Pkcs11KeyBroker(
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
     }
 
+    private fun requireSafeStateFile(target: Path, maxBytes: Long) {
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ||
+            Files.isSymbolicLink(target) ||
+            Files.size(target) > maxBytes ||
+            Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS) != setOf(
+                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+            )
+        ) {
+            error("invalid state file")
+        }
+    }
+
     /** The state files name every ring; loading them lets a restart destroy a superseded key whose overlap ended. */
     private fun loadRings() {
         val keyIds = try {
+            if (Files.isSymbolicLink(envelopeStateDir)) error("envelope state directory is a link")
             Files.newDirectoryStream(envelopeStateDir, "*.state").use { entries ->
-                entries.mapNotNull { Files.newBufferedReader(it, Charsets.UTF_8).use { reader -> reader.readLine(); reader.readLine() } }
+                entries.mapNotNull { entry ->
+                    requireSafeStateFile(entry, MAX_ENVELOPE_STATE_BYTES)
+                    Files.newBufferedReader(entry, Charsets.UTF_8).use { reader -> reader.readLine(); reader.readLine() }
+                }
             }
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         // An unreadable ring stays unloaded and refuses every use: existingEnvelope reloads it and fails closed.
@@ -451,14 +470,15 @@ class Pkcs11KeyBroker(
     }
 
     private fun loadEnvelope(definition: StaticKeyDefinition, overlap: Duration): EnvelopeRing {
+        if (Files.isSymbolicLink(envelopeStateDir)) refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
         val target = envelopeStatePath(definition.keyId)
-        if (!Files.exists(target)) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             val ring = EnvelopeRing(definition, overlap, newEnvelopeVersion(definition))
             persistEnvelope(definition.keyId, ring)
             return ring
         }
         try {
-            if (Files.isSymbolicLink(target) || Files.size(target) > 67_108_864) error("invalid envelope state file")
+            requireSafeStateFile(target, MAX_ENVELOPE_STATE_BYTES)
             val lines = Files.readAllLines(target, Charsets.UTF_8)
             if (lines.size != 14 || lines[0] != "BGOW-ENVELOPE-1" || lines[1] != definition.keyId ||
                 lines[2] != overlap.toMillis().toString()) error("envelope state policy mismatch")
@@ -940,6 +960,31 @@ class Pkcs11KeyBroker(
         return ring
     }
 
+    override fun requireWrapAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
+        val definition = if (catalogue.pattern(keyId)?.keyClass == KeyClass.ENVELOPE_AEAD_AES256) {
+            resolveEnvelope(keyId, purpose, domain)
+        } else {
+            resolveRecord(keyId, purpose, domain)
+        }
+        if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
+            refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        }
+    }
+
+    override fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String) {
+        val pattern = catalogue.pattern(keyId)
+        val expectedOwner = when {
+            pattern != null && (pattern.keyClass == KeyClass.ENVELOPE_AEAD_AES256 ||
+                pattern.keyClass == KeyClass.PER_RECORD_AEAD_AES256) ->
+                authorisedSpiffeId(StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain))
+            keys[keyId] != null -> authorisedSpiffeId(keys.getValue(keyId).definition)
+            else -> return
+        }
+        if (verifier.verifiedSpiffeId(svid) != expectedOwner) {
+            refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        }
+    }
+
     override fun wrap(
         svid: WorkloadSvid,
         keyId: String,
@@ -1228,7 +1273,9 @@ class Pkcs11KeyBroker(
         val definition = macRow(keyId)?.let { resolveMac(it, purpose, domain) } ?: resolveEnvelope(keyId, purpose, domain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
-        if (!distinctApprovals(approvals, "MAKER", "CHECKER")) refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
+        if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId)) {
+            refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
+        }
         val ring = existingEnvelope(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         synchronized(ring) {
             val now = lifecycleNow()
@@ -1256,7 +1303,7 @@ class Pkcs11KeyBroker(
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
                 if (!identityMatches(svid, domain, ring.definition) ||
-                    !distinctApprovals(approvals, "MAKER", "CHECKER")) return false
+                    !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId)) return false
                 val changed = ring.current.key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
                 if (changed) persistEnvelope(keyId, ring)
                 return changed
@@ -1265,7 +1312,7 @@ class Pkcs11KeyBroker(
         val key = keys[keyId] ?: return false
         synchronized(key) {
             if (!identityMatches(svid, domain, key.definition) ||
-                !distinctApprovals(approvals, "MAKER", "CHECKER") || key.status.get() != KeyStatus.CURRENT) return false
+                !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId) || key.status.get() != KeyStatus.CURRENT) return false
             if (key.tokenObjectId == nextTrustObjectId) {
                 temporal?.abort()
                 key.status.set(KeyStatus.REVOKED)
@@ -1281,7 +1328,7 @@ class Pkcs11KeyBroker(
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
                 if (!identityMatches(svid, domain, ring.definition) ||
-                    !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
+                    !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId)) return false
                 if (ring.current.key.status.get() == KeyStatus.DESTROYED) return false
                 val retiredObjectId = ring.retired?.tokenObjectId
                 ring.current.key.status.set(KeyStatus.DESTROYED)
@@ -1300,7 +1347,7 @@ class Pkcs11KeyBroker(
         val key = keys[keyId] ?: return false
         synchronized(key) {
             if (!identityMatches(svid, domain, key.definition) ||
-                !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER") ||
+                !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId) ||
                 key.status.get() == KeyStatus.DESTROYED) return false
             if (key.tokenObjectId == nextTrustObjectId) {
                 temporal?.abort()
@@ -1387,11 +1434,14 @@ class Pkcs11KeyBroker(
     private fun recordAad(aad: ByteArray, keyId: String, versionId: String): ByteArray =
         aad.clone() + 0.toByte() + keyId.toByteArray(Charsets.UTF_8) + 0.toByte() + versionId.toByteArray(Charsets.UTF_8)
 
-    private fun distinctApprovals(approvals: Set<Approval>, first: String, second: String): Boolean {
-        val left = approvals.filter { it.role == first }.map { it.subject }.toSet()
-        val right = approvals.filter { it.role == second }.map { it.subject }.toSet()
-        return left.isNotEmpty() && right.isNotEmpty() && left.any { it !in right }
-    }
+    private fun distinctApprovals(
+        approvals: Set<Approval>,
+        first: String,
+        second: String,
+        action: String,
+        domain: String,
+        keyId: String,
+    ): Boolean = hasDistinctFourEyesApprovals(approvals, first, second, action, domain, keyId, operatorApprovalKeys)
 
     override fun close() {
         stopReaper.countDown()
@@ -1404,11 +1454,58 @@ class Pkcs11KeyBroker(
 
     private companion object {
         const val MAX_OBJECT_BYTES = 16L * 1024 * 1024
+        const val MAX_ENVELOPE_STATE_BYTES = 67_108_864L
         const val REAP_INTERVAL_MILLIS = 250L
         /** AEAD-30 and MAC-30 (ops-keys.md): maximum life 30 days, successor at seven days remaining. */
         val MAX_LIFE: Duration = Duration.ofDays(30)
         val ROTATION_DUE_AFTER: Duration = Duration.ofDays(23)
     }
+}
+
+internal fun hasDistinctFourEyesApprovals(
+    approvals: Set<Approval>,
+    first: String,
+    second: String,
+    action: String,
+    domain: String,
+    keyId: String,
+    operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+): Boolean {
+    fun validSubjects(role: String): Set<String> = approvals
+        .asSequence()
+        .filter { it.role == role && it.subject.isNotBlank() && it.subject.none(Char::isISOControl) }
+        .filter { approval ->
+            if (operatorApprovalKeys.isEmpty()) true
+            else verifyOperatorApprovalProof(approval, action, domain, keyId, operatorApprovalKeys)
+        }
+        .map { it.subject }
+        .toSet()
+    val left = validSubjects(first)
+    val right = validSubjects(second)
+    return left.isNotEmpty() && right.isNotEmpty() && left.any { l -> right.any { r -> l != r } }
+}
+
+private fun verifyOperatorApprovalProof(
+    approval: Approval,
+    action: String,
+    domain: String,
+    keyId: String,
+    operatorApprovalKeys: Map<String, PublicKey>,
+): Boolean {
+    val publicKey = operatorApprovalKeys[approval.subject] ?: return false
+    if (approval.proof.isBlank()) return false
+    val signatureBytes = runCatching { Base64.getUrlDecoder().decode(approval.proof) }.getOrNull() ?: return false
+    val algorithm = when (publicKey.algorithm) {
+        "EC" -> "SHA256withECDSA"
+        "Ed25519", "EdDSA" -> "Ed25519"
+        else -> return false
+    }
+    return runCatching {
+        val verifier = Signature.getInstance(algorithm)
+        verifier.initVerify(publicKey)
+        verifier.update(approvalSigningPayload(action, domain, keyId, approval.role, approval.subject))
+        verifier.verify(signatureBytes)
+    }.getOrDefault(false)
 }
 
 private fun refused(reason: KeyBrokerRefusalReason, cause: Throwable? = null): Nothing =

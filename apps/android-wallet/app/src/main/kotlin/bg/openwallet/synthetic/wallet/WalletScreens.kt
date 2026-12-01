@@ -142,12 +142,14 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
         CredentialKind.MEMBERSHIP -> R.string.credential_badge_membership
     }
     val expired = Instant.now().epochSecond >= item.validUntil
-    val holderName = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
-        listOf("given_name", "family_name")
-            .mapNotNull { item.claims[it] as? TextDisclosureValue }
-            .joinToString(" ") { it.value }
+    val givenDisplay = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
+        item.claims["given_name"]?.let { claimValue("given_name", it) }.orEmpty()
     } else ""
-    val initials = holderName.split(" ").filter { it.isNotBlank() }.take(2)
+    val familyDisplay = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
+        item.claims["family_name"]?.let { claimValue("family_name", it) }.orEmpty()
+    } else ""
+    val holderName = listOf(givenDisplay, familyDisplay).filter { it.isNotBlank() }.joinToString(" ")
+    val initials = listOf(givenDisplay, familyDisplay).filter { it.isNotBlank() }
         .joinToString("") { it.first().uppercaseChar().toString() }
     val mdlCategories = if (item.kind == CredentialKind.MDL) {
         (item.claims["driving_privileges"] as? TextDisclosureValue)?.value
@@ -489,7 +491,7 @@ internal fun CredentialDetailScreen(
                 }
             }
             val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims[format] ?: item.claims else item.claims
-            claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(id, value)) }
+            claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + rawClaimValue(value)) }
         }
         ActionButton(R.string.delete_local, "credential_delete", secondary = true, destructive = true) { confirm = true }
     }

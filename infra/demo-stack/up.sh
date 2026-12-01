@@ -198,6 +198,7 @@ sed -i '/^BGOW_EDGE_KEY_GID=/d' .runtime/compose.env
 printf 'BGOW_EDGE_KEY_GID=%s\n' "$BGOW_EDGE_KEY_GID" >> .runtime/compose.env
 unset BGOW_EDGE_KEY_GID
 "${compose[@]}" up -d --build --wait --wait-timeout 180
+rm -f -- .runtime/workforce-realm.json
 touch .runtime/started
 printf '\nSYNTHETIC_FULL_V1 demo is available over TLS 1.3.\n'
 suffix=

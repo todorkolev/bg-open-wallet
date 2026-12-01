@@ -14,7 +14,7 @@ struct DocumentDetailView: View {
             if let item = model.state.snapshot.documents.first(where: { $0.id == id }) {
                 WalletCard {
                     WalletSectionTitle("credential." + item.kind.rawValue)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.explicit(walletValiditySchedule(for: [item]))) { context in
                         let valid = item.isValid(at: context.date)
                         WalletStatus(key: valid ? "credential.valid" : "credential.expired",
                                      icon: valid ? "checkmark.circle" : "clock",
@@ -33,9 +33,10 @@ struct DocumentDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     if let claims = model.state.snapshot.documentClaims[id] {
-                        ForEach(claims.keys.sorted(), id: \.self) { name in
+                        ForEach(orderedClaimKeys(claims.keys), id: \.self) { name in
                             if let value = claims[name] {
-                                WalletField(key: "claim." + name, value: value.displayValue(locale: language),
+                                WalletField(key: "claim." + name,
+                                            value: localizedClaimDisplay(name: name, value: value, language: language),
                                             fallbackLabel: walletText("claim.unknown", language))
                             }
                         }
@@ -71,6 +72,11 @@ struct DocumentDetailView: View {
                 }
                 WalletAction(key: "documents.delete", icon: "trash", prominent: false,
                              disabled: model.state.isRunning(), destructive: true) { confirm = true }
+            } else {
+                WalletCard {
+                    WalletStatus(key: "document.unavailable", icon: "doc", tint: .secondary)
+                }
+                .task { dismiss() }
             }
         }
         .navigationTitle(walletText("documents.detail", language))
@@ -85,13 +91,31 @@ struct DocumentDetailView: View {
         }
     }
 
+    private static let claimOrder: [String] = [
+        "family_name", "given_name", "personal_administrative_number",
+        "birth_date", "birth_place", "sex", "nationality", "resident_address",
+        "document_number", "driving_privileges", "authentic_source",
+        "issuance_date", "issue_date", "starting_date", "expiry_date", "ending_date",
+        "issuing_authority", "issuing_country", "un_distinguishing_sign",
+    ]
+
+    private func orderedClaimKeys(_ keys: Dictionary<String, DisclosureValue>.Keys) -> [String] {
+        let rank = Dictionary(uniqueKeysWithValues: Self.claimOrder.enumerated().map { ($1, $0) })
+        return keys.sorted { lhs, rhs in
+            let leftRank = rank[lhs] ?? Int.max
+            let rightRank = rank[rhs] ?? Int.max
+            if leftRank != rightRank { return leftRank < rightRank }
+            return lhs < rhs
+        }
+    }
+
     private var pidAgeSection: some View {
         WalletCard {
             WalletSectionTitle("age.privacy.title")
             WalletLabel("age.privacy.description")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.explicit(walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .age }))) { context in
                 let now = context.date
                 let ageDoc = model.state.snapshot.documents.first(where: { $0.kind == .age && $0.isValid(at: now) })
                 let remaining = ageDoc.map { $0.remainingCount ?? $0.count } ?? 0

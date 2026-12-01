@@ -20,6 +20,8 @@ internal data class AttestationConfiguration(
     val statePath: Path,
     val statusLifecycle: StatusLifecycleCounterpart = UnavailableStatusLifecycle,
     val terminalizer: EpochTerminalizer = UnavailableEpochTerminalizer,
+    val admittedKaSignerSpkiSha256: Set<String> = emptySet(),
+    val upstreamStatusResolver: UpstreamStatusResolver = UnavailableUpstreamStatusResolver,
 )
 
 /** The production inner application composition used by the entry point and protocol tests. */
@@ -48,7 +50,9 @@ internal class AttestationApplication private constructor(
                 configuration.statusEvidenceKey, configuration.pidTerminalizationKey, configuration.walletTerminalizationKey,
                 ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock),
                 AttestationStateStore(configuration.statePath, configuration.clock),
-                configuration.statusLifecycle, configuration.terminalizer)
+                configuration.statusLifecycle, configuration.terminalizer,
+                admittedKaSignerSpkiSha256 = configuration.admittedKaSignerSpkiSha256,
+                upstreamStatusResolver = configuration.upstreamStatusResolver)
             return AttestationApplication(service, tlsMaterial, bindAddress, port, onResponseRelease)
         }
     }

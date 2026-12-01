@@ -1,17 +1,67 @@
 package bg.openwallet.verifier
 
+import com.upokecenter.cbor.CBORObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
+import java.util.Base64
 
 /** A local RP registry projection reader. Missing, inactive or unusable entries return null. */
 fun interface RpRegistryProjection {
     fun registeredBinding(runId: String, rpId: String): ProjectionBinding?
 }
 
-data class OnlineResponseContext(val audience: String, val nonce: String, val requestedClaims: Set<String>)
+data class OnlineResponseContext(
+    val audience: String,
+    val nonce: String,
+    val requestedClaims: Set<String>,
+    val responseUri: String = "",
+    val responseEncryptionJwkThumbprint: ByteArray = ByteArray(0),
+) {
+    /** OpenID4VP 1.0 Section B.2.6.1 handover for ISO 18013-5 SessionTranscript binding. */
+    fun openId4VpHandover(): ByteArray {
+        require(audience.isNotEmpty() && nonce.isNotEmpty() && responseUri.isNotEmpty()) {
+            "OpenID4VP handover requires client_id, nonce, and response_uri"
+        }
+        val jwkThumbprint = if (responseEncryptionJwkThumbprint.isEmpty()) {
+            CBORObject.Null
+        } else {
+            require(responseEncryptionJwkThumbprint.size == 32) {
+                "OpenID4VP response encryption JWK thumbprint must be 32 octets"
+            }
+            CBORObject.FromByteArray(responseEncryptionJwkThumbprint)
+        }
+        val handoverInfo = CBORObject.NewArray().apply {
+            Add(audience)
+            Add(nonce)
+            Add(jwkThumbprint)
+            Add(responseUri)
+        }
+        val handoverInfoHash = sha256(handoverInfo.EncodeToBytes())
+        return CBORObject.NewArray().apply {
+            Add("OpenID4VPHandover")
+            Add(CBORObject.FromByteArray(handoverInfoHash))
+        }.EncodeToBytes()
+    }
+
+    override fun equals(other: Any?): Boolean = other is OnlineResponseContext &&
+        audience == other.audience &&
+        nonce == other.nonce &&
+        requestedClaims == other.requestedClaims &&
+        responseUri == other.responseUri &&
+        responseEncryptionJwkThumbprint.contentEquals(other.responseEncryptionJwkThumbprint)
+
+    override fun hashCode(): Int {
+        var result = audience.hashCode()
+        result = 31 * result + nonce.hashCode()
+        result = 31 * result + requestedClaims.hashCode()
+        result = 31 * result + responseUri.hashCode()
+        result = 31 * result + responseEncryptionJwkThumbprint.contentHashCode()
+        return result
+    }
+}
 
 data class VerifiedPresentation(
     val observation: ValidationObservation,
@@ -50,7 +100,7 @@ class PresentationBackend(
 
     internal val portalSessions: PortalSessions
     private val sessions = mutableMapOf<String, Active>()
-    private val terminated = mutableMapOf<String, Terminal>()
+    private val terminated = linkedMapOf<String, Terminal>()
 
     private val stateFile: PortalStateFile?
     private var stateWriteFailed = false
@@ -108,6 +158,8 @@ class PresentationBackend(
                         "engagement" to request.engagement,
                         "audience" to checkNotNull(session.online).context.audience,
                         "nonce" to session.online.context.nonce,
+                        "responseUri" to session.online.context.responseUri,
+                        "responseEncryptionJwkThumbprint" to b64Url(session.online.context.responseEncryptionJwkThumbprint),
                         "state" to session.online.state,
                         "binding" to bindingDigest(session.binding),
                         "artifact" to store.pendingArtifact(request.requestId)?.portalSnapshot(),
@@ -153,12 +205,14 @@ class PresentationBackend(
             val pending = saved["artifact"] != null
             val ready = saved["result"] != null
             require(!pending || !ready)
+            var restoredArtifact: RequestArtifact? = null
             if (pending) {
                 val artifact = restorePortalArtifact(saved.obj("artifact"))
                 require(artifact.requestId == id && artifact.expiresAt == expiry &&
                     artifact.clientId == saved.text("audience") && artifact.nonce == saved.text("nonce") &&
                     artifact.state == saved.text("state") && nativeEngagement(artifact) == saved.text("engagement"))
                 store.createSession(artifact)
+                restoredArtifact = artifact
             } else if (ready) {
                 store.restoreResult(restorePortalResult(id, saved.obj("result")))
             } else {
@@ -166,7 +220,19 @@ class PresentationBackend(
                 terminated[key] = Terminal(RefusalCode.REQUEST_TERMINAL, expiry.plusSeconds(REPLAY_TTL_SECONDS))
                 continue
             }
-            val context = OnlineResponseContext(saved.text("audience"), saved.text("nonce"), binding.allowedClaims)
+            val savedResponseUri = (saved["responseUri"] as? String) ?: restoredArtifact?.responseUri.orEmpty()
+            val savedThumbprint = (saved["responseEncryptionJwkThumbprint"] as? String)
+                ?.takeIf(String::isNotEmpty)
+                ?.let { Base64.getUrlDecoder().decode(it) }
+                ?: restoredArtifact?.responseEncryptionJwkThumbprint?.copyOf()
+                ?: ByteArray(0)
+            val context = OnlineResponseContext(
+                saved.text("audience"),
+                saved.text("nonce"),
+                binding.allowedClaims,
+                savedResponseUri,
+                savedThumbprint,
+            )
             sessions[id] = Active(PortalPresentation(id, "ONLINE_OPENID4VP", expiry, saved.text("engagement")),
                 binding, OnlineBinding(saved.text("state"), context))
         }
@@ -207,7 +273,18 @@ class PresentationBackend(
         val engagement = artifact?.let(::nativeEngagement).orEmpty()
         val request = PortalPresentation(requestId, intent.routeId,
             artifact?.expiresAt ?: clock.instant().plusSeconds(REQUEST_TTL_SECONDS), engagement)
-        val responseBinding = artifact?.let { OnlineBinding(it.state, OnlineResponseContext(it.clientId, it.nonce, policy.claims)) }
+        val responseBinding = artifact?.let {
+            OnlineBinding(
+                it.state,
+                OnlineResponseContext(
+                    it.clientId,
+                    it.nonce,
+                    policy.claims,
+                    it.responseUri,
+                    it.responseEncryptionJwkThumbprint.copyOf(),
+                ),
+            )
+        }
         if (artifact != null) store.createSession(artifact)
         sessions[requestId] = Active(request, binding, responseBinding)
         return request
@@ -267,7 +344,9 @@ class PresentationBackend(
             Result.failure(failure)
         }
         synchronized(this) {
-            if (sessions[requestId] !== session) return
+            if (sessions[requestId] !== session) {
+                refuse(terminated[requestKey(requestId)]?.code ?: RefusalCode.REQUEST_TERMINAL)
+            }
             active(requestId, submitting = true)
             finishOrRefuse(session) {
                 val verified = validation.getOrThrow()
@@ -364,7 +443,13 @@ class PresentationBackend(
         if (reason != RefusalCode.RESULT_ALREADY_DELIVERED) session.full?.abort?.invoke()
         sessions.remove(id)
         val expiry = if (session.full == null) session.request.expiresAt.plusSeconds(REPLAY_TTL_SECONDS) else session.request.expiresAt
-        terminated[requestKey(id)] = Terminal(reason, expiry)
+        val now = clock.instant()
+        terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
+        val key = requestKey(id)
+        if (key !in terminated && terminated.size >= MAX_TERMINATED_RECORDS) {
+            terminated.keys.firstOrNull()?.let(terminated::remove)
+        }
+        terminated[key] = Terminal(reason, expiry)
         if (!stateWriteFailed && session.online != null && portalOwns(id)) persistPortalState()
     }
 
@@ -391,6 +476,8 @@ class PresentationBackend(
     private fun finding(observation: ValidationObservation) = VerifiedPresentation(observation, setOf(observation.name))
     private fun refuse(reason: RefusalCode): Nothing = throw VerifierRefusal(reason)
 }
+
+private const val MAX_TERMINATED_RECORDS = 16_384
 
 private val FULL_ROUTES = setOf(
     BROWSER_INTERMEDIARY_ROUTE,

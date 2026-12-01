@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 import { preparePortalFixtures, startPortalFixture } from "../../integration/accessibility/portal-fixtures.mjs";
 import { portalHosts, portalHttp, verifyPortalBackend } from "../../integration/accessibility/portal-http.mjs";
 import { createMailbox, createMailboxHandler } from "../../packages/testkit/demo/mailbox.mjs";
@@ -61,7 +62,7 @@ function verifierConfiguration(env) {
   return { backend: url.origin, runId, token };
 }
 
-function localPortal(name, upstream) {
+export function localPortal(name, upstream) {
   const forward = portalHttp(name, upstream);
   const edge = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     try {
@@ -76,10 +77,18 @@ function localPortal(name, upstream) {
       }
       const chunks = [];
       let size = 0;
-      for await (const chunk of request) {
+      let tooLarge = false;
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
         size += chunk.length;
-        if (size > 65_536) return reply(response, 413);
+        if (size > 65_536) {
+          tooLarge = true;
+          break;
+        }
         chunks.push(chunk);
+      }
+      if (tooLarge) {
+        request.resume();
+        return reply(response, 413, undefined, { connection: "close" });
       }
       const result = await forward(path, request.method, headers, size ? Buffer.concat(chunks) : undefined);
       response.writeHead(result.status, result.headers).end(result.body);
@@ -179,7 +188,9 @@ async function main() {
   if (stop.signal.aborted && smoke) process.exitCode = stop.signal.reason === "SIGINT" ? 130 : 143;
 }
 
-main().catch((error) => {
-  console.error(`Synthetic stack failed: ${error.message}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(`Synthetic stack failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

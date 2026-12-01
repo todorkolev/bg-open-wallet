@@ -12,6 +12,10 @@ import bg.openwallet.attestationprovider.Jose
 import bg.openwallet.attestationprovider.JSON
 import bg.openwallet.attestationprovider.PublicJwk as AttestJwk
 import bg.openwallet.attestationprovider.ResponseReleaseTiming
+import bg.openwallet.attestationprovider.SignedUpstreamStatusResolver
+import bg.openwallet.attestationprovider.UpstreamStatusRole
+import bg.openwallet.attestationprovider.deriveKeyVersionId
+import bg.openwallet.attestationprovider.sha256Hex
 import bg.openwallet.integration.onboarding.Canon as OnboardingCanon
 import bg.openwallet.integration.onboarding.Flow
 import bg.openwallet.integration.onboarding.MutableClock
@@ -38,6 +42,7 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.server.reactive.ServerHttpRequest
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Flux
+import java.io.ByteArrayOutputStream
 import java.lang.reflect.Proxy
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -47,8 +52,10 @@ import java.security.KeyPair
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.DeflaterOutputStream
 
 internal data class EpochLeg(val name: String, val recovery: Boolean)
 
@@ -134,11 +141,47 @@ internal class RealPoaChain(
         application = newApplication()
     }
 
+    private val upstreamStatusProjections = mutableMapOf<Pair<UpstreamStatusRole, String>, Pair<Long, String>>()
+    private val validUpstreamStatusList = ByteArrayOutputStream().also { buffer ->
+        DeflaterOutputStream(buffer).use { it.write(ByteArray(CanonicalAttestationProfile.statusEntriesPerList / 8)) }
+    }.toByteArray()
+    private val upstreamStatusResolver = SignedUpstreamStatusResolver(
+        issuerCertificate = wallet.signingRoot,
+        admittedWiaStatusSignerSpkiSha256 = setOf(sha256Hex(wallet.wiaLeaf.publicKey.encoded)),
+        admittedKaStatusSignerSpkiSha256 = setOf(sha256Hex(wallet.kaLeaf.publicKey.encoded)),
+    ) { role, uri ->
+        val now = clock.instant().epochSecond
+        val key = role to uri
+        val prior = upstreamStatusProjections[key]
+        if (prior?.first == now) prior.second else signedUpstreamStatusProjection(role, uri, Instant.ofEpochSecond(now)).also {
+            upstreamStatusProjections[key] = now to it
+        }
+    }
+
+    private fun signedUpstreamStatusProjection(role: UpstreamStatusRole, uri: String, issuedAt: Instant): String {
+        val isWia = role == UpstreamStatusRole.WIA
+        val signer = if (isWia) wallet.wiaLeafKey else wallet.kaLeafKey
+        val certificate = if (isWia) wallet.wiaLeaf else wallet.kaLeaf
+        val signerId = if (isWia) CanonicalAttestationProfile.wiaStatusSigner else CanonicalAttestationProfile.kaStatusSigner
+        val header = JSON.createObjectNode().put("alg", "ES256").put("typ", "statuslist+jwt")
+            .put("kid", deriveKeyVersionId(signerId, signer.public))
+            .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(certificate.encoded)))
+        val payload = JSON.createObjectNode().put("iss", CanonicalAttestationProfile.statusIssuer).put("sub", uri)
+            .put("iat", issuedAt.epochSecond)
+            .put("exp", issuedAt.plusSeconds(CanonicalAttestationProfile.statusTokenExpirySeconds).epochSecond)
+            .put("ttl", CanonicalAttestationProfile.statusTtlSeconds)
+            .put("run_id", Canon.runId).put("profile_id", CanonicalAttestationProfile.rootProfileId)
+            .set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", B64.encodeToString(validUpstreamStatusList)))
+        return Jose.sign(header, payload, signer)
+    }
+
     private fun newApplication(): AttestationApplication = AttestationApplication.start(
         AttestationConfiguration(
             Canon.runId, clock, mdoc.teardown, grantKey.public, accessTokenKey.public,
             wallet.signingRoot.publicKey, statusKey.public, pidTerminalKey.public, walletTerminalKey.public,
             mdoc.material, statePath, status, terminalizer,
+            admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.kaLeaf.publicKey.encoded)),
+            upstreamStatusResolver = upstreamStatusResolver,
         ),
         tls.material,
         onResponseRelease = onAttestationResponseRelease,

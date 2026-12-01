@@ -3,6 +3,9 @@ import CryptoKit
 #endif
 import Foundation
 import IOSWalletCore
+#if canImport(LocalAuthentication)
+import LocalAuthentication
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -42,6 +45,95 @@ enum SecureEnclaveOperationFacade {
         #endif
     }
 
+    static func authorizeDevicePayment(
+        challenge: String,
+        reason: String,
+        unit: WalletUnitSummary?,
+        signer: (any WalletOperationSigner)? = nil
+    ) async throws -> (authKind: PaymentDeviceAuthKind, evidence: WalletDeviceEvidence) {
+        guard let unit, let reference = unit.keyReference else { throw WalletIssue.reauthentication }
+        if let signer {
+            let evidence = try await signer.sign(challenge: challenge, keyReference: reference, reason: reason, enroll: false)
+            return (.deviceCredential, evidence)
+        }
+        #if canImport(LocalAuthentication)
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        defer { context.invalidate() }
+
+        var policyError: NSError?
+        let authKind: PaymentDeviceAuthKind
+        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) {
+            let biometricsReady = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+                && context.biometryType != .none
+            do {
+                let verified = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+                guard verified else { throw WalletIssue.reauthentication }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw WalletIssue.reauthentication
+            }
+            authKind = (biometricsReady && context.evaluatedPolicyDomainState != nil) ? .biometric : .deviceCredential
+        } else {
+            #if targetEnvironment(simulator)
+            authKind = .deviceCredential
+            #else
+            throw WalletIssue.reauthentication
+            #endif
+        }
+
+        #if targetEnvironment(simulator)
+        let evidence = try await PlatformOperationSigner().sign(
+            challenge: challenge, keyReference: reference, reason: reason, enroll: false
+        )
+        return (authKind, evidence)
+        #else
+        let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: reference)
+        let box = AuthenticatedContextBox(context: context)
+        let digest = unit.keyDigest
+        let signing = Task.detached(priority: .userInitiated) {
+            try SecureEnclaveOperationFacade.physicalKeys.signWithAuthenticatedContext(
+                message, unitID: reference, expectedDigest: digest, context: box.context
+            )
+        }
+        let (publicKey, signature): (WalletECPublicKey, Data)
+        do {
+            (publicKey, signature) = try await withTaskCancellationHandler {
+                try await signing.value
+            } onCancel: {
+                signing.cancel()
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WalletIssue.reauthentication
+        }
+        let integrity: AppIntegritySignal
+        do {
+            do {
+                integrity = try await appAttest.assertion(challenge: challenge, unitHandle: reference, requestData: message)
+            } catch AppAttestError.notEnrolled {
+                _ = try await appAttest.enroll(challenge: challenge, unitHandle: reference, unitPublicKeySpkiDer: publicKey.spkiDER)
+                integrity = try await appAttest.assertion(challenge: challenge, unitHandle: reference, requestData: message)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WalletIssue.reauthentication
+        }
+        let evidence = WalletDeviceEvidence(
+            publicKey: publicKey, signature: signature, keyReference: reference,
+            keyLane: .physicalSecureEnclave, appIntegrity: integrity
+        )
+        return (authKind, evidence)
+        #endif
+        #else
+        let evidence = try await authorize(challenge: challenge, reason: reason, unit: unit)
+        return (.deviceCredential, evidence)
+        #endif
+    }
+
     #if os(iOS) && !targetEnvironment(simulator)
     nonisolated static let physicalKeys = SecureEnclaveKeyBridge()
     nonisolated static let appAttest = AppAttestEnrollment(provider: AppleAppAttestFacade(), keys: AppAttestKeychain())
@@ -76,6 +168,13 @@ enum SecureEnclaveOperationFacade {
     }
     #endif
 }
+
+#if canImport(LocalAuthentication) && !targetEnvironment(simulator)
+private final class AuthenticatedContextBox: @unchecked Sendable {
+    let context: LAContext
+    init(context: LAContext) { self.context = context }
+}
+#endif
 
 private struct PlatformOperationSigner: WalletOperationSigner {
     var staging: EnrollmentKeyStaging? = nil

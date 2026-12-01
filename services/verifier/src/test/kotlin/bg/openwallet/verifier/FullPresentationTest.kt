@@ -69,6 +69,8 @@ private val PAYMENT_PAYLOAD = """{"transaction_id":"t1","payee":{"id":"example",
 
 internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
     "full-slow-age-validation-isolated-from-other-sessions" to ::slowAgeValidationDoesNotBlockOrOverwrite,
+    "full-mdl-handover-context-and-expiry-race" to ::mdlHandoverContextAndExpiryRace,
+    "full-replay-store-capacity-bound" to ::replayStoreCapacityBound,
     "full-browser-encrypted-combined-result" to { FullFixture().use {
         val session = it.browser()
         val jar = it.backend.fetch(session.requestId).body
@@ -434,7 +436,11 @@ private fun slowAgeValidationDoesNotBlockOrOverwrite() {
             } finally {
                 release.countDown()
             }
-            validatingA.get(5, TimeUnit.SECONDS)
+            val submitFailure = runCatching { validatingA.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
+            val refusal = (submitFailure as? java.util.concurrent.ExecutionException)?.cause as? VerifierRefusal
+            check(refusal?.code == RefusalCode.REQUEST_TERMINAL) {
+                "expected REQUEST_TERMINAL when cancelled during validateRaw, got $submitFailure"
+            }
         }
         check(backend.fetch(a.requestId).status == 410)
         fixture.refuses(RefusalCode.REQUEST_TERMINAL) { backend.takeResult(a.requestId) }
@@ -442,9 +448,103 @@ private fun slowAgeValidationDoesNotBlockOrOverwrite() {
     }
 }
 
+private fun mdlHandoverContextAndExpiryRace() {
+    var observedContext: OnlineResponseContext? = null
+    FullFixture(includeOptionalDocumentActors = true, onMdlContext = { observedContext = it }).use { fixture ->
+        val session = fixture.backend.start(PresentationIntent(MDL_CAR_RENTAL_ROUTE, MDL_CLAIMS.keys))
+        val jar = fixture.backend.fetch(session.requestId).body
+        val payload = fixture.request(jar)
+        val clientMetadata = payload["client_metadata"] as Map<*, *>
+        val jwk = ((clientMetadata["jwks"] as Map<*, *>)["keys"] as List<*>).single() as Map<*, *>
+        val expectedThumbprint = sha256(
+            CanonicalJson.bytes(
+                linkedMapOf(
+                    "crv" to jwk["crv"],
+                    "kty" to jwk["kty"],
+                    "x" to jwk["x"],
+                    "y" to jwk["y"],
+                ),
+            ),
+        )
+        val expectedResponseUri = payload["response_uri"] as String
+        val encrypted = encryptResponse(
+            jar,
+            CanonicalJson.bytes(mapOf("state" to payload["state"], "vp_token" to mapOf("mdl" to listOf("valid-mdl")))),
+        )
+        fixture.backend.submit(session.requestId, encrypted)
+        val context = checkNotNull(observedContext) { "mdlValidator did not receive OnlineResponseContext" }
+        check(context.audience == payload["client_id"])
+        check(context.nonce == payload["nonce"])
+        check(context.responseUri == expectedResponseUri)
+        check(context.responseEncryptionJwkThumbprint.size == 32)
+        check(context.responseEncryptionJwkThumbprint.contentEquals(expectedThumbprint))
+        val handover = CBORObject.DecodeFromBytes(context.openId4VpHandover())
+        check(handover.size() == 2 && handover[0].AsString() == "OpenID4VPHandover" && handover[1].GetByteString().size == 32)
+        val expectedHandoverInfoHash = sha256(
+            CBORObject.NewArray().apply {
+                Add(context.audience)
+                Add(context.nonce)
+                Add(CBORObject.FromByteArray(expectedThumbprint))
+                Add(expectedResponseUri)
+            }.EncodeToBytes(),
+        )
+        check(handover[1].GetByteString().contentEquals(expectedHandoverInfoHash))
+    }
+
+    val validating = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    FullFixture(beforeAgeValidation = {
+        validating.countDown()
+        check(release.await(20, TimeUnit.SECONDS))
+    }).use { fixture ->
+        val session = fixture.backend.start(PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")))
+        val response = fixture.ageResponse(session, fixture.backend.fetch(session.requestId).body)
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            val future = executor.submit { fixture.backend.submit(session.requestId, response) }
+            try {
+                check(validating.await(5, TimeUnit.SECONDS))
+                fixture.clock.advance(REQUEST_TTL_SECONDS)
+                fixture.backend.purgeExpired()
+            } finally {
+                release.countDown()
+            }
+            val failure = runCatching { future.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
+            val refusal = (failure as? java.util.concurrent.ExecutionException)?.cause as? VerifierRefusal
+            check(refusal?.code == RefusalCode.REQUEST_EXPIRED) {
+                "expected REQUEST_EXPIRED when expired during validateRaw, got $failure"
+            }
+        }
+    }
+}
+
+private fun replayStoreCapacityBound() {
+    FullFixture().use { fixture ->
+        val boundedStore = EphemeralVerifierStore(fixture.clock, maxReplayDigests = 2)
+        val backend = fixture.newBackend(store = boundedStore)
+        fun runBrowser() {
+            val session = backend.start(fixture.browserIntent)
+            val jar = backend.fetch(session.requestId).body
+            backend.submit(session.requestId, fixture.browserResponse(jar), MEMBERSHIP_ORIGIN)
+            check(backend.takeResult(session.requestId)?.outcome == ValidationOutcome.VALID)
+        }
+        runBrowser()
+        runBrowser()
+        check(boundedStore.diagnostics().replayDigests == 2)
+        val third = backend.start(fixture.browserIntent)
+        val thirdJar = backend.fetch(third.requestId).body
+        fixture.refuses(RefusalCode.REQUEST_TERMINAL) {
+            backend.submit(third.requestId, fixture.browserResponse(thirdJar), MEMBERSHIP_ORIGIN)
+        }
+        fixture.clock.advance(REQUEST_TTL_SECONDS)
+        runBrowser()
+        check(boundedStore.diagnostics().replayDigests == 1)
+    }
+}
+
 private class FullFixture(
     beforeAgeValidation: () -> Unit = {},
     private val includeOptionalDocumentActors: Boolean = false,
+    private val onMdlContext: ((OnlineResponseContext) -> Unit)? = null,
 ) : AutoCloseable {
     private val entropy = SystemEntropy()
     val clock = MutableClock(TEST_TIME)
@@ -526,7 +626,8 @@ private class FullFixture(
     private val mdlBuilder = mdl?.let(::builder)
     private val ehicBuilder = ehic?.let(::builder)
     private val mdlValidation = mdl?.let {
-        OnlinePresentationValidation { presentation, _ ->
+        OnlinePresentationValidation { presentation, context ->
+            onMdlContext?.invoke(context)
             when (presentation) {
                 "valid-mdl" -> VerifiedPresentation(ValidationObservation.SUCCESS, setOf("VALIDATED"), MDL_CLAIMS)
                 "overdisclosed" -> VerifiedPresentation(

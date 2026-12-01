@@ -55,6 +55,7 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
     private var keys: [String: Key] = [:]
     private var tags: [OpaqueKeyHandle: String] = [:]
     private var pendingRemoval: Set<String> = []
+    private var inFlightSigns: [String: Set<UUID>] = [:]
 
     public init(operations: any SecureEnclaveKeyOperations) {
         let clock = ContinuousClock()
@@ -120,25 +121,29 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
 
     public final func sign(_ payload: Data, with handle: OpaqueKeyHandle,
                            authorization: FreshAuthorization) throws -> Data {
-        try lock.withLock { try consume(payload, handle: handle, authorization: authorization) }
+        let prepared = try lock.withLock { try beginConsume(handle: handle, authorization: authorization) }
+        return try finishConsume(payload, handle: handle, prepared: prepared)
     }
 
     public final func signFresh(_ payload: Data, with handle: OpaqueKeyHandle) throws -> Data {
-        try lock.withLock {
+        let prepared: PreparedSign = try lock.withLock {
             let sequence = try keyTag(for: handle).key.sequence
             try requireContract(sequence < UInt64.max, "hardware key authorization exhausted")
             let authorization = try authorize(handle: handle, operation: "SIGN", sequence: sequence + 1)
-            return try consume(payload, handle: handle, authorization: authorization)
+            return try beginConsume(handle: handle, authorization: authorization)
         }
+        return try finishConsume(payload, handle: handle, prepared: prepared)
     }
 
     public final func destroy(_ handle: OpaqueKeyHandle) throws {
-        try lock.withLock { try remove(tag: keyTag(for: handle).tag) }
+        let tag = try lock.withLock { try beginRemove(tag: keyTag(for: handle).tag) }
+        try finishRemove(tag: tag)
     }
 
     public final func removeKey(id: String, purpose: WalletKeyPurpose) throws {
         let tag = try Self.tag(id: id, purpose: purpose)
-        try lock.withLock { try remove(tag: tag) }
+        _ = lock.withLock { beginRemove(tag: tag) }
+        try finishRemove(tag: tag)
     }
 
     private static func tag(id: String, purpose: WalletKeyPurpose) throws -> String {
@@ -171,26 +176,69 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
         return value
     }
 
-    private func consume(_ payload: Data, handle: OpaqueKeyHandle, authorization: FreshAuthorization) throws -> Data {
+    private struct PreparedSign {
+        let tag: String
+        let publicKey: WalletECPublicKey
+        let deadline: Duration
+        let token: UUID
+    }
+
+    private func beginConsume(handle: OpaqueKeyHandle, authorization: FreshAuthorization) throws -> PreparedSign {
         let (tag, key) = try keyTag(for: handle)
+        guard !pendingRemoval.contains(tag) else {
+            throw WalletContractError.rejected("hardware key is being removed")
+        }
         guard let pending = key.authorization, pending.value == authorization else {
             throw WalletContractError.rejected("hardware authorization is stale or mismatched")
         }
         keys[tag]?.authorization = nil
         try requireContract(elapsed() < pending.deadline, "hardware authorization expired")
+        let token = UUID()
+        inFlightSigns[tag, default: []].insert(token)
+        return PreparedSign(tag: tag, publicKey: key.publicKey, deadline: pending.deadline, token: token)
+    }
+
+    private func finishConsume(_ payload: Data, handle: OpaqueKeyHandle, prepared: PreparedSign) throws -> Data {
+        defer {
+            lock.withLock {
+                if var tokens = inFlightSigns[prepared.tag] {
+                    tokens.remove(prepared.token)
+                    inFlightSigns[prepared.tag] = tokens.isEmpty ? nil : tokens
+                }
+            }
+        }
         try Task.checkCancellation()
-        let signature = try operations.sign(payload, tag: tag)
+        // Never hold `lock` across `operations.sign`, which blocks synchronously on OS biometric / passcode prompts.
+        let signature = try operations.sign(payload, tag: prepared.tag)
+        try lock.withLock {
+            let stillValid = !pendingRemoval.contains(prepared.tag)
+                && keys[prepared.tag]?.handle == handle
+                && inFlightSigns[prepared.tag]?.contains(prepared.token) == true
+            try requireContract(stillValid, "hardware key was removed while signing")
+        }
         try Task.checkCancellation()
-        try requireContract(elapsed() < pending.deadline, "hardware authorization expired")
-        try requireContract(WalletECDSA.verifyDER(signature, data: payload, publicKey: key.publicKey),
+        try requireContract(elapsed() < prepared.deadline, "hardware authorization expired")
+        try requireContract(WalletECDSA.verifyDER(signature, data: payload, publicKey: prepared.publicKey),
                             "hardware signature did not verify under the bound key")
         return signature
     }
 
-    private func remove(tag: String) throws {
-        // Refuse existing handles even if the underlying delete needs a retry.
+    @discardableResult
+    private func beginRemove(tag: String) -> String {
+        // Refuse existing handles and invalidate any in-flight signing immediately even if underlying delete needs a retry.
         if let removed = keys.removeValue(forKey: tag) { tags[removed.handle] = nil }
+        inFlightSigns[tag] = nil
         pendingRemoval.insert(tag)
+        return tag
+    }
+
+    private func finishRemove(tag: String) throws {
+        try operations.remove(tag: tag)
+        lock.withLock { _ = pendingRemoval.remove(tag) }
+    }
+
+    private func remove(tag: String) throws {
+        beginRemove(tag: tag)
         try operations.remove(tag: tag)
         pendingRemoval.remove(tag)
     }

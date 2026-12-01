@@ -761,7 +761,37 @@ private val TESTS = listOf(
         "157-AC5",
         ::test157Ac5HandoffBehaviorPreservedUnderActiveLimit,
     ),
+    TestCase(
+        "linear-redaction-and-early-oversize-rejection",
+        "AC4",
+        ::testLinearRedactionAndEarlyOversizeRejection,
+    ),
 )
+
+private fun testLinearRedactionAndEarlyOversizeRejection() {
+    requireThat(redactText("contact alice.test+1@sub.example.org and bob@example.co.uk.") == "contact [REDACTED] and [REDACTED].")
+    requireThat(redactText("invalid a@.com and @example.com") == "invalid a@.com and @example.com")
+    val hostile = "a".repeat(600_000)
+    val startNanos = System.nanoTime()
+    requireThat(redactText(hostile) == hostile)
+    val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+    requireThat(elapsedMs < 100L) { "linear email redaction took ${elapsedMs}ms" }
+
+    val support = service()
+    val smallPreview = support.preview(fields("small"), emptyList(), fields("small").map { it.id }.toSet(), emptySet())
+    val oversizedWithMarker = fields("full_credential:" + "x".repeat(EXPECTED_MAX_PAYLOAD_BYTES + 1))
+    val oversizedRequest = SubmissionRequest(
+        requestId = "request-oversize-early",
+        profileId = EXPECTED_PROFILE_ID,
+        runId = RUN_ID,
+        preview = smallPreview,
+        attachmentAuthorization = support.authorizeAttachments(smallPreview),
+        fields = oversizedWithMarker,
+        attachments = emptyList(),
+    )
+    // Size check must fire before marker scanning and preview digest hashing.
+    refused(support.submit(oversizedRequest), SupportRefusal.OVERSIZE)
+}
 
 private fun testControlMatrixClosure() {
     // The BGOW-001.41 criteria keep their original labels; the BGOW-001.157

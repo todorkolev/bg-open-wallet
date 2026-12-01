@@ -90,7 +90,7 @@ class RemoteKeyBrokerClient(
         if (bytes.size > maximumPlaintextBytes) throw KeyBrokerRefusalException(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
         return call(svid, 3, {
             writeUTF(keyId); writeUTF(purpose); writeUTF(domain)
-            writeBounded(authenticatedData); writeBounded(bytes)
+            writeBounded(authenticatedData, MAX_AAD_BYTES); writeBounded(bytes)
             writeUTF(expectedPlaintextSha256); writeLong(maximumPlaintextBytes)
         }, { readWrapped() })
     }
@@ -104,7 +104,7 @@ class RemoteKeyBrokerClient(
         maximumPlaintextBytes: Long,
     ) = call(svid, 4, {
         writeWrapped(wrapped); writeUTF(purpose); writeUTF(domain)
-        writeBounded(authenticatedData); writeLong(maximumPlaintextBytes)
+        writeBounded(authenticatedData, MAX_AAD_BYTES); writeLong(maximumPlaintextBytes)
     }, { readBounded() })
 
     override fun destroyForCryptoErasure(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) =
@@ -300,13 +300,35 @@ class BrokerRpcServer(
                     result.writeUTF(it.keyVersionId); result.writeBounded(it.signature); result.writeBounded(it.publicKeySpki)
                 }
                 2 -> result.writeBounded(operations.mac(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()))
-                3 -> operations.wrap(
-                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded(),
-                    ByteArrayInputStream(input.readBounded()), input.readUTF(), input.readLong(),
-                ).let(result::writeWrapped)
-                4 -> operations.unwrap(
-                    svid, input.readWrapped(), input.readUTF(), input.readUTF(), input.readBounded(), input.readLong(),
-                ).let(result::writeBounded)
+                3 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    (operations as? PreReadWrapAuthorizer)?.requireWrapAuthorised(svid, keyId, purpose, domain)
+                    val aad = input.readBounded(MAX_AAD_BYTES)
+                    val plaintext = input.readBounded()
+                    val expectedSha = input.readUTF()
+                    val maxBytes = input.readLong()
+                    operations.wrap(
+                        svid, keyId, purpose, domain, aad,
+                        ByteArrayInputStream(plaintext), expectedSha, maxBytes,
+                    ).let(result::writeWrapped)
+                }
+                4 -> {
+                    val logicalKeyId = input.readUTF()
+                    val keyVersionId = input.readUTF()
+                    (operations as? PreReadWrapAuthorizer)?.requireUnwrapAuthorised(svid, logicalKeyId)
+                    val wrapped = OpaqueWrappedObject(
+                        logicalKeyId, keyVersionId,
+                        input.readBounded(MAX_NONCE_BYTES),
+                        input.readBounded(MAX_CIPHERTEXT_BYTES),
+                        input.readBounded(MAX_NONCE_BYTES),
+                        input.readBounded(MAX_WRAPPED_DEK_BYTES),
+                    )
+                    operations.unwrap(
+                        svid, wrapped, input.readUTF(), input.readUTF(), input.readBounded(MAX_AAD_BYTES), input.readLong(),
+                    ).let(result::writeBounded)
+                }
                 5 -> result.writeBoolean(operations.destroyForCryptoErasure(svid, input.readUTF(), input.readUTF(), input.readUTF()))
                 6 -> result.writeBoolean(operations.revoke(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
                 7 -> result.writeBoolean(operations.destroy(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
@@ -486,6 +508,9 @@ class BrokerRpcServer(
 private const val WIRE_MAGIC = 0x42474b31
 private const val MAX_BYTES = 16 * 1024 * 1024
 private const val MAX_CIPHERTEXT_BYTES = MAX_BYTES + 16 // AES-GCM 16-byte authentication tag
+private const val MAX_NONCE_BYTES = 64
+private const val MAX_WRAPPED_DEK_BYTES = 1024
+private const val MAX_AAD_BYTES = 65_536
 private const val MAC_TAG_BYTES = 32       // HMAC-SHA-256
 private const val MAX_LINK_BYTES = 16_384    // the anchor verifier's own limit (a real anchor is under 1 KiB)
 private const val MAX_GENESIS_BYTES = 262_144
@@ -511,24 +536,26 @@ private fun DataInputStream.readBounded(limit: Int = MAX_BYTES): ByteArray {
 
 private fun DataOutputStream.writeWrapped(value: OpaqueWrappedObject) {
     writeUTF(value.logicalKeyId); writeUTF(value.keyVersionId)
-    writeBounded(value.objectNonce); writeBounded(value.ciphertext, MAX_CIPHERTEXT_BYTES)
-    writeBounded(value.wrappingNonce); writeBounded(value.wrappedDek)
+    writeBounded(value.objectNonce, MAX_NONCE_BYTES); writeBounded(value.ciphertext, MAX_CIPHERTEXT_BYTES)
+    writeBounded(value.wrappingNonce, MAX_NONCE_BYTES); writeBounded(value.wrappedDek, MAX_WRAPPED_DEK_BYTES)
 }
 
 private fun DataInputStream.readWrapped() = OpaqueWrappedObject(
-    readUTF(), readUTF(), readBounded(), readBounded(MAX_CIPHERTEXT_BYTES), readBounded(), readBounded(),
+    readUTF(), readUTF(),
+    readBounded(MAX_NONCE_BYTES), readBounded(MAX_CIPHERTEXT_BYTES),
+    readBounded(MAX_NONCE_BYTES), readBounded(MAX_WRAPPED_DEK_BYTES),
 )
 
 private fun DataOutputStream.writeApprovals(approvals: Set<Approval>) {
     require(approvals.size <= 8)
     writeByte(approvals.size)
-    approvals.forEach { writeUTF(it.role); writeUTF(it.subject) }
+    approvals.forEach { writeUTF(it.role); writeUTF(it.subject); writeUTF(it.proof) }
 }
 
 private fun DataInputStream.readApprovals(): Set<Approval> {
     val count = readUnsignedByte()
     if (count > 8) throw IOException("too many approvals")
-    return (0 until count).map { Approval(readUTF(), readUTF()) }.toSet()
+    return (0 until count).map { Approval(readUTF(), readUTF(), readUTF()) }.toSet()
 }
 
 private fun X509Certificate.hasOnlySpiffeId(expected: String): Boolean =

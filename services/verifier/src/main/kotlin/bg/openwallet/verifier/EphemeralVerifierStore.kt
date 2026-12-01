@@ -8,6 +8,7 @@ private val GONE_BODY = "{\"error\":\"gone\"}".toByteArray(Charsets.US_ASCII)
 class EphemeralVerifierStore(
     private val clock: Clock,
     private val destructionObserver: DestructionObserver = DestructionObserver { _, _ -> },
+    private val maxReplayDigests: Int = MAX_REPLAY_DIGESTS,
 ) {
     internal class RawSlot(
         val raw: ByteArray,
@@ -64,6 +65,7 @@ class EphemeralVerifierStore(
             throw VerifierRefusal(RefusalCode.REQUEST_EXPIRED)
         }
         if (presentationDigest in replayDigests) throw VerifierRefusal(RefusalCode.RESPONSE_REPLAY)
+        if (replayDigests.size >= maxReplayDigests) throw VerifierRefusal(RefusalCode.REQUEST_TERMINAL)
         val agreement = artifact.responseAgreement
         val privateKey = if (agreement != null) byteArrayOf() else artifact.responseKeyPair?.private?.encoded?.copyOf()
             ?: throw VerifierRefusal(RefusalCode.RESPONSE_ENCRYPTION_INVALID)
@@ -247,3 +249,4 @@ class EphemeralVerifierStore(
 }
 
 private const val MAX_RETAINED_EVIDENCE = 4096
+private const val MAX_REPLAY_DIGESTS = 16_384

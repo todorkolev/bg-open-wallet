@@ -28,19 +28,74 @@ internal const val EHIC_AUTHORITY = "https://ehic.bg-open-wallet.test"
 internal val PID_PROVIDER = HistoryParty("synthetic-bg-pid", "provider", PID_ISSUER, PID_AUTHORITY, "BG")
 internal val MDL_PROVIDER = HistoryParty("synthetic-bg-mdl", "provider", MDL_ISSUER, MDL_AUTHORITY, "BG")
 internal val EHIC_PROVIDER = HistoryParty("synthetic-bg-ehic", "provider", EHIC_ISSUER, EHIC_AUTHORITY, "BG")
-internal val PID_CLAIMS = setOf("family_name", "given_name", "personal_administrative_number")
-internal val MDL_CLAIMS = setOf(
-    "family_name", "given_name", "document_number", "driving_privileges",
-    "issuing_country", "issue_date", "expiry_date",
+internal val PID_CLAIMS = linkedSetOf(
+    "family_name",
+    "given_name",
+    "personal_administrative_number",
+    "birth_date",
+    "birth_place",
+    "nationality",
+    "sex",
+    "resident_address",
+    "document_number",
+    "issuance_date",
+    "expiry_date",
+    "issuing_authority",
+    "issuing_country",
 )
-internal val MDL_DISCLOSURE_CLAIMS = setOf("driving_privileges", "document_number", "expiry_date")
-internal val EHIC_CLAIMS = setOf(
-    "family_name", "given_name", "personal_administrative_number", "document_number",
-    "authentic_source", "issuing_country", "ending_date",
+internal val PID_DISCLOSURE_CLAIMS = linkedSetOf(
+    "family_name",
+    "given_name",
+    "personal_administrative_number",
 )
-internal val EHIC_DISCLOSURE_CLAIMS = setOf(
-    "document_number", "authentic_source", "personal_administrative_number", "ending_date",
+internal val MDL_CLAIMS = linkedSetOf(
+    "family_name",
+    "given_name",
+    "birth_date",
+    "birth_place",
+    "personal_administrative_number",
+    "document_number",
+    "driving_privileges",
+    "issue_date",
+    "expiry_date",
+    "issuing_authority",
+    "issuing_country",
+    "un_distinguishing_sign",
 )
+internal val MDL_DISCLOSURE_CLAIMS = linkedSetOf(
+    "family_name",
+    "given_name",
+    "document_number",
+    "driving_privileges",
+    "expiry_date",
+)
+internal val EHIC_CLAIMS = linkedSetOf(
+    "family_name",
+    "given_name",
+    "birth_date",
+    "personal_administrative_number",
+    "authentic_source",
+    "document_number",
+    "starting_date",
+    "ending_date",
+    "issuing_country",
+)
+internal val EHIC_DISCLOSURE_CLAIMS = linkedSetOf(
+    "personal_administrative_number",
+    "document_number",
+    "authentic_source",
+    "ending_date",
+)
+internal const val SYNTHETIC_HOLDER_FAMILY_NAME = "Петров"
+internal const val SYNTHETIC_HOLDER_GIVEN_NAME = "Иван Георгиев"
+internal const val SYNTHETIC_PERSONAL_ID = "9099990001"
+internal const val SYNTHETIC_BIRTH_DATE = "1990-05-14"
+internal const val SYNTHETIC_BIRTH_PLACE = "София, България"
+internal const val SYNTHETIC_RESIDENT_ADDRESS = "гр. София, бул. Витоша 1"
+internal const val SYNTHETIC_ISSUING_AUTHORITY = "МВР София"
+internal const val SYNTHETIC_PID_DOCUMENT_NUMBER = "648219034"
+internal const val SYNTHETIC_MDL_DOCUMENT_NUMBER = "284910375"
+internal const val SYNTHETIC_EHIC_DOCUMENT_NUMBER = "80100100009099990001"
 internal const val EHIC_AUTHENTIC_SOURCE_CODE = "BG-NHIF-1000"
 internal const val SD_JWT_TYPE = "dc+sd-jwt"
 private const val PID_SD_TYPE = SD_JWT_TYPE
@@ -143,7 +198,7 @@ internal class DemoPidTransaction(
         return progress()
     }
 
-    fun activate(): StoredCredential.Pid {
+    fun prepareActivation(): Pair<StoredCredential.Pid, Long> {
         val at = now()
         val first = requireNotNull(mdocExchange)
         val second = requireNotNull(sdExchange)
@@ -162,7 +217,16 @@ internal class DemoPidTransaction(
             ),
         )
         stored.project()
-        requireNotNull(client).activate(stored.receipt, at)
+        return stored to at
+    }
+
+    fun completeActivation(receipt: PidPairActivationReceipt, at: Long) {
+        requireNotNull(client).activate(receipt, at)
+    }
+
+    fun activate(): StoredCredential.Pid {
+        val (stored, at) = prepareActivation()
+        completeActivation(stored.receipt, at)
         return stored
     }
 
@@ -184,7 +248,19 @@ internal class DemoPidTransaction(
 }
 
 private fun syntheticClaims() = linkedMapOf(
-    "family_name" to "Testova", "given_name" to "Mila", "personal_administrative_number" to "SYN-BG-0001",
+    "family_name" to SYNTHETIC_HOLDER_FAMILY_NAME,
+    "given_name" to SYNTHETIC_HOLDER_GIVEN_NAME,
+    "personal_administrative_number" to SYNTHETIC_PERSONAL_ID,
+    "birth_date" to SYNTHETIC_BIRTH_DATE,
+    "birth_place" to SYNTHETIC_BIRTH_PLACE,
+    "nationality" to "BG",
+    "sex" to "M",
+    "resident_address" to SYNTHETIC_RESIDENT_ADDRESS,
+    "document_number" to SYNTHETIC_PID_DOCUMENT_NUMBER,
+    "issuance_date" to "2025-05-14",
+    "expiry_date" to "2035-05-14",
+    "issuing_authority" to SYNTHETIC_ISSUING_AUTHORITY,
+    "issuing_country" to "BG",
 )
 
 internal fun signed(type: String, body: Map<String, Any>, key: KeyPair) =
@@ -251,6 +327,7 @@ internal sealed interface StoredCredential {
             require(mdocFields.holderJkt == receipt.mdocTargetKeyJkt)
             val holderJwk = (sdFields.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>
             require(b64(sha(json(holderJwk))) == receipt.sdJwtTargetKeyJkt)
+            requireHolderKeyMatch(holderPrivate, ecPublicKeyFromJwk(holderJwk))
             return WalletCredential(
                 kind, sdFields.getValue("issuer_name") as String, sdFields.getValue("iat") as Long,
                 minOf(sdFields.getValue("exp") as Long, receipt.expiresAt), sdClaims,
@@ -282,8 +359,17 @@ internal sealed interface StoredCredential {
             }.map { (encoded, disclosure) -> disclosure.first to (encoded to disclosure.second) }.toMap()
         }
 
-        private fun values(fields: Map<*, *>): Map<String, DisclosureValue> =
-            fields.entries.associate { (key, value) -> key as String to TextDisclosureValue(value as String) }
+        private fun values(fields: Map<*, *>): Map<String, DisclosureValue> {
+            val ordered = linkedMapOf<String, DisclosureValue>()
+            for (claim in PID_CLAIMS) {
+                fields[claim]?.let { ordered[claim] = TextDisclosureValue(it as String) }
+            }
+            for ((key, value) in fields) {
+                val id = key as String
+                if (id !in ordered) ordered[id] = TextDisclosureValue(value as String)
+            }
+            return ordered
+        }
     }
 
     data class Age(
@@ -337,6 +423,7 @@ internal sealed interface StoredCredential {
 
         override fun project(): WalletCredential {
             val verified = mdoc.verify(publicKey(issuerSpki), MDL_DOC_TYPE, MDL_CLAIMS)
+            requireHolderKeyMatch(holderPrivate, verified.devicePublicKey)
             val ordered = linkedMapOf<String, DisclosureValue>()
             for (key in MDL_CLAIMS) {
                 ordered[key] = TextDisclosureValue(verified.claims.getValue(key))
@@ -366,7 +453,8 @@ internal sealed interface StoredCredential {
             require(decoded.keys == EHIC_CLAIMS)
             require(sdFields["vct"] == EHIC_TYPE && sdFields["iss"] == EHIC_AUTHORITY && sdFields["issuer_name"] == EHIC_ISSUER)
             val holderJwk = (sdFields.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>
-            ecPublicKeyFromJwk(holderJwk)
+            val holderPublic = ecPublicKeyFromJwk(holderJwk)
+            requireHolderKeyMatch(holderPrivate, holderPublic)
             return WalletCredential(
                 kind, sdFields.getValue("issuer_name") as String,
                 sdFields.getValue("iat") as Long, sdFields.getValue("exp") as Long,
@@ -403,15 +491,19 @@ internal sealed interface StoredCredential {
 internal fun issueMdl(at: Long): StoredCredential.Mdl {
     val issuer = p256()
     val holder = p256()
-    val issued = utcDate(at)
     val claims = linkedMapOf(
-        "family_name" to "Testova",
-        "given_name" to "Mila",
-        "document_number" to "BG284719034",
-        "driving_privileges" to "AM,B",
+        "family_name" to SYNTHETIC_HOLDER_FAMILY_NAME,
+        "given_name" to SYNTHETIC_HOLDER_GIVEN_NAME,
+        "birth_date" to SYNTHETIC_BIRTH_DATE,
+        "birth_place" to SYNTHETIC_BIRTH_PLACE,
+        "personal_administrative_number" to SYNTHETIC_PERSONAL_ID,
+        "document_number" to SYNTHETIC_MDL_DOCUMENT_NUMBER,
+        "driving_privileges" to "AM, B1, B",
+        "issue_date" to "2022-06-01",
+        "expiry_date" to "2032-06-01",
+        "issuing_authority" to SYNTHETIC_ISSUING_AUTHORITY,
         "issuing_country" to "BG",
-        "issue_date" to issued.toString(),
-        "expiry_date" to issued.plusYears(10).toString(),
+        "un_distinguishing_sign" to "BG",
     )
     val mdoc = StoredMdoc.issue(issuer, holder.public, claims, at, at + 86_400, MDL_DOC_TYPE)
     return StoredCredential.Mdl(issuer.public.encoded, mdoc, holder.private.encoded).also { it.project() }
@@ -420,15 +512,16 @@ internal fun issueMdl(at: Long): StoredCredential.Mdl {
 internal fun issueEhic(at: Long): StoredCredential.Ehic {
     val issuer = p256()
     val holder = p256()
-    val issued = utcDate(at)
     val claims = linkedMapOf(
-        "family_name" to "Testova",
-        "given_name" to "Mila",
-        "personal_administrative_number" to "SYN-BG-0001",
-        "document_number" to "80100001234567890123",
+        "family_name" to SYNTHETIC_HOLDER_FAMILY_NAME,
+        "given_name" to SYNTHETIC_HOLDER_GIVEN_NAME,
+        "birth_date" to SYNTHETIC_BIRTH_DATE,
+        "personal_administrative_number" to SYNTHETIC_PERSONAL_ID,
         "authentic_source" to EHIC_AUTHENTIC_SOURCE_CODE,
+        "document_number" to SYNTHETIC_EHIC_DOCUMENT_NUMBER,
+        "starting_date" to "2026-01-01",
+        "ending_date" to "2028-01-01",
         "issuing_country" to "BG",
-        "ending_date" to issued.plusYears(1).toString(),
     )
     val disclosures = claims.map { (name, value) -> b64(json(listOf(reference(), name, value))) }
     val header = mapOf("alg" to "ES256", "typ" to SD_JWT_TYPE)
@@ -468,7 +561,7 @@ internal fun issueAge(at: Long): Pair<StoredCredential.Age, PoaEpochSnapshot> {
     fun pad(inner: ByteArray, size: Int) = BgowPadV1.encode(inner, size, OsCsprng.next(size - 12 - inner.size))
     try {
         // The provider derives the predicate; no birth date enters the wallet response or store.
-        val adult = java.time.LocalDate.of(1990, 1, 1).plusYears(18) <= java.time.Instant.ofEpochSecond(at)
+        val adult = java.time.LocalDate.of(1990, 5, 14).plusYears(18) <= java.time.Instant.ofEpochSecond(at)
             .atOffset(java.time.ZoneOffset.UTC).toLocalDate()
         val issuerCertificate = SyntheticCorePrimitives.certificate(issuer.public, reader = false).leafDer
         val ageMdocs = keyPairs.map { StoredMdoc.issueAgeOnly(issuer, issuerCertificate, it.public, adult, at, at + 86_400) }

@@ -66,5 +66,6 @@ realm.users = users.map(([username, role, side]) => {
 });
 writeFileSync(new URL(".runtime/workforce-credentials.json", import.meta.url), JSON.stringify(credentials), { mode: 0o600 });
 writeFileSync(new URL(".runtime/material/operator-approval-keys.json", import.meta.url), JSON.stringify({ keys: approvalPins, registrars }), { mode: 0o644 });
-writeFileSync(realmPath, JSON.stringify(realm));
-chmodSync(realmPath, 0o644); // The containing .runtime directory is private on the host.
+const realmMode = typeof process.getuid === "function" && process.getuid() === 1000 ? 0o600 : 0o640;
+writeFileSync(realmPath, JSON.stringify(realm), { mode: realmMode });
+chmodSync(realmPath, realmMode); // Readable only by owner (and container GID if different UID); removed after import.

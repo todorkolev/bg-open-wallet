@@ -2,10 +2,14 @@ package bg.openwallet.synthetic.wallet
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.intl.LocaleList
+import bg.openwallet.androidwallet.WalletLocale
 
 internal val WalletNavy = Color(0xFF13264A)
 internal val WalletMint = Color(0xFFB7F1D8)
@@ -68,9 +72,32 @@ private val Dark = darkColorScheme(
     onTertiaryContainer = Color(0xFFFFDFAF),
 )
 
+private fun walletTypography(locale: WalletLocale): Typography {
+    val locales = if (locale == WalletLocale.BG) LocaleList("bg-BG") else LocaleList("en")
+    val base = Typography()
+    return Typography(
+        displayLarge = base.displayLarge.copy(localeList = locales),
+        displayMedium = base.displayMedium.copy(localeList = locales),
+        displaySmall = base.displaySmall.copy(localeList = locales),
+        headlineLarge = base.headlineLarge.copy(localeList = locales),
+        headlineMedium = base.headlineMedium.copy(localeList = locales),
+        headlineSmall = base.headlineSmall.copy(localeList = locales),
+        titleLarge = base.titleLarge.copy(localeList = locales),
+        titleMedium = base.titleMedium.copy(localeList = locales),
+        titleSmall = base.titleSmall.copy(localeList = locales),
+        bodyLarge = base.bodyLarge.copy(localeList = locales),
+        bodyMedium = base.bodyMedium.copy(localeList = locales),
+        bodySmall = base.bodySmall.copy(localeList = locales),
+        labelLarge = base.labelLarge.copy(localeList = locales),
+        labelMedium = base.labelMedium.copy(localeList = locales),
+        labelSmall = base.labelSmall.copy(localeList = locales),
+    )
+}
+
 @Composable
 internal fun WalletTheme(
     preference: ThemePreference = ThemePreference.SYSTEM,
+    locale: WalletLocale = WalletLocale.BG,
     content: @Composable () -> Unit,
 ) {
     val dark = when (preference) {
@@ -78,8 +105,10 @@ internal fun WalletTheme(
         ThemePreference.LIGHT -> false
         ThemePreference.DARK -> true
     }
+    val typography = remember(locale) { walletTypography(locale) }
     MaterialTheme(
         colorScheme = if (dark) Dark else Light,
+        typography = typography,
         content = content,
     )
 }

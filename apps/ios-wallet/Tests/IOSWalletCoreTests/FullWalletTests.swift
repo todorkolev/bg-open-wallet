@@ -415,7 +415,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     model.open(.disclosure)
     await model.beginDisclosure(.browser)
     let request = try #require(model.state.disclosure)
-    #expect(request.intermediary?.relyingPartyClaims == ["family_name", "given_name"])
+    #expect(request.intermediary?.relyingPartyClaims == ["family_name", "given_name", "personal_administrative_number"])
     #expect(request.intermediary?.intermediaryClaims.isEmpty == true)
     #expect(model.state.selection.selected.isEmpty)
     #expect(!model.state.selection.allows)
@@ -424,6 +424,8 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     #expect(!model.state.selection.allows)
     #expect(!(await model.decideDisclosure(allow: true)))
     model.setClaim("family_name", enabled: true)
+    #expect(!model.state.selection.allows)
+    model.setClaim("personal_administrative_number", enabled: true)
     #expect(model.state.selection.allows)
     #expect(await model.decideDisclosure(allow: true))
     #expect(model.state.disclosure == nil)
@@ -602,34 +604,48 @@ final class MemoryWalletStorage: DemoWalletStorage {
     #expect(Set(snapshot.documents.map(\.kind)) == [.mdl, .ehic])
 
     let mdlClaims = try #require(snapshot.documentClaims[mdl.id])
-    #expect(mdlClaims["family_name"] == .text("Testova"))
-    #expect(mdlClaims["given_name"] == .text("Mila"))
-    #expect(mdlClaims["document_number"] == .text("BG284719034"))
-    #expect(mdlClaims["driving_privileges"] == .text("AM, B"))
+    #expect(Set(mdlClaims.keys) == DemoMDLIssuer.allClaims)
+    #expect(mdlClaims["family_name"] == .text("Петров"))
+    #expect(mdlClaims["given_name"] == .text("Иван Георгиев"))
+    #expect(mdlClaims["birth_date"] == .text("1990-05-14"))
+    #expect(mdlClaims["birth_place"] == .text("София, България"))
+    #expect(mdlClaims["personal_administrative_number"] == .text("9099990001"))
+    #expect(mdlClaims["document_number"] == .text("284910375"))
+    #expect(mdlClaims["driving_privileges"] == .text("AM, B1, B"))
+    #expect(mdlClaims["issue_date"] == .text("2022-06-01"))
+    #expect(mdlClaims["expiry_date"] == .text("2032-06-01"))
+    #expect(mdlClaims["issuing_authority"] == .text("МВР София"))
     #expect(mdlClaims["issuing_country"] == .text("BG"))
-    #expect(mdlClaims["issue_date"] != nil && mdlClaims["expiry_date"] != nil)
+    #expect(mdlClaims["un_distinguishing_sign"] == .text("BG"))
 
     let ehicClaims = try #require(snapshot.documentClaims[ehic.id])
-    #expect(ehicClaims["family_name"] == .text("Testova"))
-    #expect(ehicClaims["given_name"] == .text("Mila"))
-    #expect(ehicClaims["personal_administrative_number"] == .text("SYN-BG-0001"))
-    #expect(ehicClaims["document_number"] == .text("80100001234567890123"))
-    #expect(ehicClaims["authentic_source"] == .text("НЗОК · 1000"))
+    #expect(Set(ehicClaims.keys) == DemoEHICIssuer.allClaims)
+    #expect(ehicClaims["family_name"] == .text("Петров"))
+    #expect(ehicClaims["given_name"] == .text("Иван Георгиев"))
+    #expect(ehicClaims["birth_date"] == .text("1990-05-14"))
+    #expect(ehicClaims["personal_administrative_number"] == .text("9099990001"))
+    #expect(ehicClaims["document_number"] == .text("80100100009099990001"))
+    #expect(ehicClaims["authentic_source"] == .text("BG-NHIF-1000"))
+    #expect(ehicClaims["starting_date"] == .text("2026-01-01"))
+    #expect(ehicClaims["ending_date"] == .text("2028-01-01"))
     #expect(ehicClaims["issuing_country"] == .text("BG"))
-    #expect(ehicClaims["ending_date"] != nil)
 
     let carRental = try await reopened.requestDisclosure(.mdlCarRental)
-    #expect(Set(carRental.claims.keys) == ["driving_privileges", "document_number", "expiry_date"])
-    #expect(carRental.claims["driving_privileges"] == .text("AM, B"))
-    #expect(carRental.claims["family_name"] == nil)
+    #expect(Set(carRental.claims.keys) == [
+        "family_name", "given_name", "document_number", "driving_privileges", "expiry_date",
+    ])
+    #expect(carRental.claims["driving_privileges"] == .text("AM, B1, B"))
+    #expect(carRental.claims["personal_administrative_number"] == nil)
+    #expect(carRental.claims["birth_date"] == nil)
     #expect(try await reopened.decideDisclosure(id: carRental.id, selected: Set(carRental.claims.keys), allow: true))
 
     let healthcare = try await reopened.requestDisclosure(.ehicHealthcare)
     #expect(Set(healthcare.claims.keys) == [
         "document_number", "authentic_source", "personal_administrative_number", "ending_date",
     ])
-    #expect(healthcare.claims["authentic_source"] == .text("НЗОК · 1000"))
+    #expect(healthcare.claims["authentic_source"] == .text("BG-NHIF-1000"))
     #expect(healthcare.claims["family_name"] == nil)
+    #expect(healthcare.claims["birth_date"] == nil)
     #expect(try await reopened.decideDisclosure(id: healthcare.id, selected: Set(healthcare.claims.keys), allow: true))
 
     let tamperedVault = try JSONDecoder().decode(DemoVault.self, from: #require(try storage.load(.vault)))
@@ -729,7 +745,8 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         #expect(step.body.count <= limit)
         if ["/credential", "/deferred_credential"].contains(step.path) {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
-            #expect(request.value(forHTTPHeaderField: "DPoP") == "synthetic-dpop")
+            let expectedDPoP = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)\(step.path)")
+            #expect(request.value(forHTTPHeaderField: "DPoP") == expectedDPoP)
         }
         step.beforeResponse?()
         if let failure = step.failure { throw URLError(failure) }
@@ -763,8 +780,9 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
 
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
         #expect(nonce == "synthetic-nonce")
-        #expect(offer == Data("{\"issuer\":\"synthetic\"}".utf8))
-        return LiveMembershipProofs(accessToken: "synthetic-access", dpop: "synthetic-dpop",
+        #expect(offer == Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8))
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)/credential")
+        return LiveMembershipProofs(accessToken: "synthetic-access", dpop: dpop,
                                     attestation: "synthetic-wia", credentialProofs: ["synthetic-proof"],
                                     expiresIn: expiresIn, tokenReceivedAt: now,
                                     deferredAuthorizationReference: mode == .deferred ? "authorization-reference" : nil)
@@ -775,7 +793,8 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
         #expect(reference == "transaction-reference")
         #expect(authorizationReference == "authorization-reference")
         try await onDeferredAuthorization?()
-        return ("synthetic-access", "synthetic-dpop")
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)/deferred_credential")
+        return ("synthetic-access", dpop)
     }
 
     func credentialSigningKey(issuer: FullIssuer, keyID: String) throws -> WalletECPublicKey {
@@ -831,20 +850,30 @@ private func liveCatalogueStep(_ source: CatalogueSnapshotInput) throws -> Scrip
                  body: try CanonicalJSON.encode(fields))
 }
 
-private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String = DemoMembershipIssuer.origin) throws -> String {
+private func testDPoPJWT(htu: String) throws -> String {
+    let header = WalletEncoding.base64URL(try CanonicalJSON.encode(["alg": "ES256", "typ": "dpop+jwt"]))
+    let payload = WalletEncoding.base64URL(try CanonicalJSON.encode(["htm": "POST", "htu": htu]))
+    return "\(header).\(payload).sig"
+}
+
+private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String = DemoMembershipIssuer.origin,
+                            exp: Int? = Int(now.timeIntervalSince1970) + 3_600) throws -> String {
     let salt = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
     let disclosure = try WalletEncoding.base64URL(CanonicalJSON.encode([salt, "member", true] as [Any]))
-    let jwt = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: [
+    var claims: [String: Any] = [
         "iss": issuer, "vct": DemoMembershipIssuer.credentialType, "_sd_alg": "sha-256",
-        "_sd": [WalletEncoding.base64URL(WalletCrypto.sha256(Data(disclosure.utf8)))],
-    ], key: key, kid: keyID)
+        "_sd": [WalletEncoding.base64URL(try WalletCrypto.sha256(Data(disclosure.utf8)))],
+    ]
+    if let exp { claims["exp"] = exp }
+    let jwt = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: claims, key: key, kid: keyID)
     return String(decoding: jwt, as: UTF8.self) + "~" + disclosure + "~"
 }
 
 private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
                                  body: String) -> [ScriptedLiveTransport.Step] {
     [catalogueStep,
-     .init(service: .membership, path: "/credential-offer", method: "POST", status: 200, body: Data("{\"issuer\":\"synthetic\"}".utf8)),
+     .init(service: .membership, path: "/credential-offer", method: "POST", status: 200,
+           body: Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8)),
      .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
      .init(service: .membership, path: "/credential", method: "POST", status: status, body: Data(body.utf8))]
 }

@@ -29,6 +29,140 @@ public enum DisclosureValue: Equatable, Sendable {
     }
 }
 
+/// Formats and transliterates credential claim values for UI display while keeping
+/// the underlying credential claims in their canonical source spelling (Bulgarian Cyrillic).
+public enum WalletClaimDisplay {
+    private static let englishTranslations: [String: String] = [
+        "София, България": "Sofia, Bulgaria",
+        "гр. София, бул. Витоша 1": "bul. Vitosha 1, Sofia",
+        "МВР София": "Ministry of Interior — Sofia",
+    ]
+
+    public static func format(name: String, value: DisclosureValue, locale: WalletLocale) -> String {
+        switch value {
+        case let .boolean(flag):
+            return flag ? (locale == .bg ? "Да" : "Yes") : (locale == .bg ? "Не" : "No")
+        case let .text(raw):
+            if name == "sex" {
+                switch raw {
+                case "M": return locale == .bg ? "Мъж" : "Male"
+                case "F": return locale == .bg ? "Жена" : "Female"
+                default: return raw
+                }
+            }
+            if name == "authentic_source", raw == "BG-NHIF-1000" {
+                return locale == .bg ? "1000 · НЗОК" : "1000 · NHIF"
+            }
+            guard locale == .en else { return raw }
+            if let translated = englishTranslations[raw] {
+                return translated
+            }
+            if raw.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) {
+                return transliterateBulgarian(raw)
+            }
+            return raw
+        }
+    }
+
+    /// Official Bulgarian Transliteration Act (Закон за транслитерацията).
+    public static func transliterateBulgarian(_ input: String) -> String {
+        let chars = Array(input)
+        var result = ""
+        result.reserveCapacity(chars.count * 2)
+        var index = 0
+        while index < chars.count {
+            let current = chars[index]
+            let next: Character? = (index + 1 < chars.count) ? chars[index + 1] : nil
+            let afterNext: Character? = (index + 2 < chars.count) ? chars[index + 2] : nil
+            let atWordEnd = afterNext == nil || !afterNext!.isLetter
+            // Article 5: word-final "ия" -> "ia"
+            if atWordEnd, let next {
+                if current == "и" && next == "я" {
+                    result.append("ia")
+                    index += 2
+                    continue
+                }
+                if current == "И" && next == "Я" {
+                    result.append("IA")
+                    index += 2
+                    continue
+                }
+                if current == "И" && next == "я" {
+                    result.append("Ia")
+                    index += 2
+                    continue
+                }
+            }
+            let uppercaseWord = current.isUppercase && (next?.isUppercase == true)
+            switch current {
+            case "А": result.append("A")
+            case "а": result.append("a")
+            case "Б": result.append("B")
+            case "б": result.append("b")
+            case "В": result.append("V")
+            case "в": result.append("v")
+            case "Г": result.append("G")
+            case "г": result.append("g")
+            case "Д": result.append("D")
+            case "д": result.append("d")
+            case "Е": result.append("E")
+            case "е": result.append("e")
+            case "Ж": result.append(uppercaseWord ? "ZH" : "Zh")
+            case "ж": result.append("zh")
+            case "З": result.append("Z")
+            case "з": result.append("z")
+            case "И": result.append("I")
+            case "и": result.append("i")
+            case "Й": result.append("Y")
+            case "й": result.append("y")
+            case "К": result.append("K")
+            case "к": result.append("k")
+            case "Л": result.append("L")
+            case "л": result.append("l")
+            case "М": result.append("M")
+            case "м": result.append("m")
+            case "Н": result.append("N")
+            case "н": result.append("n")
+            case "О": result.append("O")
+            case "о": result.append("o")
+            case "П": result.append("P")
+            case "п": result.append("p")
+            case "Р": result.append("R")
+            case "р": result.append("r")
+            case "С": result.append("S")
+            case "с": result.append("s")
+            case "Т": result.append("T")
+            case "т": result.append("t")
+            case "У": result.append("U")
+            case "у": result.append("u")
+            case "Ф": result.append("F")
+            case "ф": result.append("f")
+            case "Х": result.append("H")
+            case "х": result.append("h")
+            case "Ц": result.append(uppercaseWord ? "TS" : "Ts")
+            case "ц": result.append("ts")
+            case "Ч": result.append(uppercaseWord ? "CH" : "Ch")
+            case "ч": result.append("ch")
+            case "Ш": result.append(uppercaseWord ? "SH" : "Sh")
+            case "ш": result.append("sh")
+            case "Щ": result.append(uppercaseWord ? "SHT" : "Sht")
+            case "щ": result.append("sht")
+            case "Ъ": result.append("A")
+            case "ъ": result.append("a")
+            case "Ь": result.append("Y")
+            case "ь": result.append("y")
+            case "Ю": result.append(uppercaseWord ? "YU" : "Yu")
+            case "ю": result.append("yu")
+            case "Я": result.append(uppercaseWord ? "YA" : "Ya")
+            case "я": result.append("ya")
+            default: result.append(current)
+            }
+            index += 1
+        }
+        return result
+    }
+}
+
 public struct LocalDisclosureCache {
     public let activationReceipt: PIDPairActivationReceipt
     public let signedPolicyDigest: String
@@ -65,7 +199,7 @@ public struct LocalDisclosureCache {
         for (name, value) in attributes {
             try WalletEncoding.requireVisibleASCII(name, bytes: 1...128, field: "attribute name")
             if case let .text(text) = value {
-                try WalletEncoding.requireVisibleASCII(text, bytes: 1...256, field: "disclosure text")
+                try WalletEncoding.requireClaimText(text, bytes: 1...256, field: "disclosure text")
             }
         }
         let payload = try Self.signedPayload(

@@ -326,6 +326,16 @@ private val regressions = listOf(
             baseline.copy(profile = AdmissionProfile.NON_SYNTHETIC, rootedDevice = true),
         ).forEach { rejected -> check(!MobileBoundaryPolicy.grade(rejected).accepted) }
     },
+    Regression("BulgarianPersonalId validates EGN and LNCh and rejects synthetic IDs in production", 1) {
+        check(BulgarianPersonalId.isValidProductionId("9005144563"))
+        check(BulgarianPersonalId.parse("9005144563")?.kind == PersonalIdKind.EGN)
+        check(BulgarianPersonalId.parse("1088991237")?.kind == PersonalIdKind.LNCH)
+        check(!BulgarianPersonalId.isValidProductionId("9099990001"))
+        check(!BulgarianPersonalId.isValidProductionId("SYN-BG-0001"))
+        check(BulgarianPersonalId.parse("9099990001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
+        check(TextDisclosureValue("Петров").value == "Петров")
+        check(BulgarianTransliteration.projectForEnglish("family_name", "Петров") == "Petrov")
+    },
 ) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions +
     localHistoryRegressions + ecdsaP1363Regressions + ts10MigrationRegressions
 

@@ -3312,6 +3312,106 @@ fun main(args: Array<String>) {
         put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
         put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)
+        put("security-lifecycle-receipt-domain-and-control-char-guards") {
+            val secret = ByteArray(32) { (it + 13).toByte() }
+            val auth = LifecycleReceiptAuthenticator(secret)
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            val expiry = now.plusSeconds(3600)
+            fun signBytes(bytes: ByteArray): ByteArray = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                init(javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"))
+                doFinal(bytes)
+            }
+            val unsignedDownstream = AuthenticatedDownstreamReceipt(
+                "rcpt-1", "cmd-1", DownstreamReceiptKind.SOURCE_INVALIDATED, "WIA_CLIENT_STATUS:u#1", now, ByteArray(0),
+            )
+            val downstreamMac = signBytes(unsignedDownstream.authenticatedBytes())
+            val signedDownstream = AuthenticatedDownstreamReceipt(
+                "rcpt-1", "cmd-1", DownstreamReceiptKind.SOURCE_INVALIDATED, "WIA_CLIENT_STATUS:u#1", now, downstreamMac,
+            )
+            check(auth.verify(signedDownstream))
+            val wia = StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, "https://status.bg-open-wallet.test/wia/1", 1, expiry)
+            val ka = StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, "https://status.bg-open-wallet.test/ka/1", 2, expiry)
+            val key = AccountApprovedPublicKey("k1", ecKeyPair().public.toJwk().canonicalJson())
+            val att = AccountApprovedAttestation("a1", "k1")
+            val crossTypeReplacement = AuthenticatedReplacementReceipt(
+                "rcpt-1", "acc-1", "unit-1", "unit-2", WalletLifecycleService.PID_ISSUER, "pid-1",
+                wia, listOf(ka), setOf(key), setOf(att), now, downstreamMac, "0".repeat(64),
+            )
+            check(!auth.verify(crossTypeReplacement))
+            val replacementMac = signBytes(crossTypeReplacement.authenticatedBytes())
+            check(auth.verify(AuthenticatedReplacementReceipt(
+                "rcpt-1", "acc-1", "unit-1", "unit-2", WalletLifecycleService.PID_ISSUER, "pid-1",
+                wia, listOf(ka), setOf(key), setOf(att), now, replacementMac, "0".repeat(64),
+            )))
+            check(!auth.verify(AuthenticatedDownstreamReceipt(
+                "rcpt-1", "cmd-1", DownstreamReceiptKind.SOURCE_INVALIDATED, "WIA_CLIENT_STATUS:u#1", now, replacementMac,
+            )))
+            val shiftA = AuthenticatedDownstreamReceipt("a:b", "c", DownstreamReceiptKind.SOURCE_INVALIDATED, "s", now, ByteArray(0))
+            val shiftB = AuthenticatedDownstreamReceipt("a", "b:c", DownstreamReceiptKind.SOURCE_INVALIDATED, "s", now, ByteArray(0))
+            check(!shiftA.authenticatedBytes().contentEquals(shiftB.authenticatedBytes()))
+            for (bad in listOf("bad\nid", "bad\rid", "bad\u0000id")) {
+                check(runCatching {
+                    AuthenticatedDownstreamReceipt(bad, "cmd", DownstreamReceiptKind.SOURCE_INVALIDATED, "sub", now, ByteArray(0))
+                }.exceptionOrNull() is IllegalArgumentException)
+                check(runCatching {
+                    AuthenticatedDownstreamReceipt("id", bad, DownstreamReceiptKind.SOURCE_INVALIDATED, "sub", now, ByteArray(0))
+                }.exceptionOrNull() is IllegalArgumentException)
+                check(runCatching {
+                    AuthenticatedReplacementReceipt(
+                        bad, "acc", "u1", "u2", WalletLifecycleService.PID_ISSUER, "pid",
+                        wia, listOf(ka), setOf(key), setOf(att), now, ByteArray(0), "0".repeat(64),
+                    )
+                }.exceptionOrNull() is IllegalArgumentException)
+            }
+        }
+        put("security-lifecycle-snapshot-strict-deserialization-allowlist") {
+            fun serializeAny(value: Any): ByteArray = ByteArrayOutputStream().use { out ->
+                java.io.ObjectOutputStream(out).use { it.writeObject(value) }
+                out.toByteArray()
+            }
+            val disallowed = listOf<Any>(
+                java.util.PriorityQueue<String>().apply { add("x") },
+                java.net.URI.create("https://example.test").toURL(),
+                arrayOf(java.net.URI.create("https://example.test").toURL()),
+                arrayOf<Any>("x"),
+            )
+            disallowed.forEach { gadget ->
+                val error = runCatching { deserializeLifecycleSnapshot(serializeAny(gadget)) }.exceptionOrNull()
+                check(error is java.io.InvalidClassException) { "expected InvalidClassException for ${gadget::class.java}, got $error" }
+            }
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            val populated = LifecycleSnapshot(
+                revision = 3L,
+                challenges = mapOf("c1" to LifecycleChallenge("c1", "val", "acc", "unit", "src", now.plusSeconds(300))),
+                accountFailures = mapOf("acc" to listOf(now, now.plusSeconds(1))),
+                downstreamReceipts = mapOf("r1" to "d1"),
+            )
+            check(deserializeLifecycleSnapshot(serializeAny(populated)) == populated)
+        }
+        put("security-bootstrap-and-unit-session-challenge-bounds") {
+            val repo = InMemoryWalletRepository(
+                maxActiveBootstraps = 2,
+                maxActiveUnitSessionChallenges = 3,
+                maxActiveUnitSessionChallengesPerUnit = 2,
+            )
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            fun bootstrap(n: Int, at: Instant) = Bootstrap(
+                "attempt-$n", "digest-$n", "account-$n", "unit-$n", "w-$n", "d-$n", at, at.plusSeconds(300),
+            )
+            check(repo.insertBootstrap(bootstrap(1, now)))
+            check(repo.insertBootstrap(bootstrap(2, now)))
+            refusedWith("WUA_RATE_LIMITED") { repo.insertBootstrap(bootstrap(3, now)) }
+            check(repo.insertBootstrap(bootstrap(3, now.plusSeconds(300))))
+
+            fun challenge(unit: String, id: String, at: Instant) = UnitSessionChallenge(unit, id, "v-$id", at.plusSeconds(300))
+            check(repo.saveUnitSessionChallenge(challenge("unit-a", "c1", now), now))
+            check(repo.saveUnitSessionChallenge(challenge("unit-a", "c2", now), now))
+            refusedWith("WUA_RATE_LIMITED") { repo.saveUnitSessionChallenge(challenge("unit-a", "c3", now), now) }
+            check(repo.saveUnitSessionChallenge(challenge("unit-b", "c4", now), now))
+            refusedWith("WUA_RATE_LIMITED") { repo.saveUnitSessionChallenge(challenge("unit-c", "c5", now), now) }
+            val later = now.plusSeconds(300)
+            check(repo.saveUnitSessionChallenge(challenge("unit-c", "c5", later), later))
+        }
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }

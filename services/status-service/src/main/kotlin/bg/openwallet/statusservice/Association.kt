@@ -185,7 +185,14 @@ class StatusLifecycleAcknowledgementService(secret: ByteArray) {
         subject: String,
         observedAt: Instant,
     ): StatusLifecycleAcknowledgement {
-        val authenticated = "$receiptId\n$commandId\n$kind\n$subject\n$observedAt".toByteArray(Charsets.UTF_8)
+        listOf(receiptId, commandId, kind, subject).forEach { field ->
+            require(field.none { it == '\n' || it == '\r' || it == '\u0000' }) {
+                "control character in acknowledgement field"
+            }
+        }
+        val authenticated = listOf("BGOW_DOWNSTREAM_RECEIPT_V1", receiptId, commandId, kind, subject, observedAt.toString())
+            .joinToString(separator = "\n") { field -> "${field.toByteArray(Charsets.UTF_8).size}:$field" }
+            .toByteArray(Charsets.UTF_8)
         val mac = Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(key, "HmacSHA256"))
             doFinal(authenticated)

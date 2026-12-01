@@ -40,7 +40,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     private val factory = WalletGatewayFactory(application, signingPrompt)
     val physicalKeyLane = factory.physicalKeyLane
 
-    private val livePreferences = LivePreferences(application.getSharedPreferences("connection", 0))
+    private val livePreferences = LivePreferences.android(application)
     private var liveGateway: WalletFlowGateway? = null
 
     private fun closeLiveGateway() {
@@ -112,8 +112,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     init { open() }
 
-    fun open() = execute(failure = R.string.vault_failed, onDone = { wallet = it }) {
-        withContext(Dispatchers.IO) { gateway().snapshot() }
+    fun open() {
+        execute(failure = R.string.vault_failed, onDone = { wallet = it }) {
+            withContext(Dispatchers.IO) { gateway().snapshot() }
+        }
     }
 
     fun <T> run(
@@ -122,20 +124,18 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         onDone: (T) -> Unit = {},
         after: (() -> Unit)? = null,
         operation: suspend WalletFlowGateway.() -> T,
-    ) {
-        execute(failure, onFailure, onDone, after, refreshOnFailure = true) {
-            val active = withContext(Dispatchers.IO) { gateway() }
-            val result = withContext(Dispatchers.IO) { active.operation() }
-            try {
-                wallet = withContext(Dispatchers.IO) { active.snapshot() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // A successful gateway action may have created a pending request or consumed a token.
-                error = R.string.vault_failed
-            }
-            result
+    ): Boolean = execute(failure, onFailure, onDone, after, refreshOnFailure = true) {
+        val active = withContext(Dispatchers.IO) { gateway() }
+        val result = withContext(Dispatchers.IO) { active.operation() }
+        try {
+            wallet = withContext(Dispatchers.IO) { active.snapshot() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A successful gateway action may have created a pending request or consumed a token.
+            error = R.string.vault_failed
         }
+        result
     }
 
     private fun <T> execute(
@@ -145,8 +145,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         after: (() -> Unit)? = null,
         refreshOnFailure: Boolean = false,
         operation: suspend () -> T,
-    ) {
-        if (busy) return
+    ): Boolean {
+        if (busy) return false
         busy = true
         error = null
         viewModelScope.launch {
@@ -178,6 +178,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             }
             if (succeeded) after?.invoke()
         }
+        return true
     }
 
 }

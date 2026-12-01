@@ -121,10 +121,10 @@ internal class FullActions(private val session: WalletSession) {
         onDone: (T) -> Unit = {},
         onProblem: (FullFlowProblem) -> Unit = {},
         operation: suspend FullFlowGateway.() -> T,
-    ) {
-        if (busy) return
+    ): Boolean {
+        if (busy) return false
         clearIssue()
-        session.run(onFailure = { failure ->
+        return session.run(onFailure = { failure ->
             problem = when (failure) {
                 is FullRefusal -> FullFlowProblem.Operation(failure.issue)
                 is CatalogueAdmissionFailure -> FullFlowProblem.Catalogue(failure.reason)

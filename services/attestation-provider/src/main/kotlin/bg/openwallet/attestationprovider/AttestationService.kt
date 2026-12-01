@@ -33,7 +33,10 @@ internal class AttestationService(
     private val statusLifecycle: StatusLifecycleCounterpart = UnavailableStatusLifecycle,
     private val terminalizer: EpochTerminalizer = UnavailableEpochTerminalizer,
     private val random: SecureRandom = SecureRandom(),
+    admittedKaSignerSpkiSha256: Set<String> = emptySet(),
+    private val upstreamStatusResolver: UpstreamStatusResolver = UnavailableUpstreamStatusResolver,
 ) {
+    private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
 
     fun runId(): String = runId
@@ -95,7 +98,7 @@ internal class AttestationService(
         val grantCompact = request["proof_of_age_derivation_grant"]?.takeIf { it.isString }?.asString()
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val accessToken = verifyAccessToken(command.accessToken, now)
-        val dpopJkt = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
+        val dpop = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
         val grant = verifyGrant(grantCompact, now)
         val proofs = request["proofs"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (proofs.propertyNames().toSet() != setOf("jwt")) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -103,6 +106,8 @@ internal class AttestationService(
         if (!jwt.isArray || jwt.size() != 1 || jwt[0] !is StringNode) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val verified = verifyProof(jwt[0].asString(), now)
         if (verified.kaDigest != grant.kaDigest || targetKeySetDigest(verified.keys) != grant.keySetDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, now)
+        val dpopJkt = dpop.jkt
 
         val existing = store.findByGrant(grant.jti)
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
@@ -122,6 +127,8 @@ internal class AttestationService(
             verified.kaStatus.expiresAt)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
+        upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
+        upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verified.kaStatus, runId, now)
         val references = statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
         validateReferences(references, batchValidUntil)
         val credentials = verified.keys.mapIndexed { ordinal, key -> mdocIssuer.issue(key, references[ordinal], now) }
@@ -196,7 +203,9 @@ internal class AttestationService(
 
     internal fun state(): List<BatchRecord> = store.snapshot()
     internal fun nonceCount(): Int = store.nonceCount()
+    internal fun dpopReplayCount(): Int = store.dpopReplayCount()
 
+    private data class VerifiedDpop(val jkt: String, val jti: String, val expiresAt: Instant)
     private data class VerifiedGrant(val jti: String, val expiresAt: Instant, val wiaDigest: String, val kaDigest: String, val keySetDigest: String)
     private data class VerifiedAccessToken(
         val jti: String, val epochId: String, val dpopJkt: String, val expiresAt: Instant,
@@ -252,7 +261,7 @@ internal class AttestationService(
         return VerifiedGrant(jws.payload["jti"].asString(), expiresAt, digest("wia_sha256"), digest("ka_sha256"), digest("ordered_target_key_set_sha256"))
     }
 
-    private fun verifyDpop(compact: String, accessToken: String, endpoint: String, expectedJkt: String, now: Instant): String {
+    private fun verifyDpop(compact: String, accessToken: String, endpoint: String, expectedJkt: String, now: Instant): VerifiedDpop {
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("ath", "htm", "htu", "iat", "jti"), FailureReason.WRONG_BODY)
@@ -265,8 +274,7 @@ internal class AttestationService(
         val jti = jws.payload["jti"].asString(); if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val actualJkt = key.thumbprint()
         if (actualJkt != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        store.reserveDpop(actualJkt, jti, iat.plusSeconds(65), now)
-        return actualJkt
+        return VerifiedDpop(actualJkt, jti, iat.plusSeconds(65))
     }
 
     private data class VerifiedProof(
@@ -340,7 +348,8 @@ internal class AttestationService(
         if (certificate.subjectX500Principal == certificate.issuerX500Principal ||
             certificate.basicConstraints != -1 ||
             certificate.keyUsage?.getOrNull(0) != true ||
-            certificate.hasUnsupportedCriticalExtension()) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            certificate.hasUnsupportedCriticalExtension() ||
+            sha256Hex(certificate.publicKey.encoded) !in admittedKaSignerSpkis) throw ProtocolFailure(FailureReason.WRONG_KEY)
         return certificate.publicKey
     }
 

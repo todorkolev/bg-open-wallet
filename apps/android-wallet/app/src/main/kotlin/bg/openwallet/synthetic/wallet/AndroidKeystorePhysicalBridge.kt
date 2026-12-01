@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -10,10 +11,12 @@ import android.os.Looper
 import bg.openwallet.androidwallet.KeyAuthorization
 import bg.openwallet.androidwallet.OpaqueKeyHandle
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
+import bg.openwallet.synthetic.wallet.gateway.PaymentDeviceAuthKind
 import java.security.Signature
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface PhysicalSigningKeys {
     fun create(alias: String)
@@ -118,8 +121,20 @@ private class AndroidSigningKeys(private val backend: HardwareKeyBackend) : Phys
     }
 }
 
+internal sealed interface DeviceAuthOutcome {
+    data class Authenticated(val kind: PaymentDeviceAuthKind) : DeviceAuthOutcome
+    data object Cancelled : DeviceAuthOutcome
+    data object LockScreenRequired : DeviceAuthOutcome
+}
+
+internal fun paymentDeviceAuthKindFromPlatformType(authenticationType: Int): PaymentDeviceAuthKind =
+    when (authenticationType) {
+        BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC -> PaymentDeviceAuthKind.BIOMETRIC
+        else -> PaymentDeviceAuthKind.DEVICE_CREDENTIAL
+    }
+
 internal class PlatformSigningPrompt(private val context: Context) {
-    // Activity and signal are accessed on the main thread.
+    // Activity and signals are accessed on the main thread.
     private var activity: Activity? = null
     private data class PromptAttempt(val signal: CancellationSignal, val result: CompletableFuture<Unit>) {
         fun cancel() {
@@ -128,7 +143,23 @@ internal class PlatformSigningPrompt(private val context: Context) {
         }
     }
 
+    private data class DeviceAuthAttempt(
+        val signal: CancellationSignal,
+        val delivered: AtomicBoolean,
+        val onResult: (DeviceAuthOutcome) -> Unit,
+    ) {
+        fun deliver(outcome: DeviceAuthOutcome) {
+            if (delivered.compareAndSet(false, true)) onResult(outcome)
+        }
+
+        fun cancel() {
+            deliver(DeviceAuthOutcome.Cancelled)
+            signal.cancel()
+        }
+    }
+
     private var current: PromptAttempt? = null
+    private var currentDeviceAuth: DeviceAuthAttempt? = null
 
     fun attach(activity: Activity) {
         this.activity = activity
@@ -140,10 +171,86 @@ internal class PlatformSigningPrompt(private val context: Context) {
         val attempt = current
         current = null
         attempt?.cancel()
+        val deviceAttempt = currentDeviceAuth
+        currentDeviceAuth = null
+        deviceAttempt?.cancel()
     }
 
     @androidx.annotation.MainThread
     fun foregroundActivity(): Activity? = activity?.takeUnless { it.isFinishing || it.isDestroyed }
+
+    fun authenticateDevice(
+        title: String,
+        subtitle: String? = null,
+        onResult: (DeviceAuthOutcome) -> Unit,
+    ) {
+        val executor = context.mainExecutor
+        executor.execute {
+            val host = foregroundActivity()
+            if (host == null) {
+                onResult(DeviceAuthOutcome.Cancelled)
+                return@execute
+            }
+            val keyguard = host.getSystemService(KeyguardManager::class.java)
+            if (keyguard?.isDeviceSecure != true) {
+                onResult(DeviceAuthOutcome.LockScreenRequired)
+                return@execute
+            }
+            if (current != null || currentDeviceAuth != null) {
+                onResult(DeviceAuthOutcome.Cancelled)
+                return@execute
+            }
+            val signal = CancellationSignal()
+            val attempt = DeviceAuthAttempt(signal, AtomicBoolean(false), onResult)
+            currentDeviceAuth = attempt
+            fun finish(outcome: DeviceAuthOutcome) {
+                if (currentDeviceAuth === attempt) currentDeviceAuth = null
+                attempt.deliver(outcome)
+            }
+            try {
+                val builder = BiometricPrompt.Builder(host).setTitle(title)
+                if (!subtitle.isNullOrBlank()) builder.setSubtitle(subtitle)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    val biometricManager = host.getSystemService(BiometricManager::class.java)
+                    if (biometricManager?.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
+                        finish(DeviceAuthOutcome.LockScreenRequired)
+                        return@execute
+                    }
+                    builder.setAllowedAuthenticators(authenticators)
+                } else {
+                    @Suppress("DEPRECATION")
+                    builder.setDeviceCredentialAllowed(true)
+                }
+                builder.build().authenticate(
+                    signal,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(authentication: BiometricPrompt.AuthenticationResult) {
+                            val kind = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                paymentDeviceAuthKindFromPlatformType(authentication.authenticationType)
+                            } else {
+                                PaymentDeviceAuthKind.DEVICE_CREDENTIAL
+                            }
+                            finish(DeviceAuthOutcome.Authenticated(kind))
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            val outcome = when (errorCode) {
+                                BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
+                                BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS -> DeviceAuthOutcome.LockScreenRequired
+                                else -> DeviceAuthOutcome.Cancelled
+                            }
+                            finish(outcome)
+                        }
+                    },
+                )
+            } catch (_: Exception) {
+                finish(if (keyguard.isDeviceSecure) DeviceAuthOutcome.Cancelled else DeviceAuthOutcome.LockScreenRequired)
+            }
+        }
+    }
 
     fun authenticate(signature: Signature) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Biometric authorization requires a worker thread" }

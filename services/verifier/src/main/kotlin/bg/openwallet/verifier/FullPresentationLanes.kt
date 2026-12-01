@@ -131,7 +131,18 @@ class FullPresentationLanes(
             if (tokens.keys != setOf("pid", "membership")) return@Lane finding(ValidationObservation.POLICY_INVALID)
             val pidToken = token(tokens, "pid") ?: return@Lane finding(ValidationObservation.SYNTAX_INVALID)
             val membershipToken = token(tokens, "membership") ?: return@Lane finding(ValidationObservation.SYNTAX_INVALID)
-            val identity = runCatching { pid.verify(pidToken, OnlineResponseContext(audience, artifact.nonce, setOf("given_name"))) }
+            val identity = runCatching {
+                pid.verify(
+                    pidToken,
+                    OnlineResponseContext(
+                        audience,
+                        artifact.nonce,
+                        setOf("given_name"),
+                        artifact.responseUri,
+                        artifact.responseEncryptionJwkThumbprint.copyOf(),
+                    ),
+                )
+            }
                 .getOrElse { return@Lane finding(ValidationObservation.DEPENDENCY_FAILURE) }
             val membership = credentialValidation.verifyMembership(membershipToken, FullCredentialContext(audience, artifact.nonce))
             if (identity.observation != ValidationObservation.SUCCESS) return@Lane identity.copy(claims = emptyMap())
@@ -298,7 +309,16 @@ class FullPresentationLanes(
         if (tokens.keys != setOf(credentialId)) return finding(ValidationObservation.POLICY_INVALID)
         val presentation = token(tokens, credentialId) ?: return finding(ValidationObservation.SYNTAX_INVALID)
         val verified = runCatching {
-            validator.verify(presentation, OnlineResponseContext(artifact.clientId, artifact.nonce, expectedClaims))
+            validator.verify(
+                presentation,
+                OnlineResponseContext(
+                    artifact.clientId,
+                    artifact.nonce,
+                    expectedClaims,
+                    artifact.responseUri,
+                    artifact.responseEncryptionJwkThumbprint.copyOf(),
+                ),
+            )
         }.getOrElse { return finding(ValidationObservation.DEPENDENCY_FAILURE) }
         if (verified.observation != ValidationObservation.SUCCESS) return verified.copy(claims = emptyMap())
         if (verified.claims.keys != expectedClaims || verified.claims.values.any { it.isBlank() || it.length > 256 }) {

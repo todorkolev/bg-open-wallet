@@ -33,6 +33,7 @@ struct BGOpenWalletApp: App {
                     }
                     .padding()
                     .environment(\.walletLanguage, language)
+                    .environment(\.locale, Locale(identifier: language == .bg ? "bg_BG" : "en"))
                 }
             }
             .privacySensitive()
@@ -49,6 +50,7 @@ struct BGOpenWalletApp: App {
                         }
                         .foregroundStyle(.white)
                         .environment(\.walletLanguage, model?.state.locale ?? language)
+                        .environment(\.locale, Locale(identifier: (model?.state.locale ?? language) == .bg ? "bg_BG" : "en"))
                     }
                 }
             }
@@ -72,16 +74,12 @@ struct BGOpenWalletApp: App {
     private func start(language: WalletLocale) {
         do {
             let storage = try WalletPlatformStorage()
-            let keys = EnrollmentKeyStaging(storage: storage, deleteKey: SecureEnclaveOperationFacade.deleteEnrollmentKey)
             let liveKeys = EnrollmentKeyStaging(storage: storage, partition: .liveEnrollmentKeys,
                                                 deleteKey: SecureEnclaveOperationFacade.deleteEnrollmentKey)
             let sessionKeys: (any PhysicalSecureEnclaveBridge)?
             #if targetEnvironment(simulator)
-            let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys)
             sessionKeys = nil
             #else
-            let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys,
-                                                hardware: SecureEnclaveOperationFacade.physicalKeys)
             sessionKeys = SecureEnclaveOperationFacade.physicalKeys
             #endif
             let transport = PinnedWalletTransport(trustStore: try liveTrustStore())
@@ -92,7 +90,19 @@ struct BGOpenWalletApp: App {
                 fullSelfCareEnabled: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveFullSelfCare") as? String == "YES",
                 sessionKeys: sessionKeys
             )
+            #if PRODUCTION_BUILD
+            let demo: any WalletFlowGateway = live
+            enrollmentKeys = liveKeys
+            #else
+            let keys = EnrollmentKeyStaging(storage: storage, deleteKey: SecureEnclaveOperationFacade.deleteEnrollmentKey)
+            #if targetEnvironment(simulator)
+            let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys)
+            #else
+            let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys,
+                                                hardware: SecureEnclaveOperationFacade.physicalKeys)
+            #endif
             enrollmentKeys = keys
+            #endif
             liveEnrollmentKeys = liveKeys
             model = WalletViewModel(demo: demo, live: live, locale: language)
             loadFailed = false
@@ -101,7 +111,13 @@ struct BGOpenWalletApp: App {
 
     private func liveTrustStore() throws -> LiveTrustStore {
         guard let encoded = Bundle.main.object(forInfoDictionaryKey: "BGOWLiveRootDERBase64") as? String,
-              !encoded.isEmpty else { return try LiveTrustStore() }
+              !encoded.isEmpty else {
+            #if PRODUCTION_BUILD
+            throw LiveWalletError.trustRequired
+            #else
+            return try LiveTrustStore()
+            #endif
+        }
         guard let der = Data(base64Encoded: encoded), der.base64EncodedString() == encoded
         else { throw LiveWalletError.trustRequired }
         return try LiveTrustStore(pinnedRootDER: der)

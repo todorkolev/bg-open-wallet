@@ -248,6 +248,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                 )
                 val passphraseValid = isValidPassphrase(passphrase) && confirmPassphrase.isNotEmpty()
                 ActionButton(R.string.full_migration_create, "migration_create", !actions.busy && passphraseValid) {
+                    if (actions.busy) return@ActionButton
                     if (passphrase != confirmPassphrase) {
                         passphraseMismatch = true
                         confirmPassphrase = ""
@@ -256,7 +257,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                         passphrase = ""
                         confirmPassphrase = ""
                         passphraseMismatch = false
-                        actions.run(
+                        val launched = actions.run(
                             onDone = { journey.transition(MigrationStep.Exported(it)) },
                             onProblem = { problem ->
                                 if (problem == FullFlowProblem.Operation(FullIssue.REAUTH_REQUIRED)) {
@@ -270,6 +271,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                                 secret.fill('0')
                             }
                         }
+                        if (!launched) secret.fill('0')
                     }
                 }
             } else if (export != null && file == null) {
@@ -340,9 +342,10 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                                     )
                                     val passphraseValid = isValidPassphrase(passphrase)
                                     ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid) {
+                                        if (actions.busy) return@ActionButton
                                         val secret = passphrase.toCharArray()
                                         passphrase = ""
-                                        actions.run({ imported ->
+                                        val launched = actions.run({ imported ->
                                             journey.transition(export.copy(result = imported))
                                         }) {
                                             try {
@@ -351,6 +354,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                                                 }
                                             } finally { secret.fill('0') }
                                         }
+                                        if (!launched) secret.fill('0')
                                     }
                                 }
                             }
@@ -402,10 +406,11 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                 )
                 val passphraseValid = isValidPassphrase(passphrase)
                 ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid && digestValid) {
+                    if (actions.busy) return@ActionButton
                     val digest = expectedDigest.lowercase(java.util.Locale.ROOT)
                     val secret = passphrase.toCharArray()
                     passphrase = ""
-                    actions.run({ imported ->
+                    val launched = actions.run({ imported ->
                         journey.transition(incoming.copy(result = imported))
                     }) {
                         try {
@@ -413,6 +418,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                             requireNotNull(resolver.openInputStream(importUri)).use { importMigration(it, lock, secret) }
                         } finally { secret.fill('0') }
                     }
+                    if (!launched) secret.fill('0')
                 }
             }
         }

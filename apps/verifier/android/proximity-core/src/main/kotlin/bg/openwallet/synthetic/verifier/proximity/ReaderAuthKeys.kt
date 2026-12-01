@@ -1,6 +1,8 @@
 package bg.openwallet.synthetic.verifier.proximity
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.EcdsaP1363
@@ -9,6 +11,7 @@ import bg.openwallet.androidwallet.HolderReaderBinding
 import bg.openwallet.androidwallet.HolderReaderKeyPurpose
 import bg.openwallet.androidwallet.X509Certificates
 import java.security.GeneralSecurityException
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PublicKey
@@ -45,10 +48,27 @@ data class ReaderAuthRegistration(
 class AndroidReaderAuthKeyStore : ReaderAuthKeyStore {
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
+    @Suppress("DEPRECATION")
     override fun open(alias: String): ReaderAuthKey? {
         val entry = store().getEntry(alias, null) as? KeyStore.PrivateKeyEntry ?: return null
         val privateKey = entry.privateKey
         check(privateKey.encoded == null && privateKey.format == null)
+        val keyInfo = KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            .getKeySpec(privateKey, KeyInfo::class.java)
+        val securityLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            keyInfo.securityLevel
+        } else {
+            KeyProperties.SECURITY_LEVEL_UNKNOWN
+        }
+        check(
+            isHardwareBackedReaderKey(
+                sdkInt = Build.VERSION.SDK_INT,
+                isInsideSecureHardware = keyInfo.isInsideSecureHardware,
+                securityLevel = securityLevel,
+                origin = keyInfo.origin,
+                purposes = keyInfo.purposes,
+            ),
+        ) { "Reader auth key is not hardware-backed" }
         X509Certificates.requireP256(entry.certificate.publicKey)
         return object : ReaderAuthKey {
             override val publicKey = entry.certificate.publicKey
@@ -80,6 +100,23 @@ class AndroidReaderAuthKeyStore : ReaderAuthKeyStore {
 
     companion object {
         const val DEMO_ALIAS = "bgow.age-check.demo.readerauth.v1"
+    }
+}
+
+internal fun isHardwareBackedReaderKey(
+    sdkInt: Int,
+    isInsideSecureHardware: Boolean,
+    securityLevel: Int,
+    origin: Int,
+    purposes: Int,
+): Boolean {
+    if (origin != KeyProperties.ORIGIN_GENERATED) return false
+    if ((purposes and KeyProperties.PURPOSE_SIGN) == 0) return false
+    return if (sdkInt >= Build.VERSION_CODES.S) {
+        securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX ||
+            securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+    } else {
+        isInsideSecureHardware
     }
 }
 

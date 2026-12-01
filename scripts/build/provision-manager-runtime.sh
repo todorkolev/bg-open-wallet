@@ -45,11 +45,24 @@ command -v apt-get >/dev/null 2>&1 || {
   exit 1
 }
 
-install -m 0755 -d /etc/apt/keyrings
+readonly expected_docker_gpg_fpr="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+command -v gpg >/dev/null 2>&1 || fail "gpg is required to verify Docker APT signing key"
+docker_gpg_tmp="$(mktemp)"
+cleanup_docker_gpg() {
+  rm -f -- "${docker_gpg_tmp:-}"
+}
+trap cleanup_docker_gpg EXIT
 curl --fail --location --proto '=https' --tlsv1.2 \
   https://download.docker.com/linux/ubuntu/gpg \
-  --output /etc/apt/keyrings/docker.asc
-chmod 0444 /etc/apt/keyrings/docker.asc
+  --output "$docker_gpg_tmp"
+actual_docker_gpg_fprs="$(
+  gpg --batch --show-keys --with-colons --with-fingerprint "$docker_gpg_tmp" \
+    | awk -F: '$1 == "pub" { want_fpr = 1; next } $1 == "fpr" && want_fpr { print $10; want_fpr = 0 } $1 == "sub" { want_fpr = 0 }'
+)"
+[[ "$actual_docker_gpg_fprs" == "$expected_docker_gpg_fpr" ]] \
+  || fail "Docker APT GPG primary key fingerprint mismatch: got '${actual_docker_gpg_fprs:-<none>}'"
+install -m 0755 -d /etc/apt/keyrings
+install -m 0444 "$docker_gpg_tmp" /etc/apt/keyrings/docker.asc
 printf '%s\n' \
   'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable' \
   > /etc/apt/sources.list.d/docker.list

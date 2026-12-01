@@ -13,6 +13,7 @@ import java.time.Instant
 private const val MAX_OUTSTANDING_ISSUER_NONCES = 4096
 internal const val MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE = 64
 private const val ISSUER_NONCE_PURGE_BATCH = 256
+private const val MAX_MEMORY_REPLAY_ADMISSIONS = 16_384
 
 data class StoredReceipt(
     val issuanceId: String,
@@ -232,15 +233,20 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
 
 internal class MemoryPidPersistence(
     private val nonceCapacity: Int = MAX_OUTSTANDING_ISSUER_NONCES,
+    private val maxReplayAdmissions: Int = MAX_MEMORY_REPLAY_ADMISSIONS,
 ) : PidPersistence {
     private val transactions = linkedMapOf<String, Transaction>()
     private val wias = linkedMapOf<String, String>()
     private val nonces = linkedMapOf<String, NonceState>()
     private val artifacts = linkedSetOf<String>()
-    private val replayAdmissions = linkedSetOf<String>()
+    private val replayAdmissions = linkedMapOf<String, Instant>()
     private val receipts = linkedMapOf<String, StoredReceipt>()
     private val statusOutbox = linkedSetOf<String>()
     private data class AssignedStatusList(val number: Int, val indices: MutableSet<Int> = mutableSetOf())
+
+    init {
+        require(maxReplayAdmissions > 0)
+    }
 
     private val statusLists = mutableMapOf<Pair<String, PidConfiguration>, AssignedStatusList>()
     private val statusLayouts = mutableMapOf<String, ByteArray>()
@@ -261,7 +267,7 @@ internal class MemoryPidPersistence(
         checkPremises(premises)?.let { return it }
         persist(transaction.deepCopy())
         wias[transaction.wiaDigest] = transaction.issuanceId
-        commitReplays(premises.replayReservations)
+        commitReplays(premises.replayReservations, premises.clock?.instant() ?: premises.evaluatedAt)
         return PersistenceOutcome.APPLIED
     }
 
@@ -343,7 +349,7 @@ internal class MemoryPidPersistence(
         }
         premises?.let { checkPremises(it)?.let { outcome -> return outcome } }
         persistNext(transaction)
-        premises?.let { commitReplays(it.replayReservations) }
+        premises?.let { commitReplays(it.replayReservations, it.clock?.instant() ?: it.evaluatedAt) }
         return PersistenceOutcome.APPLIED
     }
 
@@ -400,7 +406,7 @@ internal class MemoryPidPersistence(
         }
         nonces[nonce] = nonceState.copy(used = true, sourceIp = null)
         persistNext(transaction)
-        commitReplays(premises.replayReservations)
+        commitReplays(premises.replayReservations, premises.clock?.instant() ?: premises.evaluatedAt)
         return PersistenceOutcome.APPLIED
     }
 
@@ -490,16 +496,21 @@ internal class MemoryPidPersistence(
 
     private fun checkPremises(premises: CommitPremises): PersistenceOutcome? {
         val now = premises.clock?.instant() ?: premises.evaluatedAt
+        replayAdmissions.values.removeIf { !now.isBefore(it) }
         if (premises.validUntil != null && !now.isBefore(premises.validUntil)) return premises.expiryOutcome
         val keys = premises.replayReservations.map(::replayKey)
-        if (keys.distinct().size != keys.size || keys.any(replayAdmissions::contains)) return PersistenceOutcome.REPLAY_EXISTS
+        if (keys.distinct().size != keys.size || keys.any(replayAdmissions::containsKey)) return PersistenceOutcome.REPLAY_EXISTS
         if (premises.replayReservations.any { !now.isBefore(it.validUntil) }) return PersistenceOutcome.PREMISE_EXPIRED
+        if (replayAdmissions.size + keys.size > maxReplayAdmissions) return PersistenceOutcome.NONCE_CAPACITY
         return null
     }
 
-    private fun commitReplays(reservations: List<ReplayReservation>) {
-        replayAdmissions.addAll(reservations.map(::replayKey))
+    private fun commitReplays(reservations: List<ReplayReservation>, now: Instant) {
+        replayAdmissions.values.removeIf { !now.isBefore(it) }
+        reservations.forEach { replayAdmissions[replayKey(it)] = it.retainUntil }
     }
+
+    @Synchronized internal fun replayAdmissionCount(): Int = replayAdmissions.size
 
     private fun replayKey(reservation: ReplayReservation): String = "${reservation.keyThumbprint}:${reservation.jti}"
 }

@@ -367,6 +367,7 @@ internal fun HistoryExportScreen(
                     )
                     val valid = isValidPassphrase(password) && confirmPassword.isNotEmpty()
                     ActionButton(R.string.history_export_make, "history_export_make", valid && !session.busy) {
+                        if (session.busy) return@ActionButton
                         if (password != confirmPassword) {
                             passwordMismatch = true
                             confirmPassword = ""
@@ -377,13 +378,14 @@ internal fun HistoryExportScreen(
                             confirmPassword = ""
                             passwordMismatch = false
                             auth = null
-                            session.run(onDone = { result = it }) {
+                            val launched = session.run(onDone = { result = it }) {
                                 try {
                                     exportHistory(grant, secret)
                                 } finally {
                                     secret.fill(0)
                                 }
                             }
+                            if (!launched) secret.fill(0)
                         }
                     }
                 }
@@ -469,11 +471,7 @@ internal fun RightsScreen(
     var kind by remember(initial) { mutableStateOf(initial) }
     var result by remember(initial) { mutableStateOf<HandoffResult?>(null) }
     var copied by remember(result?.reference) { mutableStateOf(false) }
-    val authorityHost = when (kind) {
-        HandoffKind.SELF_CARE -> "selfcare.bg-open-wallet.test"
-        HandoffKind.SUPPORT -> "support.bg-open-wallet.test"
-        HandoffKind.CONTROLLER, HandoffKind.BLOCKED_REQUEST -> "rights.bg-open-wallet.test"
-    }
+    val authorityHost = defaultRightsAuthorityHost(kind)
     val resolvedHost = result?.transport?.authority ?: authorityHost
     val authorityDisplay = rightsAuthorityLabel(resolvedHost)?.let { stringResource(it) }
         ?: stringResource(kind.authorityLabel())
@@ -546,8 +544,10 @@ internal fun RightsScreen(
             }
             ActionButton(R.string.done, "rights_done", onClick = onDone)
         }
-        TechnicalDetails("rights_technical_details") {
-            InfoField(R.string.rights_authority_host, resolvedHost)
+        if (resolvedHost.isNotEmpty()) {
+            TechnicalDetails("rights_technical_details") {
+                InfoField(R.string.rights_authority_host, resolvedHost)
+            }
         }
     }
 }

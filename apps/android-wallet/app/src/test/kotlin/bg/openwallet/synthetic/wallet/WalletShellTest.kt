@@ -57,6 +57,16 @@ class WalletShellTest {
             assertEquals(name, formatArgument.findAll(english).map { it.value }.toSet(),
                 formatArgument.findAll(bulgarian).map { it.value }.toSet())
         }
+        assertEquals("Personal ID number", en["claim_number"])
+        assertFalse(en.getValue("claim_number").contains("EGN", ignoreCase = true))
+        assertFalse(en.getValue("claim_number").contains("LNCh", ignoreCase = true))
+        assertEquals("ЕГН / ЛНЧ", bg["claim_number"])
+        assertEquals("Confirm with device", en["full_payment_confirm_device"])
+        assertEquals("Потвърди с устройството", bg["full_payment_confirm_device"])
+        assertEquals("Device security", en["device_security_heading"])
+        assertEquals("Защита на устройството", bg["device_security_heading"])
+        assertEquals("1000 · NHIF", en["ehic_institution_display"])
+        assertEquals("1000 · НЗОК", bg["ehic_institution_display"])
     }
 
     @Test

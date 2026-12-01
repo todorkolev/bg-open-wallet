@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ func NewWitnessClient(endpoint string, client *http.Client) (*WitnessClient, err
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || client == nil {
 		return nil, errors.New("exact witness endpoint and HTTP client are required")
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) && os.Getenv("BGOW_ALLOW_INSECURE_HTTP") != "true" {
+		return nil, errors.New("non-loopback http:// witness endpoint requires BGOW_ALLOW_INSECURE_HTTP=true")
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return &WitnessClient{endpoint: parsed.String(), client: client}, nil

@@ -35,7 +35,7 @@
     <string name="history_empty_body">Завършените операции с портфейла ще се показват тук.</string>
     <string name="history_retention">Политика за съхранение</string>
     <string name="history_retention_unknown">Историята се пази локално, докато не я изтриете. Портфейлът иска потвърждение преди всяко изтриване.</string>
-    <string name="settings_intro">Управлявайте езика, външния вид, ПИН кода, поверителността и връзката с услугите.</string>
+    <string name="settings_intro">Управлявайте езика, външния вид, защитата на устройството, поверителността и връзката с услугите.</string>
     <string name="language_heading">Език</string>
     <string name="language_bg">Български</string>
     <string name="language_en">English</string>
@@ -71,7 +71,18 @@
     <string name="claims_heading">Проверени данни</string>
     <string name="claim_family">Фамилия</string>
     <string name="claim_given">Име</string>
-    <string name="claim_number">Личен идентификатор</string>
+    <string name="claim_number">ЕГН / ЛНЧ</string>
+    <string name="claim_birth_date">Дата на раждане</string>
+    <string name="claim_birth_place">Място на раждане</string>
+    <string name="claim_nationality">Гражданство</string>
+    <string name="claim_sex">Пол</string>
+    <string name="claim_sex_male">Мъж</string>
+    <string name="claim_sex_female">Жена</string>
+    <string name="claim_resident_address">Постоянен адрес</string>
+    <string name="claim_issuance_date">Дата на издаване</string>
+    <string name="claim_issuing_authority">Издаващ орган</string>
+    <string name="claim_un_distinguishing_sign">Отличителен знак на държавата</string>
+    <string name="claim_starting_date">Валидна от</string>
     <string name="claim_age">Навършени 18 години</string>
     <string name="boolean_true">Да</string>
     <string name="boolean_false">Не</string>
@@ -283,7 +294,7 @@
     <string name="full_predicate_result">Потвърдено е, че имате навършени 18 години</string>
     <string name="full_predicate_review">Преглед на заявката</string>
     <string name="full_payment">Потвърди операцията</string>
-    <string name="full_payment_intro">Проверете данните за операцията и въведете своя ПИН, за да потвърдите.</string>
+    <string name="full_payment_intro">Проверете данните за операцията и потвърдете с биометрията или заключването на устройството.</string>
     <string name="full_payment_summary">Преглед и потвърждение на заявка за операция.</string>
     <string name="full_payment_transfer">Плащане</string>
     <string name="full_payment_login">Вход или рискова операция</string>
@@ -296,13 +307,21 @@
     <string name="full_payment_warning">Заявката няма проверен подпис. Прегледайте данните и потвърдете отделно, преди да продължите.</string>
     <string name="full_payment_ack">Продължаване с неподписаната заявка</string>
     <string name="full_payment_authorize">Потвърди</string>
+    <string name="full_payment_confirm_device">Потвърди с устройството</string>
+    <string name="full_payment_device_subtitle">Използвайте пръстов отпечатък, лицево разпознаване или заключването на екрана.</string>
     <string name="full_payment_authenticated">Операцията е потвърдена в портфейла</string>
     <string name="full_payment_simulated">Симулиран резултат от доставчика: заявката е приета.</string>
     <string name="full_payment_simulate">Проверка на симулирания резултат</string>
     <string name="full_pin">ПИН на портфейла</string>
     <string name="full_pin_locked">Опитите с ПИН са временно блокирани. Опитайте отново след 10 минути.</string>
     <string name="full_pin_invalid">Въведете точно 6 цифри за ПИН кода.</string>
-    <string name="payment_device_lock_required">Настройте заключване на екрана на това устройство, за да потвърдите операцията.</string>
+    <string name="payment_device_lock_required">Активирайте заключване на екрана или биометрия в настройките на Android, за да потвърждавате операции.</string>
+    <string name="device_security_heading">Защита на устройството</string>
+    <string name="device_security_body">Плащанията, споделянето на данни и чувствителните действия са защитени от вградената биометрия и заключването на екрана (пръстов отпечатък, лицево разпознаване, ПИН или шаблон).</string>
+    <string name="device_security_active">Заключването на устройството е активно</string>
+    <string name="device_security_inactive">Заключването на екрана не е настроено</string>
+    <string name="device_security_enable_hint">Включете заключване на екрана или биометрия в системните настройки на Android, за да разрешавате плащания и защитени действия.</string>
+    <string name="error_device_auth_title">Проблем при потвърждение</string>
     <string name="pin_setup_title">Задайте ПИН на портфейла</string>
     <string name="pin_setup_body">Изберете личен 6-цифрен ПИН за потвърждаване на операции. Можете да го промените по всяко време в „Настройки“.</string>
     <string name="pin_setup_action">Задай ПИН</string>
@@ -318,7 +337,7 @@
     <string name="pin_digits_entered">Въведени %1$d от 6 цифри</string>
     <string name="full_bad_signature">Подписът на заявката е невалиден.</string>
     <string name="full_altered_payment">Данните за операцията са променени след прегледа.</string>
-    <string name="full_factors_failed">Невалиден ПИН или непотвърдено устройство. Опитайте отново.</string>
+    <string name="full_factors_failed">Потвърждението на устройството не бе завършено. Опитайте отново.</string>
     <string name="full_psp_unavailable">Статусът на платежния доставчик е неизвестен или остарял.</string>
     <string name="full_payload_id">Референция на операцията</string>
     <string name="full_payload_payee">Получател</string>
@@ -548,7 +567,7 @@
     <string name="full_peer_shared_body">Споделено е само потвърждение, че имате навършени 18 години.</string>
     <string name="full_peer_switch_mode">Смяна на режим</string>
     <string name="full_predicate_result_body">Споделено е само потвърждение за навършени 18 години. Датата ви на раждане остана скрита.</string>
-    <string name="payment_device_confirm_cancelled">Потвърждението на устройството беше отменено. Въведете ПИН кода отново, за да потвърдите.</string>
+    <string name="payment_device_confirm_cancelled">Потвърждението на устройството беше отменено. Опитайте отново, за да потвърдите.</string>
     <string name="payment_new_transaction">Нова операция</string>
     <string name="full_device_enrolled_title">Второто устройство е добавено</string>
     <string name="full_device_enrolled_body">Профилът ви вече има 2 активни устройства със самостоятелни ключове.</string>
@@ -560,7 +579,7 @@
     <string name="ehic_card_title">Европейска здравна карта</string>
     <string name="mdl_issuer_display">Министерство на вътрешните работи (примерен издател)</string>
     <string name="ehic_issuer_display">НЗОК · Европейска здравна карта (примерен издател)</string>
-    <string name="ehic_institution_display">НЗОК · 1000</string>
+    <string name="ehic_institution_display">1000 · НЗОК</string>
     <string name="mdl_issue_body">Цифрова шофьорска книжка с категориите ви за управление.</string>
     <string name="mdl_issue">Добави шофьорска книжка</string>
     <string name="mdl_issued">Шофьорската книжка е добавена</string>
@@ -608,4 +627,7 @@
     <string name="consent_requester_ehic">Спешна медицинска помощ в ЕС</string>
     <string name="consent_purpose_ehic">Проверка на здравно осигуряване при медицинска помощ в ЕС</string>
     <string name="consent_controller_ehic">Лечебно заведение в ЕС</string>
+    <string name="connection_device_lock_required">Задайте заключване на екрана на устройството, преди да променяте настройките за връзка.</string>
+    <string name="connection_device_confirm_cancelled">Потвърждението на устройството беше отменено. Настройките за връзка не са променени.</string>
+    <string name="pin_device_confirm_cancelled">Потвърждението на устройството беше отменено. ПИН кодът не е променен.</string>
 </resources>

@@ -196,8 +196,31 @@ extension SyntheticDemoGateway {
         }
     }
 
-    public func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws {
+    public func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
+                                         authorization: WalletDeviceEvidence,
+                                         unsignedConfirmed: Bool = false) async throws -> PaymentAuthorization {
         try requireActive()
+        return try recorded(.payment) {
+            try verifyUserProof(authorization, scope: .payment(review.id))
+            var flow = payment
+            defer { payment = flow }
+            return try flow.confirmPaymentWithDevice(
+                review,
+                authKind: authKind,
+                hasPossession: true,
+                unsignedConfirmed: unsignedConfirmed,
+                now: clock()
+            )
+        }
+    }
+
+    public func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws {
+        try requireActive()
+        if let authorization {
+            try verifyUserProof(authorization, scope: .pinConfiguration)
+        } else if hardware != nil {
+            throw WalletIssue.reauthentication
+        }
         var mutableCurrent = currentPIN.map { $0.withUnsafeBytes { Data($0) } }
         var mutableNew = newPIN.withUnsafeBytes { Data($0) }
         let hash = try PaymentFlow.configurePIN(
@@ -213,7 +236,6 @@ extension SyntheticDemoGateway {
         }
         var next = vault
         next.paymentPINHash = hash
-        next.paymentPINFailures = []
         try saveVault(next)
     }
 

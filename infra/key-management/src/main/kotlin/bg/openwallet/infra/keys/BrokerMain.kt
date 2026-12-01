@@ -48,8 +48,9 @@ fun main() {
     }
     val catalogue = KeyCatalogue.loadSelected(Path.of("/opt/bgow"), profileId)
     require(catalogue.declaresDomain(domain)) { "undeclared token domain for the selected profile" }
-    val trustRoot = CertificateFactory.getInstance("X.509")
-        .generateCertificate(Files.newInputStream(Path.of(required("BGOW_TRUST_ROOT_DER")))) as X509Certificate
+    val trustRoot = Files.newInputStream(Path.of(required("BGOW_TRUST_ROOT_DER"))).use { stream ->
+        CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
+    }
     val tls = serverTls(Path.of(required("BGOW_TLS_KEYSTORE")), Path.of(required("BGOW_TLS_PASSWORD_FILE")), trustRoot)
     val token = SoftHsmToken(brokerTokenLabel(runId, domain), Path.of(required("BGOW_TOKEN_PIN_FILE")))
     if (domain == "workload-identity") token.loadExistingP256(CA_KEY)

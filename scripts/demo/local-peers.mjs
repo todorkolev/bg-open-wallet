@@ -146,8 +146,13 @@ const READ_MODELS = {
 };
 
 export function reply(response, status, body, headers = {}) {
-  response.writeHead(status, { "cache-control": "no-store",
-    ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers });
+  response.writeHead(status, {
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    ...(body === undefined ? {} : { "content-type": "application/json" }),
+    ...headers,
+  });
   response.end(typeof body === "string" ? body : JSON.stringify(body));
 }
 
@@ -259,19 +264,21 @@ export function createOperatorPeers({ smoke, tls, writable = false }) {
   async function token(request, response) {
     const input = new URLSearchParams(await read(request));
     const code = input.get("code");
-    const entry = codes.get(code);
+    const entry = code ? codes.get(code) : undefined;
+    if (entry) codes.delete(code);
     const now = seconds();
-  const computedChallenge = createHash("sha256").update(input.get("code_verifier") ?? "").digest();
-  const expectedChallenge = Buffer.from(entry?.challenge ?? "", "base64url");
-  const challengeMatches = computedChallenge.length === expectedChallenge.length &&
+    const verifier = input.get("code_verifier") ?? "";
+    const validVerifier = /^[A-Za-z0-9._~-]{43,128}$/.test(verifier);
+    const computedChallenge = createHash("sha256").update(verifier).digest();
+    const expectedChallenge = Buffer.from(entry?.challenge ?? "", "base64url");
+    const challengeMatches = validVerifier && computedChallenge.length === expectedChallenge.length &&
       timingSafeEqual(computedChallenge, expectedChallenge);
-  if (!entry || entry.exp <= now || input.get("grant_type") !== "authorization_code" ||
+    if (!entry || entry.exp <= now || input.get("grant_type") !== "authorization_code" ||
       input.get("client_id") !== entry.config.audience ||
       input.get("redirect_uri") !== `${entry.config.origin}${entry.config.auth}/callback` ||
       !challengeMatches) {
       return refuse(response, 400, "INVALID_FIXTURE_GRANT");
     }
-    codes.delete(code);
     const { config, account, nonce, variant } = entry;
     const common = { iss: issuer(), sub: `demo-${account}`, iat: now, exp: now + 300,
       aud: config.audience, azp: config.audience };

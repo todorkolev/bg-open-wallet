@@ -11,6 +11,9 @@ import java.util.Properties
 import java.util.concurrent.Executor
 
 internal const val FULL_MAX_ACTIVE_UNITS = 2
+internal const val DEFAULT_MAX_ACTIVE_BOOTSTRAPS = 4096
+internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES = 4096
+internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT = 16
 
 private fun UnitState.occupiesUnitSlot() = this == UnitState.OPERATIONAL || this == UnitState.VALID
 
@@ -73,6 +76,9 @@ data class ActivationCommitResult(val unit: UnitRecord, val newlyCommitted: Bool
 
 class InMemoryWalletRepository internal constructor(
     private val lifecycleStore: LifecycleStore? = null,
+    private val maxActiveBootstraps: Int = DEFAULT_MAX_ACTIVE_BOOTSTRAPS,
+    private val maxActiveUnitSessionChallenges: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES,
+    private val maxActiveUnitSessionChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT,
 ) : WalletRepository {
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val enrollments = linkedMapOf<String, WebAuthnCredential>()
@@ -96,6 +102,15 @@ class InMemoryWalletRepository internal constructor(
     override fun ping(): Boolean = available
     override fun findBootstrap(attemptId: String): Bootstrap? = synchronized(this) { bootstraps[attemptId] }
     override fun insertBootstrap(bootstrap: Bootstrap): Boolean = synchronized(this) {
+        val expiredAttemptIds = bootstraps.values
+            .filter { it.disposition == BootstrapDisposition.OPEN && !bootstrap.issuedAt.isBefore(it.expiresAt) }
+            .map(Bootstrap::attemptId)
+        expiredAttemptIds.forEach {
+            bootstraps.remove(it)
+            enrollments.remove(it)
+        }
+        val activeOpen = bootstraps.values.count { it.disposition == BootstrapDisposition.OPEN }
+        if (activeOpen >= maxActiveBootstraps) throw WalletProviderException("WUA_RATE_LIMITED")
         if (bootstraps.containsKey(bootstrap.attemptId) ||
             bootstraps.values.any { it.unitHandle == bootstrap.unitHandle || it.accountHandle == bootstrap.accountHandle }
         ) false else {
@@ -224,6 +239,11 @@ class InMemoryWalletRepository internal constructor(
 
     override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = synchronized(this) {
         unitSessionChallenges.values.removeIf { !now.isBefore(it.expiresAt) }
+        if (unitSessionChallenges.size >= maxActiveUnitSessionChallenges ||
+            unitSessionChallenges.values.count { it.unitHandle == challenge.unitHandle } >= maxActiveUnitSessionChallengesPerUnit
+        ) {
+            throw WalletProviderException("WUA_RATE_LIMITED")
+        }
         unitSessionChallenges.putIfAbsent(challenge.id, challenge) == null
     }
 
@@ -370,6 +390,9 @@ class JdbcWalletRepository internal constructor(
     private val issuanceCommitHook: () -> Unit = {},
     private val lifecycleStore: JdbcLifecycleStore? = null,
     private val fullSelfCareEnabled: Boolean = false,
+    private val maxActiveBootstraps: Int = DEFAULT_MAX_ACTIVE_BOOTSTRAPS,
+    private val maxActiveUnitSessionChallenges: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES,
+    private val maxActiveUnitSessionChallengesPerUnit: Int = DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT,
 ) : WalletRepository {
     init { Class.forName("org.postgresql.Driver") }
 
@@ -398,17 +421,51 @@ class JdbcWalletRepository internal constructor(
         queryOne(it, "SELECT * FROM wp_bootstrap WHERE attempt_id = ?", attemptId, mapper = ::bootstrap)
     }
     override fun insertBootstrap(bootstrap: Bootstrap): Boolean = connection().use { connection ->
-        connection.prepareStatement(
-            """INSERT INTO wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,
-                device_challenge,issued_at,expires_at,activation_request_digest,disposition)
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
-        ).use { statement ->
-            listOf(
-                bootstrap.attemptId, bootstrap.bindingDigest, bootstrap.accountHandle, bootstrap.unitHandle,
-                bootstrap.webauthnChallenge, bootstrap.deviceChallenge, bootstrap.issuedAt.toString(),
-                bootstrap.expiresAt.toString(), bootstrap.activationRequestDigest, bootstrap.disposition.name,
-            ).forEachIndexed { index, value -> statement.setString(index + 1, value) }
-            statement.executeUpdate() == 1
+        connection.autoCommit = false
+        try {
+            connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 112)").use { it.execute() }
+            val nowText = bootstrap.issuedAt.toString()
+            if (fullSelfCareEnabled) {
+                connection.prepareStatement(
+                    """DELETE FROM wp_recovery_enrollment WHERE attempt_id IN (
+                        SELECT attempt_id FROM wp_bootstrap WHERE disposition = 'OPEN' AND expires_at::timestamptz <= ?::timestamptz
+                    )""",
+                ).use { statement ->
+                    statement.setString(1, nowText)
+                    statement.executeUpdate()
+                }
+            }
+            connection.prepareStatement(
+                "DELETE FROM wp_bootstrap WHERE disposition = 'OPEN' AND expires_at::timestamptz <= ?::timestamptz",
+            ).use { statement ->
+                statement.setString(1, nowText)
+                statement.executeUpdate()
+            }
+            val activeOpen = checkNotNull(
+                queryOne(
+                    connection,
+                    "SELECT count(*) FROM wp_bootstrap WHERE disposition = 'OPEN' AND expires_at::timestamptz > ?::timestamptz",
+                    nowText,
+                ) { it.getInt(1) },
+            )
+            if (activeOpen >= maxActiveBootstraps) throw WalletProviderException("WUA_RATE_LIMITED")
+            val inserted = connection.prepareStatement(
+                """INSERT INTO wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,
+                    device_challenge,issued_at,expires_at,activation_request_digest,disposition)
+                    VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+            ).use { statement ->
+                listOf(
+                    bootstrap.attemptId, bootstrap.bindingDigest, bootstrap.accountHandle, bootstrap.unitHandle,
+                    bootstrap.webauthnChallenge, bootstrap.deviceChallenge, bootstrap.issuedAt.toString(),
+                    bootstrap.expiresAt.toString(), bootstrap.activationRequestDigest, bootstrap.disposition.name,
+                ).forEachIndexed { index, value -> statement.setString(index + 1, value) }
+                statement.executeUpdate() == 1
+            }
+            connection.commit()
+            inserted
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
         }
     }
     override fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition) {
@@ -640,20 +697,44 @@ class JdbcWalletRepository internal constructor(
             }
         }
 
-    override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = connection().use {
-        it.prepareStatement("DELETE FROM wp_unit_session_challenge WHERE expires_at <= ?").use { statement ->
-            statement.setTimestamp(1, Timestamp.from(now))
-            statement.executeUpdate()
-        }
-        it.prepareStatement(
-            """INSERT INTO wp_unit_session_challenge (challenge_id, unit_handle, challenge, expires_at)
-               VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
-        ).use { statement ->
-            statement.setString(1, challenge.id)
-            statement.setString(2, challenge.unitHandle)
-            statement.setString(3, challenge.value)
-            statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
-            statement.executeUpdate() == 1
+    override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 113)").use { it.execute() }
+            connection.prepareStatement("DELETE FROM wp_unit_session_challenge WHERE expires_at <= ?").use { statement ->
+                statement.setTimestamp(1, Timestamp.from(now))
+                statement.executeUpdate()
+            }
+            val globalCount = checkNotNull(
+                connection.prepareStatement("SELECT count(*) FROM wp_unit_session_challenge").use { statement ->
+                    statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
+                },
+            )
+            val unitCount = checkNotNull(
+                queryOne(
+                    connection,
+                    "SELECT count(*) FROM wp_unit_session_challenge WHERE unit_handle = ?",
+                    challenge.unitHandle,
+                ) { it.getInt(1) },
+            )
+            if (globalCount >= maxActiveUnitSessionChallenges || unitCount >= maxActiveUnitSessionChallengesPerUnit) {
+                throw WalletProviderException("WUA_RATE_LIMITED")
+            }
+            val inserted = connection.prepareStatement(
+                """INSERT INTO wp_unit_session_challenge (challenge_id, unit_handle, challenge, expires_at)
+                   VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
+            ).use { statement ->
+                statement.setString(1, challenge.id)
+                statement.setString(2, challenge.unitHandle)
+                statement.setString(3, challenge.value)
+                statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
+                statement.executeUpdate() == 1
+            }
+            connection.commit()
+            inserted
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
         }
     }
 

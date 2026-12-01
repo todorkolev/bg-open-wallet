@@ -30,7 +30,7 @@ internal class SyntheticFullGateway(
             loadFailures = { wallet().full.paymentPinFailures },
             commitFailures = { failures -> updateFull { copy(paymentPinFailures = failures) } },
             loadPinHash = { wallet().full.paymentPinHash },
-            savePinHash = { hash -> updateFull { copy(paymentPinHash = hash, paymentPinFailures = emptyList()) } },
+            savePinHash = { hash -> updateFull { copy(paymentPinHash = hash) } },
         )
     }
     private val payment = lazy { DemoPayment(::now, paymentPin.value) }
@@ -206,6 +206,20 @@ internal class SyntheticFullGateway(
                 throw refusal
             }
         }
+
+    override suspend fun confirmPaymentWithDevice(
+        review: PaymentReview,
+        authKind: PaymentDeviceAuthKind,
+        unsignedConfirmed: Boolean,
+    ) = lock.withLock {
+        try {
+            payment.value.confirmWithDevice(review, hasPossession = true, authKind = authKind, allowUnsigned = unsignedConfirmed)
+                .also { paymentRecord() }
+        } catch (refusal: FullRefusal) {
+            paymentRecord(refusal.issue)
+            throw refusal
+        }
+    }
 
     override suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus) = lock.withLock {
         payment.value.accept(response, status, wallet().full.paymentReplay) { next -> updateFull { copy(paymentReplay = next) } }

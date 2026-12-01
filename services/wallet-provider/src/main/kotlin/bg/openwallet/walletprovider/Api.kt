@@ -529,10 +529,16 @@ fun Application.walletProviderApi(
                 val request = call.receiveObject(
                     setOf("command_id", "kind", "mac", "observed_at", "receipt_id", "subject"),
                 )
+                val receiptId = request.string("receipt_id")
+                val commandId = request.string("command_id")
+                val subject = request.string("subject")
+                requireNoReceiptControlChars(receiptId, "receipt_id")
+                requireNoReceiptControlChars(commandId, "command_id")
+                requireNoReceiptControlChars(subject, "subject")
                 processor.recordDownstreamReceipt(
                     AuthenticatedDownstreamReceipt(
-                        request.string("receipt_id"), request.string("command_id"),
-                        DownstreamReceiptKind.valueOf(request.string("kind")), request.string("subject"),
+                        receiptId, commandId,
+                        DownstreamReceiptKind.valueOf(request.string("kind")), subject,
                         Instant.parse(request.string("observed_at")), Encoding.decodeBase64Url(request.string("mac")),
                     ),
                 ).toJson()
@@ -564,13 +570,36 @@ fun Application.walletProviderApi(
                 if (approvedKeyHandles.size != approvedKeyJwks.size ||
                     approvedAttestationReferences.size != approvedAttestationHandles.size
                 ) throw WalletProviderException("WUA_REQUEST_INVALID")
+                val receiptId = request.string("receipt_id")
+                val accountHandle = request.string("account_handle")
+                val predecessorUnitHandle = request.string("predecessor_unit_handle")
+                val successorUnitHandle = request.string("successor_unit_handle")
+                val issuer = request.string("issuer")
+                val pidReissuanceReference = request.string("pid_reissuance_reference")
+                val wiaUri = request.string("wia_uri")
+                val replacementBinding = request.string("replacement_binding_sha256")
+                listOf(
+                    "receipt_id" to receiptId,
+                    "account_handle" to accountHandle,
+                    "predecessor_unit_handle" to predecessorUnitHandle,
+                    "successor_unit_handle" to successorUnitHandle,
+                    "issuer" to issuer,
+                    "pid_reissuance_reference" to pidReissuanceReference,
+                    "wia_uri" to wiaUri,
+                    "replacement_binding_sha256" to replacementBinding,
+                ).forEach { (field, value) -> requireNoReceiptControlChars(value, field) }
+                kaUris.forEach { requireNoReceiptControlChars(it, "ka_uris") }
+                approvedKeyHandles.forEach { requireNoReceiptControlChars(it, "approved_key_handles") }
+                approvedKeyJwks.forEach { requireNoReceiptControlChars(it, "approved_key_public_jwks") }
+                approvedAttestationReferences.forEach { requireNoReceiptControlChars(it, "approved_attestation_references") }
+                approvedAttestationHandles.forEach { requireNoReceiptControlChars(it, "approved_attestation_key_handles") }
                 processor.recordReplacementReceipt(
                     AuthenticatedReplacementReceipt(
-                        request.string("receipt_id"), request.string("account_handle"),
-                        request.string("predecessor_unit_handle"), request.string("successor_unit_handle"),
-                        request.string("issuer"), request.string("pid_reissuance_reference"),
+                        receiptId, accountHandle,
+                        predecessorUnitHandle, successorUnitHandle,
+                        issuer, pidReissuanceReference,
                         StatusIndexRef(
-                            StatusIndexKind.WIA_CLIENT_STATUS, request.string("wia_uri"),
+                            StatusIndexKind.WIA_CLIENT_STATUS, wiaUri,
                             request.string("wia_index").toInt(), Instant.parse(request.string("wia_expires_at")),
                         ),
                         kaUris.indices.map {
@@ -585,7 +614,7 @@ fun Application.walletProviderApi(
                             AccountApprovedAttestation(approvedAttestationReferences[it], approvedAttestationHandles[it])
                         },
                         Instant.parse(request.string("observed_at")), Encoding.decodeBase64Url(request.string("mac")),
-                        request.string("replacement_binding_sha256"),
+                        replacementBinding,
                     ),
                 )
                 Json.objectOf("receipt_id" to Json.quote(request.string("receipt_id")), "stored" to "true")
@@ -969,7 +998,7 @@ private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
     "WUA_TARGET_KEY_EVIDENCE_INVALID", "WUA_UNIT_UNAVAILABLE",
-    "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY" -> code
+    "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY", "WUA_RATE_LIMITED" -> code
     "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "WUA_PHYSICAL_DEVICE_EVIDENCE_INVALID",
     "WUA_ANDROID_KEY_ATTESTATION_INVALID", "WUA_ANDROID_KEY_ATTESTATION_UNAVAILABLE", "WUA_APP_ATTEST_UNAVAILABLE",
     "WUA_APP_ATTEST_INVALID", "WUA_APP_ATTEST_ASSERTION_INVALID", "WUA_APP_ATTEST_CHALLENGE_INVALID",
@@ -996,7 +1025,7 @@ private fun WalletProviderException.httpStatus(): HttpStatusCode = when (stableC
     "W2W_VERIFIER_UNIT_SUSPENDED" -> HttpStatusCode.Forbidden
     "W2W_VERIFIER_UNAUTHENTICATED" -> HttpStatusCode.Unauthorized
     "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_NOT_CONFIGURED" -> HttpStatusCode.NotFound
-    "W2W_VERIFIER_RATE_LIMIT_EXCEEDED" -> HttpStatusCode.TooManyRequests
+    "W2W_VERIFIER_RATE_LIMIT_EXCEEDED", "WUA_RATE_LIMITED" -> HttpStatusCode.TooManyRequests
     "W2W_VERIFIER_STATUS_STALE", "W2W_VERIFIER_STATUS_INVALID", "W2W_VERIFIER_QUOTA_UNAVAILABLE",
     "W2W_VERIFIER_FIXTURE_CONFLICT" ->
         HttpStatusCode.ServiceUnavailable

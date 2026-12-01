@@ -2,7 +2,12 @@ package bg.openwallet.synthetic.verifier
 
 import bg.openwallet.androidwallet.LocalDiagnosticRecord
 import bg.openwallet.androidwallet.PayloadFreeTelemetryPolicy
+import bg.openwallet.synthetic.verifier.proximity.CheckOutcome
+import bg.openwallet.synthetic.verifier.proximity.ExchangeStage
+import bg.openwallet.synthetic.verifier.proximity.ProximityFixture
+import bg.openwallet.synthetic.verifier.proximity.RefusalCode
 import java.io.File
+import java.security.ProviderException
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +88,18 @@ class VerifierPrivacyTest {
                 assertFalse(it.name, forbidden.containsMatchIn(it.readText()))
             }
         }
+    }
+
+    @Test fun preSessionProviderFailureDoesNotReportFalseErasureFailure() {
+        val session = VerifierSession()
+        val result = session.executeExchange(
+            fixture = ProximityFixture.ADULT,
+            prepare = { throw ProviderException("keystore unavailable before session start") },
+            onStage = {},
+        )
+        assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), result.outcome)
+        assertEquals(ExchangeStage.WAITING, result.stage)
+        assertTrue(result.sessionBytesErased)
     }
 
     private fun checkDiagnosticSurface(record: LocalDiagnosticRecord) {

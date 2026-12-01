@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import bg.openwallet.androidwallet.BulgarianTransliteration
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.gateway.CredentialKind
 
@@ -400,15 +402,24 @@ internal fun claimName(id: String, kind: CredentialKind? = null): String = when 
     "family_name" -> stringResource(R.string.claim_family)
     "given_name" -> stringResource(R.string.claim_given)
     "personal_administrative_number" -> stringResource(R.string.claim_number)
+    "birth_date" -> stringResource(R.string.claim_birth_date)
+    "birth_place" -> stringResource(R.string.claim_birth_place)
+    "nationality" -> stringResource(R.string.claim_nationality)
+    "sex" -> stringResource(R.string.claim_sex)
+    "resident_address" -> stringResource(R.string.claim_resident_address)
     "document_number" -> stringResource(when (kind) {
         CredentialKind.MDL -> R.string.claim_licence_number
         CredentialKind.EHIC -> R.string.claim_card_number
         else -> R.string.claim_document_number
     })
     "driving_privileges" -> stringResource(R.string.claim_driving_privileges)
-    "issuing_country" -> stringResource(if (kind == CredentialKind.EHIC) R.string.claim_country else R.string.claim_issuing_country)
+    "issuance_date" -> stringResource(R.string.claim_issuance_date)
     "issue_date" -> stringResource(R.string.claim_issue_date)
     "expiry_date" -> stringResource(R.string.claim_expiry_date)
+    "issuing_authority" -> stringResource(R.string.claim_issuing_authority)
+    "issuing_country" -> stringResource(if (kind == CredentialKind.EHIC) R.string.claim_country else R.string.claim_issuing_country)
+    "un_distinguishing_sign" -> stringResource(R.string.claim_un_distinguishing_sign)
+    "starting_date" -> stringResource(R.string.claim_starting_date)
     "ending_date" -> stringResource(R.string.claim_ending_date)
     "authentic_source" -> stringResource(R.string.claim_authentic_source)
     "membership_active", "member" -> stringResource(R.string.full_membership_active)
@@ -423,13 +434,27 @@ internal fun claimValue(value: bg.openwallet.androidwallet.DisclosureValue): Str
 @Composable
 internal fun claimValue(id: String, value: bg.openwallet.androidwallet.DisclosureValue): String = when (value) {
     is bg.openwallet.androidwallet.TextDisclosureValue -> {
-        claimValueLabel(id, value.value)?.let { stringResource(it) }
-            ?: if (id == "driving_privileges") {
+        val mappedLabel = claimValueLabel(id, value.value) ?: when {
+            id == "authentic_source" && value.value == "BG-NHIF-1000" -> R.string.ehic_institution_display
+            id == "sex" && value.value == "M" -> R.string.claim_sex_male
+            id == "sex" && value.value == "F" -> R.string.claim_sex_female
+            else -> null
+        }
+        when {
+            mappedLabel != null -> stringResource(mappedLabel)
+            id == "driving_privileges" ->
                 value.value.split(',').map(String::trim).filter(String::isNotEmpty).joinToString(", ")
-            } else value.value
+            LocalConfiguration.current.locales[0].language.equals("bg", ignoreCase = true) -> value.value
+            else -> BulgarianTransliteration.projectForEnglish(id, value.value)
+        }
     }
     is bg.openwallet.androidwallet.BooleanDisclosureValue ->
         stringResource(if (value.value) R.string.boolean_true else R.string.boolean_false)
+}
+
+internal fun rawClaimValue(value: bg.openwallet.androidwallet.DisclosureValue): String = when (value) {
+    is bg.openwallet.androidwallet.TextDisclosureValue -> value.value
+    is bg.openwallet.androidwallet.BooleanDisclosureValue -> value.value.toString()
 }
 
 @Composable

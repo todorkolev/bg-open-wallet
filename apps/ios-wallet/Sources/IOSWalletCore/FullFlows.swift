@@ -341,6 +341,17 @@ public enum PaymentType: String, CaseIterable, Sendable {
 
 public enum PaymentScenario: String, CaseIterable, Sendable { case signed, unsigned, invalidSignature }
 public enum PaymentStatus: String, CaseIterable, Sendable { case current, stale, unknown }
+public enum PaymentDeviceAuthKind: String, CaseIterable, Codable, Sendable {
+    case biometric
+    case deviceCredential
+
+    public var amr: [String] {
+        switch self {
+        case .biometric: ["pop", "bio"]
+        case .deviceCredential: ["pop", "pin"]
+        }
+    }
+}
 public enum PaymentOutcome: Equatable, Sendable {
     case walletAuthenticated, verifierAccepted, verifierRefused(PaymentStatus)
 }
@@ -369,8 +380,15 @@ public struct PaymentReview: Equatable, Sendable {
 
 public struct PaymentAuthorization: Equatable, Sendable {
     public let reviewID: String
-    fileprivate let token: Data
+    public let authKind: PaymentDeviceAuthKind
+    let token: Data
     public var outcome: PaymentOutcome { .walletAuthenticated }
+
+    init(reviewID: String, authKind: PaymentDeviceAuthKind = .deviceCredential, token: Data) {
+        self.reviewID = reviewID
+        self.authKind = authKind
+        self.token = token
+    }
 }
 
 struct PaymentFlow {
@@ -382,6 +400,9 @@ struct PaymentFlow {
     private var review: PaymentReview?
     private var nonce: String?
     private var response: PaymentAuthorization?
+
+    var possessionPublicKey: WalletECPublicKey { possession.publicKey }
+    var pendingTransactionHash: String? { transactionHash }
 
     init() throws {
         issuer = try WalletECDSA.generate()
@@ -424,7 +445,8 @@ struct PaymentFlow {
         return next
     }
 
-    static let pinPBKDF2Iterations = 100_000
+    static let pinPBKDF2Iterations = 600_000
+    static let legacyPINPBKDF2Iterations = 100_000
 
     static func isValidPIN(_ pin: Data) -> Bool {
         pin.count == 6 && pin.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
@@ -437,7 +459,7 @@ struct PaymentFlow {
         let matched: Bool
         if let storedHash {
             var derived = try WalletCrypto.pbkdf2SHA256(password: supplied, salt: storedHash.salt,
-                                                        iterations: pinPBKDF2Iterations, bytes: 32)
+                                                        iterations: storedHash.iterations, bytes: 32)
             defer { derived.eraseWalletBytes() }
             matched = derived.count == storedHash.hash.count &&
                 zip(derived, storedHash.hash).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
@@ -462,6 +484,8 @@ struct PaymentFlow {
             currentPIN?.eraseWalletBytes()
             newPIN.eraseWalletBytes()
         }
+        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
+        guard recentFailures.count < 5 else { throw WalletIssue.pinLocked }
         guard isValidPIN(newPIN) else { throw WalletIssue.missingFactor }
         if let storedHash {
             guard let suppliedCurrent = currentPIN else { throw WalletIssue.missingFactor }
@@ -470,7 +494,7 @@ struct PaymentFlow {
         var random = OSRandomOctets()
         let salt = try random.next(count: 16)
         let hash = try WalletCrypto.pbkdf2SHA256(password: newPIN, salt: salt, iterations: pinPBKDF2Iterations, bytes: 32)
-        return StoredPINHash(salt: salt, hash: hash)
+        return StoredPINHash(salt: salt, hash: hash, iterations: pinPBKDF2Iterations)
     }
 
     mutating func authorize(_ supplied: PaymentReview, hasPossession: Bool, pin: inout Data,
@@ -490,10 +514,45 @@ struct PaymentFlow {
         }
         let token = try WalletFixtureJWS.sign(type: "kb+jwt", claims: [
             "aud": "https://payment.rp.bg-open-wallet.test", "nonce": nonce, "response_mode": "direct_post.jwt",
-            "jti": walletReference(), "amr": ["pop", "pin"], "transaction_id": review.id,
+            "jti": walletReference(), "amr": PaymentDeviceAuthKind.deviceCredential.amr, "transaction_id": review.id,
             "transaction_data_hashes": [transactionHash], "exp": Int(review.expires.timeIntervalSince1970),
         ], key: possession)
-        let authorization = PaymentAuthorization(reviewID: review.id, token: token)
+        let authorization = PaymentAuthorization(reviewID: review.id, authKind: .deviceCredential, token: token)
+        self.review = nil
+        self.nonce = nil
+        self.transactionHash = nil
+        response = authorization
+        return authorization
+    }
+
+    mutating func confirmPaymentWithDevice(
+        _ supplied: PaymentReview,
+        authKind: PaymentDeviceAuthKind,
+        hasPossession: Bool,
+        unsignedConfirmed: Bool,
+        now: Date
+    ) throws -> PaymentAuthorization {
+        guard let review, let nonce, let transactionHash, now < review.expires else {
+            clear()
+            throw WalletIssue.requestExpired
+        }
+        guard review == supplied else {
+            clear()
+            throw WalletIssue.alteredPayment
+        }
+        guard !review.unsigned || unsignedConfirmed else { throw WalletIssue.unsignedConfirmation }
+        guard hasPossession else { throw WalletIssue.missingFactor }
+        let token = try WalletFixtureJWS.sign(type: "kb+jwt", claims: [
+            "aud": "https://payment.rp.bg-open-wallet.test",
+            "nonce": nonce,
+            "response_mode": "direct_post.jwt",
+            "jti": walletReference(),
+            "amr": authKind.amr,
+            "transaction_id": review.id,
+            "transaction_data_hashes": [transactionHash],
+            "exp": Int(review.expires.timeIntervalSince1970),
+        ], key: possession)
+        let authorization = PaymentAuthorization(reviewID: review.id, authKind: authKind, token: token)
         self.review = nil
         self.nonce = nil
         self.transactionHash = nil
@@ -505,6 +564,11 @@ struct PaymentFlow {
                          now: Date, commit: ([String: Date]) throws -> Void) throws -> PaymentOutcome {
         let body = try WalletFixtureJWS.verify(authorization.token, type: "kb+jwt", key: possession.publicKey)
         let jti = try CanonicalJSON.string(body, "jti")
+        let amr = try CanonicalJSON.strings(body, "amr")
+        guard amr == PaymentDeviceAuthKind.biometric.amr || amr == PaymentDeviceAuthKind.deviceCredential.amr,
+              amr == authorization.authKind.amr,
+              body["transaction_id"] as? String == authorization.reviewID
+        else { throw WalletIssue.invalidSignature }
         let marker = try WalletEncoding.sha256Hex(Data(jti.utf8))
         if let used = replay[marker], used > now { throw WalletIssue.duplicateJTI }
         guard response == authorization, try CanonicalJSON.integer(body, "exp") > Int(now.timeIntervalSince1970)

@@ -29,6 +29,8 @@ import javax.net.ssl.SSLSocket
 private const val H2_DEFAULT_WINDOW = 65_535
 private const val H2_FRAME_BYTES = 16_384
 private const val H2_STREAM = 1
+private const val MAX_H2_CONTROL_FRAMES = 16
+private const val MAX_H2_WINDOW_UPDATE_FRAMES = 256
 
 private data class Header(val name: String, val value: String)
 private data class RawRequest(val headers: List<Header>, val body: ByteArray, val completedAtNanos: Long) {
@@ -287,6 +289,8 @@ internal class CanonicalH2Server(
         private var inboundStream = receiveWindow
         private var inboundConnection = receiveWindow
         private var requestEnded = false
+        private var controlFrames = 0
+        private var windowUpdateFrames = 0
 
         fun start() {
             requireExchangeTime(deadline)
@@ -370,6 +374,7 @@ internal class CanonicalH2Server(
         private fun handleControl(frame: Frame): Boolean {
             when (frame.type) {
                 4 -> {
+                    if (++controlFrames > MAX_H2_CONTROL_FRAMES) throw EOFException()
                     if (frame.flags and 1 != 0) {
                         if (frame.stream != 0 || frame.payload.isNotEmpty()) throw EOFException()
                     } else {
@@ -379,6 +384,7 @@ internal class CanonicalH2Server(
                     }
                 }
                 6 -> {
+                    if (++controlFrames > MAX_H2_CONTROL_FRAMES) throw EOFException()
                     if (frame.stream != 0 || frame.payload.size != 8) throw EOFException()
                     if (frame.flags and 1 == 0) {
                         writeFrame(output, 6, 1, 0, frame.payload)
@@ -386,6 +392,7 @@ internal class CanonicalH2Server(
                     }
                 }
                 8 -> {
+                    if (++windowUpdateFrames > MAX_H2_WINDOW_UPDATE_FRAMES) throw EOFException()
                     if (frame.payload.size != 4 || (frame.stream != 0 && frame.stream != H2_STREAM)) throw EOFException()
                     val increment = ByteBuffer.wrap(frame.payload).int and Int.MAX_VALUE
                     if (increment == 0) throw EOFException()

@@ -394,9 +394,25 @@ public final class SoftHsmToken implements AutoCloseable {
         }
     }
 
-    private static byte[] derEcdsa(byte[] raw) {
-        byte[] r = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 0, 32)).toByteArray();
-        byte[] s = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 32, 64)).toByteArray();
+    private static final java.math.BigInteger P256_ORDER = new java.math.BigInteger(
+        "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16);
+    private static final java.math.BigInteger P256_HALF_ORDER = P256_ORDER.shiftRight(1);
+
+    static byte[] derEcdsa(byte[] raw) {
+        if (raw == null || raw.length != 64) {
+            throw new SecurityException("unexpected P-256 signature length");
+        }
+        java.math.BigInteger rInt = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 0, 32));
+        java.math.BigInteger sInt = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 32, 64));
+        if (rInt.signum() <= 0 || rInt.compareTo(P256_ORDER) >= 0 ||
+            sInt.signum() <= 0 || sInt.compareTo(P256_ORDER) >= 0) {
+            throw new SecurityException("P-256 signature component out of range");
+        }
+        if (sInt.compareTo(P256_HALF_ORDER) > 0) {
+            sInt = P256_ORDER.subtract(sInt);
+        }
+        byte[] r = rInt.toByteArray();
+        byte[] s = sInt.toByteArray();
         byte[] result = new byte[2 + 2 + r.length + 2 + s.length];
         int i = 0; result[i++] = 0x30; result[i++] = (byte)(result.length - 2);
         result[i++] = 2; result[i++] = (byte)r.length; System.arraycopy(r, 0, result, i, r.length); i += r.length;

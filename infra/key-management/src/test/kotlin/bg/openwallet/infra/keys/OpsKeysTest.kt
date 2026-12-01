@@ -2363,6 +2363,9 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "transport-root-concurrency-100" to ::testTransportRootConcurrencyOneHundredRuns,
     "transport-root-pkcs11-edge" to ::testTransportRootCertifiesExternalEdgeSpki,
     "bootstrap-concurrency-100" to ::testBootstrapConcurrencyOneHundredRuns,
+    "four-eyes-approvals-and-pins" to ::testDistinctFourEyesApprovalsAndCryptographicPins,
+    "softhsm-low-s-ecdsa-normalization" to ::testSoftHsmTokenLowSEcdsaNormalization,
+    "broker-rpc-preread-auth-and-limits" to { testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot) },
 )
 
 fun main() {

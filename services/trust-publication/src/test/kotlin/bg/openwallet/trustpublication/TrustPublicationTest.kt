@@ -22,6 +22,7 @@ fun main(args: Array<String>) {
         "bootstrap-rotation-finalization-ac1" to ::bootstrapRotationFinalization,
         "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
         "trusted-time-refresh-replay-window" to ::trustedTimeRefreshReplayWindow,
+        "trusted-time-consumer-accepted-challenges-bounded" to ::trustedTimeConsumerAcceptedChallengesBounded,
         "trusted-time-refresh-source-admission" to ::trustedTimeRefreshSourceAdmission,
         "trusted-time-refresh-http-source-admission" to ::trustedTimeRefreshHttpSourceAdmission,
         "delayed-trusted-time-verification" to ::delayedTrustedTimeVerification,
@@ -66,6 +67,41 @@ private fun trustedTimeRefreshReplayWindow() {
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
         env.clock.now = expiresAt
     }
+}
+
+private fun trustedTimeConsumerAcceptedChallengesBounded() {
+    val env = TestEnvironment.create()
+    val consumer = TrustedTimeConsumer(
+        env.profile, env.context, env.timeSigner.keyVersionId,
+        mapOf(env.timeSigner.keyVersionId to env.timeSigner.pair.public),
+        env.bootstrap.genesisDigests.getValue(env.profile.trustedTime.artifactId),
+        env.clock,
+        maxAcceptedChallenges = 2,
+    )
+    var mono = 1_000_000L
+    val head = env.anchors.current()
+    val c1 = consumer.freshChallenge()
+    val p1 = env.refresh.refresh(refreshRequest(env, c1)).bytes()
+    consumer.verifyAndSeed(p1, c1, head, mono, mono + 1000, mono + 2000, "boot-1")
+    check(consumer.acceptedChallengeCount() == 1)
+
+    env.clock.now = env.clock.now.plusSeconds(5)
+    mono += Duration.ofSeconds(5).toNanos()
+    val c2 = consumer.freshChallenge()
+    val p2 = env.refresh.refresh(refreshRequest(env, c2)).bytes()
+    consumer.verifyAndSeed(p2, c2, head, mono, mono + 1000, mono + 2000, "boot-1")
+    check(consumer.acceptedChallengeCount() == 2)
+    check(runCatching { consumer.verifyAndSeed(p2, c2, head, mono, mono + 1000, mono + 2000, "boot-1") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_REPLAY))
+
+    env.clock.now = env.clock.now.plusSeconds(5)
+    mono += Duration.ofSeconds(5).toNanos()
+    val c3 = consumer.freshChallenge()
+    val p3 = env.refresh.refresh(refreshRequest(env, c3)).bytes()
+    consumer.verifyAndSeed(p3, c3, head, mono, mono + 1000, mono + 2000, "boot-1")
+    check(consumer.acceptedChallengeCount() == 2)
+    check(runCatching { consumer.verifyAndSeed(p3, c3, head, mono, mono + 1000, mono + 2000, "boot-1") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_REPLAY))
 }
 
 private fun trustedTimeRefreshSourceAdmission() {

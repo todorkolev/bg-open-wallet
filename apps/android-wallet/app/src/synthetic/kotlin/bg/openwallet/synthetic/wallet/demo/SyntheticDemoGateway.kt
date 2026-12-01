@@ -21,6 +21,7 @@ internal class SyntheticDemoGateway(
     ageProver: AgePredicateProver = LongfellowAndroidProver(abi),
     private val keyLane: KeyLane = KeyLane.SYNTHETIC_TEST,
     private val physicalSigning: PhysicalAndroidKeyBridge? = null,
+    private val issueAgeFn: (Long) -> Pair<StoredCredential.Age, PoaEpochSnapshot> = ::issueAge,
 ) : WalletFlowGateway {
     private val lock = Mutex()
     private var data = storage.load()
@@ -67,23 +68,32 @@ internal class SyntheticDemoGateway(
         val transaction = requireNotNull(pid)
         if (transaction.client?.state == PidTransactionState.PAIR_PENDING) {
             check(credential(CredentialKind.PID) == null)
-            val pair = transaction.activate()
             val existingAge = credential(CredentialKind.AGE) as? StoredCredential.Age
             val needsAge = existingAge == null || !hasFullValidAgePool(existingAge)
-            val added = mutableListOf<StoredCredential>(pair)
-            val records = transaction.history.toMutableList()
-            var nextFull = data.wallet.full
-            if (needsAge) {
-                val (age, epoch) = issueAge(now())
-                added += age
-                records += poaHistoryRecord(epoch)
-                nextFull = nextFull.copy(consumedAgeOrdinal = 0)
+            val (pair, activatedAt) = transaction.prepareActivation()
+            var newAge: StoredCredential.Age? = null
+            try {
+                val added = mutableListOf<StoredCredential>(pair)
+                val records = transaction.history.toMutableList()
+                var nextFull = data.wallet.full
+                if (needsAge) {
+                    val (age, epoch) = issueAgeFn(activatedAt)
+                    newAge = age
+                    added += age
+                    records += poaHistoryRecord(epoch)
+                    nextFull = nextFull.copy(consumedAgeOrdinal = 0)
+                }
+                val retained = if (needsAge && existingAge != null) {
+                    data.wallet.credentials - existingAge
+                } else data.wallet.credentials
+                commit(data.wallet.copy(credentials = retained + added, full = nextFull), records)
+            } catch (failure: Exception) {
+                pair.holderPrivate.fill(0)
+                newAge?.privateKeys?.forEach { it.fill(0) }
+                throw failure
             }
-            val retained = if (needsAge && existingAge != null) {
-                data.wallet.credentials - existingAge
-            } else data.wallet.credentials
-            commit(data.wallet.copy(credentials = retained + added, full = nextFull), records)
             if (needsAge && existingAge != null) existingAge.privateKeys.forEach { it.fill(0) }
+            transaction.completeActivation(pair.receipt, activatedAt)
             pid = null
             transaction.progress()
         } else transaction.submit()
@@ -138,7 +148,7 @@ internal class SyntheticDemoGateway(
             )
             return@withLock ProofOfAgeResult(committed, existing.project())
         }
-        val (age, epoch) = issueAge(now())
+        val (age, epoch) = issueAgeFn(now())
         val record = poaHistoryRecord(epoch)
         val retained = if (existing != null) data.wallet.credentials - existing else data.wallet.credentials
         commit(
@@ -342,7 +352,7 @@ internal class SyntheticDemoGateway(
         if (kind == HandoffKind.BLOCKED_REQUEST) {
             commit(records = listOf(LocalHistoryWriters.dpaReport(
                 ref, utc(now()), REPORT_AUTHORITY, "BG", DpaContactChannel.WEB, "https://$authority",
-                RP_ID, null, PID_CLAIMS.toList(), LocalDispatchState.HANDED_OFF, null, null,
+                RP_ID, null, PID_DISCLOSURE_CLAIMS.toList(), LocalDispatchState.HANDED_OFF, null, null,
             )))
             blockedReference = null
         }

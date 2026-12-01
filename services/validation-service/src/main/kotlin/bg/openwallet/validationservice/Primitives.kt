@@ -174,15 +174,35 @@ internal fun decodeJws(compact: ByteArray, maximum: Int = Limits.JWT): CompactJw
         exactJcs(headerBytes, 65_536), exactJcs(payloadBytes, maximum))
 }
 
-private data class JoseCurve(val bits: Int, val octets: Int, val signature: String, val order: BigInteger)
+private data class JoseCurve(val standardName: String, val octets: Int, val signature: String, val order: BigInteger)
 private val joseCurves = mapOf(
-    "ES256" to JoseCurve(256, 32, "SHA256withECDSAinP1363Format",
+    "ES256" to JoseCurve("secp256r1", 32, "SHA256withECDSAinP1363Format",
         BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)),
-    "ES384" to JoseCurve(384, 48, "SHA384withECDSAinP1363Format",
+    "ES384" to JoseCurve("secp384r1", 48, "SHA384withECDSAinP1363Format",
         BigInteger("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973", 16)),
-    "ES512" to JoseCurve(521, 66, "SHA512withECDSAinP1363Format",
+    "ES512" to JoseCurve("secp521r1", 66, "SHA512withECDSAinP1363Format",
         BigInteger("01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebB6fb71e91386409", 16)),
 )
+
+private val nistCurveSpecs: Map<String, ECParameterSpec> = mapOf(
+    "secp256r1" to nistCurveSpec("secp256r1"),
+    "secp384r1" to nistCurveSpec("secp384r1"),
+    "secp521r1" to nistCurveSpec("secp521r1"),
+)
+
+private fun nistCurveSpec(standardName: String): ECParameterSpec =
+    AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec(standardName)) }
+        .getParameterSpec(ECParameterSpec::class.java)
+
+internal fun isExactNistCurve(key: PublicKey, standardName: String): Boolean {
+    val ec = key as? ECPublicKey ?: return false
+    val expected = nistCurveSpecs[standardName] ?: return false
+    val actual = ec.params
+    return actual.curve == expected.curve &&
+        actual.generator == expected.generator &&
+        actual.order == expected.order &&
+        actual.cofactor == expected.cofactor
+}
 
 internal fun verifyEs256(jws: CompactJws, key: PublicKey) {
     requireRule(jws.header.string("alg") == "ES256", FindingDimension.SIGNATURE,
@@ -198,7 +218,7 @@ internal fun verifyEcJose(jws: CompactJws, key: PublicKey, allowed: Set<String>)
     requireRule(algorithm in allowed, FindingDimension.SIGNATURE,
         FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID,
         "JOSE algorithm is not in the exact validation allowlist")
-    requireRule(key is ECPublicKey && key.params.curve.field.fieldSize == curve.bits, FindingDimension.SIGNATURE,
+    requireRule(isExactNistCurve(key, curve.standardName), FindingDimension.SIGNATURE,
         FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID, "$algorithm key curve mismatch")
     requireRule(jws.signature.size == curve.octets * 2, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
         ValidationObservation.SIGNATURE_INVALID, "$algorithm signature is not exact P1363")

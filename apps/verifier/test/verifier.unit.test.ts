@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { PortalVerifierClient } from "../../../packages/rp-sdk/src/index.ts";
+import { validateImmediateCreationResult, validateResultForRequest } from "../static/app.js";
 
 const requestId = "B".repeat(43);
 const age = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
@@ -69,4 +70,48 @@ test("Verifier portal UI declares plain-language BG/EN copy, disclosure metadata
   assert.doesNotMatch(script, /mdl:\s*"[^"]*\bmDL\b/);
   assert.doesNotMatch(script, /ehic:\s*"[^"]*\bEHIC\b/);
   assert.ok(!script.includes("localStorage") && !script.includes("sessionStorage") && !script.includes("innerHTML"));
+  assert.ok(script.includes("validateImmediateCreationResult(value, useCaseId)"));
+});
+
+test("Verifier portal validates immediate non-PENDING creation responses fail-closed", () => {
+  const pidUseCase = "RP-SYN-EGOV-LOGIN";
+  const ageUseCase = "RP-SYN-DEMO-MEMBERSHIP-B";
+
+  // Legitimate immediate terminal failure responses are accepted.
+  assert.equal(validateImmediateCreationResult({ state: "RP_REVOKED" }, pidUseCase), true);
+  assert.equal(validateImmediateCreationResult({ state: "UNSUPPORTED", findingCodes: ["UNSUPPORTED_ZKP"] }, ageUseCase), true);
+  assert.equal(validateImmediateCreationResult({ state: "INVALID", claims: {} }, pidUseCase), true);
+
+  // Immediate VALID or ZKP age proof on creation must always be rejected.
+  assert.equal(validateImmediateCreationResult({
+    requestId,
+    state: "VALID",
+    claims: { family_name: "Test", given_name: "User", personal_administrative_number: "123" },
+  }, pidUseCase), false);
+  assert.equal(validateImmediateCreationResult({
+    requestId,
+    state: "INDETERMINATE",
+    age_at_least_18: true,
+    profile_id: "bg.openwallet.zkp.age-over-18.mdoc",
+    profile_version: 1,
+    findings: {
+      proof_cryptography: "VALID",
+      holder_binding: "EXPERIMENTAL_NOT_APPROVED",
+      status: "NOT_EVALUATED_SYNTHETIC_ONLY",
+      overall: "NON_PRODUCTION",
+    },
+  }, ageUseCase), false);
+
+  // Malformed immediate responses (leaked claims, unexpected findings, unknown state, non-string requestId) are rejected.
+  assert.equal(validateImmediateCreationResult({ state: "RP_REVOKED", claims: { family_name: "Leak" } }, pidUseCase), false);
+  assert.equal(validateImmediateCreationResult({ state: "INVALID", findings: { injected: "x" } }, pidUseCase), false);
+  assert.equal(validateImmediateCreationResult({ state: "UNKNOWN_STATE" }, pidUseCase), false);
+  assert.equal(validateImmediateCreationResult({ state: "RP_REVOKED", requestId: 123 as any }, pidUseCase), false);
+  assert.equal(validateImmediateCreationResult(null, pidUseCase), false);
+
+  // Regular validateResultForRequest rejects VALID without a non-empty string requestId.
+  assert.equal(validateResultForRequest({
+    state: "VALID",
+    claims: { family_name: "Test", given_name: "User", personal_administrative_number: "123" },
+  }, { requestId: undefined, useCaseId: pidUseCase }), false);
 });

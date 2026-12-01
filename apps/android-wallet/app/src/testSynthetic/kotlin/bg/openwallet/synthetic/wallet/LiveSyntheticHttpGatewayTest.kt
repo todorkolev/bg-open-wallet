@@ -17,7 +17,10 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -588,6 +591,74 @@ class LiveSyntheticHttpGatewayTest {
         assertEquals(LiveIssue.FLOW_UNAVAILABLE, liveFailure { gateway.beginActivation() })
         assertTrue(gateway.snapshot().credentials.isEmpty())
         assertTrue(gateway.snapshot().history.isEmpty())
+    }
+
+    @Test
+    fun concurrentAllowDisclosureAllowsOnlyOnceAndEncryptFailureDeniesPresentation() = runBlocking {
+        Services().use { runtime ->
+            runtime.route("/oid4vp/request/${runtime.requestId}") {
+                Services.respond(it, 200, "signed.request.object".toByteArray(), "application/oauth-authz-req+jwt")
+            }
+            runtime.route("/oid4vp/response/${runtime.requestId}") {
+                Services.respond(it, 200, "{}".toByteArray())
+            }
+
+            // Case 1: Concurrent allowDisclosure calls — only one may proceed; the second gets AUTHORIZATION_REQUIRED.
+            val encryptEntered = CompletableDeferred<Unit>()
+            val releaseEncrypt = CompletableDeferred<Unit>()
+            val encryptCalls = AtomicInteger(0)
+            val deniedIds = mutableListOf<String>()
+            val consent = DisclosureRequest.Consent(
+                id = "req-1",
+                relyingParty = "rp.example.org",
+                purpose = "Purpose",
+                controller = "Controller",
+                recipients = listOf("rp.example.org"),
+                retentionSeconds = 0,
+                lawfulBasis = "consent",
+                claims = mapOf("family_name" to bg.openwallet.androidwallet.TextDisclosureValue("Ivanova")),
+            )
+            val concurrentAuth = object : LivePresentationAuthorization {
+                override suspend fun requestReference() = runtime.requestId
+                override suspend fun admit(reference: String, requestObject: ByteArray) = consent
+                override suspend fun encrypt(requestId: String, claims: Set<String>): DisclosureResult {
+                    encryptCalls.incrementAndGet()
+                    encryptEntered.complete(Unit)
+                    releaseEncrypt.await()
+                    return DisclosureResult(claims, "a.b.c.d.e".toByteArray())
+                }
+                override suspend fun deny(requestId: String) { deniedIds += requestId }
+            }
+            val gateway = LiveSyntheticHttpGateway(
+                runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = concurrentAuth,
+            )
+            assertEquals(consent, gateway.requestDisclosure(RequestScenario.STANDARD))
+            val first = async { gateway.allowDisclosure("req-1", setOf("family_name")) }
+            encryptEntered.await()
+            val secondFailure = liveFailure { gateway.allowDisclosure("req-1", setOf("family_name")) }
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, secondFailure)
+            releaseEncrypt.complete(Unit)
+            assertEquals(setOf("family_name"), first.await().fields)
+            assertEquals(1, encryptCalls.get())
+
+            // Case 2: If encrypt() throws, deny(requestId) is invoked and activePresentation is cleared.
+            val failingAuth = object : LivePresentationAuthorization {
+                override suspend fun requestReference() = runtime.requestId
+                override suspend fun admit(reference: String, requestObject: ByteArray) = consent
+                override suspend fun encrypt(requestId: String, claims: Set<String>): DisclosureResult =
+                    throw IllegalStateException("encrypt boom")
+                override suspend fun deny(requestId: String) { deniedIds += requestId }
+            }
+            val failingGateway = LiveSyntheticHttpGateway(
+                runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = failingAuth,
+            )
+            assertEquals(consent, failingGateway.requestDisclosure(RequestScenario.STANDARD))
+            assertTrue(runCatching { failingGateway.allowDisclosure("req-1", setOf("family_name")) }.exceptionOrNull() is IllegalStateException)
+            assertEquals(listOf("req-1"), deniedIds)
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
+                failingGateway.allowDisclosure("req-1", setOf("family_name"))
+            })
+        }
     }
 
     private suspend fun liveFailure(action: suspend () -> Unit): LiveIssue =

@@ -71,6 +71,34 @@ internal object Encoding {
         }
     }
 
+    fun requirePrintableUtf8(value: String, minimumOctets: Int, maximumOctets: Int, label: String) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        require(bytes.size in minimumOctets..maximumOctets && value.isNotBlank()) {
+            "$label must be non-blank UTF-8 and $minimumOctets..$maximumOctets octets"
+        }
+        require(java.text.Normalizer.isNormalized(value, java.text.Normalizer.Form.NFC)) {
+            "$label must be NFC-normalized UTF-8"
+        }
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            val type = Character.getType(codePoint).toByte()
+            require(
+                !Character.isISOControl(codePoint) &&
+                    type != Character.CONTROL &&
+                    type != Character.FORMAT &&
+                    type != Character.SURROGATE &&
+                    type != Character.PRIVATE_USE &&
+                    type != Character.UNASSIGNED &&
+                    type != Character.LINE_SEPARATOR &&
+                    type != Character.PARAGRAPH_SEPARATOR,
+            ) {
+                "$label must not contain control or non-printable characters"
+            }
+            index += Character.charCount(codePoint)
+        }
+    }
+
     fun requireUtcSeconds(value: String) {
         require(Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$").matches(value)) {
             "created_at must be RFC 3339 UTC seconds Z"

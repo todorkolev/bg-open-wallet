@@ -321,14 +321,29 @@ function renderMailbox() {
   $("notices-mailbox-link").hidden = !mailboxUrl;
 }
 
+function isAllowedMailboxUrl(url) {
+  if (url.username || url.password) return false;
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" &&
+    (url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "localhost");
+}
+
+function hasCopyText(key) {
+  return typeof key === "string" &&
+    Object.prototype.hasOwnProperty.call(copy[locale], key) &&
+    typeof copy[locale][key] === "string";
+}
+
 async function loadMailbox(surfaceError = false) {
   try {
     const value = await send(api + "config");
+    if (!pageActive) return;
     const url = new URL(value.mailboxUrl);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+    if (!isAllowedMailboxUrl(url)) throw new Error();
     mailboxUrl = url;
     renderMailbox();
   } catch {
+    if (!pageActive) return;
     if (page === "notices" || surfaceError) setMessage(surfaceError ? notice : undefined, "mailboxUnavailable");
   }
 }
@@ -362,8 +377,10 @@ $("rights-form").addEventListener("submit", (event) => {
 function setMessage(status, error) {
   notice = status;
   failure = error;
-  $("status").textContent = status === "rightsReceived" ? copy[locale].rightsReceived(rightsReceipt) : copy[locale][status] ?? "";
-  $("error").textContent = copy[locale][error] ?? "";
+  $("status").textContent = status === "rightsReceived"
+    ? copy[locale].rightsReceived(rightsReceipt)
+    : (hasCopyText(status) ? copy[locale][status] : "");
+  $("error").textContent = hasCopyText(error) ? copy[locale][error] : "";
 }
 
 function bytes(value) {
@@ -433,6 +450,7 @@ async function perform(action, busyButton, { disableButton = false } = {}) {
   try {
     await action();
   } catch (error) {
+    if (!pageActive) return;
     const code = error.message;
     if (["NotAllowedError", "AbortError"].includes(error.name)) {
       setMessage("cancelled");
@@ -440,7 +458,7 @@ async function perform(action, busyButton, { disableButton = false } = {}) {
       clearSession();
       setMessage(undefined, "SESSION_EXPIRED");
     } else {
-      setMessage(undefined, code === "CHALLENGE_EXPIRED" ? "ASSERTION_REJECTED" : Object.hasOwn(copy[locale], code) ? code : "error");
+      setMessage(undefined, code === "CHALLENGE_EXPIRED" ? "ASSERTION_REJECTED" : hasCopyText(code) ? code : "error");
     }
   } finally {
     busy = false;
@@ -507,6 +525,7 @@ $("enroll").addEventListener("submit", (event) => {
       const previous = enrollment;
       clearEnrollment();
       if (previous.expiresAt > Date.now()) await cancelEnrollment(previous);
+      if (!pageActive) return;
     }
     const accountValue = $("enroll-account").value.trim();
     const attemptValue = $("enroll-attempt").value.trim();
@@ -515,9 +534,17 @@ $("enroll").addEventListener("submit", (event) => {
     $("enroll-attempt").value = attemptValue;
     $("enroll-secret").value = bindingSecret;
     const binding = { accountReference: accountValue, attemptId: attemptValue };
-    const issued = await send(api + "enrollment/start", { ...binding, bindingSecret });
-    $("enroll-secret").value = "";
-    resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
+    let issued;
+    try {
+      issued = await send(api + "enrollment/start", { ...binding, bindingSecret });
+    } finally {
+      $("enroll-secret").value = "";
+      resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
+    }
+    if (!pageActive) {
+      if (issued.state !== "ENROLLED") void cancelEnrollment({ ...issued, binding }).catch(() => {});
+      return;
+    }
     if (issued.state === "ENROLLED") {
       $("enroll").reset();
       $("login-account").value = binding.accountReference;
@@ -537,6 +564,7 @@ $("cancel-enroll").addEventListener("click", () => void perform(async () => {
   if (!issued) return;
   clearEnrollment();
   await cancelEnrollment(issued);
+  if (!pageActive) return;
   setMessage("cancelled");
   $("enroll-account").focus();
 }));
@@ -556,8 +584,9 @@ $("confirm-enroll").addEventListener("click", () => void perform(async () => {
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
       attestation: "none", timeout: timeout(issued),
     } });
-    if (!credential) throw new DOMException("", "NotAllowedError");
+    if (!pageActive || !credential) throw new DOMException("", "NotAllowedError");
     proof = await assertion({ challenge: issued.confirmation, expiresAt: issued.expiresAt }, [{ type: "public-key", id: credential.rawId }]);
+    if (!pageActive) throw new DOMException("", "AbortError");
   } catch (error) {
     await cancelEnrollment(issued).catch(() => {});
     throw error;
@@ -568,6 +597,7 @@ $("confirm-enroll").addEventListener("click", () => void perform(async () => {
     confirmationCredentialId: proof.credentialId, confirmationClientDataJSON: proof.clientDataJSON,
     confirmationAuthenticatorData: proof.authenticatorData, confirmationSignature: proof.signature,
   }, issued.csrfToken);
+  if (!pageActive) return;
   $("enroll").reset();
   resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
   $("login-account").value = issued.binding.accountReference;
@@ -755,7 +785,7 @@ $("logout").addEventListener("click", async () => {
       $("login-account").focus();
       setMessage("signedOut");
     } else {
-      setMessage(undefined, code && Object.hasOwn(copy[locale], code) ? code : "error");
+      setMessage(undefined, hasCopyText(code) ? code : "error");
     }
   } finally {
     $("logout").disabled = false;
@@ -763,10 +793,15 @@ $("logout").addEventListener("click", async () => {
   }
 });
 
-async function authorize(operationName, input) {
+async function authorize(operationName, input, onStartSettled) {
   const current = session;
   if (!current) throw new Error("SESSION_EXPIRED");
-  const issued = await send(api + operationName + "/start", input, current.csrfToken);
+  let issued;
+  try {
+    issued = await send(api + operationName + "/start", input, current.csrfToken);
+  } finally {
+    onStartSettled?.();
+  }
   if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
   const proof = await assertion(issued);
   if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
@@ -806,17 +841,22 @@ $("activation").addEventListener("submit", (event) => {
     const bindingSecret = $("activation-secret").value.trim();
     $("activation-attempt").value = attemptId;
     $("activation-secret").value = bindingSecret;
+    const clearActivationSecret = () => {
+      $("activation-secret").value = "";
+      resetSecretVisibility("activation-secret", "toggle-activation-secret");
+    };
     let outcome;
     try {
-      outcome = await authorize("activation", { attemptId, bindingSecret });
+      outcome = await authorize("activation", { attemptId, bindingSecret }, clearActivationSecret);
     } catch (error) {
+      clearActivationSecret();
       if (error?.message === "ENROLLMENT_REFUSED") throw new Error("ACTIVATION_REFUSED");
       if (error?.message === "ENROLLMENT_EXPIRED") throw new Error("ACTIVATION_EXPIRED");
       throw error;
     }
     $("activation").reset();
-    resetSecretVisibility("activation-secret", "toggle-activation-secret");
-    setMessage(Object.hasOwn(copy[locale], outcome.state) ? outcome.state : "ACTIVATION_APPROVED");
+    clearActivationSecret();
+    setMessage(hasCopyText(outcome.state) ? outcome.state : "ACTIVATION_APPROVED");
     await loadUnits(session);
   }, $("confirm-activation"), { disableButton: true });
 });

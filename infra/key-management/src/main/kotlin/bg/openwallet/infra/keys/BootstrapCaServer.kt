@@ -22,6 +22,7 @@ import javax.net.ssl.SSLSocket
 
 internal const val CA_WIRE_MAGIC = 0x42474341
 internal const val CA_MAX_FRAME = 1024 * 1024
+internal const val CA_MAX_CERT_CHAIN_COUNT = 8
 internal const val CA_KEY = "spire-upstream-ca"
 private const val CA_PROFILE = "SYNTHETIC_E2E_V1"
 private const val CA_AUDIENCE = "spire-keymanager"
@@ -86,6 +87,7 @@ class BootstrapCaServer(
 ) : AutoCloseable {
     private val retired = stateDirectory.resolve("bootstrap-retired")
     private val keyIdFile = stateDirectory.resolve("spire-key-id")
+    private val keyIdLock = Any()
     private val credential = BootstrapCredential(credentialFile, runId, retired)
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
     private val running = AtomicBoolean(true)
@@ -152,9 +154,11 @@ class BootstrapCaServer(
                 1 -> { // SPIRE GenerateKey: the one synthetic CA object is never overwritten.
                     val requested = input.readUTF()
                     if (!requested.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"))) error("invalid SPIRE key ID")
-                    if (Files.exists(keyIdFile)) {
-                        if (Files.readString(keyIdFile) != requested) error("in-run CA rotation forbidden")
-                    } else Files.writeString(keyIdFile, requested, StandardOpenOption.CREATE_NEW)
+                    synchronized(keyIdLock) {
+                        if (Files.exists(keyIdFile)) {
+                            if (Files.readString(keyIdFile) != requested) error("in-run CA rotation forbidden")
+                        } else Files.writeString(keyIdFile, requested, StandardOpenOption.CREATE_NEW)
+                    }
                     output.writeByte(0); output.writeFrame(publicSpki); output.writeUTF(fingerprint)
                 }
                 2 -> { // GetPublicKey
@@ -177,7 +181,9 @@ class BootstrapCaServer(
                     val root = parseCertificate(input.readFrame())
                     if (!root.publicKey.encoded.contentEquals(publicSpki)) error("unbound SPIRE root")
                     root.verify(root.publicKey)
-                    val chain = (0 until input.readUnsignedByte()).map { input.readFrame() }
+                    val chainCount = input.readUnsignedByte()
+                    if (chainCount !in 1..CA_MAX_CERT_CHAIN_COUNT) error("invalid certificate chain count")
+                    val chain = (0 until chainCount).map { input.readFrame() }
                     val identity = WorkloadIdentityVerifier(root, Instant::now).verifiedSpiffeId(WorkloadSvid(chain))
                     if (identity != "spiffe://bg-open-wallet.test/ops-keys") error("first SVID is not broker")
                     credential.retire()
@@ -197,7 +203,9 @@ class BootstrapCaServer(
     }
 
     private fun existingKeyId(): String = existingKeyIdOrNull() ?: error("SPIRE key not generated")
-    private fun existingKeyIdOrNull(): String? = keyIdFile.takeIf(Files::isRegularFile)?.let(Files::readString)
+    private fun existingKeyIdOrNull(): String? = synchronized(keyIdLock) {
+        keyIdFile.takeIf(Files::isRegularFile)?.let(Files::readString)
+    }
 
     override fun close() { running.set(false); runCatching { socket.close() }; workers.shutdownNow(); token.close() }
 }

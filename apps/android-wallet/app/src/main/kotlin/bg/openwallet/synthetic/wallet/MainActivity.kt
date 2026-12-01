@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides walletConfiguration,
                 LocalResources provides walletResources,
             ) {
-                WalletTheme(theme) {
+                WalletTheme(theme, locale) {
                     WalletApp(
                         session = session,
                         locale = locale,

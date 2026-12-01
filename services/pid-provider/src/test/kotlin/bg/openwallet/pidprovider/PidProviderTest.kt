@@ -4248,8 +4248,53 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "mdoc-contract" to ::testMdocContract,
     "canonical-round-trip" to ::testCanonicalRoundTrip,
     "defensive-copies" to ::testDefensiveCopies,
+    "memory-replay-admissions-prune-and-capacity" to ::testMemoryReplayAdmissionsPruneAndCapacity,
+    "bulgarian-personal-id-validation" to ::testBulgarianPersonalIdValidation,
     "obligation-map" to ::testObligationMap,
 )
+
+private fun testBulgarianPersonalIdValidation() {
+    // Valid 20th-century EGN (synthetic checksum for 1990-05-14: 9*2+0*4+0*8+5*5+1*10+4*9+0*7+0*3+0*6 = 89; 89 % 11 = 1)
+    val egn1990 = BulgarianPersonalId.parse("9005140001", allowSynthetic = false)
+    check(egn1990 != null && egn1990.kind == PersonalIdKind.EGN && egn1990.birthDate == LocalDate.of(1990, 5, 14))
+    // Valid 21st-century leap-day EGN (2004-02-29 -> month 42: 0*2+4*4+4*8+2*5+2*10+9*9+0*7+0*3+0*6 = 159; 159 % 11 = 5)
+    val egn2004 = BulgarianPersonalId.parse("0442290005", allowSynthetic = false)
+    check(egn2004 != null && egn2004.kind == PersonalIdKind.EGN && egn2004.birthDate == LocalDate.of(2004, 2, 29))
+    // Valid 19th-century EGN (1895-01-01 -> month 21: 9*2+5*4+2*8+1*5+0*10+1*9+0*7+0*3+0*6 = 68; 68 % 11 = 2)
+    val egn1895 = BulgarianPersonalId.parse("9521010002", allowSynthetic = false)
+    check(egn1895 != null && egn1895.kind == PersonalIdKind.EGN && egn1895.birthDate == LocalDate.of(1895, 1, 1))
+    // Invalid date (2003-02-29 non-leap) and wrong EGN checksum rejected
+    check(BulgarianPersonalId.parseEgn("0342290005") == null)
+    check(BulgarianPersonalId.parseEgn("9005140002") == null)
+    // Valid LNCh: 1*21+0*19+0*17+0*13+0*11+0*9+0*7+0*3+1*1 = 22; 22 % 10 = 2
+    val lnch = BulgarianPersonalId.parse("1000000012", allowSynthetic = false)
+    check(lnch != null && lnch.kind == PersonalIdKind.LNCH && lnch.birthDate == null)
+    check(BulgarianPersonalId.parseLnch("1000000013") == null)
+    // Synthetic identifiers rejected in production mode, accepted only with explicit allowSynthetic = true
+    check(!BulgarianPersonalId.isValidProductionId("9099990001"))
+    check(!BulgarianPersonalId.isValidProductionId("SYN-BG-0001"))
+    check(BulgarianPersonalId.parse("9099990001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
+    check(BulgarianPersonalId.parse("SYN-BG-0001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
+}
+
+private fun testMemoryReplayAdmissionsPruneAndCapacity() {
+    val persistence = MemoryPidPersistence(maxReplayAdmissions = 2)
+    val now = Instant.parse("2026-08-29T12:00:00Z")
+    val tx1 = persistenceTransaction("replay-cap-1")
+    val tx2 = persistenceTransaction("replay-cap-2")
+    val tx3 = persistenceTransaction("replay-cap-3")
+    val r1 = ReplayReservation("jkt-1", "jti-1", now.plusSeconds(60), now.plusSeconds(65))
+    val r2 = ReplayReservation("jkt-2", "jti-2", now.plusSeconds(60), now.plusSeconds(65))
+    val r3 = ReplayReservation("jkt-3", "jti-3", now.plusSeconds(60), now.plusSeconds(65))
+    check(persistence.createWithWia(tx1, CommitPremises(now, now.plusSeconds(120), replayReservations = listOf(r1))) == PersistenceOutcome.APPLIED)
+    check(persistence.createWithWia(tx2, CommitPremises(now, now.plusSeconds(120), replayReservations = listOf(r2))) == PersistenceOutcome.APPLIED)
+    check(persistence.replayAdmissionCount() == 2)
+    check(persistence.createWithWia(tx3, CommitPremises(now, now.plusSeconds(120), replayReservations = listOf(r3))) == PersistenceOutcome.NONCE_CAPACITY)
+    val later = now.plusSeconds(65)
+    val r3Fresh = ReplayReservation("jkt-3", "jti-3", later.plusSeconds(60), later.plusSeconds(65))
+    check(persistence.createWithWia(tx3, CommitPremises(later, later.plusSeconds(120), replayReservations = listOf(r3Fresh))) == PersistenceOutcome.APPLIED)
+    check(persistence.replayAdmissionCount() == 1)
+}
 
 private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "durability-seed" to ::testDurabilitySeed,

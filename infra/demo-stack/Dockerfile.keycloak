@@ -1,3 +1,4 @@
 FROM quay.io/keycloak/keycloak:26.6.2
 COPY --chown=1000:0 providers/ /opt/keycloak/providers/
 RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true
+USER 1000:0

@@ -682,7 +682,8 @@ public enum X509SyntheticIssuer {
 }
 
 public enum CborEncoding {
-    public static func array(_ values: Data...) -> Data { major(4, UInt64(values.count)) + DerEncoding.join(values) }
+    public static func array(_ values: Data...) -> Data { array(values) }
+    public static func array(_ values: [Data]) -> Data { major(4, UInt64(values.count)) + DerEncoding.join(values) }
     public static func map(_ pairs: [(Data, Data)] = []) -> Data {
         major(5, UInt64(pairs.count)) + pairs.reduce(into: Data()) { $0.append($1.0); $0.append($1.1) }
     }
@@ -691,6 +692,7 @@ public enum CborEncoding {
     public static func integer(_ value: Int64) -> Data {
         value >= 0 ? major(0, UInt64(value)) : major(1, UInt64(-1 - value))
     }
+    public static func tag(_ number: UInt64, _ content: Data) -> Data { major(6, number) + content }
     public static let null = Data([0xf6])
 
     private static func bytesForMajor(_ type: UInt8, _ value: Data) -> Data { major(type, UInt64(value.count)) + value }
@@ -716,10 +718,23 @@ public enum CoseSign1 {
     private static let protectedHeader = CborEncoding.map([(CborEncoding.integer(1), CborEncoding.integer(-7))])
 
     public static func signDetached(_ payload: Data, key: WalletECDSAKey) throws -> Data {
+        try signDetached(payload) { try WalletECDSA.signRaw($0, with: key) }
+    }
+
+    public static func signDetached(_ payload: Data, signRaw: (Data) throws -> Data) throws -> Data {
         try requireContract(!payload.isEmpty, "COSE detached payload is absent")
-        let signature = try WalletECDSA.signRaw(signatureStructure(payload), with: key)
+        let signature = try signRaw(signatureStructure(payload))
         return CborEncoding.array(
             CborEncoding.bytes(protectedHeader), CborEncoding.map(), CborEncoding.null,
+            CborEncoding.bytes(signature)
+        )
+    }
+
+    public static func signEmbedded(_ payload: Data, key: WalletECDSAKey) throws -> Data {
+        try requireContract(!payload.isEmpty, "COSE embedded payload is absent")
+        let signature = try WalletECDSA.signRaw(signatureStructure(payload), with: key)
+        return CborEncoding.array(
+            CborEncoding.bytes(protectedHeader), CborEncoding.map(), CborEncoding.bytes(payload),
             CborEncoding.bytes(signature)
         )
     }
@@ -730,6 +745,17 @@ public enum CoseSign1 {
               parsed.protectedHeader == protectedHeader, parsed.signature.count == 64
         else { return false }
         return WalletECDSA.verifyRaw(parsed.signature, data: signatureStructure(payload), publicKey: publicKey)
+    }
+
+    public static func verifyEmbedded(_ coseSign1: Data, publicKey: WalletECPublicKey) -> Data? {
+        var reader = CoseReader(coseSign1)
+        guard let parsed = try? reader.readEmbedded(),
+              parsed.protectedHeader == protectedHeader,
+              !parsed.payload.isEmpty,
+              parsed.signature.count == 64,
+              WalletECDSA.verifyRaw(parsed.signature, data: signatureStructure(parsed.payload), publicKey: publicKey)
+        else { return nil }
+        return parsed.payload
     }
 
     private static func signatureStructure(_ payload: Data) -> Data {
@@ -756,6 +782,94 @@ struct CoseReader {
         let signature = try readBytes()
         try requireContract(offset == bytes.count, "COSE_Sign1 has trailing data")
         return (protectedHeader, signature)
+    }
+
+    mutating func readEmbedded() throws -> (protectedHeader: Data, payload: Data, signature: Data) {
+        let itemCount = try readHead(major: 4)
+        try requireContract(itemCount == 4, "COSE_Sign1 is not a four-item array")
+        let protectedHeader = try readBytes()
+        let unprotectedCount = try readHead(major: 5)
+        try requireContract(unprotectedCount == 0, "COSE unprotected header is not empty")
+        let payload = try readBytes()
+        let signature = try readBytes()
+        try requireContract(offset == bytes.count, "COSE_Sign1 has trailing data")
+        return (protectedHeader, payload, signature)
+    }
+
+    mutating func peekMajor() throws -> UInt8 {
+        try requireContract(offset < bytes.count, "truncated CBOR item")
+        return bytes[offset] >> 5
+    }
+
+    mutating func readText() throws -> String {
+        let raw = try readString(major: 3)
+        guard let text = String(data: raw, encoding: .utf8) else {
+            throw WalletContractError.rejected("invalid UTF-8 in CBOR text")
+        }
+        return text
+    }
+
+    mutating func readInteger() throws -> Int64 {
+        let major = try peekMajor()
+        if major == 0 {
+            let value = try readHead(major: 0)
+            try requireContract(value <= UInt64(Int64.max), "CBOR unsigned integer overflow")
+            return Int64(value)
+        } else if major == 1 {
+            let value = try readHead(major: 1)
+            try requireContract(value <= UInt64(Int64.max), "CBOR negative integer overflow")
+            return -1 - Int64(value)
+        } else {
+            throw WalletContractError.rejected("unexpected CBOR integer major type")
+        }
+    }
+
+    mutating func readTag() throws -> UInt64 {
+        try readHead(major: 6)
+    }
+
+    mutating func readRawItem() throws -> Data {
+        let start = offset
+        try skipItem(depth: 0)
+        return Data(bytes[start..<offset])
+    }
+
+    private mutating func skipItem(depth: Int) throws {
+        try requireContract(depth < 32, "CBOR nesting depth exceeded")
+        let head = try readByte()
+        let major = head >> 5
+        let ai = head & 0x1f
+        if major == 7 {
+            switch ai {
+            case 0...23: return
+            case 24: _ = try readByte(); return
+            case 25: offset += 2
+            case 26: offset += 4
+            case 27: offset += 8
+            default: throw WalletContractError.rejected("unsupported CBOR simple value")
+            }
+            try requireContract(offset <= bytes.count, "truncated CBOR simple value")
+            return
+        }
+        offset -= 1
+        let value = try readHead(major: major)
+        switch major {
+        case 0, 1: return
+        case 2, 3:
+            try requireContract(value <= UInt64(bytes.count - offset), "truncated CBOR string")
+            offset += Int(value)
+        case 4:
+            for _ in 0..<value { try skipItem(depth: depth + 1) }
+        case 5:
+            for _ in 0..<value {
+                try skipItem(depth: depth + 1)
+                try skipItem(depth: depth + 1)
+            }
+        case 6:
+            try skipItem(depth: depth + 1)
+        default:
+            throw WalletContractError.rejected("unsupported CBOR major type")
+        }
     }
 
     mutating func readBytes() throws -> Data {

@@ -29,7 +29,7 @@ data class TextDisclosureValue(val value: String) : DisclosureValue {
     override val kind = DisclosureValueKind.TEXT
 
     init {
-        Encoding.requireVisibleAscii(value, 1, 256, "disclosure text")
+        Encoding.requirePrintableUtf8(value, 1, 512, "disclosure text")
     }
 }
 

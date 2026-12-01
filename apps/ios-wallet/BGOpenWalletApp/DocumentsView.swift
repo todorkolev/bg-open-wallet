@@ -1,6 +1,19 @@
 import IOSWalletCore
 import SwiftUI
 
+func walletValiditySchedule(for documents: [WalletDocument], now: Date = .now) -> [Date] {
+    let transitions = documents.flatMap { [$0.issuedAt, $0.expires] }.filter { $0 > now }.sorted()
+    return [now] + transitions
+}
+
+func localizedClaimDisplay(name: String, value: DisclosureValue, language: WalletLocale) -> String {
+    if name == "authentic_source", case let .text(code) = value {
+        let fallback = WalletClaimDisplay.format(name: name, value: value, locale: language)
+        return walletText("ehic.institution." + code, language, fallback: fallback)
+    }
+    return WalletClaimDisplay.format(name: name, value: value, locale: language)
+}
+
 struct DocumentsView: View {
     let model: WalletViewModel
 
@@ -39,7 +52,8 @@ struct AgePrivacyRow: View {
     @Environment(\.walletLanguage) private var language
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        let schedule = walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .age || $0.kind == .pid })
+        TimelineView(.explicit(schedule)) { context in
             let now = context.date
             let ageDoc = model.state.snapshot.documents.first(where: { $0.kind == .age && $0.isValid(at: now) })
             let hasValidPID = model.state.snapshot.documents.contains(where: { $0.kind == .pid && $0.isValid(at: now) })
@@ -168,7 +182,7 @@ struct DocumentCard: View {
                 }
                 Divider().overlay(.white.opacity(0.20))
                 HStack(alignment: .center) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.explicit(walletValiditySchedule(for: [item]))) { context in
                         let valid = item.isValid(at: context.date)
                         WalletLabel(valid ? "credential.valid" : "credential.expired")
                             .font(.caption2.weight(.semibold))
@@ -210,7 +224,9 @@ struct DocumentCard: View {
 
     private var holderName: String? {
         guard let claims else { return nil }
-        let parts = ["given_name", "family_name"].compactMap { claims[$0]?.displayValue(locale: language) }
+        let parts = ["given_name", "family_name"].compactMap { name in
+            claims[name].map { localizedClaimDisplay(name: name, value: $0, language: language) }
+        }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
@@ -228,7 +244,9 @@ struct DocumentCard: View {
         case .mdl:
             return holderName ?? walletText("credential.mdl.subtitle", language)
         case .ehic:
-            let source = claims?["authentic_source"]?.displayValue(locale: language)
+            let source = claims?["authentic_source"].map {
+                localizedClaimDisplay(name: "authentic_source", value: $0, language: language)
+            }
             let parts = [holderName, source].compactMap { $0 }
             return parts.isEmpty ? walletText("credential.ehic.subtitle", language) : parts.joined(separator: " · ")
         case .age:
@@ -313,7 +331,7 @@ struct IssuanceView: View {
                             }
                         }
                     } else {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                        TimelineView(.explicit(walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .pid }))) { context in
                             pidAvailability(at: context.date)
                         }
                     }
@@ -323,7 +341,7 @@ struct IssuanceView: View {
                     WalletLabel("issuance.mdl.detail")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.explicit(walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .mdl }))) { context in
                         mdlAvailability(at: context.date)
                     }
                 }
@@ -332,7 +350,7 @@ struct IssuanceView: View {
                     WalletLabel("issuance.ehic.detail")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.explicit(walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .ehic }))) { context in
                         ehicAvailability(at: context.date)
                     }
                 }
@@ -341,7 +359,7 @@ struct IssuanceView: View {
                 }
                 WalletCard {
                     WalletSectionTitle("age.privacy.title")
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.explicit(walletValiditySchedule(for: model.state.snapshot.documents.filter { $0.kind == .age || $0.kind == .pid }))) { context in
                         ageAvailability(at: context.date)
                     }
                 }

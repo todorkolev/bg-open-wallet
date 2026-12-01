@@ -81,6 +81,8 @@ class TrustedTimeRefreshService(
     private fun reject(code: RefusalCode): Nothing = throw TrustRefusal(code)
 }
 
+private const val DEFAULT_MAX_ACCEPTED_CHALLENGES = 4096
+
 class TrustedTimeConsumer(
     private val profile: CanonicalTrustProfile,
     private val context: RunContext,
@@ -88,6 +90,7 @@ class TrustedTimeConsumer(
     signerPublicKeys: Map<String, PublicKey>,
     private val expectedGenesisDigest: String,
     private val wallClock: Clock,
+    private val maxAcceptedChallenges: Int = DEFAULT_MAX_ACCEPTED_CHALLENGES,
 ) {
     private val keys = signerPublicKeys.toMap()
     private val currentKey = requireNotNull(keys[currentSignerVersion])
@@ -96,7 +99,10 @@ class TrustedTimeConsumer(
     private data class Accepted(val seed: TrustedTimeState, val head: ProjectionHead, val bootEpoch: String)
     @Volatile private var accepted: Accepted? = null
 
-    init { require(expectedGenesisDigest.matches(Regex("^[0-9a-f]{64}$"))) }
+    init {
+        require(expectedGenesisDigest.matches(Regex("^[0-9a-f]{64}$")))
+        require(maxAcceptedChallenges > 0)
+    }
 
     fun freshChallenge(random: SecureRandom = SecureRandom()): String = B64.encodeToString(ByteArray(profile.challengeOctets).also(random::nextBytes))
 
@@ -177,6 +183,14 @@ class TrustedTimeConsumer(
                 capturedHead
             }
             val candidate = TrustedTimeState(serverTime, responseMonotonicNanos, anchorSequence, anchorDigest)
+            if (acceptedChallenges.size >= maxAcceptedChallenges) {
+                acceptedChallenges.iterator().let { iterator ->
+                    if (iterator.hasNext()) {
+                        iterator.next()
+                        iterator.remove()
+                    }
+                }
+            }
             acceptedChallenges += expectedChallenge
             accepted = Accepted(candidate, head, currentBootEpoch)
             return candidate
@@ -211,5 +225,6 @@ class TrustedTimeConsumer(
     }
 
     fun diagnosticState(): TrustedTimeState? = accepted?.seed
+    internal fun acceptedChallengeCount(): Int = synchronized(this) { acceptedChallenges.size }
     private fun reject(code: RefusalCode): Nothing = throw TrustRefusal(code)
 }

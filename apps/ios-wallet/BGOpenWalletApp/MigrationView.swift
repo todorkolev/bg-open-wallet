@@ -171,22 +171,23 @@ struct MigrationView: View {
 
     private func exportFile() {
         let chosen = choices
-        let initialPassphrase = Data(password.utf8)
+        let passphraseBuffer = SecretBuffer(utf8: password)
         password = ""
         confirmPassword = ""
         saved = false
         ownerDigest = ""
         pendingOwnerDigest = ""
         Task {
-            var passphrase = initialPassphrase
-            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
+            defer { passphraseBuffer.erase() }
             if let packet = await model.perform({ gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .migration(chosen))
                 let proof = try await SecureEnclaveOperationFacade.authorize(
                     challenge: challenge, reason: walletText("migration.authorize", language),
                     unit: model.state.snapshot.units.first
                 )
-                return try await gateway.exportMigration(choices: chosen, passphrase: passphrase, authorization: proof)
+                return try await gateway.exportMigration(
+                    choices: chosen, passphrase: passphraseBuffer.unsafeUnownedDataView, authorization: proof
+                )
             }) {
                 pendingOwnerDigest = packet.ownerLock.objectSHA256
                 output = JWEFile(bytes: packet.encryptedBytes)
@@ -196,13 +197,12 @@ struct MigrationView: View {
     }
 
     private func importFile(_ url: URL) {
-        let initialPassphrase = Data(importPassword.utf8)
+        let passphraseBuffer = SecretBuffer(utf8: importPassword)
         importPassword = ""
         let expected = normalizedExpectedDigest
         results = []
         Task {
-            var passphrase = initialPassphrase
-            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
+            defer { passphraseBuffer.erase() }
             if let result = await model.perform({ gateway in
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -212,7 +212,7 @@ struct MigrationView: View {
                 guard compact.count <= TS10Migration.maximumBytes else { throw MigrationReason.tooLarge }
                 let lock = try MigrationOwnerLock(profileID: TS10Migration.profileID, schemaSHA256: TS10Migration.schemaDigest,
                                                   objectSHA256: expected)
-                return try await gateway.importMigration(compact: compact, lock: lock, passphrase: passphrase)
+                return try await gateway.importMigration(compact: compact, lock: lock, passphrase: passphraseBuffer.unsafeUnownedDataView)
             }) { results = result.items }
         }
     }

@@ -97,6 +97,25 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
 struct StoredPINHash: Codable, Equatable, Sendable {
     let salt: Data
     let hash: Data
+    let iterations: Int
+
+    init(salt: Data, hash: Data, iterations: Int = PaymentFlow.pinPBKDF2Iterations) {
+        self.salt = salt
+        self.hash = hash
+        self.iterations = iterations
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        salt = try container.decode(Data.self, forKey: .salt)
+        hash = try container.decode(Data.self, forKey: .hash)
+        iterations = try container.decodeIfPresent(Int.self, forKey: .iterations) ?? PaymentFlow.legacyPINPBKDF2Iterations
+        guard iterations >= PaymentFlow.legacyPINPBKDF2Iterations else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .iterations, in: container, debugDescription: "PIN PBKDF2 iterations below minimum"
+            )
+        }
+    }
 }
 
 struct DemoVault: Codable {
@@ -110,9 +129,11 @@ struct DemoVault: Codable {
     var mdlCredential: Data?
     var mdlIssuerSPKI: Data?
     var mdlHolderKeyID: String?
+    var mdlHolderPrivateKey: Data?
     var ehicCredential: Data?
     var ehicIssuerSPKI: Data?
     var ehicHolderKeyID: String?
+    var ehicHolderPrivateKey: Data?
     var pendingActivity: [WalletActivity]?
     var ageUses = 0
     var ageProofs: [DemoAgeProof.Entry] = []
@@ -149,6 +170,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     let hardware: (any PhysicalSecureEnclaveBridge)?
     let clock: @Sendable () -> Date
     private let consumePresentation: @Sendable (WalletConsent, Set<String>) throws -> Void
+    private let issueAgePool: @Sendable (WalletDocument, WalletECDSAKey, (any PhysicalSecureEnclaveBridge)?, [String]) throws -> [DemoAgeProof.Entry]
     let catalogue: CatalogueAdmission
     let catalogueInput: CatalogueSnapshotInput
     let membershipIssuer: DemoMembershipIssuer
@@ -179,7 +201,8 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     init(storage: any DemoWalletStorage, enrollmentKeys: EnrollmentKeyStaging? = nil,
          hardware: (any PhysicalSecureEnclaveBridge)? = nil, clock: @escaping @Sendable () -> Date,
          membershipModes: [MembershipMode] = MembershipMode.allCases,
-         consumePresentation: @escaping @Sendable (WalletConsent, Set<String>) throws -> Void) throws {
+         consumePresentation: @escaping @Sendable (WalletConsent, Set<String>) throws -> Void = DemoPresentation.consume,
+         issueAgePool: @escaping @Sendable (WalletDocument, WalletECDSAKey, (any PhysicalSecureEnclaveBridge)?, [String]) throws -> [DemoAgeProof.Entry] = DemoAgeProof.issue) throws {
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
         self.hardware = hardware
@@ -189,6 +212,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         self.clock = clock
         self.consumePresentation = consumePresentation
+        self.issueAgePool = issueAgePool
         let releaseKey = try WalletECDSA.generate()
         let issuer = try DemoMembershipIssuer()
         catalogue = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
@@ -200,18 +224,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         payment = try PaymentFlow()
         let decoder = JSONDecoder()
         if let data = try storage.load(.vault) {
-            var loaded = try decoder.decode(DemoVault.self, from: data)
-            // Older versions used the activation receipt's lifetime in the UI. The issued token
-            // can expire slightly earlier when the user took time to activate the completed pair.
-            if loaded.pidIssuerSPKI == nil, let index = loaded.documents.firstIndex(where: { $0.kind == .pid }) {
-                let pid = loaded.documents[index]
-                if let verified = try? DemoCredentialProjection.pid(document: pid, formats: loaded.pidFormats, issuerSPKI: nil),
-                   verified.expires < pid.expires {
-                    loaded.documents[index] = WalletDocument(id: pid.id, kind: pid.kind, issuer: pid.issuer,
-                        issuedAt: pid.issuedAt, expires: verified.expires, formats: pid.formats, receipt: pid.receipt, count: pid.count)
-                }
-            }
-            vault = loaded
+            vault = try decoder.decode(DemoVault.self, from: data)
         } else {
             vault = DemoVault()
         }
@@ -367,32 +380,63 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func advancePID() async throws -> PIDTransactionState {
         try requireActive()
         guard let pid else { throw WalletIssue.invalidTransition }
+        var stagedAgeKeys: [String] = []
         do {
             if let completed = try pid.advance(now: clock(), hardware: hardware, unit: vault.units.first) {
-                let retired = vault.pidHolderKeyIDs ?? []
-                let holders = pid.holderKeyIDs
-                try replacingHolderKeys(retiring: retired, keeping: holders) {
-                    try updateVault(.issuance, transactionID: completed.document.id) {
-                        $0.documents.removeAll { $0.kind == .pid }
-                        $0.documents.append(completed.document)
-                        $0.pidFormats = completed.formats
-                        $0.pidIssuerSPKI = completed.issuerSPKI
-                        $0.pidHolderKeyIDs = holders
-                    }
-                }
                 let now = clock()
                 let hasUsableAge = vault.documents.contains {
                     $0.kind == .age && $0.isValid(at: now) && vault.ageUses < $0.count
                 }
+                let preparedAge: (document: WalletDocument, pool: [DemoAgeProof.Entry], addedKeys: [String])?
                 if !hasUsableAge {
-                    _ = try issueAgeInternal(now: now)
+                    let ageDocument = WalletDocument(
+                        id: try walletReference(), kind: .age, issuer: "attest.bg-open-wallet.test",
+                        issuedAt: now, expires: Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) + 86_400),
+                        formats: ["ISO/IEC 18013-5 mDoc"], receipt: nil, count: 30, remainingCount: 30
+                    )
+                    let addedAgeKeys = hardware == nil ? [] : (0..<ageDocument.count).map { "\(ageDocument.id).\($0)" }
+                    try stageHardwareKeys(addedAgeKeys, purpose: .holder)
+                    stagedAgeKeys = addedAgeKeys
+                    let pool = try issueAgePool(ageDocument, membershipIssuer.key, hardware, addedAgeKeys)
+                    preparedAge = (ageDocument, pool, addedAgeKeys)
+                } else {
+                    preparedAge = nil
                 }
+
+                let pidHolders = pid.holderKeyIDs
+                let retired = (vault.pidHolderKeyIDs ?? []) + (preparedAge != nil ? vault.ageProofs.compactMap(\.hardwareKeyID) : [])
+                let keeping = pidHolders + (preparedAge?.addedKeys ?? [])
+                var activities: [(kind: ActivityKind, disposition: MigrationDisposition, reason: String?, transactionID: String?)] = [
+                    (.issuance, .success, nil, completed.document.id),
+                ]
+                if let preparedAge {
+                    activities.append((.issuance, .success, nil, preparedAge.document.id))
+                }
+                try replacingHolderKeys(retiring: retired, keeping: keeping) {
+                    try updateVault(activities: activities) {
+                        $0.documents.removeAll { $0.kind == .pid }
+                        $0.documents.append(completed.document)
+                        $0.pidFormats = completed.formats
+                        $0.pidIssuerSPKI = completed.issuerSPKI
+                        $0.pidHolderKeyIDs = pidHolders
+                        if let preparedAge {
+                            $0.documents.removeAll { $0.kind == .age }
+                            $0.documents.append(preparedAge.document)
+                            $0.ageUses = 0
+                            $0.ageProofs = preparedAge.pool
+                        }
+                    }
+                }
+                stagedAgeKeys = []
             }
             if pid.client.state == .active { self.pid = nil }
             return pid.client.state
         } catch let issue as WalletIssue where issue == .invalidNonce {
             throw issue
         } catch {
+            if !stagedAgeKeys.isEmpty {
+                try? resolveHardwareKeys(stagedAgeKeys, purpose: .holder, committed: false)
+            }
             resetPID()
             try record(.issuance, .failure, reason: WalletIssuePresentation.code(for: error))
             throw error
@@ -420,7 +464,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         let added = holderKeyID.map { [$0] } ?? []
         let retired = vault.mdlHolderKeyID.map { [$0] } ?? []
         try stageHardwareKeys(added, purpose: .holder)
-        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data)
+        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data, holderPrivateKey: Data?)
         do {
             issued = try DemoMDLIssuer.issue(id: id, now: now, hardware: hardware, holderKeyID: holderKeyID)
             try replacingHolderKeys(retiring: retired, keeping: added) {
@@ -430,6 +474,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                     $0.mdlCredential = issued.credential
                     $0.mdlIssuerSPKI = issued.issuerSPKI
                     $0.mdlHolderKeyID = holderKeyID
+                    $0.mdlHolderPrivateKey = issued.holderPrivateKey
                 }
             }
         } catch {
@@ -450,7 +495,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         let added = holderKeyID.map { [$0] } ?? []
         let retired = vault.ehicHolderKeyID.map { [$0] } ?? []
         try stageHardwareKeys(added, purpose: .holder)
-        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data)
+        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data, holderPrivateKey: Data?)
         do {
             issued = try DemoEHICIssuer.issue(id: id, now: now, hardware: hardware, holderKeyID: holderKeyID)
             try replacingHolderKeys(retiring: retired, keeping: added) {
@@ -460,6 +505,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                     $0.ehicCredential = issued.credential
                     $0.ehicIssuerSPKI = issued.issuerSPKI
                     $0.ehicHolderKeyID = holderKeyID
+                    $0.ehicHolderPrivateKey = issued.holderPrivateKey
                 }
             }
         } catch {
@@ -493,7 +539,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         try stageHardwareKeys(added, purpose: .holder)
         do {
             try replacingHolderKeys(retiring: retired, keeping: added) {
-                let pool = try DemoAgeProof.issue(for: document, issuer: membershipIssuer.key, hardware: hardware, keyIDs: added)
+                let pool = try issueAgePool(document, membershipIssuer.key, hardware, added)
                 try updateVault(.issuance, transactionID: document.id) {
                     $0.documents.removeAll { $0.kind == .age }
                     $0.documents.append(document)
@@ -523,8 +569,14 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                 $0.documents.removeAll { $0.id == id }
                 $0.membership[id] = nil
                 if document.kind == .pid { $0.pidFormats = [:]; $0.pidIssuerSPKI = nil; $0.pidHolderKeyIDs = nil }
-                if document.kind == .mdl { $0.mdlCredential = nil; $0.mdlIssuerSPKI = nil; $0.mdlHolderKeyID = nil }
-                if document.kind == .ehic { $0.ehicCredential = nil; $0.ehicIssuerSPKI = nil; $0.ehicHolderKeyID = nil }
+                if document.kind == .mdl {
+                    $0.mdlCredential = nil; $0.mdlIssuerSPKI = nil; $0.mdlHolderKeyID = nil
+                    $0.mdlHolderPrivateKey?.eraseWalletBytes(); $0.mdlHolderPrivateKey = nil
+                }
+                if document.kind == .ehic {
+                    $0.ehicCredential = nil; $0.ehicIssuerSPKI = nil; $0.ehicHolderKeyID = nil
+                    $0.ehicHolderPrivateKey?.eraseWalletBytes(); $0.ehicHolderPrivateKey = nil
+                }
                 if document.kind == .age { $0.ageUses = 0; $0.ageProofs = [] }
             }
         }
@@ -577,7 +629,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
             guard let pid = vault.documents.first(where: { $0.kind == .pid && $0.isValid(at: now) })
             else { throw WalletIssue.pidRequired }
             document = pid
-            requestedClaimsFilter = nil
+            requestedClaimsFilter = DemoPIDIssuer.disclosureClaims
             relyingParty = "egov-login.rp.bg-open-wallet.test"
             purpose = "synthetic_egov_login"
         }
@@ -621,7 +673,25 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
               let document = vault.documents.first(where: { $0.id == pending.subject && $0.isValid(at: now) })
         else { throw WalletIssue.requestExpired }
         if let hardware {
-            try discloseWithHolderKey(document, request: request, selected: selected, hardware: hardware)
+            try discloseWithHolderKey(document, request: request, selected: selected, now: now, hardware: hardware)
+        } else if document.kind == .mdl {
+            guard let credential = vault.mdlCredential, let issuerSPKI = vault.mdlIssuerSPKI,
+                  let privateKeyBytes = vault.mdlHolderPrivateKey else { throw WalletIssue.invalidSignature }
+            let holderKey = try WalletECDSA.fixtureKey(from: privateKeyBytes)
+            try DemoPresentation.consumeMDL(request, selected: selected, credential: credential,
+                                            issuerSPKI: issuerSPKI, now: now) {
+                try WalletECDSA.signRaw($0, with: holderKey)
+            }
+            try record(.disclosure)
+        } else if document.kind == .ehic {
+            guard let credential = vault.ehicCredential, let issuerSPKI = vault.ehicIssuerSPKI,
+                  let privateKeyBytes = vault.ehicHolderPrivateKey else { throw WalletIssue.invalidSignature }
+            let holderKey = try WalletECDSA.fixtureKey(from: privateKeyBytes)
+            try DemoPresentation.consumeEHIC(request, selected: selected, credential: credential,
+                                             issuerSPKI: issuerSPKI, now: now) {
+                try WalletECDSA.signRaw($0, with: holderKey)
+            }
+            try record(.disclosure)
         } else if document.kind == .age {
             let ordinal = vault.ageUses
             guard vault.ageProofs.indices.contains(ordinal) else { throw WalletIssue.predicateReplay }
@@ -635,7 +705,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     }
 
     private func discloseWithHolderKey(_ document: WalletDocument, request: WalletConsent, selected: Set<String>,
-                                       hardware: any PhysicalSecureEnclaveBridge) throws {
+                                       now: Date, hardware: any PhysicalSecureEnclaveBridge) throws {
         switch document.kind {
         case .pid:
             guard let keyID = vault.pidHolderKeyIDs?.last else { throw WalletIssue.reauthentication }
@@ -644,16 +714,30 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                                          holderThumbprint: projection.holderThumbprint, hardware: hardware)
             try record(.disclosure)
         case .mdl:
-            guard let keyID = vault.mdlHolderKeyID else { throw WalletIssue.reauthentication }
+            guard let keyID = vault.mdlHolderKeyID,
+                  let credential = vault.mdlCredential, let issuerSPKI = vault.mdlIssuerSPKI
+            else { throw WalletIssue.reauthentication }
+            let handle = try hardware.openKey(id: keyID, purpose: .holder)
             let projection = try credentialProjection(for: document)
-            try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
-                                         holderThumbprint: projection.holderThumbprint, hardware: hardware)
+            let boundKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+            guard try boundKey.rfc7638Thumbprint == projection.holderThumbprint else { throw WalletIssue.invalidSignature }
+            try DemoPresentation.consumeMDL(request, selected: selected, credential: credential,
+                                            issuerSPKI: issuerSPKI, now: now) {
+                try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle))
+            }
             try record(.disclosure)
         case .ehic:
-            guard let keyID = vault.ehicHolderKeyID else { throw WalletIssue.reauthentication }
+            guard let keyID = vault.ehicHolderKeyID,
+                  let credential = vault.ehicCredential, let issuerSPKI = vault.ehicIssuerSPKI
+            else { throw WalletIssue.reauthentication }
+            let handle = try hardware.openKey(id: keyID, purpose: .holder)
             let projection = try credentialProjection(for: document)
-            try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
-                                         holderThumbprint: projection.holderThumbprint, hardware: hardware)
+            let boundKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+            guard try boundKey.rfc7638Thumbprint == projection.holderThumbprint else { throw WalletIssue.invalidSignature }
+            try DemoPresentation.consumeEHIC(request, selected: selected, credential: credential,
+                                             issuerSPKI: issuerSPKI, now: now) {
+                try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle))
+            }
             try record(.disclosure)
         case .age:
             try consumeAgeHolder(activity: .disclosure) { _, entry, keyID in
@@ -686,10 +770,12 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
             return try .pid(document: document, formats: vault.pidFormats, issuerSPKI: vault.pidIssuerSPKI)
         case .mdl:
             guard let credential = vault.mdlCredential, let spki = vault.mdlIssuerSPKI else { throw WalletIssue.invalidSignature }
-            return try .mdl(document: document, credential: credential, issuerSPKI: spki)
+            return try .mdl(document: document, credential: credential, issuerSPKI: spki,
+                            holderPrivateKey: hardware == nil ? vault.mdlHolderPrivateKey : nil)
         case .ehic:
             guard let credential = vault.ehicCredential, let spki = vault.ehicIssuerSPKI else { throw WalletIssue.invalidSignature }
-            return try .ehic(document: document, credential: credential, issuerSPKI: spki)
+            return try .ehic(document: document, credential: credential, issuerSPKI: spki,
+                             holderPrivateKey: hardware == nil ? vault.ehicHolderPrivateKey : nil)
         case .age:
             guard let attestation = vault.ageProofs.first?.attestation else { throw WalletIssue.invalidSignature }
             return try .age(attestation, document: document, issuer: membershipIssuer.key.publicKey)
@@ -833,4 +919,5 @@ public enum WalletAuthorizationScope: Hashable, Sendable {
     case history(Set<String>)
     case migration([String: MigrationChoice])
     case payment(String)
+    case pinConfiguration
 }

@@ -31,6 +31,7 @@ import bg.openwallet.synthetic.wallet.demo.PEER_PARTY
 import bg.openwallet.synthetic.wallet.demo.PREDICATE_PARTY
 import bg.openwallet.synthetic.wallet.demo.REPORT_AUTHORITY
 import bg.openwallet.synthetic.wallet.gateway.CredentialKind
+import bg.openwallet.synthetic.wallet.gateway.HandoffKind
 import bg.openwallet.synthetic.wallet.gateway.MigrationDocument
 import bg.openwallet.synthetic.wallet.demo.RP_CONTROLLER
 import bg.openwallet.synthetic.wallet.demo.AGE_ISSUER
@@ -162,4 +163,10 @@ internal fun paymentFixtureLabel(key: String, value: String): Int? = when (key t
 internal fun fixtureCredentialTypeLabel(type: String?): Int? = when (type) {
     MEMBERSHIP_TYPE, CATALOGUE_MEMBERSHIP_TYPE -> CredentialKind.MEMBERSHIP.title()
     else -> null
+}
+
+internal fun defaultRightsAuthorityHost(kind: HandoffKind): String = when (kind) {
+    HandoffKind.SELF_CARE -> "selfcare.bg-open-wallet.test"
+    HandoffKind.SUPPORT -> "support.bg-open-wallet.test"
+    HandoffKind.CONTROLLER, HandoffKind.BLOCKED_REQUEST -> "rights.bg-open-wallet.test"
 }

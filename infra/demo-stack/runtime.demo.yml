@@ -115,6 +115,21 @@ services:
       postgres-bootstrap: {condition: service_completed_successfully}
     healthcheck: {disable: true}
 
+  postgres-lockdown:
+    <<: *hardened
+    image: postgres:18-alpine
+    user: '70:70'
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - 'PGPASSWORD="$$POSTGRES_PASSWORD" psql -X -h postgres -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -c "ALTER ROLE demo_migration NOLOGIN;"'
+    environment:
+      POSTGRES_USER: demo_admin
+      POSTGRES_DB: demo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: {disable: true}
+
   keycloak-import:
     <<: &keycloak
       <<: *hardened
@@ -132,6 +147,7 @@ services:
         KC_CACHE: local
         JAVA_OPTS_APPEND: '-XX:ActiveProcessorCount=2 -Xmx512m -Dquarkus.transaction-manager.object-store.directory=/tmp/transaction-logs'
     command: [import, --optimized, --file, /opt/keycloak/data/import/workforce-realm.json, --override, 'false']
+    group_add: ["${BGOW_DEMO_GID:-1000}"]
     volumes: [./.runtime/workforce-realm.json:/opt/keycloak/data/import/workforce-realm.json:ro]
     depends_on:
       postgres-bootstrap: {condition: service_completed_successfully}
@@ -298,7 +314,7 @@ services:
       - ./.runtime/wallet-material/ka-status-signer.pub:/run/material/ka-status-signer.pub:ro
       - ./.runtime/wallet-material/ka-status-signer.der:/run/material/ka-status-signer.der:ro
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      postgres-lockdown: {condition: service_completed_successfully}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/readyz']
@@ -317,7 +333,7 @@ services:
     volumes:
       - ./.runtime/wallet-status:/run/wallet-status:ro
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      postgres-lockdown: {condition: service_completed_successfully}
     healthcheck: *jvm-health
 
   pid-status:
@@ -334,7 +350,7 @@ services:
       - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
       - ./.runtime/pid-status:/run/pid-status
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      postgres-lockdown: {condition: service_completed_successfully}
     healthcheck:
       <<: *probe
       test: [CMD-SHELL, 'test -s /run/pid-status/current.jws && test "$$(( $$(date +%s) - $$(stat -c %Y /run/pid-status/current.jws) ))" -lt 10']
@@ -360,6 +376,7 @@ services:
       BGOW_TRANSPARENCY_ROOT: /state
       BGOW_TRANSPARENCY_LISTEN: :8080
       BGOW_WITNESS_ENDPOINT: http://witness:8080
+      BGOW_ALLOW_INSECURE_HTTP: "true"
     volumes:
       - transparency-state:/state
     depends_on:
@@ -372,6 +389,8 @@ services:
     environment:
       BGOW_WITNESS_ARCHIVE_ROOT: /state
       BGOW_WITNESS_LISTEN: :8080
+      BGOW_ALLOW_INSECURE_HTTP: "true"
+      BGOW_WITNESS_ALLOW_EMPTY_TRUST_PINS: "true"
     volumes:
       - witness-state:/state
     depends_on:

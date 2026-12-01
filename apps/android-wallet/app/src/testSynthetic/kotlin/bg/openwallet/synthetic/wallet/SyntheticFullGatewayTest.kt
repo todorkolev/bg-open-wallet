@@ -321,6 +321,56 @@ class SyntheticFullGatewayTest {
     }
 
     @Test
+    fun confirmPaymentWithDeviceBiometricAndCredentialEmitDistinctAmrAndEnforceBinding() = runBlocking {
+        val vault = Vault()
+        val wallet = vault.activated()
+        val flow = wallet.full
+
+        // Biometric confirmation emits amr = ["pop", "bio"] across all TS12 transaction types.
+        for (type in PaymentType.entries) {
+            val review = flow.startPayment(type, PaymentScenario.SIGNED)
+            val response = flow.confirmPaymentWithDevice(review, PaymentDeviceAuthKind.BIOMETRIC, false)
+            val claims = objectOf(unb64(response.response.split('.')[1]))
+            assertEquals(listOf("pop", "bio"), claims["amr"])
+            assertEquals(
+                listOf(b64(sha(json(mapOf("type" to type.urn, "payload" to review.payload))))),
+                claims["transaction_data_hashes"],
+            )
+            assertEquals(review.id, claims["transaction_id"])
+            assertEquals(PAYMENT_PARTY.contact, claims["aud"])
+            assertEquals("direct_post.jwt", claims["response_mode"])
+            assertNotNull(claims["nonce"])
+            flow.acceptPayment(response, PaymentStatus.CURRENT)
+            refuse(FullIssue.DUPLICATE_JTI) { flow.acceptPayment(response, PaymentStatus.CURRENT) }
+        }
+
+        // Device credential (OS PIN/pattern/passcode) emits amr = ["pop", "pin"].
+        val credReview = flow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        val credResponse = flow.confirmPaymentWithDevice(credReview, PaymentDeviceAuthKind.DEVICE_CREDENTIAL, false)
+        val credClaims = objectOf(unb64(credResponse.response.split('.')[1]))
+        assertEquals(listOf("pop", "pin"), credClaims["amr"])
+        assertEquals(credReview.id, credClaims["transaction_id"])
+        flow.acceptPayment(credResponse, PaymentStatus.CURRENT)
+        refuse(FullIssue.DUPLICATE_JTI) { flow.acceptPayment(credResponse, PaymentStatus.CURRENT) }
+
+        // Tampered payload, expiry, and unconfirmed unsigned request are all rejected cleanly.
+        val signed = flow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        val altered = signed.copy(payload = signed.payload + ("amount" to 999L))
+        refuse(FullIssue.ALTERED_PAYMENT) { flow.confirmPaymentWithDevice(altered, PaymentDeviceAuthKind.BIOMETRIC, false) }
+        refuse(FullIssue.REQUEST_EXPIRED) { flow.confirmPaymentWithDevice(signed, PaymentDeviceAuthKind.BIOMETRIC, false) }
+
+        val expiring = flow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        vault.clock.epoch += 120
+        refuse(FullIssue.REQUEST_EXPIRED) { flow.confirmPaymentWithDevice(expiring, PaymentDeviceAuthKind.BIOMETRIC, false) }
+
+        val unsigned = flow.startPayment(PaymentType.PAYMENT, PaymentScenario.UNSIGNED)
+        refuse(FullIssue.UNSIGNED_CONFIRMATION_REQUIRED) { flow.confirmPaymentWithDevice(unsigned, PaymentDeviceAuthKind.BIOMETRIC, false) }
+        val unsignedAuth = flow.confirmPaymentWithDevice(unsigned, PaymentDeviceAuthKind.BIOMETRIC, true)
+        assertEquals(listOf("pop", "bio"), objectOf(unb64(unsignedAuth.response.split('.')[1]))["amr"])
+        flow.acceptPayment(unsignedAuth, PaymentStatus.CURRENT)
+    }
+
+    @Test
     fun browserRequestBindsOriginActorsAndDisjointScopesBeforeConsent() = runBlocking {
         val wallet = Vault().activated()
         wallet.beginPid(PidScenario.STANDARD)
@@ -331,7 +381,7 @@ class SyntheticFullGatewayTest {
         assertEquals(BROWSER_ORIGIN, browser.origin)
         assertEquals(BROWSER_INTERMEDIARY, browser.intermediary)
         assertEquals(RP_AUTHORITY, accepted.relyingParty)
-        assertEquals(PID_CLAIMS, browser.relyingPartyClaims + browser.intermediaryClaims)
+        assertEquals(PID_DISCLOSURE_CLAIMS, browser.relyingPartyClaims + browser.intermediaryClaims)
         assertTrue(browser.relyingPartyClaims.intersect(browser.intermediaryClaims).isEmpty())
         wallet.allowDisclosure(accepted.id, accepted.claims.keys)
 
@@ -465,6 +515,77 @@ class SyntheticFullGatewayTest {
             val bits = matrix.joinToString("") { row -> row.joinToString("") { if (it) "1" else "0" } }
             assertEquals(expected, digest(bits.toByteArray()))
         }
+    }
+
+    @Test
+    fun pinLockoutBlocksConfigureWithoutAndWithStoredPinAndPreservesFailureHistory() = runBlocking {
+        // Case 1: Lockout enforced on configurePaymentPin even when no PIN hash has been stored yet.
+        val unsetVault = Vault()
+        val unsetWallet = unsetVault.activated()
+        val unsetFlow = unsetWallet.full
+        assertFalse(unsetWallet.snapshot().hasPaymentPin)
+        val review = unsetFlow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        repeat(5) {
+            refuse(FullIssue.MISSING_FACTOR) { unsetFlow.authorizePayment(review, true, "111111".toCharArray(), false) }
+        }
+        refuse(FullIssue.PIN_LOCKED) { unsetFlow.authorizePayment(review, true, "111111".toCharArray(), false) }
+        // Bypass attempt: calling configurePaymentPin(null, newPin) while locked out must fail with PIN_LOCKED.
+        refuse(FullIssue.PIN_LOCKED) { unsetFlow.configurePaymentPin(null, "739204".toCharArray()) }
+        assertFalse(unsetWallet.snapshot().hasPaymentPin)
+        // After the 10-minute window expires, setup is permitted again.
+        unsetVault.clock.epoch += 600
+        unsetFlow.configurePaymentPin(null, "739204".toCharArray())
+        assertTrue(unsetWallet.snapshot().hasPaymentPin)
+
+        // Case 2: Lockout also blocks configurePaymentPin when a PIN hash is already configured (even with valid current PIN).
+        val review2 = unsetFlow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        repeat(5) {
+            refuse(FullIssue.MISSING_FACTOR) { unsetFlow.authorizePayment(review2, true, "222222".toCharArray(), false) }
+        }
+        refuse(FullIssue.PIN_LOCKED) { unsetFlow.authorizePayment(review2, true, "222222".toCharArray(), false) }
+        refuse(FullIssue.PIN_LOCKED) { unsetFlow.configurePaymentPin("739204".toCharArray(), "918273".toCharArray()) }
+
+        // Case 3: < 5 failures before initial setup are NOT wiped by initial configurePaymentPin(null, ...).
+        val freshVault = Vault()
+        val freshWallet = freshVault.activated()
+        val freshFlow = freshWallet.full
+        val review3 = freshFlow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        repeat(4) {
+            refuse(FullIssue.MISSING_FACTOR) { freshFlow.authorizePayment(review3, true, "000000".toCharArray(), false) }
+        }
+        freshFlow.configurePaymentPin(null, "739204".toCharArray())
+        assertEquals(4, freshVault.storage.load().wallet.full.paymentPinFailures.size)
+        // One more wrong PIN records the 5th failure, and the next attempt is immediately locked out.
+        refuse(FullIssue.MISSING_FACTOR) { freshFlow.authorizePayment(review3, true, "999999".toCharArray(), false) }
+        refuse(FullIssue.PIN_LOCKED) { freshFlow.authorizePayment(review3, true, "739204".toCharArray(), false) }
+    }
+
+    @Test
+    fun pinHashUses600000IterationsAndVerifiesLegacy100000IterationVault() = runBlocking {
+        val vault = Vault()
+        val wallet = vault.activated()
+        val flow = wallet.full
+        flow.configurePaymentPin(null, "739204".toCharArray())
+        val stored = requireNotNull(vault.storage.load().wallet.full.paymentPinHash)
+        assertEquals(600_000, stored.iterations)
+
+        // Verify a legacy vault record lacking the `iterations` field defaults to 100_000 and still verifies.
+        val legacySalt = ByteArray(16) { (it + 3).toByte() }
+        val legacyPin = "517283".toCharArray()
+        val spec = javax.crypto.spec.PBEKeySpec(legacyPin, legacySalt, 100_000, 256)
+        val legacyHash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        spec.clearPassword()
+        val loaded = vault.storage.load()
+        vault.storage.save(loaded.copy(wallet = loaded.wallet.copy(
+            full = loaded.wallet.full.copy(paymentPinHash = StoredPinHash(b64(legacySalt), b64(legacyHash), 100_000)),
+        )))
+        val reopened = vault.open().full
+        val review = reopened.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        val auth = reopened.authorizePayment(review, true, "517283".toCharArray(), false)
+        reopened.acceptPayment(auth, PaymentStatus.CURRENT)
+        // Changing PIN upgrades the stored hash to 600_000 iterations.
+        reopened.configurePaymentPin("517283".toCharArray(), "628394".toCharArray())
+        assertEquals(600_000, vault.storage.load().wallet.full.paymentPinHash?.iterations)
     }
 
     private suspend fun refuse(issue: FullIssue, operation: suspend () -> Unit) {

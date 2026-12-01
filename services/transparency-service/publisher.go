@@ -316,7 +316,7 @@ func (p *Publisher) beginOrFinishLocked(ctx context.Context, request PublishRequ
 		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
 	}
 	if verification.ManifestDigest != manifestDigest || releasewire.RequireDigest(verification.PreviousDigest) != nil {
-		return Head{}, fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable)
+		return Head{}, p.rejectPendingLocked(fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable))
 	}
 	if (!exists && (verification.PreviousDigest != zeroDigest || verification.Sequence != 0)) || (exists && (verification.PreviousDigest != current.ManifestDigest || verification.Sequence != current.Sequence+1)) {
 		return Head{}, p.rejectPendingLocked(ErrCASConflict)

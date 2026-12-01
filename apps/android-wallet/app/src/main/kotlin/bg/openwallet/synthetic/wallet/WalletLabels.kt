@@ -20,7 +20,8 @@ internal sealed interface FullFlowProblem {
 @StringRes
 internal fun FullFlowProblem.title(): Int = when (this) {
     is FullFlowProblem.Operation -> when (reason) {
-        FullIssue.MISSING_FACTOR, FullIssue.INVALID_PIN, FullIssue.PIN_LOCKED -> R.string.error_pin_title
+        FullIssue.MISSING_FACTOR -> R.string.error_device_auth_title
+        FullIssue.INVALID_PIN, FullIssue.PIN_LOCKED -> R.string.error_pin_title
         FullIssue.REQUEST_EXPIRED -> R.string.refusal_expired_title
         FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED,
         FullIssue.PEER_UNTRUSTED, FullIssue.PEER_REVOKED, FullIssue.PEER_REPLAY, FullIssue.PEER_QUOTA_EXCEEDED,

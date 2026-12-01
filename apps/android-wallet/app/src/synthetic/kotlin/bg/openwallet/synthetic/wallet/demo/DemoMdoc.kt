@@ -39,7 +39,7 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             item["elementIdentifier"] as String to item["elementValue"] as String
         }.toMap()
         require(claims.keys == expectedClaims)
-        return VerifiedMdoc(claims, verifiedAuth.validFrom, verifiedAuth.validUntil, verifiedAuth.holderJkt)
+        return VerifiedMdoc(claims, verifiedAuth.validFrom, verifiedAuth.validUntil, verifiedAuth.holderJkt, verifiedAuth.devicePublicKey)
     }
 
     fun presentSelective(
@@ -80,7 +80,13 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
         return DemoCbor.encode(deviceResponse)
     }
 
-    data class VerifiedMdoc(val claims: Map<String, String>, val from: Long, val until: Long, val holderJkt: String)
+    data class VerifiedMdoc(
+        val claims: Map<String, String>,
+        val from: Long,
+        val until: Long,
+        val holderJkt: String,
+        val devicePublicKey: PublicKey,
+    )
 
     private data class VerifiedIssuerAuth(
         val mso: Map<*, *>,
@@ -115,6 +121,7 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             expectedClaims: Set<String>,
             expectedNonce: String,
             expectedClientId: String,
+            now: Long,
         ): Map<String, String> {
             val response = DemoCbor.decode(presentationBytes) as Map<*, *>
             require(response["version"] == "1.0" && response["status"] == 0L)
@@ -123,7 +130,7 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             val document = documents.single() as Map<*, *>
             require(document["docType"] == expectedDocType)
             val issuerSigned = document["issuerSigned"] as Map<*, *>
-            val verifiedAuth = verifyIssuerAuth(issuerSigned["issuerAuth"], issuer, issuerRoot, expectedDocType)
+            val verifiedAuth = verifyIssuerAuth(issuerSigned["issuerAuth"], issuer, issuerRoot, expectedDocType, now)
 
             val namespace = issuerSigned["nameSpaces"] as Map<*, *>
             require(namespace.keys == setOf(expectedDocType))
@@ -170,6 +177,7 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             issuer: PublicKey,
             issuerRoot: ByteArray,
             expectedDocType: String,
+            now: Long? = null,
         ): VerifiedIssuerAuth {
             val auth = rawIssuerAuth as DemoCbor.Tag
             require(auth.number == 18)
@@ -193,8 +201,18 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             val validFrom = decodeDate(validity["validFrom"])
             val validUntil = decodeDate(validity["validUntil"])
             require(validFrom == decodeDate(validity["signed"]) && validFrom < validUntil)
-            leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validFrom)))
-            leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validUntil)))
+            val fromDate = java.util.Date.from(Instant.ofEpochSecond(validFrom))
+            val untilDate = java.util.Date.from(Instant.ofEpochSecond(validUntil))
+            root.checkValidity(fromDate)
+            root.checkValidity(untilDate)
+            leaf.checkValidity(fromDate)
+            leaf.checkValidity(untilDate)
+            if (now != null) {
+                require(now in validFrom until validUntil) { "mDoc credential is outside its validity window" }
+                val nowDate = java.util.Date(now * 1000L)
+                root.checkValidity(nowDate)
+                leaf.checkValidity(nowDate)
+            }
             val deviceKey = (mso["deviceKeyInfo"] as Map<*, *>)["deviceKey"] as Map<*, *>
             require(deviceKey[1L] == 2L && deviceKey[-1L] == 1L)
             val x = deviceKey[-2L] as ByteArray

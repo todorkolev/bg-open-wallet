@@ -23,7 +23,11 @@ import java.nio.file.Path
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+
+private const val MAX_BRIDGE_CONNECTIONS = 64
+private const val BRIDGE_SOCKET_TIMEOUT_MS = 30_000
 
 internal fun verifier() {
     val credentials = loadSyntheticPidRpAccess(material.resolve("rp-access.p12"))
@@ -64,24 +68,36 @@ internal fun verifier() {
         }
     })
     // Only the edge may forward client identity through the loopback bridge.
+    val bridgePermits = Semaphore(MAX_BRIDGE_CONNECTIONS)
     while (!ingress.isClosed) {
         val inbound = ingress.accept()
-        if (inbound.inetAddress != edge) {
-            inbound.close()
+        if (inbound.inetAddress != edge || !bridgePermits.tryAcquire()) {
+            runCatching { inbound.close() }
             continue
         }
-        Thread.startVirtualThread {
-            inbound.use { client ->
-                runCatching {
-                    Socket("127.0.0.1", service.port).use { target ->
-                        val upload = Thread.startVirtualThread {
-                            runCatching { client.getInputStream().transferTo(target.getOutputStream()); target.shutdownOutput() }
+        try {
+            inbound.soTimeout = BRIDGE_SOCKET_TIMEOUT_MS
+            Thread.startVirtualThread {
+                try {
+                    inbound.use { client ->
+                        runCatching {
+                            Socket("127.0.0.1", service.port).use { target ->
+                                target.soTimeout = BRIDGE_SOCKET_TIMEOUT_MS
+                                val upload = Thread.startVirtualThread {
+                                    runCatching { client.getInputStream().transferTo(target.getOutputStream()); target.shutdownOutput() }
+                                }
+                                try { target.getInputStream().transferTo(client.getOutputStream()) }
+                                finally { client.close(); upload.join() }
+                            }
                         }
-                        try { target.getInputStream().transferTo(client.getOutputStream()) }
-                        finally { client.close(); upload.join() }
                     }
+                } finally {
+                    bridgePermits.release()
                 }
             }
+        } catch (_: Throwable) {
+            bridgePermits.release()
+            runCatching { inbound.close() }
         }
     }
 }

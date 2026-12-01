@@ -1521,17 +1521,25 @@ private fun testRejectedValidationDoesNotAdvanceCrlRollbackState() {
         harness.onlineKey.publicKeySpki,
         NOW,
     )
+    val unauthenticatedHigh = forgedCrl(
+        harness,
+        number = BigInteger.TEN,
+        wrongSigner = true,
+    )
+    requireFinding(validateCrl(unauthenticatedHigh), "WRONG_CRL_SIGNATURE")
+
+    val lowerClean = forgedCrl(harness, number = BigInteger.ONE)
+    requireValid(validateCrl(lowerClean))
+    requireValid(validateCrl(lowerClean))
+
     val highRevoked = forgedCrl(
         harness,
         number = BigInteger.TWO,
         revokedSerial = certificate(issued.der()).serialNumber,
     )
     requireFinding(validateCrl(highRevoked), "REVOKED")
-
-    val lowerClean = forgedCrl(harness, number = BigInteger.ONE)
-    requireValid(validateCrl(lowerClean))
-    requireValid(validateCrl(lowerClean))
-    println("PROOF validator rollback head: rejected CRL 2 left no head; clean CRL 1 retry succeeded and then replayed")
+    requireFinding(validateCrl(lowerClean), "CRL_ROLLBACK")
+    println("PROOF validator rollback head: unauthenticated CRL 10 left no head; clean CRL 1 succeeded; authentic revoking CRL 2 advanced head and blocked rollback to CRL 1")
 }
 
 private fun testStaleCrlRefusesWithoutPresentationNetworkCall() {

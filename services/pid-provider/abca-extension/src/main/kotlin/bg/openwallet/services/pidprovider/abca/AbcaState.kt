@@ -58,12 +58,42 @@ fun interface AbcaMac {
     fun tags(artifact: String, key: String, purpose: String, domain: String, input: ByteArray, lookup: Boolean): List<ByteArray>
 }
 
-class PostgresAbcaState(private val database: DataSource) {
+class PostgresAbcaState(
+    private val database: DataSource,
+    private val maxActiveChallenges: Int = DEFAULT_MAX_ACTIVE_CHALLENGES,
+) {
     private val random = SecureRandom()
+
+    init {
+        require(maxActiveChallenges > 0) { "ABCA active challenge cap must be positive" }
+    }
 
     fun challenge(binding: AbcaBinding, holderSpkiSha256: String, now: Instant, teardown: Instant? = null): String {
         val value = encode(ByteArray(32).also(random::nextBytes))
-        write(binding, teardown) { connection ->
+        locked(binding) { connection ->
+            if (teardown != null) {
+                connection.prepareStatement("SELECT clock_timestamp() < ?").use { checkOpen ->
+                    checkOpen.setObject(1, teardown.atOffset(UTC))
+                    checkOpen.executeQuery().use { check(it.next() && it.getBoolean(1)) { "ABCA run is sealed" } }
+                }
+            }
+            connection.prepareStatement(
+                "DELETE FROM bgow_abca_challenge WHERE realm_id = ? AND client_id = ? AND expires_at <= ?",
+            ).use {
+                it.setString(1, binding.realmId)
+                it.setString(2, binding.clientId)
+                it.setObject(3, now.atOffset(UTC))
+                it.executeUpdate()
+            }
+            val active = connection.prepareStatement(
+                "SELECT count(*) FROM bgow_abca_challenge WHERE realm_id = ? AND client_id = ? AND expires_at > ?",
+            ).use {
+                it.setString(1, binding.realmId)
+                it.setString(2, binding.clientId)
+                it.setObject(3, now.atOffset(UTC))
+                it.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) }
+            }
+            check(active < maxActiveChallenges) { "ABCA_CHALLENGE_CAPACITY_EXCEEDED" }
             connection.prepareStatement(
                 "INSERT INTO bgow_abca_challenge (realm_id, client_id, digest, expires_at) VALUES (?, ?, ?, ?)",
             ).use {
@@ -180,6 +210,7 @@ class PostgresAbcaState(private val database: DataSource) {
     }
 
     private companion object {
+        const val DEFAULT_MAX_ACTIVE_CHALLENGES = 4096
         val stateTables = listOf("bgow_abca_challenge", "bgow_abca_client_status")
     }
 

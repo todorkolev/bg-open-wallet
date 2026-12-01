@@ -43,8 +43,12 @@ public protocol WalletFlowGateway: Sendable {
     func beginPayment(type: PaymentType, scenario: PaymentScenario) async throws -> PaymentReview
     func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
                           unsignedConfirmed: Bool) async throws -> PaymentAuthorization
+    func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
+                                  authorization: WalletDeviceEvidence,
+                                  unsignedConfirmed: Bool) async throws -> PaymentAuthorization
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome
     func cancelPayment(reviewID: String) async throws
+    func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws
     func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws
     func beginSecondDevice() async throws -> SecondDeviceEnrollment
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws
@@ -93,9 +97,20 @@ public extension WalletFlowGateway {
     func beginPayment(type: PaymentType, scenario: PaymentScenario) async throws -> PaymentReview { throw WalletIssue.liveUnavailable }
     func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
                           unsignedConfirmed: Bool) async throws -> PaymentAuthorization { throw WalletIssue.liveUnavailable }
+    func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
+                                  authorization: WalletDeviceEvidence,
+                                  unsignedConfirmed: Bool) async throws -> PaymentAuthorization { throw WalletIssue.liveUnavailable }
+    func confirmPaymentWithDevice(review: PaymentReview, authKind: PaymentDeviceAuthKind,
+                                  authorization: WalletDeviceEvidence) async throws -> PaymentAuthorization {
+        try await confirmPaymentWithDevice(review: review, authKind: authKind,
+                                           authorization: authorization, unsignedConfirmed: false)
+    }
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome { throw WalletIssue.liveUnavailable }
     func cancelPayment(reviewID: String) async throws { throw WalletIssue.liveUnavailable }
-    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws { throw WalletIssue.liveUnavailable }
+    func configurePaymentPIN(currentPIN: Data?, newPIN: Data, authorization: WalletDeviceEvidence?) async throws { throw WalletIssue.liveUnavailable }
+    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws {
+        try await configurePaymentPIN(currentPIN: currentPIN, newPIN: newPIN, authorization: nil)
+    }
     func beginSecondDevice() async throws -> SecondDeviceEnrollment { throw WalletIssue.liveUnavailable }
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws { throw WalletIssue.liveUnavailable }
     func cancelSecondDevice(challenge: String) async {}
@@ -676,10 +691,8 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         var offer = try await request(.membership, path: "/credential-offer", body: CanonicalJSON.encode(["mode": mode.rawValue]))
         defer { offer.eraseWalletBytes() }
         let offerFields = try parseResponse(offer)
-        if let offeredIssuer = offerFields["credential_issuer"] {
-            guard offeredIssuer as? String == "https://" + issuer.authority else {
-                throw LiveWalletError.unexpectedResponse
-            }
+        guard offerFields["credential_issuer"] as? String == "https://" + issuer.authority else {
+            throw LiveWalletError.unexpectedResponse
         }
         let nonce = try parseResponse(await request(.membership, path: "/nonce", body: Data()))
         let proofs = try await membership.authorize(offer: offer, nonce: CanonicalJSON.string(nonce, "c_nonce"), mode: mode)
@@ -900,10 +913,8 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
               claims["member"] == nil
         else { throw WalletIssue.invalidSignature }
         let nowEpoch = Int(now.timeIntervalSince1970)
-        if claims["exp"] != nil {
-            let exp = try CanonicalJSON.integer(claims, "exp")
-            guard nowEpoch < exp else { throw WalletIssue.requestExpired }
-        }
+        let exp = try CanonicalJSON.integer(claims, "exp")
+        guard nowEpoch < exp else { throw WalletIssue.requestExpired }
         if claims["iat"] != nil {
             let iat = try CanonicalJSON.integer(claims, "iat")
             guard iat <= nowEpoch + 5 else { throw WalletIssue.invalidSignature }
@@ -986,15 +997,14 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         try WalletEncoding.requireVisibleASCII(accessToken, bytes: 1...16_384, field: "access token")
         try WalletEncoding.requireVisibleASCII(dpop, bytes: 1...32_768, field: "DPoP proof")
         let parts = dpop.split(separator: ".", omittingEmptySubsequences: false)
-        if parts.count == 3 {
-            let payload = try CanonicalJSON.parseObject(
-                WalletEncoding.decodeBase64URL(String(parts[1]), field: "DPoP payload"),
-                field: "DPoP payload"
-            )
-            guard (try? CanonicalJSON.string(payload, "htm")) == "POST",
-                  (try? CanonicalJSON.string(payload, "htu")) == expectedHtu
-            else { throw LiveWalletError.authorizationRequired }
-        }
+        guard parts.count == 3 else { throw LiveWalletError.authorizationRequired }
+        let payload = try CanonicalJSON.parseObject(
+            WalletEncoding.decodeBase64URL(String(parts[1]), field: "DPoP payload"),
+            field: "DPoP payload"
+        )
+        guard (try? CanonicalJSON.string(payload, "htm")) == "POST",
+              (try? CanonicalJSON.string(payload, "htu")) == expectedHtu
+        else { throw LiveWalletError.authorizationRequired }
         return ["Authorization": "DPoP " + accessToken, "DPoP": dpop]
     }
 

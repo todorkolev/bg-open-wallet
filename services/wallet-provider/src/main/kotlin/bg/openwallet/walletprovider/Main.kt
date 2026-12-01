@@ -22,7 +22,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class HttpKeyOperations(
     private val baseUri: URI,
     private val bearerToken: String,
-    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+    private val client: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(2))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
 ) : KeyOperations {
     override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
         val requestBody = Json.objectOf(
@@ -36,9 +39,19 @@ class HttpKeyOperations(
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
             .build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+        val response = try {
+            client.send(
+                request,
+                HttpResponse.BodyHandler {
+                    HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), 16_384L)
+                },
+            )
+        } catch (_: Exception) {
+            throw WalletProviderException("WUA_SIGNING_FAILED")
+        }
         if (response.statusCode() != 200) throw WalletProviderException("WUA_SIGNING_FAILED")
-        val body = Json.parse(response.body()) as? JsonValue.Object ?: throw WalletProviderException("WUA_SIGNING_FAILED")
+        val body = Json.parse(response.body().toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+            ?: throw WalletProviderException("WUA_SIGNING_FAILED")
         return Encoding.decodeBase64Url(body.string("signature"))
     }
 
@@ -51,7 +64,10 @@ class HttpKeyOperations(
 }
 
 class HttpSyntheticNotificationSink(
-    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+    private val client: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(2))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
 ) : SyntheticNotificationSink {
     override val endpoint: URI = WalletLifecycleService.SYNTHETIC_MAILBOX_ENDPOINT
     override val boundary: String = WalletLifecycleService.SYNTHETIC_NOTIFICATION_BOUNDARY

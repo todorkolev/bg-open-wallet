@@ -1,14 +1,18 @@
 # Hold the shared host lock for lifecycle commands. The stopped owner container
 # reserves the fixed Compose project on the selected daemon for the whole run.
 umask 077
-lock_path=/tmp/bgow-demo-stack.lock
+lock_dir="${XDG_RUNTIME_DIR:-$HOME/.cache}/bgow-demo-stack"
+mkdir -m 0700 -p -- "$lock_dir"
+[[ -d $lock_dir && ! -L $lock_dir && -O $lock_dir ]]
+chmod 0700 -- "$lock_dir"
+lock_path="$lock_dir/demo-stack.lock"
 if [[ ! -e $lock_path ]]; then
-  lock_candidate=$(mktemp /tmp/bgow-demo-stack.lock.XXXXXX)
-  chmod 0644 "$lock_candidate"
+  lock_candidate=$(mktemp "$lock_dir/demo-stack.lock.XXXXXX")
+  chmod 0600 -- "$lock_candidate"
   ln -T -- "$lock_candidate" "$lock_path" 2>/dev/null || true
-  rm -- "$lock_candidate"
+  rm -f -- "$lock_candidate"
 fi
-[[ -f $lock_path && ! -L $lock_path ]]
+[[ -f $lock_path && ! -L $lock_path && -O $lock_path ]]
 exec 9<"$lock_path"
 flock 9
 

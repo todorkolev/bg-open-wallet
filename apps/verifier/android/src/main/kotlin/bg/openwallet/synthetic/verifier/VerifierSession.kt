@@ -63,20 +63,8 @@ internal class VerifierSession : ViewModel() {
         current.value = exchange.copy(working = true)
         viewModelScope.launch {
             val check = withContext(Dispatchers.IO) {
-                try {
-                    activeVerifier().check(exchange.fixture) { stage ->
-                        current.update { state -> (state as? VerifierScreen.Exchange)?.copy(stage = stage) ?: state }
-                    }
-                } catch (_: GeneralSecurityException) {
-                    failedExchange()
-                } catch (_: IllegalArgumentException) {
-                    failedExchange()
-                } catch (_: IllegalStateException) {
-                    failedExchange()
-                } catch (_: java.io.IOException) {
-                    failedExchange()
-                } catch (_: java.security.ProviderException) {
-                    failedExchange()
+                executeExchange(exchange.fixture, ::activeVerifier) { stage ->
+                    current.update { state -> (state as? VerifierScreen.Exchange)?.copy(stage = stage) ?: state }
                 }
             }
             diagnostics.admit(when (check.outcome) {
@@ -86,6 +74,33 @@ internal class VerifierSession : ViewModel() {
             current.value = VerifierScreen.Result(check)
             resultDeadlineRealtimeMs = android.os.SystemClock.elapsedRealtime() + 15 * 60 * 1000L
             scheduleResultExpiry()
+        }
+    }
+
+    internal fun executeExchange(
+        fixture: ProximityFixture,
+        prepare: () -> SyntheticProximityVerifier,
+        onStage: (ExchangeStage) -> Unit,
+    ): CompletedCheck {
+        var sessionStarted = false
+        var lastStage = (current.value as? VerifierScreen.Exchange)?.stage ?: ExchangeStage.WAITING
+        return try {
+            val verifier = prepare()
+            sessionStarted = true
+            verifier.check(fixture) { stage ->
+                lastStage = stage
+                onStage(stage)
+            }
+        } catch (_: GeneralSecurityException) {
+            failedExchange(lastStage, sessionStarted)
+        } catch (_: IllegalArgumentException) {
+            failedExchange(lastStage, sessionStarted)
+        } catch (_: IllegalStateException) {
+            failedExchange(lastStage, sessionStarted)
+        } catch (_: java.io.IOException) {
+            failedExchange(lastStage, sessionStarted)
+        } catch (_: java.security.ProviderException) {
+            failedExchange(lastStage, sessionStarted)
         }
     }
 
@@ -116,9 +131,10 @@ internal class VerifierSession : ViewModel() {
         current.value = VerifierScreen.Home(exchange?.fixture ?: ProximityFixture.ADULT)
     }
 
-    private fun failedExchange() = CompletedCheck(
+    private fun failedExchange(stage: ExchangeStage, sessionStarted: Boolean) = CompletedCheck(
         CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
-        (current.value as? VerifierScreen.Exchange)?.stage ?: ExchangeStage.WAITING,
-        sessionBytesErased = false,
+        stage,
+        // Only report an erasure failure when a proximity session actually started and may have held live session bytes.
+        sessionBytesErased = !sessionStarted,
     )
 }

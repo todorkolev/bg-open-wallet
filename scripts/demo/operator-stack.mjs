@@ -78,7 +78,9 @@ function operatorIndex(response, port, requestedLang) {
   });
 }
 
-function operatorEdge(peers, modules) {
+const MAX_LOGIN_BODY_BYTES = 16_384;
+
+export function operatorEdge(peers, modules) {
   const edge = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (incoming, response) => {
     const { port } = edge.address();
     const raw = incoming.url ?? "";
@@ -99,19 +101,34 @@ function operatorEdge(peers, modules) {
     delete headers["x-forwarded-for"];
     delete headers.forwarded;
     if (headers.origin !== undefined) headers.origin = headers.origin === operatorOrigin(id, port) ? config.origin : "null";
+    const expectedOidcPrefix = peers.origin() + peers.oidcPath + "?";
     const authorizationUrl = location => `http://${HOST}:${port}/oidc/auth${new URL(location).search}`;
     const peer = httpRequest({ hostname: HOST, port: modules.get(id), method: incoming.method,
       path: raw, headers, timeout: 10_000 }, async upstream => {
       const outgoing = { ...upstream.headers };
-      if (outgoing.location?.startsWith(peers.origin() + peers.oidcPath + "?")) {
+      if (outgoing.location?.startsWith(expectedOidcPrefix)) {
         outgoing.location = authorizationUrl(outgoing.location);
       }
       if (url.pathname === config.auth + "/login" && upstream.statusCode === 200) {
         try {
           const chunks = [];
-          for await (const chunk of upstream) chunks.push(chunk);
-          const data = JSON.parse(Buffer.concat(chunks));
+          let total = 0;
+          for await (const chunk of upstream) {
+            total += chunk.length;
+            if (total > MAX_LOGIN_BODY_BYTES) {
+              upstream.destroy();
+              throw new Error("Operator login response exceeded limit");
+            }
+            chunks.push(chunk);
+          }
+          const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (typeof data?.authorizationUrl !== "string" || !data.authorizationUrl.startsWith(expectedOidcPrefix)) {
+            throw new Error("Unexpected operator authorizationUrl");
+          }
           const body = JSON.stringify({ authorizationUrl: authorizationUrl(data.authorizationUrl) });
+          delete outgoing["transfer-encoding"];
+          delete outgoing["content-encoding"];
+          delete outgoing["content-length"];
           outgoing["content-length"] = Buffer.byteLength(body);
           response.writeHead(200, outgoing).end(body);
         } catch {

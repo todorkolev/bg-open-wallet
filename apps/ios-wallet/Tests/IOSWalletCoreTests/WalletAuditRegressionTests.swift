@@ -227,7 +227,12 @@ private final class CapturedPresentation: @unchecked Sendable {
         let decrypted = try decryptAuditPresentation(wire, recipient: captured.recipient)
         #expect(consent.claims.mapValues { $0.displayValue(locale: locale) } == decrypted)
         let pid = try #require(model.state.snapshot.documents.first)
-        #expect(model.state.snapshot.documentClaims[pid.id] == consent.claims)
+        let fullPIDClaims = try #require(model.state.snapshot.documentClaims[pid.id])
+        #expect(Set(fullPIDClaims.keys) == DemoPIDIssuer.allClaims)
+        #expect(Set(consent.claims.keys) == DemoPIDIssuer.disclosureClaims)
+        for (key, value) in consent.claims {
+            #expect(fullPIDClaims[key] == value)
+        }
     }
 
     let pid = try #require(await gateway.snapshot().documents.first)

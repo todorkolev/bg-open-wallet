@@ -220,6 +220,20 @@ data class TerminalResult(
     val state: UnitState,
 ) : Serializable
 
+private const val DOWNSTREAM_RECEIPT_DOMAIN = "BGOW_DOWNSTREAM_RECEIPT_V1"
+private const val REPLACEMENT_RECEIPT_DOMAIN = "BGOW_REPLACEMENT_RECEIPT_V1"
+
+internal fun requireNoReceiptControlChars(value: String, field: String) {
+    if (value.any { it == '\n' || it == '\r' || it == '\u0000' }) {
+        throw IllegalArgumentException("control character in $field")
+    }
+}
+
+private fun frameAuthenticatedFields(domain: String, fields: List<String>): ByteArray =
+    (listOf(domain) + fields).joinToString(separator = "\n") { field ->
+        "${field.toByteArray(StandardCharsets.UTF_8).size}:$field"
+    }.toByteArray(StandardCharsets.UTF_8)
+
 class AuthenticatedDownstreamReceipt(
     val receiptId: String,
     val commandId: String,
@@ -228,10 +242,17 @@ class AuthenticatedDownstreamReceipt(
     val observedAt: Instant,
     mac: ByteArray,
 ) {
+    init {
+        requireNoReceiptControlChars(receiptId, "receiptId")
+        requireNoReceiptControlChars(commandId, "commandId")
+        requireNoReceiptControlChars(subject, "subject")
+    }
     private val macBytes = mac.copyOf()
     val mac: ByteArray get() = macBytes.copyOf()
-    internal fun authenticatedBytes(): ByteArray =
-        "$receiptId\n$commandId\n${kind.name}\n$subject\n$observedAt".toByteArray(StandardCharsets.UTF_8)
+    internal fun authenticatedBytes(): ByteArray = frameAuthenticatedFields(
+        DOWNSTREAM_RECEIPT_DOMAIN,
+        listOf(receiptId, commandId, kind.name, subject, observedAt.toString()),
+    )
 }
 
 class AuthenticatedReplacementReceipt(
@@ -252,16 +273,55 @@ class AuthenticatedReplacementReceipt(
     val kas: List<StatusIndexRef> = kas.toList()
     val approvedKeys: Set<AccountApprovedPublicKey> = approvedKeys.toSet()
     val approvedAttestations: Set<AccountApprovedAttestation> = approvedAttestations.toSet()
+    init {
+        requireNoReceiptControlChars(receiptId, "receiptId")
+        requireNoReceiptControlChars(accountHandle, "accountHandle")
+        requireNoReceiptControlChars(predecessorUnitHandle, "predecessorUnitHandle")
+        requireNoReceiptControlChars(successorUnitHandle, "successorUnitHandle")
+        requireNoReceiptControlChars(issuer, "issuer")
+        requireNoReceiptControlChars(pidReissuanceReference, "pidReissuanceReference")
+        requireNoReceiptControlChars(wia.uri, "wia.uri")
+        this.kas.forEach { requireNoReceiptControlChars(it.uri, "ka.uri") }
+        this.approvedKeys.forEach {
+            requireNoReceiptControlChars(it.handle, "approvedKey.handle")
+            requireNoReceiptControlChars(it.publicJwk, "approvedKey.publicJwk")
+        }
+        this.approvedAttestations.forEach {
+            requireNoReceiptControlChars(it.reference, "approvedAttestation.reference")
+            requireNoReceiptControlChars(it.keyHandle, "approvedAttestation.keyHandle")
+        }
+        replacementBinding?.let { requireNoReceiptControlChars(it, "replacementBinding") }
+    }
     private val macBytes = mac.copyOf()
     val mac: ByteArray get() = macBytes.copyOf()
-    internal fun authenticatedBytes(): ByteArray = listOf(
-        receiptId, accountHandle, predecessorUnitHandle, successorUnitHandle, issuer, pidReissuanceReference,
-        wia.identity(), kas.joinToString(",", transform = StatusIndexRef::identity),
-        approvedKeys.sortedBy(AccountApprovedPublicKey::handle).joinToString(",") { "${it.handle}=${it.publicJwk}" },
-        approvedAttestations.sortedBy(AccountApprovedAttestation::reference).joinToString(",") { "${it.reference}=${it.keyHandle}" },
-        observedAt.toString(),
-        replacementBinding.orEmpty(),
-    ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+    internal fun authenticatedBytes(): ByteArray = frameAuthenticatedFields(
+        REPLACEMENT_RECEIPT_DOMAIN,
+        buildList {
+            add(receiptId)
+            add(accountHandle)
+            add(predecessorUnitHandle)
+            add(successorUnitHandle)
+            add(issuer)
+            add(pidReissuanceReference)
+            add(wia.identity())
+            add(kas.size.toString())
+            kas.forEach { add(it.identity()) }
+            val sortedKeys = approvedKeys.sortedBy(AccountApprovedPublicKey::handle)
+            add(sortedKeys.size.toString())
+            sortedKeys.forEach {
+                add(it.handle)
+                add(it.publicJwk)
+            }
+            val sortedAttestations = approvedAttestations.sortedBy(AccountApprovedAttestation::reference)
+            add(sortedAttestations.size.toString())
+            sortedAttestations.forEach {
+                add(it.reference)
+                add(it.keyHandle)
+            }
+            add(observedAt.toString())
+            add(replacementBinding.orEmpty())
+        },
+    )
 }
 
 class ReplacementBootstrap(
@@ -554,6 +614,7 @@ class WalletLifecycleService internal constructor(
         if (updated !== snapshot) saveSnapshot(updated)
     }
 
+    @Synchronized
     internal fun registerActivatedUnit(unit: UnitRecord) {
         val snapshot = loadSnapshot()
         val updated = snapshot.registerActivated(unit)

@@ -100,6 +100,8 @@ class SuppliedAttachment(
 
     fun content(): ByteArray = storedContent.clone()
     fun metadata(): Map<String, String> = storedMetadata.toMap()
+    internal fun contentSize(): Int = storedContent.size
+    internal fun metadataEntries(): Set<Map.Entry<String, String>> = storedMetadata.entries
 }
 
 data class SyntheticSupportNotice(
@@ -602,6 +604,19 @@ class SyntheticSupportReporting(
     }
 
     private fun enforceAllowlistAndSize(request: SubmissionRequest) {
+        var size = 0L
+        for (field in request.fields) {
+            size += utf8ByteLength(field.value)
+            if (size > MAX_SUPPORT_PAYLOAD_BYTES) throw RequestRefused(SupportRefusal.OVERSIZE)
+        }
+        for (attachment in request.attachments) {
+            size += attachment.contentSize().toLong()
+            if (size > MAX_SUPPORT_PAYLOAD_BYTES) throw RequestRefused(SupportRefusal.OVERSIZE)
+            for ((key, value) in attachment.metadataEntries()) {
+                size += utf8ByteLength(key) + utf8ByteLength(value)
+                if (size > MAX_SUPPORT_PAYLOAD_BYTES) throw RequestRefused(SupportRefusal.OVERSIZE)
+            }
+        }
         val submittedFieldIds = request.fields.map { it.id }
         val submittedAttachmentIds = request.attachments.map { it.id }
         if (submittedFieldIds.size != submittedFieldIds.toSet().size ||
@@ -657,14 +672,6 @@ class SyntheticSupportReporting(
         if (previewDigest(request.fields, request.attachments) != request.preview.digest) {
             throw RequestRefused(SupportRefusal.HIDDEN_ATTACHMENT)
         }
-        val size = request.fields.sumOf { it.value.toByteArray(Charsets.UTF_8).size.toLong() } +
-            request.attachments.sumOf { attachment ->
-                attachment.content().size.toLong() +
-                    attachment.metadata().entries.sumOf { (key, value) ->
-                        key.toByteArray(Charsets.UTF_8).size.toLong() + value.toByteArray(Charsets.UTF_8).size.toLong()
-                    }
-            }
-        if (size > MAX_SUPPORT_PAYLOAD_BYTES) throw RequestRefused(SupportRefusal.OVERSIZE)
     }
 
     private fun syntheticMalwareScan(request: SubmissionRequest) {
@@ -764,10 +771,6 @@ class SyntheticSupportReporting(
     }
 }
 
-private val redactablePatterns = listOf(
-    Regex("(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}"),
-)
-
 private val prohibitedContentPatterns = listOf(
     Regex("(?i)(password|api[_-]?key|access[_-]?token)\\s*[:=]\\s*\\S+"),
     Regex("(?i)authorization\\s*:\\s*bearer\\s+[A-Za-z0-9._~+/-]+"),
@@ -775,12 +778,74 @@ private val prohibitedContentPatterns = listOf(
     Regex("(?i)(recovery|seed)\\s+(phrase|words?)\\s*[:=]"),
 )
 
-private fun redactText(value: String): String {
-    var redacted = value
-    redactablePatterns.forEach { pattern ->
-        redacted = pattern.replace(redacted, "[REDACTED]")
+private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
+private fun isAsciiDigit(c: Char): Boolean = c in '0'..'9'
+private fun isEmailLocalChar(c: Char): Boolean =
+    isAsciiLetter(c) || isAsciiDigit(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'
+private fun isEmailDomainChar(c: Char): Boolean =
+    isAsciiLetter(c) || isAsciiDigit(c) || c == '.' || c == '-'
+
+private fun utf8ByteLength(value: String): Long {
+    var bytes = 0L
+    var index = 0
+    while (index < value.length) {
+        val codePoint = value.codePointAt(index)
+        bytes += when {
+            codePoint <= 0x7F -> 1L
+            codePoint <= 0x7FF -> 2L
+            codePoint <= 0xFFFF -> 3L
+            else -> 4L
+        }
+        index += Character.charCount(codePoint)
     }
-    return redacted
+    return bytes
+}
+
+internal fun redactText(value: String): String {
+    var searchFrom = 0
+    var lastCopied = 0
+    var builder: StringBuilder? = null
+    while (searchFrom < value.length) {
+        val at = value.indexOf('@', searchFrom)
+        if (at < 0) break
+        var localStart = at
+        while (localStart > lastCopied && isEmailLocalChar(value[localStart - 1])) {
+            localStart--
+        }
+        var domainEnd = at + 1
+        while (domainEnd < value.length && isEmailDomainChar(value[domainEnd])) {
+            domainEnd++
+        }
+        var matchEnd = -1
+        if (localStart < at && domainEnd > at + 1) {
+            var dot = domainEnd - 1
+            while (dot > at + 1) {
+                if (value[dot] == '.' && dot + 2 < domainEnd &&
+                    isAsciiLetter(value[dot + 1]) && isAsciiLetter(value[dot + 2])
+                ) {
+                    var tldEnd = dot + 3
+                    while (tldEnd < domainEnd && isAsciiLetter(value[tldEnd])) {
+                        tldEnd++
+                    }
+                    matchEnd = tldEnd
+                    break
+                }
+                dot--
+            }
+        }
+        if (matchEnd > 0) {
+            val out = builder ?: StringBuilder(value.length).also { builder = it }
+            out.append(value, lastCopied, localStart)
+            out.append("[REDACTED]")
+            lastCopied = matchEnd
+            searchFrom = matchEnd
+        } else {
+            searchFrom = domainEnd.coerceAtLeast(at + 1)
+        }
+    }
+    val out = builder ?: return value
+    out.append(value, lastCopied, value.length)
+    return out.toString()
 }
 
 private fun containsProhibitedContent(value: String): Boolean =

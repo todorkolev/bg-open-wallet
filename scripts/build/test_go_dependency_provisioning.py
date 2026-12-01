@@ -211,10 +211,10 @@ class GoDependencyShellTest(unittest.TestCase):
         self.shell = SHELL_PATH.read_text(encoding="utf-8")
 
     def test_go_work_sum_coordinates_are_derived_before_workspace_listing(self) -> None:
-        derive = self.shell.index('workspace_coordinates="$(awk')
+        derive = self.shell.index("mapfile -t workspace_coordinates < <(awk")
         self.assertIn("go.work.sum", self.shell[derive : self.shell.index("\n", derive)])
         self.assertLess(derive, self.shell.index("go list -m all"))
-        self.assertLess(derive, self.shell.index("go mod download $workspace_coordinates"))
+        self.assertLess(derive, self.shell.index('go mod download -- "${workspace_coordinates[@]}"'))
 
     def test_fetch_never_downloads_all_or_without_a_coordinate(self) -> None:
         downloads = [
@@ -224,12 +224,12 @@ class GoDependencyShellTest(unittest.TestCase):
         ]
         self.assertEqual(2, len(downloads))
         for line in downloads:
-            self.assertRegex(line, r"go mod download \$[a-z_]+\)?$")
+            self.assertRegex(line, r'go mod download -- "\$\{[a-z_]+\[@\]\}"\)?$')
         self.assertNotRegex(self.shell, r"(?m)go mod download[ \t]*(all\b|;|\||\)|$)")
 
     def test_fetch_reads_only_staged_descriptors_and_verifies_before_volume_creation(self) -> None:
         stage = self.shell.index('cp "$repository_root/go.work.sum" "$staging_dir/source/"')
-        fetch = self.shell.index("go mod download $workspace_coordinates")
+        fetch = self.shell.index('go mod download -- "${workspace_coordinates[@]}"')
         verify = self.shell.index('python3 -B "$script_dir/provision_go_dependencies.py" verify')
         create = self.shell.index("docker volume create")
         reverify = self.shell.rindex("\nverify_volume\n")

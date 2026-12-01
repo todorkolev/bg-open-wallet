@@ -10,6 +10,9 @@ import bg.openwallet.synthetic.wallet.objectOf
 import bg.openwallet.synthetic.wallet.reference
 import bg.openwallet.synthetic.wallet.sha
 import bg.openwallet.synthetic.wallet.unb64
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -25,7 +28,8 @@ internal val PAYMENT_PARTY = HistoryParty(
 )
 private const val MODE = "direct_post.jwt"
 private const val CATEGORY = "sca"
-private const val PIN_PBKDF2_ITERATIONS = 100_000
+internal const val LEGACY_PIN_PBKDF2_ITERATIONS = 100_000
+internal const val PIN_PBKDF2_ITERATIONS = 600_000
 private const val PIN_KEY_BITS = 256
 
 internal class DemoPin(
@@ -42,15 +46,18 @@ internal class DemoPin(
 
     fun configure(currentPin: CharArray?, newPin: CharArray) {
         try {
+            val attemptAt = now()
+            val failures = loadFailures().filter { it > attemptAt - 600 }
+            requireFull(failures.size < 5, FullIssue.PIN_LOCKED)
             requireFull(newPin.size == 6 && newPin.all { it in '0'..'9' }, FullIssue.INVALID_PIN)
             if (loadPinHash() != null) {
                 requireFull(currentPin != null, FullIssue.MISSING_FACTOR)
                 check(requireNotNull(currentPin))
             }
             val salt = OsCsprng.next(16)
-            val derived = derive(newPin, salt)
+            val derived = derive(newPin, salt, PIN_PBKDF2_ITERATIONS)
             try {
-                savePinHash(StoredPinHash(b64(salt), b64(derived)))
+                savePinHash(StoredPinHash(b64(salt), b64(derived), PIN_PBKDF2_ITERATIONS))
             } finally {
                 derived.fill(0)
             }
@@ -68,7 +75,7 @@ internal class DemoPin(
             val stored = loadPinHash()
             val valid = if (stored != null) {
                 val expectedHash = unb64(stored.hash)
-                val supplied = derive(pin, unb64(stored.salt))
+                val supplied = derive(pin, unb64(stored.salt), stored.iterations)
                 try {
                     MessageDigest.isEqual(supplied, expectedHash)
                 } finally {
@@ -93,8 +100,8 @@ internal class DemoPin(
         }
     }
 
-    private fun derive(pin: CharArray, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin, salt, PIN_PBKDF2_ITERATIONS, PIN_KEY_BITS)
+    private fun derive(pin: CharArray, salt: ByteArray, iterations: Int = PIN_PBKDF2_ITERATIONS): ByteArray {
+        val spec = PBEKeySpec(pin, salt, iterations, PIN_KEY_BITS)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {
@@ -103,8 +110,19 @@ internal class DemoPin(
     }
 
     private fun legacyFingerprint(salt: ByteArray, pin: CharArray): ByteArray {
-        val bytes = ByteArray(pin.size) { pin[it].code.toByte() }
-        return try { sha(salt + bytes) } finally { bytes.fill(0) }
+        val encoder = StandardCharsets.UTF_8.newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val buffer = encoder.encode(CharBuffer.wrap(pin))
+        val bytes = ByteArray(buffer.remaining())
+        try {
+            buffer.get(bytes)
+            val combined = salt + bytes
+            return try { sha(combined) } finally { combined.fill(0) }
+        } finally {
+            bytes.fill(0)
+            if (buffer.hasArray()) buffer.array().fill(0)
+        }
     }
 }
 
@@ -126,7 +144,14 @@ internal class DemoPayment(
     private var response: Response? = null
 
     private data class Pending(val review: PaymentReview, val hash: String, val nonce: String, val expires: Long)
-    private data class Response(val id: String, val jti: String, val hash: String, val nonce: String, val expires: Long)
+    private data class Response(
+        val id: String,
+        val jti: String,
+        val hash: String,
+        val nonce: String,
+        val expires: Long,
+        val amr: List<String>,
+    )
 
     fun start(type: PaymentType, scenario: PaymentScenario): PaymentReview {
         clear()
@@ -169,7 +194,7 @@ internal class DemoPayment(
             pinVerifier.check(pin)
             val jti = reference()
             active = null
-            val bound = Response(review.id, jti, request.hash, request.nonce, request.expires)
+            val bound = Response(review.id, jti, request.hash, request.nonce, request.expires, listOf("pop", "pin"))
             response = bound
             return PaymentAuthorization(possession.sign(responseClaims(bound)))
         } catch (refusal: FullRefusal) {
@@ -178,6 +203,33 @@ internal class DemoPayment(
             }
             throw refusal
         } finally { pin.fill('0') }
+    }
+
+    fun confirmWithDevice(
+        review: PaymentReview,
+        hasPossession: Boolean,
+        authKind: PaymentDeviceAuthKind,
+        allowUnsigned: Boolean,
+    ): PaymentAuthorization {
+        try {
+            val request = active ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+            requireFull(now() < request.expires, FullIssue.REQUEST_EXPIRED)
+            requireFull(request.review == review && request.hash == transactionHash(review.type, review.payload), FullIssue.ALTERED_PAYMENT)
+            requireFull(!review.unsigned || allowUnsigned, FullIssue.UNSIGNED_CONFIRMATION_REQUIRED)
+            requireFull(hasPossession, FullIssue.MISSING_FACTOR)
+            val amr = listOf("pop", authKind.amrValue)
+            requireFull(amr.size == 2 && amr[0] != amr[1], FullIssue.MISSING_FACTOR)
+            val jti = reference()
+            active = null
+            val bound = Response(review.id, jti, request.hash, request.nonce, request.expires, amr)
+            response = bound
+            return PaymentAuthorization(possession.sign(responseClaims(bound)))
+        } catch (refusal: FullRefusal) {
+            if (refusal.issue != FullIssue.MISSING_FACTOR && refusal.issue != FullIssue.UNSIGNED_CONFIRMATION_REQUIRED) {
+                active = null
+            }
+            throw refusal
+        }
     }
 
     fun accept(token: PaymentAuthorization, status: PaymentStatus, replay: Map<String, Long>, consume: (Map<String, Long>) -> Unit) {
@@ -202,7 +254,7 @@ internal class DemoPayment(
 
     private fun responseClaims(response: Response) = mapOf(
         "aud" to PAYMENT_PARTY.contact, "nonce" to response.nonce, "response_mode" to MODE,
-        "jti" to response.jti, "amr" to listOf("pop", "pin"), "transaction_id" to response.id,
+        "jti" to response.jti, "amr" to response.amr, "transaction_id" to response.id,
         "transaction_data_hashes" to listOf(response.hash), "exp" to response.expires,
     )
 

@@ -32,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -316,19 +317,24 @@ internal fun WalletApp(
                                     modifier, wallet, ::showActivation, ::issue,
                                     { detail = it; open(WalletScreen.DOCUMENT) }, { open(WalletScreen.FULL_HUB) },
                                 )
-                                WalletScreen.DOCUMENT -> wallet.credentials.firstOrNull { it.id == detail }?.let { item ->
-                                    val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
-                                    CredentialDetailScreen(
-                                        modifier = modifier,
-                                        item = item,
-                                        ageCredential = ageCredential,
-                                        busy = session.busy,
-                                        onAgeCheck = { openFull(FullDestination.PREDICATE, WalletScreen.DOCUMENT) },
-                                        onReplenishAge = { session.run { issueProofOfAge() } },
-                                        onDelete = {
-                                            session.run(onDone = { screen = origin }) { removeCredential(item.kind, item.id) }
-                                        },
-                                    )
+                                WalletScreen.DOCUMENT -> {
+                                    val item = wallet.credentials.firstOrNull { it.id == detail }
+                                    if (item != null) {
+                                        val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
+                                        CredentialDetailScreen(
+                                            modifier = modifier,
+                                            item = item,
+                                            ageCredential = ageCredential,
+                                            busy = session.busy,
+                                            onAgeCheck = { openFull(FullDestination.PREDICATE, WalletScreen.DOCUMENT) },
+                                            onReplenishAge = { session.run { issueProofOfAge() } },
+                                            onDelete = {
+                                                session.run(onDone = { screen = origin }) { removeCredential(item.kind, item.id) }
+                                            },
+                                        )
+                                    } else {
+                                        LaunchedEffect(detail) { screen = origin }
+                                    }
                                 }
                                 WalletScreen.ACTIVATION -> ActivationScreen(
                                     modifier, wallet.activation, session,
@@ -364,7 +370,7 @@ internal fun WalletApp(
                                         )
                                         FullDestination.PEER -> PeerScreen(modifier, actions)
                                         FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, ::back)
-                                        FullDestination.PAYMENT -> PaymentScreen(modifier, wallet, actions, session.connectionMode, ::back)
+                                        FullDestination.PAYMENT -> PaymentScreen(modifier, session.signingPrompt, actions, ::back)
                                         FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, busy = session.busy, onRequest = ::request)
                                         FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
@@ -373,70 +379,89 @@ internal fun WalletApp(
                                     }
                                 }
                                 WalletScreen.CONSENT -> {
-                                    val pending = session.journey as WalletJourney.Consent
-                                    ConsentScreen(modifier, pending.request, pending.selected, session.busy, ::deny,
-                                        onSelection = { session.transition(pending.copy(selected = it)) },
-                                    ) {
-                                        session.run(
-                                            onFailure = { failure ->
-                                                if (failure is DisclosureExpired) {
-                                                    session.transition(WalletJourney.Refused(DisclosureRequest.Refusal(DisclosureIssue.EXPIRED)))
-                                                    screen = WalletScreen.REFUSAL
-                                                    true
-                                                } else false
-                                            },
-                                            onDone = { result ->
-                                                session.transition(WalletJourney.Shared(result))
-                                                screen = WalletScreen.SHARED
-                                            },
-                                        ) { allowDisclosure(pending.request.id, pending.selected) }
+                                    val pending = session.journey as? WalletJourney.Consent
+                                    if (pending != null) {
+                                        ConsentScreen(modifier, pending.request, pending.selected, session.busy, ::deny,
+                                            onSelection = { session.transition(pending.copy(selected = it)) },
+                                        ) {
+                                            session.run(
+                                                onFailure = { failure ->
+                                                    if (failure is DisclosureExpired) {
+                                                        session.transition(WalletJourney.Refused(DisclosureRequest.Refusal(DisclosureIssue.EXPIRED)))
+                                                        screen = WalletScreen.REFUSAL
+                                                        true
+                                                    } else false
+                                                },
+                                                onDone = { result ->
+                                                    session.transition(WalletJourney.Shared(result))
+                                                    screen = WalletScreen.SHARED
+                                                },
+                                            ) { allowDisclosure(pending.request.id, pending.selected) }
+                                        }
+                                    } else {
+                                        LaunchedEffect(session.journey) { screen = sharePage }
                                     }
                                 }
-                                WalletScreen.SHARED -> PresentationResultScreen(modifier, (session.journey as WalletJourney.Shared).result) {
-                                    session.transition(WalletJourney.Idle)
-                                    screen = if (shareFromFull) sharePage else origin
+                                WalletScreen.SHARED -> {
+                                    val shared = session.journey as? WalletJourney.Shared
+                                    if (shared != null) {
+                                        PresentationResultScreen(modifier, shared.result) {
+                                            session.transition(WalletJourney.Idle)
+                                            screen = if (shareFromFull) sharePage else origin
+                                        }
+                                    } else {
+                                        LaunchedEffect(session.journey) { screen = sharePage }
+                                    }
                                 }
                                 WalletScreen.REFUSAL -> {
-                                    val refusal = session.journey as WalletJourney.Refused
-                                    PresentationRefusalScreen(modifier, refusal.request,
-                                        onReport = if (refusal.reported) null else { { rights(HandoffKind.BLOCKED_REQUEST) } },
-                                        onIssue = {
-                                            session.transition(WalletJourney.Idle)
-                                            issue()
-                                        },
-                                        onDone = {
-                                            session.transition(WalletJourney.Idle)
-                                            screen = sharePage
-                                        },
-                                    )
+                                    val refusal = session.journey as? WalletJourney.Refused
+                                    if (refusal != null) {
+                                        PresentationRefusalScreen(modifier, refusal.request,
+                                            onReport = if (refusal.reported) null else { { rights(HandoffKind.BLOCKED_REQUEST) } },
+                                            onIssue = {
+                                                session.transition(WalletJourney.Idle)
+                                                issue()
+                                            },
+                                            onDone = {
+                                                session.transition(WalletJourney.Idle)
+                                                screen = sharePage
+                                            },
+                                        )
+                                    } else {
+                                        LaunchedEffect(session.journey) { screen = sharePage }
+                                    }
                                 }
                                 WalletScreen.SIGN -> {
-                                    val review = (session.journey as WalletJourney.Signing).review
-                                    SigningReviewScreen(modifier, review, session.busy, ::back) {
-                                        session.run(
-                                            onFailure = { failure ->
-                                                if (failure is SigningRejected) {
-                                                    session.transition(WalletJourney.SigningFailed(failure.result))
+                                    val review = (session.journey as? WalletJourney.Signing)?.review
+                                    if (review != null) {
+                                        SigningReviewScreen(modifier, review, session.busy, ::back) {
+                                            session.run(
+                                                onFailure = { failure ->
+                                                    if (failure is SigningRejected) {
+                                                        session.transition(WalletJourney.SigningFailed(failure.result))
+                                                        screen = WalletScreen.SIGNED
+                                                        true
+                                                    } else {
+                                                        // A cancelled prompt can consume the staged review.
+                                                        session.transition(WalletJourney.Idle)
+                                                        screen = origin
+                                                        false
+                                                    }
+                                                },
+                                                onDone = { receipt ->
+                                                    session.transition(WalletJourney.Signed(receipt))
                                                     screen = WalletScreen.SIGNED
-                                                    true
-                                                } else {
-                                                    // A cancelled prompt can consume the staged review.
-                                                    session.transition(WalletJourney.Idle)
-                                                    screen = origin
-                                                    false
-                                                }
-                                            },
-                                            onDone = { receipt ->
-                                                session.transition(WalletJourney.Signed(receipt))
-                                                screen = WalletScreen.SIGNED
-                                            },
-                                        ) { sign(review.id) }
+                                                },
+                                            ) { sign(review.id) }
+                                        }
+                                    } else {
+                                        LaunchedEffect(session.journey) { screen = origin }
                                     }
                                 }
                                 WalletScreen.SIGNED -> when (val result = session.journey) {
                                     is WalletJourney.Signed -> SigningResultScreen(modifier, result.receipt, null, ::back)
                                     is WalletJourney.SigningFailed -> SigningResultScreen(modifier, null, result.result, ::back)
-                                    else -> error("Signing result missing")
+                                    else -> LaunchedEffect(result) { screen = origin }
                                 }
                                 WalletScreen.HISTORY -> HistoryScreen(
                                     modifier, wallet,
@@ -444,14 +469,19 @@ internal fun WalletApp(
                                     onExport = { open(WalletScreen.EXPORT) },
                                     onQuarantine = { open(WalletScreen.QUARANTINE) },
                                 )
-                                WalletScreen.HISTORY_DETAIL -> wallet.history.firstOrNull {
-                                    it.envelope.transactionIdentifier == recordId
-                                }?.let { record ->
-                                    HistoryDetailScreen(modifier, record) { warning ->
-                                        session.run(onDone = { screen = WalletScreen.HISTORY }) {
-                                            check(deleteHistory(record.envelope.transactionIdentifier, warning) ==
-                                                bg.openwallet.androidwallet.HistoryDeletionOutcome.DELETED)
+                                WalletScreen.HISTORY_DETAIL -> {
+                                    val record = wallet.history.firstOrNull {
+                                        it.envelope.transactionIdentifier == recordId
+                                    }
+                                    if (record != null) {
+                                        HistoryDetailScreen(modifier, record) { warning ->
+                                            session.run(onDone = { screen = WalletScreen.HISTORY }) {
+                                                check(deleteHistory(record.envelope.transactionIdentifier, warning) ==
+                                                    bg.openwallet.androidwallet.HistoryDeletionOutcome.DELETED)
+                                            }
                                         }
+                                    } else {
+                                        LaunchedEffect(recordId) { screen = WalletScreen.HISTORY }
                                     }
                                 }
                                 WalletScreen.EXPORT -> HistoryExportScreen(modifier, wallet.history, session, ::back)

@@ -182,4 +182,19 @@ class ProximityVerifierTest {
             storeSurfaces.forEach { it.deleteRecursively() }
         }
     }
+
+    @Test fun hardwareReaderKeyCheckEnforcesSecureHardwareAndGeneratedSigningKey() {
+        // API 31+ requires StrongBox or TEE security level, ORIGIN_GENERATED, and PURPOSE_SIGN.
+        assertTrue(isHardwareBackedReaderKey(31, false, 2 /* STRONGBOX */, 1 /* GENERATED */, 4 /* SIGN */))
+        assertTrue(isHardwareBackedReaderKey(34, false, 1 /* TRUSTED_ENVIRONMENT */, 1, 4))
+        assertFalse(isHardwareBackedReaderKey(34, true, 0 /* SOFTWARE */, 1, 4))
+        assertFalse(isHardwareBackedReaderKey(34, true, -1 /* UNKNOWN */, 1, 4))
+        assertFalse(isHardwareBackedReaderKey(34, true, 2, 2 /* IMPORTED */, 4))
+        assertFalse(isHardwareBackedReaderKey(34, true, 2, 1, 8 /* VERIFY only */))
+
+        // API < 31 relies on isInsideSecureHardware alongside ORIGIN_GENERATED and PURPOSE_SIGN.
+        assertTrue(isHardwareBackedReaderKey(29, true, -2, 1, 4))
+        assertFalse(isHardwareBackedReaderKey(29, false, -2, 1, 4))
+        assertFalse(isHardwareBackedReaderKey(29, true, -2, 2, 4))
+    }
 }

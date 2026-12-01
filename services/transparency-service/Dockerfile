@@ -8,6 +8,7 @@ RUN mkdir -p /out/data/manifests /out/data/transparency/by-manifest-sha256 /out/
 FROM scratch
 USER 65532:65532
 WORKDIR /opt/bgow
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build --chown=65532:65532 /out/entrypoint /opt/bgow/bin/entrypoint
 COPY --from=build --chown=65532:65532 /out/data /var/lib/bgow/transparency
 ENTRYPOINT ["/opt/bgow/bin/entrypoint"]

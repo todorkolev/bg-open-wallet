@@ -130,6 +130,7 @@ data class RequestArtifact(
     val createdAt: Instant,
     val expiresAt: Instant,
     val responseAgreement: OnlineResponseAgreement? = null,
+    val responseEncryptionJwkThumbprint: ByteArray = ByteArray(0),
 ) {
     internal fun discardKey() {
         runCatching { responseKeyPair?.private?.destroy() }

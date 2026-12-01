@@ -5,7 +5,34 @@ import LocalAuthentication
 import Security
 
 final class SecureEnclaveKeyBridge: PhysicalSecureKeyAdapter, @unchecked Sendable {
+    private let appleOperations = AppleSecureEnclaveOperations()
+
     init() { super.init(operations: AppleSecureEnclaveOperations()) }
+
+    func signWithAuthenticatedContext(
+        _ payload: Data,
+        unitID: String,
+        expectedDigest: String,
+        context: LAContext
+    ) throws -> (publicKey: WalletECPublicKey, signature: Data) {
+        let primaryTag = "bg.openwallet.se.unit." + unitID
+        let legacyTag = "bg.openwallet.unit." + unitID
+        let tag: String
+        let spki: Data
+        do {
+            spki = try appleOperations.readPublicKey(tag: primaryTag)
+            tag = primaryTag
+        } catch SecureEnclaveKeyLookupError.notFound {
+            spki = try appleOperations.readPublicKey(tag: legacyTag)
+            tag = legacyTag
+        }
+        guard try WalletEncoding.sha256Hex(spki) == expectedDigest else {
+            throw WalletIssue.reauthentication
+        }
+        let publicKey = try WalletECDSA.publicKey(fromSPKI: spki)
+        let signature = try appleOperations.sign(payload, tag: tag, context: context)
+        return (publicKey, signature)
+    }
 }
 
 private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
@@ -54,7 +81,10 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
             ?? "Verify wallet operation."
         context.touchIDAuthenticationAllowableReuseDuration = 0
         defer { context.invalidate() }
+        return try sign(payload, tag: tag, context: context)
+    }
 
+    func sign(_ payload: Data, tag: String, context: LAContext) throws -> Data {
         // The key's privateKeyUsage + userPresence ACL authorizes this operation
         // through the fresh context attached to the key lookup.
         let key = try Self.lookup(tag, context: context)

@@ -97,6 +97,14 @@ export function portalHttp(name, upstream, root = repositoryRoot) {
     });
     const responseBody = await readBoundedBytes(response, MAX_UPSTREAM_BODY_BYTES);
     const responseHeaders = Object.fromEntries(response.headers);
+    const setCookies = response.headers.getSetCookie?.() ?? [];
+    if (setCookies.length > 1) {
+      responseHeaders["set-cookie"] = setCookies;
+    } else if (setCookies.length === 1) {
+      responseHeaders["set-cookie"] = setCookies[0];
+    } else {
+      delete responseHeaders["set-cookie"];
+    }
     delete responseHeaders["content-encoding"];
     delete responseHeaders["transfer-encoding"];
     delete responseHeaders["content-length"];

@@ -65,26 +65,105 @@ private fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
     initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
 }.generateKeyPair()
 
-private data class WalletCerts(val root: KeyPair, val leaf: KeyPair, val certificate: X509Certificate)
+private data class WalletCerts(
+    val root: KeyPair,
+    val rootCert: X509Certificate,
+    val leaf: KeyPair,
+    val certificate: X509Certificate,
+    val wiaLeaf: KeyPair,
+    val wiaCertificate: X509Certificate,
+)
+private data class StatusSignerCerts(
+    val root: KeyPair,
+    val rootCert: X509Certificate,
+    val wiaStatusKey: KeyPair,
+    val wiaStatusCert: X509Certificate,
+    val kaStatusKey: KeyPair,
+    val kaStatusCert: X509Certificate,
+)
 private data class MdocCerts(val material: DocumentSignerMaterial, val signer: X509Certificate, val teardown: Instant)
 private data class TlsCerts(val material: TlsServerMaterial, val root: X509Certificate)
 
 private fun walletCerts(now: Instant): WalletCerts {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
-    val root = ecKey(); val leaf = ecKey(); val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
+    val root = ecKey(); val leaf = ecKey(); val wiaLeaf = ecKey(); val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
     val rootCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(100), Date.from(now.minusSeconds(3600)),
             Date.from(now.plusSeconds(60L * 86400)), rootName, root.public)
             .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign)) }
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
-    val leafName = X500Name("CN=BGOW Synthetic WIA KA Signer")
+    val leafName = X500Name("CN=BGOW Synthetic KA Signer")
     val certificate = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(101), Date.from(now.minusSeconds(60)),
             Date.from(now.plusSeconds(30L * 86400)), leafName, leaf.public)
             .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    val wiaName = X500Name("CN=BGOW Synthetic WIA Signer")
+    val wiaCertificate = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(102), Date.from(now.minusSeconds(60)),
+            Date.from(now.plusSeconds(30L * 86400)), wiaName, wiaLeaf.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
     certificate.verify(rootCert.publicKey)
-    return WalletCerts(root, leaf, certificate)
+    wiaCertificate.verify(rootCert.publicKey)
+    return WalletCerts(root, rootCert, leaf, certificate, wiaLeaf, wiaCertificate)
+}
+
+private fun statusSignerCerts(now: Instant): StatusSignerCerts {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val root = ecKey(); val wiaKey = ecKey(); val kaKey = ecKey()
+    val rootName = X500Name("CN=BGOW Synthetic Upstream Status Root")
+    val rootCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(200), Date.from(now.minusSeconds(3600)),
+            Date.from(now.plusSeconds(60L * 86400)), rootName, root.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    val wiaCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(201), Date.from(now.minusSeconds(3600)),
+            Date.from(now.plusSeconds(30L * 86400)), X500Name("CN=BGOW WIA Status Signer"), wiaKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    val kaCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(202), Date.from(now.minusSeconds(3600)),
+            Date.from(now.plusSeconds(30L * 86400)), X500Name("CN=BGOW KA Status Signer"), kaKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    return StatusSignerCerts(root, rootCert, wiaKey, wiaCert, kaKey, kaCert)
+}
+
+private fun signedStatusListJwt(
+    role: UpstreamStatusRole,
+    certs: StatusSignerCerts,
+    runId: String,
+    uri: String,
+    issuedAt: Instant,
+    invalidIndices: Set<Int> = emptySet(),
+    expiresAt: Instant = issuedAt.plusSeconds(CanonicalAttestationProfile.statusTokenExpirySeconds),
+): String {
+    val (logicalKeyId, keyPair, cert) = when (role) {
+        UpstreamStatusRole.WIA -> Triple(CanonicalAttestationProfile.wiaStatusSigner, certs.wiaStatusKey, certs.wiaStatusCert)
+        UpstreamStatusRole.KA -> Triple(CanonicalAttestationProfile.kaStatusSigner, certs.kaStatusKey, certs.kaStatusCert)
+    }
+    val header = JSON.createObjectNode().put("alg", "ES256").put("typ", "statuslist+jwt")
+        .put("kid", deriveKeyVersionId(logicalKeyId, keyPair.public))
+        .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(cert.encoded)))
+    val packed = ByteArray(CanonicalAttestationProfile.statusEntriesPerList / 8)
+    invalidIndices.forEach { index ->
+        packed[index / 8] = (packed[index / 8].toInt() or (1 shl (index % 8))).toByte()
+    }
+    val compressed = java.io.ByteArrayOutputStream()
+    java.util.zip.DeflaterOutputStream(compressed).use { it.write(packed) }
+    val statusList = JSON.createObjectNode().put("bits", 1).put("lst", B64.encodeToString(compressed.toByteArray()))
+    val payload = JSON.createObjectNode()
+        .put("exp", expiresAt.epochSecond)
+        .put("iat", issuedAt.epochSecond)
+        .put("iss", CanonicalAttestationProfile.statusIssuer)
+        .put("profile_id", CanonicalAttestationProfile.rootProfileId)
+        .put("run_id", runId)
+        .set("status_list", statusList)
+        .put("sub", uri)
+        .put("ttl", CanonicalAttestationProfile.statusTtlSeconds)
+    return Jose.sign(header, payload, keyPair)
 }
 
 private fun mdocCerts(
@@ -307,8 +386,22 @@ private class Fixture(
     val clock = MutableClock(initial); val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = ecKey(); val pidTerminalKey = ecKey(); val walletTerminalKey = ecKey()
     private val trustProjectionKey = ecKey()
-    val wallet = walletCerts(initial); val mdoc = mdocCerts(initial, runId, trustProjectionKey); val tls = tlsCerts(initial)
+    val wallet = walletCerts(initial); val statusCerts = statusSignerCerts(initial)
+    val mdoc = mdocCerts(initial, runId, trustProjectionKey); val tls = tlsCerts(initial)
     val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
+    var wiaInvalidIndices: Set<Int> = emptySet()
+    var kaInvalidIndices: Set<Int> = emptySet()
+    var overrideKaStatusIssuedAt: Instant? = null
+    var useWiaCertForKa: Boolean = false
+    private val upstreamStatusResolver = SignedUpstreamStatusResolver(
+        statusCerts.rootCert,
+        setOf(sha256Hex(statusCerts.wiaStatusKey.public.encoded)),
+        setOf(sha256Hex(statusCerts.kaStatusKey.public.encoded)),
+    ) { role, uri ->
+        val invalid = if (role == UpstreamStatusRole.WIA) wiaInvalidIndices else kaInvalidIndices
+        val issuedAt = if (role == UpstreamStatusRole.KA) overrideKaStatusIssuedAt ?: clock.instant() else clock.instant()
+        signedStatusListJwt(role, statusCerts, runId, uri, issuedAt, invalid)
+    }
     private val root = Path.of("services/attestation-provider/build/test-state/$label")
     val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
     init { status.allocationIntentProbe = { Files.exists(statePath) && "\"association_id\"" in Files.readString(statePath) } }
@@ -321,12 +414,16 @@ private class Fixture(
     private fun newApplication() = AttestationApplication.start(AttestationConfiguration(runId, clock, mdoc.teardown,
         grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
         walletTerminalKey.public, mdoc.material, statePath,
-        if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer), tls.material)
+        if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
+        admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
+        upstreamStatusResolver = upstreamStatusResolver), tls.material)
     fun restart() { application.close(); application = newApplication() }
     fun invalidRunStartup(candidate: String): Throwable? = runCatching {
         AttestationApplication.start(AttestationConfiguration(candidate, clock, mdoc.teardown,
             grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
-            walletTerminalKey.public, mdoc.material, root.resolve("invalid-run-state.jcs"), status, terminalizer),
+            walletTerminalKey.public, mdoc.material, root.resolve("invalid-run-state.jcs"), status, terminalizer,
+            admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
+            upstreamStatusResolver = upstreamStatusResolver),
             tls.material).use { }
     }.exceptionOrNull()
 
@@ -439,14 +536,18 @@ private class Fixture(
         JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(key.public).node()).put("typ", "dpop+jwt"),
         JSON.createObjectNode().put("ath", oracleSha256B64(accessToken)).put("htm", "POST").put("htu", htu)
             .put("iat", clock.instant().epochSecond).put("jti", randomB64(16, SecureRandom())), key)
-    private fun ka(keys: List<PublicJwk>, nonce: String): String = Jose.sign(
-        JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalAttestationProfile.kaType)
-            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(wallet.certificate.encoded))),
-        JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array -> keys.forEach { array.add(it.node()) } })
-            .put("certification", exactUri(CanonicalAttestationProfile.kaCertificationUri, kaCertificationUriFault))
-            .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
-            .set("key_storage", JSON.createArrayNode().add("iso_18045_high")).set("key_storage_status", statusNode())
-            .put("nonce", nonce).set("user_authentication", JSON.createArrayNode().add("iso_18045_high")), wallet.leaf)
+    private fun ka(keys: List<PublicJwk>, nonce: String): String {
+        val signerCert = if (useWiaCertForKa) wallet.wiaCertificate else wallet.certificate
+        val signerKey = if (useWiaCertForKa) wallet.wiaLeaf else wallet.leaf
+        return Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalAttestationProfile.kaType)
+                .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signerCert.encoded))),
+            JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array -> keys.forEach { array.add(it.node()) } })
+                .put("certification", exactUri(CanonicalAttestationProfile.kaCertificationUri, kaCertificationUriFault))
+                .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+                .set("key_storage", JSON.createArrayNode().add("iso_18045_high")).set("key_storage_status", statusNode())
+                .put("nonce", nonce).set("user_authentication", JSON.createArrayNode().add("iso_18045_high")), signerKey)
+    }
     private fun proof(key: KeyPair, presentedKey: PublicJwk, ka: String, nonce: String, audience: String): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").set("jwk", presentedKey.node())
             .put("key_attestation", ka).put("typ", CanonicalAttestationProfile.proofType),
@@ -1107,8 +1208,71 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "nonce-expiry-on-insertion" to ::testNonceExpiryOnInsertion,
     "nonce-expiry-on-restart" to ::testNonceExpiryOnRestart,
     "live-nonce-capacity" to ::testLiveNonceCapacity,
+    "ka-signer-pin-and-status-list-verification" to ::testKaSignerPinAndUpstreamStatusLists,
+    "dpop-replay-ordering-and-capacity" to ::testDpopReplayOrderingAndCapacity,
+    "h2-control-frame-flood-limit" to ::testH2ControlFrameFloodLimit,
     "obligation-map" to ::testObligationMap,
 )
+
+private fun testKaSignerPinAndUpstreamStatusLists() {
+    Fixture("ka-signer-pin-rejects-wia-cert").use { fixture ->
+        fixture.useWiaCertForKa = true
+        expectHttpReason("wrong_key", fixture.issue(fixture.prepare()))
+        check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+    }
+    Fixture("upstream-wia-revoked").use { fixture ->
+        fixture.wiaInvalidIndices = setOf(7)
+        expectHttpReason("wrong_key", fixture.issue(fixture.prepare()))
+        check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+    }
+    Fixture("upstream-ka-revoked-and-rollback").use { fixture ->
+        val revokedIssuedAt = fixture.clock.instant()
+        fixture.kaInvalidIndices = setOf(11)
+        fixture.overrideKaStatusIssuedAt = revokedIssuedAt
+        expectHttpReason("wrong_key", fixture.issue(fixture.prepare()))
+        check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+
+        // Attempting to roll back KA status to an older valid status list must be rejected.
+        fixture.kaInvalidIndices = emptySet()
+        fixture.overrideKaStatusIssuedAt = revokedIssuedAt.minusSeconds(10)
+        expectHttpReason("wrong_time", fixture.issue(fixture.prepare()))
+        check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+    }
+}
+
+private fun testDpopReplayOrderingAndCapacity() {
+    Fixture("dpop-order-invalid-grant").use { fixture ->
+        val badGrant = fixture.mutateGrantIssuer(fixture.prepare())
+        expectHttpReason("wrong_body", fixture.issue(badGrant))
+        check(fixture.service.dpopReplayCount() == 0)
+        val badKeyCount = fixture.prepare(keys = List(29) { ecKey() })
+        expectHttpReason("wrong_key", fixture.issue(badKeyCount))
+        check(fixture.service.dpopReplayCount() == 0)
+    }
+    val directory = Files.createTempDirectory("attestation-dpop-cap")
+    try {
+        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+        val path = directory.resolve("state.jcs")
+        val store = AttestationStateStore(path, clock, maxDpopReplay = 2)
+        val now = clock.instant()
+        store.reserveDpop("jkt-a", "jti-1", now.plusSeconds(65), now)
+        store.reserveDpop("jkt-a", "jti-2", now.plusSeconds(65), now)
+        check(store.dpopReplayCount() == 2)
+        val overflow = runCatching { store.reserveDpop("jkt-a", "jti-3", now.plusSeconds(65), now) }.exceptionOrNull()
+        check((overflow as? ProtocolFailure)?.reason == FailureReason.NONCE_CAPACITY)
+        clock.advance(Duration.ofSeconds(65))
+        store.reserveDpop("jkt-a", "jti-3", clock.instant().plusSeconds(65), clock.instant())
+        check(store.dpopReplayCount() == 1)
+    } finally {
+        deleteTree(directory)
+    }
+}
+
+private fun testH2ControlFrameFloodLimit() = Fixture("h2-control-flood").use { fixture ->
+    val client = fixture.client()
+    val elapsed = client.floodControlFrames(fixture.runId)
+    check(elapsed < Duration.ofSeconds(5)) { "H2 control-frame flood was not terminated promptly: $elapsed" }
+}
 
 fun main(args: Array<String>) {
     val selected = args.singleOrNull()
@@ -1256,7 +1420,7 @@ private class RawH2Client(
                         val reply = readFrame(input)
                         check(reply.type == 6 && reply.flags == 1 && reply.payload.contentEquals(ping))
                         acks++
-                        Thread.sleep(25)
+                        Thread.sleep(250)
                     }
                 }
             } catch (closed: IOException) {
@@ -1264,6 +1428,39 @@ private class RawH2Client(
             }
             if (stall != StalledH2Exchange.PARTIAL_REQUEST) check(acks > 1) { "$stall never processed control frames" }
         }
+    }
+
+    fun floodControlFrames(runId: String): Duration {
+        val started = System.nanoTime()
+        Socket("127.0.0.1", port).use { raw ->
+            val socket = connect(raw, 4_000)
+            val output = socket.getOutputStream().buffered()
+            val input = socket.getInputStream().buffered()
+            output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(0).putShort(4).putInt(16_384).array())
+            output.flush()
+            check(readFrame(input).type == 4)
+            check(readFrame(input).type == 8)
+            check(readFrame(input).type == 4)
+            writeFrame(output, 1, 4, 1, encodeHeaders(nonceHeaders(runId), 0x10, false))
+            output.flush()
+            var acks = 0
+            try {
+                for (index in 0 until 64) {
+                    val ping = ByteBuffer.allocate(8).putLong(index.toLong()).array()
+                    writeFrame(output, 6, 0, 0, ping)
+                    output.flush()
+                    val reply = readFrame(input)
+                    if (reply.type == 7) break
+                    check(reply.type == 6 && reply.flags == 1 && reply.payload.contentEquals(ping))
+                    acks++
+                }
+            } catch (_: IOException) {
+                // Expected once the server closes the connection after exceeding the control-frame bound.
+            }
+            check(acks <= 16) { "Server allowed $acks PING frames before closing" }
+        }
+        return Duration.ofNanos(System.nanoTime() - started)
     }
     fun exchange(
         headers: List<Pair<String, String>>,
