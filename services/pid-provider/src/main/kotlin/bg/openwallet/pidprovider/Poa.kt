@@ -32,10 +32,13 @@ class VerifiedWalletCleanup(
     override fun commit(command: WalletCleanupCommand): WalletCleanupReceipt {
         val payload = verifyExternalArtifact(counterpart.command(command), publicKey, CLEANUP_ARTIFACT_TYPE,
             setOf("command_sha256", "committed", "exp", "iat", "issuance_id", "ka_sha256", "profile_id", "run_id", "wia_sha256"), now())
-        if (!payload["committed"].asBoolean() || payload["command_sha256"].asString() != command.commandDigest ||
-            payload["issuance_id"].asString() != command.issuanceId || payload["run_id"].asString() != command.runId ||
-            payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            payload["wia_sha256"].asString() != command.wiaDigest || payload["ka_sha256"].asString() != command.kaDigest) {
+        if (!payload["committed"].requireBoolean(FailureReason.AMBIGUOUS_FAILURE) ||
+            payload["command_sha256"].requireText(FailureReason.AMBIGUOUS_FAILURE) != command.commandDigest ||
+            payload["issuance_id"].requireText(FailureReason.AMBIGUOUS_FAILURE) != command.issuanceId ||
+            payload["run_id"].requireText(FailureReason.AMBIGUOUS_FAILURE) != command.runId ||
+            payload["profile_id"].requireText(FailureReason.AMBIGUOUS_FAILURE) != CanonicalPidProfile.profileId ||
+            payload["wia_sha256"].requireText(FailureReason.AMBIGUOUS_FAILURE) != command.wiaDigest ||
+            payload["ka_sha256"].requireText(FailureReason.AMBIGUOUS_FAILURE) != command.kaDigest) {
             throw ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
         }
         return WalletCleanupReceipt(command.commandDigest, true)
@@ -64,13 +67,17 @@ class VerifiedPoaConsentAuthority(private val publicKey: PublicKey, private val 
         val payload = verifyExternalArtifact(compact, publicKey, CONSENT_ARTIFACT_TYPE,
             setOf("client_id", "decision", "exp", "iat", "ordinary_dpop_jkt", "par_proof_sha256", "poa_dpop_jkt",
                 "profile_id", "request_uri", "run_id", "scope"), now())
-        if (payload["decision"].asString() != "GRANTED" || payload["client_id"].asString() != expectation.clientId ||
-            payload["ordinary_dpop_jkt"].asString() != expectation.ordinaryDpopJkt ||
-            payload["poa_dpop_jkt"].asString() != expectation.poaDpopJkt ||
-            payload["par_proof_sha256"].asString() != expectation.parProofDigest ||
-            payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            payload["request_uri"].asString() != expectation.requestUri || payload["run_id"].asString() != expectation.runId ||
-            payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (payload["decision"].requireText(FailureReason.WRONG_BODY) != "GRANTED" ||
+            payload["client_id"].requireText(FailureReason.WRONG_BODY) != expectation.clientId ||
+            payload["ordinary_dpop_jkt"].requireText(FailureReason.WRONG_BODY) != expectation.ordinaryDpopJkt ||
+            payload["poa_dpop_jkt"].requireText(FailureReason.WRONG_BODY) != expectation.poaDpopJkt ||
+            payload["par_proof_sha256"].requireText(FailureReason.WRONG_BODY) != expectation.parProofDigest ||
+            payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.profileId ||
+            payload["request_uri"].requireText(FailureReason.WRONG_BODY) != expectation.requestUri ||
+            payload["run_id"].requireText(FailureReason.WRONG_BODY) != expectation.runId ||
+            payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.proofOfAgeScope) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
         return sha256Hex(compact.toByteArray(Charsets.US_ASCII))
     }
 }
@@ -98,20 +105,21 @@ class VerifiedUnitInvalidationAuthority(private val publicKey: PublicKey, privat
         fun exactDigests(name: String): Set<String> {
             val node = payload[name]
             if (!node.isArray) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            val values = (0 until node.size()).map { node[it].asString() }
+            val values = (0 until node.size()).map { node[it].requireText(FailureReason.WRONG_BODY) }
             if (values != values.sorted() || values.distinct().size != values.size || values.any { !it.isSha256() }) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             return values.toSet()
         }
-        if (!payload["committed"].asBoolean() || payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            payload["run_id"].asString() != expectation.runId ||
-            payload["predecessor_pair_reference"].asString() != expectation.predecessorPairReference ||
-            payload["status_commit_reference"].asString() != expectation.statusCommitReference ||
+        if (!payload["committed"].requireBoolean(FailureReason.PENDING) ||
+            payload["profile_id"].requireText(FailureReason.PENDING) != CanonicalPidProfile.profileId ||
+            payload["run_id"].requireText(FailureReason.PENDING) != expectation.runId ||
+            payload["predecessor_pair_reference"].requireText(FailureReason.PENDING) != expectation.predecessorPairReference ||
+            payload["status_commit_reference"].requireText(FailureReason.PENDING) != expectation.statusCommitReference ||
             exactDigests("wia_sha256") != expectation.wiaDigests || exactDigests("ka_sha256") != expectation.kaDigests ||
             exactDigests("poa_material_sha256") != expectation.poaMaterialDigests) throw ProtocolFailure(FailureReason.PENDING)
         return UnitInvalidationEvidence(sha256Hex(compact.toByteArray(Charsets.US_ASCII)),
-            Instant.ofEpochSecond(payload["exp"].longValue()))
+            payload["exp"].requireEpochInstant(FailureReason.WRONG_BODY))
     }
 }
 
@@ -129,12 +137,13 @@ private fun verifyExternalArtifact(
     val artifact = Jose.decodeProjectWire(compact)
     Jose.exact(artifact.header, setOf("alg", "typ"), FailureReason.WRONG_HEADER)
     Jose.exact(artifact.payload, fields, FailureReason.WRONG_BODY)
-    if (artifact.header["alg"].asString() != "ES256" || artifact.header["typ"].asString() != type) {
+    if (artifact.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+        artifact.header["typ"].requireText(FailureReason.WRONG_HEADER) != type) {
         throw ProtocolFailure(FailureReason.WRONG_HEADER)
     }
     Jose.verify(artifact, publicKey)
-    val issuedAt = Instant.ofEpochSecond(artifact.payload["iat"].longValue())
-    val expiresAt = Instant.ofEpochSecond(artifact.payload["exp"].longValue())
+    val issuedAt = artifact.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+    val expiresAt = artifact.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
     if (issuedAt.isAfter(now.plusSeconds(5)) || issuedAt.isBefore(now.minusSeconds(300)) || !now.isBefore(expiresAt)) {
         throw ProtocolFailure(FailureReason.EXPIRED)
     }

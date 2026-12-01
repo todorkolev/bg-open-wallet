@@ -4251,6 +4251,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "memory-replay-admissions-prune-and-capacity" to ::testMemoryReplayAdmissionsPruneAndCapacity,
     "bulgarian-personal-id-validation" to ::testBulgarianPersonalIdValidation,
     "ec-curve-validation-and-fail-closed-crypto" to ::testEcCurveValidationAndFailClosedCrypto,
+    "malformed-jwt-type-and-epoch-fail-closed" to ::testMalformedJwtTypeAndEpochFailClosed,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -4429,6 +4430,71 @@ private fun testEcCurveValidationAndFailClosedCrypto() {
         ExactBytes(oraclePad(Jcs.encode(withOffCurveTarget), BaselineOracle.poaGrantRequestBytes)),
     )
     expectReason(FailureReason.WRONG_KEY) { poaFixture.service.grantPoa(offCurveGrantCmd) }
+}
+
+private fun testMalformedJwtTypeAndEpochFailClosed() {
+    val f = Fixture()
+    val parEndpoint = f.service.oauthEndpoint(f.runId, "par")
+    val wiaKey = ecKey()
+    val ordinary = ecKey()
+    val poa = ecKey()
+
+    // 1. WIA with non-string "alg": {} fails closed with ProtocolFailure(WRONG_HEADER), not JsonNodeException
+    val validWia = Jose.decode(f.wia(wiaKey, f.runId))
+    val objectAlgHeader = validWia.header.deepCopy().also { it.set("alg", ORACLE_JSON.createObjectNode()) }
+    val malformedWia = rawJoseSign(Jcs.encode(objectAlgHeader), validWia.payloadBytes(), f.walletCertificates.leafKey)
+    expectReason(FailureReason.WRONG_HEADER) {
+        f.service.par(ParCommand(
+            f.runId, "issuance-object-alg-wia", parEndpoint, malformedWia, f.wiaPop(wiaKey, parEndpoint),
+            jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, parEndpoint),
+            canonicalScopes(),
+        ))
+    }
+
+    // 2. Self-signed DPoP with "iat": 9223372036854775807 fails closed with ProtocolFailure(WRONG_TIME), not DateTimeException
+    val now = Instant.parse("2026-08-29T12:00:00Z")
+    val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
+    val dpopKey = ecKey()
+    val dpopHeader = ORACLE_JSON.createObjectNode()
+        .put("alg", BaselineOracle.dpopAlgorithm)
+        .set("jwk", jwk(dpopKey).canonicalNode())
+        .put("typ", BaselineOracle.dpopType)
+    val extremeIatDpopPayload = ORACLE_JSON.createObjectNode()
+        .put("htm", "POST")
+        .put("htu", tokenEndpoint)
+        .put("iat", Long.MAX_VALUE)
+        .put("jti", "extreme-iat-dpop-jti")
+    val extremeIatDpop = rawJoseSign(Jcs.encode(dpopHeader), Jcs.encode(extremeIatDpopPayload), dpopKey)
+    expectReason(FailureReason.WRONG_TIME) {
+        Jose.verifyDpop(extremeIatDpop, "POST", tokenEndpoint, now, jwk(dpopKey).thumbprint(), null) { false }
+    }
+
+    // 3. Self-signed PoA-DPoP with "iat": 9223372036854775807 fails closed with ProtocolFailure(WRONG_TIME), not DateTimeException
+    val extremeIatPoaDpop = f.poaDpop(poa, ordinary, parEndpoint, mutatePayload = { it.put("iat", Long.MAX_VALUE) })
+    expectReason(FailureReason.WRONG_TIME) {
+        f.service.par(ParCommand(
+            f.runId, "issuance-extreme-iat-poa-dpop", parEndpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, parEndpoint),
+            jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), extremeIatPoaDpop,
+            canonicalScopes(),
+        ))
+    }
+
+    // 4. Non-string PoA grant issuance_request_id fails closed with ProtocolFailure(WRONG_BODY)
+    val poaFixture = Fixture()
+    val epoch = activePoaEpoch(poaFixture)
+    val (grantCommand, _) = poaGrantRequest(poaFixture, epoch)
+    val badGrantRequest = (ORACLE_JSON.readTree(
+        oracleUnpad(grantCommand.exactPaddedRequest.bytes(), BaselineOracle.poaGrantRequestBytes),
+    ) as tools.jackson.databind.node.ObjectNode).also {
+        it.set("issuance_request_id", ORACLE_JSON.createObjectNode())
+    }
+    expectReason(FailureReason.WRONG_BODY) {
+        poaFixture.service.grantPoa(PoaGrantCommand(
+            poaFixture.runId, grantCommand.endpoint, epoch.accessToken,
+            poaFixture.dpop(epoch.flow.poaDpop, grantCommand.endpoint, epoch.accessToken),
+            ExactBytes(oraclePad(Jcs.encode(badGrantRequest), BaselineOracle.poaGrantRequestBytes)),
+        ))
+    }
 }
 
 private fun testMemoryReplayAdmissionsPruneAndCapacity() {

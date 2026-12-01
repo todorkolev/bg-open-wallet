@@ -11,6 +11,7 @@ struct PaymentSCAView: View {
     @State private var authorization: PaymentAuthorization?
     @State private var outcome: PaymentOutcome?
     @State private var confirmedUnsigned = false
+    @State private var authTask: Task<Void, Never>?
 
     private var inProgressFlow: Bool {
         review != nil || (authorization != nil && outcome == .walletAuthenticated) || outcome != nil
@@ -60,12 +61,13 @@ struct PaymentSCAView: View {
                 }
                 if review.unsigned {
                     Toggle(isOn: $confirmedUnsigned) { WalletLabel("payment.unsignedConfirm") }
+                        .disabled(model.state.isRunning() || authTask != nil)
                 }
                 WalletAction(key: "payment.authenticate", icon: "lock.shield",
-                             disabled: model.state.isRunning() || (review.unsigned && !confirmedUnsigned)) {
+                             disabled: model.state.isRunning() || authTask != nil || (review.unsigned && !confirmedUnsigned)) {
                     authenticate(review)
                 }
-                WalletAction(key: "action.cancel", prominent: false, disabled: model.state.isRunning()) {
+                WalletAction(key: "action.cancel", prominent: false, disabled: model.state.isRunning() || authTask != nil) {
                     Task {
                         if await model.perform({ try await $0.cancelPayment(reviewID: review.id) }) != nil {
                             self.review = nil
@@ -101,6 +103,15 @@ struct PaymentSCAView: View {
                 WalletAction(key: "payment.another", prominent: false) { resetFlow() }
             }
         }
+        .onDisappear {
+            authTask?.cancel()
+            authTask = nil
+            if let pendingReview = review, authorization == nil {
+                review = nil
+                confirmedUnsigned = false
+                Task { await model.cancelPayment(reviewID: pendingReview.id) }
+            }
+        }
     }
 
     private func resetFlow() {
@@ -120,21 +131,30 @@ struct PaymentSCAView: View {
     }
 
     private func authenticate(_ review: PaymentReview) {
-        Task {
-            authorization = await model.perform { gateway in
+        guard authTask == nil else { return }
+        let confirmed = confirmedUnsigned
+        authTask = Task {
+            defer {
+                if !Task.isCancelled { authTask = nil }
+            }
+            let result = await model.perform { gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .payment(review.id))
+                try Task.checkCancellation()
                 let (authKind, proof) = try await SecureEnclaveOperationFacade.authorizeDevicePayment(
                     challenge: challenge,
                     reason: walletText("payment.authenticate", language),
                     unit: model.state.snapshot.units.first
                 )
+                try Task.checkCancellation()
                 return try await gateway.confirmPaymentWithDevice(
                     review: review,
                     authKind: authKind,
                     authorization: proof,
-                    unsignedConfirmed: confirmedUnsigned
+                    unsignedConfirmed: confirmed
                 )
             }
+            guard !Task.isCancelled else { return }
+            authorization = result
             outcome = authorization?.outcome
             if authorization == nil,
                model.state.issueCode == WalletIssue.requestExpired.rawValue {

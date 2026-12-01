@@ -21,12 +21,31 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import java.time.DateTimeException
 import java.time.Instant
 import java.util.Base64
 
 internal val JSON: ObjectMapper = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
 internal val B64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 internal val B64D: Base64.Decoder = Base64.getUrlDecoder()
+
+internal fun JsonNode?.requireText(reason: FailureReason): String =
+    this?.takeIf { it.isString }?.asString() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireBoolean(reason: FailureReason): Boolean =
+    this?.takeIf { it.isBoolean }?.asBoolean() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireLong(reason: FailureReason): Long =
+    this?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireEpochInstant(reason: FailureReason): Instant {
+    val epochSeconds = requireLong(reason)
+    return try {
+        Instant.ofEpochSecond(epochSeconds)
+    } catch (_: DateTimeException) {
+        throw ProtocolFailure(reason)
+    }
+}
 
 internal fun decodeBase64UrlNoPadding(value: String): ByteArray {
     require(value.isNotEmpty() && value.none { it == '=' } && value.all {
@@ -189,7 +208,7 @@ internal object Jose {
         val encodedHeader = B64.encodeToString(Jcs.encode(header))
         val encodedPayload = B64.encodeToString(Jcs.encode(payload))
         val input = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
-        val algorithm = algorithms[header["alg"]?.asString()]
+        val algorithm = algorithms[header["alg"]?.takeIf { it.isString }?.asString()]
             ?: throw IllegalArgumentException("unsupported signing algorithm")
         val signer = Signature.getInstance(algorithm.signatureName)
         signer.initSign(keyPair.private)
@@ -224,7 +243,7 @@ internal object Jose {
     }
 
     fun verify(jws: CompactJws, publicKey: PublicKey, reason: FailureReason = FailureReason.WRONG_KEY) {
-        val algorithm = algorithms[jws.header["alg"]?.takeIf { it.isString }?.asString()] ?: throw ProtocolFailure(reason)
+        val algorithm = algorithms[jws.header["alg"].requireText(reason)] ?: throw ProtocolFailure(reason)
         val ecKey = publicKey as? ECPublicKey ?: throw ProtocolFailure(reason)
         if (!sameEcParameterSpec(ecKey.params, algorithm.curve.spec) ||
             !isValidOnCurvePoint(ecKey.w, algorithm.curve.spec)
@@ -259,7 +278,8 @@ internal object Jose {
     ): ReplayReservation {
         val jws = decode(compact)
         exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
-        if (jws.header["alg"].asString() != CanonicalPidProfile.dpopAlgorithm || jws.header["typ"].asString() != CanonicalPidProfile.dpopType) {
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.dpopAlgorithm ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.dpopType) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val jwk = try { PublicJwk.from(jws.header["jwk"]) } catch (_: IllegalArgumentException) {
@@ -270,17 +290,18 @@ internal object Jose {
         verify(jws, jwk.publicKey())
         val expected = if (accessToken == null) setOf("htm", "htu", "iat", "jti") else setOf("ath", "htm", "htu", "iat", "jti")
         exact(jws.payload, expected, FailureReason.WRONG_BODY)
-        if (jws.payload["htm"].asString() != method || jws.payload["htu"].asString() != endpoint) {
+        if (jws.payload["htm"].requireText(FailureReason.WRONG_ENDPOINT) != method ||
+            jws.payload["htu"].requireText(FailureReason.WRONG_ENDPOINT) != endpoint) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }
-        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (issuedAt.isBefore(now.minusSeconds(60)) || issuedAt.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        if (accessToken != null && jws.payload["ath"].asString() != sha256B64(accessToken)) {
+        if (accessToken != null && jws.payload["ath"].requireText(FailureReason.WRONG_ATH) != sha256B64(accessToken)) {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
-        val jti = jws.payload["jti"].asString()
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
         val reservation = ReplayReservation(jwk.thumbprint(), jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return reservation
@@ -314,7 +335,7 @@ internal object Jose {
             if (!chain.isArray || chain.size() == 0) throw ProtocolFailure(FailureReason.WRONG_KEY)
             val certificateFactory = java.security.cert.CertificateFactory.getInstance("X.509")
             val leaf = try {
-                val der = java.util.Base64.getDecoder().decode(chain[0].asString())
+                val der = java.util.Base64.getDecoder().decode(chain[0].requireText(FailureReason.WRONG_KEY))
                 certificateFactory.generateCertificate(der.inputStream()) as java.security.cert.X509Certificate
             } catch (_: IllegalArgumentException) {
                 throw ProtocolFailure(FailureReason.WRONG_KEY)
@@ -323,12 +344,13 @@ internal object Jose {
             }
             requireBoundSigningKey(keyPair, leaf.publicKey, FailureReason.WRONG_KEY)
         }
-        header["kid"]?.asString()?.let { presented ->
+        header["kid"]?.let { kidNode ->
+            val presented = kidNode.requireText(FailureReason.WRONG_KEY)
             val expected = namedLogicalKeyId?.let { deriveKeyVersionId(it, keyPair.public) }
                 ?: PublicJwk.fromKey(keyPair.public).thumbprint()
             if (presented != expected) throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        if (namedLogicalKeyId != null && header["kid"]?.asString() != deriveKeyVersionId(namedLogicalKeyId, keyPair.public)) {
+        if (namedLogicalKeyId != null && header["kid"]?.takeIf { it.isString }?.asString() != deriveKeyVersionId(namedLogicalKeyId, keyPair.public)) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
     }

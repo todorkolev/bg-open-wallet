@@ -198,12 +198,21 @@ internal class MembershipProofs(
         check(jwt.header.memberText("typ") == type)
         val certificates = jwt.header["x5c"]
         check(certificates.isArray && certificates.size() == 1 && certificates[0].isString)
+        val encodedCertificate = certificates[0].asString()
+        val encoded = Base64.getDecoder().decode(encodedCertificate)
+        check(Base64.getEncoder().encodeToString(encoded) == encodedCertificate)
         val leaf = CertificateFactory.getInstance("X.509").generateCertificate(
-            Base64.getDecoder().decode(certificates[0].asString()).inputStream(),
+            encoded.inputStream(),
         ) as X509Certificate
+        check(encoded.contentEquals(leaf.encoded))
         leaf.checkValidity(Date.from(now))
         leaf.verify(walletAuthority)
-        check(leaf.basicConstraints < 0 && leaf.keyUsage?.firstOrNull() != false && leaf.subjectX500Principal != leaf.issuerX500Principal)
+        check(
+            leaf.basicConstraints < 0 &&
+                leaf.keyUsage?.firstOrNull() != false &&
+                !leaf.hasUnsupportedCriticalExtension() &&
+                leaf.subjectX500Principal != leaf.issuerX500Principal,
+        )
         check(signers.any(leaf.publicKey.encoded::contentEquals))
         Jose.verify(jwt, leaf.publicKey)
         return jwt

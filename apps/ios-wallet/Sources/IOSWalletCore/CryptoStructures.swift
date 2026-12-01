@@ -522,6 +522,7 @@ struct DERReader {
         } else {
             let octets = first & 0x7f
             try requireContract((1...4).contains(octets) && offset + octets <= bytes.count, "invalid DER length")
+            try requireContract(bytes[offset] != 0, "non-minimal DER length")
             var value = 0
             for _ in 0..<octets { value = (value << 8) | Int(bytes[offset]); offset += 1 }
             try requireContract(value >= 128, "non-minimal DER length")

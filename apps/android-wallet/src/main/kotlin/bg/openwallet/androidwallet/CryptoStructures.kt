@@ -281,9 +281,9 @@ object CoseSign1 {
     )
 }
 
-private data class ParsedCoseSign1(val protectedHeader: ByteArray, val signature: ByteArray)
+internal data class ParsedCoseSign1(val protectedHeader: ByteArray, val signature: ByteArray)
 
-private class CoseSign1Reader(private val bytes: ByteArray) {
+internal class CoseSign1Reader(private val bytes: ByteArray) {
     private var offset = 0
 
     fun read(): ParsedCoseSign1 {
@@ -297,9 +297,10 @@ private class CoseSign1Reader(private val bytes: ByteArray) {
     }
 
     private fun readBytes(): ByteArray {
-        val size = readHead(2).toInt()
-        require(size >= 0 && offset + size <= bytes.size) { "truncated COSE byte string" }
-        return bytes.copyOfRange(offset, offset + size).also { offset += size }
+        val size = readHead(2)
+        require(size <= (bytes.size - offset).toLong()) { "truncated COSE byte string" }
+        val length = size.toInt()
+        return bytes.copyOfRange(offset, offset + length).also { offset += length }
     }
 
     private fun readHead(expectedMajor: Int): Long {
@@ -307,10 +308,12 @@ private class CoseSign1Reader(private val bytes: ByteArray) {
         require(head ushr 5 == expectedMajor) { "unexpected CBOR major type" }
         return when (val additional = head and 0x1f) {
             in 0..23 -> additional.toLong()
-            24 -> readByte().toLong()
-            25 -> (readByte().toLong() shl 8) or readByte().toLong()
-            26 -> (readByte().toLong() shl 24) or (readByte().toLong() shl 16) or
-                (readByte().toLong() shl 8) or readByte().toLong()
+            24 -> readByte().toLong().also { require(it >= 24L) { "non-minimal CBOR length" } }
+            25 -> ((readByte().toLong() shl 8) or readByte().toLong()).also { require(it >= 0x100L) { "non-minimal CBOR length" } }
+            26 -> (
+                (readByte().toLong() shl 24) or (readByte().toLong() shl 16) or
+                    (readByte().toLong() shl 8) or readByte().toLong()
+                ).also { require(it >= 0x1_0000L) { "non-minimal CBOR length" } }
             else -> error("unsupported CBOR length")
         }
     }

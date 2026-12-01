@@ -216,6 +216,21 @@ private fun bootstrapRotationFinalization() {
     bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
         ((it["key_history"] as ArrayNode)[0] as ObjectNode).put("state", "NEXT")
     })
+    val zero32 = B64.encodeToString(ByteArray(32))
+    val p256PrimeBytes = java.math.BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
+        .toByteArray().let { raw -> if (raw.size == 33 && raw[0] == 0.toByte()) raw.copyOfRange(1, 33) else raw }
+    val p256PrimeB64 = B64.encodeToString(p256PrimeBytes)
+    for ((badX, badY) in listOf(zero32 to zero32, p256PrimeB64 to zero32)) {
+        val badJwk = JSON.createObjectNode().put("kty", "EC").put("crv", "P-256").put("x", badX).put("y", badY)
+        check(runCatching { BootstrapVerifier(profile).verifyJwk(badJwk) }.exceptionOrNull()
+            .isRefusal(RefusalCode.BOOTSTRAP_INVALID))
+        bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
+            val history = it["key_history"] as ArrayNode
+            val ecRow = (0 until history.size()).map { index -> history[index] as ObjectNode }
+                .first { row -> (row["public_jwk"] as ObjectNode).text("kty") == "EC" }
+            ecRow.set("public_jwk", badJwk.deepCopy())
+        })
+    }
 }
 
 private fun challengeBoundTrustedTime() {

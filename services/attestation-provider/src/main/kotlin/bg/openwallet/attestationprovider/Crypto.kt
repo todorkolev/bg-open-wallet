@@ -13,6 +13,7 @@ import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
@@ -20,14 +21,77 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import java.time.DateTimeException
+import java.time.Instant
 import java.util.Base64
 
 internal val JSON: ObjectMapper = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
 internal val B64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 internal val B64D: Base64.Decoder = Base64.getUrlDecoder()
+
+internal fun JsonNode?.requireText(reason: FailureReason): String =
+    this?.takeIf { it.isString }?.asString() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireBoolean(reason: FailureReason): Boolean =
+    this?.takeIf { it.isBoolean }?.asBoolean() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireLong(reason: FailureReason): Long =
+    this?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireInt(reason: FailureReason): Int =
+    this?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt() ?: throw ProtocolFailure(reason)
+
+internal fun JsonNode?.requireEpochInstant(reason: FailureReason): Instant {
+    val epochSeconds = requireLong(reason)
+    return try {
+        Instant.ofEpochSecond(epochSeconds)
+    } catch (_: DateTimeException) {
+        throw ProtocolFailure(reason)
+    }
+}
+
+internal val P256_SPEC: ECParameterSpec = AlgorithmParameters.getInstance("EC")
+    .apply { init(ECGenParameterSpec("secp256r1")) }
+    .getParameterSpec(ECParameterSpec::class.java)
+
+internal fun sameEcParameterSpec(left: ECParameterSpec, right: ECParameterSpec): Boolean =
+    left.curve == right.curve &&
+        left.generator == right.generator &&
+        left.order == right.order &&
+        left.cofactor == right.cofactor
+
+internal fun isValidOnCurvePoint(point: ECPoint, spec: ECParameterSpec): Boolean {
+    if (point == ECPoint.POINT_INFINITY) return false
+    val field = spec.curve.field as? ECFieldFp ?: return false
+    val p = field.p
+    val x = point.affineX
+    val y = point.affineY
+    if (x.signum() < 0 || x >= p || y.signum() < 0 || y >= p) return false
+    val lhs = y.multiply(y).mod(p)
+    val rhs = x.multiply(x).mod(p).multiply(x).add(spec.curve.a.multiply(x)).add(spec.curve.b).mod(p)
+    return lhs == rhs
+}
+
+internal fun requireP256PublicKey(key: PublicKey, reason: FailureReason = FailureReason.WRONG_KEY): ECPublicKey {
+    val ec = key as? ECPublicKey ?: throw ProtocolFailure(reason)
+    if (!sameEcParameterSpec(ec.params, P256_SPEC) || !isValidOnCurvePoint(ec.w, P256_SPEC)) {
+        throw ProtocolFailure(reason)
+    }
+    return ec
+}
+
+internal fun hasValidP256LowSRange(signature: ByteArray): Boolean {
+    if (signature.size != 64) return false
+    val order = P256_SPEC.order
+    val r = BigInteger(1, signature.copyOfRange(0, 32))
+    val s = BigInteger(1, signature.copyOfRange(32, 64))
+    return r.signum() > 0 && r < order && s.signum() > 0 && s <= order.shiftRight(1)
+}
 
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
 internal fun sha256Hex(bytes: ByteArray): String = sha256(bytes).joinToString("") { "%02x".format(it) }
@@ -84,33 +148,45 @@ data class PublicJwk(val crv: String, val kty: String, val x: String, val y: Str
     init { require(crv == "P-256" && kty == "EC" && decodeBase64Url(x).size == 32 && decodeBase64Url(y).size == 32) }
     fun node(): ObjectNode = JSON.createObjectNode().put("crv", crv).put("kty", kty).put("x", x).put("y", y)
     fun thumbprint(): String = B64.encodeToString(sha256(Jcs.encode(node())))
-    fun publicKey(reason: FailureReason = FailureReason.WRONG_KEY): PublicKey = try {
-        val affineX = BigInteger(1, decodeBase64Url(x)); val affineY = BigInteger(1, decodeBase64Url(y))
-        if (affineX >= p256Prime || affineY >= p256Prime ||
-            affineY.modPow(BigInteger.TWO, p256Prime) != affineX.modPow(BigInteger.valueOf(3), p256Prime)
-                .subtract(affineX.multiply(BigInteger.valueOf(3))).add(p256B).mod(p256Prime)) {
+    fun publicKey(reason: FailureReason = FailureReason.WRONG_KEY): PublicKey {
+        val xBytes = try { decodeBase64Url(x) } catch (_: ProtocolFailure) { throw ProtocolFailure(reason) }
+        val yBytes = try { decodeBase64Url(y) } catch (_: ProtocolFailure) { throw ProtocolFailure(reason) }
+        if (xBytes.size != 32 || yBytes.size != 32) throw ProtocolFailure(reason)
+        val point = ECPoint(BigInteger(1, xBytes), BigInteger(1, yBytes))
+        if (!isValidOnCurvePoint(point, P256_SPEC)) throw ProtocolFailure(reason)
+        return try {
+            val generated = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, P256_SPEC))
+            requireP256PublicKey(generated, reason)
+        } catch (_: GeneralSecurityException) {
             throw ProtocolFailure(reason)
         }
-        val parameters = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
-        val spec = parameters.getParameterSpec(java.security.spec.ECParameterSpec::class.java)
-        KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
-            ECPoint(affineX, affineY), spec))
-    } catch (_: Exception) { throw ProtocolFailure(reason) }
+    }
     companion object {
-        private val p256Prime = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
-        private val p256B = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
         fun from(node: JsonNode): PublicJwk {
-            if (!node.isObject || node.propertyNames().toSet() != setOf("crv", "kty", "x", "y")) throw ProtocolFailure(FailureReason.WRONG_KEY)
-            return try { PublicJwk(node["crv"].asString(), node["kty"].asString(), node["x"].asString(), node["y"].asString()) }
-            catch (_: IllegalArgumentException) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
+            if (!node.isObject || node.propertyNames().toSet() != setOf("crv", "kty", "x", "y")) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            val crv = node["crv"].requireText(FailureReason.WRONG_KEY)
+            val kty = node["kty"].requireText(FailureReason.WRONG_KEY)
+            val x = node["x"].requireText(FailureReason.WRONG_KEY)
+            val y = node["y"].requireText(FailureReason.WRONG_KEY)
+            val jwk = try {
+                PublicJwk(crv, kty, x, y)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            } catch (_: ProtocolFailure) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            jwk.publicKey(FailureReason.WRONG_KEY)
+            return jwk
         }
         fun fromKey(key: PublicKey): PublicJwk {
-            val ec = key as ECPublicKey
+            val ec = requireP256PublicKey(key, FailureReason.WRONG_KEY)
             fun fixed(value: BigInteger): ByteArray = value.toByteArray().let { raw -> when {
                 raw.size == 32 -> raw
                 raw.size == 33 && raw[0] == 0.toByte() -> raw.copyOfRange(1, 33)
                 raw.size < 32 -> ByteArray(32 - raw.size) + raw
-                else -> error("invalid P-256 coordinate")
+                else -> throw ProtocolFailure(FailureReason.WRONG_KEY)
             } }
             return PublicJwk("P-256", "EC", B64.encodeToString(fixed(ec.w.affineX)), B64.encodeToString(fixed(ec.w.affineY)))
         }
@@ -123,7 +199,7 @@ internal data class CompactJws(
 )
 
 internal object Jose {
-    private val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val order = P256_SPEC.order
     fun decode(compact: String, projectWire: Boolean = false): CompactJws {
         val parts = compact.split('.')
         if (parts.size != 3 || parts.any(String::isEmpty)) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -136,13 +212,19 @@ internal object Jose {
         if (node.propertyNames().toSet() != names) throw ProtocolFailure(reason)
     }
     fun verify(jws: CompactJws, key: PublicKey, reason: FailureReason = FailureReason.WRONG_KEY) {
+        if (jws.header["alg"].requireText(reason) != "ES256") throw ProtocolFailure(reason)
+        val ecKey = requireP256PublicKey(key, reason)
         val signature = jws.signature.copyOf()
-        if (jws.header["alg"]?.asString() != "ES256" || signature.size != 64 || BigInteger(1, signature.copyOfRange(32, 64)) > order.shiftRight(1)) {
+        if (!hasValidP256LowSRange(signature)) throw ProtocolFailure(reason)
+        val verified = try {
+            val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+            verifier.initVerify(ecKey)
+            verifier.update(jws.signingInput.copyOf())
+            verifier.verify(signature)
+        } catch (_: GeneralSecurityException) {
             throw ProtocolFailure(reason)
         }
-        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
-        verifier.initVerify(key); verifier.update(jws.signingInput.copyOf())
-        if (!verifier.verify(signature)) throw ProtocolFailure(reason)
+        if (!verified) throw ProtocolFailure(reason)
     }
     fun sign(header: ObjectNode, payload: ObjectNode, keyPair: KeyPair): String {
         val encodedHeader = B64.encodeToString(Jcs.encode(header)); val encodedPayload = B64.encodeToString(Jcs.encode(payload))

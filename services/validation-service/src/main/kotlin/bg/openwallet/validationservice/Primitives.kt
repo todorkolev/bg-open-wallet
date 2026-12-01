@@ -25,6 +25,7 @@ import java.security.cert.PKIXParameters
 import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
@@ -194,6 +195,21 @@ private fun nistCurveSpec(standardName: String): ECParameterSpec =
     AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec(standardName)) }
         .getParameterSpec(ECParameterSpec::class.java)
 
+internal fun nistParameterSpec(standardName: String): ECParameterSpec =
+    nistCurveSpecs.getValue(standardName)
+
+internal fun isValidOnCurvePoint(x: BigInteger, y: BigInteger, spec: ECParameterSpec): Boolean {
+    val field = spec.curve.field as? ECFieldFp ?: return false
+    val p = field.p
+    if (x.signum() < 0 || x >= p || y.signum() < 0 || y >= p) return false
+    val lhs = y.multiply(y).mod(p)
+    val rhs = x.multiply(x).mod(p).multiply(x).add(spec.curve.a.multiply(x)).add(spec.curve.b).mod(p)
+    return lhs == rhs
+}
+
+internal fun isValidOnCurvePoint(point: ECPoint, spec: ECParameterSpec): Boolean =
+    point != ECPoint.POINT_INFINITY && isValidOnCurvePoint(point.affineX, point.affineY, spec)
+
 internal fun isExactNistCurve(key: PublicKey, standardName: String): Boolean {
     val ec = key as? ECPublicKey ?: return false
     val expected = nistCurveSpecs[standardName] ?: return false
@@ -201,7 +217,8 @@ internal fun isExactNistCurve(key: PublicKey, standardName: String): Boolean {
     return actual.curve == expected.curve &&
         actual.generator == expected.generator &&
         actual.order == expected.order &&
-        actual.cofactor == expected.cofactor
+        actual.cofactor == expected.cofactor &&
+        isValidOnCurvePoint(ec.w, expected)
 }
 
 internal fun verifyEs256(jws: CompactJws, key: PublicKey) {
@@ -224,15 +241,19 @@ internal fun verifyEcJose(jws: CompactJws, key: PublicKey, allowed: Set<String>)
         ValidationObservation.SIGNATURE_INVALID, "$algorithm signature is not exact P1363")
     val r = BigInteger(1, jws.signature.copyOfRange(0, curve.octets))
     val s = BigInteger(1, jws.signature.copyOfRange(curve.octets, curve.octets * 2))
-    requireRule(r.signum() > 0 && s.signum() > 0 && s <= curve.order.shiftRight(1), FindingDimension.SIGNATURE,
-        FindingCode.HIGH_S_SIGNATURE, ValidationObservation.SIGNATURE_INVALID,
+    requireRule(r.signum() > 0 && r < curve.order && s.signum() > 0 && s <= curve.order.shiftRight(1),
+        FindingDimension.SIGNATURE, FindingCode.HIGH_S_SIGNATURE, ValidationObservation.SIGNATURE_INVALID,
         "$algorithm signature is invalid or high-S")
-    val verifier = Signature.getInstance(curve.signature)
-    verifier.initVerify(key)
-    verifier.update(jws.signingInput())
-    val valid = try { verifier.verify(jws.signature.copyOf()) } catch (_: Exception) { false }
+    val valid = try {
+        val verifier = Signature.getInstance(curve.signature)
+        verifier.initVerify(key)
+        verifier.update(jws.signingInput())
+        verifier.verify(jws.signature.copyOf())
+    } catch (_: GeneralSecurityException) {
+        false
+    }
     requireRule(valid, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
-        ValidationObservation.SIGNATURE_INVALID, "ES256 signature verification failed")
+        ValidationObservation.SIGNATURE_INVALID, "$algorithm signature verification failed")
 }
 
 internal fun publicKey(spki: ByteArray, algorithm: String = "EC"): PublicKey = try {
@@ -250,12 +271,12 @@ internal fun publicJwk(jwk: JsonObject): PublicKey {
     val y = Encoding.decodeB64Url(jwk.string("y"), 32)
     requireRule(x.size == 32 && y.size == 32, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY,
         ValidationObservation.SIGNATURE_INVALID, "P-256 coordinates are not 32 octets")
+    val parameters = nistParameterSpec("secp256r1")
+    val point = ECPoint(BigInteger(1, x), BigInteger(1, y))
+    requireRule(isValidOnCurvePoint(point, parameters), FindingDimension.SIGNATURE, FindingCode.WRONG_KEY,
+        ValidationObservation.SIGNATURE_INVALID, "P-256 point is not on curve")
     return try {
-        val parameters = AlgorithmParameters.getInstance("EC").also { it.init(ECGenParameterSpec("secp256r1")) }
-            .getParameterSpec(ECParameterSpec::class.java)
-        KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
-            ECPoint(BigInteger(1, x), BigInteger(1, y)), parameters,
-        ))
+        KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, parameters))
     } catch (_: Exception) {
         refuse(FindingDimension.SIGNATURE, FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID,
             "P-256 point is invalid")

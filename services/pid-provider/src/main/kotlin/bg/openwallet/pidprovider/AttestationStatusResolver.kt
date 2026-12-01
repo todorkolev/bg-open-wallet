@@ -4,7 +4,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.cert.CertificateException
-import java.time.DateTimeException
 import java.time.Instant
 import java.util.Date
 import java.util.zip.DataFormatException
@@ -75,7 +74,8 @@ class SignedAttestationStatusResolver internal constructor(
         if (compact.length > MAX_ATTESTATION_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jws = Jose.decodeProjectWire(compact)
         Jose.exact(jws.header, setOf("alg", "kid", "typ", "x5c"), FailureReason.WRONG_HEADER)
-        if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != "statuslist+jwt") {
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != "statuslist+jwt") {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val leaf = signerTrust.verifyLeaf(jws.header, role, now)
@@ -89,23 +89,25 @@ class SignedAttestationStatusResolver internal constructor(
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         if (leafJwk.crv != "P-256" ||
-            jws.header["kid"].asString() != deriveKeyVersionId(logicalKeyId, leaf.publicKey)) {
+            jws.header["kid"].requireText(FailureReason.WRONG_KEY) != deriveKeyVersionId(logicalKeyId, leaf.publicKey)) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         Jose.verify(jws, leaf.publicKey)
 
         val payload = jws.payload
         Jose.exact(payload, setOf("exp", "iat", "iss", "profile_id", "run_id", "status_list", "sub", "ttl"), FailureReason.WRONG_BODY)
-        if (payload["sub"].asString() != reference.uri || payload["iss"].asString() != CanonicalPidProfile.statusIssuer ||
-            payload["run_id"].asString() != runId || payload["profile_id"].asString() != CanonicalPidProfile.profileId) {
+        if (payload["sub"].requireText(FailureReason.WRONG_BODY) != reference.uri ||
+            payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.statusIssuer ||
+            payload["run_id"].requireText(FailureReason.WRONG_BODY) != runId ||
+            payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.profileId) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val ttl = CanonicalPidProfile.statusTtlSeconds
-        if (!payload["ttl"].isIntegralNumber || payload["ttl"].asString() != ttl.toString()) {
+        if (payload["ttl"].requireLong(FailureReason.WRONG_BODY) != ttl) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val issuedAt = statusTime(payload, "iat")
-        val expiresAt = statusTime(payload, "exp")
+        val issuedAt = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val expiresAt = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (issuedAt.isAfter(now) || !now.isBefore(expiresAt) || expiresAt <= issuedAt ||
             expiresAt.epochSecond - issuedAt.epochSecond > CanonicalPidProfile.statusTokenExpirySeconds) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
@@ -121,7 +123,7 @@ class SignedAttestationStatusResolver internal constructor(
         val statusList = payload["status_list"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val bits = statusList.get("bits")
         val encoded = statusList.get("lst")
-        if (bits?.isIntegralNumber != true || bits.asString() != "1" || encoded?.isString != true ||
+        if (bits?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() != 1L || encoded?.isString != true ||
             reference.idx !in 0 until CanonicalPidProfile.statusEntriesPerList) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val packed = inflateOneBitList(encoded.asString())
         val list = AttestationStatusList(runId, role, reference.uri)
@@ -131,16 +133,6 @@ class SignedAttestationStatusResolver internal constructor(
         val value = (packed[reference.idx / 8].toInt() ushr (reference.idx % 8)) and 1
         if (value != 0) throw ProtocolFailure(FailureReason.WRONG_KEY)
         return validUntil
-    }
-
-    private fun statusTime(payload: ObjectNode, field: String): Instant {
-        val value = payload[field].takeIf { it.isIntegralNumber }?.asString()?.toLongOrNull()
-            ?: throw ProtocolFailure(FailureReason.WRONG_TIME)
-        return try {
-            Instant.ofEpochSecond(value)
-        } catch (_: DateTimeException) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
     }
 
     private fun inflateOneBitList(encoded: String): ByteArray {

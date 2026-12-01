@@ -133,6 +133,7 @@ enum WalletCrypto {
     }
 
     static func aesGCMEncrypt(key: Data, iv: Data, aad: Data, plaintext: Data) throws -> (Data, Data) {
+        try requireContract(iv.count == 12, "AES-GCM IV must be 96 bits")
         guard let context = EVP_CIPHER_CTX_new() else { throw WalletContractError.rejected("OpenSSL context allocation failed") }
         defer { EVP_CIPHER_CTX_free(context) }
         let cipher = key.count == 16 ? EVP_aes_128_gcm() : key.count == 32 ? EVP_aes_256_gcm() : nil
@@ -177,6 +178,8 @@ enum WalletCrypto {
     }
 
     static func aesGCMDecrypt(key: Data, iv: Data, aad: Data, ciphertext: Data, tag: Data) throws -> Data {
+        try requireContract(iv.count == 12, "AES-GCM IV must be 96 bits")
+        try requireContract(tag.count == 16, "AES-GCM tag must be 128 bits")
         guard let context = EVP_CIPHER_CTX_new() else { throw WalletContractError.rejected("OpenSSL context allocation failed") }
         defer { EVP_CIPHER_CTX_free(context) }
         let cipher = key.count == 16 ? EVP_aes_128_gcm() : key.count == 32 ? EVP_aes_256_gcm() : nil
@@ -298,11 +301,14 @@ enum WalletCrypto {
     }
 
     static func aesGCMEncrypt(key: Data, iv: Data, aad: Data, plaintext: Data) throws -> (Data, Data) {
+        try requireContract(iv.count == 12, "AES-GCM IV must be 96 bits")
         let box = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key), nonce: AES.GCM.Nonce(data: iv), authenticating: aad)
         return (box.ciphertext, box.tag)
     }
 
     static func aesGCMDecrypt(key: Data, iv: Data, aad: Data, ciphertext: Data, tag: Data) throws -> Data {
+        try requireContract(iv.count == 12, "AES-GCM IV must be 96 bits")
+        try requireContract(tag.count == 16, "AES-GCM tag must be 128 bits")
         let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ciphertext, tag: tag)
         return try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: aad)
     }

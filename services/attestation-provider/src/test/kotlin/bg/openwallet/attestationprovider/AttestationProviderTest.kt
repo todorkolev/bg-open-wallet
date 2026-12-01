@@ -248,7 +248,21 @@ private fun tlsCerts(now: Instant): TlsCerts {
 private fun detachedSignature(key: KeyPair, digest: String): ExactBytes {
     val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
     signer.initSign(key.private); signer.update(digest.toByteArray(StandardCharsets.US_ASCII))
-    return ExactBytes(signer.sign())
+    val raw = signer.sign()
+    val order = P256_SPEC.order
+    val s = BigInteger(1, raw.copyOfRange(32, 64))
+    val normalized = if (s <= order.shiftRight(1)) raw else {
+        val lowS = order.subtract(s).toByteArray().let { bytes ->
+            when {
+                bytes.size == 32 -> bytes
+                bytes.size == 33 && bytes[0] == 0.toByte() -> bytes.copyOfRange(1, 33)
+                bytes.size < 32 -> ByteArray(32 - bytes.size) + bytes
+                else -> error("signature scalar overflow")
+            }
+        }
+        raw.copyOfRange(0, 32) + lowS
+    }
+    return ExactBytes(normalized)
 }
 
 private fun corruptSignature(signature: ExactBytes): ExactBytes {
@@ -1211,8 +1225,96 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "ka-signer-pin-and-status-list-verification" to ::testKaSignerPinAndUpstreamStatusLists,
     "dpop-replay-ordering-and-capacity" to ::testDpopReplayOrderingAndCapacity,
     "h2-control-frame-flood-limit" to ::testH2ControlFrameFloodLimit,
+    "ec-crypto-and-cover-channel-containment" to ::testEcCryptoAndCoverChannelContainment,
     "obligation-map" to ::testObligationMap,
 )
+
+private fun testEcCryptoAndCoverChannelContainment() {
+    Fixture("ec-crypto-cover-channel").use { fixture ->
+        val request = fixture.prepare()
+
+        // 1. Malformed {"credential_configuration_id": {}} returns padded ProtocolFailure through H2Server
+        val malformedConfigNode = (JSON.readTree(
+            BgowPad.decode(request.padded, CanonicalAttestationProfile.credentialRequestBytes),
+        ) as tools.jackson.databind.node.ObjectNode).also {
+            it.set("credential_configuration_id", JSON.createObjectNode())
+        }
+        val malformedConfigReq = request.copy(
+            padded = BgowPad.encode(Jcs.encode(malformedConfigNode), CanonicalAttestationProfile.credentialRequestBytes, SecureRandom()),
+        )
+        val malformedConfigResp = fixture.issue(malformedConfigReq)
+        check(malformedConfigResp.body.size == CanonicalAttestationProfile.credentialResponseBytes)
+        expectHttpReason("wrong_body", malformedConfigResp)
+
+        // 2. Extreme "iat": 9223372036854775807 in DPoP returns padded ProtocolFailure through H2Server
+        val extremeIatDpop = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256")
+                .set("jwk", PublicJwk.fromKey(request.dpopKey.public).node())
+                .put("typ", "dpop+jwt"),
+            JSON.createObjectNode().put("ath", oracleSha256B64(request.accessToken))
+                .put("htm", "POST").put("htu", fixture.service.credentialEndpoint())
+                .put("iat", Long.MAX_VALUE).put("jti", randomB64(16, SecureRandom())),
+            request.dpopKey,
+        )
+        val extremeIatResp = fixture.issue(request, extremeIatDpop)
+        check(extremeIatResp.body.size == CanonicalAttestationProfile.credentialResponseBytes)
+        expectHttpReason("wrong_time", extremeIatResp)
+
+        // 3. Non-P-256 and off-curve keys fail closed with ProtocolFailure in PublicJwk.fromKey, Jose.verify, verifyEvidence
+        val p256Key = ecKey()
+        val p384Key = KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp384r1"))
+        }.generateKeyPair()
+        val rsaKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val offCurveKey = object : java.security.interfaces.ECPublicKey {
+            override fun getAlgorithm(): String = "EC"
+            override fun getFormat(): String = "X.509"
+            override fun getEncoded(): ByteArray = p256Key.public.encoded
+            override fun getW(): java.security.spec.ECPoint = java.security.spec.ECPoint(BigInteger.ZERO, BigInteger.ZERO)
+            override fun getParams(): java.security.spec.ECParameterSpec = P256_SPEC
+        }
+
+        val sampleJws = Jose.decode(Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").put("typ", "JWT"),
+            JSON.createObjectNode().put("sub", "test"),
+            p256Key,
+        ))
+        val digest = sha256Hex("evidence-test-digest".toByteArray(StandardCharsets.US_ASCII))
+        val validEvidenceSig = detachedSignature(p256Key, digest)
+        val now = fixture.clock.instant()
+
+        for (badKey in listOf(p384Key.public, rsaKey.public, offCurveKey)) {
+            check((runCatching { PublicJwk.fromKey(badKey) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.WRONG_KEY)
+            check((runCatching { Jose.verify(sampleJws, badKey) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.WRONG_KEY)
+            check((runCatching {
+                fixture.service.verifyEvidence(digest, now, validEvidenceSig, digest, badKey)
+            }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.WRONG_KEY)
+        }
+
+        val badAlgHeader = B64.encodeToString(Jcs.encode(JSON.createObjectNode().set("alg", JSON.createObjectNode())))
+        val badAlgPayload = B64.encodeToString(Jcs.encode(JSON.createObjectNode().put("sub", "test")))
+        val badAlgJws = Jose.decode("$badAlgHeader.$badAlgPayload.${B64.encodeToString(ByteArray(64) { 1 })}")
+        check((runCatching { Jose.verify(badAlgJws, p256Key.public) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.WRONG_KEY)
+
+        // 4. High-S and non-64-byte evidence signatures fail closed with ProtocolFailure
+        val lowSBytes = validEvidenceSig.bytes()
+        val highSScalar = P256_SPEC.order.subtract(BigInteger(1, lowSBytes.copyOfRange(32, 64))).toByteArray().let { raw ->
+            when {
+                raw.size == 32 -> raw
+                raw.size == 33 && raw[0] == 0.toByte() -> raw.copyOfRange(1, 33)
+                raw.size < 32 -> ByteArray(32 - raw.size) + raw
+                else -> error("high-S scalar overflow")
+            }
+        }
+        val highSSig = ExactBytes(lowSBytes.copyOfRange(0, 32) + highSScalar)
+        check((runCatching {
+            fixture.service.verifyEvidence(digest, now, highSSig, digest, p256Key.public)
+        }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.STATUS_UNAVAILABLE)
+        check((runCatching {
+            fixture.service.verifyEvidence(digest, now, ExactBytes(ByteArray(63) { 1 }), digest, p256Key.public)
+        }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.STATUS_UNAVAILABLE)
+    }
+}
 
 private fun testKaSignerPinAndUpstreamStatusLists() {
     Fixture("ka-signer-pin-rejects-wia-cert").use { fixture ->

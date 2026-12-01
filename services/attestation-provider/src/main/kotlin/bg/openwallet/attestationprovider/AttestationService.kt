@@ -5,6 +5,7 @@ import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
@@ -93,10 +94,9 @@ internal class AttestationService(
         val request = try { JSON.readTree(requestBytes.copyOf()) as? ObjectNode } catch (_: Exception) { null }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (containsProhibitedAssociationMember(request) || request.has("key_attestation")) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val configuration = request["credential_configuration_id"]?.asString()
+        val configuration = request["credential_configuration_id"].requireText(FailureReason.WRONG_BODY)
         if (configuration != CanonicalAttestationProfile.configurationId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val grantCompact = request["proof_of_age_derivation_grant"]?.takeIf { it.isString }?.asString()
-            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val grantCompact = request["proof_of_age_derivation_grant"].requireText(FailureReason.WRONG_BODY)
         val accessToken = verifyAccessToken(command.accessToken, now)
         val dpop = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
         val grant = verifyGrant(grantCompact, now)
@@ -215,27 +215,29 @@ internal class AttestationService(
         val jws = Jose.decode(compact, projectWire = true)
         Jose.exact(jws.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, CanonicalAttestationProfile.accessTokenClaims, FailureReason.WRONG_BODY)
-        if (jws.header["typ"].asString() != CanonicalAttestationProfile.accessTokenType ||
-            jws.header["kid"].asString() != deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenSigner)) {
+        if (jws.header["typ"].requireText(FailureReason.WRONG_KEY) != CanonicalAttestationProfile.accessTokenType ||
+            jws.header["kid"].requireText(FailureReason.WRONG_KEY) != deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenSigner)) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         Jose.verify(jws, accessTokenSigner)
-        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue())
-        val expiresAt = Instant.ofEpochSecond(jws.payload["exp"].longValue())
-        if (expiresAt != minOf(issuedAt.plusSeconds(CanonicalAttestationProfile.accessTokenTtlSeconds), teardown) ||
-            issuedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.EXPIRED)
+        val expiresAt = jws.payload["exp"].requireEpochInstant(FailureReason.EXPIRED)
+        if (issuedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt) ||
+            expiresAt != minOf(issuedAt.plusSeconds(CanonicalAttestationProfile.accessTokenTtlSeconds), teardown)) {
+            throw ProtocolFailure(FailureReason.EXPIRED)
+        }
         val audience = jws.payload["aud"]
         val audienceAccepted = audience.isArray &&
-            (0 until audience.size()).map { audience[it].asString() } == CanonicalAttestationProfile.accessTokenAudience
+            (0 until audience.size()).map { audience[it].requireText(FailureReason.WRONG_BODY) } == CanonicalAttestationProfile.accessTokenAudience
         val cnf = jws.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(cnf, setOf("jkt"), FailureReason.WRONG_BODY)
-        val jkt = cnf["jkt"].asString()
-        if (!audienceAccepted || jws.payload["iss"].asString() != CanonicalAttestationProfile.pidIssuer ||
-            jws.payload["scope"].asString() != CanonicalAttestationProfile.accessTokenScope ||
-            jws.payload["profile_id"].asString() != CanonicalAttestationProfile.profileId ||
-            jws.payload["run_id"].asString() != runId || jkt.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val jti = jws.payload["jti"].asString()
-        val epochId = jws.payload["epoch_id"].asString()
+        val jkt = cnf["jkt"].requireText(FailureReason.WRONG_BODY)
+        if (!audienceAccepted || jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.pidIssuer ||
+            jws.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.accessTokenScope ||
+            jws.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.profileId ||
+            jws.payload["run_id"].requireText(FailureReason.WRONG_BODY) != runId || jkt.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
+        val epochId = jws.payload["epoch_id"].requireText(FailureReason.WRONG_BODY)
         if (!isB64(jti, 16) || epochId.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return VerifiedAccessToken(jti, epochId, jkt, expiresAt)
     }
@@ -244,34 +246,44 @@ internal class AttestationService(
         val jws = Jose.decode(compact, projectWire = true)
         Jose.exact(jws.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, CanonicalAttestationProfile.grantClaims, FailureReason.WRONG_BODY)
-        if (jws.header["typ"].asString() != CanonicalAttestationProfile.grantType ||
-            jws.header["kid"].asString() != deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantSigner)) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        if (jws.header["typ"].requireText(FailureReason.WRONG_KEY) != CanonicalAttestationProfile.grantType ||
+            jws.header["kid"].requireText(FailureReason.WRONG_KEY) != deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantSigner)) throw ProtocolFailure(FailureReason.WRONG_KEY)
         Jose.verify(jws, grantSigner)
-        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue()); val expiresAt = Instant.ofEpochSecond(jws.payload["exp"].longValue())
-        if (expiresAt != issuedAt.plusSeconds(CanonicalAttestationProfile.grantTtlSeconds) || issuedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt)) {
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.EXPIRED)
+        val expiresAt = jws.payload["exp"].requireEpochInstant(FailureReason.EXPIRED)
+        if (issuedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt) ||
+            expiresAt != issuedAt.plusSeconds(CanonicalAttestationProfile.grantTtlSeconds)) {
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
-        if (jws.payload["iss"].asString() != CanonicalAttestationProfile.pidIssuer || jws.payload["aud"].asString() != "SVC-ATTEST" ||
-            jws.payload["domain"].asString() != CanonicalAttestationProfile.grantDomain ||
-            jws.payload["profile_id"].asString() != CanonicalAttestationProfile.profileId || jws.payload["run_id"].asString() != runId ||
-            jws.payload["predicate"].asString() != "age_over_18" || !jws.payload["value"].asBoolean() ||
-            !isB64(jws.payload["issuance_request_id"].asString(), 16) || !isB64(jws.payload["derivation_reference"].asString(), 16) ||
-            !isB64(jws.payload["jti"].asString(), 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        fun digest(name: String) = jws.payload[name].asString().also { if (!it.matches(Regex("[0-9a-f]{64}"))) throw ProtocolFailure(FailureReason.WRONG_BODY) }
-        return VerifiedGrant(jws.payload["jti"].asString(), expiresAt, digest("wia_sha256"), digest("ka_sha256"), digest("ordered_target_key_set_sha256"))
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
+        if (jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.pidIssuer ||
+            jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != "SVC-ATTEST" ||
+            jws.payload["domain"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.grantDomain ||
+            jws.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.profileId ||
+            jws.payload["run_id"].requireText(FailureReason.WRONG_BODY) != runId ||
+            jws.payload["predicate"].requireText(FailureReason.WRONG_BODY) != "age_over_18" ||
+            !jws.payload["value"].requireBoolean(FailureReason.WRONG_BODY) ||
+            !isB64(jws.payload["issuance_request_id"].requireText(FailureReason.WRONG_BODY), 16) ||
+            !isB64(jws.payload["derivation_reference"].requireText(FailureReason.WRONG_BODY), 16) ||
+            !isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        fun digest(name: String) = jws.payload[name].requireText(FailureReason.WRONG_BODY).also {
+            if (!it.matches(Regex("[0-9a-f]{64}"))) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        return VerifiedGrant(jti, expiresAt, digest("wia_sha256"), digest("ka_sha256"), digest("ordered_target_key_set_sha256"))
     }
 
     private fun verifyDpop(compact: String, accessToken: String, endpoint: String, expectedJkt: String, now: Instant): VerifiedDpop {
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("ath", "htm", "htu", "iat", "jti"), FailureReason.WRONG_BODY)
-        if (jws.header["typ"].asString() != "dpop+jwt" || jws.payload["htm"].asString() != "POST" ||
-            jws.payload["htu"].asString() != endpoint) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        if (jws.header["typ"].requireText(FailureReason.WRONG_ENDPOINT) != "dpop+jwt" ||
+            jws.payload["htm"].requireText(FailureReason.WRONG_ENDPOINT) != "POST" ||
+            jws.payload["htu"].requireText(FailureReason.WRONG_ENDPOINT) != endpoint) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val key = PublicJwk.from(jws.header["jwk"]); Jose.verify(jws, key.publicKey())
-        if (jws.payload["ath"].asString() != sha256B64(accessToken)) throw ProtocolFailure(FailureReason.WRONG_ATH)
-        val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        if (jws.payload["ath"].requireText(FailureReason.WRONG_ATH) != sha256B64(accessToken)) throw ProtocolFailure(FailureReason.WRONG_ATH)
+        val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(now.minusSeconds(60)) || iat.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        val jti = jws.payload["jti"].asString(); if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY); if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val actualJkt = key.thumbprint()
         if (actualJkt != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
         return VerifiedDpop(actualJkt, jti, iat.plusSeconds(65))
@@ -284,23 +296,27 @@ internal class AttestationService(
         val proof = Jose.decode(compact)
         Jose.exact(proof.header, CanonicalAttestationProfile.proofHeaderFields, FailureReason.WRONG_HEADER)
         Jose.exact(proof.payload, CanonicalAttestationProfile.proofPayloadFields, FailureReason.WRONG_BODY)
-        if (proof.header["typ"].asString() != CanonicalAttestationProfile.proofType || proof.payload["aud"].asString() != CanonicalAttestationProfile.issuer) {
+        if (proof.header["typ"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.proofType ||
+            proof.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.issuer) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }
         val proofKey = PublicJwk.from(proof.header["jwk"]); Jose.verify(proof, proofKey.publicKey())
-        val kaCompact = proof.header["key_attestation"].asString(); val ka = Jose.decode(kaCompact)
+        val kaCompact = proof.header["key_attestation"].requireText(FailureReason.WRONG_HEADER); val ka = Jose.decode(kaCompact)
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
-        if (ka.header["typ"].asString() != CanonicalAttestationProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        if (ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalAttestationProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]))
         val keysNode = ka.payload["attested_keys"]
         if (!keysNode.isArray || keysNode.size() != CanonicalAttestationProfile.batchSize) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keys = (0 until keysNode.size()).map { PublicJwk.from(keysNode[it]).also { key -> key.publicKey() } }
         if (keys.distinct().size != keys.size || keys[0] != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        val nonce = proof.payload["nonce"].asString()
-        if (nonce != ka.payload["nonce"].asString() || decodeBase64Url(nonce).size != 32) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        val kaIssued = Instant.ofEpochSecond(ka.payload["iat"].longValue()); val kaExpires = Instant.ofEpochSecond(ka.payload["exp"].longValue())
-        val proofIssued = Instant.ofEpochSecond(proof.payload["iat"].longValue())
+        val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
+        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) || decodeBase64Url(nonce).size != 32) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
+        val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val kaExpires = ka.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val proofIssued = proof.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (kaIssued.isBefore(now.minusSeconds(60)) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
@@ -313,12 +329,13 @@ internal class AttestationService(
             userAuthentication[0].asString() != "iso_18045_high") {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        if (ka.payload["certification"].asString() != CanonicalAttestationProfile.kaCertificationUri) {
+        if (ka.payload["certification"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.kaCertificationUri) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val status = parseStatus(ka.payload["key_storage_status"], runId)
-        if (status.expiresAt != Instant.ofEpochSecond(ka.payload["key_storage_status"]["exp"].longValue()) ||
-            !status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        if (!status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
         return VerifiedProof(keys, nonce, sha256Hex(kaCompact.toByteArray(StandardCharsets.US_ASCII)),
             minOf(proofIssued.plusSeconds(60), kaExpires), status)
     }
@@ -330,18 +347,24 @@ internal class AttestationService(
         Jose.exact(status, setOf("status_list"), FailureReason.WRONG_BODY)
         val row = status["status_list"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(row, setOf("idx", "uri"), FailureReason.WRONG_BODY)
-        val uri = row["uri"].asString(); val index = row["idx"].asInt()
+        val uri = row["uri"].requireText(FailureReason.WRONG_BODY)
+        val index = row["idx"].requireInt(FailureReason.WRONG_BODY)
         if (!CanonicalAttestationProfile.statusUriMatches(CanonicalAttestationProfile.kaStatusUriTemplate, run, uri) || index !in 0..16383) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        return UpstreamStatus(uri, index, Instant.ofEpochSecond(objectNode["exp"].longValue()))
+        return UpstreamStatus(uri, index, objectNode["exp"].requireEpochInstant(FailureReason.WRONG_TIME))
     }
 
     private fun verifyWalletCertificate(node: tools.jackson.databind.JsonNode): PublicKey {
-        if (!node.isArray || node.size() != 1) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        val certificate = try { CertificateFactory.getInstance("X.509").generateCertificate(
-            java.util.Base64.getDecoder().decode(node[0].asString()).inputStream()) as X509Certificate }
-        catch (_: IllegalArgumentException) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
+        if (!node.isArray || node.size() != 1 || !node[0].isString) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        val rawB64 = node[0].asString()
+        val certificate = try {
+            val encoded = java.util.Base64.getDecoder().decode(rawB64)
+            if (java.util.Base64.getEncoder().encodeToString(encoded) != rawB64) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            val parsed = CertificateFactory.getInstance("X.509").generateCertificate(encoded.inputStream()) as X509Certificate
+            if (!encoded.contentEquals(parsed.encoded)) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            parsed
+        } catch (_: IllegalArgumentException) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
         catch (_: CertificateException) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
         try { certificate.checkValidity(Date.from(clock.instant())); certificate.verify(walletAuthority) }
         catch (_: Exception) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
@@ -488,11 +511,22 @@ internal class AttestationService(
         }
     }
 
-    private fun verifyEvidence(presentedDigest: String, committedAt: Instant, signature: ExactBytes, expectedDigest: String, key: PublicKey) {
-        if (presentedDigest != expectedDigest || committedAt.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
-        verifier.initVerify(key); verifier.update(expectedDigest.toByteArray(StandardCharsets.US_ASCII))
-        if (!verifier.verify(signature.bytes())) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+    internal fun verifyEvidence(presentedDigest: String, committedAt: Instant, signature: ExactBytes, expectedDigest: String, key: PublicKey) {
+        if (presentedDigest != expectedDigest || committedAt.isAfter(clock.instant().plusSeconds(5))) {
+            throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        }
+        val ecKey = requireP256PublicKey(key, FailureReason.WRONG_KEY)
+        val signatureBytes = signature.bytes()
+        if (!hasValidP256LowSRange(signatureBytes)) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        val verified = try {
+            val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+            verifier.initVerify(ecKey)
+            verifier.update(expectedDigest.toByteArray(StandardCharsets.US_ASCII))
+            verifier.verify(signatureBytes)
+        } catch (_: GeneralSecurityException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (!verified) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
     }
 
     private fun requireLive() { if (!clock.instant().isBefore(teardown)) throw ProtocolFailure(FailureReason.TERMINAL_GONE) }

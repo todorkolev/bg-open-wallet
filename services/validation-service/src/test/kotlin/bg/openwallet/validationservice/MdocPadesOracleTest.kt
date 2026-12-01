@@ -179,7 +179,7 @@ internal fun mdocCrlRollbackKat() {
     checkCrl(fixture.crl, ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
 }
 
-private fun validateMdoc(
+internal fun validateMdoc(
     candidate: MdocFixture,
     service: ValidationService = ValidationService(),
     evidence: StatusTrustTimeRequest? = mdocStatusEvidence(),
@@ -225,7 +225,7 @@ private fun mdocStatusEvidence(
         statusSignerSpki = chain.leafPair.public.encoded)
 }
 
-private data class MdocFixture(
+internal data class MdocFixture(
     val chain: OracleChain,
     val crl: java.security.cert.X509CRL,
     val activation: Instant,
@@ -233,7 +233,7 @@ private data class MdocFixture(
     val issuerSigned: ByteArray,
 )
 
-private fun mdocFixture(
+internal fun mdocFixture(
     randomSize: Int,
     suppliedChain: OracleChain? = null,
     suppliedActivation: Instant? = null,
@@ -242,6 +242,7 @@ private fun mdocFixture(
     tagMso: Boolean = true,
     issuerAuthAlgorithm: AlgorithmID = AlgorithmID.ECDSA_256,
     includeRootInX5Chain: Boolean = false,
+    deviceKeyOverride: CBORObject? = null,
 ): MdocFixture {
     val chain = suppliedChain ?: Oracle.chain("mdoc-iaca", "mdoc-document-signer", 0)
     val activation = suppliedActivation ?: NOW.minusSeconds(3_600)
@@ -255,7 +256,7 @@ private fun mdocFixture(
         CBORObject.NewMap().Add(0, Oracle.sha(taggedItem.EncodeToBytes())))
     val devicePair = Oracle.p256()
     val key = devicePair.public as java.security.interfaces.ECPublicKey
-    val deviceKey = CBORObject.NewMap().Add(1, 2).Add(-1, 1)
+    val deviceKey = deviceKeyOverride ?: CBORObject.NewMap().Add(1, 2).Add(-1, 1)
         .Add(-2, Oracle.fixed32(key.w.affineX)).Add(-3, Oracle.fixed32(key.w.affineY))
     val validUntil = teardown
     val validity = CBORObject.NewMap()

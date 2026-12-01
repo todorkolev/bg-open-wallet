@@ -30,8 +30,8 @@ internal class PidCertificateVerifier(
     ): VerifiedPoaDpop {
         val jws = Jose.decodeProjectWire(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
-        if (jws.header["alg"].asString() != CanonicalPidProfile.poaDpopAlgorithm ||
-            jws.header["typ"].asString() != CanonicalPidProfile.poaDpopProofType) {
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.poaDpopAlgorithm ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.poaDpopProofType) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val key = try { PublicJwk.from(jws.header["jwk"]) } catch (_: IllegalArgumentException) {
@@ -40,25 +40,26 @@ internal class PidCertificateVerifier(
         if (key.crv != "P-256" || key.thumbprint() != dedicatedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         Jose.verify(jws, key.publicKey())
         Jose.exact(jws.payload, CanonicalPidProfile.poaDpopPayloadFields, FailureReason.WRONG_BODY)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.authorizationServerIssuer ||
-            jws.payload["htm"].asString() != "POST" || jws.payload["htu"].asString() != endpoint) {
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.authorizationServerIssuer ||
+            jws.payload["htm"].requireText(FailureReason.WRONG_ENDPOINT) != "POST" ||
+            jws.payload["htu"].requireText(FailureReason.WRONG_ENDPOINT) != endpoint) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }
-        if (jws.payload["ordinary_transaction_dpop_jkt"].asString() != ordinaryJkt ||
-            jws.payload["proof_of_age_replenishment_dpop_jkt"].asString() != dedicatedJkt) {
+        if (jws.payload["ordinary_transaction_dpop_jkt"].requireText(FailureReason.WRONG_JKT) != ordinaryJkt ||
+            jws.payload["proof_of_age_replenishment_dpop_jkt"].requireText(FailureReason.WRONG_JKT) != dedicatedJkt) {
             throw ProtocolFailure(FailureReason.WRONG_JKT)
         }
-        if (jws.payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            jws.payload["client_id"].asString() != clientId ||
-            jws.payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope) {
+        if (jws.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.profileId ||
+            jws.payload["client_id"].requireText(FailureReason.WRONG_BODY) != clientId ||
+            jws.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.proofOfAgeScope) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        if (jws.payload["run_id"].asString() != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        if (jws.payload["run_id"].requireText(FailureReason.WRONG_RUN) != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (issuedAt.isBefore(clock.instant().minusSeconds(60)) || issuedAt.isAfter(clock.instant().plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        val jti = jws.payload["jti"].asString()
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
         if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val reservation = ReplayReservation(dedicatedJkt, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
@@ -69,14 +70,17 @@ internal class PidCertificateVerifier(
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name", "wallet_solution_certification_information", "wallet_version"), FailureReason.WRONG_BODY)
-        if (jws.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || jws.header["typ"].asString() != CanonicalPidProfile.wiaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) !in setOf("ES256", "ES384", "ES512") ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.wiaType) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
         val signerDeadline = verifyAttestationSignature(jws, AttestationSignerRole.WIA)
-        if (jws.payload["sub"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (jws.payload["wallet_name"].asString() != CanonicalPidProfile.walletName ||
-            jws.payload["wallet_version"].asString() != attestationProfile.walletVersion ||
-            jws.payload["wallet_link"].asString() != CanonicalPidProfile.walletLink ||
-            jws.payload["wallet_solution_certification_information"].asString() != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
+        if (jws.payload["sub"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (jws.payload["wallet_name"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.walletName ||
+            jws.payload["wallet_version"].requireText(FailureReason.WRONG_BODY) != attestationProfile.walletVersion ||
+            jws.payload["wallet_link"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.walletLink ||
+            jws.payload["wallet_solution_certification_information"].requireText(FailureReason.WRONG_BODY) != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val expires = jws.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val statusDeadline = verifyStatus(jws.payload["client_status"], AttestationSignerRole.WIA, attestationProfile.wiaStatusUri, runId)
         val cnf = jws.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -104,8 +108,8 @@ internal class PidCertificateVerifier(
         if (!expectedUri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
         val reference = node as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(reference, setOf("exp", "status"), FailureReason.WRONG_BODY)
-        val expiry = reference["exp"]
-        if (!expiry.isIntegralNumber || expiry.asString() != attestationProfile.statusExpiresAt.epochSecond.toString() ||
+        val expiry = reference["exp"].requireLong(FailureReason.WRONG_TIME)
+        if (expiry != attestationProfile.statusExpiresAt.epochSecond ||
             !attestationProfile.statusExpiresAt.isAfter(now.plusSeconds(CanonicalPidProfile.preferredStatusPeriod))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
@@ -113,9 +117,9 @@ internal class PidCertificateVerifier(
         Jose.exact(status, setOf("status_list"), FailureReason.WRONG_BODY)
         val list = status["status_list"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(list, setOf("idx", "uri"), FailureReason.WRONG_BODY)
-        val uri = list["uri"].asString()
+        val uri = list["uri"].requireText(FailureReason.WRONG_BODY)
         if (!uri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        val index = list["idx"].takeIf { it.isIntegralNumber }?.asString()?.toIntOrNull()
+        val index = list["idx"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()
         if (index == null || index !in 0 until CanonicalPidProfile.statusEntriesPerList || !isWalletStatusListUri(expectedUri, uri)) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
@@ -127,15 +131,15 @@ internal class PidCertificateVerifier(
     private fun verifyKaProfile(payload: ObjectNode, runId: String, signerDeadline: Instant): AttestationValidity {
         val keyStorage = payload["key_storage"]
         val userAuthentication = payload["user_authentication"]
-        if (payload["certification"].asString() != attestationProfile.keyCertificationUri ||
+        if (payload["certification"].requireText(FailureReason.WRONG_BODY) != attestationProfile.keyCertificationUri ||
             !keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
             keyStorage[0].asString() != CanonicalPidProfile.keyStorage ||
             !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
             userAuthentication[0].asString() != CanonicalPidProfile.userAuthentication) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val issued = Instant.ofEpochSecond(payload["iat"].longValue())
-        val expires = Instant.ofEpochSecond(payload["exp"].longValue())
+        val issued = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val expires = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (issued.isBefore(clock.instant().minusSeconds(60)) || issued.isAfter(clock.instant().plusSeconds(5)) ||
             !clock.instant().isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val statusDeadline = verifyStatus(payload["key_storage_status"], AttestationSignerRole.KA, attestationProfile.kaStatusUri, runId)
@@ -147,13 +151,15 @@ internal class PidCertificateVerifier(
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("aud", "iat", "iss", "jti"), FailureReason.WRONG_BODY)
-        if (jws.header["typ"].asString() != CanonicalPidProfile.wiaPopType || jws.header["alg"].asString() != "ES256") throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.authorizationServerIssuer || jws.payload["iss"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        if (jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.wiaPopType ||
+            jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256") throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.authorizationServerIssuer ||
+            jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         Jose.verify(jws, jwk.publicKey())
-        val jti = jws.payload["jti"].asString()
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
         val reservation = ReplayReservation(jwk.thumbprint(), wiaPopReplayIdentity(runId, jti),
             iat.plusSeconds(60), iat.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
@@ -171,7 +177,8 @@ internal class PidCertificateVerifier(
         val ka = Jose.decode(compact)
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
-        if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) {
+        if (ka.header["alg"].requireText(FailureReason.WRONG_HEADER) !in setOf("ES256", "ES384", "ES512") ||
+            ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.kaType) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
@@ -190,7 +197,7 @@ internal class PidCertificateVerifier(
             presentedJwk.publicKey()
             if (presentedJwk != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        if (ka.payload["nonce"].asString().isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (ka.payload["nonce"].requireText(FailureReason.WRONG_BODY).isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return validity
     }
 
@@ -198,8 +205,9 @@ internal class PidCertificateVerifier(
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "key_attestation", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
-        if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != CanonicalPidProfile.credentialProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.credentialIssuer) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.credentialProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val proofJwk = try {
             PublicJwk.from(jws.header["jwk"])
         } catch (_: IllegalArgumentException) {
@@ -212,10 +220,12 @@ internal class PidCertificateVerifier(
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         Jose.verify(jws, proofKey)
-        val ka = Jose.decode(jws.header["key_attestation"].asString())
+        val kaCompact = jws.header["key_attestation"].requireText(FailureReason.WRONG_HEADER)
+        val ka = Jose.decode(kaCompact)
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
-        if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        if (ka.header["alg"].requireText(FailureReason.WRONG_HEADER) !in setOf("ES256", "ES384", "ES512") ||
+            ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
         val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
         val attestedKey = if (ka.payload["attested_keys"].isArray && ka.payload["attested_keys"].size() == 1) {
@@ -228,11 +238,12 @@ internal class PidCertificateVerifier(
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         if (attestedKey.crv != "P-256" || attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        if (ka.payload["nonce"].asString() != jws.payload["nonce"].asString()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        val proofNonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
+        if (ka.payload["nonce"].requireText(FailureReason.WRONG_BODY) != proofNonce) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        return VerifiedCredentialProof(proofJwk, jws.payload["nonce"].asString(),
-            sha256Hex(jws.header["key_attestation"].asString().toByteArray(Charsets.US_ASCII)),
+        return VerifiedCredentialProof(proofJwk, proofNonce,
+            sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII)),
             sha256Hex(compact.toByteArray(Charsets.US_ASCII)),
             minOf(validity.validUntil, iat.plusSeconds(60)))
     }
@@ -244,12 +255,17 @@ internal class PidCertificateVerifier(
             ReissuanceKind.ORDINARY_REISSUANCE -> CanonicalPidProfile.ordinaryReissuanceKind
             ReissuanceKind.LOST_UNIT_REPLACEMENT -> CanonicalPidProfile.lostUnitReplacementKind
         }
-        if (payload["domain"].asString() != CanonicalPidProfile.activationDomain || payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            payload["run_id"].asString() != transaction.runId || payload["issuance_transaction_id"].asString() != transaction.issuanceId ||
-            payload["activation_request_id"].asString() != challenge.requestId || payload["activation_challenge"].asString() != challenge.challenge ||
-            payload["activation_kind"].asString() != expectedKind ||
-            payload["ordered_pair_digest"].asString() != challenge.orderedPairDigest ||
-            payload["predecessor_pair_reference"].asString() != (transaction.predecessor ?: CanonicalPidProfile.initialStatusOutboxReference)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (payload["domain"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.activationDomain ||
+            payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.profileId ||
+            payload["run_id"].requireText(FailureReason.WRONG_BODY) != transaction.runId ||
+            payload["issuance_transaction_id"].requireText(FailureReason.WRONG_BODY) != transaction.issuanceId ||
+            payload["activation_request_id"].requireText(FailureReason.WRONG_BODY) != challenge.requestId ||
+            payload["activation_challenge"].requireText(FailureReason.WRONG_BODY) != challenge.challenge ||
+            payload["activation_kind"].requireText(FailureReason.WRONG_BODY) != expectedKind ||
+            payload["ordered_pair_digest"].requireText(FailureReason.WRONG_BODY) != challenge.orderedPairDigest ||
+            payload["predecessor_pair_reference"].requireText(FailureReason.WRONG_BODY) != (transaction.predecessor ?: CanonicalPidProfile.initialStatusOutboxReference)) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
     }
 
     fun verifyPoaAccessToken(compact: String, transaction: Transaction): Instant {
@@ -257,19 +273,27 @@ internal class PidCertificateVerifier(
         Jose.exact(token.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(token.payload, CanonicalPidProfile.poaAccessTokenClaims, FailureReason.WRONG_BODY)
         val expectedKid = deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, poaTokenPublicKey)
-        if (token.header["alg"].asString() != "ES256" || token.header["kid"].asString() != expectedKid ||
-            token.header["typ"].asString() != CanonicalPidProfile.poaAccessTokenType) throw ProtocolFailure(FailureReason.SIGNER_REPLACED)
+        if (token.header["alg"].requireText(FailureReason.SIGNER_REPLACED) != "ES256" ||
+            token.header["kid"].requireText(FailureReason.SIGNER_REPLACED) != expectedKid ||
+            token.header["typ"].requireText(FailureReason.SIGNER_REPLACED) != CanonicalPidProfile.poaAccessTokenType) {
+            throw ProtocolFailure(FailureReason.SIGNER_REPLACED)
+        }
         Jose.verify(token, PublicJwk.fromKey(poaTokenPublicKey).publicKey())
         val audience = token.payload["aud"]
-        val expiresAt = Instant.ofEpochSecond(token.payload["exp"].longValue())
-        val issuedAt = Instant.ofEpochSecond(token.payload["iat"].longValue())
-        if (!audience.isArray || (0 until audience.size()).map { audience[it].asString() } != listOf("SVC-ATTEST", "SVC-PID") ||
-            token.payload["iss"].asString() != CanonicalPidProfile.authorizationServerIssuer ||
-            token.payload["profile_id"].asString() != CanonicalPidProfile.poaProfileId ||
-            token.payload["run_id"].asString() != transaction.runId || token.payload["epoch_id"].longValue() != transaction.poaEpoch ||
-            token.payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope ||
-            token.payload["cnf"]["jkt"].asString() != transaction.poaDpopJkt || !isB64(token.payload["jti"].asString(), 16) ||
-            expiresAt != transaction.poaAccessTokenExpiresAt?.truncatedTo(ChronoUnit.SECONDS) || issuedAt.isAfter(clock.instant().plusSeconds(5)) ||
+        val expiresAt = token.payload["exp"].requireEpochInstant(FailureReason.WRONG_BODY)
+        val issuedAt = token.payload["iat"].requireEpochInstant(FailureReason.WRONG_BODY)
+        val cnf = token.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        Jose.exact(cnf, setOf("jkt"), FailureReason.WRONG_BODY)
+        if (!audience.isArray || (0 until audience.size()).map { audience[it].requireText(FailureReason.WRONG_BODY) } != listOf("SVC-ATTEST", "SVC-PID") ||
+            token.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.authorizationServerIssuer ||
+            token.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.poaProfileId ||
+            token.payload["run_id"].requireText(FailureReason.WRONG_BODY) != transaction.runId ||
+            token.payload["epoch_id"].requireLong(FailureReason.WRONG_BODY) != transaction.poaEpoch ||
+            token.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.proofOfAgeScope ||
+            cnf["jkt"].requireText(FailureReason.WRONG_BODY) != transaction.poaDpopJkt ||
+            !isB64(token.payload["jti"].requireText(FailureReason.WRONG_BODY), 16) ||
+            expiresAt != transaction.poaAccessTokenExpiresAt?.truncatedTo(ChronoUnit.SECONDS) ||
+            issuedAt.isAfter(clock.instant().plusSeconds(5)) ||
             expiresAt.isAfter(issuedAt.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return expiresAt
     }

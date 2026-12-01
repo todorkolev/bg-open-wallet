@@ -260,6 +260,11 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         require(header["kid"] == responseKeyId) { "JWE kid mismatch" }
         val apvBytes = unb64(header.getValue("apv") as String)
         require(apvBytes.contentEquals(nonce.toByteArray(Charsets.UTF_8))) { "JWE apv nonce mismatch" }
+        val iv = unb64(parts[2])
+        require(iv.size == 12) { "JWE IV must be 96 bits" }
+        val ciphertext = unb64(parts[3])
+        val tag = unb64(parts[4])
+        require(tag.size == 16) { "JWE tag must be 128 bits" }
         val epk = header.getValue("epk") as Map<*, *>
         val curve = AlgorithmParameters.getInstance("EC").run {
             init(ECGenParameterSpec("secp256r1"))
@@ -278,9 +283,9 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
             ByteBuffer.allocate(4).putInt(256).array())
         try {
             val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, unb64(parts[2])))
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, iv))
                 updateAAD(parts[0].toByteArray())
-                doFinal(unb64(parts[3]) + unb64(parts[4]))
+                doFinal(ciphertext + tag)
             }
             try {
                 val decoded = objectOf(plaintext)
@@ -480,6 +485,11 @@ internal fun decryptSelectiveJwe(
     require(header["kid"] == expectedKid) { "JWE kid mismatch" }
     val apvBytes = unb64(header.getValue("apv") as String)
     require(apvBytes.contentEquals(expectedNonce.toByteArray(Charsets.UTF_8))) { "JWE apv nonce mismatch" }
+    val iv = unb64(parts[2])
+    require(iv.size == 12) { "JWE IV must be 96 bits" }
+    val ciphertext = unb64(parts[3])
+    val tag = unb64(parts[4])
+    require(tag.size == 16) { "JWE tag must be 128 bits" }
     val epk = header.getValue("epk") as Map<*, *>
     val peer = ecPublicKeyFromJwk(epk)
     val shared = KeyAgreement.getInstance("ECDH").run {
@@ -490,9 +500,9 @@ internal fun decryptSelectiveJwe(
     val contentKey = deriveSelectiveA256GcmKey(shared, unb64(header.getValue("apu") as String), apvBytes)
     try {
         val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, unb64(parts[2])))
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, iv))
             updateAAD(parts[0].toByteArray(Charsets.US_ASCII))
-            doFinal(unb64(parts[3]) + unb64(parts[4]))
+            doFinal(ciphertext + tag)
         }
         return try {
             objectOf(plaintext)

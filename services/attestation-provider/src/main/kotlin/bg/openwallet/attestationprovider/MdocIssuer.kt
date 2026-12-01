@@ -63,33 +63,35 @@ class DocumentSignerMaterial(
         val projection = Jose.decode(compact, projectWire = true)
         Jose.exact(projection.header, setOf("alg", "kid", "typ"), FailureReason.SIGNER_UNAVAILABLE)
         Jose.exact(projection.payload, CanonicalAttestationProfile.trustProjectionClaims, FailureReason.SIGNER_UNAVAILABLE)
-        if (projection.header["typ"].asString() != CanonicalAttestationProfile.trustProjectionType ||
-            projection.header["kid"].asString() != deriveKeyVersionId(CanonicalAttestationProfile.trustProjectionKeyId, projectionSigner) ||
-            projection.payload["profile_id"].asString() != CanonicalAttestationProfile.profileId ||
-            projection.payload["run_id"].asString() != expectedRunId) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        if (projection.header["typ"].requireText(FailureReason.SIGNER_UNAVAILABLE) != CanonicalAttestationProfile.trustProjectionType ||
+            projection.header["kid"].requireText(FailureReason.SIGNER_UNAVAILABLE) != deriveKeyVersionId(CanonicalAttestationProfile.trustProjectionKeyId, projectionSigner) ||
+            projection.payload["profile_id"].requireText(FailureReason.SIGNER_UNAVAILABLE) != CanonicalAttestationProfile.profileId ||
+            projection.payload["run_id"].requireText(FailureReason.SIGNER_UNAVAILABLE) != expectedRunId) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         Jose.verify(projection, projectionSigner, FailureReason.SIGNER_UNAVAILABLE)
         val payload = projection.payload["payload"] as? tools.jackson.databind.node.ObjectNode
             ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         Jose.exact(payload, CanonicalAttestationProfile.trustProjectionPayloadFields, FailureReason.SIGNER_UNAVAILABLE)
-        if (projection.payload["payload_digest"].asString() != sha256Hex(Jcs.encode(payload))) {
+        if (projection.payload["payload_digest"].requireText(FailureReason.SIGNER_UNAVAILABLE) != sha256Hex(Jcs.encode(payload))) {
             throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         }
         val rows = payload["key_history"]
         if (!rows.isArray) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val matches = (0 until rows.size()).mapNotNull { rows[it] as? tools.jackson.databind.node.ObjectNode }
-            .filter { it["logical_key_id"].asString() == CanonicalAttestationProfile.signerLogicalKeyId }
+            .filter { it["logical_key_id"]?.takeIf { node -> node.isString }?.asString() == CanonicalAttestationProfile.signerLogicalKeyId }
         if (matches.size != 1) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val row = matches.single()
         Jose.exact(row, CanonicalAttestationProfile.keyHistoryFields, FailureReason.SIGNER_UNAVAILABLE)
         val publicJwk = PublicJwk.from(row["public_jwk"])
-        if (row["key_version_id"].asString() != keyVersionId || publicJwk.publicKey() != keyPair.public ||
-            row["spki_sha256"].asString() != sha256Hex(keyPair.public.encoded) ||
-            row["certificate_der_sha256"].asString() != sha256Hex(signerBytes) ||
-            row["purpose"].asString() != "PROOF_OF_AGE_MDOC_ISSUER_AUTH" || row["algorithm"].asString() != "ES256" ||
-            row["state"].asString() != "CURRENT" || row["activation_sequence"].asLong() != 1L) {
+        if (row["key_version_id"].requireText(FailureReason.SIGNER_UNAVAILABLE) != keyVersionId || publicJwk.publicKey() != keyPair.public ||
+            row["spki_sha256"].requireText(FailureReason.SIGNER_UNAVAILABLE) != sha256Hex(keyPair.public.encoded) ||
+            row["certificate_der_sha256"].requireText(FailureReason.SIGNER_UNAVAILABLE) != sha256Hex(signerBytes) ||
+            row["purpose"].requireText(FailureReason.SIGNER_UNAVAILABLE) != "PROOF_OF_AGE_MDOC_ISSUER_AUTH" ||
+            row["algorithm"].requireText(FailureReason.SIGNER_UNAVAILABLE) != "ES256" ||
+            row["state"].requireText(FailureReason.SIGNER_UNAVAILABLE) != "CURRENT" ||
+            row["activation_sequence"].requireLong(FailureReason.SIGNER_UNAVAILABLE) != 1L) {
             throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         }
-        return try { Instant.parse(row["signing_not_before"].asString()) }
+        return try { Instant.parse(row["signing_not_before"].requireText(FailureReason.SIGNER_UNAVAILABLE)) }
         catch (_: Exception) { throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE) }
     }
 }

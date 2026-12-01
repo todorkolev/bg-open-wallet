@@ -312,6 +312,12 @@ public final class WalletViewModel {
         await gateway.cancelSigning()
     }
 
+    public func cancelPayment(reviewID: String) async {
+        cancel(.general)
+        try? await gateway.cancelPayment(reviewID: reviewID)
+        await refresh()
+    }
+
     public func discardActivation(challenge: String) async {
         await gateway.discardActivation(challenge: challenge)
         await refresh()

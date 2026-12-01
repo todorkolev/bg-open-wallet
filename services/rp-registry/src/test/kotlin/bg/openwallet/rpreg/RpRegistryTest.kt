@@ -939,6 +939,58 @@ private fun authenticatedFrameworkRefusalsHttp() {
         )
         val currentWrongMethod = harness.exchange("POST", environment.oracle.currentPathTemplate.replace("{run_id}", RUN_ID), null, auth)
         requireCode(currentWrongMethod, 405, RefusalCode.WRONG_METHOD)
+
+        // Malformed JWS headers ({"alg":{},"kid":"k","typ":"t"}) and extreme "exp": Long.MAX_VALUE must return 403 INVALID_APPROVAL, not 500
+        val requestId = "malformed-jws-request-0001"
+        val idempotencyKey = "malformed-jws-idem-0001"
+        val validChecker = proof(
+            environment.keys.checker,
+            "checker-authority",
+            "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws",
+            JSON.createObjectNode().put("role", "CHECKER").put("body_sha256", sha256Hex(body))
+                .put("request_id", requestId).put("idempotency_key", idempotencyKey)
+                .put("iat", environment.clock.now.epochSecond)
+                .put("exp", environment.clock.now.plusSeconds(PROOF_MAX_LIFETIME_SECONDS).epochSecond)
+                .put("jti", "checker-valid-jti-0001"),
+        )
+        val nonStringAlgHeader = Jcs.encode(
+            JSON.createObjectNode().set("alg", JSON.createObjectNode()).put("kid", "k").put("typ", "t"),
+        )
+        val dummyPayload = Jcs.encode(JSON.createObjectNode().put("role", "MAKER"))
+        val dummySig = ByteArray(64).also { it[31] = 1; it[63] = 1 }
+        val nonStringAlgApproval = "${B64.encodeToString(nonStringAlgHeader)}.${B64.encodeToString(dummyPayload)}.${B64.encodeToString(dummySig)}"
+        val lifecycleHeaders = auth + mapOf(
+            "X-Request-ID" to requestId,
+            "Idempotency-Key" to idempotencyKey,
+            "X-BGOW-Checker-Approval" to validChecker,
+        )
+        requireCode(
+            harness.exchange(
+                "POST", "/v1/admin/lifecycle/RP-SYN-EGOV-LOGIN", body,
+                lifecycleHeaders + ("X-BGOW-Maker-Approval" to nonStringAlgApproval),
+            ),
+            403,
+            RefusalCode.INVALID_APPROVAL,
+        )
+
+        val extremeExpApproval = proof(
+            environment.keys.maker,
+            "maker-authority",
+            "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws",
+            JSON.createObjectNode().put("role", "MAKER").put("body_sha256", sha256Hex(body))
+                .put("request_id", requestId).put("idempotency_key", idempotencyKey)
+                .put("iat", Long.MAX_VALUE - 1)
+                .put("exp", Long.MAX_VALUE)
+                .put("jti", "extreme-exp-maker-jti-0001"),
+        )
+        requireCode(
+            harness.exchange(
+                "POST", "/v1/admin/lifecycle/RP-SYN-EGOV-LOGIN", body,
+                lifecycleHeaders + ("X-BGOW-Maker-Approval" to extremeExpApproval),
+            ),
+            403,
+            RefusalCode.INVALID_APPROVAL,
+        )
     }
     println("PROOF authenticated wrong-method/media/accept/malformed/oversize cases reach SVC-RPREG attribution, not an unattributed framework refusal")
 }

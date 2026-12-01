@@ -314,7 +314,11 @@ export class RpVerifierClient {
     const effectiveExpiresAt = parsedExpiry > maxExpiresAtMs ? new Date(expiresAtMs).toISOString() : response.expiresAt;
     this.guard.create(response.requestId, effectiveExpiresAt);
     bindings.set(response.requestId, { claims: new Set(requestedClaims), expiresAtMs });
-    return Object.freeze({ ...response });
+    return Object.freeze({
+      requestId: response.requestId,
+      expiresAt: effectiveExpiresAt,
+      engagement: response.engagement,
+    });
   }
 
   async takeResult(requestId: string): Promise<RpResult> {
@@ -339,6 +343,12 @@ export class RpVerifierClient {
     inFlight.add(requestId);
     try {
       const response = await this.transport.takeResult(requestId);
+      const completedAtMs = this.now();
+      if (bound && bound.expiresAtMs <= completedAtMs) {
+        bindings.delete(requestId);
+        recordExpiredBinding(this.guard, expired, requestId, bound.expiresAtMs, completedAtMs);
+        throw new Error("RESULT_BINDING_REJECTED");
+      }
       if (typeof response !== "object" || response === null || Array.isArray(response)) {
         throw new Error("RESULT_SHAPE_REJECTED");
       }

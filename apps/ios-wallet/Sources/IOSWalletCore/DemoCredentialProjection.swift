@@ -596,6 +596,7 @@ enum DemoPresentation {
         let iv = try WalletEncoding.decodeBase64URL(parts[2], field: "JWE iv")
         let ciphertext = try WalletEncoding.decodeBase64URL(parts[3], field: "JWE ciphertext")
         let tag = try WalletEncoding.decodeBase64URL(parts[4], field: "JWE tag")
+        guard iv.count == 12, tag.count == 16 else { throw WalletIssue.invalidSignature }
         var shared = try WalletECDSA.sharedSecret(privateKey: recipientKey, peerPublicKey: peer)
         defer { shared.eraseWalletBytes() }
         var cek = try concatKDF(secret: shared, algorithm: "A256GCM", apu: apu, apv: apv, bits: 256)

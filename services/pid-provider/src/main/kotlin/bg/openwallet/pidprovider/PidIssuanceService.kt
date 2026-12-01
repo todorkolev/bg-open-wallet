@@ -435,11 +435,12 @@ class PidIssuanceService(
             command.accessToken, store::replaySeen)
         val request = BgowPad.decodeJcs(command.exactPaddedRequest, CanonicalPidProfile.poaGrantRequestBytes)
         Jose.exact(request, setOf("issuance_request_id", "ka_compact_jwt", "ordered_target_public_keys", "profile_id", "run_id", "wia_compact_jwt"), FailureReason.WRONG_BODY)
-        val requestId = request["issuance_request_id"].asString()
-        if (listOf("issuance_request_id", "ka_compact_jwt", "profile_id", "run_id", "wia_compact_jwt").any { !request[it].isString } ||
-            request["profile_id"].asString() != CanonicalPidProfile.poaProfileId || request["run_id"].asString() != command.runId ||
+        val requestId = request["issuance_request_id"].requireText(FailureReason.WRONG_BODY)
+        val wiaCompact = request["wia_compact_jwt"].requireText(FailureReason.WRONG_BODY)
+        val kaCompact = request["ka_compact_jwt"].requireText(FailureReason.WRONG_BODY)
+        if (request["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.poaProfileId ||
+            request["run_id"].requireText(FailureReason.WRONG_BODY) != command.runId ||
             !isB64(requestId, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val wiaCompact = request["wia_compact_jwt"].asString()
         val wiaDigest = sha256Hex(wiaCompact.toByteArray(Charsets.US_ASCII))
         if (wiaDigest != transaction.poaEpochWiaDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keyNodes = request["ordered_target_public_keys"]
@@ -458,7 +459,6 @@ class PidIssuanceService(
             parsed
         }
         val keyThumbprints = keys.map(PublicJwk::thumbprint)
-        val kaCompact = request["ka_compact_jwt"].asString()
         val kaDigest = sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII))
         val keySetDigest = poaTargetKeySetDigest(keys)
         val bindingNode = JSON.createObjectNode().put("issuance_request_id", requestId)
@@ -714,8 +714,11 @@ class PidIssuanceService(
         command.proofs.forEachIndexed { index, compact ->
             val jws = Jose.decodeProjectWire(compact)
             Jose.exact(jws.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_HEADER)
-            if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != CanonicalPidProfile.activationProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-            if (jws.header["kid"].asString() != expectedKeys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+                jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.activationProofType) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            if (jws.header["kid"].requireText(FailureReason.WRONG_KEY) != expectedKeys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
             val proofJwk = transaction.targetKeys.getValue(if (index == 0) PidConfiguration.MDOC else PidConfiguration.SD_JWT)
             Jose.verify(jws, proofJwk.publicKey())
             certificateVerifier.verifyActivationPayload(jws.payload, transaction, challenge)

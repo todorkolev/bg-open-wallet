@@ -675,6 +675,59 @@ class SyntheticDemoGatewayTest {
         }
     }
 
+    @Test
+    fun selectiveJweDecryptRejectsTruncatedTagsAndNon96BitIvs() {
+        val rpKey = p256()
+        val nonce = "nonce-jwe-r3"
+        val kid = "rp-kid-r3"
+        val ephemeral = p256()
+        val apu = OsCsprng.next(16)
+        val apv = nonce.toByteArray(Charsets.UTF_8)
+        val protectedHeader = b64(json(mapOf(
+            "alg" to "ECDH-ES", "apu" to b64(apu), "apv" to b64(apv), "enc" to "A256GCM",
+            "epk" to ecJwk(ephemeral.public), "kid" to kid,
+        )))
+        val shared = javax.crypto.KeyAgreement.getInstance("ECDH").run {
+            init(ephemeral.private)
+            doPhase(rpKey.public, true)
+            generateSecret()
+        }
+        val cek = deriveSelectiveA256GcmKey(shared, apu, apv)
+        val payloadBytes = json(mapOf("vp_token" to mapOf("ehic" to listOf("x"))))
+
+        fun encryptWith(iv: ByteArray): Pair<ByteArray, ByteArray> {
+            val out = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(cek, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
+                updateAAD(protectedHeader.toByteArray(Charsets.US_ASCII))
+                doFinal(payloadBytes)
+            }
+            return out.copyOfRange(0, out.size - 16) to out.copyOfRange(out.size - 16, out.size)
+        }
+
+        val validIv = OsCsprng.next(12)
+        val (ciphertext, validTag) = encryptWith(validIv)
+        val validJwe = "$protectedHeader..${b64(validIv)}.${b64(ciphertext)}.${b64(validTag)}".toByteArray(Charsets.US_ASCII)
+        assertEquals(mapOf("vp_token" to mapOf("ehic" to listOf("x"))), decryptSelectiveJwe(validJwe, rpKey.private, kid, nonce))
+
+        // Truncated tags (1-byte, 12-byte, 15-byte) and oversized tag (17-byte) must be rejected.
+        for (badTag in listOf(validTag.copyOf(1), validTag.copyOf(12), validTag.copyOf(15), validTag + byteArrayOf(0))) {
+            val mutated = "$protectedHeader..${b64(validIv)}.${b64(ciphertext)}.${b64(badTag)}".toByteArray(Charsets.US_ASCII)
+            assertThrows(IllegalArgumentException::class.java) {
+                decryptSelectiveJwe(mutated, rpKey.private, kid, nonce)
+            }
+        }
+
+        // Non-12-byte IVs (including 16-byte IV validly encrypted under JCA GCM!) must be rejected.
+        for (badIvLen in listOf(8, 16)) {
+            val badIv = OsCsprng.next(badIvLen)
+            val (badCt, badTag) = encryptWith(badIv)
+            val mutated = "$protectedHeader..${b64(badIv)}.${b64(badCt)}.${b64(badTag)}".toByteArray(Charsets.US_ASCII)
+            assertThrows(IllegalArgumentException::class.java) {
+                decryptSelectiveJwe(mutated, rpKey.private, kid, nonce)
+            }
+        }
+    }
+
     private suspend fun activate(gateway: SyntheticDemoGateway): ActivationReceipt {
         assertEquals(ActivationStep.RECOVERY, gateway.beginActivation().step)
         assertEquals(ActivationStep.COMPLETE, gateway.confirmRecovery().step)

@@ -211,3 +211,23 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(buildIDs.count == files.count)
     #expect(project.contains("knownRegions = (en, bg, Base)"))
 }
+
+@Test func paymentSCAViewAndSecureEnclaveFacadeEnforceCancellationAndSnapshotConfirmation() throws {
+    let paymentView = try String(contentsOf: appRoot.appendingPathComponent("PaymentSCAView.swift"), encoding: .utf8)
+    let enclaveFacade = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveOperationFacade.swift"), encoding: .utf8)
+
+    // PaymentSCAView tracks authTask, snapshots confirmedUnsigned, disables toggle/actions in-flight, and cancels on disappear.
+    #expect(paymentView.contains("@State private var authTask: Task<Void, Never>?"))
+    #expect(paymentView.contains(".disabled(model.state.isRunning() || authTask != nil)"))
+    #expect(paymentView.contains("let confirmed = confirmedUnsigned"))
+    #expect(paymentView.contains("unsignedConfirmed: confirmed"))
+    #expect(paymentView.contains(".onDisappear"))
+    #expect(paymentView.contains("authTask?.cancel()"))
+    #expect(paymentView.contains("model.cancelPayment(reviewID:"))
+
+    // SecureEnclaveOperationFacade checks cancellation and invalidates LAContext on task cancellation for both policies.
+    #expect(enclaveFacade.contains("try Task.checkCancellation()"))
+    #expect(enclaveFacade.components(separatedBy: "withTaskCancellationHandler").count >= 3)
+    #expect(enclaveFacade.components(separatedBy: "box.context.invalidate()").count >= 3)
+    #expect(enclaveFacade.contains("#if canImport(LocalAuthentication)\nprivate final class AuthenticatedContextBox"))
+}

@@ -4,20 +4,28 @@ import bg.openwallet.infra.keys.TypedKeyBroker
 import bg.openwallet.infra.keys.WorkloadSvid
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1Sequence
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 
 private val P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
 private val P256_HALF_ORDER = P256_ORDER.shiftRight(1)
+
+private fun JsonNode?.textOrNull(): String? = this?.takeIf { it.isString }?.asString()
+
+private fun JsonNode?.longOrNull(): Long? =
+    this?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
 
 interface ProjectionSigner {
     val keyVersionId: String
@@ -255,19 +263,19 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
         val principal = authority.principal
         val base = setOf("role", "body_sha256", "request_id", "idempotency_key", "iat", "exp", "jti")
         val expectedFields = if (principal == null) base else base + setOf("iss", "sub", "scope")
-        if (principal != null && (proof.payload["iss"]?.asString() != principal.issuer ||
-                proof.payload["sub"]?.asString() != principal.subject || proof.payload["scope"]?.asString() != "RP_REGISTRAR")
+        if (principal != null && (proof.payload["iss"].textOrNull() != principal.issuer ||
+                proof.payload["sub"].textOrNull() != principal.subject || proof.payload["scope"].textOrNull() != "RP_REGISTRAR")
         ) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        if (proof.payload.propertyNames().toSet() != expectedFields || proof.payload["role"].asString() != role ||
-            proof.payload["body_sha256"].asString() != expectedBodyDigest ||
-            proof.payload["request_id"].asString() != expectedRequestId ||
-            proof.payload["idempotency_key"].asString() != expectedIdempotency
+        if (proof.payload.propertyNames().toSet() != expectedFields || proof.payload["role"].textOrNull() != role ||
+            proof.payload["body_sha256"].textOrNull() != expectedBodyDigest ||
+            proof.payload["request_id"].textOrNull() != expectedRequestId ||
+            proof.payload["idempotency_key"].textOrNull() != expectedIdempotency
         ) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         return proof
     }
 
     fun requireCurrent(proof: VerifiedProof) {
-        val iat = proof.payload["iat"].asLong()
+        val iat = proof.payload["iat"].longOrNull() ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         val now = clock.instant().epochSecond
         if (iat > now || now >= proof.expiresAt.epochSecond) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
     }
@@ -277,7 +285,7 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
             compact, authorities.lookup, "application/vnd.bg-open-wallet.rp-contact-lookup-authorization.v1+jws", clock.instant(),
         )
         val expectedFields = setOf("body_sha256", "iat", "exp", "jti")
-        if (proof.payload.propertyNames().toSet() != expectedFields || proof.payload["body_sha256"].asString() != expectedBodyDigest) {
+        if (proof.payload.propertyNames().toSet() != expectedFields || proof.payload["body_sha256"].textOrNull() != expectedBodyDigest) {
             throw RegistryRefusal(RefusalCode.LOOKUP_NOT_AUTHORIZED)
         }
         return proof
@@ -286,7 +294,7 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
     private fun verify(compact: String, authority: AuthorityKey, expectedTyp: String, verificationTime: Instant): VerifiedProof {
         val proof = verifyAuthenticated(compact, authority, expectedTyp)
         val now = verificationTime.epochSecond
-        val iat = proof.payload["iat"].asLong()
+        val iat = proof.payload["iat"].longOrNull() ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         if (iat > now || now >= proof.expiresAt.epochSecond) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         return proof
     }
@@ -304,23 +312,37 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
         if (!headerBytes.contentEquals(Jcs.encode(header)) || !payloadBytes.contentEquals(Jcs.encode(payload))) {
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         }
-        if (header["alg"].asString() != "ES256" || header["kid"].asString() != authority.keyId ||
-            header["typ"].asString() != expectedTyp || signatureBytes.size != 64 || highS(signatureBytes)
+        if (header["alg"].textOrNull() != "ES256" || header["kid"].textOrNull() != authority.keyId ||
+            header["typ"].textOrNull() != expectedTyp || !hasValidP256LowSRange(signatureBytes)
         ) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
-        verifier.initVerify(authority.publicKey)
-        verifier.update("${segments[0]}.${segments[1]}".toByteArray(StandardCharsets.US_ASCII))
-        if (!verifier.verify(signatureBytes.copyOf())) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        val iat = payload["iat"]?.takeIf { it.isIntegralNumber }?.asLong()
-            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        val exp = payload["exp"]?.takeIf { it.isIntegralNumber }?.asLong()
-            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        val jti = payload["jti"]?.takeIf { it.isString }?.asString()
-            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
-        if (exp <= iat || exp - iat > PROOF_MAX_LIFETIME_SECONDS || jti.length !in 16..128) {
+        val verified = try {
+            val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+            verifier.initVerify(authority.publicKey)
+            verifier.update("${segments[0]}.${segments[1]}".toByteArray(StandardCharsets.US_ASCII))
+            verifier.verify(signatureBytes.copyOf())
+        } catch (_: GeneralSecurityException) {
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         }
-        return VerifiedProof(payload, jti, Instant.ofEpochSecond(exp))
+        if (!verified) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        val iat = payload["iat"].longOrNull()
+            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        val exp = payload["exp"].longOrNull()
+            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        val jti = payload["jti"].textOrNull()
+            ?: throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        val iatInstant = try { Instant.ofEpochSecond(iat) } catch (_: DateTimeException) {
+            throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        }
+        val expInstant = try { Instant.ofEpochSecond(exp) } catch (_: DateTimeException) {
+            throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        }
+        if (!expInstant.isAfter(iatInstant) ||
+            expInstant.epochSecond - iatInstant.epochSecond > PROOF_MAX_LIFETIME_SECONDS ||
+            jti.length !in 16..128
+        ) {
+            throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        }
+        return VerifiedProof(payload, jti, expInstant)
     }
 }
 
@@ -363,13 +385,18 @@ internal class ProjectionCodec(private val profile: CanonicalRpProfile, private 
         val header = parseExactObject(headerBytes, profile.jwsHeaderFields.toSet())
         val payload = parseExactObject(payloadBytes, profile.projectionPayloadFields.toSet())
         if (!headerBytes.contentEquals(Jcs.encode(header)) || !payloadBytes.contentEquals(Jcs.encode(payload)) ||
-            header["alg"].asString() != profile.jwsAlgorithm || header["kid"].asString() != expectedKid ||
-            header["typ"].asString() != profile.projectionTyp || signatureBytes.size != 64 || highS(signatureBytes)
+            header["alg"].textOrNull() != profile.jwsAlgorithm || header["kid"].textOrNull() != expectedKid ||
+            header["typ"].textOrNull() != profile.projectionTyp || !hasValidP256LowSRange(signatureBytes)
         ) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
-        verifier.initVerify(publicKey)
-        verifier.update("${segments[0]}.${segments[1]}".toByteArray(StandardCharsets.US_ASCII))
-        if (!verifier.verify(signatureBytes.copyOf())) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val verified = try {
+            val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+            verifier.initVerify(publicKey)
+            verifier.update("${segments[0]}.${segments[1]}".toByteArray(StandardCharsets.US_ASCII))
+            verifier.verify(signatureBytes.copyOf())
+        } catch (_: GeneralSecurityException) {
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        if (!verified) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         return payload
     }
 }
@@ -398,8 +425,14 @@ private fun fixed32(value: BigInteger): ByteArray {
     }
 }
 
-internal fun highS(signature: ByteArray): Boolean = signature.size != 64 ||
-    BigInteger(1, signature.copyOfRange(32, 64)) > P256_HALF_ORDER
+internal fun hasValidP256LowSRange(signature: ByteArray): Boolean {
+    if (signature.size != 64) return false
+    val r = BigInteger(1, signature.copyOfRange(0, 32))
+    val s = BigInteger(1, signature.copyOfRange(32, 64))
+    return r.signum() > 0 && r < P256_ORDER && s.signum() > 0 && s <= P256_HALF_ORDER
+}
+
+internal fun highS(signature: ByteArray): Boolean = !hasValidP256LowSRange(signature)
 
 internal fun instant(node: ObjectNode, name: String): Instant = try {
     Instant.parse(node[name].asString())

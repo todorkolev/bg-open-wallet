@@ -445,3 +445,37 @@ test("RpVerifierClient blocks expired requestId even after another start() or ta
   await assert.rejects(noIsActiveClient.takeResult("unbound-1"), /RESULT_BINDING_REJECTED/);
   assert.equal(noIsActiveReq1Calls, 0);
 });
+
+test("RpVerifierClient returns capped StartResponse without extra properties and rejects in-flight expiry", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  const consumed: string[] = [];
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume(requestId) { consumed.push(requestId); },
+  };
+  const transport: VerifierTransport = {
+    async start() {
+      return {
+        requestId: "req-inflight",
+        expiresAt: "2099-01-01T00:00:00Z",
+        engagement: "openid4vp://?id=req-inflight",
+        injected: "must-not-leak",
+      } as StartResponse;
+    },
+    async takeResult(requestId) {
+      // Simulate transport stalling past the 1200s expiry cap while request is in-flight.
+      now += 1_200_000;
+      return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+    },
+  };
+  const client = new RpVerifierClient(transport, guard, () => now);
+  const started = await client.start({ channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] });
+  assert.equal(Date.parse(started.expiresAt), now + 1_200_000);
+  assert.deepEqual(Object.keys(started).sort(), ["engagement", "expiresAt", "requestId"]);
+
+  await assert.rejects(client.takeResult("req-inflight"), /RESULT_BINDING_REJECTED/);
+  // Subsequent retry must also stay tombstoned.
+  await assert.rejects(client.takeResult("req-inflight"), /RESULT_BINDING_REJECTED/);
+  assert.deepEqual(consumed, ["req-inflight"]);
+});

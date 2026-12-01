@@ -336,6 +336,24 @@ private val regressions = listOf(
         check(TextDisclosureValue("Петров").value == "Петров")
         check(BulgarianTransliteration.projectForEnglish("family_name", "Петров") == "Petrov")
     },
+    Regression("CoseSign1Reader rejects non-minimal CBOR headers and 0x7fffffff overflow length", 1) {
+        val pair = java.security.KeyPairGenerator.getInstance("EC").run {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+            generateKeyPair()
+        }
+        val payload = "cose-r3".toByteArray()
+        val valid = CoseSign1.signDetached(pair.private, payload)
+        check(CoseSign1.verifyDetached(pair.public, payload, valid))
+        val parsed = CoseSign1Reader(valid).read()
+        val nonMinimalArray = byteArrayOf(0x98.toByte(), 0x04) + valid.copyOfRange(1, valid.size)
+        val nonMinimalSig = byteArrayOf(0x84.toByte()) + CborEncoding.bytes(parsed.protectedHeader) +
+            CborEncoding.map() + CborEncoding.nullValue() + byteArrayOf(0x59, 0x00, 0x40) + parsed.signature
+        val overflowLen = byteArrayOf(0x84.toByte(), 0x5a, 0x7f, 0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 0x00)
+        listOf(nonMinimalArray, nonMinimalSig, overflowLen).forEach { candidate ->
+            check(!CoseSign1.verifyDetached(pair.public, payload, candidate))
+            assertFails { CoseSign1Reader(candidate).read() }
+        }
+    },
 ) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions +
     localHistoryRegressions + ecdsaP1363Regressions + ts10MigrationRegressions
 

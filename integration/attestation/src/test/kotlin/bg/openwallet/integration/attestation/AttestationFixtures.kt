@@ -171,11 +171,24 @@ internal fun tlsCerts(now: Instant): TlsCerts {
     return TlsCerts(TlsServerMaterial(edgeKey, listOf(edge.encoded, root.encoded)), root)
 }
 
+private val P256_ORDER = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+private val P256_HALF_ORDER = P256_ORDER.shiftRight(1)
+
 internal fun detachedSignature(key: KeyPair, digest: String): ExactBytes {
     val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
     signer.initSign(key.private)
     signer.update(digest.toByteArray(StandardCharsets.US_ASCII))
-    return ExactBytes(signer.sign())
+    val raw = signer.sign()
+    val s = BigInteger(1, raw.copyOfRange(32, 64))
+    if (s > P256_HALF_ORDER) {
+        val low = P256_ORDER.subtract(s).toByteArray()
+        val fixed = ByteArray(32)
+        val srcOffset = (low.size - 32).coerceAtLeast(0)
+        val length = low.size.coerceAtMost(32)
+        System.arraycopy(low, srcOffset, fixed, 32 - length, length)
+        System.arraycopy(fixed, 0, raw, 32, 32)
+    }
+    return ExactBytes(raw)
 }
 
 internal class StatusCounterpart(

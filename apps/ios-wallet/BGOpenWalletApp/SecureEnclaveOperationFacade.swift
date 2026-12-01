@@ -57,6 +57,7 @@ enum SecureEnclaveOperationFacade {
             return (.deviceCredential, evidence)
         }
         #if canImport(LocalAuthentication)
+        try Task.checkCancellation()
         let probeContext = LAContext()
         probeContext.touchIDAuthenticationAllowableReuseDuration = 0
         let deviceCredentialReady = probeContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
@@ -73,11 +74,18 @@ enum SecureEnclaveOperationFacade {
                 biometricsReady: biometricsReady,
                 deviceCredentialReady: deviceCredentialReady,
                 evaluateBiometrics: {
+                    let box = AuthenticatedContextBox(context: probeContext)
                     do {
-                        let verified = try await probeContext.evaluatePolicy(
-                            .deviceOwnerAuthenticationWithBiometrics,
-                            localizedReason: reason
-                        )
+                        try Task.checkCancellation()
+                        let verified = try await withTaskCancellationHandler {
+                            try await box.context.evaluatePolicy(
+                                .deviceOwnerAuthenticationWithBiometrics,
+                                localizedReason: reason
+                            )
+                        } onCancel: {
+                            box.context.invalidate()
+                        }
+                        try Task.checkCancellation()
                         guard verified else {
                             probeContext.invalidate()
                             return .failed
@@ -102,13 +110,21 @@ enum SecureEnclaveOperationFacade {
                     }
                 },
                 evaluateDeviceCredential: {
+                    try Task.checkCancellation()
                     let fallbackContext = LAContext()
                     fallbackContext.touchIDAuthenticationAllowableReuseDuration = 0
+                    let box = AuthenticatedContextBox(context: fallbackContext)
                     do {
-                        let verified = try await fallbackContext.evaluatePolicy(
-                            .deviceOwnerAuthentication,
-                            localizedReason: reason
-                        )
+                        try Task.checkCancellation()
+                        let verified = try await withTaskCancellationHandler {
+                            try await box.context.evaluatePolicy(
+                                .deviceOwnerAuthentication,
+                                localizedReason: reason
+                            )
+                        } onCancel: {
+                            box.context.invalidate()
+                        }
+                        try Task.checkCancellation()
                         guard verified else {
                             fallbackContext.invalidate()
                             return .failed
@@ -230,7 +246,7 @@ enum SecureEnclaveOperationFacade {
     #endif
 }
 
-#if canImport(LocalAuthentication) && !targetEnvironment(simulator)
+#if canImport(LocalAuthentication)
 private final class AuthenticatedContextBox: @unchecked Sendable {
     let context: LAContext
     init(context: LAContext) { self.context = context }

@@ -368,7 +368,7 @@ private fun pidSdJwtPresentation(
     return "$sdInput$kb".toByteArray(StandardCharsets.US_ASCII)
 }
 
-private data class WalletFixture(
+internal data class WalletFixture(
     val chain: OracleChain,
     val wia: ByteArray,
     val ka: ByteArray,
@@ -384,7 +384,7 @@ private data class WalletFixture(
     val signerTrust = WalletAttestationSignerTrust(listOf(chain.leafPair.public.encoded), listOf(kaPair.public.encoded))
 }
 
-private fun walletFixture(keyCount: Int): WalletFixture {
+internal fun walletFixture(keyCount: Int): WalletFixture {
     val chain = Oracle.chain("wallet-attestation-root", "wallet-attestation-leaf")
     val kaPair = Oracle.p256()
     val kaLeaf = Oracle.certificate("wallet-key-attestation-leaf", "wallet-attestation-root", kaPair,
@@ -423,7 +423,7 @@ internal fun expect(report: ValidationReport, result: ValidationOutcome, code: F
     }
 }
 
-private const val CLIENT = "wallet-client-oracle"
-private const val NONCE = "fresh-c-nonce-oracle"
+internal const val CLIENT = "wallet-client-oracle"
+internal const val NONCE = "fresh-c-nonce-oracle"
 private const val AUDIENCE = "https://pid.bg-open-wallet.test/openid4vci/oracle/credential"
 private const val PID_ISSUER = "https://pid.bg-open-wallet.test"

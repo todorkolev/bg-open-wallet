@@ -19,6 +19,7 @@ private val regressions = listOf(
     Regression("boundary-negative-matrix") { boundaryNegativeMatrix() },
     Regression("dsse-primitive") { dssePrimitiveKat() },
     Regression("exact-nist-curve-parameters") { exactNistCurveParametersKat() },
+    Regression("ec-on-curve-and-verify-bounds") { ecOnCurveAndVerifyBoundsKat() },
     Regression("status-trust-time-engine") { statusTrustTimeEngineKat() },
     Regression("pid-status-list-binding") { pidStatusListBindingKat() },
     Regression("wia-ka-engine") { wiaKaEngineKat() },
@@ -256,6 +257,92 @@ private fun exactNistCurveParametersKat() {
         failure
     }
     check(refusal.code == FindingCode.WRONG_KEY)
+}
+
+private fun ecOnCurveAndVerifyBoundsKat() {
+    val p256PrimeBytes = Oracle.fixed32(
+        java.math.BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16),
+    )
+    val p256OrderBytes = Oracle.fixed32(
+        java.math.BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16),
+    )
+    val zero32 = ByteArray(32)
+    val badJwks = listOf(
+        mapOf("crv" to "P-256", "kty" to "EC", "x" to Oracle.b64(zero32), "y" to Oracle.b64(zero32)),
+        mapOf("crv" to "P-256", "kty" to "EC", "x" to Oracle.b64(p256PrimeBytes), "y" to Oracle.b64(zero32)),
+    )
+
+    val fixture = walletFixture(1)
+    val validation = ValidationService()
+    for (badJwk in badJwks) {
+        val badWia = Oracle.jws(
+            mapOf("alg" to "ES256", "typ" to "oauth-client-attestation+jwt", "x5c" to Oracle.x5c(fixture.chain.leaf)),
+            fixture.wiaPayload + ("cnf" to mapOf("jwk" to badJwk)),
+            fixture.chain.leafPair,
+        )
+        expect(
+            validation.validate(WiaKaRequest(
+                context("wia-ka-v1"), badWia, fixture.ka, fixture.chain.root.encoded, CLIENT, NONCE,
+                NOW.plusSeconds(86_400), fixture.teardown, fixture.statusRootNotAfter, 1, OneUseState.FRESH, fixture.signerTrust,
+            )),
+            ValidationOutcome.INVALID,
+            FindingCode.WRONG_KEY,
+        )
+
+        val badKa = Oracle.jws(
+            mapOf("alg" to "ES256", "typ" to "key-attestation+jwt", "x5c" to Oracle.x5c(fixture.kaLeaf)),
+            fixture.kaPayload + ("attested_keys" to listOf(badJwk)),
+            fixture.kaPair,
+        )
+        expect(
+            validation.validate(WiaKaRequest(
+                context("wia-ka-v1"), fixture.wia, badKa, fixture.chain.root.encoded, CLIENT, NONCE,
+                NOW.plusSeconds(86_400), fixture.teardown, fixture.statusRootNotAfter, 1, OneUseState.FRESH, fixture.signerTrust,
+            )),
+            ValidationOutcome.INVALID,
+            FindingCode.WRONG_KEY,
+        )
+    }
+
+    for ((badX, badY) in listOf(zero32 to zero32, p256PrimeBytes to zero32)) {
+        val badDeviceKey = com.upokecenter.cbor.CBORObject.NewMap()
+            .Add(1, 2).Add(-1, 1).Add(-2, badX).Add(-3, badY)
+        expect(
+            validateMdoc(mdocFixture(32, deviceKeyOverride = badDeviceKey)),
+            ValidationOutcome.INVALID,
+            FindingCode.DEVICE_KEY_BINDING,
+        )
+    }
+
+    val genuineP256 = Oracle.p256().public as java.security.interfaces.ECPublicKey
+    val badAlgorithmKey = object : java.security.interfaces.ECPublicKey {
+        override fun getAlgorithm(): String = "NOT_EC"
+        override fun getFormat(): String = "X.509"
+        override fun getEncoded(): ByteArray = genuineP256.encoded
+        override fun getW(): java.security.spec.ECPoint = genuineP256.w
+        override fun getParams(): java.security.spec.ECParameterSpec = genuineP256.params
+    }
+    val jwsHeader = Oracle.b64(CanonicalJson.bytes(Oracle.obj(mapOf("alg" to "ES256"))))
+    val jwsPayload = Oracle.b64(CanonicalJson.bytes(Oracle.obj(mapOf("k" to "v"))))
+    val validRangeSig = ByteArray(64).also { it[31] = 1; it[63] = 1 }
+    val initVerifyJws = decodeJws("$jwsHeader.$jwsPayload.${Oracle.b64(validRangeSig)}".toByteArray(Charsets.US_ASCII))
+    val initVerifyRefusal = try {
+        verifyEcJose(initVerifyJws, badAlgorithmKey, setOf("ES256"))
+        error("invalid EC key algorithm escaped initVerify")
+    } catch (failure: Refusal) {
+        failure
+    }
+    check(initVerifyRefusal.code == FindingCode.SIGNATURE_FAILED)
+
+    val outOfRangeRSig = p256OrderBytes + ByteArray(32).also { it[31] = 1 }
+    val badRJws = decodeJws("$jwsHeader.$jwsPayload.${Oracle.b64(outOfRangeRSig)}".toByteArray(Charsets.US_ASCII))
+    val badRRefusal = try {
+        verifyEcJose(badRJws, genuineP256, setOf("ES256"))
+        error("r == order was accepted")
+    } catch (failure: Refusal) {
+        failure
+    }
+    check(badRRefusal.code == FindingCode.HIGH_S_SIGNATURE)
 }
 
 internal fun context(

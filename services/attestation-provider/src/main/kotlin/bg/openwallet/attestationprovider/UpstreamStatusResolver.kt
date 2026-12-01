@@ -5,7 +5,6 @@ import java.security.GeneralSecurityException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.time.DateTimeException
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
@@ -63,7 +62,8 @@ class SignedUpstreamStatusResolver(
         if (compact.length > MAX_UPSTREAM_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jws = Jose.decode(compact, projectWire = true)
         Jose.exact(jws.header, setOf("alg", "kid", "typ", "x5c"), FailureReason.WRONG_HEADER)
-        if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != "statuslist+jwt") {
+        if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+            jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != "statuslist+jwt") {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val leaf = verifySignerLeaf(jws.header, role, now)
@@ -72,7 +72,7 @@ class SignedUpstreamStatusResolver(
             UpstreamStatusRole.KA -> CanonicalAttestationProfile.kaStatusSigner
         }
         if (PublicJwk.fromKey(leaf.publicKey).crv != "P-256" ||
-            jws.header["kid"].asString() != deriveKeyVersionId(logicalKeyId, leaf.publicKey)
+            jws.header["kid"].requireText(FailureReason.WRONG_KEY) != deriveKeyVersionId(logicalKeyId, leaf.publicKey)
         ) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
@@ -84,19 +84,19 @@ class SignedUpstreamStatusResolver(
             setOf("exp", "iat", "iss", "profile_id", "run_id", "status_list", "sub", "ttl"),
             FailureReason.WRONG_BODY,
         )
-        if (payload["sub"].asString() != status.uri ||
-            payload["iss"].asString() != CanonicalAttestationProfile.statusIssuer ||
-            payload["run_id"].asString() != runId ||
-            payload["profile_id"].asString() != CanonicalAttestationProfile.rootProfileId
+        if (payload["sub"].requireText(FailureReason.WRONG_BODY) != status.uri ||
+            payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.statusIssuer ||
+            payload["run_id"].requireText(FailureReason.WRONG_BODY) != runId ||
+            payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.rootProfileId
         ) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val ttl = CanonicalAttestationProfile.statusTtlSeconds
-        if (!payload["ttl"].isIntegralNumber || payload["ttl"].asString() != ttl.toString()) {
+        if (payload["ttl"].requireLong(FailureReason.WRONG_BODY) != ttl) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val issuedAt = statusTime(payload, "iat")
-        val expiresAt = statusTime(payload, "exp")
+        val issuedAt = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val expiresAt = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (issuedAt.isAfter(now) || !now.isBefore(expiresAt) || expiresAt <= issuedAt ||
             expiresAt.epochSecond - issuedAt.epochSecond > CanonicalAttestationProfile.statusTokenExpirySeconds
         ) {
@@ -113,7 +113,7 @@ class SignedUpstreamStatusResolver(
         val statusList = payload["status_list"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val bits = statusList.get("bits")
         val encoded = statusList.get("lst")
-        if (bits?.isIntegralNumber != true || bits.asString() != "1" || encoded?.isString != true ||
+        if (bits?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() != 1L || encoded?.isString != true ||
             status.index !in 0 until CanonicalAttestationProfile.statusEntriesPerList
         ) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -140,7 +140,9 @@ class SignedUpstreamStatusResolver(
         val chain = header["x5c"]
         if (!chain.isArray || chain.size() != 1 || !chain[0].isString) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val leaf = try {
-            val encoded = Base64.getDecoder().decode(chain[0].asString())
+            val rawCert = chain[0].asString()
+            val encoded = Base64.getDecoder().decode(rawCert)
+            if (Base64.getEncoder().encodeToString(encoded) != rawCert) throw ProtocolFailure(FailureReason.WRONG_KEY)
             val certificate = CertificateFactory.getInstance("X.509")
                 .generateCertificate(encoded.inputStream()) as X509Certificate
             if (!encoded.contentEquals(certificate.encoded)) throw ProtocolFailure(FailureReason.WRONG_KEY)
@@ -167,16 +169,6 @@ class SignedUpstreamStatusResolver(
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         return leaf
-    }
-
-    private fun statusTime(payload: ObjectNode, field: String): Instant {
-        val value = payload[field].takeIf { it.isIntegralNumber }?.asString()?.toLongOrNull()
-            ?: throw ProtocolFailure(FailureReason.WRONG_TIME)
-        return try {
-            Instant.ofEpochSecond(value)
-        } catch (_: DateTimeException) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
     }
 
     private fun inflateOneBitList(encoded: String): ByteArray {

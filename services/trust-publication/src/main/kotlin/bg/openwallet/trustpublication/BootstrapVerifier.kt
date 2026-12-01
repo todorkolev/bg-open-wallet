@@ -5,7 +5,10 @@ import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.security.PublicKey
 import java.security.AlgorithmParameters
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
@@ -14,6 +17,28 @@ import java.security.spec.X509EncodedKeySpec
 import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
+
+private val P256_SPEC: ECParameterSpec = AlgorithmParameters.getInstance("EC")
+    .also { it.init(ECGenParameterSpec("secp256r1")) }
+    .getParameterSpec(ECParameterSpec::class.java)
+
+private fun sameEcParameterSpec(left: ECParameterSpec, right: ECParameterSpec): Boolean =
+    left.curve == right.curve &&
+        left.generator == right.generator &&
+        left.order == right.order &&
+        left.cofactor == right.cofactor
+
+private fun isValidOnCurvePoint(point: ECPoint, spec: ECParameterSpec): Boolean {
+    if (point == ECPoint.POINT_INFINITY) return false
+    val field = spec.curve.field as? ECFieldFp ?: return false
+    val p = field.p
+    val x = point.affineX
+    val y = point.affineY
+    if (x.signum() < 0 || x >= p || y.signum() < 0 || y >= p) return false
+    val lhs = y.multiply(y).mod(p)
+    val rhs = x.multiply(x).mod(p).multiply(x).add(spec.curve.a.multiply(x)).add(spec.curve.b).mod(p)
+    return lhs == rhs
+}
 
 class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
     fun verify(compact: ByteArray, expectedSignerSpkiSha256: String, signerPublicKey: PublicKey): VerifiedBootstrap {
@@ -110,19 +135,31 @@ class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
         val fields = jwk.propertyNames().toSet()
         return when (jwk.text("kty")) {
             "EC" -> {
-                if (fields != setOf("kty", "crv", "x", "y") || jwk.text("crv") != "P-256" ||
-                    decodeB64(jwk.text("x")).size != 32 || decodeB64(jwk.text("y")).size != 32
-                ) invalid()
-                val parameters = AlgorithmParameters.getInstance("EC").also { it.init(ECGenParameterSpec("secp256r1")) }
-                    .getParameterSpec(ECParameterSpec::class.java)
-                KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
-                    ECPoint(BigInteger(1, decodeB64(jwk.text("x"))), BigInteger(1, decodeB64(jwk.text("y")))), parameters,
-                )).encoded
+                if (fields != setOf("kty", "crv", "x", "y") || jwk.text("crv") != "P-256") invalid()
+                val xBytes = try { decodeB64(jwk.text("x")) } catch (_: TrustRefusal) { invalid() }
+                val yBytes = try { decodeB64(jwk.text("y")) } catch (_: TrustRefusal) { invalid() }
+                if (xBytes.size != 32 || yBytes.size != 32) invalid()
+                val point = ECPoint(BigInteger(1, xBytes), BigInteger(1, yBytes))
+                if (!isValidOnCurvePoint(point, P256_SPEC)) invalid()
+                val generated = try {
+                    KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, P256_SPEC))
+                } catch (_: GeneralSecurityException) {
+                    invalid()
+                }
+                val ec = generated as? ECPublicKey ?: invalid()
+                if (!sameEcParameterSpec(ec.params, P256_SPEC) || !isValidOnCurvePoint(ec.w, P256_SPEC)) invalid()
+                ec.encoded
             }
             "OKP" -> {
-                if (fields != setOf("kty", "crv", "x") || jwk.text("crv") != "Ed25519" || decodeB64(jwk.text("x")).size != 32) invalid()
+                if (fields != setOf("kty", "crv", "x") || jwk.text("crv") != "Ed25519") invalid()
+                val xBytes = try { decodeB64(jwk.text("x")) } catch (_: TrustRefusal) { invalid() }
+                if (xBytes.size != 32) invalid()
                 val prefix = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
-                KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(prefix + decodeB64(jwk.text("x")))).encoded
+                try {
+                    KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(prefix + xBytes)).encoded
+                } catch (_: GeneralSecurityException) {
+                    invalid()
+                }
             }
             else -> invalid()
         }

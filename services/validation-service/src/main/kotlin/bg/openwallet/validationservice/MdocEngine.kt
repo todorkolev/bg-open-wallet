@@ -9,6 +9,7 @@ import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
+import java.math.BigInteger
 import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
 import java.security.cert.PKIXParameters
@@ -73,7 +74,12 @@ internal object MdocEngine {
         val device = deviceKeyInfo["deviceKey"]
         requireRule(device.keys.map { it.AsInt32() }.toSet() == setOf(1, -1, -2, -3) &&
             device[1].AsInt32() == 2 && device[-1].AsInt32() == 1 &&
-            device[-2].GetByteString().size == 32 && device[-3].GetByteString().size == 32,
+            device[-2].GetByteString().size == 32 && device[-3].GetByteString().size == 32 &&
+            isValidOnCurvePoint(
+                BigInteger(1, device[-2].GetByteString()),
+                BigInteger(1, device[-3].GetByteString()),
+                nistParameterSpec("secp256r1"),
+            ),
             FindingDimension.BINDING, FindingCode.DEVICE_KEY_BINDING, ValidationObservation.BINDING_INVALID,
             "device key is not exact P-256 COSE_Key")
 
