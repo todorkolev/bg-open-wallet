@@ -256,12 +256,15 @@ internal class AttestationStateStore(
 
     @Synchronized fun consumeExtendedIssuance(
         tokenJti: String, tokenExpiresAt: Instant, dpopJkt: String, dpopJti: String, dpopExpiresAt: Instant,
-        nonceValue: String, now: Instant,
+        nonceValue: String, proofAndStatusDeadline: Instant,
     ) {
+        val now = clock.instant()
         requireUnreservedDpop(dpopJkt, dpopJti, now)
         requireConsumableNonce(nonceValue, now, NoncePurpose.EXTENDED)
         requireUnusedExtendedToken(tokenJti, now)
-        if (!now.isBefore(tokenExpiresAt) || !now.isBefore(dpopExpiresAt)) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        if (!now.isBefore(minOf(tokenExpiresAt, dpopExpiresAt, proofAndStatusDeadline))) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
         val tokens = extendedTokenUses.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         val replay = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         if (tokens.size >= MAX_DPOP_REPLAY || replay.size >= maxDpopReplay) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
@@ -282,7 +285,7 @@ internal class AttestationStateStore(
     @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent {
         val existing = allocationIntents[intent.grantJti]
         if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
-        if (existing == null) {
+        if (existing == null || (existing.batchValidUntil == null && existing.associationId == intent.associationId)) {
             checkNotNull(intent.batchValidUntil)
             val copied = intent.copy()
             val staged = LinkedHashMap(allocationIntents).apply { put(copied.grantJti, copied) }

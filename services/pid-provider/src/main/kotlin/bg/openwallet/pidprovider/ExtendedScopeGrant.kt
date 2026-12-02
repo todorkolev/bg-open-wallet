@@ -50,10 +50,10 @@ internal object ScopeGrantPolicy {
         listOf(CanonicalPidProfile.mdoc.scope, CanonicalPidProfile.sdJwt.scope, CanonicalPidProfile.proofOfAgeScope)
 
     /** Strict allowlist: the exact canonical ordered list, or exactly one enabled extended scope. */
-    fun resolve(requested: List<String>, enabled: Set<ExtendedCredentialScope>): ScopeGrant? {
+    fun resolve(requested: List<String>, enabled: Set<ExtendedCredentialScope>, standaloneMobileEnabled: Boolean): ScopeGrant? {
         if (requested == canonicalPidScopes) return ScopeGrant.PidPair
         val single = requested.singleOrNull() ?: return null
-        if (single == PID_MDOC_BATCH_SCOPE || ExtendedCredentialScope.fromWire(single) in enabled) {
+        if ((single == PID_MDOC_BATCH_SCOPE && standaloneMobileEnabled) || ExtendedCredentialScope.fromWire(single) in enabled) {
             return ScopeGrant.Standalone(single)
         }
         return null

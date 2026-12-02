@@ -1291,6 +1291,7 @@ services:
     trustedProxyCidrsEnv: BGOW_SELFCARE_TRUSTED_INGRESS_CIDR
     ingress:
       exposed: true
+      # Shared by the ingress, nginx and Wallet Provider WebAuthn as BGOW_SELFCARE_HOST.
       host: selfcare.staging.wallet.egov.bg
       path: /
       tlsSecretName: selfcare-portal-tls

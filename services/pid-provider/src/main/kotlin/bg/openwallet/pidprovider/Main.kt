@@ -136,7 +136,7 @@ class PidProviderApplication {
         // or malformed eAuth/RegiX configuration refuses to start before any request is admitted.
         val publicOrigin = configuredPidPublicOrigin(environment)
         val extendedScopes = ExtendedCredentialScope.parseEnabled(environment["BGOW_PID_EXTENDED_SCOPES"])
-        requireMobileNonceSigner(environment, extendedScopes, issuerNonceTokens)
+        val standaloneMobileEnabled = standaloneMobilePidEnabled(environment, extendedScopes, issuerNonceTokens)
         val identityMode = PidIdentityMode.fromEnvironment(environment)
         if (canonicalSource != null && identityMode != PidIdentityMode.SYNTHETIC) {
             error("an injected canonical PID source requires ${PidIdentityMode.ENVIRONMENT}=SYNTHETIC")
@@ -161,6 +161,7 @@ class PidProviderApplication {
             extendedScopes = extendedScopes, redirectUris = pidRedirectUris(environment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
             nationalBrowserSource = nationalSource as? EAuthRegiXPidSource, epochTerminalizationKey = epochTerminalizationKey,
             issuerNonceTokens = issuerNonceTokens, publicOrigin = publicOrigin, minimumKeyAssurance = minimumAssurance,
+            standaloneMobileEnabled = standaloneMobileEnabled,
             standaloneMinimumKeyAssurance = environment["BGOW_PID_MIN_KEY_ASSURANCE"]?.let { minimumAssurance }
                 ?: PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]))
     }
@@ -205,7 +206,7 @@ class PidProviderApplication {
     private fun configuredIssuerNonceTokens(environment: Map<String, String>): IssuerNonceTokens? {
         val prefix = "BGOW_PID_NONCE_SIGNER"
         val callback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
-        if (callback == null && environment.keys.none { it.startsWith(prefix) }) return null
+        if (environment.keys.none { it.startsWith(prefix) }) return null
         return IssuerNonceTokens(
             keyPair(prefix), callback,
             callback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
@@ -315,14 +316,15 @@ fun main(args: Array<String>) {
     runApplication<PidProviderApplication>(*args)
 }
 
-internal fun requireMobileNonceSigner(
+internal fun standaloneMobilePidEnabled(
     environment: Map<String, String>, scopes: Set<ExtendedCredentialScope>, signer: IssuerNonceTokens?,
-) {
+): Boolean {
     val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
     val mobileEnabled = environment["BGOW_PID_MOBILE_ISSUANCE_ENABLED"]?.trim()?.lowercase()?.let {
         it.toBooleanStrictOrNull() ?: error("BGOW_PID_MOBILE_ISSUANCE_ENABLED must be true or false")
-    } ?: false
+    } ?: (signer != null)
     require(!production || (scopes.isEmpty() && !mobileEnabled) || signer != null) {
         "Production mobile issuance requires BGOW_PID_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}"
     }
+    return mobileEnabled && signer != null
 }

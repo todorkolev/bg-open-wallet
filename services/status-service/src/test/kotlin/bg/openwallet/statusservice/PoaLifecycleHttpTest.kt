@@ -88,7 +88,11 @@ internal fun poaLifecycleHttpProof(
             val id = newAssociationId()
             val allocation = JSON.createObjectNode().put("run_id", runId).put("association_id", id)
                 .put("count", 30).put("valid_until", validUntil.epochSecond)
+            val lookup = JSON.createObjectNode().put("run_id", runId).put("association_id", id)
+            check(send("allocations/lookup", lookup, null).statusCode() == 401)
+            check(actualClient.findAllocationValidity(runId, id) == null)
             val actualRefs = actualClient.allocate(runId, id, 30, validUntil)
+            check(actualClient.findAllocationValidity(runId, id) == validUntil)
             check(actualRefs.size == 30 && actualRefs.all { it.uri == uri } &&
                 actualRefs == actualClient.allocate(runId, id, 30, validUntil))
             val refs = post("allocate", allocation)["references"]

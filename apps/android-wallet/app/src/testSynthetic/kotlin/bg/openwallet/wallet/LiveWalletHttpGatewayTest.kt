@@ -210,6 +210,26 @@ class LiveWalletHttpGatewayTest {
     }
 
     @Test
+    fun membershipRejectsOversizedNonceBeforeAuthorization() = runBlocking {
+        Services().use { runtime ->
+            val authorization = MembershipAuthorization(runtime.clock)
+            runtime.route("/membership/.well-known/openid-credential-issuer") {
+                Services.respond(it, 200, runtime.issuerMetadata())
+            }
+            runtime.route("/membership/credential-offer") {
+                Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
+            }
+            runtime.route("/membership/fresh-proof") {
+                Services.respond(it, 200, json(mapOf("c_nonce" to "a".repeat(1_025))))
+            }
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, liveFailure {
+                runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            assertEquals(0, authorization.authorizations)
+        }
+    }
+
+    @Test
     fun issuerEndpointAndOfferMismatchesAreRejectedBeforeAuthorization() = runBlocking {
         Services().use { runtime ->
             val authorization = MembershipAuthorization(runtime.clock)

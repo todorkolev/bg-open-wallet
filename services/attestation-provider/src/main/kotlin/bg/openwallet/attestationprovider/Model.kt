@@ -55,6 +55,8 @@ data class RetirementEvidence(val commandDigest: String, val committedAt: Instan
 
 interface StatusLifecycleCounterpart {
     fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus
+    fun findAllocationValidity(runId: String, associationId: String): Instant? =
+        throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
     fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference>
     fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String
     fun commitAssociation(association: StatusAssociation, prior: RetirementCommand?, preparedRetirementReceipt: String): StatusCommitEvidence

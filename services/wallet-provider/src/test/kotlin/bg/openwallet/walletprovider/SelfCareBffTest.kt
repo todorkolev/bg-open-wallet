@@ -16,6 +16,7 @@ internal class SelfCareBffClient(
     lifecycle: WalletLifecycleService?,
     trustedProxyCidrs: List<String> = listOf("127.0.0.1/32"),
     mailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
+    private val host: String = SELFCARE_RP_ID,
 ) : AutoCloseable {
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         walletProviderApi(service, lifecycle, trustedProxyCidrs = trustedProxyCidrs, selfCareMailboxUrl = mailboxUrl)
@@ -42,13 +43,14 @@ internal class SelfCareBffClient(
         body: Map<String, String>? = null,
         session: Session? = null,
         csrf: String? = session?.csrf,
-        origin: String? = SELFCARE_ORIGIN,
+        origin: String? = "https://$host",
         source: String = "192.0.2.34",
         cookie: String? = session?.cookie,
         bearer: String? = null,
+        forwardedHost: String = host,
     ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI(endpoint + path)).timeout(Duration.ofSeconds(5))
-            .header("X-Forwarded-Host", SELFCARE_RP_ID).header("X-Forwarded-For", source)
+            .header("X-Forwarded-Host", forwardedHost).header("X-Forwarded-For", source)
             .header("X-Forwarded-Proto", "https")
         origin?.let { builder.header("Origin", it) }
         csrf?.let { builder.header("X-CSRF-Token", it) }

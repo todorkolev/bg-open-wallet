@@ -689,6 +689,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
     let failure: InstallationFailure
     let storage: MemoryWalletStorage
     let onDeferredAuthorization: (@Sendable () async throws -> Void)?
+    private(set) var authorizationAttempts = 0
     private(set) var installationAttempts = 0
     private(set) var deferredAuthorizationAttempts = 0
 
@@ -703,6 +704,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
     }
 
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
+        authorizationAttempts += 1
         #expect(nonce == "synthetic-nonce")
         #expect(offer == Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8))
         let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority(in: .synthetic))/credential")
@@ -794,11 +796,11 @@ private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String =
 }
 
 private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
-                                 body: String) -> [ScriptedLiveTransport.Step] {
+                                 body: String, nonce: String = "synthetic-nonce") -> [ScriptedLiveTransport.Step] {
     [catalogueStep,
      .init(service: .membership, path: "/credential-offer", method: "POST", status: 200,
            body: Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8)),
-     .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
+     .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"\(nonce)\"}".utf8)),
      .init(service: .membership, path: "/credential", method: "POST", status: status, body: Data(body.utf8))]
 }
 
@@ -810,6 +812,23 @@ private func liveDeferredStart(_ catalogueStep: ScriptedLiveTransport.Step, refe
 private func livePoll(status: Int, body: String, beforeResponse: (@Sendable () -> Void)? = nil) -> ScriptedLiveTransport.Step {
     .init(service: .membership, path: "/deferred_credential", method: "POST", status: status,
           body: Data(body.utf8), beforeResponse: beforeResponse)
+}
+
+@Test func liveMembershipRejectsOversizedNonceBeforeAuthorization() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let catalogueStep = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let steps = liveMembershipStart(catalogueStep, status: 200, body: "{}",
+                                    nonce: String(repeating: "a", count: 1_025))
+    let transport = ScriptedLiveTransport(Array(steps.dropLast()))
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
+                                        membership: authorizer, storage: MemoryWalletStorage(), clock: { now })
+    await #expect(throws: WalletContractError.rejected("c_nonce length is out of range")) {
+        try await gateway.startMembership(issuer: .membershipA, mode: .immediate)
+    }
+    #expect(await authorizer.authorizationAttempts == 0)
+    #expect(await transport.isEmpty)
 }
 
 @Test @MainActor func liveMembershipSurvivesNavigationAndHonorsPollingIntervalsAndRetries() async throws {

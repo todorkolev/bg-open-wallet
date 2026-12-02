@@ -71,6 +71,7 @@ class PidController @Autowired constructor(
     companion object {
         private const val SAML_COOKIE = "__Host-bgow-eauth"
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
+        private const val MAX_BATCH_CREDENTIAL_REQUEST_BYTES = 131_072
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
         private val CANONICAL_PAR_FIELDS = setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
             "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof", "redirect_uri", "response_type", "scope", "state")
@@ -488,12 +489,12 @@ class PidController @Autowired constructor(
             if (contentLengthValues != null && (declaredLength == null || declaredLength < 0L)) {
                 throw ProtocolFailure(FailureReason.WRONG_HEADER)
             }
-            if (declaredLength != null && declaredLength > MAX_CREDENTIAL_REQUEST_BYTES) {
+            if (declaredLength != null && declaredLength > MAX_BATCH_CREDENTIAL_REQUEST_BYTES) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             authorization.substring(5)
         }.subscribeOn(Schedulers.boundedElastic()).flatMap { accessToken ->
-            exactBodyBytes(exchange, MAX_CREDENTIAL_REQUEST_BYTES).flatMap { requestBytes ->
+            exactBodyBytes(exchange, MAX_BATCH_CREDENTIAL_REQUEST_BYTES).flatMap { requestBytes ->
                 blocking {
                     requireUtf8(requestBytes) { throw ProtocolFailure(it) }
                     val request = try {

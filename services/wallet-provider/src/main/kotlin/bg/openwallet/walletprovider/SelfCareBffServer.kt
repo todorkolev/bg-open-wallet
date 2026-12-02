@@ -31,7 +31,9 @@ internal class SelfCareBffServer(
     private val selfCare: FullSelfCare?,
     trustedProxyCidrs: List<String>,
     mailboxUrl: String,
+    private val rpId: String = SELFCARE_RP_ID,
 ) {
+    private val origin = "https://$rpId"
     private val proxy = PortalProxy(trustedProxyCidrs)
     private val mailbox = URI.create(mailboxUrl).also {
         require(it.scheme in setOf("http", "https") && it.host != null && it.userInfo == null) {
@@ -64,16 +66,21 @@ internal class SelfCareBffServer(
             val service = if (operation == "config") null else selfCare ?: throw SelfCareRejected("PROFILE_DISABLED")
             if (call.request.uri != path) throw SelfCareRejected("REQUEST_REJECTED")
             val client = proxy.client(InetAddress.ofLiteral(call.request.local.remoteAddress), call.request.headers::getAll)
-            if (client.host.lowercase().removeSuffix(":443") != SELFCARE_RP_ID) throw SelfCareRejected("HOST_REJECTED")
+            if (client.host.lowercase().removeSuffix(":443") != rpId) throw SelfCareRejected("HOST_REJECTED")
             val origins = call.request.headers.getAll(HttpHeaders.Origin)
-            if ((call.request.httpMethod != HttpMethod.Get || origins != null) && origins != listOf(SELFCARE_ORIGIN)) {
+            if ((call.request.httpMethod != HttpMethod.Get || origins != null) && origins != listOf(origin)) {
                 throw SelfCareRejected("ORIGIN_REJECTED")
             }
             val authorization = call.browserSession()?.let { "Bearer $it" }
             val csrf = call.request.headers.getAll("X-CSRF-Token")?.singleOrNull()?.takeIf(SESSION_TOKEN::matches)
             val request = call.readOperation(operation)
             val response = when (operation) {
-                "config" -> Json.objectOf("mailboxUrl" to Json.quote(mailbox))
+                "config" -> Json.objectOf(
+                    "mailboxUrl" to Json.quote(mailbox),
+                    "rpId" to Json.quote(rpId),
+                    "rp_id" to Json.quote(rpId),
+                    "origin" to Json.quote(origin),
+                )
                 else -> checkNotNull(service).handle(operation, request, client.address, authorization, csrf)
             }
             when (operation) {

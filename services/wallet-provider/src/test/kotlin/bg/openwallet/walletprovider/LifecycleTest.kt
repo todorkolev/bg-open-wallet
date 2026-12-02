@@ -117,6 +117,7 @@ private fun lifecycleFixture(
     includeFactor: Boolean = true,
     registerInitialObligations: Boolean = true,
     configuredAudience: String = "https://wallet-provider.bg-open-wallet.test",
+    pidIssuer: String = WalletLifecycleService.PID_ISSUER,
 ): LifecycleFixture {
     val clock = LifecycleClock()
     val secret = ByteArray(32) { (it + 1).toByte() }
@@ -145,7 +146,7 @@ private fun lifecycleFixture(
     }
     val service = WalletLifecycleService(
         clock, store ?: InMemoryLifecycleStore(clock), LifecycleReceiptAuthenticator(secret), SecureValues(), rateLimitedSources, crashInjector, stager,
-        workloadAuthorizations,
+        workloadAuthorizations, pidIssuer = pidIssuer,
     )
     service.registerUnit(
         LifecycleUnit(
@@ -692,6 +693,7 @@ private fun testReplacementGateAndNoRestorationSurface() {
         staleFixture, staleReplacement, staleFixture.clock.instant().minus(Duration.ofMinutes(6)),
     )
     check(lifecycleRefusedReason { staleFixture.service.recordReplacementReceipt(staleReceipt) } == LifecycleRejection.DOWNSTREAM_RECEIPT_INVALID)
+    testReplacementReceiptConfiguredPidIssuer()
     println("PROOF replacement key-bytes=bound attestation-mapping=bound stale-receipt=refused private-key-restore-surface=absent")
 }
 
@@ -716,11 +718,12 @@ private fun replacementReceipt(
     fixture: LifecycleFixture,
     command: ReplacementBootstrap,
     observedAt: Instant = fixture.clock.instant(),
+    issuer: String = WalletLifecycleService.PID_ISSUER,
 ): AuthenticatedReplacementReceipt {
     val expiry = fixture.clock.instant().plus(Duration.ofDays(31))
     val unsigned = AuthenticatedReplacementReceipt(
         command.bootstrapReceiptId, fixture.account, fixture.unit, command.successorUnitHandle,
-        "https://pid.bg-open-wallet.test", "issuer-driven-pid-reissuance-1",
+        issuer, "issuer-driven-pid-reissuance-1",
         StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, "https://status.bg-open-wallet.test/wia", 501, expiry),
         listOf(StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, "https://status.bg-open-wallet.test/ka", 502, expiry)),
         command.keys, command.attestations,
@@ -732,6 +735,24 @@ private fun replacementReceipt(
         unsigned.approvedAttestations, unsigned.observedAt, hmac(fixture.secret, unsigned.authenticatedBytes()),
         unsigned.replacementBinding,
     )
+}
+
+private fun testReplacementReceiptConfiguredPidIssuer() {
+    val origin = configuredPidPublicOrigin(mapOf(
+        "BGOW_ENVIRONMENT" to "production",
+        "BGOW_PID_PUBLIC_ORIGIN" to "https://pid.wallet.egov.bg:443/",
+    ))
+    check(origin == "https://pid.wallet.egov.bg")
+    val fixture = lifecycleFixture(pidIssuer = origin)
+    fixture.service.applyUserRequestedHold(UserHoldCommand("project-hold", fixture.assertion("hold")))
+    val terminal = TerminalCommand("terminal-production-replacement", fixture.assertion("terminal"), "binding")
+    check(complete(fixture, terminal).progress == TerminalProgress.COMPLETE)
+    val replacement = unapprovedReplacement(fixture)
+    check(runCatching { fixture.service.recordReplacementReceipt(replacementReceipt(fixture, replacement)) }
+        .exceptionOrNull() is LifecycleRejected)
+    fixture.service.recordReplacementReceipt(replacementReceipt(fixture, replacement, issuer = origin))
+    check(fixture.service.admitSuccessor(replacementWithAssertion(fixture, replacement)).successorUnitHandle ==
+        replacement.successorUnitHandle)
 }
 
 private fun testNotificationIsSyntheticAndIndependent() {

@@ -61,7 +61,18 @@ internal interface LiveTransportPolicy {
 
 internal enum class LiveIssue {
     INVALID_CONFIGURATION, TRUST_REQUIRED, UNREACHABLE, TLS_REJECTED, SERVICE_UNAVAILABLE,
-    REQUEST_REFUSED, MALFORMED_RESPONSE, AUTHORIZATION_REQUIRED, INSUFFICIENT_KEY_ASSURANCE, FLOW_UNAVAILABLE,
+    REQUEST_REFUSED, MALFORMED_RESPONSE, AUTHORIZATION_REQUIRED, INSUFFICIENT_KEY_ASSURANCE,
+    MISSING_MOBILE_NONCE_ENDPOINT, FLOW_UNAVAILABLE,
 }
 
 internal class LiveRefusal(val issue: LiveIssue) : IllegalStateException(issue.name)
+
+internal fun URI.hasSameOrigin(other: URI): Boolean =
+    scheme == other.scheme && host != null && host.equals(other.host, ignoreCase = true) &&
+        effectivePort() == other.effectivePort()
+
+internal fun URI.hasSameIssuer(other: URI): Boolean =
+    hasSameOrigin(other) && rawUserInfo == null && rawQuery == null && rawFragment == null &&
+        rawPath.trimEnd('/') == other.rawPath.trimEnd('/')
+
+private fun URI.effectivePort(): Int = if (scheme == "https" && port == -1) 443 else port

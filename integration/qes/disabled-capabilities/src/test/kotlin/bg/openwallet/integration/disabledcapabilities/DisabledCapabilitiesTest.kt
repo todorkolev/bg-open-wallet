@@ -673,6 +673,15 @@ private fun mutationLoadBearing() {
             DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
         }
     }
+    for ((label, call) in mapOf(
+        "MAIN_EXCLUDE" to """mainSources.exclude("**/CscV2QtspClient.kt")""",
+        "TEST_EXCLUDE" to """testSources.exclude("**/CscV2QtspClientTest.kt")""",
+        "SOURCE_ALIAS" to "val sourceAlias = mainSources",
+    )) {
+        expectRedWith("AC2_QTSP_BUILD_${label}_RED", "QTSP_BUILD_SOURCE_USE_REFUSED") {
+            DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\n$call\n")
+        }
+    }
     for ((label, from, to) in listOf(
         Triple("MISSING_MAINCLASS", """mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")""", ""),
         Triple("ARBITRARY_JAR", "classpath = compilerClasspath", """classpath = files("unreviewed.jar")"""),

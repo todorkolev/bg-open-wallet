@@ -153,7 +153,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let channel = try requireChannel()
         let metadata = try object(await channel.authorizationServerGet(path: Self.metadataPath))
         let issuer = try text(metadata["issuer"])
-        guard issuer == "https://" + authorizationServer else { throw LiveWalletError.unexpectedResponse }
+        guard try authorizationServerResource(issuer).path.isEmpty else { throw LiveWalletError.unexpectedResponse }
         if let methods = metadata["code_challenge_methods_supported"] as? [String], !methods.contains("S256") {
             throw LiveWalletError.unexpectedResponse
         }
@@ -315,12 +315,17 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     /// An advertised endpoint must be an https URL on the authorization server itself; returns its path.
     private func endpoint(_ value: Any?) throws -> String {
+        let path = try authorizationServerResource(value).path
+        guard path.hasPrefix("/"), !path.contains("..") else { throw LiveWalletError.unexpectedResponse }
+        return path
+    }
+
+    private func authorizationServerResource(_ value: Any?) throws -> URLComponents {
         guard let components = URLComponents(string: try text(value)), components.scheme == "https",
-              components.host == authorizationServer, components.port == nil, components.user == nil,
-              components.password == nil, components.query == nil, components.fragment == nil,
-              components.path.hasPrefix("/"), !components.path.contains("..")
+              components.host?.lowercased() == authorizationServer, (components.port ?? 443) == 443,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil
         else { throw LiveWalletError.unexpectedResponse }
-        return components.path
+        return components
     }
 
     private func object(_ data: Data) throws -> [String: Any] {

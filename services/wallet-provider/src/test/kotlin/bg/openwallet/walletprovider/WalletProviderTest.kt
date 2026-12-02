@@ -68,6 +68,7 @@ private class TestContext(
     mobileTrustList: String? = null,
     terminalizationBearer: String? = null,
     syntheticWireHighCompat: Boolean = true,
+    selfCareHost: String = SELFCARE_RP_ID,
 ) {
     val testClock = MutableClock(now)
     val clock = clockOverride ?: testClock
@@ -80,7 +81,8 @@ private class TestContext(
     private val candidates = AtomicInteger(17)
     private val statusAllocator = statusCandidate ?: { candidates.getAndIncrement() % 12_288 }
     val lifecycle: WalletLifecycleService? = if (withLifecycle) {
-        WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { (it + 41).toByte() }))
+        WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { (it + 41).toByte() }),
+            selfCareHost = selfCareHost)
     } else {
         null
     }
@@ -113,6 +115,7 @@ private class TestContext(
         strictAssuranceRequired = !syntheticWireHighCompat,
         mobileTrustList = mobileTrustList,
         terminalizationBearer = terminalizationBearer,
+        selfCareHost = selfCareHost,
     )
     val service = newService(repository, keyOperations)
 
@@ -703,7 +706,8 @@ private fun testMobileUnitCredentialRoutes() {
         deviceEvidenceSignature = sign(context.adapterKeyPair.private, evidence)))
     val unit = checkNotNull(context.repository.findUnit(start.unitHandle))
     val recoveryKey = context.activationRecoveryKeys.getValue(start.attemptId)
-    val nonce = context.nonce(activation = Activated(context, start, activation, registered, recoveryKey))
+    val activated = Activated(context, start, activation, registered, recoveryKey)
+    val nonce = context.nonce(activation = activated)
     val headers = mapOf("Authorization" to "Bearer ${activation.sessionToken}")
     val instancePath = "/v1/unit/credential-attestations/wallet-instance"
     val keyPath = "/v1/unit/credential-attestations/key"
@@ -727,6 +731,10 @@ private fun testMobileUnitCredentialRoutes() {
         check(Json.canonical((claim.fields["attested_keys"] as JsonValue.Array).values.single()) == key.canonicalJson())
         check(context.repository.findNonce(nonce.receiptId)?.consumed == true)
         check(routes.post(keyPath, keyBody, headers = headers).status != 200)
+        val freshNonce = context.nonce(activation = activated)
+        val reuse = Json.objectOf("keys" to "[${key.canonicalJson()}]", "nonce" to Json.quote(freshNonce.nonce))
+        routes.post(keyPath, reuse, headers = headers).requireStatus(409)
+        check(context.repository.findNonce(freshNonce.receiptId)?.consumed == false)
         check(routes.get(trustPath, headers = headers).requireStatus(200).json().string("trust_list") == context.config.mobileTrustList)
         routes.post(trustPath, "{}", headers = headers).requireStatus(200)
         context.testClock.advance(Duration.ofMinutes(1))
@@ -2543,10 +2551,12 @@ private class SelfCareFixture(
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
     clock: Clock? = null,
     hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
+    private val selfCareHost: String = SELFCARE_RP_ID,
 ) : AutoCloseable {
     val context = TestContext(
         withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now, clockOverride = clock,
         hardwareVerifier = hardwareVerifier,
+        selfCareHost = selfCareHost,
     )
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
@@ -2559,7 +2569,7 @@ private class SelfCareFixture(
     } else emptyList()
 
     fun post(operation: String, value: Map<String, String>, csrf: String? = null, session: String? = null,
-             origin: String = "https://selfcare.bg-open-wallet.test"): RouteResponse =
+             origin: String = "https://$selfCareHost"): RouteResponse =
         routes.post(
             "/v1/selfcare/$operation", Json.objectOf(*value.map { (key, item) -> key to Json.quote(item) }.toTypedArray()),
             headers = buildMap {
@@ -2574,8 +2584,8 @@ private class SelfCareFixture(
 
     fun evidence(
         issued: JsonValue.Object,
-        origin: String = "https://selfcare.bg-open-wallet.test",
-        rpId: String = "selfcare.bg-open-wallet.test",
+        origin: String = "https://$selfCareHost",
+        rpId: String = selfCareHost,
         flags: Int = 0x45,
         confirmationFlags: Int = 0x05,
         signingKey: KeyPair = registrationKey,
@@ -2600,13 +2610,16 @@ private class SelfCareFixture(
         )
     }
 
-    fun assertion(challenge: String, count: Int, key: KeyPair = registrationKey, flags: Int = 0x05): Map<String, String> {
+    fun assertion(
+        challenge: String, count: Int, key: KeyPair = registrationKey, flags: Int = 0x05,
+        origin: String = "https://$selfCareHost",
+    ): Map<String, String> {
         val client = Json.objectOf(
             "type" to Json.quote("webauthn.get"), "challenge" to Json.quote(challenge),
-            "origin" to Json.quote("https://selfcare.bg-open-wallet.test"), "crossOrigin" to "false",
+            "origin" to Json.quote(origin), "crossOrigin" to "false",
             *browserExtension.toTypedArray(),
         ).toByteArray()
-        val auth = Encoding.sha256("selfcare.bg-open-wallet.test".toByteArray()) +
+        val auth = Encoding.sha256(selfCareHost.toByteArray()) +
             byteArrayOf(flags.toByte()) + ByteBuffer.allocate(4).putInt(count).array()
         return mapOf(
             "challenge" to challenge, "credentialId" to credentialId,
@@ -3050,6 +3063,42 @@ private fun testSelfCareBffProxyAndProfile() {
     }
 }
 
+private fun testConfiguredSelfCareHost() {
+    val host = "selfcare.staging.wallet.egov.bg"
+    val origin = "https://$host"
+    check(configuredSelfCareHost(emptyMap()) == SELFCARE_RP_ID)
+    check(runCatching { configuredSelfCareHost(mapOf("BGOW_ENVIRONMENT" to "production")) }.isFailure)
+    check(configuredSelfCareHost(mapOf("BGOW_SELFCARE_HOST" to host)) == host)
+    for (invalid in listOf("127.0.0.1", "localhost", "$host.", "$host:443", origin, "Selfcare.example.bg", "-bad.example.bg")) {
+        check(runCatching { configuredSelfCareHost(mapOf("BGOW_SELFCARE_HOST" to invalid)) }.isFailure)
+    }
+    SelfCareFixture(selfCareHost = host).use { fixture ->
+        SelfCareBffClient(fixture.context.service, fixture.lifecycle, host = host).use { client ->
+            val config = client.request("/api/selfcare/config", origin = null)
+            check(config.statusCode() == 200)
+            check(config.json().string("rp_id") == host && config.json().string("rpId") == host)
+            check(config.json().string("origin") == origin)
+            check(client.request("/api/selfcare/config", origin = null, forwardedHost = SELFCARE_RP_ID).statusCode() == 403)
+            val enrollment = fixture.binding + ("bindingSecret" to fixture.bootstrap.bindingSecret)
+            check(client.request("/api/selfcare/enrollment/start", enrollment, origin = SELFCARE_ORIGIN).statusCode() == 403)
+            fun beginEnrollment() = client.request("/api/selfcare/enrollment/start", enrollment).json()
+            val wrong = beginEnrollment()
+            val wrongOrigin = fixture.evidence(wrong, origin = SELFCARE_ORIGIN)
+            check(client.request("/api/selfcare/enrollment/complete", wrongOrigin, csrf = wrong.string("csrfToken"))
+                .statusCode() == 400)
+            val right = beginEnrollment()
+            check(client.request("/api/selfcare/enrollment/complete", fixture.evidence(right), csrf = right.string("csrfToken"))
+                .statusCode() == 200)
+            check(fixture.activate().status == 200)
+            val account = mapOf("accountReference" to fixture.bootstrap.accountHandle)
+            fun loginChallenge() = client.request("/auth/selfcare/start", account).json().string("challenge")
+            val wrongLogin = fixture.assertion(loginChallenge(), 2, origin = SELFCARE_ORIGIN)
+            check(client.request("/auth/selfcare/complete", wrongLogin).statusCode() == 400)
+            client.session(client.request("/auth/selfcare/complete", fixture.assertion(loginChallenge(), 2)))
+        }
+    }
+}
+
 private fun testPublicSelfCareIntake() {
     val full = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY)
     val queues = checkNotNull(full.service.rightsIntakeQueues)
@@ -3120,6 +3169,7 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     "selfcare-kotlin-bff-forwarded-header-and-profile-refusal" to ::testSelfCareBffProxyAndProfile,
     "selfcare-kotlin-bff-static-assets" to ::selfCareBffStaticAssets,
     "selfcare-signed-out-rights-intake-and-mailbox-config" to ::testPublicSelfCareIntake,
+    "selfcare-configured-host" to ::testConfiguredSelfCareHost,
     "selfcare-full-enroll-assert-revoke-notify-and-recover" to ::testFullSelfCareLifecycle,
     "selfcare-non-full-routes-absent" to ::testFullSelfCareProfileIsolation,
     "selfcare-full-two-independent-units-and-recovery" to ::testFullSimultaneousUnits,

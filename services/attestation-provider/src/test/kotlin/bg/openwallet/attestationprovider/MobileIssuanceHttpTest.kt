@@ -19,7 +19,6 @@ import bg.openwallet.pidprovider.ParCommand
 import bg.openwallet.pidprovider.PidIssuanceService
 import bg.openwallet.pidprovider.MemoryPidPersistence
 import bg.openwallet.pidprovider.PidStateStore
-import bg.openwallet.pidprovider.configuredPidPublicOrigin
 import bg.openwallet.pidprovider.SdJwtIssuer
 import bg.openwallet.pidprovider.SdJwtSignerMaterial
 import bg.openwallet.pidprovider.TokenCommand
@@ -138,7 +137,12 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
     val accessTokenKey = generateEcP256()
     val callbackSecret = ByteArray(32).also(random::nextBytes)
     val clientId = CanonicalPidProfile.clientId
-    val pidIssuer = configuredPidPublicOrigin(mapOf("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg", "BGOW_ENVIRONMENT" to "prod"))
+    val longPidHost = listOf("p".repeat(63), "i".repeat(63), "d".repeat(63), "egov", "bg").joinToString(".")
+    val pidIssuer = configuredPidPublicOrigin(mapOf(
+        "BGOW_PID_PUBLIC_ORIGIN" to "https://$longPidHost:443",
+        "BGOW_ENVIRONMENT" to "prod",
+    ))
+    check(pidIssuer == "https://$longPidHost")
     val port = ServerSocket(0).use { it.localPort }
     val extendedIssuer = "https://localhost:$port"
     val lifecycle = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
@@ -146,9 +150,13 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
     val adapterKey = generateEcP256()
     val pop = generateEcP256()
     val recovery = generateEcP256()
+    val secondaryHolder = generateEcP256()
     val session = randomB64(32, random)
     val unit = UnitRecord(id(), id(), UnitState.OPERATIONAL, WebAuthnCredential(id(), wpJwk(recovery), 0),
-        mapOf(WalletProviderService.WIA_POP_HANDLE to DeviceKey(WalletProviderService.WIA_POP_HANDLE, wpJwk(pop))),
+        mapOf(
+            WalletProviderService.WIA_POP_HANDLE to DeviceKey(WalletProviderService.WIA_POP_HANDLE, wpJwk(pop)),
+            "secondary-holder" to DeviceKey("secondary-holder", wpJwk(secondaryHolder)),
+        ),
         id(), sha256Hex(session.toByteArray(Charsets.US_ASCII)), now, poa.teardown)
     val bootstrap = Bootstrap(id(), "test-enrollment", unit.accountHandle, unit.unitHandle, id(), id(), now, now.plusSeconds(300))
     check(repository.insertBootstrap(bootstrap))
@@ -302,7 +310,7 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
                                 check(pidNonceReply.statusCode() == 200)
                                 val pidNonce = JSON.readTree(pidNonceReply.body())["c_nonce"].asString()
                                 check(allNonces.add(pidNonce))
-                                val holders = List(12) { generateEcP256() }
+                                val holders = listOf(secondaryHolder) + List(11) { generateEcP256() }
                                 val signed = Jose.decode(pidNonce)
                                 check(signed.payload["iss"].asString() == pidIssuer)
                                 val forged = Jose.sign(signed.header, signed.payload, generateEcP256())
@@ -325,15 +333,18 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
                                 val otherNonce = JSON.readTree(otherNonceReply.body())["c_nonce"].asString()
                                 val wrongNonce = submitBatch(mobile.credentialBody(PID_MDOC_BATCH_SCOPE, holders, ka, otherNonce, pidIssuer))
                                 check(wrongNonce.statusCode() == 400 && JSON.readTree(wrongNonce.body())["error"].asString() == "invalid_proof")
-                                check(submitBatch(ByteArray(65_537) { ' '.code.toByte() }).statusCode() == 400)
+                                check(submitBatch(ByteArray(131_073) { ' '.code.toByte() }).statusCode() == 400)
                                 val maxBatch = mobile.credentialBody(PID_MDOC_BATCH_SCOPE, holders, ka, pidNonce, pidIssuer)
-                                check(maxBatch.size <= 65_536) { "12-key batch exceeds body limit: ${maxBatch.size}" }
+                                check(maxBatch.size in 65_537..131_072) { "unexpected 12-key request size: ${maxBatch.size}" }
                                 val batch = submitBatch(maxBatch)
                                 check(batch.statusCode() == 200 && JSON.readTree(batch.body())["issued_count"].asInt() == 12) {
                                     "12-key batch (${maxBatch.size} bytes) returned ${batch.statusCode()} ${String(batch.body())}"
                                 }
                                 check(pid.view(issuanceId).state == PairState.ACTIVE)
-                                println("PROOF signed-mobile-pid-batch holder_keys=12 full_key_attestation_per_proof=true body_bytes=${maxBatch.size} limit=65536")
+                                val reuse = mobile.keyReply(listOf(secondaryHolder), otherNonce)
+                                check(reuse.statusCode() == 409 &&
+                                    JSON.readTree(reuse.body())["code"].asString() == "UNIT_KEY_CLONING_FORBIDDEN")
+                                println("PROOF signed-mobile-pid-batch holder_keys=12 full_key_attestation_per_proof=true body_bytes=${maxBatch.size} limit=131072")
                                 check(decodeBase64Url(pidHttp.nonce(runId).nonce).size == 32)
 
                                 val freshInstance = generateEcP256()

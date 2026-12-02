@@ -313,6 +313,7 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
     var allocations = 0; var associationCommits = 0; var retirementCommits = 0
     var refuseCommit = false; var partialAllocation = false
     var crashAfterAllocation = false; var allocationSawDurableIntent = false
+    var refuseAllocation = false
     var statusUriFault = StatusUriFault.NONE
     var corruptAssociationSignature = false; var corruptRetirementSignature = false
     var wrongAssociationDigest = false; var futureAssociationTime = false; var wrongAssociationReceipt = false
@@ -329,7 +330,11 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
         return UpstreamStatus(uri, if (wrongWiaIndex) 16_384 else 7,
             clock.instant().plusSeconds(if (wrongWiaExpiry) 60 else 41L * 86400))
     }
+    override fun findAllocationValidity(runId: String, associationId: String): Instant? =
+        allocated[associationId]?.firstOrNull()?.validUntil
+
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
+        if (refuseAllocation) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         if (allocationDelayMillis > 0) Thread.sleep(allocationDelayMillis)
         allocationSawDurableIntent = allocationIntentProbe?.invoke() == true
         allocated[associationId]?.let {
@@ -412,7 +417,7 @@ private data class PreparedRequest(
 )
 
 private class Fixture(
-    private val label: String,
+    label: String,
     initial: Instant = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(5),
     private val statusConfigured: Boolean = true,
     private val statusCounterpart: StatusLifecycleCounterpart? = null,
@@ -444,8 +449,8 @@ private class Fixture(
             signedStatusListJwt(role, statusCerts, runId, uri, issuedAt, invalid)
         }
     }
-    private val root = testStateRoot(label)
-    val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
+    val root = Files.createTempDirectory("bgow-attest-test-$label-")
+    val statePath = root.resolve("state.jcs")
     init {
         status.allocationIntentProbe = {
             val persisted = JSON.readTree(Files.readAllBytes(statePath))
@@ -673,9 +678,6 @@ private fun testExactBatchOverHttp2() {
     println("PROOF status-uri-template-binding canon=baseline:4819-4827 extra-segment=rejected wrong-list=rejected wrong-run=rejected persisted=0 embedded=0")
 }
 
-private fun testStateRoot(label: String): Path =
-    Path.of(System.getProperty("java.io.tmpdir")).resolve("bgow-attest-test-state").resolve(label)
-
 private fun testRunIdStartupShape() = Fixture("run-id-shape").use { fixture ->
     check(CanonicalAttestationProfile.runIdPathSegment ==
         "BASE64URL_NO_PADDING_EXACTLY_22_ASCII_CHARACTERS_DECODING_TO_16_OCTETS")
@@ -689,7 +691,7 @@ private fun testRunIdStartupShape() = Fixture("run-id-shape").use { fixture ->
         val failure = fixture.invalidRunStartup(candidate) as? ProtocolFailure
         check(failure?.reason == FailureReason.WRONG_RUN) { "invalid run ID reached startup: $label" }
     }
-    check(!Files.exists(testStateRoot("run-id-shape").resolve("invalid-run-state.jcs")))
+    check(!Files.exists(fixture.root.resolve("invalid-run-state.jcs")))
     println("PROOF run-id-startup-shape canon=baseline:1051 valid=accepted short=rejected long=rejected non_base64url_alphabet=rejected valid_alphabet_wrong_length_decode=rejected served=0 issued=0")
 }
 
@@ -700,7 +702,7 @@ private fun testDurableAssociationAndCrashRecovery() {
         check(committed.phase == BatchPhase.COMMITTED && committed.association.wia.uri.contains("/wia/v1/") &&
             committed.association.ka.uri.contains("/ka/v1/") &&
             committed.association.references.size == 30 && committed.statusEvidenceDigest != null)
-        val persistedText = Files.readString(testStateRoot("durable-crash").resolve("state.jcs"))
+        val persistedText = Files.readString(fixture.statePath)
         listOf("person", "pid_credential", "derivation_reference", "birth_date", "exact_age").forEach { check(it !in persistedText) }
         val associationNode = JSON.readTree(persistedText)["batches"][0]["association"]
         check(associationNode.propertyNames().toSet() == setOf("association_id", "created_at", "expires_at", "profile_id", "run_id",
@@ -1156,6 +1158,35 @@ private fun testDurableAllocationIntent() = Fixture("allocation-intent", teardow
     println("PROOF durable-allocation-intent local_intent_before_external_allocation=true post-effect-crash_recovered=true duplicate_allocation=0")
 }
 
+private fun testLegacyAllocationIntentRecovery() {
+    for (alreadyReserved in listOf(false, true)) {
+        Fixture("legacy-allocation-intent", teardownDays = 40).use { fixture ->
+            val request = fixture.prepare()
+            fixture.status.crashAfterAllocation = alreadyReserved
+            fixture.status.refuseAllocation = !alreadyReserved
+            expectHttpReason("status_unavailable", fixture.issue(request))
+            check(fixture.status.allocations == if (alreadyReserved) 1 else 0)
+
+            val legacy = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+            val associationId = legacy["allocation_intents"].single()["association_id"].asString()
+            val originalExpiry = fixture.status.findAllocationValidity(fixture.runId, associationId)
+            legacy.remove("allocation_intent_validity")
+            Files.write(fixture.statePath, Jcs.encode(legacy))
+            fixture.status.refuseAllocation = false
+            fixture.restart()
+            fixture.clock.advance(Duration.ofSeconds(5))
+
+            check(fixture.issue(request, freshDpop = true).status == 200)
+            check(fixture.status.allocationSawDurableIntent && fixture.status.allocations == 1)
+            val association = fixture.service.state().single().association
+            check(association.associationId == associationId)
+            val expectedExpiry = originalExpiry ?: fixture.clock.instant()
+                .plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
+            check(association.references.all { it.validUntil == expectedExpiry })
+        }
+    }
+}
+
 private fun testExtendedNonceRefusedByPoa() = Fixture("extended-nonce-refused-by-poa").use { fixture ->
     val now = fixture.clock.instant()
     val value = randomB64(32, SecureRandom())
@@ -1412,6 +1443,7 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "accepted-uri-bindings" to ::testAcceptedUriBindings,
     "release-maximum-is-binding" to ::testReleaseMaximumIsBinding,
     "durable-allocation-intent" to ::testDurableAllocationIntent,
+    "legacy-allocation-intent-recovery" to ::testLegacyAllocationIntentRecovery,
     "extended-nonce-refused-by-poa" to ::testExtendedNonceRefusedByPoa,
     "status-counterpart-fail-closed" to ::testStatusCounterpartFailClosed,
     "defect-class-guards" to ::testDefectClassGuards,
@@ -1867,8 +1899,17 @@ private fun testEnvironmentCounterpartWiring() = Fixture("env-counterpart-wiring
         check(refused(extendedEnv + signerEnv("MDL", buildIssuerCertPair("Env-no-DS-EKU", now)))) { "mDL signer without DS EKU must fail closed" }
         check(refused(extendedEnv + signerEnv("EHIC", buildIssuerCertPair("Env-revoked", now, revokeLeaf = true))))
         check(refused(extendedEnv + ("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "BOGUS")))
-        check(refused(extendedEnv + ("BGOW_ENVIRONMENT" to "production"))) { "FIXTURE records must be refused in production" }
-        check(refused(extendedEnv - "BGOW_ATTEST_EXTENDED_RECORD_MODE" + ("BGOW_ENVIRONMENT" to "production"))) {
+        val productionOrigin = mapOf("BGOW_ENVIRONMENT" to "production", "BGOW_PID_PUBLIC_ORIGIN" to "https://pid.wallet.egov.bg:443/")
+        for (host in listOf(null, "pid.bg-open-wallet.test", "pid.example", "pid.invalid", "pid.localhost", "pid.example.org")) {
+            val environment = baseEnv + ("BGOW_ENVIRONMENT" to if (host == null) "prod" else "production") +
+                if (host == null) emptyMap() else mapOf("BGOW_PID_PUBLIC_ORIGIN" to "https://$host")
+            val failure = runCatching { attestationConfigurationFromEnvironment(environment, fixture.clock, client) }.exceptionOrNull()
+            check(failure is IllegalArgumentException && failure.message.orEmpty().startsWith("BGOW_PID_PUBLIC_ORIGIN"))
+        }
+        check(attestationConfigurationFromEnvironment(baseEnv + productionOrigin, fixture.clock, client)
+            .pidIssuer == "https://pid.wallet.egov.bg")
+        check(refused(extendedEnv + productionOrigin)) { "FIXTURE records must be refused in production" }
+        check(refused(extendedEnv - "BGOW_ATTEST_EXTENDED_RECORD_MODE" + productionOrigin)) {
             "production signers without an authoritative record source must fail closed"
         }
         check(refused(extendedEnv + ("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FILE")))
@@ -1900,8 +1941,7 @@ private fun testEnvironmentCounterpartWiring() = Fixture("env-counterpart-wiring
             ex.close()
         }
         server.createContext("/records/mdl-record") { ex -> ex.requestBody.readAllBytes(); ex.sendResponseHeaders(502, -1); ex.close() }
-        val productionEnv = extendedEnv + mapOf(
-            "BGOW_ENVIRONMENT" to "production",
+        val productionEnv = extendedEnv + productionOrigin + mapOf(
             "BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP",
             "BGOW_ATTEST_EXTENDED_RECORD_URL" to "https://127.0.0.1:${server.address.port}/records",
             "BGOW_ATTEST_EXTENDED_RECORD_BEARER_TOKEN" to "record-token",

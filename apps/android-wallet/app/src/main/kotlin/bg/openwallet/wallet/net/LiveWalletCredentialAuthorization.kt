@@ -331,20 +331,22 @@ internal class LiveWalletCredentialAuthorization(
         val metadata = transport.getJson(
             URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + "/.well-known/oauth-authorization-server", null, null),
         )
-        requireRefusal(metadata.text("issuer").trimEnd('/') == issuer.toASCIIString().trimEnd('/'))
+        requireRefusal(metadata.uri("issuer").hasSameIssuer(issuer))
         requireRefusal((metadata["code_challenge_methods_supported"] as? List<*>)?.contains("S256") != false)
         return metadata
     }
 
     private fun Map<String, Any>.endpoint(transport: LiveCredentialAuthorizationChannel, issuer: URI, name: String): URI {
-        val uri = try {
-            URI(text(name))
-        } catch (_: java.net.URISyntaxException) {
-            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        }
-        requireRefusal(uri.scheme == issuer.scheme && uri.host.equals(issuer.host, ignoreCase = true) && uri.port == issuer.port)
+        val uri = uri(name)
+        requireRefusal(uri.hasSameOrigin(issuer))
         requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && transport.admits(uri))
         return uri
+    }
+
+    private fun Map<String, Any>.uri(name: String): URI = try {
+        URI(text(name))
+    } catch (_: java.net.URISyntaxException) {
+        throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
     private fun Map<String, Any>.text(name: String): String =

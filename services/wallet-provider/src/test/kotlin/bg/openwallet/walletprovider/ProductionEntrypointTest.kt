@@ -46,6 +46,27 @@ internal fun productionEntrypointStartability() {
     deleteTree(scratch)
     Files.createDirectories(scratch)
 
+    val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+    val reserved = listOf("pid.bg-open-wallet.test", "pid.example", "pid.invalid", "pid.localhost", "pid.example.org")
+    for (host in listOf(null) + reserved) {
+        val rejectedLog = scratch.resolve("invalid-pid-origin.log")
+        val rejected = ProcessBuilder(java, "-cp", mainClasspath, ENTRYPOINT_CLASS)
+            .redirectErrorStream(true).redirectOutput(rejectedLog.toFile()).also { builder ->
+                builder.environment().apply {
+                    clear()
+                    put("BGOW_ENVIRONMENT", if (host == null) "prod" else "production")
+                    host?.let { put("BGOW_PID_PUBLIC_ORIGIN", "https://$it") }
+                }
+            }.start()
+        try {
+            check(rejected.waitFor(5, TimeUnit.SECONDS) && rejected.exitValue() != 0)
+            val reason = if (host == null) "is required in production" else "must use a public hostname"
+            check("BGOW_PID_PUBLIC_ORIGIN $reason" in Files.readString(rejectedLog))
+        } finally {
+            if (rejected.isAlive) rejected.destroyForcibly()
+        }
+    }
+
     val keyProbes = AtomicInteger()
     val keyOperations = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { server ->
         server.createContext("/readyz") { exchange -> keyReadiness(exchange, keyProbes) }
@@ -56,11 +77,13 @@ internal fun productionEntrypointStartability() {
     val unreachableDatabasePort = ephemeralPort()
     val runStart = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val child = ProcessBuilder(
-        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "-cp", mainClasspath, ENTRYPOINT_CLASS,
+        java, "-cp", mainClasspath, ENTRYPOINT_CLASS,
     ).redirectErrorStream(true).redirectOutput(childLog.toFile()).also { builder ->
         builder.environment().apply {
             clear()
+            put("BGOW_ENVIRONMENT", "production")
+            put("BGOW_PID_PUBLIC_ORIGIN", "https://pid.wallet.egov.bg:443")
+            put("BGOW_SELFCARE_HOST", "selfcare.staging.wallet.egov.bg")
             put("BGOW_RUN_ID", "AAAAAAAAAAAAAAAAAAAAAA")
             put("BGOW_PLANNED_TEARDOWN", runStart.plus(Duration.ofDays(2)).toString())
             put("BGOW_STATUS_ROOT_NOT_AFTER", runStart.plus(Duration.ofDays(60)).toString())

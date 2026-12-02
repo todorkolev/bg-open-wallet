@@ -98,7 +98,7 @@ class PidIssuanceService(
     walletAuthority: java.security.PublicKey,
     private val pidSource: CanonicalPidSource,
     private val mdocIssuer: MdocIssuer,
-    private val sdJwtIssuer: SdJwtIssuer,
+    sdJwtIssuer: SdJwtIssuer,
     private val receiptKey: KeyPair,
     private val clock: Clock,
     private val store: PidStateStore = PidStateStore(MemoryPidPersistence()),
@@ -128,6 +128,7 @@ class PidIssuanceService(
     private val standaloneMinimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
     val publicOrigin: String = CanonicalPidProfile.credentialIssuer,
     private val minimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
+    private val standaloneMobileEnabled: Boolean = issuerNonceTokens != null,
 
 ) {
     internal val eAuthBrowser = nationalBrowserSource?.let { source ->
@@ -140,12 +141,14 @@ class PidIssuanceService(
     private val certificateVerifier = PidCertificateVerifier(
         attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen, publicOrigin, minimumKeyAssurance,
     )
+    private val sdJwtIssuer = sdJwtIssuer.withPublicOrigin(publicOrigin)
     private val batchEngine: PidBatchIssuanceEngine by lazy {
-        PidBatchIssuanceEngine(mdocIssuer, sdJwtIssuer, activeRunId, clock)
+        PidBatchIssuanceEngine(mdocIssuer, this.sdJwtIssuer, activeRunId, clock)
     }
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
+        require(!standaloneMobileEnabled || issuerNonceTokens != null) { "Standalone mobile PID requires a nonce signer" }
         epochTerminalizationKey?.let { requireBoundSigningKey(it, it.public, FailureReason.SIGNER_UNAVAILABLE) }
         require(attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS) == teardownAt) {
             "BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT must be 31 days after BGOW_PLANNED_TEARDOWN"
@@ -163,7 +166,7 @@ class PidIssuanceService(
         requireRun(command.runId)
         requireAdmissionOpen()
         if (command.endpoint != oauthEndpoint(command.runId, "par")) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        val grant = ScopeGrantPolicy.resolve(command.scopes, extendedScopes) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val grant = ScopeGrantPolicy.resolve(command.scopes, extendedScopes, standaloneMobileEnabled) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.clientId != CanonicalPidProfile.clientId || command.codeChallengeMethod != "S256" ||
             command.responseType != "code" || command.redirectUri !in redirectUris ||
             !isB64(command.codeChallenge, 32) || !isB64(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -462,7 +465,8 @@ class PidIssuanceService(
         store.findByAccessToken(accessToken)?.takeIf { it.grantedScope == null }
 
     private fun allowsStandaloneScope(scope: String?): Boolean =
-        scope == PID_MDOC_BATCH_SCOPE || scope?.let(ExtendedCredentialScope::fromWire) in extendedScopes
+        (scope == PID_MDOC_BATCH_SCOPE && standaloneMobileEnabled) ||
+            scope?.let(ExtendedCredentialScope::fromWire) in extendedScopes
 
     private fun requireExtendedScope(transaction: Transaction): ExtendedCredentialScope =
         transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
@@ -470,7 +474,7 @@ class PidIssuanceService(
     fun nonce(runId: String, sourceIp: String? = null): NonceResult = allocateNonce(runId, sourceIp)
 
     fun signedNonce(runId: String, sourceIp: String? = null): NonceResult {
-        val signer = issuerNonceTokens ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val signer = issuerNonceTokens?.takeIf { standaloneMobileEnabled } ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val result = allocateNonce(runId, sourceIp, signer)
         try {
             signer.register(result.nonce, clock.instant())
@@ -1259,7 +1263,7 @@ class PidIssuanceService(
     internal fun acceptedKeyAssurances(): List<String> = minimumKeyAssurance.acceptedWireValues()
     fun batchMaxSize(): Int = batchEngine.policy.maxBatchSize
     internal fun signedNonceEndpoint(runId: String): String? =
-        issuerNonceTokens?.let { "${nonceEndpoint(runId).substringBeforeLast('/')}/signed-nonce" }
+        if (standaloneMobileEnabled) "${nonceEndpoint(runId).substringBeforeLast('/')}/signed-nonce" else null
 
     private fun publicEndpoint(template: String, runId: String): String =
         publicOrigin + CanonicalPidProfile.endpoint(template, runId).removePrefix(CanonicalPidProfile.credentialIssuer)

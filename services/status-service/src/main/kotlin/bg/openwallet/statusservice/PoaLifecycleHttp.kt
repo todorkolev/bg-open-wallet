@@ -26,7 +26,7 @@ private const val MAX_BODY_BYTES = 16_384
 
 internal fun poaLifecycleRouter(handler: PoaLifecycleHttp): RouterFunction<ServerResponse> {
     val router = RouterFunctions.route()
-    listOf("wia-status", "allocate", "associations/prepare", "associations/commit", "retire").forEach { action ->
+    listOf("wia-status", "allocate", "allocations/lookup", "associations/prepare", "associations/commit", "retire").forEach { action ->
         router.route(POST("$POA_LIFECYCLE_PATH/$action")) { handler.handle(action, it) }
     }
     return router.build()
@@ -98,6 +98,7 @@ internal class PoaInternalLifecycle(
         when (action) {
             "wia-status" -> resolveWia(request, now)
             "allocate" -> allocate(request, now)
+            "allocations/lookup" -> findAllocationValidity(request)
             "associations/prepare", "associations/commit" -> association(request, action.endsWith("commit"), now)
             "retire" -> retire(request, now)
             else -> throw IllegalArgumentException()
@@ -128,6 +129,23 @@ internal class PoaInternalLifecycle(
             }
         }.all().collectList().block().orEmpty().singleOrNull() ?: throw StatusRefusal(RefusalCode.AUTHORITY_UNAVAILABLE)
         return row
+    }
+
+    private fun findAllocationValidity(request: ObjectNode): ObjectNode {
+        request.exact("association_id", "run_id")
+        requireRun(request)
+        val id = request.text("association_id")
+        require(decodeB64(id).size == 16)
+        val validUntil = transactions.execute {
+            database.sql("SELECT pg_advisory_xact_lock(164884126, 201)").map { _, _ -> true }.one().then(Mono.defer {
+                database.sql("SELECT valid_until FROM poa_lifecycle_reservation WHERE association_id=:id AND run_id=:run")
+                    .bind("id", id).bind("run", inputs.runId)
+                    .map { row, _ -> row.get("valid_until", Instant::class.java)!! }.one()
+            })
+        }.singleOrEmpty().block()
+        return JSON.createObjectNode().apply {
+            if (validUntil == null) putNull("valid_until") else put("valid_until", validUntil.epochSecond)
+        }
     }
 
     private fun allocate(request: ObjectNode, now: Instant): ObjectNode {

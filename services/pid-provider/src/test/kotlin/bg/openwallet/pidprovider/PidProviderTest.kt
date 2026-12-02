@@ -426,6 +426,7 @@ private class Fixture(
     private val extendedScopes: Set<ExtendedCredentialScope> = emptySet(),
     pidSourceOverride: ((Clock) -> CanonicalPidSource)? = null,
     epochTerminalizationKey: KeyPair? = null,
+    issuerNonceTokens: IssuerNonceTokens? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -536,6 +537,9 @@ private class Fixture(
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
             extendedScopes = extendedScopes, redirectUris = pidRedirectUris(runtimeEnvironment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
             epochTerminalizationKey = epochTerminalizationKey,
+            issuerNonceTokens = issuerNonceTokens,
+            publicOrigin = configuredPidPublicOrigin(runtimeEnvironment),
+            standaloneMobileEnabled = standaloneMobilePidEnabled(runtimeEnvironment, extendedScopes, issuerNonceTokens),
         )
     }
     val http = HttpContractHarness(service)
@@ -734,7 +738,7 @@ private class Fixture(
 
     fun wiaPop(key: KeyPair, endpoint: String, issuedAt: Instant = clock.instant()): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaPopType),
-        JSON.createObjectNode().put("aud", BaselineOracle.authorizationServerIssuer).put("iat", issuedAt.epochSecond)
+        JSON.createObjectNode().put("aud", service.publicOrigin).put("iat", issuedAt.epochSecond)
             .put("iss", BaselineOracle.clientId).put("jti", fresh("wia")), key,
     )
 
@@ -759,7 +763,7 @@ private class Fixture(
         val dedicatedJkt = jwk(key).thumbprint()
         val header = JSON.createObjectNode().put("alg", BaselineOracle.poaDpopAlgorithm)
             .set("jwk", jwk(key).canonicalNode()).put("typ", BaselineOracle.poaDpopProofType)
-        val payload = JSON.createObjectNode().put("aud", BaselineOracle.authorizationServerIssuer)
+        val payload = JSON.createObjectNode().put("aud", service.publicOrigin)
             .put("client_id", BaselineOracle.clientId).put("htm", "POST").put("htu", endpoint)
             .put("iat", issuedAt.epochSecond)
             .put("jti", jti)
@@ -804,7 +808,7 @@ private class Fixture(
         val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", targetJwk.canonicalNode())
             .put("key_attestation", ka).put("typ", BaselineOracle.credentialProofType)
         if (extraHeader) header.put("kid", "forbidden")
-        val payload = JSON.createObjectNode().put("aud", BaselineOracle.credentialIssuer)
+        val payload = JSON.createObjectNode().put("aud", service.publicOrigin)
             .put("iat", clock.instant().epochSecond).put("nonce", nonce)
         if (extraBody) payload.put("iss", "forbidden")
         return if (extraHeader) rawJoseSign(Jcs.encode(header), Jcs.encode(payload), proofKey)
@@ -5156,12 +5160,31 @@ private fun testPublicOriginAndMobileSignerConfiguration() {
     for (host in listOf("pid.bg-open-wallet.test", "foo.example", "foo.invalid", "foo.localhost", "foo.example.org", "foo.test.")) {
         check(runCatching { configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://$host")) }.isFailure)
     }
-    check(configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg/")) ==
+    check(configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg:443/")) ==
         "https://pid.bg-open-wallet.bg")
-    check(runCatching { requireMobileNonceSigner(prod, setOf(ExtendedCredentialScope.MDL), null) }.isFailure)
-    check(runCatching { requireMobileNonceSigner(mapOf("BGOW_ENVIRONMENT" to "prod",
+    check(runCatching { standaloneMobilePidEnabled(prod, setOf(ExtendedCredentialScope.MDL), null) }.isFailure)
+    check(runCatching { standaloneMobilePidEnabled(mapOf("BGOW_ENVIRONMENT" to "prod",
         "BGOW_PID_MOBILE_ISSUANCE_ENABLED" to "true"), emptySet(), null) }.isFailure)
-    requireMobileNonceSigner(prod, setOf(ExtendedCredentialScope.MDL), IssuerNonceTokens(ecKey()))
+    val nonceSigner = IssuerNonceTokens(ecKey())
+    check(standaloneMobilePidEnabled(prod, setOf(ExtendedCredentialScope.MDL), nonceSigner))
+    check(!standaloneMobilePidEnabled(prod, emptySet(), null))
+    check(!standaloneMobilePidEnabled(prod + ("BGOW_PID_MOBILE_ISSUANCE_ENABLED" to "false"), emptySet(), nonceSigner))
+    val production = prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg:443")
+    val disabled = Fixture(runtimeEnvironment = production)
+    check(!disabled.http.issuerMetadata().has("mobile_nonce_endpoint"))
+    expectReason(FailureReason.WRONG_BODY) { disabled.extendedPar(listOf(PID_MDOC_BATCH_SCOPE)) }
+
+    val enabled = Fixture(runtimeEnvironment = production, issuerNonceTokens = nonceSigner)
+    val metadata = enabled.http.issuerMetadata()
+    val issuer = "https://pid.bg-open-wallet.bg"
+    check(metadata["credential_issuer"].asString() == issuer)
+    check(metadata["mobile_nonce_endpoint"].asString() == "$issuer/openid4vci/${enabled.runId}/signed-nonce")
+    check(enabled.beginExtended(PID_MDOC_BATCH_SCOPE).response["scope"].asString() == PID_MDOC_BATCH_SCOPE)
+    val pair = disabled.begin()
+    disabled.issue(pair, PidConfiguration.MDOC, ecKey())
+    val credential = disabled.issue(pair, PidConfiguration.SD_JWT, ecKey())
+    val compact = credential.encoded.bytes().toString(Charsets.US_ASCII).substringBefore('~')
+    check(Jose.decode(compact).payload["iss"].asString() == issuer)
     check(PidKeyAssurance.configured(null) == PidKeyAssurance.HIGH)
     check(PidKeyAssurance.configured("ENHANCED_BASIC") == PidKeyAssurance.ENHANCED_BASIC)
     val fixture = Fixture()
@@ -5440,6 +5463,7 @@ private fun testEAuthBrowserMobilePidBatch() {
     withEAuthRegiXEnvironment(now) { env ->
         env.withGraoRegistry(egn) { registry, lookups ->
             val fixture = Fixture(initialNow = now, runtimeEnvironment = mapOf(redirectSetting to callback),
+                issuerNonceTokens = IssuerNonceTokens(ecKey()),
                 pidSourceOverride = { clock ->
                     val configuration = env.configuration(clock)
                     val adapters = configuredEAuthRegiXBridges(env.values, configuration, clock)
@@ -5491,7 +5515,10 @@ private fun testEAuthBrowserMobilePidBatch() {
             check(lookups.get() == 1 && token["scope"].asString() == PID_MDOC_BATCH_SCOPE && token["token_type"].asString() == "DPoP")
             val accessToken = token["access_token"].asString()
             val target = ecKey()
-            val nonce = http.nonce(runId).nonce
+            val nonceEndpoint = http.issuerMetadata()["mobile_nonce_endpoint"].asString()
+            val nonceReply = http.exchange("POST", URI(nonceEndpoint).rawPath, ByteArray(0), effectiveEndpoint = nonceEndpoint)
+            val nonce = JSON.readTree(nonceReply.body())["c_nonce"].asString()
+            check(Jose.decode(nonce).payload["iss"].asString() == fixture.service.publicOrigin)
             val batchEndpoint = fixture.service.batchCredentialEndpoint(runId)
             val batch = JSON.createObjectNode().put("credential_configuration_id", PID_MDOC_BATCH_SCOPE)
                 .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(fixture.credentialProof(target, nonce))))

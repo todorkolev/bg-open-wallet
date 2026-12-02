@@ -192,9 +192,14 @@ spec:
         - name: BGOW_HSM_PIN_FILE
           value: /run/secrets/hsm/pin
         {{- end }}
-        {{- if and (eq $serviceName "selfcare-portal") $svc.ingress $svc.ingress.host }}
+        {{- $selfcare := index $root.Values.services "selfcare-portal" | default dict }}
+        {{- $selfcareHost := ($selfcare.ingress | default dict).host }}
+        {{- if and $selfcareHost (has $serviceName (list "selfcare-portal" "wallet-provider")) }}
         - name: BGOW_SELFCARE_HOST
-          value: {{ $svc.ingress.host | quote }}
+          value: {{ $selfcareHost | quote }}
+        {{- end }}
+        {{- if and (eq $serviceName "selfcare-portal") (ne ($svc.trustedProxyCidrsEnv | default "") "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR") }}
+        {{- fail "Service selfcare-portal trustedProxyCidrsEnv must be BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" }}
         {{- end }}
         {{- if $svc.trustedProxyCidrsEnv }}
         {{- $proxyCidrs := ($g.ingress | default dict).trustedProxyCidrs | default list }}

@@ -70,7 +70,7 @@ const copy = {
     SESSION_EXPIRED: "Защитената сесия изтече. Влезте отново.", SOURCE_RATE_LIMITED: "Твърде много опити. Опитайте по-късно.",
     UNIT_REFERENCE_REJECTED: "Обновете списъка и изберете устройство.", UNIT_TERMINAL: "Устройството вече е окончателно прекратено.",
     error: "Действието не завърши. Проверете състоянието, преди да опитате отново.",
-    passkeyWrongHost: "Ключовете за достъп работят само на адреса selfcare.bg-open-wallet.test.",
+    passkeyWrongHost: "Ключовете за достъп работят само на официалния адрес на портала.",
     passkeyUnavailable: "За тази стъпка е необходим браузър с поддръжка на ключове за достъп.",
   },
   en: {
@@ -144,13 +144,12 @@ const copy = {
     SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
     UNIT_REFERENCE_REJECTED: "Refresh the list and choose a device.", UNIT_TERMINAL: "This device has already been permanently revoked.",
     error: "The action could not be completed. Check the status before trying again.",
-    passkeyWrongHost: "Passkeys only work on the official selfcare.bg-open-wallet.test host.",
+    passkeyWrongHost: "Passkeys only work on the official self-care portal host.",
     passkeyUnavailable: "This step requires a browser that supports passkeys.",
   },
 };
 
 const deviceStates = new Set(["INSTALLED", "OPERATIONAL", "VALID", "HELD", "REVOKED", "PENDING"]);
-const rpId = "selfcare.bg-open-wallet.test";
 const api = "/api/selfcare/";
 const auth = "/auth/selfcare/";
 const FETCH_TIMEOUT_MS = 15_000;
@@ -175,6 +174,7 @@ let pageController = new AbortController();
 let operation;
 let rightsReceipt;
 let mailboxUrl;
+let configuredRpId;
 const copyTimers = new Map();
 const copiedButtons = new Set();
 const pages = {
@@ -473,12 +473,20 @@ async function perform(action, busyButton, { disableButton = false } = {}) {
 }
 
 function requirePasskeys() {
-  if (location.hostname !== rpId) throw new Error("passkeyWrongHost");
+  const hostname = window.location.hostname;
+  if (!hostname || configuredRpId !== hostname) throw new Error("passkeyWrongHost");
   if (!globalThis.PublicKeyCredential || !navigator.credentials) throw new Error("passkeyUnavailable");
+  return hostname;
+}
+
+async function preparePasskeys() {
+  const config = await send(api + "config");
+  configuredRpId = config.rpId;
+  requirePasskeys();
 }
 
 async function assertion(issued, allowCredentials = []) {
-  requirePasskeys();
+  const rpId = requirePasskeys();
   const credential = await navigator.credentials.get({ publicKey: {
     challenge: bytes(issued.challenge), rpId, userVerification: "required", allowCredentials, timeout: timeout(issued),
   } });
@@ -523,7 +531,7 @@ function cancelEnrollment(issued) {
 $("enroll").addEventListener("submit", (event) => {
   event.preventDefault();
   void perform(async () => {
-    requirePasskeys();
+    await preparePasskeys();
     if (enrollment) {
       const previous = enrollment;
       clearEnrollment();
@@ -579,6 +587,7 @@ $("confirm-enroll").addEventListener("click", () => void perform(async () => {
   let credential;
   let proof;
   try {
+    const rpId = requirePasskeys();
     const account = issued.binding.accountReference;
     credential = await navigator.credentials.create({ publicKey: {
       challenge: bytes(issued.challenge), rp: { id: rpId, name: "BG Open Wallet" },
@@ -636,7 +645,7 @@ function clearSession() {
 $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   void perform(async () => {
-    requirePasskeys();
+    await preparePasskeys();
     if (login) {
       const previous = login;
       clearLogin();

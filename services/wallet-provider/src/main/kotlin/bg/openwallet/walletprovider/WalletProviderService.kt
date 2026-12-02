@@ -53,8 +53,10 @@ class WalletProviderConfig(
     internal val terminalizationBearer: String? = null,
     internal val strictAssuranceRequired: Boolean = (profileId != SYNTHETIC_ONBOARDING_PROFILE_ID),
     issuerNonceVerificationKeys: Map<String, PublicKey> = emptyMap(),
+    selfCareHost: String = SELFCARE_RP_ID,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
+    internal val selfCareHost = requireSelfCareHost(selfCareHost)
     internal val issuerNonceVerificationKeys = issuerNonceVerificationKeys.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
     val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
@@ -110,6 +112,7 @@ class WalletProviderService(
     hsmChallengeReplayStore: EvidenceReplayStore? = null,
     appleAppAttestReplayStore: EvidenceReplayStore? = null,
 ) {
+    internal val selfCareHost get() = config.selfCareHost
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
     val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
     internal val selfCare by lazy {
@@ -118,6 +121,7 @@ class WalletProviderService(
                 repository, checkNotNull(lifecycle), clock, secureValues, it,
                 hardwareDeviceEvidenceVerifier?.androidWebAuthnOrigins.orEmpty(),
                 hardwareDeviceEvidenceVerifier?.androidPackageNames.orEmpty(),
+                selfCareHost,
             )
         }
     }
@@ -287,7 +291,7 @@ class WalletProviderService(
             val enrolled = (if (bootstrap.additionalUnit) lifecycle?.selfCareRecovery(bootstrap.accountHandle)
             else repository.findRecoveryEnrollment(bootstrap.attemptId))
                 ?: throw WalletProviderException("WUA_RECOVERY_ENROLLMENT_REQUIRED")
-            if (physicalEvidence == null && enrolled.origin != SELFCARE_ORIGIN) {
+            if (physicalEvidence == null && enrolled.origin != "https://$selfCareHost") {
                 throw WalletProviderException("WUA_WEBAUTHN_BINDING_FAILED")
             }
             enrolled
@@ -575,7 +579,9 @@ class WalletProviderService(
         val enrolledKeys = newKeys.map { mobileDeviceKey(MOBILE_TARGET_PREFIX, it).copy(expiresAt = expiresAt) }
             .associateBy(DeviceKey::handle)
         val targetKeys = requested.mapIndexed { index, key -> DeviceKey("target-$index", key) }
-        return repository.commitMobileAttestation(unit, registered, clock.instant(), signed, enrolledKeys) { reservations ->
+        return repository.commitMobileAttestation(
+            unit, registered, clock.instant(), signed, enrolledKeys, holderKeys = requested,
+        ) { reservations ->
             val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
             val nonceBinding = if (signed == null) nonceValue else {
                 "sha256:" + Encoding.base64Url(Encoding.sha256(nonceValue.toByteArray(Charsets.US_ASCII)))

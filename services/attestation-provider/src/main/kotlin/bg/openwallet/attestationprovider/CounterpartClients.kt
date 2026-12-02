@@ -194,6 +194,13 @@ internal class HttpStatusLifecycleCounterpart(
         }
     }
 
+    override fun findAllocationValidity(runId: String, associationId: String): Instant? {
+        val body = JSON.createObjectNode().put("association_id", associationId).put("run_id", runId)
+        val response = postJson(client, resolveSubpath(baseUri, "allocations/lookup"), bearerToken, body)
+        val validity = response["valid_until"] ?: throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        return if (validity.isNull) null else validity.requireEpochInstant(FailureReason.STATUS_UNAVAILABLE)
+    }
+
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
         val body = JSON.createObjectNode()
             .put("association_id", associationId)

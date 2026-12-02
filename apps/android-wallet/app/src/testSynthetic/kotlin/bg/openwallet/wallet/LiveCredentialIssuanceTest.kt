@@ -29,6 +29,8 @@ import bg.openwallet.wallet.net.LiveSettings
 import bg.openwallet.wallet.net.LiveTransportPolicy
 import bg.openwallet.wallet.net.LiveWalletHttpGateway
 import bg.openwallet.wallet.net.SyntheticTransport
+import bg.openwallet.wallet.net.hasSameIssuer
+import bg.openwallet.wallet.net.hasSameOrigin
 import bg.openwallet.wallet.net.pinnedSocketFactory
 import bg.openwallet.wallet.storage.AesGcmWalletCipher
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
@@ -222,7 +224,8 @@ class LiveCredentialIssuanceTest {
                     assertTrue("a WIA is admitted for one PAR only", usedWias.add(wia))
                     val requestUri = "urn:ietf:params:oauth:request_uri:${pars.size + 1}"
                     pars[requestUri] = Par(form, issuer(), wia)
-                    respond(exchange, mapOf("request_uri" to requestUri, "expires_in" to 60), status = 201)
+                    // pid-provider writes request_uri before expires_in.
+                    respondRaw(exchange, """{"request_uri":"$requestUri","expires_in":90}""", status = 201)
                 }
                 route("$prefix/authorize") { exchange ->
                     val query = formOf(exchange.requestURI.rawQuery.toByteArray())
@@ -255,7 +258,7 @@ class LiveCredentialIssuanceTest {
                     val token = "token-$scope"
                     tokenBindings[token] = jkt
                     tokenWias[token] = par.wia
-                    respond(exchange, mapOf("access_token" to token, "token_type" to "DPoP", "expires_in" to 600, "scope" to scope))
+                    respondRaw(exchange, """{"access_token":"$token","expires_in":600,"scope":"$scope","token_type":"DPoP"}""")
                 }
             }
             route("/v1/unit/credential-attestations/wallet-instance") { exchange ->
@@ -318,8 +321,6 @@ class LiveCredentialIssuanceTest {
                 )
                 if (advertiseMobileNonce) {
                     metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?: "$pidIssuer/advertised/mobile-nonce"
-                } else {
-                    pidNonceEndpoint?.let { endpoint -> metadata["nonce_endpoint"] = endpoint }
                 }
                 advertisedPidBatchSize?.let { size -> metadata["batch_credential_issuance"] = mapOf("batch_size" to size) }
                 respond(it, metadata)
@@ -340,18 +341,14 @@ class LiveCredentialIssuanceTest {
                 }
                 val issued = keys.mapIndexed { index, key ->
                     val issuer = if (tamper == Tamper.FOREIGN_ISSUER && index == 3) foreign else pki
-                    mapOf(
-                        "instance_id" to "pid-$index",
-                        "max_uses" to 1,
-                        "credential" to Base64.getEncoder().encodeToString(pidMdoc(issuer, key, index)),
-                        "status_index" to 100 + index,
-                        "status_uri" to "https://status.example/pid",
-                    )
+                    val credential = Base64.getEncoder().encodeToString(pidMdoc(issuer, key, index))
+                    """{"instance_id":"pid-$index","max_uses":1,"credential":"$credential","status_index":${100 + index},"status_uri":"https://status.example/pid"}"""
                 }.let { if (tamper == Tamper.SHORT_BATCH) it.drop(1) else it }
-                respond(exchange, mapOf(
-                    "batch_id" to "batch-1", "format" to "mso_mdoc", "single_use" to true,
-                    "issued_count" to issued.size, "credentials" to issued,
-                ))
+                // Preserve both levels of Jackson's insertion order from pid-provider.
+                val credentials = issued.joinToString(",")
+                respondRaw(exchange,
+                    """{"batch_id":"batch-1","format":"mso_mdoc","single_use":true,"issued_count":${issued.size},"credentials":[$credentials]}""",
+                )
             }
             route("/attest/openid4vci/$RUN/extended-credential-configurations") {
                 respond(it, mapOf(
@@ -388,18 +385,16 @@ class LiveCredentialIssuanceTest {
                     listOf("family_name" to CborEncoding.text("Petrova"), "driving_privileges" to CborEncoding.array()),
                     bound, NOW.minusSeconds(60), NOW.plusSeconds(30L * 86_400), status = 5L to MDL_STATUS,
                 )
-                respond(exchange, mapOf(
-                    "format" to "mso_mdoc", "doctype" to MdocIssuerSignedVerifier.MDL_DOC_TYPE,
-                    "credential" to Base64.getEncoder().encodeToString(mdoc),
-                    "status" to mapOf("idx" to 5, "uri" to MDL_STATUS),
-                ))
+                val credential = Base64.getEncoder().encodeToString(mdoc)
+                respondRaw(exchange,
+                    """{"format":"mso_mdoc","doctype":"${MdocIssuerSignedVerifier.MDL_DOC_TYPE}","credential":"$credential","status":{"idx":5,"uri":"$MDL_STATUS"}}""",
+                )
             }
             route("/attest/openid4vci/$RUN/ehic-credential") { exchange ->
                 val key = admitRequest(exchange, EHIC, extendedIssuer, "attest-nonce").single()
-                respond(exchange, mapOf(
-                    "format" to "dc+sd-jwt", "vct" to EHIC, "credential" to ehic(key),
-                    "status" to mapOf("idx" to 7, "uri" to EHIC_STATUS),
-                ))
+                respondRaw(exchange,
+                    """{"format":"dc+sd-jwt","vct":"$EHIC","credential":"${ehic(key)}","status":{"idx":7,"uri":"$EHIC_STATUS"}}""",
+                )
             }
             server.start()
         }
@@ -534,8 +529,13 @@ class LiveCredentialIssuanceTest {
             server.createContext(path) { exchange -> exchange.use { handler(it) } }
         }
 
-        private fun respond(exchange: HttpExchange, body: Any, status: Int = 200) {
-            val bytes = json(body)
+        private fun respond(exchange: HttpExchange, body: Any, status: Int = 200) =
+            respondBytes(exchange, json(body), status)
+
+        private fun respondRaw(exchange: HttpExchange, body: String, status: Int = 200) =
+            respondBytes(exchange, body.toByteArray(Charsets.UTF_8), status)
+
+        private fun respondBytes(exchange: HttpExchange, bytes: ByteArray, status: Int) {
             exchange.responseHeaders.set("Content-Type", "application/json")
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.write(bytes)
@@ -660,13 +660,24 @@ class LiveCredentialIssuanceTest {
     }
 
     @Test
-    fun pidBatchPostsToAdvertisedMobileOrFallbackNonceAndHonorsIssuerBatchLimit() = runBlocking {
+    fun pidBatchPostsToAdvertisedMobileNonceAndHonorsIssuerBatchLimit() = runBlocking {
         Services().use { services ->
             services.advertisedPidBatchSize = 2
             assertEquals(2, Wallet(services).gateway.issuePidBatch(12))
+            assertEquals(listOf("/pid/advertised/mobile-nonce"), services.pidNonceRequests)
+        }
+    }
+
+    @Test
+    fun pidBatchRequiresMobileNonceBeforeRequestingANonceOrGeneratingKeys() = runBlocking {
+        Services().use { services ->
             services.advertiseMobileNonce = false
-            assertEquals(1, Wallet(services).gateway.issuePidBatch(1))
-            assertEquals(listOf("/pid/advertised/mobile-nonce", "/pid/advertised/nonce"), services.pidNonceRequests)
+            val wallet = Wallet(services)
+            val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
+            assertEquals(LiveIssue.MISSING_MOBILE_NONCE_ENDPOINT, refusal.issue)
+            assertTrue(services.pidNonceRequests.isEmpty())
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
         }
     }
 
@@ -674,12 +685,11 @@ class LiveCredentialIssuanceTest {
     fun pidBatchRejectsCrossOriginOrInsecureNonceBeforeGeneratingKeys() = runBlocking {
         Services().use { services ->
             val wallet = Wallet(services)
-            for ((mobile, endpoint) in listOf(
-                true to "https://foreign.example/nonce",
-                false to "https://localhost:${if (services.port == 1) 2 else 1}/nonce",
-                false to services.pidIssuer.replace("https:", "http:") + "/advertised/nonce",
+            for (endpoint in listOf(
+                "https://foreign.example/nonce",
+                "https://localhost:1/nonce",
+                services.pidIssuer.replace("https:", "http:") + "/advertised/mobile-nonce",
             )) {
-                services.advertiseMobileNonce = mobile
                 services.pidNonceEndpoint = endpoint
                 val issue = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
                 assertEquals(LiveIssue.REQUEST_REFUSED, issue.issue)
@@ -688,6 +698,17 @@ class LiveCredentialIssuanceTest {
             assertTrue(wallet.keys.keys.isEmpty())
             assertTrue(wallet.keys.destroyed.isEmpty())
         }
+    }
+
+    @Test
+    fun issuerAndEndpointOriginComparisonAcceptsExplicitHttpsDefaultPort() {
+        val issuer = URI("https://pid.bg-open-wallet.test/pid")
+        val explicit = URI("https://pid.bg-open-wallet.test:443/pid")
+        assertTrue(explicit.hasSameIssuer(issuer))
+        assertTrue(issuer.hasSameIssuer(explicit))
+        assertTrue(URI("$explicit/nonce").hasSameOrigin(issuer))
+        assertFalse(URI("https://pid.bg-open-wallet.test:444/pid").hasSameOrigin(issuer))
+        assertFalse(URI("https://pid.bg-open-wallet.test:443/other").hasSameIssuer(issuer))
     }
 
     @Test

@@ -266,7 +266,13 @@ class SdJwtSignerMaterial(
     }
 }
 
-class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random: SecureRandom = SecureRandom()) {
+class SdJwtIssuer(
+    private val material: SdJwtSignerMaterial,
+    private val random: SecureRandom = SecureRandom(),
+    private val publicOrigin: String = CanonicalPidProfile.credentialIssuer,
+) {
+    internal fun withPublicOrigin(origin: String): SdJwtIssuer = SdJwtIssuer(material, random, origin)
+
     companion object {
         const val SD_JWT_EXPIRY_GRANULARITY_SECONDS = 86_400L
     }
@@ -287,7 +293,7 @@ class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random:
         check(CanonicalPidProfile.clearSdJwtClaims.intersect(CanonicalPidProfile.prohibitedSdJwtClaims).isEmpty())
         val payload = JSON.createObjectNode()
         CanonicalPidProfile.clearSdJwtClaims.sorted().forEach { claim -> when (claim) {
-            "iss" -> payload.put(claim, CanonicalPidProfile.credentialIssuer)
+            "iss" -> payload.put(claim, publicOrigin)
             "iat", "nbf" -> payload.put(claim, now.epochSecond)
             "exp" -> payload.put(claim, coarseExpiry(minOf(record.credentialValidUntil, material.leafNotAfter()), now))
             "vct" -> payload.put(claim, CanonicalPidProfile.sdJwt.typeIdentifier)
@@ -341,7 +347,11 @@ internal fun configuredPidPublicOrigin(environment: Map<String, String>): String
     val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
     val origin = environment["BGOW_PID_PUBLIC_ORIGIN"]?.trim()
     require(origin != null || !production) { "BGOW_PID_PUBLIC_ORIGIN is required in production" }
-    val uri = URI.create(origin ?: CanonicalPidProfile.credentialIssuer)
+    return normalizePublicOrigin(origin ?: CanonicalPidProfile.credentialIssuer, production)
+}
+
+private fun normalizePublicOrigin(origin: String, production: Boolean): String {
+    val uri = URI.create(origin)
     val host = uri.host?.lowercase()
     require(uri.scheme == "https" && host != null && uri.rawUserInfo == null &&
         uri.rawPath in setOf("", "/") && uri.rawQuery == null && uri.rawFragment == null &&
@@ -356,5 +366,5 @@ internal fun configuredPidPublicOrigin(environment: Map<String, String>): String
             "BGOW_PID_PUBLIC_ORIGIN must use a public hostname in production"
         }
     }
-    return URI("https", null, host, uri.port, null, null, null).toASCIIString()
+    return URI("https", null, host, if (uri.port == 443) -1 else uri.port, null, null, null).toASCIIString()
 }

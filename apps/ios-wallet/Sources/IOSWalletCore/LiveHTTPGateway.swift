@@ -142,6 +142,7 @@ public enum LiveWalletError: String, Error, Sendable, CaseIterable {
     case trustRequired = "LIVE_TRUST_REQUIRED"
     case authorizationRequired = "LIVE_AUTHORIZATION_REQUIRED"
     case insufficientKeyAssurance = "LIVE_INSUFFICIENT_KEY_ASSURANCE"
+    case missingMobileNonceEndpoint = "LIVE_MISSING_MOBILE_NONCE_ENDPOINT"
     case unexpectedResponse = "LIVE_UNEXPECTED_RESPONSE"
 }
 
@@ -717,8 +718,8 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         guard offerFields["credential_issuer"] as? String == "https://" + issuer.authority(in: domains) else {
             throw LiveWalletError.unexpectedResponse
         }
-        let nonce = try parseResponse(await request(.membership, path: "/nonce", body: Data()))
-        let proofs = try await membership.authorize(offer: offer, nonce: CanonicalJSON.string(nonce, "c_nonce"), mode: mode)
+        let nonce = try parseCredentialNonce(await request(.membership, path: "/nonce", body: Data()))
+        let proofs = try await membership.authorize(offer: offer, nonce: nonce, mode: mode)
         try requireMembershipSession(epoch)
         guard (1...2).contains(proofs.credentialProofs.count), clock() < proofs.accessTokenExpiresAt,
               proofs.accessTokenExpiresAt.timeIntervalSinceReferenceDate.isFinite
@@ -1210,7 +1211,8 @@ extension LiveWalletHTTPGateway {
         } else {
             advertisedSize = Self.maxPIDBatch
         }
-        let nonce = try await credentialNonce(metadata["mobile_nonce_endpoint"] ?? metadata["nonce_endpoint"], service: .pid)
+        guard let mobileNonceEndpoint = metadata["mobile_nonce_endpoint"] else { throw LiveWalletError.missingMobileNonceEndpoint }
+        let nonce = try await credentialNonce(mobileNonceEndpoint, service: .pid)
         let path = "/openid4vci/\(runID)/pid-batch-credential"
         let aliases = try (0..<min(count, advertisedSize, Self.maxPIDBatch)).map { _ in "pid." + (try walletReference()) }
         var admitted = false
@@ -1253,10 +1255,10 @@ extension LiveWalletHTTPGateway {
         await authorizer.bind(channel: self)
         try await authorizer.requireAuthorized(configurationID: configurationID)
         let runID = try await credentialRunID(authorizer)
-        let issuer = "https://" + LiveWalletService.attestation.authority(in: domains)
         let metadata = try parseResponse(
             await request(.attestation, path: "/openid4vci/\(runID)/extended-credential-configurations"))
-        guard metadata["credential_issuer"] as? String == issuer,
+        let issuer = try CanonicalJSON.string(metadata, "credential_issuer")
+        guard try sameOriginEndpoint(issuer, service: .attestation).path.isEmpty,
               (metadata["credential_configurations_supported"] as? [String: Any])?[configurationID] != nil
         else { throw LiveWalletError.unexpectedResponse }
         let endpoint = try sameOriginEndpoint(
@@ -1269,7 +1271,8 @@ extension LiveWalletHTTPGateway {
         } else {
             nonceMetadata = try parseResponse(await request(.attestation, path: "/.well-known/openid-credential-issuer"))
         }
-        guard nonceMetadata["credential_issuer"] as? String == issuer else { throw LiveWalletError.unexpectedResponse }
+        guard try sameOriginEndpoint(nonceMetadata["credential_issuer"], service: .attestation).path.isEmpty
+        else { throw LiveWalletError.unexpectedResponse }
         let nonce = try await credentialNonce(nonceMetadata["nonce_endpoint"], service: .attestation)
 
         let alias = kind.rawValue + "." + (try walletReference())
@@ -1380,7 +1383,11 @@ extension LiveWalletHTTPGateway {
         let endpoint = try sameOriginEndpoint(value, service: service)
         guard !endpoint.path.isEmpty else { throw LiveWalletError.unexpectedResponse }
         let response = try await exchange(service, url: endpoint, body: Data(), requestType: nil)
-        let nonce = try CanonicalJSON.string(parseResponse(response.body), "c_nonce")
+        return try parseCredentialNonce(response.body)
+    }
+
+    private func parseCredentialNonce(_ body: Data) throws -> String {
+        let nonce = try CanonicalJSON.string(parseResponse(body), "c_nonce")
         try WalletEncoding.requireVisibleASCII(nonce, bytes: 1...1_024, field: "c_nonce")
         return nonce
     }

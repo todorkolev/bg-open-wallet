@@ -624,6 +624,10 @@ private fun testBatchPidNegativeRejectionsAndRevocation() {
 private class BatchHttpTestConfiguration
 
 private fun testBatchPidHttpEndpointLoopback() {
+    val pidOrigin = configuredPidPublicOrigin(mapOf(
+        "BGOW_ENVIRONMENT" to "production",
+        "BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg:443",
+    ))
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val now = Instant.parse("2026-09-01T12:00:00Z")
     val clock = Clock.fixed(now, ZoneOffset.UTC)
@@ -781,6 +785,7 @@ private fun testBatchPidHttpEndpointLoopback() {
         attestationSignerTrust = attestationTrust,
         attestationStatusResolver = statusResolver,
         plannedTeardown = teardown,
+        publicOrigin = pidOrigin,
     )
 
     val context = SpringApplicationBuilder(BatchHttpTestConfiguration::class.java)
@@ -827,7 +832,7 @@ private fun testBatchPidHttpEndpointLoopback() {
         ): HttpResponse<ByteArray> {
             val builder = HttpRequest.newBuilder(base.resolve(path))
                 .timeout(Duration.ofSeconds(10))
-                .header("Forwarded", "proto=https;host=\"pid.bg-open-wallet.test\"")
+                .header("Forwarded", "proto=https;host=\"${URI(pidOrigin).host}\"")
             headers.forEach(builder::header)
             val publisher = if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofByteArray(body)
             return client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
@@ -865,7 +870,7 @@ private fun testBatchPidHttpEndpointLoopback() {
         fun wiaPop(): String = Jose.sign(
             JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalPidProfile.wiaPopType),
             JSON.createObjectNode()
-                .put("aud", CanonicalPidProfile.authorizationServerIssuer)
+                .put("aud", pidOrigin)
                 .put("iat", now.epochSecond)
                 .put("iss", CanonicalPidProfile.clientId)
                 .put("jti", nextJti()),
@@ -878,7 +883,7 @@ private fun testBatchPidHttpEndpointLoopback() {
                 .set("jwk", PublicJwk.fromKey(poaDpopKey.public).canonicalNode())
                 .put("typ", CanonicalPidProfile.poaDpopProofType),
             JSON.createObjectNode()
-                .put("aud", CanonicalPidProfile.authorizationServerIssuer)
+                .put("aud", pidOrigin)
                 .put("client_id", CanonicalPidProfile.clientId)
                 .put("htm", "POST")
                 .put("htu", endpoint)
@@ -1034,7 +1039,7 @@ private fun testBatchPidHttpEndpointLoopback() {
             if (kaCompact != null) header.put("key_attestation", kaCompact)
             if (extraHeader != null) header.put(extraHeader.first, extraHeader.second)
             val payload = JSON.createObjectNode()
-                .put("aud", CanonicalPidProfile.credentialIssuer)
+                .put("aud", pidOrigin)
                 .put("iat", now.epochSecond)
                 .put("nonce", nonce)
             return Jose.sign(header, payload, holderKeyPair)
@@ -1114,7 +1119,7 @@ private fun testBatchPidHttpEndpointLoopback() {
             fun freshWiaPop(): String = Jose.sign(
                 JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalPidProfile.wiaPopType),
                 JSON.createObjectNode()
-                    .put("aud", CanonicalPidProfile.authorizationServerIssuer)
+                    .put("aud", pidOrigin)
                     .put("iat", now.epochSecond)
                     .put("iss", CanonicalPidProfile.clientId)
                     .put("jti", nextJti()),
@@ -1305,6 +1310,7 @@ private fun testBatchPidHttpEndpointLoopback() {
             check(parts.size >= 3 && parts.last().isEmpty())
             val jws = Jose.decode(parts[0])
             Jose.verify(jws, sdLeaf.publicKey)
+            check(jws.payload["iss"].asString() == pidOrigin)
             check(seenSdSigs.add(B64.encodeToString(jws.signature())))
             check(PublicJwk.from(jws.payload["cnf"]["jwk"]) == sdKeys[i])
         }
@@ -1511,6 +1517,7 @@ private fun testBatchPidHttpEndpointLoopback() {
                 statusResolver.requireValid(role, ref, rId, at)
             },
             plannedTeardown = teardown,
+            publicOrigin = pidOrigin,
         )
         val toctouTx = Transaction(
             runId = runId,

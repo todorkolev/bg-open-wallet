@@ -22,6 +22,7 @@ internal fun runExtendedIssuanceTests() {
     testExtendedRecordProviderFactory()
     testFileExtendedStatusStoreRestartWithoutCollisions()
     testExtendedPreconditionsLeaveNonceAndDpopUnconsumed()
+    testExtendedRedemptionDeadlines()
     testStatusReservationFailureLeavesProofUsable()
     testExtendedIssuanceStatusPublicationEndToEnd()
 }
@@ -146,7 +147,7 @@ private fun testExtendedRecordProviderFactory() {
     }
 }
 
-private class SteppingClock(var now: Instant) : Clock() {
+private class SteppingClock(@Volatile var now: Instant) : Clock() {
     override fun getZone() = ZoneOffset.UTC
     override fun withZone(zone: java.time.ZoneId?): Clock = this
     override fun instant(): Instant = now
@@ -210,9 +211,10 @@ private class ExtendedHarness(
     statusSigner: Boolean = false,
     statePath: Path = directory.resolve("state.jcs"),
     shared: ExtendedHarness? = null,
+    private val liveStatusDeadline: (UpstreamStatusRole, Instant) -> Instant? = { _, _ -> null },
 ) : AutoCloseable {
     val now: Instant = shared?.now ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
-    val clock: Clock = Clock.fixed(now, ZoneOffset.UTC)
+    val clock = SteppingClock(now)
     val runId: String = shared?.runId ?: B64.encodeToString(ByteArray(16) { (it + 71).toByte() })
     private val poa: DocumentSignerMaterial = shared?.poa ?: buildAppDocumentSignerMaterial(now, runId).first
     private val tls: Pair<TlsServerMaterial, X509Certificate> = shared?.tls ?: buildAppTlsMaterial(now)
@@ -239,7 +241,7 @@ private class ExtendedHarness(
             statePath = statePath,
             admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaPki.leafCert.publicKey.encoded)),
             statusLifecycle = fixtureExtendedWiaStatus(runId, kaStatusExpiry),
-            upstreamStatusResolver = UpstreamStatusResolver { _, _, _, _ -> kaStatusExpiry },
+            upstreamStatusResolver = UpstreamStatusResolver { role, _, _, at -> liveStatusDeadline(role, at) ?: kaStatusExpiry },
             issuerNonceTokens = IssuerNonceTokens(generateEcP256()),
             minimumKeyAssurance = AttestationKeyAssurance.MODERATE,
             mdlSigner = ExtendedDocumentSignerMaterial(ExtendedSignerPurpose.MDL, mdlPki.leafKey, mdlPki.leafCert.encoded,
@@ -296,7 +298,7 @@ private class ExtendedHarness(
 
     fun nonce(): String = app.service.extendedNonce(app.extendedIssuerIdentifier, null)
 
-    fun proofBody(kind: ExtendedCredentialKind, holder: KeyPair, nonce: String): ByteArray {
+    fun proofBody(kind: ExtendedCredentialKind, holder: KeyPair, nonce: String, proofTime: Instant = now): ByteArray {
         val holderJwk = PublicJwk.fromKey(holder.public)
         val kaStatusUri = CanonicalAttestationProfile.kaStatusUriTemplate.replace("{run_id}", runId).replace("{list_id}", "list-1")
         val ka = Jose.sign(
@@ -317,7 +319,7 @@ private class ExtendedHarness(
         val proof = Jose.sign(
             JSON.createObjectNode().put("alg", "ES256").set("jwk", holderJwk.node()).put("key_attestation", ka)
                 .put("typ", CanonicalAttestationProfile.proofType),
-            JSON.createObjectNode().put("aud", app.extendedIssuerIdentifier).put("iat", now.epochSecond).put("nonce", nonce),
+            JSON.createObjectNode().put("aud", app.extendedIssuerIdentifier).put("iat", proofTime.epochSecond).put("nonce", nonce),
             holder,
         )
         return Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", kind.configurationId)
@@ -466,6 +468,64 @@ private fun testExtendedPreconditionsLeaveNonceAndDpopUnconsumed() {
         }
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private fun testExtendedRedemptionDeadlines() {
+    for (expiringStatus in listOf(null, UpstreamStatusRole.WIA, UpstreamStatusRole.KA)) {
+        val directory = Files.createTempDirectory("attest-extended-deadlines")
+        lateinit var clock: SteppingClock
+        val source = object : AuthoritativeExtendedRecordProvider {
+            override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord {
+                clock.now = clock.now.plusSeconds(2)
+                val today = LocalDate.ofInstant(clock.now, ZoneOffset.UTC)
+                return MdlSourceRecord("ПЕТРОВ", "ИВАН", LocalDate.of(1988, 4, 21), today.minusYears(1), today.plusYears(5),
+                    documentNumber = "285001122",
+                    drivingPrivileges = listOf(DrivingPrivilegeRecord("B", today.minusYears(1), today.plusYears(5))),
+                    portrait = SAMPLE_PORTRAIT)
+            }
+            override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? =
+                error("Only mDL is used by this test")
+        }
+        try {
+            ExtendedHarness(directory, source, liveStatusDeadline = { role, now ->
+                if (role == expiringStatus) now.plusSeconds(1) else null
+            }).use { h ->
+                clock = h.clock
+                val token = h.pidMintedAccessToken(MDL_DOC_TYPE, "expiring-deadline")
+                val nonce = h.nonce()
+                val dpop = h.dpop(ExtendedCredentialKind.MDL, token)
+                val proofTime = if (expiringStatus == null) h.now.minusSeconds(59) else h.now
+                val body = h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), nonce, proofTime)
+                val response = h.request(ExtendedCredentialKind.MDL, token, dpop, body)
+                check(response.status == 400 && JSON.readTree(response.body)["error"].asString() == "wrong_time") {
+                    "deadline $expiringStatus: ${response.status} ${String(response.body)}"
+                }
+                check(clock.now == h.now.plusSeconds(2))
+                check(h.app.service.nonceState(nonce)?.requestDigest == null)
+                check(!h.app.service.dpopReserved(h.dpopJkt, dpop.jti))
+                check(!Files.exists(directory.resolve("state.jcs.extended-status")))
+                if (expiringStatus == UpstreamStatusRole.KA) {
+                    clock.now = h.now
+                    var released = false
+                    val proof = MdlAndEhicIssuer.parseExtendedCredentialProofRequest(body, MDL_DOC_TYPE)
+                    val failure = refusedWith {
+                        h.app.service.authenticateExtendedCredentialRequest(
+                            h.runId, h.endpoint(ExtendedCredentialKind.MDL), MDL_DOC_TYPE, token, dpop.compact,
+                            proof, h.app.extendedIssuerIdentifier,
+                            reserve = { _, _ -> clock.now = h.now.plusSeconds(2) },
+                            release = { released = true },
+                            precondition = {},
+                        )
+                    }
+                    check(failure is ProtocolFailure && failure.reason == FailureReason.WRONG_TIME && released)
+                    check(h.app.service.nonceState(nonce)?.requestDigest == null)
+                    check(!h.app.service.dpopReserved(h.dpopJkt, dpop.jti))
+                }
+            }
+        } finally {
+            Files.walk(directory).use { it.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
     }
 }
 

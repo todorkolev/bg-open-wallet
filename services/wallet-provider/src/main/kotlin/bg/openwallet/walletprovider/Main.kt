@@ -184,6 +184,8 @@ internal fun walletLifecycleServiceForEnvironment(
     receiptAuthenticator: LifecycleReceiptAuthenticator,
     workloadAuthorizations: Set<LifecycleWorkloadAuthorization>,
     hardwareVerifier: HardwareDeviceEvidenceVerifier?,
+    pidIssuer: String = WalletLifecycleService.PID_ISSUER,
+    selfCareHost: String = SELFCARE_RP_ID,
 ): WalletLifecycleService = WalletLifecycleService(
     clock = clock,
     store = lifecycleStore,
@@ -191,10 +193,14 @@ internal fun walletLifecycleServiceForEnvironment(
     workloadAuthorizations = workloadAuthorizations,
     additionalAndroidOrigins = hardwareVerifier?.androidWebAuthnOrigins.orEmpty(),
     allowedAndroidPackages = hardwareVerifier?.androidPackageNames.orEmpty(),
+    pidIssuer = pidIssuer,
+    selfCareHost = selfCareHost,
 )
 
 fun main() {
     val environment = System.getenv()
+    val pidOrigin = configuredPidPublicOrigin(environment)
+    val selfCareHost = configuredSelfCareHost(environment)
     fun required(name: String): String = environment[name]?.takeIf(String::isNotBlank)
         ?: error("required environment variable is missing: $name")
 
@@ -213,8 +219,6 @@ fun main() {
     val runId = required("BGOW_RUN_ID")
     val syntheticWireHighCompat = environment["BGOW_WP_SYNTHETIC_WIRE_HIGH_COMPAT"] == "true"
     val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
-    val pidOrigin = environment["BGOW_PID_PUBLIC_ORIGIN"]?.trim()?.trimEnd('/')?.lowercase()
-        ?: "https://pid.bg-open-wallet.test"
     val nonceVerificationKeys = buildMap {
         for ((issuer, variable) in listOf(
             pidOrigin to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
@@ -273,6 +277,7 @@ fun main() {
         syntheticWireHighCompat = syntheticWireHighCompat,
         strictAssuranceRequired = !syntheticWireHighCompat,
         issuerNonceVerificationKeys = nonceVerificationKeys,
+        selfCareHost = selfCareHost,
     )
     val lifecycle = walletLifecycleServiceForEnvironment(
         clock = clock,
@@ -284,13 +289,15 @@ fun main() {
             required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS"),
         ),
         hardwareVerifier = hardwareVerifier,
+        pidIssuer = pidOrigin,
+        selfCareHost = selfCareHost,
     )
     val statusLayout = WalletStatusLayout(
         Path.of(environment["BGOW_WP_STATUS_LAYOUT_DIR"] ?: "wallet-status"), repository::assignedStatusIndices,
     )
     val service = WalletProviderService(
         repository,
-        WebAuthnVerifier(clock),
+        WebAuthnVerifier(clock, selfCareHost, "https://$selfCareHost"),
         DeviceEvidenceVerifier(adapterKey),
         keyOperations,
         config,

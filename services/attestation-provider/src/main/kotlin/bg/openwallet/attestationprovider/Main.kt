@@ -27,6 +27,7 @@ internal fun attestationConfigurationFromEnvironment(
     fun keyPair(prefix: String) = KeyPair(publicKey("${prefix}_PUBLIC_KEY_X509"),
         KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(decoded("${prefix}_PRIVATE_KEY_PKCS8"))))
 
+    val pidIssuer = configuredPidPublicOrigin(environment)
     val runId = CanonicalAttestationProfile.requireRunId(required("BGOW_RUN_ID"))
     val teardown = try { Instant.parse(required("BGOW_PLANNED_TEARDOWN")) } catch (failure: DateTimeParseException) {
         throw IllegalArgumentException("BGOW_PLANNED_TEARDOWN must be an ISO-8601 instant", failure)
@@ -91,8 +92,7 @@ internal fun attestationConfigurationFromEnvironment(
         },
         issuerNonceTokens = nonceTokens,
         extendedMinimumKeyAssurance = configuredExtendedMinimumAssurance(environment),
-        pidIssuer = environment["BGOW_PID_PUBLIC_ORIGIN"]?.trim()?.trimEnd('/')?.lowercase()
-            ?: CanonicalAttestationProfile.pidIssuer,
+        pidIssuer = pidIssuer,
         extendedAuthority = environment["BGOW_ATTEST_EXTENDED_AUTHORITY"]?.trim()?.let(::requireAuthority),
         nonceSources = NonceSourcePolicy.fromEnvironment(environment["BGOW_ATTEST_TRUSTED_PROXY_CIDRS"]),
         maxNoncesPerSource = maxNoncesPerSourceFromEnvironment(environment["BGOW_ATTEST_MAX_NONCES_PER_SOURCE"]),

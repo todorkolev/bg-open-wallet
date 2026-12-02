@@ -114,6 +114,13 @@ class TokenStatusListTest {
     }
 
     @Test
+    fun offlineBundleRejectsTheSameDuplicateNestedMemberAsProvisioning() {
+        val fixture = requireNotNull(javaClass.getResource("/duplicate-status-list-member.jws")).readText(Charsets.US_ASCII)
+        val refusal = assertThrows(IllegalArgumentException::class.java) { VerifierStatusListBundle.parse(fixture) }
+        assertEquals("duplicate JSON key", refusal.message)
+    }
+
+    @Test
     fun transportFailuresAndNonHttpsReferencesAreUnknown() {
         val failing = checker { _, _, _ -> throw StatusListRejected("down") }
         assertEquals(CredentialStatus.UNKNOWN, failing.status(MsoStatusReference(0, uri), now, pki.iaca))

@@ -60,6 +60,10 @@ Release-qualified Kubernetes Service name for a specific BGOW microservice.
 {{- printf "%s-%s" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "bg-open-wallet.headlessServiceName" -}}
+{{- printf "%s-headless" (. | trunc 54 | trimSuffix "-") -}}
+{{- end -}}
+
 {{/*
 ServiceAccount name for a specific BGOW microservice.
 */}}
@@ -218,7 +222,13 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- range $name, $target := $root.Values.services -}}
 {{- if not $target.enabled -}}
 {{- $service := include "bg-open-wallet.serviceName" (dict "root" $root "serviceName" $name) -}}
-{{- range $dns := list $service (printf "%s-%s" $root.Release.Name $name) -}}
+{{- $names := list $service (printf "%s-%s" $root.Release.Name $name) -}}
+{{- range $dns := $names -}}
+{{- if $target.statefulSet -}}
+{{- $names = append $names (include "bg-open-wallet.headlessServiceName" $dns) -}}
+{{- end -}}
+{{- end -}}
+{{- range $dns := $names -}}
 {{- $qualified := printf "%s.%s" $dns $root.Release.Namespace -}}
 {{- range $host := list $dns $qualified (printf "%s.svc" $qualified) (printf "%s.svc.cluster.local" $qualified) -}}
 {{- $_ := set $hosts $host $name -}}
@@ -230,8 +240,12 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 
 {{- define "bg-open-wallet.validateUpstream" -}}
-{{- $url := regexFind "^https?://[a-z0-9.-]+" (lower (trim .value)) -}}
-{{- $host := regexReplaceAll "^https?://" $url "" | trimSuffix "." -}}
+{{- $url := regexFind "^https?://[^/?#]*" (lower (trim .value)) -}}
+{{- $authority := regexReplaceAll "^https?://" $url "" -}}
+{{- if contains "@" $authority -}}
+{{- fail (printf "Service %s has an HTTP upstream with forbidden userinfo" .serviceName) -}}
+{{- end -}}
+{{- $host := regexReplaceAll ":[0-9]*$" $authority "" | trimSuffix "." -}}
 {{- with $target := get .disabledHosts $host -}}
 {{- fail (printf "Service %s has an HTTP upstream %s pointing to disabled Service %s" $.serviceName $host $target) -}}
 {{- end -}}
@@ -296,14 +310,18 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- if $svc.enabled -}}
-{{- if eq $name "selfcare-portal" -}}
+{{- if has $name (list "selfcare-portal" "wallet-provider") -}}
 {{- $envNames := keys ($svc.env | default dict) -}}
 {{- range $entry := ($svc.extraEnv | default list) -}}
 {{- $envNames = append $envNames $entry.name -}}
 {{- end -}}
-{{- range $managed := list "BGOW_SELFCARE_HOST" "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" -}}
+{{- $managedNames := list "BGOW_SELFCARE_HOST" -}}
+{{- if eq $name "selfcare-portal" -}}
+{{- $managedNames = append $managedNames "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" -}}
+{{- end -}}
+{{- range $managed := $managedNames -}}
 {{- if has $managed $envNames -}}
-{{- fail (printf "Service selfcare-portal cannot override chart-managed %s in env or extraEnv" $managed) -}}
+{{- fail (printf "Service %s cannot override chart-managed %s in env or extraEnv" $name $managed) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

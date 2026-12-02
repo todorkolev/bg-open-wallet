@@ -673,6 +673,8 @@ class WalletLifecycleService internal constructor(
     workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
     additionalAndroidOrigins: Set<String> = emptySet(),
     allowedAndroidPackages: Set<String> = emptySet(),
+    private val pidIssuer: String = PID_ISSUER,
+    selfCareHost: String = SELFCARE_RP_ID,
 ) {
     internal constructor(
         clock: Clock,
@@ -683,15 +685,17 @@ class WalletLifecycleService internal constructor(
         workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
         additionalAndroidOrigins: Set<String> = emptySet(),
         allowedAndroidPackages: Set<String> = emptySet(),
+        pidIssuer: String = PID_ISSUER,
+        selfCareHost: String = SELFCARE_RP_ID,
     ) : this(
         clock, InMemoryLifecycleStore(clock), LifecycleReceiptAuthenticator(receiptSecret), SecureValues(),
         rateLimitedSources, crashInjector, outboxStager, workloadAuthorizations,
-        additionalAndroidOrigins, allowedAndroidPackages,
+        additionalAndroidOrigins, allowedAndroidPackages, pidIssuer, selfCareHost,
     )
 
     private val rateLimitedSources = rateLimitedSources.toSet()
     private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(
-        clock,
+        clock, rpId = selfCareHost, origin = "https://$selfCareHost",
         additionalAndroidOrigins = additionalAndroidOrigins,
         allowedAndroidPackages = allowedAndroidPackages,
     )
@@ -1022,7 +1026,7 @@ class WalletLifecycleService internal constructor(
     @Synchronized
     fun recordReplacementReceipt(receipt: AuthenticatedReplacementReceipt) {
         val snapshot = loadSnapshot()
-        if (!receiptAuthenticator.verify(receipt) || receipt.issuer != PID_ISSUER ||
+        if (!receiptAuthenticator.verify(receipt) || receipt.issuer != pidIssuer ||
             receipt.replacementBinding?.matches(Regex("^[0-9a-f]{64}$")) != true ||
             receipt.pidReissuanceReference.isBlank() || receipt.wia.kind != StatusIndexKind.WIA_CLIENT_STATUS ||
             receipt.kas.isEmpty() || receipt.kas.any { it.kind != StatusIndexKind.KA_KEY_STORAGE_STATUS } ||

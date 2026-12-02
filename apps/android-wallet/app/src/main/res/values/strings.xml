@@ -402,6 +402,7 @@
     <string name="connection_service_unavailable">The service is temporarily unavailable. Try again later.</string>
     <string name="connection_trust_required">Configure the release signing key and, for HTTPS, the pinned TLS root.</string>
     <string name="connection_insufficient_key_assurance">This device does not meet the issuer’s hardware key security requirements.</string>
+    <string name="connection_missing_mobile_nonce_endpoint">The PID issuer did not advertise a signed nonce endpoint for mobile issuance.</string>
     <string name="connection_authorization_required">A live authorization session is required for this operation.</string>
     <string name="connection_flow_unavailable">This action is unavailable with the current connection settings.</string>
     <string name="connection_service_refused">The service refused the request or returned an invalid response.</string>

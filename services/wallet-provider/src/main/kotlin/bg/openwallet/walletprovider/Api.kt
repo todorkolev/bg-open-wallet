@@ -36,7 +36,7 @@ fun Application.walletProviderApi(
     service.rightsIntakeQueues?.install(this)
     service.verifierStatusPublisher?.install(this)
     routing {
-        SelfCareBffServer(service.selfCare, trustedProxyCidrs, selfCareMailboxUrl).mount(this)
+        SelfCareBffServer(service.selfCare, trustedProxyCidrs, selfCareMailboxUrl, service.selfCareHost).mount(this)
         get("/livez") {
             healthResponse {
                 call.rejectUnexpectedHealthRequest()
@@ -62,7 +62,7 @@ fun Application.walletProviderApi(
                     call.response.header("Referrer-Policy", "no-referrer")
                     call.response.header("X-Content-Type-Options", "nosniff")
                     val (payload, status) = try {
-                        if (call.request.headers.getAll(HttpHeaders.Origin) != listOf(SELFCARE_ORIGIN)) {
+                        if (call.request.headers.getAll(HttpHeaders.Origin) != listOf("https://${service.selfCareHost}")) {
                             throw SelfCareRejected("ORIGIN_REJECTED")
                         }
                         call.requireJsonContentType()

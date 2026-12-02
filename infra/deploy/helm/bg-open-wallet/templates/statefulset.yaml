@@ -15,7 +15,7 @@ metadata:
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:
-  serviceName: {{ printf "%s-headless" (include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) | trunc 54 | trimSuffix "-") }}
+  serviceName: {{ include "bg-open-wallet.headlessServiceName" (include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName)) }}
   replicas: 1
   revisionHistoryLimit: 5
   podManagementPolicy: OrderedReady

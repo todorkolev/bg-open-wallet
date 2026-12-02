@@ -107,6 +107,7 @@ dependencies {
 val verifyStatusBundleProvisioning = tasks.register<VerifyStatusBundleProvisioning>("verifyStatusBundleProvisioning") {
     group = "verification"
     description = "Checks trust asset validation for multi-snapshot offline status bundles."
+    duplicateMemberBundle.set(layout.projectDirectory.file("proximity-core/src/test/resources/duplicate-status-list-member.jws"))
 }
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(verifyStatusBundleProvisioning) }
 
@@ -143,9 +144,7 @@ abstract class ProvisionTrustAssets : DefaultTask() {
         for (name in fileNames.get()) {
             val file = File(source, name)
             if (!file.isFile) continue
-            val text = file.readText(Charsets.US_ASCII)
-            require(text.length <= 2_000_000) { "$name exceeds the trust asset size limit" }
-            validate(name, text)
+            validate(name, file)
             file.copyTo(File(target, name), overwrite = true)
         }
     }
@@ -165,7 +164,7 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                         require(json.peek() == JsonToken.STRING) { "Status snapshot subject must be a string" }
                         subject = json.nextString()
                     } else {
-                        json.skipValue()
+                        validateStatusValue(json, depth = 1)
                     }
                 }
                 json.endObject()
@@ -173,7 +172,35 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                 requireNotNull(subject) { "Status snapshot has no subject" }
             }
 
-        fun validate(name: String, text: String) {
+        private fun validateStatusValue(json: JsonReader, depth: Int) {
+            require(depth <= 32) { "Status snapshot JSON nesting limit exceeded" }
+            when (json.peek()) {
+                JsonToken.BEGIN_OBJECT -> {
+                    json.beginObject()
+                    val fields = mutableSetOf<String>()
+                    while (json.hasNext()) {
+                        require(fields.add(json.nextName())) { "Duplicate status snapshot payload field" }
+                        validateStatusValue(json, depth + 1)
+                    }
+                    json.endObject()
+                }
+                JsonToken.BEGIN_ARRAY -> {
+                    json.beginArray()
+                    while (json.hasNext()) validateStatusValue(json, depth + 1)
+                    json.endArray()
+                }
+                JsonToken.NUMBER -> require(json.nextString().toLongOrNull() != null) { "Expected a status snapshot integer" }
+                JsonToken.STRING -> json.nextString()
+                JsonToken.BOOLEAN -> json.nextBoolean()
+                JsonToken.NULL -> json.nextNull()
+                else -> error("Expected a status snapshot JSON value")
+            }
+        }
+
+        fun validate(name: String, file: File) {
+            val maxBytes = if (name == "status-lists.jws") 4L * 1024 * 1024 else 2_000_000L
+            require(file.length() <= maxBytes) { "$name exceeds the trust asset size limit" }
+            val text = file.readText(Charsets.US_ASCII)
             if (name.endsWith(".base64")) {
                 val factory = CertificateFactory.getInstance("X.509")
                 val certificates = text.lineSequence().map { line -> line.filterNot(Char::isWhitespace) }
@@ -206,6 +233,8 @@ abstract class ProvisionTrustAssets : DefaultTask() {
 }
 
 abstract class VerifyStatusBundleProvisioning : DefaultTask() {
+    @get:InputFile abstract val duplicateMemberBundle: RegularFileProperty
+
     @TaskAction
     fun verify() {
         val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -215,7 +244,12 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
         val first = snapshot("https://status.example.test/pid")
         val second = snapshot("https://status.example.test/mdl")
         val snapshots = "$first\n$second\n"
-        ProvisionTrustAssets.validate("status-lists.jws", snapshots)
+        val statusBundle = File(temporaryDir, "status-lists.jws")
+        statusBundle.writeText(snapshots)
+        ProvisionTrustAssets.validate(statusBundle.name, statusBundle)
+        check(runCatching {
+            ProvisionTrustAssets.validate(statusBundle.name, duplicateMemberBundle.get().asFile)
+        }.exceptionOrNull()?.message == "Duplicate status snapshot payload field")
         val invalid = mapOf(
             "empty bundle" to " ",
             "trailing non-JWS" to snapshots + "bad",
@@ -224,16 +258,26 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
             "interior blank line" to "$first\n \n$second\n",
             "duplicate subject" to "$first\n$first\n",
             "non-JSON payload" to "e30.YQ.c2ln",
+            "missing subject" to "e30.${encoded("""{"status_list":{"bits":1}}""")}.c2ln",
+            "duplicate subject member" to "e30.${encoded("""{"sub":"https://status.example.test/pid","sub":"https://status.example.test/mdl"}""")}.c2ln",
+            "malformed nested JSON" to "e30.${encoded("""{"sub":"https://status.example.test/pid","status_list":{"bits":1,}}""")}.c2ln",
             "insecure subject" to snapshot("http://status.example.test/pid"),
             "undecodable header" to "a.${first.substringAfter('.')}",
             "undecodable signature" to "${first.substringBeforeLast('.')}.a",
         )
         for ((reason, bundle) in invalid) {
-            check(runCatching { ProvisionTrustAssets.validate("status-lists.jws", bundle) }.isFailure) {
+            statusBundle.writeText(bundle)
+            check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }.isFailure) {
                 "Status bundle provisioning accepted $reason"
             }
         }
-        check(runCatching { ProvisionTrustAssets.validate("verifier-iaca-trust-list.jws", snapshots) }.isFailure)
+        statusBundle.writeText(snapshots)
+        check(runCatching { ProvisionTrustAssets.validate("verifier-iaca-trust-list.jws", statusBundle) }.isFailure)
+        statusBundle.writeText(snapshots.padEnd(4_194_304, ' '))
+        ProvisionTrustAssets.validate(statusBundle.name, statusBundle)
+        statusBundle.appendText(" ")
+        check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
+            .exceptionOrNull()?.message == "status-lists.jws exceeds the trust asset size limit")
     }
 }
 
@@ -252,7 +296,7 @@ abstract class VerifyTrustAnchorsProvisioned : DefaultTask() {
         val source = sourcePath.orNull?.takeIf(String::isNotBlank)?.let(::File)
         val missing = requiredFiles.get().filter { name ->
             val file = source?.let { File(it, name) }
-            file == null || !file.isFile || runCatching { ProvisionTrustAssets.validate(name, file.readText(Charsets.US_ASCII)) }.isFailure
+            file == null || !file.isFile || runCatching { ProvisionTrustAssets.validate(name, file) }.isFailure
         }
         if (missing.isEmpty()) return
         if (allowMissing.get()) {

@@ -10,6 +10,22 @@ internal const val SELFCARE_RP_ID = "selfcare.bg-open-wallet.test"
 internal const val SELFCARE_ORIGIN = "https://$SELFCARE_RP_ID"
 internal const val SELFCARE_SESSION_SECONDS = 900L
 
+internal fun configuredSelfCareHost(environment: Map<String, String>): String {
+    val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
+    val host = environment["BGOW_SELFCARE_HOST"]
+    require(host != null || !production) { "BGOW_SELFCARE_HOST is required in production" }
+    return requireSelfCareHost(host ?: SELFCARE_RP_ID)
+}
+
+internal fun requireSelfCareHost(host: String): String {
+    val labels = host.split('.')
+    require(host.length <= 253 && labels.size >= 2 && labels.all(SELFCARE_DNS_LABEL::matches) &&
+        labels.last().any { it in 'a'..'z' }) { "BGOW_SELFCARE_HOST must be a lowercase DNS hostname" }
+    return host
+}
+
+private val SELFCARE_DNS_LABEL = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
 internal class SelfCareRejected(val code: String) : RuntimeException(code)
 
 internal class FullSelfCare(
@@ -20,6 +36,7 @@ internal class FullSelfCare(
     private val rightsIntake: RightsIntakeQueues,
     private val additionalAndroidOrigins: Set<String> = emptySet(),
     private val allowedAndroidPackages: Set<String> = emptySet(),
+    rpId: String = SELFCARE_RP_ID,
 ) {
     private data class Target(val account: String, val unit: String)
     private data class Enrollment(
@@ -48,10 +65,10 @@ internal class FullSelfCare(
     private val logins = mutableMapOf<String, Login>()
     private val sessions = mutableMapOf<String, Session>()
     private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(
-        clock, SELFCARE_RP_ID, SELFCARE_ORIGIN, additionalAndroidOrigins, allowedAndroidPackages,
+        clock, rpId, "https://$rpId", additionalAndroidOrigins, allowedAndroidPackages,
     )
     private val registrationVerifier = WebAuthnVerifier(
-        clock, SELFCARE_RP_ID, SELFCARE_ORIGIN, additionalAndroidOrigins, allowedAndroidPackages,
+        clock, rpId, "https://$rpId", additionalAndroidOrigins, allowedAndroidPackages,
     )
 
     @Synchronized

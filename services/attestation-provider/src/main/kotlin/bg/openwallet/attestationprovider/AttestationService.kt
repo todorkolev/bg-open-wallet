@@ -182,11 +182,18 @@ internal class AttestationService(
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
         val intent = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil))
         val associationId = intent.associationId
-        val batchValidUntil = intent.batchValidUntil ?: throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verified.kaStatus, runId, now)
+        val batchValidUntil = intent.batchValidUntil ?: run {
+            val recoveredExpiry = statusLifecycle.findAllocationValidity(runId, associationId) ?: proposedValidUntil
+            if (recoveredExpiry.nano != 0 || !recoveredExpiry.isAfter(now) ||
+                recoveredExpiry > minOf(teardown, verified.kaStatus.expiresAt)) {
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
+            checkNotNull(store.beginAllocation(intent.copy(batchValidUntil = recoveredExpiry)).batchValidUntil)
+        }
         val references = statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
         validateReferences(references, batchValidUntil)
         val credentials = verified.keys.mapIndexed { ordinal, key -> mdocIssuer.issue(key, references[ordinal], now) }
@@ -313,8 +320,11 @@ internal class AttestationService(
         store.requireUnusedExtendedToken(token.jti, now)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
-        upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
-        upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
+        val liveWiaUntil = upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
+        val liveKaUntil = upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
+        val proofAndStatusDeadline = minOf(
+            verifiedProof.proofExpiresAt, wiaStatus.expiresAt, verifiedProof.kaStatus.expiresAt, liveWiaUntil, liveKaUntil,
+        )
         val authenticated = AuthenticatedExtendedCredential(
             subject = token.subject,
             accessTokenJti = token.jti,
@@ -332,10 +342,13 @@ internal class AttestationService(
             store.requireUnreservedDpop(dpop.jkt, dpop.jti, commitAt)
             store.requireConsumableNonce(verifiedProof.nonce, commitAt, NoncePurpose.EXTENDED)
             store.requireUnusedExtendedToken(token.jti, commitAt)
+            if (!commitAt.isBefore(minOf(token.expiresAt, dpop.expiresAt, proofAndStatusDeadline))) {
+                throw ProtocolFailure(FailureReason.WRONG_TIME)
+            }
             reserved = reserve(subject, prepared)
             try {
                 store.consumeExtendedIssuance(token.jti, token.expiresAt, dpop.jkt, dpop.jti, dpop.expiresAt,
-                    verifiedProof.nonce, commitAt)
+                    verifiedProof.nonce, proofAndStatusDeadline)
             } catch (failure: Exception) {
                 // The reservation was never disclosed; a failed hand-back only leaves an unused entry until it expires.
                 try { release(reserved) } catch (secondary: Exception) { failure.addSuppressed(secondary) }
