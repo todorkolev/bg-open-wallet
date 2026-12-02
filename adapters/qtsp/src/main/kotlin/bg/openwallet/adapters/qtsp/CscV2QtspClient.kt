@@ -1,22 +1,60 @@
 package bg.openwallet.adapters.qtsp
 
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.math.BigInteger
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
+import java.security.AlgorithmParameters
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertPathBuilder
+import java.security.cert.CertPathValidator
+import java.security.cert.CertStore
 import java.security.cert.CertificateFactory
+import java.security.cert.CollectionCertStoreParameters
+import java.security.cert.PKIXBuilderParameters
+import java.security.cert.PKIXParameters
+import java.security.cert.TrustAnchor
+import java.security.cert.X509CertSelector
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.TrustManagerFactory
 import org.bouncycastle.asn1.ASN1InputStream
+import org.bouncycastle.asn1.ASN1Null
 import org.bouncycastle.asn1.cms.ContentInfo
+import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cms.CMSSignedData
+import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.tsp.TSPException
+import org.bouncycastle.tsp.TSPValidationException
+import org.bouncycastle.tsp.TimeStampToken
 
 /**
  * Failure thrown by [CscV2QtspClient] on CSC API v2.0 protocol, cryptographic,
@@ -98,15 +136,17 @@ data class QtspClientConfig(
         val host = uri.host?.lowercase(Locale.ROOT)
         require(!host.isNullOrBlank()) { "QTSP baseUrl must include a non-blank host" }
         require(uri.userInfo == null) { "QTSP baseUrl must not contain embedded userInfo" }
-        if (host in LOOPBACK_HOSTS && !allowLoopbackTlsForTest) {
-            throw IllegalArgumentException(
-                "Loopback QTSP host '$host' is refused unless allowLoopbackTlsForTest=true",
-            )
+        require(uri.rawQuery == null && uri.rawFragment == null) {
+            "QTSP baseUrl must not contain query or fragment"
         }
+        validateQtspHost(host, allowLoopbackTlsForTest, requireDnsResolution = false)
 
         require(oauthBearerToken.isNotBlank()) { "QTSP oauthBearerToken must not be blank" }
         require(oauthBearerToken.none { it.isISOControl() || it.isWhitespace() }) {
             "QTSP oauthBearerToken must not contain whitespace or control characters"
+        }
+        require(trustedRootCerts.isNotEmpty()) {
+            "QTSP trustedRootCerts must not be empty (fail-closed PKIX root anchoring required)"
         }
         require(!timeout.isZero && !timeout.isNegative) { "QTSP timeout must be positive" }
 
@@ -119,8 +159,86 @@ data class QtspClientConfig(
         }
     }
 
+    override fun toString(): String =
+        "QtspClientConfig(provider=$provider, baseUrl='$baseUrl', oauthBearerToken=[REDACTED], " +
+            "mtlsConfigured=${mtlsSslContextOrNull != null}, trustedRootCertsCount=${trustedRootCerts.size}, " +
+            "timeout=$timeout, allowLoopbackTlsForTest=$allowLoopbackTlsForTest)"
+
     companion object {
-        private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+        internal fun validateQtspHost(
+            rawHost: String,
+            allowLoopbackForTest: Boolean,
+            requireDnsResolution: Boolean,
+        ) {
+            val bareHost = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+            require(bareHost.isNotEmpty()) { "QTSP host must not be blank" }
+            if (!allowLoopbackForTest && (bareHost == "localhost" || bareHost.endsWith(".localhost"))) {
+                throw IllegalArgumentException(
+                    "Loopback QTSP host '$bareHost' is refused unless allowLoopbackTlsForTest=true",
+                )
+            }
+            val addresses = try {
+                InetAddress.getAllByName(bareHost)
+            } catch (ex: UnknownHostException) {
+                if (requireDnsResolution) {
+                    throw IllegalArgumentException("Unable to resolve QTSP host '$bareHost'", ex)
+                }
+                return
+            }
+            require(addresses.isNotEmpty()) { "QTSP host '$bareHost' resolved to no IP addresses" }
+            for (addr in addresses) {
+                if (isBlockedQtspAddress(addr, allowLoopbackForTest)) {
+                    throw IllegalArgumentException(
+                        "Disallowed QTSP SSRF target host '$bareHost' (${addr.hostAddress})",
+                    )
+                }
+            }
+        }
+
+        private fun isBlockedQtspAddress(addr: InetAddress, allowLoopbackForTest: Boolean): Boolean {
+            if (addr.isLoopbackAddress) return !allowLoopbackForTest
+            if (addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress) {
+                return true
+            }
+            val bytes = addr.address
+            return when (addr) {
+                is Inet4Address -> isBlockedQtspIpv4(bytes, 0, allowLoopbackForTest)
+                is Inet6Address -> {
+                    val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
+                        bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+                    if (isV4Mapped) {
+                        isBlockedQtspIpv4(bytes, 12, allowLoopbackForTest)
+                    } else {
+                        val b0 = bytes[0].toInt() and 0xFF
+                        val b1 = bytes[1].toInt() and 0xFF
+                        val b2 = bytes[2].toInt() and 0xFF
+                        val b3 = bytes[3].toInt() and 0xFF
+                        // Restrict strictly to IANA Global Unicast 2000::/3 (blocks NAT64, IPv4-compatible, SIIT, ULA, link-local, multicast, etc.)
+                        if ((b0 and 0xE0) != 0x20) {
+                            true
+                        } else {
+                            val isTeredo = b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00 // 2001:0000::/32
+                            val isDocumentation = b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8 // 2001:0db8::/32
+                            val is6to4 = b0 == 0x20 && b1 == 0x02 // 2002::/16
+                            isTeredo || isDocumentation || is6to4
+                        }
+                    }
+                }
+                else -> true
+            }
+        }
+
+        private fun isBlockedQtspIpv4(bytes: ByteArray, offset: Int, allowLoopbackForTest: Boolean): Boolean {
+            val b0 = bytes[offset].toInt() and 0xFF
+            val b1 = bytes[offset + 1].toInt() and 0xFF
+            if (b0 == 127) return !allowLoopbackForTest
+            if (b0 == 0 || b0 == 10 || b0 >= 224) return true
+            if (b0 == 100 && (b1 and 0xC0) == 64) return true
+            if (b0 == 169 && b1 == 254) return true
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+            return false
+        }
     }
 }
 
@@ -156,10 +274,20 @@ data class CscSadAuthorization(
     val sad: String,
     val expiresIn: Int,
     val issuedAt: Instant = Instant.now(),
+    val boundCredentialId: String? = null,
+    val boundHashesBase64: List<String>? = null,
 ) {
     val expiresAt: Instant = issuedAt.plusSeconds(expiresIn.toLong())
+    private val consumed = AtomicBoolean(false)
 
     fun isExpired(now: Instant = Instant.now()): Boolean = !now.isBefore(expiresAt)
+
+    internal fun consumeOnce(): Boolean = consumed.compareAndSet(false, true)
+
+    override fun toString(): String =
+        "CscSadAuthorization(sad=[REDACTED], expiresIn=$expiresIn, issuedAt=$issuedAt, " +
+            "expiresAt=$expiresAt, boundCredentialId=$boundCredentialId, " +
+            "boundHashesCount=${boundHashesBase64?.size ?: 0})"
 }
 
 /**
@@ -170,7 +298,8 @@ data class CscSadAuthorization(
 class CscV2QtspClient(
     private val config: QtspClientConfig,
     private val clock: () -> Instant = { Instant.now() },
-) {
+    private val bearerTokenSupplier: (() -> String)? = null,
+) : AutoCloseable {
     private val sslContext: SSLContext = buildSslContext(config)
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .sslContext(sslContext)
@@ -183,6 +312,10 @@ class CscV2QtspClient(
         .connectTimeout(config.timeout)
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
+
+    override fun close() {
+        httpClient.close()
+    }
 
     /**
      * `POST /csc/v2/info`
@@ -278,10 +411,26 @@ class CscV2QtspClient(
                 message = "Credential '$credentialId' has no approved QES/ES256/RS256 algorithm OIDs: $keyAlgos",
             )
         }
-        val keyLength = (keyObj["len"] as? Number)?.toInt()
+        val keyLength: Int? = when (val raw = keyObj["len"]) {
+            null -> null
+            is Long -> {
+                if (raw !in 1L..Int.MAX_VALUE.toLong()) {
+                    throw CscV2Exception(
+                        code = "INVALID_JSON_TYPE",
+                        message = "key.len must be an integer within 1..${Int.MAX_VALUE}, got $raw",
+                    )
+                }
+                raw.toInt()
+            }
+            else -> throw CscV2Exception(
+                code = "INVALID_JSON_TYPE",
+                message = "key.len must be an integer, got ${raw::class.java.simpleName}",
+            )
+        }
+        validateDeclaredKeyLength(keyAlgos, keyLength)
 
         val certObj = requireObject(responseObj, "cert")
-        val certStatus = (certObj["status"] as? String)?.lowercase(Locale.ROOT) ?: "valid"
+        val certStatus = requireNonBlankString(certObj, "status").lowercase(Locale.ROOT)
         if (certStatus != "valid") {
             throw CscV2Exception(
                 code = "CERTIFICATE_NOT_VALID",
@@ -304,6 +453,7 @@ class CscV2QtspClient(
 
         if (parsedCerts.isNotEmpty()) {
             verifyCertificateChain(parsedCerts, config.trustedRootCerts)
+            validateLeafCertificateKeyStrength(parsedCerts.first(), keyLength)
         }
 
         val authObj = responseObj["auth"] as? Map<*, *>
@@ -349,10 +499,11 @@ class CscV2QtspClient(
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "hashes must not contain empty byte arrays")
         }
 
+        val encodedHashes = hashes.map { Base64.getEncoder().encodeToString(it) }
         val payload = linkedMapOf<String, Any>(
             "credentialID" to credentialId,
             "numSignatures" to numSignatures,
-            "hashes" to hashes.map { Base64.getEncoder().encodeToString(it) },
+            "hashes" to encodedHashes,
             "description" to description,
         )
         if (!pinOrNull.isNullOrBlank()) {
@@ -369,24 +520,38 @@ class CscV2QtspClient(
         }
         val expiresIn = when (val raw = responseObj["expiresIn"]) {
             null -> DEFAULT_SAD_EXPIRES_IN_SECONDS
-            is Number -> raw.toInt()
-            else -> throw CscV2Exception(code = "INVALID_SAD_EXPIRY", message = "expiresIn must be an integer")
-        }
-        if (expiresIn <= 0) {
-            throw CscV2Exception(
-                code = "EXPIRED_SAD",
-                message = "CSC authorize returned non-positive expiresIn=$expiresIn",
+            is Long -> {
+                if (raw <= 0L) {
+                    throw CscV2Exception(
+                        code = "EXPIRED_SAD",
+                        message = "CSC authorize returned non-positive expiresIn=$raw",
+                    )
+                }
+                if (raw !in 1L..MAX_SAD_EXPIRES_IN_SECONDS) {
+                    throw CscV2Exception(
+                        code = "INVALID_SAD_EXPIRY",
+                        message = "CSC authorize expiresIn=$raw exceeds maximum $MAX_SAD_EXPIRES_IN_SECONDS seconds",
+                    )
+                }
+                raw.toInt()
+            }
+            else -> throw CscV2Exception(
+                code = "INVALID_SAD_EXPIRY",
+                message = "expiresIn must be an integer within 1..$MAX_SAD_EXPIRES_IN_SECONDS",
             )
         }
         return CscSadAuthorization(
             sad = sad,
             expiresIn = expiresIn,
             issuedAt = clock(),
+            boundCredentialId = credentialId,
+            boundHashesBase64 = encodedHashes,
         )
     }
 
     /**
-     * `POST /csc/v2/signatures/signHash` using an explicit [CscSadAuthorization] with local expiry enforcement.
+     * `POST /csc/v2/signatures/signHash` using an explicit [CscSadAuthorization] with local expiry,
+     * credential/hash binding, and single-use consumption enforcement.
      */
     fun signHash(
         credentialId: String,
@@ -400,6 +565,29 @@ class CscV2QtspClient(
             throw CscV2Exception(
                 code = "EXPIRED_SAD",
                 message = "SAD authorization expired at ${authorization.expiresAt}",
+            )
+        }
+        authorization.boundCredentialId?.let { boundCred ->
+            if (boundCred != credentialId) {
+                throw CscV2Exception(
+                    code = "SAD_BINDING_MISMATCH",
+                    message = "SAD authorization is bound to a different credentialId",
+                )
+            }
+        }
+        authorization.boundHashesBase64?.let { boundHashes ->
+            val actualHashes = hashes.map { Base64.getEncoder().encodeToString(it) }
+            if (actualHashes != boundHashes) {
+                throw CscV2Exception(
+                    code = "SAD_BINDING_MISMATCH",
+                    message = "SAD authorization hashes do not match signHash request hashes",
+                )
+            }
+        }
+        if (!authorization.consumeOnce()) {
+            throw CscV2Exception(
+                code = "SAD_ALREADY_CONSUMED",
+                message = "SAD authorization has already been consumed (single-use SCAL2 enforcement)",
             )
         }
         return signHash(
@@ -432,8 +620,14 @@ class CscV2QtspClient(
         if (hashes.isEmpty() || hashes.any { it.isEmpty() }) {
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "hashes must be non-empty byte arrays")
         }
-        if (hashAlgoOid !in APPROVED_HASH_ALGO_OIDS) {
-            throw CscV2Exception(code = "UNSUPPORTED_HASH_ALGORITHM", message = "Unsupported hashAlgo OID '$hashAlgoOid'")
+        val expectedHashBytes = expectedHashLengthForOid(hashAlgoOid)
+        for ((idx, hash) in hashes.withIndex()) {
+            if (hash.size != expectedHashBytes) {
+                throw CscV2Exception(
+                    code = "INVALID_HASH_LENGTH",
+                    message = "Hash[$idx] length ${hash.size} does not match expected $expectedHashBytes bytes for OID $hashAlgoOid",
+                )
+            }
         }
         if (signAlgoOid !in APPROVED_QES_SIGN_ALGO_OIDS) {
             throw CscV2Exception(code = "UNSUPPORTED_SIGN_ALGORITHM", message = "Unsupported signAlgo OID '$signAlgoOid'")
@@ -467,7 +661,7 @@ class CscV2QtspClient(
     }
 
     /**
-     * `POST /csc/v2/signatures/timestamp` -> RFC 3161 TimeStampToken (DER bytes).
+     * `POST /csc/v2/signatures/timestamp` -> Cryptographically verified RFC 3161 TimeStampToken (DER bytes).
      */
     fun timestamp(
         hash: ByteArray,
@@ -476,8 +670,12 @@ class CscV2QtspClient(
         if (hash.isEmpty()) {
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "hash must not be empty")
         }
-        if (hashAlgoOid !in APPROVED_HASH_ALGO_OIDS) {
-            throw CscV2Exception(code = "UNSUPPORTED_HASH_ALGORITHM", message = "Unsupported hashAlgo OID '$hashAlgoOid'")
+        val expectedHashBytes = expectedHashLengthForOid(hashAlgoOid)
+        if (hash.size != expectedHashBytes) {
+            throw CscV2Exception(
+                code = "INVALID_HASH_LENGTH",
+                message = "Hash length ${hash.size} does not match expected $expectedHashBytes bytes for OID $hashAlgoOid",
+            )
         }
 
         val responseObj = postJson(
@@ -489,24 +687,53 @@ class CscV2QtspClient(
         )
         val tsB64 = requireNonBlankString(responseObj, "timestamp")
         val derBytes = decodeBase64Strict(tsB64, "timestamp")
-        validateRfc3161DerStructure(derBytes)
+        verifyRfc3161TimeStampToken(derBytes, hash, hashAlgoOid)
         return derBytes
+    }
+
+    private fun resolveBearerToken(): String {
+        val token = bearerTokenSupplier?.invoke() ?: config.oauthBearerToken
+        if (token.isBlank() || token.any { it.isISOControl() || it.isWhitespace() }) {
+            throw CscV2Exception(code = "INVALID_TOKEN", message = "Supplied OAuth bearer token is invalid")
+        }
+        return token
     }
 
     private fun postJson(path: String, bodyMap: Map<String, Any>): Map<String, Any?> {
         val targetUri = URI("${config.normalizedEndpointBase}$path")
+        try {
+            QtspClientConfig.validateQtspHost(
+                rawHost = targetUri.host ?: "",
+                allowLoopbackForTest = config.allowLoopbackTlsForTest,
+                requireDnsResolution = true,
+            )
+        } catch (ex: Exception) {
+            throw CscV2Exception(
+                code = "TRANSPORT_SECURITY_ERROR",
+                message = "QTSP target host rejected: ${ex.message}",
+                cause = ex,
+            )
+        }
         val jsonBody = CscJson.encode(bodyMap)
         val request = HttpRequest.newBuilder(targetUri)
             .timeout(config.timeout)
-            .header("Authorization", "Bearer ${config.oauthBearerToken}")
+            .header("Authorization", "Bearer ${resolveBearerToken()}")
             .header("Content-Type", "application/json; charset=utf-8")
             .header("Accept", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(jsonBody, Charsets.UTF_8))
             .build()
 
         val response = try {
-            httpClient.send(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+            httpClient.send(request, boundedQtspBodyHandler(MAX_RESPONSE_BYTES))
         } catch (ex: Exception) {
+            val oversized = findQtspCause<QtspResponseTooLargeException>(ex)
+            if (oversized != null) {
+                throw CscV2Exception(
+                    code = "RESPONSE_TOO_LARGE",
+                    message = oversized.message ?: "QTSP response exceeded $MAX_RESPONSE_BYTES bytes",
+                    cause = oversized,
+                )
+            }
             throw CscV2Exception(
                 code = "TRANSPORT_FAILURE",
                 message = "CSC v2 HTTPS call to $path failed: ${ex.message}",
@@ -514,7 +741,15 @@ class CscV2QtspClient(
             )
         }
 
-        val responseBody = response.body()
+        val negotiatedProtocol = response.sslSession().orElse(null)?.protocol
+        if (negotiatedProtocol != "TLSv1.3") {
+            throw CscV2Exception(
+                code = "INSECURE_TRANSPORT",
+                message = "QTSP server negotiated non-TLSv1.3 protocol: $negotiatedProtocol",
+            )
+        }
+
+        val responseBody = response.body().decodeToString()
         val parsed = if (responseBody.isNotBlank()) {
             try {
                 CscJson.parseObject(responseBody)
@@ -617,47 +852,122 @@ class CscV2QtspClient(
         chain: List<X509Certificate>,
         trustedRoots: List<X509Certificate>,
     ) {
-        for (i in 0 until chain.size - 1) {
-            val child = chain[i]
-            val issuer = chain[i + 1]
-            try {
-                child.verify(issuer.publicKey)
-            } catch (ex: Exception) {
-                throw CscV2Exception(
-                    code = "BROKEN_CERTIFICATE_CHAIN",
-                    message = "Certificate at index $i failed signature verification against issuer at ${i + 1}",
-                    cause = ex,
-                )
-            }
+        if (trustedRoots.isEmpty()) {
+            throw CscV2Exception(
+                code = "UNTRUSTED_CERTIFICATE_CHAIN",
+                message = "QTSP trustedRootCerts must not be empty",
+            )
         }
-        if (trustedRoots.isNotEmpty()) {
-            val top = chain.last()
-            val anchored = trustedRoots.any { root ->
-                if (top.encoded.contentEquals(root.encoded)) {
-                    true
-                } else {
-                    try {
-                        top.verify(root.publicKey)
-                        true
-                    } catch (_: Exception) {
-                        false
-                    }
-                }
-            }
-            if (!anchored) {
+        val leaf = chain.first()
+        if (leaf.basicConstraints >= 0) {
+            throw CscV2Exception(
+                code = "INVALID_CERTIFICATE_PROFILE",
+                message = "QES leaf certificate must not have CA BasicConstraints=true",
+            )
+        }
+        val leafKu = leaf.keyUsage
+        if (leafKu == null || !leafKu[1] || leafKu[5] || leafKu[6]) {
+            throw CscV2Exception(
+                code = "INVALID_CERTIFICATE_PROFILE",
+                message = "QES leaf certificate must assert contentCommitment/nonRepudiation KeyUsage without CA bits",
+            )
+        }
+        validatePkixChain(
+            leaf = leaf,
+            intermediates = chain.drop(1),
+            trustedRoots = trustedRoots,
+            validationDate = Date.from(clock()),
+            errorCode = "UNTRUSTED_CERTIFICATE_CHAIN",
+            label = "QTSP credential",
+        )
+    }
+
+    private fun validatePkixChain(
+        leaf: X509Certificate,
+        intermediates: List<X509Certificate>,
+        trustedRoots: List<X509Certificate>,
+        validationDate: Date,
+        errorCode: String,
+        label: String,
+    ) {
+        if (trustedRoots.isEmpty()) {
+            throw CscV2Exception(code = errorCode, message = "$label trustedRootCerts must not be empty")
+        }
+        val isAnchor: (X509Certificate) -> Boolean = { candidate ->
+            trustedRoots.any { it.encoded.contentEquals(candidate.encoded) }
+        }
+        val filteredIntermediates = mutableListOf<X509Certificate>()
+        for (cert in intermediates) {
+            if (isAnchor(cert)) continue
+            if (cert.basicConstraints < 0) {
                 throw CscV2Exception(
-                    code = "UNTRUSTED_CERTIFICATE_CHAIN",
-                    message = "QTSP credential certificate chain does not anchor to configured trustedRootCerts",
+                    code = errorCode,
+                    message = "$label intermediate certificate is not a CA (BasicConstraints < 0)",
                 )
             }
+            val ku = cert.keyUsage
+            if (ku == null || !ku[5]) {
+                throw CscV2Exception(
+                    code = errorCode,
+                    message = "$label intermediate CA certificate lacks keyCertSign KeyUsage",
+                )
+            }
+            filteredIntermediates += cert
+        }
+        val validAnchors = trustedRoots.filter { anchor ->
+            anchor.basicConstraints >= 0 &&
+                (anchor.keyUsage == null || anchor.keyUsage[5]) &&
+                runCatching { anchor.checkValidity(validationDate) }.isSuccess
+        }
+        if (validAnchors.isEmpty()) {
+            throw CscV2Exception(
+                code = errorCode,
+                message = "No valid CA trusted root certificate is available at ${validationDate.toInstant()}",
+            )
+        }
+        val trustAnchors = validAnchors.map { TrustAnchor(it, null) }.toSet()
+        try {
+            val selector = X509CertSelector().apply { certificate = leaf }
+            val certStore = CertStore.getInstance(
+                "Collection",
+                CollectionCertStoreParameters(listOf(leaf) + filteredIntermediates),
+            )
+            val builderParams = PKIXBuilderParameters(trustAnchors, selector).apply {
+                isRevocationEnabled = false
+                date = validationDate
+                addCertStore(certStore)
+            }
+            val builtPath = CertPathBuilder.getInstance("PKIX").build(builderParams).certPath
+            val pkixParams = PKIXParameters(trustAnchors).apply {
+                isRevocationEnabled = false
+                date = validationDate
+            }
+            CertPathValidator.getInstance("PKIX").validate(builtPath, pkixParams)
+        } catch (ex: Exception) {
+            throw CscV2Exception(
+                code = errorCode,
+                message = "$label PKIX certificate chain validation failed: ${ex.message}",
+                cause = ex,
+            )
         }
     }
 
-    private fun validateRfc3161DerStructure(derBytes: ByteArray) {
+    private fun verifyRfc3161TimeStampToken(
+        derBytes: ByteArray,
+        expectedHash: ByteArray,
+        expectedHashAlgoOid: String,
+    ) {
         try {
+            // 1. Strict DER structure check with zero trailing ASN.1 bytes
             ASN1InputStream(derBytes).use { ais ->
                 val primitive = ais.readObject()
                     ?: throw CscV2Exception(code = "INVALID_TIMESTAMP_TOKEN", message = "Empty ASN.1 timestamp token")
+                if (ais.readObject() != null) {
+                    throw CscV2Exception(
+                        code = "INVALID_TIMESTAMP_TOKEN",
+                        message = "Trailing ASN.1 bytes found after RFC 3161 ContentInfo",
+                    )
+                }
                 val contentInfo = ContentInfo.getInstance(primitive)
                 if (contentInfo.contentType == null) {
                     throw CscV2Exception(
@@ -666,15 +976,311 @@ class CscV2QtspClient(
                     )
                 }
             }
+
+            // 2. Parse RFC 3161 TimeStampToken and verify messageImprint algorithm, digest & genTime freshness
+            val tst = TimeStampToken(CMSSignedData(derBytes))
+            val info = tst.timeStampInfo
+            val actualAlgOid = info.messageImprintAlgOID.id
+            if (actualAlgOid != expectedHashAlgoOid) {
+                throw CscV2Exception(
+                    code = "TIMESTAMP_IMPRINT_MISMATCH",
+                    message = "RFC 3161 messageImprintAlgOID '$actualAlgOid' != expected '$expectedHashAlgoOid'",
+                )
+            }
+            if (!MessageDigest.isEqual(info.messageImprintDigest, expectedHash)) {
+                throw CscV2Exception(
+                    code = "TIMESTAMP_IMPRINT_MISMATCH",
+                    message = "RFC 3161 messageImprintDigest does not match submitted hash",
+                )
+            }
+            val nowInstant = clock()
+            val genTime = info.genTime
+                ?: throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_TOKEN",
+                    message = "RFC 3161 TimeStampToken missing genTime",
+                )
+            if (Duration.between(genTime.toInstant(), nowInstant).abs() > MAX_TIMESTAMP_CLOCK_SKEW) {
+                throw CscV2Exception(
+                    code = "STALE_OR_FUTURE_TIMESTAMP",
+                    message = "RFC 3161 TimeStampToken genTime ${genTime.toInstant()} exceeds allowed skew " +
+                        "$MAX_TIMESTAMP_CLOCK_SKEW from $nowInstant",
+                )
+            }
+
+            // Require a single CMS SignerInfo using an approved hash & signature algorithm OID
+            val signers = tst.toCMSSignedData().signerInfos.signers
+            if (signers.size != 1) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNATURE",
+                    message = "RFC 3161 TimeStampToken must contain exactly 1 CMS SignerInfo (found ${signers.size})",
+                )
+            }
+            val signer = signers.single()
+            val signerDigestOid = signer.digestAlgOID
+            if (signerDigestOid !in APPROVED_HASH_ALGO_OIDS) {
+                throw CscV2Exception(
+                    code = "UNSUPPORTED_HASH_ALGORITHM",
+                    message = "RFC 3161 TimeStampToken CMS signer digest OID '$signerDigestOid' is not approved",
+                )
+            }
+            val signerSigAlgOid = signer.encryptionAlgOID
+            if (signerSigAlgOid !in APPROVED_CMS_TIMESTAMP_SIGN_ALGO_OIDS) {
+                throw CscV2Exception(
+                    code = "UNSUPPORTED_SIGN_ALGORITHM",
+                    message = "RFC 3161 TimeStampToken CMS signer signature algorithm OID '$signerSigAlgOid' is not approved",
+                )
+            }
+            if (signerSigAlgOid == OID_RSASSA_PSS) {
+                validateCmsRsaSsaPssParams(signer.encryptionAlgParams, signerDigestOid)
+            }
+
+            // 3. Locate TSA signer certificate from embedded CMS certificates
+            val certConverter = JcaX509CertificateConverter()
+            val allHolders = tst.certificates.getMatches(null)
+            val tsaHolder = allHolders.firstOrNull { tst.sid.match(it) }
+                ?: throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNER",
+                    message = "RFC 3161 TimeStampToken does not include matching TSA signer certificate",
+                )
+            val tsaCert = certConverter.getCertificate(tsaHolder)
+            val otherCerts = allHolders
+                .filter { it != tsaHolder }
+                .map { certConverter.getCertificate(it) }
+
+            // 4. Verify TSA certificate EKU (critical id-kp-timeStamping per RFC 3161 §2.3), KeyUsage & key strength
+            if (tsaCert.basicConstraints >= 0) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNER",
+                    message = "TSA signing certificate must not be a CA",
+                )
+            }
+            val ekuOids = tsaCert.extendedKeyUsage.orEmpty()
+            if (OID_EKU_TIMESTAMPING !in ekuOids) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNER",
+                    message = "TSA signing certificate lacks required id-kp-timeStamping EKU ($OID_EKU_TIMESTAMPING)",
+                )
+            }
+            if (Extension.extendedKeyUsage.id !in tsaCert.criticalExtensionOIDs.orEmpty()) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNER",
+                    message = "TSA signing certificate ExtendedKeyUsage extension must be marked critical per RFC 3161 §2.3",
+                )
+            }
+            tsaCert.keyUsage?.let { ku ->
+                if ((!ku[0] && !ku[1]) || ku[5] || ku[6]) {
+                    throw CscV2Exception(
+                        code = "INVALID_TIMESTAMP_SIGNER",
+                        message = "TSA signing certificate has invalid KeyUsage",
+                    )
+                }
+            }
+            validateLeafCertificateKeyStrength(tsaCert, declaredLen = null)
+
+            // 5. Verify TSA certificate validity & PKIX chain against trustedRootCerts
+            val nowDate = Date.from(nowInstant)
+            validatePkixChain(
+                leaf = tsaCert,
+                intermediates = otherCerts,
+                trustedRoots = config.trustedRootCerts,
+                validationDate = nowDate,
+                errorCode = "INVALID_TIMESTAMP_SIGNER",
+                label = "RFC 3161 TSA",
+            )
+            try {
+                tsaCert.checkValidity(genTime)
+            } catch (ex: Exception) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNER",
+                    message = "TSA certificate was not valid at TST genTime ${genTime.toInstant()}",
+                    cause = ex,
+                )
+            }
+
+            // 6. Full RFC 3161 validation (ESSCertID/ESSCertIDv2 binding, critical EKU, validity & CMS signature)
+            val verifier = JcaSimpleSignerInfoVerifierBuilder().setProvider(BC_PROVIDER).build(tsaCert)
+            try {
+                tst.validate(verifier)
+            } catch (ex: TSPValidationException) {
+                val msg = ex.message.orEmpty()
+                val code = if (msg.contains("signature", ignoreCase = true)) {
+                    "INVALID_TIMESTAMP_SIGNATURE"
+                } else {
+                    "INVALID_TIMESTAMP_SIGNER"
+                }
+                throw CscV2Exception(
+                    code = code,
+                    message = "RFC 3161 TimeStampToken validation failed: $msg",
+                    cause = ex,
+                )
+            } catch (ex: TSPException) {
+                throw CscV2Exception(
+                    code = "INVALID_TIMESTAMP_SIGNATURE",
+                    message = "RFC 3161 TimeStampToken cryptographic verification failed: ${ex.message}",
+                    cause = ex,
+                )
+            }
         } catch (ex: CscV2Exception) {
             throw ex
         } catch (ex: Exception) {
             throw CscV2Exception(
                 code = "INVALID_TIMESTAMP_TOKEN",
-                message = "Timestamp response is not a valid ASN.1 CMS ContentInfo / RFC 3161 TST",
+                message = "RFC 3161 TimeStampToken verification failed: ${ex.message}",
                 cause = ex,
             )
         }
+    }
+
+    private fun validateCmsRsaSsaPssParams(rawParams: ByteArray?, signerDigestOid: String) {
+        if (rawParams == null || rawParams.isEmpty()) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS signature missing required RSASSA-PSS-params",
+            )
+        }
+        val pssParams = try {
+            ASN1InputStream(rawParams).use { ais ->
+                val obj = ais.readObject()
+                if (obj == null || obj is ASN1Null) {
+                    throw CscV2Exception(
+                        code = "UNSUPPORTED_SIGN_ALGORITHM",
+                        message = "RFC 3161 TimeStampToken RSASSA-PSS signature has null/empty RSASSA-PSS-params",
+                    )
+                }
+                if (ais.readObject() != null) {
+                    throw CscV2Exception(
+                        code = "UNSUPPORTED_SIGN_ALGORITHM",
+                        message = "RFC 3161 TimeStampToken RSASSA-PSS parameters contain trailing ASN.1 bytes",
+                    )
+                }
+                RSASSAPSSparams.getInstance(obj)
+            }
+        } catch (ex: CscV2Exception) {
+            throw ex
+        } catch (ex: Exception) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS parameters are malformed: ${ex.message}",
+                cause = ex,
+            )
+        }
+        val pssHashOid = pssParams.hashAlgorithm?.algorithm?.id
+        if (pssHashOid == null || pssHashOid !in APPROVED_HASH_ALGO_OIDS || pssHashOid != signerDigestOid) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS hashAlgorithm '$pssHashOid' must match approved signer digest OID '$signerDigestOid'",
+            )
+        }
+        val hashBytes = expectedHashLengthForOid(pssHashOid)
+        val mgf = pssParams.maskGenAlgorithm
+        if (mgf == null || mgf.algorithm?.id != OID_MGF1) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS maskGenAlgorithm must be id-mgf1 ($OID_MGF1), got '${mgf?.algorithm?.id}'",
+            )
+        }
+        val mgfParams = mgf.parameters
+        if (mgfParams == null || mgfParams is ASN1Null) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS MGF1 missing inner hash algorithm parameters",
+            )
+        }
+        val mgfHashOid = try {
+            AlgorithmIdentifier.getInstance(mgfParams).algorithm?.id
+        } catch (ex: Exception) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS MGF1 parameters are malformed: ${ex.message}",
+                cause = ex,
+            )
+        }
+        if (mgfHashOid != pssHashOid) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS MGF1 hash OID '$mgfHashOid' does not match hashAlgorithm OID '$pssHashOid'",
+            )
+        }
+        val saltLength = pssParams.saltLength
+        if (saltLength == null || saltLength < BigInteger.valueOf(hashBytes.toLong())) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS saltLength '$saltLength' is below required $hashBytes bytes",
+            )
+        }
+        if (pssParams.trailerField != BigInteger.ONE) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RFC 3161 TimeStampToken RSASSA-PSS trailerField must be 1 (got '${pssParams.trailerField}')",
+            )
+        }
+    }
+
+    private fun validateDeclaredKeyLength(keyAlgos: List<String>, keyLength: Int?) {
+        if (keyLength == null) return
+        val hasRsa = keyAlgos.any { it in RSA_SIGN_ALGO_OIDS }
+        val hasEc = keyAlgos.any { it in EC_SIGN_ALGO_OIDS }
+        if (hasRsa && keyLength < 2048) {
+            throw CscV2Exception(
+                code = "WEAK_KEY_LENGTH",
+                message = "RSA QTSP credential key length $keyLength is below minimum 2048 bits",
+            )
+        }
+        if (hasEc && !hasRsa && keyLength < 256) {
+            throw CscV2Exception(
+                code = "WEAK_KEY_LENGTH",
+                message = "EC QTSP credential key length $keyLength is below minimum 256 bits",
+            )
+        }
+    }
+
+    private fun validateLeafCertificateKeyStrength(leaf: X509Certificate, declaredLen: Int?) {
+        when (val pub = leaf.publicKey) {
+            is RSAPublicKey -> {
+                val bits = pub.modulus.bitLength()
+                if (bits < 2048) {
+                    throw CscV2Exception(
+                        code = "WEAK_KEY_LENGTH",
+                        message = "QES certificate RSA key length $bits is below minimum 2048 bits",
+                    )
+                }
+                if (declaredLen != null && declaredLen < 2048) {
+                    throw CscV2Exception(
+                        code = "WEAK_KEY_LENGTH",
+                        message = "Declared RSA key length $declaredLen is below minimum 2048 bits",
+                    )
+                }
+            }
+            is ECPublicKey -> {
+                val bits = pub.params.curve.field.fieldSize
+                if (bits < 256 || !isApprovedQtspNistEcCurve(pub.params)) {
+                    throw CscV2Exception(
+                        code = "WEAK_KEY_LENGTH",
+                        message = "QES certificate EC key must use NIST P-256, P-384, or P-521 (got $bits bits)",
+                    )
+                }
+                if (declaredLen != null && declaredLen < 256) {
+                    throw CscV2Exception(
+                        code = "WEAK_KEY_LENGTH",
+                        message = "Declared EC key length $declaredLen is below minimum 256 bits",
+                    )
+                }
+            }
+            else -> throw CscV2Exception(
+                code = "WEAK_KEY_LENGTH",
+                message = "Unsupported QES certificate public key algorithm: ${pub.algorithm}",
+            )
+        }
+    }
+
+    private fun expectedHashLengthForOid(hashAlgoOid: String): Int = when (hashAlgoOid) {
+        OID_SHA256 -> 32
+        OID_SHA384 -> 48
+        OID_SHA512 -> 64
+        else -> throw CscV2Exception(
+            code = "UNSUPPORTED_HASH_ALGORITHM",
+            message = "Unsupported hashAlgo OID '$hashAlgoOid'",
+        )
     }
 
     private fun decodeBase64Strict(raw: String, fieldName: String): ByteArray {
@@ -726,13 +1332,112 @@ class CscV2QtspClient(
         const val OID_ECDSA_SHA256: String = "1.2.840.10045.4.3.2"
         const val OID_ECDSA_SHA384: String = "1.2.840.10045.4.3.3"
         const val OID_ECDSA_SHA512: String = "1.2.840.10045.4.3.4"
+        const val OID_RSA_ENCRYPTION: String = "1.2.840.113549.1.1.1"
         const val OID_RSA_SHA256: String = "1.2.840.113549.1.1.11"
         const val OID_RSA_SHA384: String = "1.2.840.113549.1.1.12"
         const val OID_RSA_SHA512: String = "1.2.840.113549.1.1.13"
         const val OID_RSASSA_PSS: String = "1.2.840.113549.1.1.10"
+        const val OID_EKU_TIMESTAMPING: String = "1.3.6.1.5.5.7.3.8"
 
+        private const val OID_MGF1: String = "1.2.840.113549.1.1.8"
         private const val DEFAULT_SAD_EXPIRES_IN_SECONDS: Int = 3600
+        private const val MAX_SAD_EXPIRES_IN_SECONDS: Long = 86_400L
+        private val MAX_TIMESTAMP_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
+        private const val MAX_RESPONSE_BYTES: Int = 2 * 1024 * 1024
         private val ALLOWED_CERT_MODES = setOf("none", "single", "chain")
+        private val EC_SIGN_ALGO_OIDS = setOf(OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512)
+        private val RSA_SIGN_ALGO_OIDS = setOf(OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512, OID_RSASSA_PSS)
+
+        private val NIST_P256_SPEC: ECParameterSpec = loadQtspEcCurve("secp256r1")
+        private val NIST_P384_SPEC: ECParameterSpec = loadQtspEcCurve("secp384r1")
+        private val NIST_P521_SPEC: ECParameterSpec = loadQtspEcCurve("secp521r1")
+        private val BC_PROVIDER: BouncyCastleProvider = BouncyCastleProvider()
+
+        private fun loadQtspEcCurve(name: String): ECParameterSpec =
+            AlgorithmParameters.getInstance("EC").apply {
+                init(ECGenParameterSpec(name))
+            }.getParameterSpec(ECParameterSpec::class.java)
+
+        private fun isApprovedQtspNistEcCurve(spec: ECParameterSpec): Boolean =
+            listOf(NIST_P256_SPEC, NIST_P384_SPEC, NIST_P521_SPEC).any { expected ->
+                spec.curve == expected.curve &&
+                    spec.generator == expected.generator &&
+                    spec.order == expected.order &&
+                    spec.cofactor == expected.cofactor
+            }
+
+        private class QtspResponseTooLargeException(message: String) : IOException(message)
+
+        private inline fun <reified T : Throwable> findQtspCause(failure: Throwable): T? {
+            var current: Throwable? = failure
+            while (current != null) {
+                if (current is T) return current
+                current = current.cause
+            }
+            return null
+        }
+
+        private fun boundedQtspBodyHandler(maxBytes: Int): HttpResponse.BodyHandler<ByteArray> =
+            HttpResponse.BodyHandler { responseInfo ->
+                val declared = responseInfo.headers().firstValueAsLong("content-length")
+                val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
+                object : HttpResponse.BodySubscriber<ByteArray> {
+                    private val out = ByteArrayOutputStream()
+                    private val result = CompletableFuture<ByteArray>()
+                    private var subscription: Flow.Subscription? = null
+                    private var total: Long = 0L
+                    private var failed: Boolean = false
+
+                    override fun onSubscribe(sub: Flow.Subscription) {
+                        subscription = sub
+                        if (declaredTooLarge) {
+                            failed = true
+                            sub.cancel()
+                            result.completeExceptionally(
+                                QtspResponseTooLargeException(
+                                    "QTSP Content-Length ${declared.asLong} exceeds $maxBytes bytes",
+                                ),
+                            )
+                            return
+                        }
+                        sub.request(Long.MAX_VALUE)
+                    }
+
+                    override fun onNext(items: List<ByteBuffer>) {
+                        if (failed) return
+                        for (buf in items) {
+                            val rem = buf.remaining()
+                            if (total + rem > maxBytes.toLong()) {
+                                failed = true
+                                subscription?.cancel()
+                                result.completeExceptionally(
+                                    QtspResponseTooLargeException("QTSP response body exceeded $maxBytes bytes"),
+                                )
+                                return
+                            }
+                            val chunk = ByteArray(rem)
+                            buf.get(chunk)
+                            out.write(chunk)
+                            total += rem
+                        }
+                    }
+
+                    override fun onError(throwable: Throwable) {
+                        if (!failed) {
+                            failed = true
+                            result.completeExceptionally(throwable)
+                        }
+                    }
+
+                    override fun onComplete() {
+                        if (!failed) {
+                            result.complete(out.toByteArray())
+                        }
+                    }
+
+                    override fun getBody(): CompletionStage<ByteArray> = result
+                }
+            }
 
         val APPROVED_HASH_ALGO_OIDS: Set<String> = setOf(OID_SHA256, OID_SHA384, OID_SHA512)
         val APPROVED_QES_SIGN_ALGO_OIDS: Set<String> = setOf(
@@ -742,6 +1447,16 @@ class CscV2QtspClient(
             OID_RSA_SHA256,
             OID_RSA_SHA384,
             OID_RSA_SHA512,
+            OID_RSASSA_PSS,
+        )
+        val APPROVED_CMS_TIMESTAMP_SIGN_ALGO_OIDS: Set<String> = setOf(
+            OID_RSA_ENCRYPTION,
+            OID_RSA_SHA256,
+            OID_RSA_SHA384,
+            OID_RSA_SHA512,
+            OID_ECDSA_SHA256,
+            OID_ECDSA_SHA384,
+            OID_ECDSA_SHA512,
             OID_RSASSA_PSS,
         )
 
@@ -852,6 +1567,11 @@ internal object CscJson {
 
     private class Parser(private val src: String) {
         private var pos: Int = 0
+        private var depth: Int = 0
+
+        companion object {
+            private const val MAX_DEPTH: Int = 64
+        }
 
         fun parseRoot(): Any? {
             skipWhitespace()
@@ -879,52 +1599,71 @@ internal object CscJson {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            expect('{')
-            skipWhitespace()
-            val map = linkedMapOf<String, Any?>()
-            if (peek() == '}') {
-                pos++
-                return map
+            depth++
+            if (depth > MAX_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum $MAX_DEPTH")
             }
-            while (true) {
+            try {
+                expect('{')
                 skipWhitespace()
-                if (peek() != '"') throw IllegalArgumentException("Expected string key at index $pos")
-                val key = parseString()
-                skipWhitespace()
-                expect(':')
-                val value = parseValue()
-                map[key] = value
-                skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    '}' -> {
-                        pos++
-                        return map
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or '}' in object at index $pos")
+                val map = linkedMapOf<String, Any?>()
+                if (peek() == '}') {
+                    pos++
+                    return map
                 }
+                while (true) {
+                    skipWhitespace()
+                    if (peek() != '"') throw IllegalArgumentException("Expected string key at index $pos")
+                    val key = parseString()
+                    if (map.containsKey(key)) {
+                        throw IllegalArgumentException("Duplicate JSON object key '$key'")
+                    }
+                    skipWhitespace()
+                    expect(':')
+                    val value = parseValue()
+                    map[key] = value
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        '}' -> {
+                            pos++
+                            return map
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or '}' in object at index $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
         private fun parseArray(): List<Any?> {
-            expect('[')
-            skipWhitespace()
-            val list = mutableListOf<Any?>()
-            if (peek() == ']') {
-                pos++
-                return list
+            depth++
+            if (depth > MAX_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum $MAX_DEPTH")
             }
-            while (true) {
-                list.add(parseValue())
+            try {
+                expect('[')
                 skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    ']' -> {
-                        pos++
-                        return list
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or ']' in array at index $pos")
+                val list = mutableListOf<Any?>()
+                if (peek() == ']') {
+                    pos++
+                    return list
                 }
+                while (true) {
+                    list.add(parseValue())
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        ']' -> {
+                            pos++
+                            return list
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or ']' in array at index $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
@@ -949,6 +1688,9 @@ internal object CscJson {
                             'u' -> {
                                 if (pos + 4 > src.length) throw IllegalArgumentException("Invalid \\u escape")
                                 val hex = src.substring(pos, pos + 4)
+                                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                                    throw IllegalArgumentException("Invalid hex characters in \\u escape: '$hex'")
+                                }
                                 pos += 4
                                 sb.append(hex.toInt(16).toChar())
                             }
@@ -1000,7 +1742,14 @@ internal object CscJson {
                 while (pos < src.length && src[pos] in '0'..'9') pos++
             }
             val token = src.substring(start, pos)
-            return if (isFloat) token.toDouble() else token.toLong()
+            if (isFloat) {
+                val parsedDouble = token.toDouble()
+                if (!parsedDouble.isFinite()) {
+                    throw IllegalArgumentException("Non-finite JSON number: $token")
+                }
+                return parsedDouble
+            }
+            return token.toLong()
         }
 
         private fun skipWhitespace() {

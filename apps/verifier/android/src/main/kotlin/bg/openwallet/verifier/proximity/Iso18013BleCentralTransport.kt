@@ -18,6 +18,7 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
 import javax.crypto.Mac
@@ -90,6 +91,172 @@ object Iso18013BleCentralFramer {
             MessageDigest.isEqual(receivedIdent, expected)
         } finally {
             expected.fill(0)
+        }
+    }
+
+    /**
+     * Extracts `DeviceEngagement[1][1]` (`#6.24(bstr .cbor EDeviceKey)` raw CBOR bytes including
+     * Tag 24 `0xD8 0x18`) from an ISO/IEC 18013-5 §8.2.1 `DeviceEngagement` CBOR map.
+     */
+    fun extractEDeviceKeyBytes(deviceEngagementCbor: ByteArray): ByteArray {
+        require(deviceEngagementCbor.isNotEmpty()) { "DeviceEngagement CBOR must not be empty" }
+        val cursor = CborSliceCursor(deviceEngagementCbor)
+        val mapEntries = cursor.readHead(5)
+        repeat(mapEntries) {
+            val key = cursor.readIntOrSkip()
+            if (key == 1) {
+                val secLen = cursor.readHead(4)
+                require(secLen == 2) { "DeviceEngagement Security array must have 2 elements" }
+                val cipherSuite = cursor.readIntOrSkip()
+                require(cipherSuite == 1) { "Unsupported ISO 18013-5 cipher suite: $cipherSuite" }
+                val tagStart = cursor.position
+                val tagByte0 = cursor.peekByte()
+                require(tagByte0 == 0xD8) { "EDeviceKeyBytes must be CBOR Tag 24 (0xD8 0x18)" }
+                cursor.skipItem(0)
+                val tagEnd = cursor.position
+                val slice = deviceEngagementCbor.copyOfRange(tagStart, tagEnd)
+                require(slice.size >= 4 && slice[0] == 0xD8.toByte() && slice[1] == 0x18.toByte()) {
+                    "EDeviceKeyBytes missing Tag 24 prefix"
+                }
+                val innerMajor = (slice[2].toInt() and 0xFF) ushr 5
+                require(innerMajor == 2) { "EDeviceKeyBytes Tag 24 must wrap a CBOR byte string" }
+                return slice
+            } else {
+                cursor.skipItem(0)
+            }
+        }
+        throw IllegalArgumentException("DeviceEngagement CBOR missing Security field (key 1)")
+    }
+
+    /**
+     * Extracts the 128-bit BLE Peripheral Server Mode service UUID (`DeviceRetrievalMethods` entry
+     * with type `2` and option key `10`) from a `DeviceEngagement` CBOR map.
+     */
+    fun extractBleServiceUuid(deviceEngagementCbor: ByteArray): UUID {
+        require(deviceEngagementCbor.isNotEmpty()) { "DeviceEngagement CBOR must not be empty" }
+        val cursor = CborSliceCursor(deviceEngagementCbor)
+        val mapEntries = cursor.readHead(5)
+        repeat(mapEntries) {
+            val key = cursor.readIntOrSkip()
+            if (key == 2) {
+                val methodsCount = cursor.readHead(4)
+                repeat(methodsCount) {
+                    val methodLen = cursor.readHead(4)
+                    require(methodLen == 3) { "DeviceRetrievalMethod must have 3 elements" }
+                    val type = cursor.readIntOrSkip()
+                    val version = cursor.readIntOrSkip()
+                    if (type == 2 && version == 1) {
+                        val optCount = cursor.readHead(5)
+                        repeat(optCount) {
+                            val optKey = cursor.readIntOrSkip()
+                            if (optKey == 10) {
+                                val uuidBytes = cursor.readBytes()
+                                require(uuidBytes.size == 16) { "BLE service UUID must be 16 bytes" }
+                                val bb = ByteBuffer.wrap(uuidBytes)
+                                return UUID(bb.long, bb.long)
+                            } else {
+                                cursor.skipItem(0)
+                            }
+                        }
+                    } else {
+                        cursor.skipItem(0)
+                    }
+                }
+            } else {
+                cursor.skipItem(0)
+            }
+        }
+        throw IllegalArgumentException("DeviceEngagement CBOR missing BLE Peripheral Server Mode UUID (key 10)")
+    }
+
+    private class CborSliceCursor(private val source: ByteArray) {
+        var position: Int = 0
+            private set
+
+        fun peekByte(): Int {
+            require(position < source.size) { "Unexpected end of CBOR input" }
+            return source[position].toInt() and 0xFF
+        }
+
+        private fun nextByte(): Int = peekByte().also { position++ }
+
+        fun readHead(expectedMajor: Int): Int {
+            val head = nextByte()
+            require(head ushr 5 == expectedMajor) { "Unexpected CBOR major type" }
+            return readLength(head and 0x1F)
+        }
+
+        private fun readLength(ai: Int): Int = when (ai) {
+            in 0..23 -> ai
+            24 -> nextByte()
+            25 -> (nextByte() shl 8) or nextByte()
+            26 -> {
+                val len = ((nextByte().toLong() and 0xFFL) shl 24) or
+                    ((nextByte().toLong() and 0xFFL) shl 16) or
+                    ((nextByte().toLong() and 0xFFL) shl 8) or
+                    (nextByte().toLong() and 0xFFL)
+                require(len in 0L..MAX_MESSAGE_BYTES.toLong()) { "CBOR length out of bounds: $len" }
+                len.toInt()
+            }
+            else -> throw IllegalArgumentException("Unsupported CBOR additional info: $ai")
+        }
+
+        fun readIntOrSkip(): Int? {
+            val major = peekByte() ushr 5
+            return when (major) {
+                0 -> readHead(0)
+                1 -> -1 - readHead(1)
+                else -> {
+                    skipItem(0)
+                    null
+                }
+            }
+        }
+
+        fun readBytes(): ByteArray {
+            val len = readHead(2)
+            require(len in 0..(source.size - position)) { "Truncated CBOR byte string" }
+            return source.copyOfRange(position, position + len).also { position += len }
+        }
+
+        fun skipItem(depth: Int) {
+            require(depth <= 16) { "CBOR nesting too deep" }
+            val head = nextByte()
+            val major = head ushr 5
+            val ai = head and 0x1F
+            when (major) {
+                0, 1 -> readLength(ai)
+                2, 3 -> {
+                    val len = readLength(ai)
+                    require(len in 0..(source.size - position)) { "Truncated CBOR string" }
+                    position += len
+                }
+                4 -> {
+                    val count = readLength(ai)
+                    repeat(count) { skipItem(depth + 1) }
+                }
+                5 -> {
+                    val count = readLength(ai)
+                    repeat(count) {
+                        skipItem(depth + 1)
+                        skipItem(depth + 1)
+                    }
+                }
+                6 -> {
+                    readLength(ai)
+                    skipItem(depth + 1)
+                }
+                7 -> {
+                    when (ai) {
+                        in 0..23 -> Unit
+                        24 -> nextByte()
+                        25 -> repeat(2) { nextByte() }
+                        26 -> repeat(4) { nextByte() }
+                        27 -> repeat(8) { nextByte() }
+                        else -> throw IllegalArgumentException("Unsupported CBOR simple/float info: $ai")
+                    }
+                }
+            }
         }
     }
 
@@ -176,13 +343,16 @@ class Iso18013BleCentralTransport(
     private var server2ClientCharacteristic: BluetoothGattCharacteristic? = null
     private var scanning = false
     private var connecting = false
+    private var closed = false
+    private var awaitingStartAck = false
+    private var writeInFlight = false
     private var pendingDescriptorStep = 0
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val shouldConnect = synchronized(lock) {
-                if (connecting) {
+                if (closed || connecting) {
                     false
                 } else {
                     connecting = true
@@ -196,22 +366,36 @@ class Iso18013BleCentralTransport(
         }
 
         override fun onScanFailed(errorCode: Int) {
-            synchronized(lock) { scanning = false }
-            listener.onError(IllegalStateException("BLE scan failed with code $errorCode"))
+            val shouldNotify = synchronized(lock) {
+                scanning = false
+                !closed
+            }
+            if (shouldNotify) {
+                listener.onError(IllegalStateException("BLE scan failed with code $errorCode"))
+            }
         }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (synchronized(lock) { closed }) {
+                runCatching { gatt.disconnect(); gatt.close() }
+                return
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 close()
                 listener.onError(IllegalStateException("BLE GATT connection status $status"))
                 return
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                if (!gatt.requestMtu(Iso18013BleCentralFramer.MAX_ATT_PAYLOAD + 3)) {
-                    gatt.discoverServices()
+                try {
+                    if (!gatt.requestMtu(Iso18013BleCentralFramer.MAX_ATT_PAYLOAD + 3)) {
+                        gatt.discoverServices()
+                    }
+                } catch (error: SecurityException) {
+                    close()
+                    listener.onError(error)
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 close()
@@ -221,14 +405,21 @@ class Iso18013BleCentralTransport(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (synchronized(lock) { closed }) return
             if (status == BluetoothGatt.GATT_SUCCESS && mtu >= Iso18013BleCentralFramer.MIN_MTU) {
                 negotiatedMtu = mtu
             }
-            gatt.discoverServices()
+            try {
+                gatt.discoverServices()
+            } catch (error: SecurityException) {
+                close()
+                listener.onError(error)
+            }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (synchronized(lock) { closed }) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 close()
                 listener.onError(IllegalStateException("BLE service discovery failed with status $status"))
@@ -245,11 +436,19 @@ class Iso18013BleCentralTransport(
                 return
             }
             synchronized(lock) {
+                if (closed) return
                 stateCharacteristic = stateChar
                 client2ServerCharacteristic = c2sChar
                 server2ClientCharacteristic = s2cChar
             }
-            if (!gatt.readCharacteristic(identChar)) {
+            val readStarted = try {
+                gatt.readCharacteristic(identChar)
+            } catch (error: SecurityException) {
+                close()
+                listener.onError(error)
+                return
+            }
+            if (!readStarted) {
                 close()
                 listener.onError(IllegalStateException("Failed to initiate BLE Ident read"))
             }
@@ -280,19 +479,39 @@ class Iso18013BleCentralTransport(
 
         @SuppressLint("MissingPermission")
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (synchronized(lock) { closed }) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 close()
                 listener.onError(IllegalStateException("Failed to enable BLE notifications ($status)"))
                 return
             }
-            if (pendingDescriptorStep == 1) {
-                pendingDescriptorStep = 2
-                val s2c = synchronized(lock) { server2ClientCharacteristic } ?: return
+            val step = synchronized(lock) { pendingDescriptorStep }
+            if (step == 1) {
+                val s2c = synchronized(lock) {
+                    if (closed) null else {
+                        pendingDescriptorStep = 2
+                        server2ClientCharacteristic
+                    }
+                } ?: return
                 enableNotifications(gatt, s2c)
             } else {
-                val state = synchronized(lock) { stateCharacteristic } ?: return
-                writeCharacteristic(gatt, state, byteArrayOf(Iso18013BleCentralFramer.STATE_START))
-                listener.onConnected()
+                val state = synchronized(lock) {
+                    if (closed) null else {
+                        awaitingStartAck = true
+                        stateCharacteristic
+                    }
+                } ?: return
+                val writeStarted = try {
+                    writeCharacteristic(gatt, state, byteArrayOf(Iso18013BleCentralFramer.STATE_START))
+                } catch (error: SecurityException) {
+                    close()
+                    listener.onError(error)
+                    return
+                }
+                if (!writeStarted) {
+                    close()
+                    listener.onError(IllegalStateException("Failed to write ISO 18013-5 BLE STATE_START"))
+                }
             }
         }
 
@@ -302,14 +521,14 @@ class Iso18013BleCentralTransport(
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                close()
-                listener.onError(IllegalStateException("BLE characteristic write failed ($status)"))
-                return
-            }
-            if (characteristic.uuid == Iso18013BleCentralFramer.CLIENT2SERVER_UUID) {
-                drainNextChunk(gatt)
-            }
+            handleCharacteristicWriteComplete(
+                characteristicUuid = characteristic.uuid,
+                status = status,
+                writeNextChunk = { chunk ->
+                    val c2s = synchronized(lock) { client2ServerCharacteristic }
+                    c2s != null && writeCharacteristic(gatt, c2s, chunk)
+                },
+            )
         }
 
         override fun onCharacteristicChanged(
@@ -339,6 +558,7 @@ class Iso18013BleCentralTransport(
             ?: throw IllegalStateException("BluetoothLeScanner unavailable")
 
         synchronized(lock) {
+            check(!closed) { "BLE Central transport has already been closed" }
             scanner = leScanner
             scanning = true
             connecting = false
@@ -350,18 +570,30 @@ class Iso18013BleCentralTransport(
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        leScanner.startScan(listOf(filter), settings, scanCallback)
+        try {
+            leScanner.startScan(listOf(filter), settings, scanCallback)
+        } catch (error: SecurityException) {
+            close()
+            throw error
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun sendRequest(payload: ByteArray): Boolean {
-        val gatt = synchronized(lock) { bluetoothGatt } ?: return false
-        val chunks = Iso18013BleCentralFramer.chunk(payload, negotiatedMtu)
-        synchronized(lock) {
-            outgoingQueue.clear()
-            chunks.forEach(outgoingQueue::addLast)
+        val gatt = synchronized(lock) {
+            if (closed) return false
+            bluetoothGatt
+        } ?: return false
+        return try {
+            enqueueRequest(payload, negotiatedMtu) { chunk ->
+                val c2s = synchronized(lock) { client2ServerCharacteristic }
+                c2s != null && writeCharacteristic(gatt, c2s, chunk)
+            }
+        } catch (error: SecurityException) {
+            close()
+            listener.onError(error)
+            false
         }
-        return drainNextChunk(gatt)
     }
 
     @SuppressLint("MissingPermission")
@@ -371,6 +603,7 @@ class Iso18013BleCentralTransport(
         val stateChar: BluetoothGattCharacteristic?
         val wasScanning: Boolean
         synchronized(lock) {
+            closed = true
             currentScanner = scanner
             currentGatt = bluetoothGatt
             stateChar = stateCharacteristic
@@ -382,7 +615,13 @@ class Iso18013BleCentralTransport(
             server2ClientCharacteristic = null
             scanning = false
             connecting = false
-            outgoingQueue.clear()
+            awaitingStartAck = false
+            writeInFlight = false
+            pendingDescriptorStep = 0
+            negotiatedMtu = Iso18013BleCentralFramer.MIN_MTU
+            while (outgoingQueue.isNotEmpty()) {
+                outgoingQueue.removeFirst().fill(0)
+            }
             reassembler.reset()
         }
         if (wasScanning) {
@@ -398,8 +637,26 @@ class Iso18013BleCentralTransport(
 
     @SuppressLint("MissingPermission")
     private fun connectDevice(device: BluetoothDevice) {
-        val gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        synchronized(lock) { bluetoothGatt = gatt }
+        if (synchronized(lock) { closed }) return
+        val gatt = try {
+            device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (error: SecurityException) {
+            close()
+            listener.onError(error)
+            return
+        }
+        val shouldAbort = synchronized(lock) {
+            if (closed) {
+                true
+            } else {
+                bluetoothGatt = gatt
+                false
+            }
+        }
+        if (shouldAbort) {
+            runCatching { gatt?.disconnect() }
+            runCatching { gatt?.close() }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -410,38 +667,150 @@ class Iso18013BleCentralTransport(
         status: Int,
     ) {
         if (characteristic.uuid != Iso18013BleCentralFramer.IDENT_UUID) return
-        if (status != BluetoothGatt.GATT_SUCCESS || !MessageDigest.isEqual(value, expectedIdentBytes)) {
+        val identMatches = synchronized(lock) {
+            if (closed) return
+            status == BluetoothGatt.GATT_SUCCESS && MessageDigest.isEqual(value, expectedIdentBytes)
+        }
+        if (!identMatches) {
             close()
             listener.onError(SecurityException("ISO 18013-5 BLE Ident verification failed"))
             return
         }
-        pendingDescriptorStep = 1
-        val state = synchronized(lock) { stateCharacteristic } ?: return
+        val state = synchronized(lock) {
+            if (closed) null else {
+                pendingDescriptorStep = 1
+                stateCharacteristic
+            }
+        } ?: return
         enableNotifications(gatt, state)
     }
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private fun enableNotifications(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-        gatt.setCharacteristicNotification(characteristic, true)
-        val cccd = characteristic.getDescriptor(Iso18013BleCentralFramer.CCCD_UUID) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-        } else {
-            cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            gatt.writeDescriptor(cccd)
+        val registered = try {
+            gatt.setCharacteristicNotification(characteristic, true)
+        } catch (error: SecurityException) {
+            close()
+            listener.onError(error)
+            return
+        }
+        if (!registered) {
+            close()
+            listener.onError(IllegalStateException("Failed to register local BLE notification callback"))
+            return
+        }
+        val cccd = characteristic.getDescriptor(Iso18013BleCentralFramer.CCCD_UUID)
+        if (cccd == null) {
+            close()
+            listener.onError(IllegalStateException("Missing CCCD descriptor on BLE characteristic ${characteristic.uuid}"))
+            return
+        }
+        val started = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
+            } else {
+                cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                gatt.writeDescriptor(cccd)
+            }
+        } catch (error: SecurityException) {
+            close()
+            listener.onError(error)
+            return
+        }
+        if (!started) {
+            close()
+            listener.onError(IllegalStateException("Failed to write BLE CCCD descriptor"))
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun drainNextChunk(gatt: BluetoothGatt): Boolean {
-        val next: ByteArray
-        val c2s: BluetoothGattCharacteristic
-        synchronized(lock) {
-            next = outgoingQueue.removeFirstOrNull() ?: return true
-            c2s = client2ServerCharacteristic ?: return false
+    internal fun markAwaitingStartAckForTest() {
+        synchronized(lock) { awaitingStartAck = true }
+    }
+
+    internal fun enqueueRequest(
+        payload: ByteArray,
+        mtu: Int = negotiatedMtu,
+        writeFirstChunk: (ByteArray) -> Boolean,
+    ): Boolean {
+        val chunks = Iso18013BleCentralFramer.chunk(payload, mtu)
+        val firstChunk: ByteArray = synchronized(lock) {
+            if (closed || writeInFlight || outgoingQueue.isNotEmpty()) {
+                return false
+            }
+            chunks.forEach(outgoingQueue::addLast)
+            writeInFlight = true
+            outgoingQueue.removeFirst()
         }
-        return writeCharacteristic(gatt, c2s, next)
+        val sent = try {
+            writeFirstChunk(firstChunk)
+        } finally {
+            firstChunk.fill(0)
+        }
+        if (!sent) {
+            synchronized(lock) {
+                while (outgoingQueue.isNotEmpty()) {
+                    outgoingQueue.removeFirst().fill(0)
+                }
+                writeInFlight = false
+            }
+            return false
+        }
+        return true
+    }
+
+    internal fun handleCharacteristicWriteComplete(
+        characteristicUuid: UUID,
+        status: Int,
+        writeNextChunk: (ByteArray) -> Boolean,
+    ) {
+        if (synchronized(lock) { closed }) return
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            close()
+            listener.onError(IllegalStateException("BLE characteristic write failed ($status)"))
+            return
+        }
+        when (characteristicUuid) {
+            Iso18013BleCentralFramer.STATE_UUID -> {
+                val notifyConnected = synchronized(lock) {
+                    if (awaitingStartAck && !closed) {
+                        awaitingStartAck = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (notifyConnected) {
+                    listener.onConnected()
+                }
+            }
+            Iso18013BleCentralFramer.CLIENT2SERVER_UUID -> {
+                val nextChunk = synchronized(lock) {
+                    if (closed) {
+                        null
+                    } else {
+                        val next = outgoingQueue.removeFirstOrNull()
+                        if (next == null) {
+                            writeInFlight = false
+                        }
+                        next
+                    }
+                } ?: return
+                val sent = try {
+                    writeNextChunk(nextChunk)
+                } catch (error: SecurityException) {
+                    close()
+                    listener.onError(error)
+                    return
+                } finally {
+                    nextChunk.fill(0)
+                }
+                if (!sent) {
+                    close()
+                    listener.onError(IllegalStateException("Failed to write queued BLE Client2Server chunk"))
+                }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -463,6 +832,7 @@ class Iso18013BleCentralTransport(
     }
 
     private fun handleIncomingNotification(uuid: UUID, value: ByteArray) {
+        if (synchronized(lock) { closed }) return
         when (uuid) {
             Iso18013BleCentralFramer.STATE_UUID -> {
                 if (value.singleOrNull() == Iso18013BleCentralFramer.STATE_END) {

@@ -9,5 +9,10 @@
         <string>applinks:wallet.bg-open-wallet.test?mode=developer</string>
         <string>webcredentials:selfcare.bg-open-wallet.test?mode=developer</string>
     </array>
+    <key>com.apple.developer.nfc.readersession.formats</key>
+    <array>
+        <string>NDEF</string>
+        <string>TAG</string>
+    </array>
 </dict>
 </plist>

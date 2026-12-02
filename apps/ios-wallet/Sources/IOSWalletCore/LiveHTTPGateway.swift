@@ -180,7 +180,7 @@ public protocol LivePresentationAuthorizer: Sendable {
 }
 
 /// Live transport is injected so the app can enforce its anchors-only URLSession policy.
-public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
+public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let transport: any WalletHTTPTransport
     private let catalogue: CatalogueAdmission?
     private let authorizer: (any LivePresentationAuthorizer)?

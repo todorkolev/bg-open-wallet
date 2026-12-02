@@ -64,6 +64,7 @@ internal class AttestationService(
     private val issuanceLock = ReentrantLock()
 
     fun runId(): String = runId
+    fun minimumKeyAssurance(): AttestationKeyAssurance = minimumKeyAssurance
     fun nonceEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.nonceEndpointTemplate, runId)
     fun credentialEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.credentialEndpointTemplate, runId)
 
@@ -229,11 +230,190 @@ internal class AttestationService(
     internal fun nonceCount(): Int = store.nonceCount()
     internal fun dpopReplayCount(): Int = store.dpopReplayCount()
 
+    internal data class AuthenticatedExtendedCredential(
+        val subject: String,
+        val accessTokenJti: String,
+        val holderDeviceKey: PublicJwk,
+        val kaStatus: UpstreamStatus,
+    )
+
+    internal fun authenticateExtendedCredentialRequest(
+        requestRunId: String,
+        endpoint: String,
+        expectedScope: String,
+        accessTokenCompact: String,
+        dpopCompact: String,
+        proofCompact: String,
+    ): AuthenticatedExtendedCredential {
+        issuanceLock.lockInterruptibly()
+        try {
+            requireLive()
+            if (requestRunId != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
+            val now = clock.instant()
+            val token = verifyExtendedAccessToken(accessTokenCompact, expectedScope, now)
+            val dpop = try {
+                verifyDpop(dpopCompact, accessTokenCompact, endpoint, token.dpopJkt, now)
+            } catch (_: ProtocolFailure) {
+                throw ProtocolFailure(FailureReason.WRONG_ATH)
+            }
+            // Persist DPoP replay reservation before proof verification / issuance.
+            store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, now)
+
+            val verifiedProof = verifySingleKeyProof(proofCompact, now)
+            // Verify live KA status (and WIA status when bound on the access token) before consuming nonce / signing.
+            upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
+            if (token.wiaDigest != null) {
+                val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
+                validateUpstreamStatus(wiaStatus, "wia", now)
+                upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
+            }
+            store.consumeSingleUseNonce(verifiedProof.nonce, now)
+            return AuthenticatedExtendedCredential(
+                subject = token.subject,
+                accessTokenJti = token.jti,
+                holderDeviceKey = verifiedProof.key,
+                kaStatus = verifiedProof.kaStatus,
+            )
+        } finally {
+            issuanceLock.unlock()
+        }
+    }
+
     private data class VerifiedDpop(val jkt: String, val jti: String, val expiresAt: Instant)
     private data class VerifiedGrant(val jti: String, val expiresAt: Instant, val wiaDigest: String, val kaDigest: String, val keySetDigest: String)
     private data class VerifiedAccessToken(
         val jti: String, val epochId: String, val dpopJkt: String, val expiresAt: Instant,
     )
+    private data class VerifiedExtendedAccessToken(
+        val jti: String,
+        val subject: String,
+        val epochId: String,
+        val dpopJkt: String,
+        val expiresAt: Instant,
+        val wiaDigest: String?,
+    )
+    private data class VerifiedSingleKeyProof(
+        val key: PublicJwk,
+        val nonce: String,
+        val kaDigest: String,
+        val proofExpiresAt: Instant,
+        val kaStatus: UpstreamStatus,
+    )
+
+    private fun verifyExtendedAccessToken(
+        compact: String,
+        expectedScope: String,
+        now: Instant,
+    ): VerifiedExtendedAccessToken {
+        val jws = try {
+            Jose.decode(compact, projectWire = true)
+        } catch (_: ProtocolFailure) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        Jose.exact(jws.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_ATH)
+        val requiredClaims = setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id", "scope", "sub")
+        val presentedClaims = jws.payload.propertyNames().toSet()
+        if (!presentedClaims.containsAll(requiredClaims) ||
+            !presentedClaims.all { it in requiredClaims || it == "wia_sha256" }
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        if (jws.header["typ"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.accessTokenType ||
+            jws.header["kid"].requireText(FailureReason.WRONG_ATH) != deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenSigner)
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        Jose.verify(jws, accessTokenSigner, FailureReason.WRONG_ATH)
+        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_ATH)
+        val expiresAt = jws.payload["exp"].requireEpochInstant(FailureReason.WRONG_ATH)
+        if (issuedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt) ||
+            expiresAt.isAfter(minOf(issuedAt.plusSeconds(CanonicalAttestationProfile.accessTokenTtlSeconds), teardown))
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        val audience = jws.payload["aud"]
+        val audienceAccepted = audience.isArray &&
+            (0 until audience.size()).map { audience[it].requireText(FailureReason.WRONG_ATH) } == CanonicalAttestationProfile.accessTokenAudience
+        val cnf = jws.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+        Jose.exact(cnf, setOf("jkt"), FailureReason.WRONG_ATH)
+        val jkt = cnf["jkt"].requireText(FailureReason.WRONG_ATH)
+        val subject = jws.payload["sub"].requireText(FailureReason.WRONG_ATH)
+        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_ATH)
+        val epochId = jws.payload["epoch_id"].requireText(FailureReason.WRONG_ATH)
+        if (!audienceAccepted ||
+            jws.payload["iss"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.pidIssuer ||
+            jws.payload["scope"].requireText(FailureReason.WRONG_ATH) != expectedScope ||
+            jws.payload["profile_id"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.profileId ||
+            jws.payload["run_id"].requireText(FailureReason.WRONG_ATH) != runId ||
+            jkt.isBlank() || subject.isBlank() || !isB64(jti, 16) || epochId.isBlank()
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        val wiaDigest = jws.payload["wia_sha256"]?.requireText(FailureReason.WRONG_ATH)?.also {
+            if (!it.matches(Regex("[0-9a-f]{64}"))) throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        return VerifiedExtendedAccessToken(jti, subject, epochId, jkt, expiresAt, wiaDigest)
+    }
+
+    private fun verifySingleKeyProof(compact: String, now: Instant): VerifiedSingleKeyProof {
+        val proof = Jose.decode(compact)
+        Jose.exact(proof.header, CanonicalAttestationProfile.proofHeaderFields, FailureReason.WRONG_HEADER)
+        Jose.exact(proof.payload, CanonicalAttestationProfile.proofPayloadFields, FailureReason.WRONG_BODY)
+        if (proof.header["typ"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.proofType ||
+            proof.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.issuer
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        }
+        val proofKey = PublicJwk.from(proof.header["jwk"])
+        Jose.verify(proof, proofKey.publicKey())
+        val kaCompact = proof.header["key_attestation"].requireText(FailureReason.WRONG_HEADER)
+        val ka = Jose.decode(kaCompact)
+        Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
+        Jose.exact(
+            ka.payload,
+            setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"),
+            FailureReason.WRONG_BODY,
+        )
+        if (ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalAttestationProfile.kaType) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]))
+        val keysNode = ka.payload["attested_keys"]
+        if (!keysNode.isArray || keysNode.size() != 1) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val attestedKey = PublicJwk.from(keysNode[0]).also { it.publicKey() }
+        if (attestedKey != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
+        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) || decodeBase64Url(nonce).size != 32) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
+        val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val kaExpires = ka.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
+        val proofIssued = proof.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+        if (kaIssued.isBefore(now.minusSeconds(60)) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
+            kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
+        if (!satisfiesKeyAssurance(ka.payload["key_storage"], minimumKeyAssurance) ||
+            !satisfiesKeyAssurance(ka.payload["user_authentication"], minimumKeyAssurance)
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (ka.payload["certification"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.kaCertificationUri) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val status = parseStatus(ka.payload["key_storage_status"], runId)
+        if (!status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
+        return VerifiedSingleKeyProof(
+            key = proofKey,
+            nonce = nonce,
+            kaDigest = sha256Hex(kaCompact.toByteArray(StandardCharsets.US_ASCII)),
+            proofExpiresAt = minOf(proofIssued.plusSeconds(60), kaExpires),
+            kaStatus = status,
+        )
+    }
 
     private fun verifyAccessToken(compact: String, now: Instant): VerifiedAccessToken {
         val jws = Jose.decode(compact, projectWire = true)

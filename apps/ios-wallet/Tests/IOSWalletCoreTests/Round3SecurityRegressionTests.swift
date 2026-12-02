@@ -250,7 +250,7 @@ import Testing
     #expect(incremental.contains("/Label (\(highNote)) /Annots [5 0 R] >>"))
 }
 
-// MARK: - MOB-11: LiveSyntheticHTTPGateway trims OWS around `;` in Content-Type
+// MARK: - MOB-11: LiveWalletHTTPGateway trims OWS around `;` in Content-Type
 
 private final class ContentTypeTransportFixture: WalletHTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -267,7 +267,7 @@ private final class ContentTypeTransportFixture: WalletHTTPTransport, @unchecked
 
 @Test func mob11LiveGatewayTrimsContentTypeWhitespaceAroundSemicolon() async throws {
     let transport = ContentTypeTransportFixture("application/json ; charset=utf-8")
-    let gateway = LiveSyntheticHTTPGateway(transport: transport)
+    let gateway = LiveWalletHTTPGateway(transport: transport)
     _ = try await gateway.issuerMetadata(.pid)
 
     transport.setContentType("  APPLICATION/JSON ;charset=utf-8 ")

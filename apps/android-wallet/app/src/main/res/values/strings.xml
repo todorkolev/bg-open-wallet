@@ -624,4 +624,18 @@
     <string name="full_peer_camera_scanning">Camera scanning for engagement QR…</string>
     <string name="full_peer_camera_unavailable">Camera unavailable on this device</string>
     <string name="full_peer_qr_scanned">QR engagement code detected</string>
+    <string name="full_peer_scanned_mdoc">In-person engagement detected</string>
+    <string name="full_peer_scanned_openid4vp">Online verification request detected</string>
+    <string name="full_peer_scanned_client">Verifier</string>
+    <string name="full_peer_scanned_dismiss">Clear scanned request</string>
+    <string name="full_peer_qr_unavailable">Unable to render QR code for this payload</string>
+    <string name="full_peer_incoming_title">Incoming sharing request</string>
+    <string name="full_peer_incoming_confirm_subtitle">Confirm with your device biometrics or screen lock before sharing.</string>
+    <string name="full_peer_incoming_reader">Requester</string>
+    <string name="full_peer_incoming_auth_status">Reader verification</string>
+    <string name="full_peer_incoming_reader_verified">Verified reader</string>
+    <string name="full_peer_incoming_reader_unverified">Unauthenticated reader</string>
+    <string name="full_peer_incoming_unverified_reader">Unverified nearby verifier</string>
+    <string name="full_peer_incoming_doctype">Document type</string>
+    <string name="full_peer_incoming_consent_hint">Review the requested details. Nothing is shared until you choose Allow.</string>
 </resources>

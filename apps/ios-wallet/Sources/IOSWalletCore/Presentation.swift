@@ -452,15 +452,36 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     private let lock = NSLock()
     private var consumed = false
     public let encodedDeviceEngagement: Data
+    public let eDeviceKeyBytes: Data
     public let qrURI: String
     public let bleServiceUUID: String
     public var walletSessionPublicKey: WalletECPublicKey { walletSessionKey.publicKey }
+    public var isConsumed: Bool { lock.withLock { consumed } }
 
-    private init(key: WalletECDSAKey, engagement: Data, uuid: String) {
+    private init(key: WalletECDSAKey, engagement: Data, eDeviceKeyBytes: Data, uuid: String) {
         walletSessionKey = key
         encodedDeviceEngagement = engagement
+        self.eDeviceKeyBytes = eDeviceKeyBytes
         qrURI = "mdoc:\(WalletEncoding.base64URL(engagement))"
         bleServiceUUID = uuid
+    }
+
+    /// ISO/IEC 18013-5 §9.1.5.1 NFC static handover CBOR: `[HandoverSelectMessage, null]`.
+    public static func nfcStaticHandoverCBOR(handoverSelectMessage: Data) throws -> Data {
+        try requireContract(!handoverSelectMessage.isEmpty, "HandoverSelectMessage must not be empty")
+        return CborEncoding.array(CborEncoding.bytes(handoverSelectMessage), CborEncoding.null)
+    }
+
+    /// Encodes ISO/IEC 18013-5 §9.1.1.4 `SessionEstablishment` CBOR map.
+    public static func encodeSessionEstablishment(
+        readerSessionPublicKey: WalletECPublicKey,
+        encryptedData: Data
+    ) throws -> Data {
+        try requireContract(!encryptedData.isEmpty, "SessionEstablishment data must not be empty")
+        return CborEncoding.map([
+            (CborEncoding.text("eReaderKey"), mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey)))),
+            (CborEncoding.text("data"), CborEncoding.bytes(encryptedData)),
+        ])
     }
 
     public static func start() throws -> WalletOwnedMdocEngagement {
@@ -472,11 +493,12 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
             (CborEncoding.integer(1), mdocCBORBoolean(false)),
             (CborEncoding.integer(10), CborEncoding.bytes(uuidBytes)),
         ])
+        let eDeviceKey = mdocTag24(CborEncoding.bytes(try mdocCoseKey(key.publicKey)))
         let engagement = CborEncoding.map([
             (CborEncoding.integer(0), CborEncoding.text(deviceEngagementVersion)),
             (CborEncoding.integer(1), CborEncoding.array(
                 CborEncoding.integer(Int64(cipherSuite)),
-                mdocTag24(CborEncoding.bytes(try mdocCoseKey(key.publicKey)))
+                eDeviceKey
             )),
             (CborEncoding.integer(2), CborEncoding.array(
                 CborEncoding.array(
@@ -484,20 +506,35 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
                 )
             )),
         ])
-        return WalletOwnedMdocEngagement(key: key, engagement: engagement, uuid: uuid.uuidString.lowercased())
+        return WalletOwnedMdocEngagement(
+            key: key,
+            engagement: engagement,
+            eDeviceKeyBytes: eDeviceKey,
+            uuid: uuid.uuidString.lowercased()
+        )
     }
 
-    public func establish(readerSessionPublicKey: WalletECPublicKey) throws -> EstablishedMdocSession {
+    public func establish(
+        readerSessionPublicKey: WalletECPublicKey,
+        handoverCBOR: Data? = nil
+    ) throws -> EstablishedMdocSession {
         try requireContract(
             readerSessionPublicKey.spkiDER != walletSessionKey.publicKey.spkiDER,
             "reader and wallet session keys are not distinct")
+        let handover: Data
+        if let handoverCBOR {
+            try requireContract(!handoverCBOR.isEmpty, "handover CBOR must not be empty")
+            handover = handoverCBOR
+        } else {
+            handover = CborEncoding.null
+        }
         try lock.withLock {
             try requireContract(!consumed, "device engagement was already consumed")
             consumed = true
         }
         let readerKeyBytes = mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey)))
         let transcript = CborEncoding.array(
-            mdocTag24(CborEncoding.bytes(encodedDeviceEngagement)), readerKeyBytes, CborEncoding.null)
+            mdocTag24(CborEncoding.bytes(encodedDeviceEngagement)), readerKeyBytes, handover)
         var secret = try WalletECDSA.sharedSecret(
             privateKey: walletSessionKey, peerPublicKey: readerSessionPublicKey)
         defer { secret.resetBytes(in: secret.indices) }
@@ -507,6 +544,122 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
             skDevice: mdocHKDF(inputKey: secret, salt: salt, info: Data("SKDevice".utf8)),
             skReader: mdocHKDF(inputKey: secret, salt: salt, info: Data("SKReader".utf8)))
     }
+
+    /// Opens an incoming ISO/IEC 18013-5 `SessionEstablishment` CBOR message, decrypts the reader's
+    /// `DeviceRequest` with `SKReader`, and returns a pending consent session WITHOUT releasing any
+    /// credential or transmitting `SessionData` until the user explicitly taps Allow.
+    public func openIncomingSessionEstablishment(
+        _ sessionEstablishmentCBOR: Data,
+        handoverCBOR: Data? = nil
+    ) throws -> IncomingMdocSessionRequest {
+        var parsed = try parseMdocSessionEstablishment(sessionEstablishmentCBOR)
+        defer { parsed.encryptedData.resetBytes(in: parsed.encryptedData.indices) }
+        let session = try establish(readerSessionPublicKey: parsed.readerPublicKey, handoverCBOR: handoverCBOR)
+        do {
+            var plaintextRequest = try session.decryptReaderCiphertext(parsed.encryptedData)
+            defer { plaintextRequest.resetBytes(in: plaintextRequest.indices) }
+            let parsedRequest = try parseMdocDeviceRequest(plaintextRequest)
+            return IncomingMdocSessionRequest(session: session, parsedRequest: parsedRequest)
+        } catch {
+            session.close()
+            throw error
+        }
+    }
+
+    /// Convenience synchronous `SessionEstablishment` handler for tests.
+    public func handleIncomingSessionEstablishment(
+        _ sessionEstablishmentCBOR: Data,
+        handoverCBOR: Data? = nil,
+        buildDeviceResponse: (ParsedMdocDeviceRequest, Data) throws -> Data
+    ) throws -> Data {
+        let pending = try openIncomingSessionEstablishment(sessionEstablishmentCBOR, handoverCBOR: handoverCBOR)
+        defer { pending.close() }
+        var responsePlaintext = try buildDeviceResponse(pending.parsedRequest, pending.sessionTranscript)
+        defer { responsePlaintext.resetBytes(in: responsePlaintext.indices) }
+        return try pending.encryptResponse(responsePlaintext)
+    }
+}
+
+public struct ParsedMdocDeviceRequest: Equatable, Sendable {
+    public let version: String
+    public let docType: String
+    public let requestedElements: [String: [String]]
+    public let readerAuthPresent: Bool
+    public let readerAuthVerified: Bool
+
+    public var allElementIdentifiers: [String] {
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for ns in requestedElements.keys.sorted() {
+            for elem in requestedElements[ns] ?? [] where seen.insert(elem).inserted {
+                ordered.append(elem)
+            }
+        }
+        return ordered
+    }
+}
+
+public final class IncomingMdocSessionRequest: @unchecked Sendable {
+    public let parsedRequest: ParsedMdocDeviceRequest
+    private let session: EstablishedMdocSession
+
+    public var sessionTranscript: Data { session.sessionTranscript }
+
+    init(session: EstablishedMdocSession, parsedRequest: ParsedMdocDeviceRequest) {
+        self.session = session
+        self.parsedRequest = parsedRequest
+    }
+
+    public func encryptResponse(_ deviceResponse: Data) throws -> Data {
+        try session.encryptDeviceResponse(deviceResponse).encoded
+    }
+
+    /// Builds an ISO/IEC 18013-5 §8.3.2.1.2.2 `DeviceResponse` with a real detached ES256
+    /// `COSE_Sign1` `deviceSignature` over `DeviceAuthenticationBytes`. Fails closed if signing
+    /// throws or returns anything other than a 64-byte raw P1363 signature (never emits `deviceAuth: {}`).
+    public func buildSignedDeviceResponse(
+        issuerSigned: Data,
+        signDeviceAuth: (Data) throws -> Data
+    ) throws -> Data {
+        try requireContract(!issuerSigned.isEmpty, "issuerSigned is absent")
+        let deviceNameSpacesBytes = CborEncoding.tag(24, CborEncoding.bytes(CborEncoding.map([])))
+        let deviceAuthBytes = CborEncoding.tag(
+            24,
+            CborEncoding.bytes(
+                CborEncoding.array(
+                    CborEncoding.text("DeviceAuthentication"),
+                    sessionTranscript,
+                    CborEncoding.text(parsedRequest.docType),
+                    deviceNameSpacesBytes
+                )
+            )
+        )
+        let deviceSignature = try CoseSign1.signDetached(deviceAuthBytes, signRaw: signDeviceAuth)
+        return CborEncoding.map([
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("documents"), CborEncoding.array(
+                CborEncoding.map([
+                    (CborEncoding.text("docType"), CborEncoding.text(parsedRequest.docType)),
+                    (CborEncoding.text("issuerSigned"), issuerSigned),
+                    (CborEncoding.text("deviceSigned"), CborEncoding.map([
+                        (CborEncoding.text("nameSpaces"), deviceNameSpacesBytes),
+                        (CborEncoding.text("deviceAuth"), CborEncoding.map([
+                            (CborEncoding.text("deviceSignature"), deviceSignature),
+                        ])),
+                    ])),
+                ])
+            )),
+            (CborEncoding.text("status"), CborEncoding.integer(Int64(ProximityPresentationClient.deviceResponseStatus))),
+        ])
+    }
+
+    public func close() {
+        session.close()
+    }
+
+    deinit {
+        session.close()
+    }
 }
 
 public struct MdocEncryptedSessionData: Sendable {
@@ -515,17 +668,23 @@ public struct MdocEncryptedSessionData: Sendable {
     public let status: Int?
 }
 
-public final class EstablishedMdocSession {
+public final class EstablishedMdocSession: @unchecked Sendable {
     public static let sessionKeyBits = 256
     public static let authenticationTagBits = 128
     public static let countersStartAt = 1
     public static let finalSessionStatus = 20
 
-    public let sessionTranscript: Data
+    public static func encodeSessionTermination() -> Data {
+        CborEncoding.map([(CborEncoding.text("status"), CborEncoding.integer(Int64(finalSessionStatus)))])
+    }
+
+    private let lock = NSLock()
+    public private(set) var sessionTranscript: Data
     private var deviceKey: Data
     private var readerKey: Data
     private var readerUsed = false
     private var deviceUsed = false
+    private var closed = false
 
     fileprivate init(transcript: Data, skDevice: Data, skReader: Data) throws {
         try requireContract(
@@ -536,27 +695,78 @@ public final class EstablishedMdocSession {
         readerKey = skReader
     }
 
+    public func close() {
+        lock.withLock {
+            guard !closed else { return }
+            closed = true
+            deviceKey.resetBytes(in: deviceKey.indices)
+            readerKey.resetBytes(in: readerKey.indices)
+            sessionTranscript.resetBytes(in: sessionTranscript.indices)
+        }
+    }
+
     deinit {
-        deviceKey.resetBytes(in: deviceKey.indices)
-        readerKey.resetBytes(in: readerKey.indices)
+        close()
     }
 
     /// Synthetic reader-to-wallet SessionData for the one permitted request.
     public func encryptReaderRequest(_ deviceRequest: Data) throws -> MdocEncryptedSessionData {
-        try requireContract(!readerUsed, "reader SessionData counter was already consumed")
-        try requireContract(!deviceRequest.isEmpty, "DeviceRequest is absent")
-        readerUsed = true
-        return try sessionData(key: readerKey, direction: 0, plaintext: deviceRequest, status: nil)
+        try lock.withLock {
+            try requireContract(!closed, "Session is closed")
+            try requireContract(!readerUsed, "reader SessionData counter was already consumed")
+            try requireContract(!deviceRequest.isEmpty, "DeviceRequest is absent")
+            readerUsed = true
+            return try sessionData(key: readerKey, direction: 0, plaintext: deviceRequest, status: nil)
+        }
+    }
+
+    /// Decrypts the reader's AES-256-GCM ciphertext using `SKReader` (direction 0, counter 1).
+    public func decryptReaderCiphertext(_ ciphertextAndTag: Data) throws -> Data {
+        try lock.withLock {
+            try requireContract(!closed, "Session is closed")
+            try requireContract(!readerUsed, "reader SessionData counter was already consumed")
+            let tagLength = Self.authenticationTagBits / 8
+            try requireContract(ciphertextAndTag.count > tagLength, "Reader ciphertext is too short")
+            readerUsed = true
+            let split = ciphertextAndTag.count - tagLength
+            let ciphertext = Data(ciphertextAndTag.prefix(split))
+            let tag = Data(ciphertextAndTag.suffix(tagLength))
+            let nonce = mdocUInt32(0) + mdocUInt32(0) + mdocUInt32(UInt32(Self.countersStartAt))
+            return try WalletCrypto.aesGCMDecrypt(
+                key: readerKey, iv: nonce, aad: Data(), ciphertext: ciphertext, tag: tag
+            )
+        }
+    }
+
+    /// Decrypts the holder's AES-256-GCM ciphertext using `SKDevice` (direction 1, counter 1).
+    public func decryptDeviceCiphertext(_ ciphertextAndTag: Data) throws -> Data {
+        try lock.withLock {
+            try requireContract(!closed, "Session is closed")
+            try requireContract(!deviceUsed, "device SessionData counter was already consumed")
+            let tagLength = Self.authenticationTagBits / 8
+            try requireContract(ciphertextAndTag.count > tagLength, "Device ciphertext is too short")
+            deviceUsed = true
+            let split = ciphertextAndTag.count - tagLength
+            let ciphertext = Data(ciphertextAndTag.prefix(split))
+            let tag = Data(ciphertextAndTag.suffix(tagLength))
+            let nonce = mdocUInt32(0) + mdocUInt32(1) + mdocUInt32(UInt32(Self.countersStartAt))
+            return try WalletCrypto.aesGCMDecrypt(
+                key: deviceKey, iv: nonce, aad: Data(), ciphertext: ciphertext, tag: tag
+            )
+        }
     }
 
     /// Wallet-to-reader final SessionData carrying the encrypted DeviceResponse and status 20.
     public func encryptDeviceResponse(_ deviceResponse: Data) throws -> MdocEncryptedSessionData {
-        try requireContract(!deviceUsed, "device SessionData counter was already consumed")
-        try requireContract(!deviceResponse.isEmpty, "DeviceResponse is absent")
-        deviceUsed = true
-        return try sessionData(
-            key: deviceKey, direction: 1, plaintext: deviceResponse,
-            status: Self.finalSessionStatus)
+        try lock.withLock {
+            try requireContract(!closed, "Session is closed")
+            try requireContract(!deviceUsed, "device SessionData counter was already consumed")
+            try requireContract(!deviceResponse.isEmpty, "DeviceResponse is absent")
+            deviceUsed = true
+            return try sessionData(
+                key: deviceKey, direction: 1, plaintext: deviceResponse,
+                status: Self.finalSessionStatus)
+        }
     }
 
     private func sessionData(key: Data, direction: UInt32, plaintext: Data, status: Int?) throws
@@ -576,6 +786,288 @@ public final class EstablishedMdocSession {
             encoded = CborEncoding.map([(CborEncoding.text("data"), CborEncoding.bytes(sealed))])
         }
         return MdocEncryptedSessionData(encoded: encoded, ciphertextAndTag: sealed, status: status)
+    }
+}
+
+private struct ParsedMdocSessionEstablishment {
+    let readerPublicKey: WalletECPublicKey
+    var encryptedData: Data
+}
+
+private func parseMdocSessionEstablishment(_ data: Data) throws -> ParsedMdocSessionEstablishment {
+    var cursor = MdocCBORCursor(data)
+    let count = try cursor.readHead(major: 5)
+    try requireContract(count == 2, "SessionEstablishment must be a 2-entry CBOR map")
+    var rawReaderKey: Data?
+    var encrypted: Data?
+    for _ in 0..<count {
+        let key = try cursor.readText()
+        switch key {
+        case "eReaderKey":
+            try requireContract(rawReaderKey == nil, "Duplicate eReaderKey")
+            rawReaderKey = try cursor.readTag24Bytes()
+        case "data":
+            try requireContract(encrypted == nil, "Duplicate data")
+            encrypted = try cursor.readBytes()
+        default:
+            throw WalletContractError.rejected("Unexpected SessionEstablishment key")
+        }
+    }
+    try cursor.requireEnd()
+    guard let keyBytes = rawReaderKey, let cipherBytes = encrypted, !cipherBytes.isEmpty else {
+        throw WalletContractError.rejected("SessionEstablishment missing required fields")
+    }
+    let publicKey = try decodeMdocCoseP256PublicKey(keyBytes)
+    return ParsedMdocSessionEstablishment(readerPublicKey: publicKey, encryptedData: cipherBytes)
+}
+
+private func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicKey {
+    var cursor = MdocCBORCursor(data)
+    let count = try cursor.readHead(major: 5)
+    try requireContract(count == 4, "COSE_Key must have 4 entries")
+    var kty: Int64?
+    var crv: Int64?
+    var x: Data?
+    var y: Data?
+    for _ in 0..<count {
+        let key = try cursor.readInt()
+        switch key {
+        case 1: kty = try cursor.readInt()
+        case -1: crv = try cursor.readInt()
+        case -2: x = try cursor.readBytes()
+        case -3: y = try cursor.readBytes()
+        default: throw WalletContractError.rejected("Unexpected COSE_Key parameter")
+        }
+    }
+    try cursor.requireEnd()
+    guard kty == 2, crv == 1, let xBytes = x, let yBytes = y, xBytes.count == 32, yBytes.count == 32 else {
+        throw WalletContractError.rejected("COSE_Key must be EC2 P-256")
+    }
+    return try WalletECDSA.publicKey(x: xBytes, y: yBytes)
+}
+
+private func parseMdocDeviceRequest(_ data: Data) throws -> ParsedMdocDeviceRequest {
+    var cursor = MdocCBORCursor(data)
+    let top = try cursor.readStringMap()
+    guard let versionBytes = top["version"] else {
+        throw WalletContractError.rejected("DeviceRequest missing version")
+    }
+    var versionCursor = MdocCBORCursor(versionBytes)
+    let version = try versionCursor.readText()
+    try versionCursor.requireEnd()
+    try requireContract(version == "1.0", "Unsupported DeviceRequest version")
+
+    guard let docRequestsBytes = top["docRequests"] else {
+        throw WalletContractError.rejected("DeviceRequest missing docRequests")
+    }
+    var docRequestsCursor = MdocCBORCursor(docRequestsBytes)
+    let docRequests = try docRequestsCursor.readEncodedArray()
+    try requireContract(!docRequests.isEmpty, "DeviceRequest contains no docRequests")
+
+    var firstDocCursor = MdocCBORCursor(docRequests[0])
+    let firstDoc = try firstDocCursor.readStringMap()
+    guard let itemsTag24 = firstDoc["itemsRequest"] else {
+        throw WalletContractError.rejected("DocRequest missing itemsRequest")
+    }
+    var itemsTagCursor = MdocCBORCursor(itemsTag24)
+    let itemsCBOR = try itemsTagCursor.readTag24Bytes()
+    try itemsTagCursor.requireEnd()
+
+    var itemsCursor = MdocCBORCursor(itemsCBOR)
+    let itemsMap = try itemsCursor.readStringMap()
+    guard let docTypeBytes = itemsMap["docType"], let nsBytes = itemsMap["nameSpaces"] else {
+        throw WalletContractError.rejected("ItemsRequest missing docType or nameSpaces")
+    }
+    var docTypeCursor = MdocCBORCursor(docTypeBytes)
+    let docType = try docTypeCursor.readText()
+    try docTypeCursor.requireEnd()
+    try requireContract(!docType.isEmpty, "ItemsRequest docType must not be empty")
+
+    var nsCursor = MdocCBORCursor(nsBytes)
+    let nsMap = try nsCursor.readStringMap()
+    var requestedElements: [String: [String]] = [:]
+    for (ns, elementsBytes) in nsMap {
+        var elemCursor = MdocCBORCursor(elementsBytes)
+        let elemMap = try elemCursor.readStringMap()
+        var names: [String] = []
+        for (elemName, flagBytes) in elemMap {
+            var flagCursor = MdocCBORCursor(flagBytes)
+            _ = try flagCursor.readBool()
+            try flagCursor.requireEnd()
+            names.append(elemName)
+        }
+        requestedElements[ns] = names.sorted()
+    }
+    let readerAuthPresent = firstDoc["readerAuth"] != nil
+    return ParsedMdocDeviceRequest(
+        version: version,
+        docType: docType,
+        requestedElements: requestedElements,
+        readerAuthPresent: readerAuthPresent,
+        readerAuthVerified: false
+    )
+}
+
+private struct MdocCBORCursor {
+    private let bytes: [UInt8]
+    private var offset = 0
+
+    init(_ data: Data) {
+        self.bytes = Array(data)
+    }
+
+    mutating func readTag24Bytes() throws -> Data {
+        let tag = try readHead(major: 6)
+        try requireContract(tag == 24, "Expected CBOR Tag 24")
+        return try readBytes()
+    }
+
+    mutating func readHead(major expectedMajor: UInt8) throws -> Int {
+        let head = try next()
+        try requireContract((head >> 5) == expectedMajor, "Unexpected CBOR major type")
+        return try readLength(ai: head & 0x1F)
+    }
+
+    mutating func readInt() throws -> Int64 {
+        let head = try peek()
+        let major = head >> 5
+        if major == 0 {
+            return Int64(try readHead(major: 0))
+        } else if major == 1 {
+            return -1 - Int64(try readHead(major: 1))
+        }
+        throw WalletContractError.rejected("Expected CBOR integer")
+    }
+
+    mutating func readBytes() throws -> Data {
+        let len = try readHead(major: 2)
+        try requireContract(len >= 0 && offset + len <= bytes.count, "Truncated CBOR byte string")
+        let slice = Data(bytes[offset..<(offset + len)])
+        offset += len
+        return slice
+    }
+
+    mutating func readText() throws -> String {
+        let len = try readHead(major: 3)
+        try requireContract(len >= 0 && offset + len <= bytes.count, "Truncated CBOR text string")
+        let slice = Data(bytes[offset..<(offset + len)])
+        offset += len
+        guard let text = String(data: slice, encoding: .utf8) else {
+            throw WalletContractError.rejected("Invalid UTF-8 in CBOR text")
+        }
+        return text
+    }
+
+    mutating func readBool() throws -> Bool {
+        let b = try next()
+        if b == 0xF4 { return false }
+        if b == 0xF5 { return true }
+        throw WalletContractError.rejected("Expected CBOR boolean")
+    }
+
+    mutating func readEncodedArray() throws -> [Data] {
+        let count = try readHead(major: 4)
+        try requireContract(count >= 0 && count <= 64, "CBOR array length out of bounds")
+        var items: [Data] = []
+        items.reserveCapacity(count)
+        for _ in 0..<count {
+            items.append(try readEncoded())
+        }
+        try requireEnd()
+        return items
+    }
+
+    mutating func readStringMap() throws -> [String: Data] {
+        let count = try readHead(major: 5)
+        try requireContract(count >= 0 && count <= 64, "CBOR map length out of bounds")
+        var map: [String: Data] = [:]
+        for _ in 0..<count {
+            let key = try readText()
+            try requireContract(map[key] == nil, "Duplicate CBOR map key")
+            map[key] = try readEncoded()
+        }
+        try requireEnd()
+        return map
+    }
+
+    mutating func readEncoded() throws -> Data {
+        let start = offset
+        try skipItem(depth: 0)
+        return Data(bytes[start..<offset])
+    }
+
+    func requireEnd() throws {
+        try requireContract(offset == bytes.count, "Trailing CBOR bytes")
+    }
+
+    private mutating func skipItem(depth: Int) throws {
+        try requireContract(depth <= 12, "CBOR nesting depth exceeded")
+        let head = try next()
+        let major = head >> 5
+        let ai = head & 0x1F
+        switch major {
+        case 0, 1:
+            _ = try readLength(ai: ai)
+        case 2, 3:
+            let len = try readLength(ai: ai)
+            try requireContract(len >= 0 && offset + len <= bytes.count, "Truncated CBOR string")
+            offset += len
+        case 4:
+            let count = try readLength(ai: ai)
+            for _ in 0..<count { try skipItem(depth: depth + 1) }
+        case 5:
+            let count = try readLength(ai: ai)
+            for _ in 0..<count {
+                try skipItem(depth: depth + 1)
+                try skipItem(depth: depth + 1)
+            }
+        case 6:
+            _ = try readLength(ai: ai)
+            try skipItem(depth: depth + 1)
+        case 7:
+            switch ai {
+            case 0...23: break
+            case 24: _ = try next()
+            case 25: for _ in 0..<2 { _ = try next() }
+            case 26: for _ in 0..<4 { _ = try next() }
+            case 27: for _ in 0..<8 { _ = try next() }
+            default: throw WalletContractError.rejected("Unsupported CBOR simple value")
+            }
+        default:
+            throw WalletContractError.rejected("Unsupported CBOR major type")
+        }
+    }
+
+    private mutating func readLength(ai: UInt8) throws -> Int {
+        switch ai {
+        case 0...23: return Int(ai)
+        case 24: return Int(try next())
+        case 25:
+            let hi = Int(try next())
+            let lo = Int(try next())
+            return (hi << 8) | lo
+        case 26:
+            let b0 = UInt64(try next())
+            let b1 = UInt64(try next())
+            let b2 = UInt64(try next())
+            let b3 = UInt64(try next())
+            let value = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+            try requireContract(value <= UInt64(Iso18013BleConstants.maxMessageBytes), "CBOR length out of bounds")
+            return Int(value)
+        default:
+            throw WalletContractError.rejected("Unsupported CBOR additional info")
+        }
+    }
+
+    private func peek() throws -> UInt8 {
+        try requireContract(offset < bytes.count, "Truncated CBOR")
+        return bytes[offset]
+    }
+
+    private mutating func next() throws -> UInt8 {
+        let value = try peek()
+        offset += 1
+        return value
     }
 }
 

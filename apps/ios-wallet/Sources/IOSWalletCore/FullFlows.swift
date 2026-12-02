@@ -138,6 +138,30 @@ public enum PeerTrust: String, CaseIterable, Sendable { case current, untrusted,
 public struct PeerEngagement: Equatable, Sendable {
     public let qrURI: String
     public let expires: Date
+    public let bleServiceUUID: String?
+    public let eDeviceKeyBytes: Data?
+    public let mdocEngagement: WalletOwnedMdocEngagement?
+
+    public init(
+        qrURI: String,
+        expires: Date,
+        bleServiceUUID: String? = nil,
+        eDeviceKeyBytes: Data? = nil,
+        mdocEngagement: WalletOwnedMdocEngagement? = nil
+    ) {
+        self.qrURI = qrURI
+        self.expires = expires
+        self.bleServiceUUID = bleServiceUUID
+        self.eDeviceKeyBytes = eDeviceKeyBytes
+        self.mdocEngagement = mdocEngagement
+    }
+
+    public static func == (lhs: PeerEngagement, rhs: PeerEngagement) -> Bool {
+        lhs.qrURI == rhs.qrURI &&
+            lhs.expires == rhs.expires &&
+            lhs.bleServiceUUID == rhs.bleServiceUUID &&
+            lhs.eDeviceKeyBytes == rhs.eDeviceKeyBytes
+    }
 }
 
 public struct PeerDisclosure: Equatable, Sendable {
@@ -197,7 +221,13 @@ struct PeerFlow {
         let engagement = try WalletOwnedMdocEngagement.start()
         let expiry = now.addingTimeInterval(120)
         holder = (engagement, expiry)
-        return PeerEngagement(qrURI: engagement.qrURI, expires: expiry)
+        return PeerEngagement(
+            qrURI: engagement.qrURI,
+            expires: expiry,
+            bleServiceUUID: engagement.bleServiceUUID,
+            eDeviceKeyBytes: engagement.eDeviceKeyBytes,
+            mdocEngagement: engagement
+        )
     }
 
     mutating func authorize(qrURI: String, trust: PeerTrust, consent: Bool, clock: () -> Date,

@@ -6,18 +6,6 @@ terraform {
       source  = "hashicorp/aws"
       version = "5.84.0"
     }
-    kubernetes = {
-      source  = "hashicorp/kubernetes"
-      version = "2.35.1"
-    }
-    helm = {
-      source  = "hashicorp/helm"
-      version = "2.17.0"
-    }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "4.0.6"
-    }
     random = {
       source  = "hashicorp/random"
       version = "3.6.3"

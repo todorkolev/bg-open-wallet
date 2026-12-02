@@ -33,8 +33,10 @@ class VerifierPrivacyTest {
 
     @Test fun theDiagnosticOracleDetectsEachCanaryWhenAnEventIsMutated() {
         val records = mutableListOf<LocalDiagnosticRecord>()
-        VerifierDiagnostics(37, records::add).admit(VerifierDiagnostics.HealthCode.EXCHANGE_COMPLETED)
+        VerifierDiagnostics(37, admitRecord = records::add).admit(VerifierDiagnostics.HealthCode.EXCHANGE_COMPLETED)
         val control = records.single()
+        assertEquals(VerifierDiagnostics.DEFAULT_PROFILE_ID, control.profileId)
+        assertFalse(control.buildId.contains("synthetic", ignoreCase = true))
         checkDiagnosticSurface(control)
         canaries.forEach { canary ->
             assertThrows(AssertionError::class.java) { checkDiagnosticSurface(control.copy(rawMessage = canary)) }
@@ -74,19 +76,30 @@ class VerifierPrivacyTest {
         val androidNs = "http://schemas.android.com/apk/res/android"
         val toolsNs = "http://schemas.android.com/tools"
         val nodes = manifestDoc.getElementsByTagName("uses-permission")
-        val declaredPermissions = (0 until nodes.length)
+        val declaredPermissionElements = (0 until nodes.length)
             .map { nodes.item(it) as org.w3c.dom.Element }
             .filter { it.getAttributeNS(toolsNs, "node") != "remove" }
-            .map { it.getAttributeNS(androidNs, "name") }
+        val declaredPermissions = declaredPermissionElements.map { it.getAttributeNS(androidNs, "name") }
         assertEquals(
             listOf(
                 "android.permission.CAMERA",
                 "android.permission.NFC",
+                "android.permission.BLUETOOTH",
+                "android.permission.BLUETOOTH_ADMIN",
+                "android.permission.ACCESS_FINE_LOCATION",
                 "android.permission.BLUETOOTH_SCAN",
                 "android.permission.BLUETOOTH_CONNECT",
             ),
             declaredPermissions,
         )
+        for (legacyPerm in setOf(
+            "android.permission.BLUETOOTH",
+            "android.permission.BLUETOOTH_ADMIN",
+            "android.permission.ACCESS_FINE_LOCATION",
+        )) {
+            val element = declaredPermissionElements.single { it.getAttributeNS(androidNs, "name") == legacyPerm }
+            assertEquals("30", element.getAttributeNS(androidNs, "maxSdkVersion"))
+        }
         assertFalse(manifest.contains("android.permission.INTERNET"))
         for (path in listOf("xml/backup_rules.xml", "xml/data_extraction_rules.xml")) {
             val rules = sources.resolve("res/$path").readText()

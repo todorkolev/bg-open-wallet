@@ -222,7 +222,7 @@ internal object X509Certificates {
     }
 }
 
-internal object CborEncoding {
+object CborEncoding {
     fun array(vararg values: ByteArray): ByteArray = major(4, values.size.toLong()) + DerEncoding.join(*values)
     fun map(vararg pairs: Pair<ByteArray, ByteArray>): ByteArray =
         major(5, pairs.size.toLong()) + pairs.fold(ByteArray(0)) { bytes, pair -> bytes + pair.first + pair.second }

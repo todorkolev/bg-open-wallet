@@ -194,8 +194,9 @@ private fun ac2BuildRuntimeTopology() {
         )
     }
 
-    DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
+    DisabledCapabilitiesOracle.inspectAllSettings(ROOT)
     DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(ROOT)
+    DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(ROOT)
     DisabledCapabilitiesOracle.inspectVerificationMetadata(Files.readString(ROOT.resolve("gradle/verification-metadata.xml")))
 
     val compositionSource = Files.readString(
@@ -320,12 +321,12 @@ private fun ac3TransparencyPreservation() {
 }
 
 private fun ac4EntryPointAbsence() {
-    val androidSources = sourceFiles(ROOT.resolve("apps/android-wallet/src/main/kotlin"), ".kt")
+    val androidSources = DisabledCapabilitiesOracle.androidWalletSources(ROOT)
     val iosSources = sourceFiles(ROOT.resolve("apps/ios-wallet"), ".swift")
     DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(androidSources, iosSources)
     val settings = Files.readString(ROOT.resolve("settings.gradle.kts"))
-    DisabledCapabilitiesOracle.inspectSettings(settings)
-    val includes = Regex("include\\(\"([^\"]+)\"\\)").findAll(code(settings)).map { it.groupValues[1] }.toSet()
+    DisabledCapabilitiesOracle.inspectAllSettings(ROOT)
+    val includes = DisabledCapabilitiesOracle.settingsIncludes(settings)
     checkThat(":app-ios" !in includes && ":ios-wallet" !in includes, "iOS wallet is compiled by Gradle")
     checkThat(System.getProperty("java.class.path").split(System.getProperty("path.separator")).none { it.endsWith(".swift") || "apps/ios-wallet" in it }, "Swift entered the JVM harness")
 
@@ -464,11 +465,75 @@ private fun mutationLoadBearing() {
     }
 
     val settings = Files.readString(settingsPath)
-    DisabledCapabilitiesOracle.inspectSettings(settings)
+    DisabledCapabilitiesOracle.inspectAllSettings(ROOT)
     expectRed("AC2_QTSP_SETTINGS_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-qtsp-runtime\")\n")
     }
+    expectRed("AC2_QTSP_ARBITRARY_SETTINGS_PROJECT_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":qtsp-worker\")\n")
+    }
+    expectRed("AC2_CSC_SETTINGS_PROJECT_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-csc\")\n")
+    }
+    expectRed("AC2_QSEAL_SETTINGS_PROJECT_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":svc-qseal\")\n")
+    }
+    expectRed("AC2_SETTINGS_MULTIARG_MULTILINE_INCLUDE_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\n    \":svc-status\",\n    \":adp-qtsp-runtime\",\n)\n",
+        )
+    }
+    expectRed("AC2_SETTINGS_INCLUDE_BUILD_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nincludeBuild(\"adapters/qtsp\")\n")
+    }
+    expectRed("AC2_SETTINGS_QUALIFIED_SETTINGS_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nsettings.include(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_QUALIFIED_THIS_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nthis.include(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_QUALIFIED_SETTINGS_INCLUDE_BUILD_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nsettings.includeBuild(\"adapters/qtsp\")\n")
+    }
+    expectRed("AC2_SETTINGS_QUALIFIED_THIS_INCLUDE_BUILD_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nthis.includeBuild(\"adapters/qtsp\")\n")
+    }
+    val walletStandaloneSettings = Files.readString(ROOT.resolve("apps/android-wallet/app/settings.gradle.kts"))
+    val verifierStandaloneSettings = Files.readString(ROOT.resolve("apps/verifier/android/settings.gradle.kts"))
+    DisabledCapabilitiesOracle.inspectSettings(walletStandaloneSettings, allowRootAdmittedProjects = false)
+    DisabledCapabilitiesOracle.inspectSettings(verifierStandaloneSettings, allowRootAdmittedProjects = false)
+    expectRed("AC2_STANDALONE_ANDROID_WALLET_SETTINGS_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            walletStandaloneSettings + "\ninclude(\":wallet-core\", \":adp-qtsp\")\n",
+            allowRootAdmittedProjects = false,
+        )
+    }
+    expectRed("AC2_STANDALONE_ANDROID_VERIFIER_SETTINGS_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            verifierStandaloneSettings + "\nincludeBuild(\"../../../adapters/qtsp\")\n",
+            allowRootAdmittedProjects = false,
+        )
+    }
     DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-support\")\n")
+    DisabledCapabilitiesOracle.inspectSettings(settings + "\notherHelper.include(\":adp-qtsp-runtime\")\n")
+
+    val qtspBuildSource = Files.readString(ROOT.resolve("adapters/qtsp/build.gradle.kts"))
+    DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource)
+    expectRed("AC2_QTSP_BUILD_APPLICATION_PLUGIN_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource.replace("plugins {\n    base\n}", "plugins {\n    application\n}"),
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_RUNTIME_MAINCLASS_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\napplication {\n    mainClass.set(\"bg.openwallet.adapters.qtsp.ServerKt\")\n}\n",
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_JAVAEXEC_RUNTIME_MAINCLASS_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\nval runServer by tasks.registering(JavaExec::class) {\n    mainClass.set(\"bg.openwallet.adapters.qtsp.MainKt\")\n}\n",
+        )
+    }
 
     val verificationMetadata = Files.readString(verificationMetadataPath)
     DisabledCapabilitiesOracle.inspectVerificationMetadata(verificationMetadata)
@@ -501,14 +566,60 @@ private fun mutationLoadBearing() {
         )
     }
 
-    val android = sourceFiles(androidRoot, ".kt")
+    val androidCore = sourceFiles(androidRoot, ".kt")
+    val android = DisabledCapabilitiesOracle.androidWalletSources(ROOT)
     val ios = sourceFiles(iosRoot, ".swift")
     DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(android, ios)
     expectRed("AC4_ANDROID_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_ANDROID_APP_MAIN_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "app-main/bg/openwallet/wallet/WalletApp.kt"
+                sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_ANDROID_APP_PRODUCTION_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "app-production/bg/openwallet/wallet/ProductionWalletEntrypoint.kt"
+                sources[path] = sources.getValue(path) + "\nfun launchQtspFlow() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_ANDROID_WALLET_CORE_MAIN_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "wallet-core-main/bg/openwallet/androidwallet/WalletWireJson.kt"
+                sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_ANDROID_APP_SYNTHETIC_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "app-synthetic/bg/openwallet/wallet/WalletGatewayFactory.kt"
+                sources[path] = sources.getValue(path) + "\nfun launchQtspFlow() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_ANDROID_URL_LITERAL_COMMENT_BYPASS_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nval u = \"https://wallet.egov.bg\"; fun qualifiedSigningIntent() = Unit\n"
             },
             ios,
         )
@@ -535,7 +646,7 @@ private fun mutationLoadBearing() {
     expectRed("AC7_E2E_SELECTED_IOS_PAYMENT_ADDITION_RED") {
         DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
             DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
-                android,
+                androidCore,
                 ios.toMutableMap().also { sources ->
                     val path = "Sources/IOSWalletCore/Domain.swift"
                     sources[path] = sources.getValue(path) + "\npublic func paymentSigningIntent() {}\n"
@@ -624,6 +735,68 @@ private fun mutationLoadBearing() {
         DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot)
         Files.createDirectories(futureRoot.resolve("integration/qes/qtsp-adapter"))
         expectRed("AC4_FUTURE_ADAPTER_DIRECTORY_RED") { DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot) }
+
+        val depRoot = scratch.resolve("qtsp-isolation")
+        Files.createDirectories(depRoot.resolve("adapters/qtsp/src/main/kotlin/bg/openwallet/adapters/qtsp"))
+        Files.writeString(
+            depRoot.resolve("adapters/qtsp/src/main/kotlin/bg/openwallet/adapters/qtsp/Client.kt"),
+            "package bg.openwallet.adapters.qtsp\nclass Client\n",
+        )
+        Files.createDirectories(depRoot.resolve("services/wallet-provider/src/main/kotlin/bg/openwallet/walletprovider"))
+        val wpBuild = depRoot.resolve("services/wallet-provider/build.gradle.kts")
+        val wpSource = depRoot.resolve("services/wallet-provider/src/main/kotlin/bg/openwallet/walletprovider/App.kt")
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":adp-qtsp\")) }\n")
+        expectRed("AC2_QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "val repo = \"https://wallet.egov.bg\"; dependencies { implementation(project(\":adp-qtsp\")) }\n")
+        expectRed("AC2_QTSP_URL_LITERAL_COMMENT_BYPASS_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "dependencies { implementation(projects.adpQtsp) }\n")
+        expectRed("AC2_QTSP_TYPESAFE_ACCESSOR_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "val q = rootProject.file(\"adapters/qtsp/build/classes/main\")\n")
+        expectRed("AC2_QTSP_PATH_REFERENCE_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+
+        val buildLogicConvention = depRoot.resolve("build-logic/src/main/kotlin/bgow.qtsp-leak.gradle.kts")
+        Files.createDirectories(buildLogicConvention.parent)
+        Files.writeString(buildLogicConvention, "dependencies { add(\"implementation\", project(\":adp-qtsp\")) }\n")
+        expectRed("AC2_QTSP_BUILD_LOGIC_GRADLE_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(buildLogicConvention)
+
+        val versionsToml = depRoot.resolve("gradle/libs.versions.toml")
+        Files.createDirectories(versionsToml.parent)
+        Files.writeString(versionsToml, "[libraries]\nqtsp = { module = \"bg.openwallet:adp-qtsp\", version = \"1.0\" }\n")
+        expectRed("AC2_QTSP_TOML_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(versionsToml)
+
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nimport bg.openwallet.adapters.qtsp.Client\nclass App\n")
+        expectRed("AC2_QTSP_IMPORT_OUTSIDE_ADAPTER_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nfun f() = bg.openwallet.adapters.qtsp.Client()\n")
+        expectRed("AC2_QTSP_QUALIFIED_REF_OUTSIDE_ADAPTER_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.adapters.qtsp\nclass SpoofedCaller\n")
+        expectRed("AC2_QTSP_PACKAGE_SPOOF_OUTSIDE_ADAPTER_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
     } finally {
         deleteTree(scratch)
         Files.deleteIfExists(scratchRoot)

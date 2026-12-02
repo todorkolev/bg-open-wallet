@@ -456,3 +456,11 @@
 "rp.host.carRental" = "Наем на автомобили в ЕС";
 "rp.host.egov" = "Портал за електронни услуги";
 "rp.host.euHealthcare" = "Спешна медицинска помощ в ЕС";
+"peer.radio.ready" = "Bluetooth е готов за споделяне наблизо";
+"peer.radio.connected" = "Свързано е устройство наблизо";
+"peer.radio.unavailable" = "Bluetooth е недостъпен · QR кодът е готов";
+"peer.incoming.title" = "Входяща заявка за споделяне";
+"peer.incoming.reader" = "Заявител";
+"peer.incoming.unverified" = "Непроверен проверяващ наблизо";
+"peer.incoming.attributes" = "Поискани данни";
+"peer.incoming.hint" = "Нищо не се споделя, докато не изберете Разреши.";

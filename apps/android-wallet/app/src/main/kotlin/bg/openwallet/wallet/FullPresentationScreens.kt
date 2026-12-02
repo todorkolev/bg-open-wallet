@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.wallet.gateway.*
 import bg.openwallet.wallet.net.ConnectionMode
+import bg.openwallet.wallet.proximity.ParsedEngagementUri
 import bg.openwallet.wallet.proximity.ProximityUiHost
 import bg.openwallet.wallet.proximity.RadioChannelStatus
 import bg.openwallet.wallet.zkp.PredicateProofDetails
@@ -55,9 +56,14 @@ internal fun PeerScreen(
     actions: FullActions,
     state: PeerFlowState,
     proximityHost: ProximityUiHost = ProximityUiHost.NoOp,
+    signingPrompt: PlatformSigningPrompt? = null,
 ) {
+    val context = LocalContext.current
     val engagement = state.uri
+    val pendingIncoming = state.pendingIncomingRequest
     val radioState by proximityHost.radioState.collectAsState()
+    val confirmTitle = stringResource(R.string.full_peer_incoming_title)
+    val confirmSubtitle = stringResource(R.string.full_peer_incoming_confirm_subtitle)
     DisposableEffect(Unit) {
         onDispose {
             proximityHost.onStopPresentation()
@@ -89,7 +95,7 @@ internal fun PeerScreen(
                             proximityHost.onStopQrScan()
                         } else {
                             proximityHost.onTriggerQrScan { parsed ->
-                                state.uri = parsed.rawUri
+                                state.scannedEngagement = parsed
                             }
                         }
                     }
@@ -101,6 +107,27 @@ internal fun PeerScreen(
                         BodyText(R.string.full_peer_radio_permission_required)
                     } else if (radioState.scannedUri != null) {
                         BodyText(R.string.full_peer_qr_scanned)
+                    }
+                    when (val scanned = state.scannedEngagement) {
+                        is ParsedEngagementUri.MdocDeviceEngagement -> {
+                            InfoGroup(Modifier.testTag("peer_scanned_mdoc")) {
+                                SectionHeading(R.string.full_peer_scanned_mdoc)
+                                BodyText(R.string.full_peer_qr_scanned)
+                                ActionButton(R.string.full_peer_scanned_dismiss, "peer_scanned_dismiss", !actions.busy, secondary = true) {
+                                    state.scannedEngagement = null
+                                }
+                            }
+                        }
+                        is ParsedEngagementUri.OpenId4VpRequest -> {
+                            InfoGroup(Modifier.testTag("peer_scanned_openid4vp")) {
+                                SectionHeading(R.string.full_peer_scanned_openid4vp)
+                                InfoField(R.string.full_peer_scanned_client, scanned.clientId, "peer_scanned_client")
+                                ActionButton(R.string.full_peer_scanned_dismiss, "peer_scanned_dismiss", !actions.busy, secondary = true) {
+                                    state.scannedEngagement = null
+                                }
+                            }
+                        }
+                        null -> Unit
                     }
                     if (SYNTHETIC_UI) ActionButton(R.string.full_peer_verifier, "peer_verifier", !actions.busy, secondary = true) {
                         state.result = null
@@ -118,7 +145,40 @@ internal fun PeerScreen(
                     }
                 }
             }
-            if (engagement != null) {
+            if (pendingIncoming != null) {
+                InfoGroup(Modifier.testTag("peer_incoming_request")) {
+                    SectionHeading(R.string.full_peer_incoming_title)
+                    InfoField(
+                        R.string.full_peer_incoming_reader,
+                        if (pendingIncoming.readerAuthVerified && !pendingIncoming.readerIdentity.isNullOrBlank()) {
+                            pendingIncoming.readerIdentity
+                        } else {
+                            stringResource(R.string.full_peer_incoming_unverified_reader)
+                        },
+                        "peer_incoming_reader",
+                    )
+                    InfoField(
+                        R.string.full_peer_incoming_auth_status,
+                        stringResource(
+                            if (pendingIncoming.readerAuthVerified) {
+                                R.string.full_peer_incoming_reader_verified
+                            } else {
+                                R.string.full_peer_incoming_reader_unverified
+                            },
+                        ),
+                        "peer_incoming_auth_status",
+                    )
+                    InfoField(R.string.full_peer_incoming_doctype, pendingIncoming.docType, "peer_incoming_doctype")
+                    InfoField(
+                        R.string.claims_heading,
+                        pendingIncoming.allElementIdentifiers.joinToString(", ").ifBlank {
+                            stringResource(R.string.claim_age)
+                        },
+                        "peer_incoming_attributes",
+                    )
+                    BodyText(R.string.full_peer_incoming_consent_hint)
+                }
+            } else if (engagement != null) {
                 InfoGroup {
                     InfoField(R.string.full_peer_role, stringResource(R.string.full_peer_verifier_role))
                     InfoField(R.string.consent_purpose, stringResource(R.string.full_peer_purpose))
@@ -162,16 +222,43 @@ internal fun PeerScreen(
                 }
             }
         }
-        if (engagement != null) EqualDecision("peer", !actions.busy, true,
+        if (pendingIncoming != null) EqualDecision("peer_incoming", !actions.busy, true,
             onDeny = {
                 state.uri = null
                 state.engagement = null
+                state.pendingIncomingRequest = null
+                proximityHost.onDenyIncomingRequest {
+                    state.result = false
+                }
+            },
+            onAllow = {
+                val keyguard = context.getSystemService(KeyguardManager::class.java)
+                if (signingPrompt != null && keyguard?.isDeviceSecure == true) {
+                    signingPrompt.authenticateDevice(confirmTitle, confirmSubtitle) { outcome ->
+                        if (outcome is DeviceAuthOutcome.Authenticated) {
+                            proximityHost.onApproveIncomingRequest { shared ->
+                                state.result = shared
+                            }
+                        }
+                    }
+                } else {
+                    proximityHost.onApproveIncomingRequest { shared ->
+                        state.result = shared
+                    }
+                }
+            },
+        ) else if (engagement != null) EqualDecision("peer", !actions.busy, true,
+            onDeny = {
+                state.uri = null
+                state.engagement = null
+                state.pendingIncomingRequest = null
                 proximityHost.onStopPresentation()
                 actions.run({ state.result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, false) }
             },
             onAllow = {
                 state.uri = null
                 state.engagement = null
+                state.pendingIncomingRequest = null
                 proximityHost.onStopPresentation()
                 actions.run({ state.result = it }) { authorizePeerHolder(engagement, PeerTrust.CURRENT, true) }
             },
@@ -181,7 +268,11 @@ internal fun PeerScreen(
 
 @Composable
 private fun QrPresentation(uri: String, modifier: Modifier) {
-    val matrix = remember(uri) { EngagementQr.encode(uri) }
+    val matrix = remember(uri) { runCatching { EngagementQr.encode(uri) }.getOrNull() }
+    if (matrix == null) {
+        BodyText(R.string.full_peer_qr_unavailable)
+        return
+    }
     val description = stringResource(R.string.full_peer_qr)
     Canvas(modifier.sizeIn(maxWidth = 216.dp).fillMaxWidth().aspectRatio(1f).testTag("peer_mdoc_qr")
         .semantics { contentDescription = description }) {

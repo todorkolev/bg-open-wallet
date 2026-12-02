@@ -1,6 +1,8 @@
 {{- if .Values.global.ingress.enabled }}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
+{{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
+{{- $tlsSecret := required (printf "services.%s.ingress.tlsSecretName is required when ingress.exposed is true" $serviceName) $svc.ingress.tlsSecretName }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -13,33 +15,21 @@ metadata:
     cert-manager.io/cluster-issuer: {{ $.Values.global.ingress.clusterIssuer | quote }}
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/ssl-protocols: {{ printf "TLSv%s" $.Values.global.ingress.tlsMinVersion | quote }}
-    nginx.ingress.kubernetes.io/ssl-ciphers: {{ $.Values.global.ingress.tlsCipherSuites | quote }}
-    nginx.ingress.kubernetes.io/configuration-snippet: |
-      ssl_conf_command Ciphersuites {{ $.Values.global.ingress.tlsCipherSuites }};
-      add_header Strict-Transport-Security "max-age={{ $.Values.global.ingress.hstsMaxAge }}; includeSubDomains; preload" always;
-      add_header X-Content-Type-Options "nosniff" always;
-      add_header X-Frame-Options "DENY" always;
-      add_header Referrer-Policy "no-referrer" always;
-    nginx.ingress.kubernetes.io/hsts: "true"
-    nginx.ingress.kubernetes.io/hsts-max-age: {{ $.Values.global.ingress.hstsMaxAge | quote }}
-    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
-    nginx.ingress.kubernetes.io/hsts-preload: "true"
 spec:
   ingressClassName: {{ $.Values.global.ingress.className }}
   tls:
     - hosts:
-        - {{ $svc.ingress.host }}
-      secretName: {{ $svc.ingress.tlsSecretName }}
+        - {{ $host }}
+      secretName: {{ $tlsSecret }}
   rules:
-    - host: {{ $svc.ingress.host }}
+    - host: {{ $host }}
       http:
         paths:
           - path: {{ $svc.ingress.path | default "/" }}
             pathType: Prefix
             backend:
               service:
-                name: {{ $serviceName }}
+                name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) }}
                 port:
                   number: {{ $svc.port }}
 {{- end }}

@@ -10,6 +10,11 @@ import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
 import bg.openwallet.wallet.gateway.*
 import bg.openwallet.wallet.net.*
+import bg.openwallet.wallet.storage.EncryptedWalletStorage
+import java.io.File
+import java.security.KeyStore
+import java.security.Signature
+import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +33,30 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val historyExport = HistoryExportState()
     val rights = RightsFlowState()
     val fullActions = FullActions(this)
+    val pidBatchPool: PidBatchPool = openPidBatchPool(application)
     var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
         private set
+
+    fun <T> withSingleUsePidForPresentation(
+        now: Instant = Instant.now(),
+        block: (SingleUsePidInstance) -> T,
+    ): T? = if (pidBatchPool.remainingCount > 0) {
+        pidBatchPool.withNextForPresentation(now, block)
+    } else {
+        null
+    }
+
+    fun signDeviceAuthenticationWithAlias(keyAlias: String, deviceAuthenticationBytes: ByteArray): ByteArray? =
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val privateKey = ks.getKey(keyAlias, null) as? java.security.PrivateKey ?: return@runCatching null
+            val der = Signature.getInstance("SHA256withECDSA").run {
+                initSign(privateKey)
+                update(deviceAuthenticationBytes)
+                sign()
+            }
+            der
+        }.getOrNull()
 
     fun transition(next: WalletJourney) {
         val previous = (journey as? WalletJourney.Shared)?.result
@@ -172,6 +199,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         error = null
     }
 
+    fun reportError(@StringRes resId: Int) {
+        error = resId
+    }
+
     init { open() }
 
     fun open() {
@@ -249,6 +280,38 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         return true
     }
 
+}
+
+internal fun openPidBatchPool(
+    application: Application,
+    noBackupDir: File? = runCatching { application.noBackupFilesDir }.getOrNull(),
+    openStore: () -> PidBatchPoolStore = {
+        EncryptedPidBatchPoolStore(
+            EncryptedWalletStorage.android(application, "pid-batch-pool", "bgow.pid.batch.pool.key"),
+        )
+    },
+    onDestroyKeyAlias: (String) -> Unit = { alias ->
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+        }
+    },
+): PidBatchPool {
+    val vaultDir = noBackupDir?.let { File(it, "pid-batch-pool") }
+    val vaultExists = vaultDir != null &&
+        (File(vaultDir, "vault-v1").exists() || File(vaultDir, "vault-v1.bak").exists())
+    val store: PidBatchPoolStore? = try {
+        openStore()
+    } catch (error: Throwable) {
+        if (vaultExists) {
+            throw IllegalStateException("Encrypted PID batch pool vault exists on disk but failed to open", error)
+        }
+        if (noBackupDir != null) {
+            throw IllegalStateException("Encrypted PID batch pool store unavailable", error)
+        }
+        null
+    }
+    return PidBatchPool(store = store, onDestroyKeyAlias = onDestroyKeyAlias)
 }
 
 internal class ShellProjection(locale: WalletLocale) {

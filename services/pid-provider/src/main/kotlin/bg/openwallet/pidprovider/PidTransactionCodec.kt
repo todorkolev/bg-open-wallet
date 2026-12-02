@@ -70,6 +70,7 @@ data class Transaction(
     var unitInvalidationEvidenceDigest: String? = null,
     var requestUriExpiresAt: Instant? = null,
     var authorizationCodeExpiresAt: Instant? = null,
+    val batchIssuedFormats: MutableSet<PidConfiguration> = mutableSetOf(),
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
@@ -160,6 +161,7 @@ data class Transaction(
         node.set("credentialKaDigests", JSON.valueToTree(credentialKaDigests.toList()))
         node.set("poaKaDigests", JSON.valueToTree(poaKaDigests.toList()))
         node.set("poaMaterialDigests", JSON.valueToTree(poaMaterialDigests.toList()))
+        node.set("batchIssuedFormats", JSON.valueToTree(batchIssuedFormats.map { it.name }))
         activation?.let { node.set("activation", JSON.createObjectNode().put("requestId", it.requestId).put("challenge", it.challenge)
             .put("orderedPairDigest", it.orderedPairDigest).put("expiresAt", it.expiresAt.toString())) }
         receipt?.let { node.set("receipt", JSON.createObjectNode().put("receipt", it.receipt).put("activatedAt", it.activatedAt.toString())
@@ -235,6 +237,7 @@ data class Transaction(
             node["credentialKaDigests"]?.forEach { transaction.credentialKaDigests.add(it.asString()) }
             node["poaKaDigests"]?.forEach { transaction.poaKaDigests.add(it.asString()) }
             node["poaMaterialDigests"]?.forEach { transaction.poaMaterialDigests.add(it.asString()) }
+            node["batchIssuedFormats"]?.forEach { transaction.batchIssuedFormats.add(PidConfiguration.valueOf(it.asString())) }
             node["activation"]?.let { transaction.activation = ActivationChallenge(it["requestId"].asString(), it["challenge"].asString(), it["orderedPairDigest"].asString(), Instant.parse(it["expiresAt"].asString())) }
             node["receipt"]?.let { transaction.receipt = ActivationResult(it["receipt"].asString(), Instant.parse(it["activatedAt"].asString()), Instant.parse(it["expiresAt"].asString()), it["idempotent"].asBoolean()) }
             transaction.activationBinding = optional("activationBinding"); transaction.predecessorDisposition = optional("predecessorDisposition")

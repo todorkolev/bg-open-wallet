@@ -456,3 +456,11 @@
 "rp.host.carRental" = "EU Car Rental";
 "rp.host.egov" = "e-Government portal";
 "rp.host.euHealthcare" = "EU Emergency Clinic";
+"peer.radio.ready" = "Bluetooth ready for nearby sharing";
+"peer.radio.connected" = "Nearby device connected";
+"peer.radio.unavailable" = "Bluetooth unavailable · QR code ready";
+"peer.incoming.title" = "Incoming sharing request";
+"peer.incoming.reader" = "Requester";
+"peer.incoming.unverified" = "Unverified nearby verifier";
+"peer.incoming.attributes" = "Requested details";
+"peer.incoming.hint" = "Nothing is shared until you tap Allow.";

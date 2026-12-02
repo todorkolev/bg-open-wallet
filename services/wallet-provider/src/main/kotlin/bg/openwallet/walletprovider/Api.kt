@@ -276,14 +276,12 @@ fun Application.walletProviderApi(
                 val encoded = call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID")
                 val inner = BgowPad.decode(encoded, WALLET_ATTESTATION_BODY_BYTES)
                 val text = strictUtf8(inner)
+                val baseFields = setOf(
+                    "c_nonce", "credential_format", "issuance_process_id", "ordered_target_public_keys",
+                    "profile_id", "target_issuer", "device_evidence", "device_evidence_signature",
+                )
                 val request = try {
-                    parseRequestObject(
-                        text,
-                        setOf(
-                            "c_nonce", "credential_format", "issuance_process_id", "ordered_target_public_keys",
-                            "profile_id", "target_issuer", "device_evidence", "device_evidence_signature",
-                        ),
-                    )
+                    parseRequestObject(text, baseFields + "hardware_attestation", baseFields)
                 } catch (_: WalletProviderException) {
                     throw WalletProviderException("WUA_WIA_WIRE_INVALID")
                 }
@@ -298,16 +296,22 @@ fun Application.walletProviderApi(
                 } ?: throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
                 val kind = runCatching { IssuanceKind.valueOf(request.string("credential_format")) }.getOrNull()
                     ?: throw WalletProviderException("WUA_WIA_WIRE_INVALID")
-                val result = service.issue(
-                    IssueCommand(
-                        authorization, request.string("issuance_process_id"), kind, request.string("target_issuer"),
-                        request.string("c_nonce"), targetKeys, Encoding.sha256Hex(inner),
-                        TargetKeyDeviceEvidence(
-                            Encoding.decodeBase64Url(request.string("device_evidence")),
-                            Encoding.decodeBase64Url(request.string("device_evidence_signature")),
-                        ),
+                val command = IssueCommand(
+                    authorization, request.string("issuance_process_id"), kind, request.string("target_issuer"),
+                    request.string("c_nonce"), targetKeys, Encoding.sha256Hex(inner),
+                    TargetKeyDeviceEvidence(
+                        Encoding.decodeBase64Url(request.string("device_evidence")),
+                        Encoding.decodeBase64Url(request.string("device_evidence_signature")),
                     ),
                 )
+                val hardwareAttestation = request.fields["hardware_attestation"]?.let { value ->
+                    value as? JsonValue.Object ?: throw WalletProviderException("WUA_WIA_WIRE_INVALID")
+                }
+                val result = if (hardwareAttestation != null) {
+                    service.issueWithHttpHardwareAttestation(command, hardwareAttestation)
+                } else {
+                    service.issue(command)
+                }
                 Json.objectOf(
                     "issuance_process_id" to Json.quote(result.processId),
                     "ka_compact_jwt" to Json.quote(result.ka.compactJwt),

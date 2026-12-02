@@ -1,15 +1,27 @@
 package bg.openwallet.adapters.authenticsources
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.StringReader
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import javax.xml.XMLConstants
@@ -53,8 +65,6 @@ data class RegiXConfig(
     }
 
     companion object {
-        private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]")
-
         internal fun parseAndValidateHttpsUri(rawUrl: String, allowLoopback: Boolean): URI {
             require(rawUrl.isNotBlank()) { "entryPointUrl must not be blank" }
             val uri = try {
@@ -68,12 +78,86 @@ data class RegiXConfig(
             val host = uri.host?.lowercase(Locale.ROOT)
             require(!host.isNullOrBlank()) { "entryPointUrl must specify a host" }
             require(uri.userInfo == null) { "entryPointUrl must not contain userInfo" }
-            if (host in LOOPBACK_HOSTS && !allowLoopback) {
+            require(uri.rawQuery == null && uri.rawFragment == null) {
+                "entryPointUrl must not contain query or fragment"
+            }
+            validateRegiXHost(host, allowLoopback, requireDnsResolution = false)
+            return uri
+        }
+
+        internal fun validateRegiXHost(
+            rawHost: String,
+            allowLoopback: Boolean,
+            requireDnsResolution: Boolean,
+        ) {
+            val bareHost = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+            require(bareHost.isNotEmpty()) { "RegiX host must not be blank" }
+            if (!allowLoopback && (bareHost == "localhost" || bareHost.endsWith(".localhost"))) {
                 throw IllegalArgumentException(
-                    "Loopback host '$host' is refused unless allowLoopbackTlsForTest=true",
+                    "Loopback host '$bareHost' is refused unless allowLoopbackTlsForTest=true",
                 )
             }
-            return uri
+            val addresses = try {
+                InetAddress.getAllByName(bareHost)
+            } catch (ex: UnknownHostException) {
+                if (requireDnsResolution) {
+                    throw IllegalArgumentException("Failed to resolve RegiX host '$bareHost'", ex)
+                }
+                return
+            }
+            require(addresses.isNotEmpty()) { "RegiX host '$bareHost' resolved to no IP addresses" }
+            for (addr in addresses) {
+                if (isBlockedRegiXAddress(addr, allowLoopback)) {
+                    throw IllegalArgumentException(
+                        "Disallowed RegiX SSRF target host '$bareHost' (${addr.hostAddress})",
+                    )
+                }
+            }
+        }
+
+        private fun isBlockedRegiXAddress(addr: InetAddress, allowLoopback: Boolean): Boolean {
+            if (addr.isLoopbackAddress) return !allowLoopback
+            if (addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress) {
+                return true
+            }
+            val bytes = addr.address
+            return when (addr) {
+                is Inet4Address -> isBlockedRegiXIpv4(bytes, 0, allowLoopback)
+                is Inet6Address -> {
+                    val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
+                        bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+                    if (isV4Mapped) {
+                        isBlockedRegiXIpv4(bytes, 12, allowLoopback)
+                    } else {
+                        val b0 = bytes[0].toInt() and 0xFF
+                        val b1 = bytes[1].toInt() and 0xFF
+                        val b2 = bytes[2].toInt() and 0xFF
+                        val b3 = bytes[3].toInt() and 0xFF
+                        // Restrict strictly to IANA Global Unicast 2000::/3 (blocks NAT64, IPv4-compatible, SIIT, ULA, link-local, multicast, etc.)
+                        if ((b0 and 0xE0) != 0x20) {
+                            true
+                        } else {
+                            val isTeredo = b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00 // 2001:0000::/32
+                            val isDocumentation = b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8 // 2001:0db8::/32
+                            val is6to4 = b0 == 0x20 && b1 == 0x02 // 2002::/16
+                            isTeredo || isDocumentation || is6to4
+                        }
+                    }
+                }
+                else -> true
+            }
+        }
+
+        private fun isBlockedRegiXIpv4(bytes: ByteArray, offset: Int, allowLoopback: Boolean): Boolean {
+            val b0 = bytes[offset].toInt() and 0xFF
+            val b1 = bytes[offset + 1].toInt() and 0xFF
+            if (b0 == 127) return !allowLoopback
+            if (b0 == 0 || b0 == 10 || b0 >= 224) return true
+            if (b0 == 100 && (b1 and 0xC0) == 64) return true
+            if (b0 == 169 && b1 == 254) return true
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+            return false
         }
     }
 }
@@ -99,6 +183,13 @@ data class RegiXCallContext(
         }
         require(administrationOid.isNotBlank()) { "CallContext.administrationOid must not be blank" }
         require(administrationName.isNotBlank()) { "CallContext.administrationName must not be blank" }
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(serviceUri, "CallContext.serviceUri")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(serviceType, "CallContext.serviceType")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(employeeIdentifier, "CallContext.employeeIdentifier")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(lawReason, "CallContext.lawReason")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(administrationOid, "CallContext.administrationOid")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(administrationName, "CallContext.administrationName")
+        RegiXAuthenticSourceAdapter.requireLegalXmlChars(remark, "CallContext.remark")
     }
 }
 
@@ -170,7 +261,7 @@ data class NacidDiplomaRecord(
  */
 class RegiXAuthenticSourceAdapter(
     private val config: RegiXConfig,
-) {
+) : AutoCloseable {
     private val endpointUri: URI = URI(config.entryPointUrl)
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .sslContext(config.mtlsSslContext)
@@ -183,6 +274,10 @@ class RegiXAuthenticSourceAdapter(
         .connectTimeout(config.timeout)
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
+
+    override fun close() {
+        httpClient.close()
+    }
 
     /**
      * Convenience factory to build a [RegiXCallContext] from [RegiXConfig] defaults and a mandatory [lawReason].
@@ -207,15 +302,16 @@ class RegiXAuthenticSourceAdapter(
     fun queryGraoPerson(egn: String, callContext: RegiXCallContext): GraoPersonRecord {
         requireValidEgn(egn)
         val argumentXml = """<ValidPersonRequest xmlns="http://egov.bg/RegiX/GRAO/NBD/ValidPersonRequest"><EGN>${xmlEscape(egn)}</EGN></ValidPersonRequest>"""
-        val dataElement = executeSynchronous(OP_GRAO_VALID_PERSON_SEARCH, argumentXml, callContext)
+        val recordEl = executeSynchronous(OP_GRAO_VALID_PERSON_SEARCH, argumentXml, callContext)
+        val returnedEgn = requireMatchingEgn(recordEl, egn)
         return GraoPersonRecord(
-            egn = requiredText(dataElement, "EGN", egn),
-            firstName = requiredText(dataElement, "FirstName"),
-            middleName = optionalText(dataElement, "MiddleName"),
-            familyName = requiredText(dataElement, "FamilyName"),
-            birthDate = parseIsoDate(requiredText(dataElement, "BirthDate"), "BirthDate"),
-            nationality = requiredText(dataElement, "Nationality"),
-            permanentAddress = requiredText(dataElement, "PermanentAddress"),
+            egn = returnedEgn,
+            firstName = requiredDirectChildText(recordEl, "FirstName"),
+            middleName = optionalDirectChildText(recordEl, "MiddleName"),
+            familyName = requiredDirectChildText(recordEl, "FamilyName"),
+            birthDate = parseIsoDate(requiredDirectChildText(recordEl, "BirthDate"), "BirthDate"),
+            nationality = requiredDirectChildText(recordEl, "Nationality"),
+            permanentAddress = requiredDirectChildText(recordEl, "PermanentAddress"),
         )
     }
 
@@ -225,22 +321,28 @@ class RegiXAuthenticSourceAdapter(
     fun queryMvrDrivingLicense(egn: String, callContext: RegiXCallContext): MvrDrivingLicenseRecord {
         requireValidEgn(egn)
         val argumentXml = """<PersonalIdentityInfoRequest xmlns="http://egov.bg/RegiX/MVR/BDS/PersonalIdentityInfoRequest"><EGN>${xmlEscape(egn)}</EGN></PersonalIdentityInfoRequest>"""
-        val dataElement = executeSynchronous(OP_MVR_DRIVING_LICENSE, argumentXml, callContext)
-        val categoryElements = findDescendantsByLocalName(dataElement, "DrivingCategory")
+        val recordEl = executeSynchronous(OP_MVR_DRIVING_LICENSE, argumentXml, callContext)
+        val returnedEgn = requireMatchingEgn(recordEl, egn)
+        val categoriesContainer = directChildByLocalName(recordEl, "Categories")
+        val categoryElements = if (categoriesContainer != null) {
+            directChildrenByLocalName(categoriesContainer, "DrivingCategory")
+        } else {
+            directChildrenByLocalName(recordEl, "DrivingCategory")
+        }
         val categories = categoryElements.map { catEl ->
             DrivingCategory(
-                code = requiredText(catEl, "Code"),
-                issueDate = parseIsoDate(requiredText(catEl, "IssueDate"), "DrivingCategory/IssueDate"),
-                expiryDate = parseIsoDate(requiredText(catEl, "ExpiryDate"), "DrivingCategory/ExpiryDate"),
-                restrictions = optionalText(catEl, "Restrictions"),
+                code = requiredDirectChildText(catEl, "Code"),
+                issueDate = parseIsoDate(requiredDirectChildText(catEl, "IssueDate"), "DrivingCategory/IssueDate"),
+                expiryDate = parseIsoDate(requiredDirectChildText(catEl, "ExpiryDate"), "DrivingCategory/ExpiryDate"),
+                restrictions = optionalDirectChildText(catEl, "Restrictions"),
             )
         }
         return MvrDrivingLicenseRecord(
-            egn = requiredText(dataElement, "EGN", egn),
-            documentNumber = requiredText(dataElement, "DocumentNumber"),
-            issueDate = parseIsoDate(requiredText(dataElement, "IssueDate"), "IssueDate"),
-            expiryDate = parseIsoDate(requiredText(dataElement, "ExpiryDate"), "ExpiryDate"),
-            issuingAuthority = requiredText(dataElement, "IssuingAuthority"),
+            egn = returnedEgn,
+            documentNumber = requiredDirectChildText(recordEl, "DocumentNumber"),
+            issueDate = parseIsoDate(requiredDirectChildText(recordEl, "IssueDate"), "IssueDate"),
+            expiryDate = parseIsoDate(requiredDirectChildText(recordEl, "ExpiryDate"), "ExpiryDate"),
+            issuingAuthority = requiredDirectChildText(recordEl, "IssuingAuthority"),
             categories = categories,
         )
     }
@@ -251,20 +353,21 @@ class RegiXAuthenticSourceAdapter(
     fun queryNhifHealthInsurance(egn: String, callContext: RegiXCallContext): NhifHealthRecord {
         requireValidEgn(egn)
         val argumentXml = """<HealthInsuranceStatusRequest xmlns="http://egov.bg/RegiX/NHIF/HealthInsuranceStatusRequest"><EGN>${xmlEscape(egn)}</EGN></HealthInsuranceStatusRequest>"""
-        val dataElement = executeSynchronous(OP_NHIF_HEALTH_INSURANCE, argumentXml, callContext)
-        val isInsuredRaw = requiredText(dataElement, "IsInsured").lowercase(Locale.ROOT)
+        val recordEl = executeSynchronous(OP_NHIF_HEALTH_INSURANCE, argumentXml, callContext)
+        val returnedEgn = requireMatchingEgn(recordEl, egn)
+        val isInsuredRaw = requiredDirectChildText(recordEl, "IsInsured").lowercase(Locale.ROOT)
         val isInsured = when (isInsuredRaw) {
             "true", "1" -> true
             "false", "0" -> false
             else -> throw RegiXException("INVALID_BOOLEAN", "Invalid IsInsured value: '$isInsuredRaw'")
         }
-        val validUntil = optionalText(dataElement, "ValidUntil")?.let { parseIsoDate(it, "ValidUntil") }
+        val validUntil = optionalDirectChildText(recordEl, "ValidUntil")?.let { parseIsoDate(it, "ValidUntil") }
         return NhifHealthRecord(
-            egn = requiredText(dataElement, "EGN", egn),
+            egn = returnedEgn,
             isInsured = isInsured,
-            ehicNumber = optionalText(dataElement, "EhicNumber"),
+            ehicNumber = optionalDirectChildText(recordEl, "EhicNumber"),
             validUntil = validUntil,
-            issuingInstitution = requiredText(dataElement, "IssuingInstitution"),
+            issuingInstitution = requiredDirectChildText(recordEl, "IssuingInstitution"),
         )
     }
 
@@ -274,25 +377,37 @@ class RegiXAuthenticSourceAdapter(
     fun queryNacidDiploma(egn: String, callContext: RegiXCallContext): NacidDiplomaRecord {
         requireValidEgn(egn)
         val argumentXml = """<DiplomaByEgnRequest xmlns="http://egov.bg/RegiX/NACID/DiplomaByEgnRequest"><EGN>${xmlEscape(egn)}</EGN></DiplomaByEgnRequest>"""
-        val dataElement = executeSynchronous(OP_NACID_DIPLOMA, argumentXml, callContext)
+        val recordEl = executeSynchronous(OP_NACID_DIPLOMA, argumentXml, callContext)
+        val returnedEgn = requireMatchingEgn(recordEl, egn)
         return NacidDiplomaRecord(
-            egn = requiredText(dataElement, "EGN", egn),
-            university = requiredText(dataElement, "University"),
-            degree = requiredText(dataElement, "Degree"),
-            specialty = requiredText(dataElement, "Specialty"),
-            diplomaNumber = requiredText(dataElement, "DiplomaNumber"),
-            graduationDate = parseIsoDate(requiredText(dataElement, "GraduationDate"), "GraduationDate"),
+            egn = returnedEgn,
+            university = requiredDirectChildText(recordEl, "University"),
+            degree = requiredDirectChildText(recordEl, "Degree"),
+            specialty = requiredDirectChildText(recordEl, "Specialty"),
+            diplomaNumber = requiredDirectChildText(recordEl, "DiplomaNumber"),
+            graduationDate = parseIsoDate(requiredDirectChildText(recordEl, "GraduationDate"), "GraduationDate"),
         )
     }
 
     /**
-     * Executes a RegiX `ExecuteSynchronous` SOAP 1.1 call over mTLS and returns the validated `<Data>` element.
+     * Executes a RegiX `ExecuteSynchronous` SOAP 1.1 call over mTLS and returns the validated inner
+     * registry response element inside `<soap:Body>/<reg:ExecuteSynchronousResponse>/<reg:ExecuteSynchronousResult>/<reg:Data>/<reg:Response>`.
      */
     internal fun executeSynchronous(
         operation: String,
         argumentXml: String,
         callContext: RegiXCallContext,
     ): Element {
+        try {
+            RegiXConfig.validateRegiXHost(
+                rawHost = endpointUri.host ?: "",
+                allowLoopback = config.allowLoopbackTlsForTest,
+                requireDnsResolution = true,
+            )
+        } catch (ex: Exception) {
+            throw RegiXException("TRANSPORT_SECURITY_ERROR", "RegiX target host rejected: ${ex.message}", ex)
+        }
+
         val soapEnvelope = buildExecuteSynchronousEnvelope(operation, argumentXml, callContext)
         val request = HttpRequest.newBuilder(endpointUri)
             .timeout(config.timeout)
@@ -302,12 +417,28 @@ class RegiXAuthenticSourceAdapter(
             .build()
 
         val response = try {
-            httpClient.send(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+            httpClient.send(request, boundedRegiXBodyHandler(MAX_RESPONSE_BYTES))
         } catch (ex: Exception) {
+            val oversized = findRegiXCause<RegiXResponseTooLargeException>(ex)
+            if (oversized != null) {
+                throw RegiXException(
+                    "RESPONSE_TOO_LARGE",
+                    oversized.message ?: "RegiX response exceeded $MAX_RESPONSE_BYTES bytes",
+                    oversized,
+                )
+            }
             throw RegiXException("TRANSPORT_FAILURE", "RegiX mTLS request failed for $operation: ${ex.message}", ex)
         }
 
-        val body = response.body()
+        val negotiatedProtocol = response.sslSession().orElse(null)?.protocol
+        if (negotiatedProtocol != "TLSv1.3") {
+            throw RegiXException(
+                "INSECURE_TRANSPORT",
+                "RegiX server negotiated non-TLSv1.3 protocol: $negotiatedProtocol",
+            )
+        }
+
+        val body = response.body().decodeToString()
         if (body.isBlank()) {
             throw RegiXException(
                 "EMPTY_RESPONSE",
@@ -316,12 +447,26 @@ class RegiXAuthenticSourceAdapter(
         }
 
         val doc = parseHardenedXml(body)
+        val envelopeEl = doc.documentElement
+        if (envelopeEl.namespaceURI != SOAP11_NS || envelopeEl.localName != "Envelope") {
+            throw RegiXException(
+                "INVALID_SOAP_ENVELOPE",
+                "Expected {$SOAP11_NS}Envelope root element, got {${envelopeEl.namespaceURI}}${envelopeEl.localName}",
+            )
+        }
+        val bodyEl = requireSingleDirectChildElementNs(
+            parent = envelopeEl,
+            namespaceUri = SOAP11_NS,
+            localName = "Body",
+            missingCode = "MISSING_SOAP_BODY",
+            missingMessage = "SOAP Envelope missing direct soap:Body element",
+        )
 
-        // Check for SOAP 1.1 Fault even on HTTP 500
-        val faultEl = findFirstByLocalName(doc.documentElement, "Fault")
+        // Check for direct SOAP 1.1 Fault even on HTTP 500
+        val faultEl = directChildrenElementNs(bodyEl, SOAP11_NS, "Fault").firstOrNull()
         if (faultEl != null) {
-            val faultCode = optionalText(faultEl, "faultcode") ?: "UNKNOWN"
-            val faultString = optionalText(faultEl, "faultstring") ?: "Unspecified SOAP Fault"
+            val faultCode = optionalDirectChildText(faultEl, "faultcode") ?: "UNKNOWN"
+            val faultString = optionalDirectChildText(faultEl, "faultstring") ?: "Unspecified SOAP Fault"
             throw RegiXException("SOAP_FAULT", "SOAP Fault [$faultCode]: $faultString")
         }
 
@@ -329,19 +474,67 @@ class RegiXAuthenticSourceAdapter(
             throw RegiXException("HTTP_ERROR", "RegiX returned unexpected HTTP status ${response.statusCode()}")
         }
 
-        val resultEl = findFirstByLocalName(doc.documentElement, "ExecuteSynchronousResult")
-            ?: throw RegiXException("MISSING_RESULT", "SOAP response missing ExecuteSynchronousResult")
+        val syncRespEl = requireSingleDirectChildElementNs(
+            parent = bodyEl,
+            namespaceUri = REGIX_ENTRYPOINT_NS,
+            localName = "ExecuteSynchronousResponse",
+            missingCode = "MISSING_RESULT",
+            missingMessage = "SOAP Body missing reg:ExecuteSynchronousResponse",
+        )
+        val resultEl = requireSingleDirectChildElementNs(
+            parent = syncRespEl,
+            namespaceUri = REGIX_ENTRYPOINT_NS,
+            localName = "ExecuteSynchronousResult",
+            missingCode = "MISSING_RESULT",
+            missingMessage = "SOAP response missing reg:ExecuteSynchronousResult",
+        )
 
-        val hasError = optionalText(resultEl, "HasError")?.lowercase(Locale.ROOT)
-        if (hasError == "true" || hasError == "1") {
-            val errMsg = optionalText(resultEl, "Error") ?: "RegiX operation returned HasError=true"
-            throw RegiXException("REGIX_OPERATION_ERROR", errMsg)
+        // Fail closed if HasError is missing, duplicated, or not explicitly false/0
+        val hasErrorEl = requireSingleDirectChildElementNs(
+            parent = resultEl,
+            namespaceUri = REGIX_ENTRYPOINT_NS,
+            localName = "HasError",
+            missingCode = "MISSING_HAS_ERROR",
+            missingMessage = "RegiX ExecuteSynchronousResult missing required HasError element",
+        )
+        val hasError = hasErrorEl.textContent?.trim()?.lowercase(Locale.ROOT)
+        when (hasError) {
+            "true", "1" -> {
+                val errMsg = directChildrenElementNs(resultEl, REGIX_ENTRYPOINT_NS, "Error").firstOrNull()
+                    ?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "RegiX operation returned HasError=true"
+                throw RegiXException("REGIX_OPERATION_ERROR", errMsg)
+            }
+            "false", "0" -> Unit
+            else -> throw RegiXException(
+                "INVALID_HAS_ERROR",
+                "RegiX ExecuteSynchronousResult has invalid HasError value: '$hasError'",
+            )
         }
 
-        val dataEl = findFirstByLocalName(resultEl, "Data")
-            ?: throw RegiXException("MISSING_DATA", "RegiX ExecuteSynchronousResult missing Data element")
-        val responseContainer = findFirstByLocalName(dataEl, "Response") ?: dataEl
-        return responseContainer
+        val dataEl = requireSingleDirectChildElementNs(
+            parent = resultEl,
+            namespaceUri = REGIX_ENTRYPOINT_NS,
+            localName = "Data",
+            missingCode = "MISSING_DATA",
+            missingMessage = "RegiX ExecuteSynchronousResult missing reg:Data element",
+        )
+        val responseContainer = requireSingleDirectChildElementNs(
+            parent = dataEl,
+            namespaceUri = REGIX_ENTRYPOINT_NS,
+            localName = "Response",
+            missingCode = "MISSING_DATA",
+            missingMessage = "RegiX Data missing direct reg:Response element",
+        )
+
+        val innerChildren = directChildElements(responseContainer)
+        if (innerChildren.size != 1) {
+            throw RegiXException(
+                "INVALID_RESPONSE_DATA",
+                "Expected exactly 1 registry response element under reg:Response, found ${innerChildren.size}",
+            )
+        }
+        return innerChildren.single()
     }
 
     internal fun buildExecuteSynchronousEnvelope(
@@ -388,7 +581,9 @@ class RegiXAuthenticSourceAdapter(
         const val OP_NACID_DIPLOMA: String =
             "TechnoLogica.RegiX.NACIDAdapter.APIService.INACIDAPI.GetDiplomaByEGN"
 
+        private const val MAX_RESPONSE_BYTES: Int = 2 * 1024 * 1024
         private val EGN_WEIGHTS = intArrayOf(2, 4, 8, 5, 10, 9, 7, 3, 6)
+        private val EXACT_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
         fun isValidEgn(egn: String): Boolean {
             if (egn.length != 10 || !egn.all { it in '0'..'9' }) return false
@@ -416,11 +611,43 @@ class RegiXAuthenticSourceAdapter(
 
         private fun requireValidEgn(egn: String) {
             if (!isValidEgn(egn)) {
-                throw RegiXException("INVALID_EGN", "Invalid Bulgarian EGN '$egn'; refused before network call")
+                throw RegiXException("INVALID_EGN", "Invalid Bulgarian EGN checksum or calendar date; refused before network call")
+            }
+        }
+
+        private fun requireMatchingEgn(recordEl: Element, expectedEgn: String): String {
+            val egnElements = directChildrenByLocalName(recordEl, "EGN")
+            if (egnElements.isEmpty()) {
+                throw RegiXException("EGN_MISMATCH", "RegiX registry response missing mandatory EGN element")
+            }
+            if (egnElements.size > 1) {
+                throw RegiXException(
+                    "AMBIGUOUS_XML_ELEMENT",
+                    "RegiX registry response contains ${egnElements.size} EGN elements; expected exactly 1",
+                )
+            }
+            val returnedEgn = egnElements.single().textContent?.trim()?.takeIf { it.isNotEmpty() }
+                ?: throw RegiXException("EGN_MISMATCH", "RegiX registry response missing mandatory EGN element")
+            if (returnedEgn != expectedEgn) {
+                throw RegiXException("EGN_MISMATCH", "RegiX registry response EGN does not match queried EGN")
+            }
+            return returnedEgn
+        }
+
+        internal fun requireLegalXmlChars(value: String, fieldName: String) {
+            for (ch in value) {
+                val code = ch.code
+                val isIllegalControl = (code in 0x00..0x08) || code == 0x0B || code == 0x0C || (code in 0x0E..0x1F)
+                if (isIllegalControl) {
+                    throw IllegalArgumentException(
+                        "$fieldName contains illegal XML 1.0 control character (0x${code.toString(16)})",
+                    )
+                }
             }
         }
 
         internal fun xmlEscape(raw: String): String {
+            requireLegalXmlChars(raw, "XML value")
             val sb = StringBuilder(raw.length)
             for (ch in raw) {
                 when (ch) {
@@ -452,43 +679,153 @@ class RegiXAuthenticSourceAdapter(
             throw RegiXException("XML_PARSE_ERROR", "Rejected malformed or unsafe XML response", ex)
         }
 
-        private fun findDescendantsByLocalName(root: Element, localName: String): List<Element> {
+        private fun directChildElements(parent: Element): List<Element> {
             val result = mutableListOf<Element>()
-            fun walk(node: Node) {
-                val children = node.childNodes
-                for (i in 0 until children.length) {
-                    val child = children.item(i)
-                    if (child is Element) {
-                        val name = child.localName ?: child.nodeName.substringAfter(':')
-                        if (name == localName) {
-                            result.add(child)
-                        }
-                        walk(child)
-                    }
+            val children = parent.childNodes
+            for (i in 0 until children.length) {
+                val child = children.item(i)
+                if (child.nodeType == Node.ELEMENT_NODE && child is Element) {
+                    result.add(child)
                 }
             }
-            walk(root)
             return result
         }
 
-        private fun findFirstByLocalName(root: Element, localName: String): Element? {
-            val rootName = root.localName ?: root.nodeName.substringAfter(':')
-            if (rootName == localName) return root
-            return findDescendantsByLocalName(root, localName).firstOrNull()
+        private fun directChildrenElementNs(
+            parent: Element,
+            namespaceUri: String,
+            localName: String,
+        ): List<Element> = directChildElements(parent).filter {
+            it.namespaceURI == namespaceUri && it.localName == localName
         }
 
-        private fun optionalText(root: Element, localName: String): String? =
-            findFirstByLocalName(root, localName)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+        private fun requireSingleDirectChildElementNs(
+            parent: Element,
+            namespaceUri: String,
+            localName: String,
+            missingCode: String,
+            missingMessage: String,
+        ): Element {
+            val matches = directChildrenElementNs(parent, namespaceUri, localName)
+            if (matches.isEmpty()) {
+                throw RegiXException(missingCode, missingMessage)
+            }
+            if (matches.size > 1) {
+                throw RegiXException(
+                    "AMBIGUOUS_XML_ELEMENT",
+                    "Expected exactly 1 <$localName> element, found ${matches.size}",
+                )
+            }
+            return matches.single()
+        }
 
-        private fun requiredText(root: Element, localName: String, fallback: String? = null): String =
-            optionalText(root, localName)
-                ?: fallback
+        private fun directChildrenByLocalName(parent: Element, localName: String): List<Element> =
+            directChildElements(parent).filter {
+                (it.localName ?: it.nodeName.substringAfter(':')) == localName
+            }
+
+        private fun directChildByLocalName(parent: Element, localName: String): Element? =
+            directChildrenByLocalName(parent, localName).firstOrNull()
+
+        private fun optionalDirectChildText(parent: Element, localName: String): String? =
+            directChildByLocalName(parent, localName)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+        private fun requiredDirectChildText(parent: Element, localName: String): String =
+            optionalDirectChildText(parent, localName)
                 ?: throw RegiXException("MISSING_FIELD", "RegiX response missing required field '$localName'")
 
-        private fun parseIsoDate(raw: String, fieldName: String): LocalDate = try {
-            LocalDate.parse(raw.take(10))
-        } catch (ex: DateTimeParseException) {
-            throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName: '$raw'", ex)
+        internal fun parseIsoDate(raw: String, fieldName: String): LocalDate {
+            val trimmed = raw.trim()
+            if (EXACT_ISO_DATE_REGEX.matches(trimmed)) {
+                return try {
+                    LocalDate.parse(trimmed)
+                } catch (ex: DateTimeParseException) {
+                    throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName: '$trimmed'", ex)
+                }
+            }
+            try {
+                return OffsetDateTime.parse(trimmed).toLocalDate()
+            } catch (_: DateTimeParseException) {
+                // Fall through to LocalDateTime
+            }
+            try {
+                return LocalDateTime.parse(trimmed).toLocalDate()
+            } catch (ex: DateTimeParseException) {
+                throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName: '$trimmed'", ex)
+            }
         }
+
+        private class RegiXResponseTooLargeException(message: String) : IOException(message)
+
+        private inline fun <reified T : Throwable> findRegiXCause(failure: Throwable): T? {
+            var current: Throwable? = failure
+            while (current != null) {
+                if (current is T) return current
+                current = current.cause
+            }
+            return null
+        }
+
+        private fun boundedRegiXBodyHandler(maxBytes: Int): HttpResponse.BodyHandler<ByteArray> =
+            HttpResponse.BodyHandler { responseInfo ->
+                val declared = responseInfo.headers().firstValueAsLong("content-length")
+                val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
+                object : HttpResponse.BodySubscriber<ByteArray> {
+                    private val out = ByteArrayOutputStream()
+                    private val result = CompletableFuture<ByteArray>()
+                    private var subscription: Flow.Subscription? = null
+                    private var total: Long = 0L
+                    private var failed: Boolean = false
+
+                    override fun onSubscribe(sub: Flow.Subscription) {
+                        subscription = sub
+                        if (declaredTooLarge) {
+                            failed = true
+                            sub.cancel()
+                            result.completeExceptionally(
+                                RegiXResponseTooLargeException(
+                                    "RegiX Content-Length ${declared.asLong} exceeds $maxBytes bytes",
+                                ),
+                            )
+                            return
+                        }
+                        sub.request(Long.MAX_VALUE)
+                    }
+
+                    override fun onNext(items: List<ByteBuffer>) {
+                        if (failed) return
+                        for (buf in items) {
+                            val rem = buf.remaining()
+                            if (total + rem > maxBytes.toLong()) {
+                                failed = true
+                                subscription?.cancel()
+                                result.completeExceptionally(
+                                    RegiXResponseTooLargeException("RegiX response body exceeded $maxBytes bytes"),
+                                )
+                                return
+                            }
+                            val chunk = ByteArray(rem)
+                            buf.get(chunk)
+                            out.write(chunk)
+                            total += rem
+                        }
+                    }
+
+                    override fun onError(throwable: Throwable) {
+                        if (!failed) {
+                            failed = true
+                            result.completeExceptionally(throwable)
+                        }
+                    }
+
+                    override fun onComplete() {
+                        if (!failed) {
+                            result.complete(out.toByteArray())
+                        }
+                    }
+
+                    override fun getBody(): CompletionStage<ByteArray> = result
+                }
+            }
     }
 }

@@ -11,14 +11,18 @@ policy:
     CKA_MODIFIABLE: false
     CKA_COPYABLE: false
   allowed_pkcs11_libraries:
+    - vendor: AWS CloudHSM v2
+      library_path: /opt/cloudhsm/lib/libcloudhsm_pkcs11.so
+      ports: [2223, 2224, 2225]
     - vendor: Thales Luna
       library_path: /opt/hsm/lib/libCryptoki2_64.so
+      ports: [1792]
     - vendor: Utimaco SecurityServer
       library_path: /opt/hsm/lib/libcs_pkcs11_R3.so
+      ports: [3001]
     - vendor: Entrust nShield
       library_path: /opt/hsm/lib/libcknfast.so
-    - vendor: YubiHSM2
-      library_path: /opt/hsm/lib/yubihsm_pkcs11.so
+      ports: [9004]
 
 slots:
   - slot_index: 0
@@ -126,3 +130,33 @@ slots:
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
       - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-status-service"
+
+  - slot_index: 7
+    partition_label: bgow-prod-transparency-log
+    logical_key_id: transparency-log-signing-key
+    key_label: bgow-transparency-log-ec-p256-v1
+    purpose: "Release transparency log checkpoint (Signed Tree Head) signer"
+    algorithm: ECDSA
+    curve: secp256r1
+    jws_alg: ES256
+    rotation_period_days: 365
+    quorum_policy:
+      security_officer: "3-of-5"
+      crypto_officer: "2-of-4"
+    authorized_spiffe_ids:
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-transparency-service"
+
+  - slot_index: 8
+    partition_label: bgow-prod-witness-cosigner
+    logical_key_id: witness-cosigner-signing-key
+    key_label: bgow-witness-cosigner-ec-p256-v1
+    purpose: "Independent transparency log witness cosignature signer"
+    algorithm: ECDSA
+    curve: secp256r1
+    jws_alg: ES256
+    rotation_period_days: 365
+    quorum_policy:
+      security_officer: "3-of-5"
+      crypto_officer: "2-of-4"
+    authorized_spiffe_ids:
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-witness-service"

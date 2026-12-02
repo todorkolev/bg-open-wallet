@@ -11,6 +11,8 @@ import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.wallet.gateway.*
 import bg.openwallet.wallet.net.ConnectionMode
+import bg.openwallet.wallet.proximity.ParsedEngagementUri
+import bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest
 import bg.openwallet.wallet.zkp.PredicateProofDetails
 
 internal sealed interface WalletJourney {
@@ -76,12 +78,16 @@ internal class MigrationJourney {
 internal class PeerFlowState {
     var uri by mutableStateOf<String?>(null)
     var engagement by mutableStateOf<WalletOwnedMdocEngagement?>(null)
+    var pendingIncomingRequest by mutableStateOf<ParsedMdocDeviceRequest?>(null)
+    var scannedEngagement by mutableStateOf<ParsedEngagementUri?>(null)
     var verifier by mutableStateOf(false)
     var result by mutableStateOf<Boolean?>(null)
 
     fun reset() {
         uri = null
         engagement = null
+        pendingIncomingRequest = null
+        scannedEngagement = null
         verifier = false
         result = null
     }

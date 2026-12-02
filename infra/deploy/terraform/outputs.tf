@@ -3,6 +3,26 @@ output "vpc_id" {
   value       = module.network.vpc_id
 }
 
+output "nat_subnet_ids" {
+  description = "Public NAT gateway subnets for symmetric inspected egress via Network Firewall (never used for ALB/NLB)."
+  value       = module.network.nat_subnet_ids
+}
+
+output "ingress_lb_subnet_ids" {
+  description = "Dedicated public ALB/NLB ingress subnets tagged kubernetes.io/role/elb=1 routing directly to services via VPC local route."
+  value       = module.network.ingress_lb_subnet_ids
+}
+
+output "interface_vpc_endpoint_ids" {
+  description = "PrivateLink VPC Interface Endpoint IDs for EKS bootstrap, ECR, STS, EC2, CloudWatch Logs, and Secrets Manager."
+  value       = module.network.interface_vpc_endpoint_ids
+}
+
+output "s3_vpc_endpoint_id" {
+  description = "S3 Gateway VPC Endpoint ID attached to services route tables for private ECR layer pulls."
+  value       = module.network.s3_vpc_endpoint_id
+}
+
 output "service_subnet_ids" {
   description = "Private subnets hosting Kubernetes application workloads."
   value       = module.network.service_subnet_ids
@@ -33,14 +53,24 @@ output "kubernetes_etcd_kms_key_arn" {
   value       = module.kubernetes.etcd_kms_key_arn
 }
 
+output "kubernetes_workload_namespace" {
+  description = "Target Kubernetes namespace for Helm/Kubernetes deployment stage."
+  value       = module.kubernetes.workload_namespace
+}
+
 output "postgres_endpoint" {
   description = "HA PostgreSQL 18 TLS 1.3-only writer endpoint."
   value       = module.postgres_ha.db_endpoint
 }
 
 output "postgres_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting PostgreSQL storage and automated backups."
+  description = "Customer-managed KMS key ARN encrypting PostgreSQL storage, master secret, and automated backups."
   value       = module.postgres_ha.kms_key_arn
+}
+
+output "postgres_master_user_secret_arn" {
+  description = "AWS Secrets Manager ARN holding the RDS-managed PostgreSQL master credentials."
+  value       = module.postgres_ha.master_user_secret_arn
 }
 
 output "hsm_cluster_id" {
@@ -48,12 +78,22 @@ output "hsm_cluster_id" {
   value       = module.hsm_pkcs11.hsm_cluster_id
 }
 
+output "hsm_cluster_security_group_id" {
+  description = "AWS CloudHSM v2 cluster security group identifier wired to Kubernetes workers on TCP 2223-2225."
+  value       = module.hsm_pkcs11.hsm_security_group_id
+}
+
 output "hsm_pkcs11_endpoints" {
   description = "Private IP addresses of hardware HSM cluster appliances for PKCS#11 HA."
   value       = module.hsm_pkcs11.hsm_eni_ips
 }
 
-output "hsm_mtls_client_ca_pem" {
-  description = "Internal mTLS CA certificate PEM authenticating Kubernetes workloads to the HSM cluster."
-  value       = module.hsm_pkcs11.hsm_mtls_ca_cert_pem
+output "hsm_spiffe_client_identities" {
+  description = "Per-service SPIRE X.509-SVID SPIFFE IDs authorized for HSM partitions (zero private keys stored in Terraform state)."
+  value       = module.hsm_pkcs11.hsm_spiffe_client_identities
+}
+
+output "hsm_mtls_secret_names" {
+  description = "Per-service Kubernetes Secret names (<release>-<service>-hsm-mtls) populated out-of-band by SPIRE/PKI."
+  value       = module.hsm_pkcs11.hsm_mtls_secret_names
 }

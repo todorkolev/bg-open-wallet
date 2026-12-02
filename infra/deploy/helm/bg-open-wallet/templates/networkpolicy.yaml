@@ -46,6 +46,18 @@ spec:
         - protocol: TCP
           port: {{ $svc.port }}
     {{- end }}
+    {{- if $.Values.global.networkPolicy.monitoringNamespace }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.monitoringNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $.Values.global.networkPolicy.monitoringPodSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $svc.metricsPort }}
+    {{- end }}
     {{- range $caller := $svc.allowedIngressServices }}
     - from:
         - podSelector:
@@ -79,19 +91,39 @@ spec:
     {{- end }}
     {{- if $svc.databaseAccess }}
     - to:
+        {{- range $pgCidr := $.Values.global.postgres.cidrs }}
         - ipBlock:
-            cidr: {{ $.Values.global.postgres.cidr }}
+            cidr: {{ $pgCidr }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: {{ $.Values.global.postgres.port }}
     {{- end }}
     {{- if $svc.hsmAccess }}
     - to:
+        {{- range $hsmCidr := $.Values.global.hsm.clusterCidrs }}
         - ipBlock:
-            cidr: {{ $.Values.global.hsm.clusterCidr }}
+            cidr: {{ $hsmCidr }}
+        {{- end }}
+      ports:
+        {{- range $hsmPort := $.Values.global.hsm.clusterPorts }}
+        - protocol: TCP
+          port: {{ $hsmPort }}
+        {{- end }}
+    {{- end }}
+    {{- if $svc.egressExternalHttps }}
+    - to:
+        {{- range $extCidr := $.Values.global.networkPolicy.externalHttpsCidrs }}
+        - ipBlock:
+            cidr: {{ $extCidr }}
+            {{- with $.Values.global.networkPolicy.externalHttpsExceptCidrs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        {{- end }}
       ports:
         - protocol: TCP
-          port: {{ $.Values.global.hsm.clusterPort }}
+          port: 443
     {{- end }}
 {{- end }}
 {{- end }}

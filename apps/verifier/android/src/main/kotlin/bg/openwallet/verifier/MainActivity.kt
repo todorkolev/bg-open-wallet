@@ -27,25 +27,49 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val session by viewModels<VerifierSession>()
-    private val proximityController by lazy { VerifierProximityController(applicationContext) }
+    private val proximityController by lazy {
+        VerifierProximityController(
+            context = applicationContext,
+            onResponsePayload = { payload, sessionTranscript, eReaderPrivateKey ->
+                val payloadCopy = payload.copyOf()
+                val transcriptCopy = sessionTranscript.copyOf()
+                runOnUiThread {
+                    try {
+                        session.onProximityResponse(
+                            responsePayload = payloadCopy,
+                            sessionTranscript = transcriptCopy,
+                            eReaderPrivateKey = eReaderPrivateKey,
+                        )
+                    } finally {
+                        payloadCopy.fill(0)
+                        transcriptCopy.fill(0)
+                        runCatching { eReaderPrivateKey?.destroy() }
+                    }
+                }
+            },
+        )
+    }
     private var pendingScanStart = false
     private val proximityPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
         val hasBle = hasAllPermissions(requiredBlePermissions())
+        val hasCamera = hasAllPermissions(arrayOf(Manifest.permission.CAMERA))
         proximityController.updateBlePermissions(hasBle)
+        proximityController.updateCameraPermission(hasCamera)
         if (pendingScanStart) {
             pendingScanStart = false
-            proximityController.startScanning(this, hasBlePermissions = hasBle)
+            proximityController.startScanning(
+                activity = this,
+                hasBlePermissions = hasBle,
+                hasCameraPermission = hasCamera,
+            )
         }
     }
 
     private fun requiredProximityPermissions(): Array<String> = buildList {
         add(Manifest.permission.CAMERA)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            add(Manifest.permission.BLUETOOTH_SCAN)
-            add(Manifest.permission.BLUETOOTH_CONNECT)
-        }
+        addAll(requiredBlePermissions())
     }.toTypedArray()
 
     private fun requiredBlePermissions(): Array<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -54,7 +78,7 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.BLUETOOTH_CONNECT,
         )
     } else {
-        emptyArray()
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
     private fun hasAllPermissions(permissions: Array<String>): Boolean =
@@ -64,7 +88,12 @@ class MainActivity : ComponentActivity() {
         val needed = requiredProximityPermissions()
         val missing = needed.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         val hasBle = hasAllPermissions(requiredBlePermissions())
-        proximityController.startScanning(this, hasBlePermissions = hasBle)
+        val hasCamera = hasAllPermissions(arrayOf(Manifest.permission.CAMERA))
+        proximityController.startScanning(
+            activity = this,
+            hasBlePermissions = hasBle,
+            hasCameraPermission = hasCamera,
+        )
         if (missing.isNotEmpty()) {
             pendingScanStart = true
             proximityPermissionLauncher.launch(missing.toTypedArray())

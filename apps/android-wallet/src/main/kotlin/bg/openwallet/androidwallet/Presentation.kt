@@ -1,6 +1,9 @@
 package bg.openwallet.androidwallet
 
+import java.math.BigInteger
 import java.nio.ByteBuffer
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PublicKey
@@ -8,6 +11,9 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.util.Collections
 import java.util.UUID
 import javax.crypto.Cipher
@@ -269,28 +275,43 @@ class ProximitySessionBinding(
 class WalletOwnedMdocEngagement private constructor(
     private val walletSessionKey: KeyPair,
     encodedDeviceEngagement: ByteArray,
+    eDeviceKey: ByteArray,
     val qrUri: String,
     val bleServiceUuid: String,
 ) {
     val walletSessionPublicKey: PublicKey get() = walletSessionKey.public
     private val engagementBytes = encodedDeviceEngagement.copyOf()
     val encodedDeviceEngagement: ByteArray get() = engagementBytes.copyOf()
+    private val eDeviceKeyBytesInternal = eDeviceKey.copyOf()
+    val eDeviceKeyBytes: ByteArray get() = eDeviceKeyBytesInternal.copyOf()
 
     private var established = false
 
+    val isConsumed: Boolean
+        @Synchronized get() = established
+
     @Synchronized
-    fun establish(readerSessionPublicKey: PublicKey): EstablishedMdocSession {
+    fun establish(
+        readerSessionPublicKey: PublicKey,
+        handoverCbor: ByteArray? = null,
+    ): EstablishedMdocSession {
         check(!established) { "Engagement was already used" }
         X509Certificates.requireP256(readerSessionPublicKey)
         require(!readerSessionPublicKey.encoded.contentEquals(walletSessionKey.public.encoded)) {
             "reader and wallet session keys are not distinct"
+        }
+        val handover = if (handoverCbor == null) {
+            CborEncoding.nullValue()
+        } else {
+            require(handoverCbor.isNotEmpty()) { "handover CBOR must not be empty" }
+            handoverCbor.copyOf()
         }
         established = true
         val readerKeyBytes = tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey)))
         val transcript = CborEncoding.array(
             tag24(CborEncoding.bytes(engagementBytes)),
             readerKeyBytes,
-            CborEncoding.nullValue(),
+            handover,
         )
         val secret = KeyAgreement.getInstance("ECDH").run {
             init(walletSessionKey.private)
@@ -315,11 +336,77 @@ class WalletOwnedMdocEngagement private constructor(
         }
     }
 
+    /**
+     * Opens an incoming ISO/IEC 18013-5 §9.1.1.4 `SessionEstablishment` message, establishes the
+     * ephemeral ECDH session, and decrypts the reader's `DeviceRequest` WITHOUT transmitting a
+     * response so the holder UI can obtain explicit user consent before releasing any credential.
+     */
+    fun openIncomingSessionEstablishment(
+        sessionEstablishmentCbor: ByteArray,
+        handoverCbor: ByteArray? = null,
+    ): IncomingMdocSessionRequest {
+        val parsed = parseSessionEstablishment(sessionEstablishmentCbor)
+        return try {
+            val session = establish(parsed.readerPublicKey, handoverCbor)
+            try {
+                val plaintextRequest = session.decryptReaderCiphertext(parsed.encryptedData)
+                try {
+                    IncomingMdocSessionRequest(session, plaintextRequest)
+                } finally {
+                    plaintextRequest.fill(0)
+                }
+            } catch (error: Throwable) {
+                session.close()
+                throw error
+            }
+        } finally {
+            parsed.encryptedData.fill(0)
+        }
+    }
+
+    /**
+     * Processes an ISO/IEC 18013-5 §9.1.1.4 `SessionEstablishment` CBOR message
+     * (`{ "eReaderKey": #6.24(bstr .cbor EReaderKey), "data": bstr }`), establishes the session,
+     * decrypts the reader `DeviceRequest`, invokes [buildDeviceResponse], and returns the encrypted
+     * terminal `SessionData` CBOR (`status = 20`).
+     */
+    fun handleIncomingSessionEstablishment(
+        sessionEstablishmentCbor: ByteArray,
+        handoverCbor: ByteArray? = null,
+        buildDeviceResponse: (deviceRequest: ByteArray) -> ByteArray,
+    ): ByteArray = openIncomingSessionEstablishment(sessionEstablishmentCbor, handoverCbor).use { opened ->
+        val responsePlaintext = buildDeviceResponse(opened.deviceRequest)
+        try {
+            opened.session.encryptDeviceResponse(responsePlaintext).encoded
+        } finally {
+            responsePlaintext.fill(0)
+        }
+    }
+
     companion object {
         const val DEVICE_ENGAGEMENT_VERSION = "1.0"
         const val CIPHER_SUITE = 1
         const val HANDOVER = "QR_CBOR_NULL"
         const val TRANSPORT = "BLE_GATT"
+
+        /** ISO/IEC 18013-5 §9.1.5.1 NFC static handover CBOR: `[HandoverSelectMessage, null]`. */
+        fun nfcStaticHandover(handoverSelectMessage: ByteArray): ByteArray {
+            require(handoverSelectMessage.isNotEmpty()) { "HandoverSelectMessage must not be empty" }
+            return CborEncoding.array(CborEncoding.bytes(handoverSelectMessage), CborEncoding.nullValue())
+        }
+
+        /** Encodes ISO/IEC 18013-5 §9.1.1.4 `SessionEstablishment` CBOR map. */
+        fun encodeSessionEstablishment(
+            readerSessionPublicKey: PublicKey,
+            encryptedData: ByteArray,
+        ): ByteArray {
+            X509Certificates.requireP256(readerSessionPublicKey)
+            require(encryptedData.isNotEmpty()) { "SessionEstablishment data must not be empty" }
+            return CborEncoding.map(
+                CborEncoding.text("eReaderKey") to tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey))),
+                CborEncoding.text("data") to CborEncoding.bytes(encryptedData),
+            )
+        }
 
         fun start(): WalletOwnedMdocEngagement {
             val walletKey = KeyPairGenerator.getInstance("EC").run {
@@ -336,11 +423,12 @@ class WalletOwnedMdocEngagement private constructor(
                 CborEncoding.integer(1L) to cborBoolean(false),
                 CborEncoding.integer(10L) to CborEncoding.bytes(uuidBytes),
             )
+            val eDeviceKey = tag24(CborEncoding.bytes(coseKey(walletKey.public)))
             val engagement = CborEncoding.map(
                 CborEncoding.integer(0L) to CborEncoding.text(DEVICE_ENGAGEMENT_VERSION),
                 CborEncoding.integer(1L) to CborEncoding.array(
                     CborEncoding.integer(CIPHER_SUITE.toLong()),
-                    tag24(CborEncoding.bytes(coseKey(walletKey.public))),
+                    eDeviceKey,
                 ),
                 CborEncoding.integer(2L) to CborEncoding.array(
                     CborEncoding.array(
@@ -353,10 +441,25 @@ class WalletOwnedMdocEngagement private constructor(
             return WalletOwnedMdocEngagement(
                 walletKey,
                 engagement,
+                eDeviceKey,
                 "mdoc:${Encoding.base64Url(engagement)}",
                 uuid,
             )
         }
+    }
+}
+
+/** Decrypted incoming ISO/IEC 18013-5 reader request bound to its live [EstablishedMdocSession]. */
+class IncomingMdocSessionRequest internal constructor(
+    val session: EstablishedMdocSession,
+    deviceRequest: ByteArray,
+) : AutoCloseable {
+    private val requestBytes = deviceRequest.copyOf()
+    val deviceRequest: ByteArray get() = requestBytes.copyOf()
+
+    override fun close() {
+        requestBytes.fill(0)
+        session.close()
     }
 }
 
@@ -379,6 +482,11 @@ class EstablishedMdocSession internal constructor(
         const val AUTHENTICATION_TAG_BITS = 128
         const val COUNTERS_START_AT = 1
         const val FINAL_SESSION_STATUS = 20
+
+        /** ISO/IEC 18013-5 §9.1.1.5 terminal `SessionData` carrying only `status = 20` (session termination). */
+        fun encodeSessionTermination(): ByteArray = CborEncoding.map(
+            CborEncoding.text("status") to CborEncoding.integer(FINAL_SESSION_STATUS.toLong()),
+        )
     }
 
     val sessionTranscript = transcript.copyOf()
@@ -422,6 +530,49 @@ class EstablishedMdocSession internal constructor(
         return sessionData(deviceKey, direction = 1, deviceResponse, FINAL_SESSION_STATUS)
     }
 
+    /** Decrypts the reader's AES-GCM ciphertext using SKReader (direction 0, counter 1). */
+    @Synchronized
+    fun decryptReaderCiphertext(ciphertextAndTag: ByteArray): ByteArray {
+        check(!closed) { "Session is closed" }
+        require(!readerUsed) { "reader SessionData counter was already consumed" }
+        require(ciphertextAndTag.size > AUTHENTICATION_TAG_BITS / Byte.SIZE_BITS) {
+            "Reader ciphertext is too short"
+        }
+        readerUsed = true
+        return decrypt(readerKey, direction = 0, ciphertextAndTag)
+    }
+
+    /** Decrypts an incoming reader SessionData CBOR map (`{ "data": bstr }`). */
+    @Synchronized
+    fun decryptReaderRequest(sessionDataCbor: ByteArray): ByteArray {
+        val ciphertext = extractSessionDataBytes(sessionDataCbor)
+        return try {
+            decryptReaderCiphertext(ciphertext)
+        } finally {
+            ciphertext.fill(0)
+        }
+    }
+
+    /** Decrypts the holder's AES-GCM ciphertext using SKDevice (direction 1, counter 1). */
+    @Synchronized
+    fun decryptDeviceCiphertext(ciphertextAndTag: ByteArray): ByteArray {
+        check(!closed) { "Session is closed" }
+        require(!deviceUsed) { "device SessionData counter was already consumed" }
+        require(ciphertextAndTag.size > AUTHENTICATION_TAG_BITS / Byte.SIZE_BITS) {
+            "Device ciphertext is too short"
+        }
+        deviceUsed = true
+        return decrypt(deviceKey, direction = 1, ciphertextAndTag)
+    }
+
+    private fun decrypt(key: ByteArray, direction: Int, ciphertextAndTag: ByteArray): ByteArray {
+        val nonce = ByteBuffer.allocate(12).putInt(0).putInt(direction).putInt(COUNTERS_START_AT).array()
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(AUTHENTICATION_TAG_BITS, nonce))
+            doFinal(ciphertextAndTag)
+        }
+    }
+
     private fun sessionData(
         key: ByteArray,
         direction: Int,
@@ -443,6 +594,139 @@ class EstablishedMdocSession internal constructor(
         }
         return MdocEncryptedSessionData(encoded, encrypted, status)
     }
+}
+
+private data class ParsedSessionEstablishment(
+    val readerPublicKey: PublicKey,
+    val encryptedData: ByteArray,
+)
+
+private fun parseSessionEstablishment(bytes: ByteArray): ParsedSessionEstablishment {
+    val cursor = MdocCborCursor(bytes)
+    val count = cursor.readHead(5)
+    require(count == 2) { "SessionEstablishment must be a 2-entry CBOR map" }
+    var readerKeyTag24: ByteArray? = null
+    var data: ByteArray? = null
+    repeat(count) {
+        when (val key = cursor.readText()) {
+            "eReaderKey" -> {
+                require(readerKeyTag24 == null) { "Duplicate eReaderKey" }
+                cursor.expect(0xd8, 0x18)
+                readerKeyTag24 = cursor.readBytes()
+            }
+            "data" -> {
+                require(data == null) { "Duplicate data" }
+                data = cursor.readBytes()
+            }
+            else -> throw IllegalArgumentException("Unexpected SessionEstablishment key: $key")
+        }
+    }
+    cursor.requireEnd()
+    val rawKey = requireNotNull(readerKeyTag24) { "SessionEstablishment missing eReaderKey" }
+    val encrypted = requireNotNull(data) { "SessionEstablishment missing data" }
+    require(encrypted.isNotEmpty()) { "SessionEstablishment data is empty" }
+    return ParsedSessionEstablishment(decodeCoseP256PublicKey(rawKey), encrypted)
+}
+
+private fun extractSessionDataBytes(bytes: ByteArray): ByteArray {
+    val cursor = MdocCborCursor(bytes)
+    val count = cursor.readHead(5)
+    require(count in 1..2) { "SessionData must be a 1..2-entry CBOR map" }
+    var data: ByteArray? = null
+    var sawStatus = false
+    repeat(count) {
+        when (val key = cursor.readText()) {
+            "data" -> {
+                require(data == null) { "Duplicate SessionData data" }
+                data = cursor.readBytes()
+            }
+            "status" -> {
+                require(!sawStatus) { "Duplicate SessionData status" }
+                sawStatus = true
+                cursor.readHead(0)
+            }
+            else -> throw IllegalArgumentException("Unexpected SessionData key: $key")
+        }
+    }
+    cursor.requireEnd()
+    return requireNotNull(data) { "SessionData missing data" }
+}
+
+private fun decodeCoseP256PublicKey(coseBytes: ByteArray): PublicKey {
+    val cursor = MdocCborCursor(coseBytes)
+    val count = cursor.readHead(5)
+    require(count == 4) { "COSE_Key must have 4 entries" }
+    var kty: Int? = null
+    var crv: Int? = null
+    var x: ByteArray? = null
+    var y: ByteArray? = null
+    repeat(count) {
+        when (val key = cursor.readInt()) {
+            1 -> kty = cursor.readInt()
+            -1 -> crv = cursor.readInt()
+            -2 -> x = cursor.readBytes()
+            -3 -> y = cursor.readBytes()
+            else -> throw IllegalArgumentException("Unexpected COSE_Key parameter: $key")
+        }
+    }
+    cursor.requireEnd()
+    require(kty == 2 && crv == 1) { "COSE_Key must be EC2 P-256" }
+    val xBytes = requireNotNull(x)
+    val yBytes = requireNotNull(y)
+    require(xBytes.size == 32 && yBytes.size == 32) { "P-256 coordinates must be 32 bytes" }
+    val params = AlgorithmParameters.getInstance("EC").run {
+        init(ECGenParameterSpec("secp256r1"))
+        getParameterSpec(ECParameterSpec::class.java)
+    }
+    return KeyFactory.getInstance("EC").generatePublic(
+        ECPublicKeySpec(ECPoint(BigInteger(1, xBytes), BigInteger(1, yBytes)), params),
+    )
+}
+
+private class MdocCborCursor(private val source: ByteArray) {
+    private var offset = 0
+
+    fun expect(vararg bytes: Int) {
+        bytes.forEach { require(next() == it) { "Unexpected CBOR byte" } }
+    }
+
+    fun readBytes(): ByteArray = read(readHead(2))
+
+    fun readText(): String = read(readHead(3)).toString(Charsets.UTF_8)
+
+    fun readInt(): Int = if (peek() ushr 5 == 0) readHead(0) else -1 - readHead(1)
+
+    fun readHead(major: Int): Int {
+        val head = next()
+        require(head ushr 5 == major) { "Unexpected CBOR major type" }
+        return when (val ai = head and 0x1f) {
+            in 0..23 -> ai
+            24 -> next().also { require(it >= 24) { "Non-canonical CBOR length" } }
+            25 -> ((next() shl 8) or next()).also { require(it >= 256) { "Non-canonical CBOR length" } }
+            26 -> {
+                val len = ((next().toLong() shl 24) or (next().toLong() shl 16) or (next().toLong() shl 8) or next().toLong())
+                require(len in 65536L..Int.MAX_VALUE.toLong()) { "CBOR length out of bounds" }
+                len.toInt()
+            }
+            else -> throw IllegalArgumentException("Unsupported CBOR additional info: $ai")
+        }
+    }
+
+    fun requireEnd() {
+        require(offset == source.size) { "Trailing CBOR bytes" }
+    }
+
+    private fun read(length: Int): ByteArray {
+        require(length >= 0 && length <= source.size - offset) { "Truncated CBOR value" }
+        return source.copyOfRange(offset, offset + length).also { offset += length }
+    }
+
+    private fun peek(): Int {
+        require(offset < source.size) { "Unexpected end of CBOR input" }
+        return source[offset].toInt() and 0xff
+    }
+
+    private fun next(): Int = peek().also { offset++ }
 }
 
 private fun coseKey(publicKey: PublicKey): ByteArray {

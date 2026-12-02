@@ -408,6 +408,77 @@ private fun testWrongAudienceRejected() {
         adapter.verifySamlResponse(wrongAudXml, "_req_aud", BASE_NOW)
     }
     assertEquals("AUDIENCE_MISMATCH", err.code)
+
+    // Round-2 MEDIUM-3: SAML 2.0 Core §2.5.1.4 AND semantics across multiple <AudienceRestriction> elements
+    fun buildWithAudienceRestrictions(
+        responseId: String,
+        assertionId: String,
+        inResponseTo: String,
+        restrictionSets: List<List<String>>,
+    ): String {
+        val doc = EAuth2IdentityProofingAdapter.parseHardenedXml(
+            buildSignedSamlResponse(
+                idpKeyPair = idp.first,
+                idpCert = idp.second,
+                responseId = responseId,
+                assertionId = assertionId,
+                inResponseTo = inResponseTo,
+            ),
+        )
+        val respEl = doc.documentElement
+        val existingSig = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.XMLDSIG_NS, "Signature").item(0)
+        respEl.removeChild(existingSig)
+        val conditionsEl = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.SAML_NS, "Conditions").item(0) as Element
+        while (conditionsEl.firstChild != null) {
+            conditionsEl.removeChild(conditionsEl.firstChild)
+        }
+        for (audList in restrictionSets) {
+            val arEl = doc.createElementNS(EAuth2IdentityProofingAdapter.SAML_NS, "saml:AudienceRestriction")
+            for (aud in audList) {
+                val audEl = doc.createElementNS(EAuth2IdentityProofingAdapter.SAML_NS, "saml:Audience")
+                audEl.textContent = aud
+                arEl.appendChild(audEl)
+            }
+            conditionsEl.appendChild(arEl)
+        }
+        respEl.setIdAttribute("ID", true)
+        EAuth2IdentityProofingAdapter.signElementEnveloped(
+            targetElement = respEl,
+            targetId = responseId,
+            insertBefore = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.SAMLP_NS, "Status").item(0),
+            signingKey = idp.first.private,
+            signingCertificate = idp.second,
+        )
+        return EAuth2IdentityProofingAdapter.serializeXml(doc)
+    }
+
+    // Two <AudienceRestriction> elements where only the first contains SP_ENTITY_ID -> MUST be rejected!
+    val partialAndXml = buildWithAudienceRestrictions(
+        responseId = "_resp_aud_and_fail",
+        assertionId = "_assert_aud_and_fail",
+        inResponseTo = "_req_aud_and_fail",
+        restrictionSets = listOf(
+            listOf(SP_ENTITY_ID),
+            listOf("https://other-sp.example.bg/sp"),
+        ),
+    )
+    val partialAndErr = assertThrows<EAuth2Exception> {
+        adapter.verifySamlResponse(partialAndXml, "_req_aud_and_fail", BASE_NOW)
+    }
+    assertEquals("AUDIENCE_MISMATCH", partialAndErr.code)
+
+    // Two <AudienceRestriction> elements where EVERY restriction includes SP_ENTITY_ID -> accepted!
+    val fullAndXml = buildWithAudienceRestrictions(
+        responseId = "_resp_aud_and_ok",
+        assertionId = "_assert_aud_and_ok",
+        inResponseTo = "_req_aud_and_ok",
+        restrictionSets = listOf(
+            listOf(SP_ENTITY_ID),
+            listOf("https://other-sp.example.bg/sp", SP_ENTITY_ID),
+        ),
+    )
+    val verified = adapter.verifySamlResponse(fullAndXml, "_req_aud_and_ok", BASE_NOW)
+    assertEquals("_req_aud_and_ok", verified.inResponseTo)
 }
 
 private fun testInResponseToReplayAndMismatchRejected() {
@@ -508,6 +579,182 @@ private fun testNonHttpsAndEmptyPinnedCertsConfigRejected() {
             pinnedIdpCertificates = emptyList(),
         )
     }
+
+    // M-1: toString() must redact spSigningKey
+    val validCfg = EAuth2Config(
+        idpSsoUrl = IDP_SSO_URL,
+        idpEntityId = IDP_ENTITY_ID,
+        spEntityId = SP_ENTITY_ID,
+        assertionConsumerServiceUrl = ACS_URL,
+        requestedServiceOid = SERVICE_OID,
+        requestedProviderOid = PROVIDER_OID,
+        spSigningKey = sp.first.private,
+        spCertificate = sp.second,
+        pinnedIdpCertificates = listOf(idp.second),
+    )
+    assertTrue(validCfg.toString().contains("spSigningKey=[REDACTED]"))
+}
+
+private fun testC2AssertionInjectionAndMandatorySubjectConfirmation() {
+    val (adapter, _, idp) = newAdapter(spAlgorithm = "EC", idpAlgorithm = "EC")
+
+    // 1. Forged unsigned outer Response wrapping a genuinely signed Assertion whose SubjectConfirmationData
+    //    was omitted or bound to a different InResponseTo -> MUST BE REJECTED!
+    val validAssertionSigned = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_legit",
+        assertionId = "_assert_legit",
+        inResponseTo = "_req_victim_1",
+        signAssertionInsteadOfResponse = true,
+    )
+    // Attacker replaces outer unsigned Response/@InResponseTo to match _req_attacker_2 while signed Assertion still has _req_victim_1
+    val forgedOuterResponse = validAssertionSigned.replace(
+        "InResponseTo=\"_req_victim_1\" Version",
+        "InResponseTo=\"_req_attacker_2\" Version",
+    ).let { xml ->
+        // Modify only the first occurrence (on samlp:Response), leaving SubjectConfirmationData untouched
+        val idx = xml.indexOf("InResponseTo=\"_req_victim_1\"")
+        assertTrue(idx > 0)
+        xml.substring(0, idx) + "InResponseTo=\"_req_attacker_2\"" + xml.substring(idx + "InResponseTo=\"_req_victim_1\"".length)
+    }
+    val errInject = assertThrows<EAuth2Exception> {
+        adapter.verifySamlResponse(forgedOuterResponse, "_req_attacker_2", BASE_NOW)
+    }
+    assertEquals("SUBJECT_CONFIRMATION_IN_RESPONSE_TO_MISMATCH", errInject.code)
+
+    // 2. Signed Assertion with NO SubjectConfirmationData at all -> REJECTED!
+    val docNoScd = EAuth2IdentityProofingAdapter.parseHardenedXml(
+        buildSignedSamlResponse(
+            idpKeyPair = idp.first,
+            idpCert = idp.second,
+            responseId = "_resp_noscd",
+            assertionId = "_assert_noscd",
+            inResponseTo = "_req_noscd",
+            signAssertionInsteadOfResponse = false,
+        ),
+    )
+    val respEl = docNoScd.documentElement
+    val existingSig = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.XMLDSIG_NS, "Signature").item(0)
+    respEl.removeChild(existingSig)
+    val scdNode = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.SAML_NS, "SubjectConfirmationData").item(0)
+    scdNode.parentNode.removeChild(scdNode)
+    respEl.setIdAttribute("ID", true)
+    EAuth2IdentityProofingAdapter.signElementEnveloped(
+        targetElement = respEl,
+        targetId = "_resp_noscd",
+        insertBefore = respEl.getElementsByTagNameNS(EAuth2IdentityProofingAdapter.SAMLP_NS, "Status").item(0),
+        signingKey = idp.first.private,
+        signingCertificate = idp.second,
+    )
+    val errNoScd = assertThrows<EAuth2Exception> {
+        adapter.verifySamlResponse(EAuth2IdentityProofingAdapter.serializeXml(docNoScd), "_req_noscd", BASE_NOW)
+    }
+    assertEquals("MISSING_SUBJECT_CONFIRMATION_DATA", errNoScd.code)
+
+    // 3. Blank Response/@Destination rejected for HTTP-POST binding
+    val blankDestXml = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_nodest",
+        assertionId = "_assert_nodest",
+        inResponseTo = "_req_nodest",
+        destination = "",
+    )
+    val errNoDest = assertThrows<EAuth2Exception> {
+        adapter.verifySamlResponse(blankDestXml, "_req_nodest", BASE_NOW)
+    }
+    assertEquals("DESTINATION_MISMATCH", errNoDest.code)
+}
+
+private fun testHardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction() {
+    val (adapter, _, idp) = newAdapter()
+
+    // H-10: Oversized XML (> 512 KiB) rejected before parsing
+    val oversized = "<samlp:Response>" + "A".repeat(513 * 1024) + "</samlp:Response>"
+    val sizeErr = assertThrows<EAuth2Exception> {
+        adapter.verifySamlResponse(oversized, "_req_big", BASE_NOW)
+    }
+    assertEquals("XML_TOO_LARGE", sizeErr.code)
+
+    // M-1: Invalid Bulgarian EGN error message must NOT echo raw EGN
+    val badEgnErr = assertThrows<EAuth2Exception> {
+        BulgarianIdentityValidator.parsePersonIdentifier("PNOBG-$INVALID_BG_ID")
+    }
+    assertEquals("INVALID_BG_IDENTIFIER_CHECKSUM", badEgnErr.code)
+    assertTrue(!badEgnErr.message.orEmpty().contains(INVALID_BG_ID)) {
+        "Exception message must not leak raw EGN: ${badEgnErr.message}"
+    }
+
+    // M-4: Future and stale AuthnInstant rejected
+    val futureAuthn = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_fut_authn",
+        assertionId = "_assert_fut_authn",
+        inResponseTo = "_req_fut_authn",
+        authnInstant = BASE_NOW.plusSeconds(120),
+    )
+    assertEquals(
+        "FUTURE_AUTHN_INSTANT",
+        assertThrows<EAuth2Exception> { adapter.verifySamlResponse(futureAuthn, "_req_fut_authn", BASE_NOW) }.code,
+    )
+
+    val staleAuthn = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_stale_authn",
+        assertionId = "_assert_stale_authn",
+        inResponseTo = "_req_stale_authn",
+        authnInstant = BASE_NOW.minus(Duration.ofHours(2)),
+    )
+    assertEquals(
+        "STALE_AUTHN_INSTANT",
+        assertThrows<EAuth2Exception> { adapter.verifySamlResponse(staleAuthn, "_req_stale_authn", BASE_NOW) }.code,
+    )
+
+    // M-4: requireLoaHigh=false still rejects LoA Low, accepts Substantial, and aligns AuthnRequest
+    val sp = generateSelfSignedKeyAndCert("RSA", "CN=SP Sub, C=BG")
+    val subAdapter = EAuth2IdentityProofingAdapter(
+        EAuth2Config(
+            idpSsoUrl = IDP_SSO_URL,
+            idpEntityId = IDP_ENTITY_ID,
+            spEntityId = SP_ENTITY_ID,
+            assertionConsumerServiceUrl = ACS_URL,
+            requestedServiceOid = SERVICE_OID,
+            requestedProviderOid = PROVIDER_OID,
+            spSigningKey = sp.first.private,
+            spCertificate = sp.second,
+            pinnedIdpCertificates = listOf(idp.second),
+            requireLoaHigh = false,
+        ),
+    )
+    val subReq = subAdapter.buildAuthnRequest("_req_sub_1", BASE_NOW)
+    assertTrue(subReq.contains(EAuth2IdentityProofingAdapter.EIDAS_LOA_SUBSTANTIAL))
+    val subResp = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_sub_1",
+        assertionId = "_assert_sub_1",
+        inResponseTo = "_req_sub_1",
+        loa = EAuth2IdentityProofingAdapter.EIDAS_LOA_SUBSTANTIAL,
+    )
+    assertEquals(
+        EAuth2IdentityProofingAdapter.EIDAS_LOA_SUBSTANTIAL,
+        subAdapter.verifySamlResponse(subResp, "_req_sub_1", BASE_NOW).levelOfAssurance,
+    )
+    val lowResp = buildSignedSamlResponse(
+        idpKeyPair = idp.first,
+        idpCert = idp.second,
+        responseId = "_resp_low_1",
+        assertionId = "_assert_low_1",
+        inResponseTo = "_req_low_1",
+        loa = EAuth2IdentityProofingAdapter.EIDAS_LOA_LOW,
+    )
+    assertEquals(
+        "INSUFFICIENT_LOA",
+        assertThrows<EAuth2Exception> { subAdapter.verifySamlResponse(lowResp, "_req_low_1", BASE_NOW) }.code,
+    )
 }
 
 fun main() {
@@ -523,6 +770,8 @@ fun main() {
         "xxeDoctypePayloadRejected" to ::testXxeDoctypePayloadRejected,
         "nonSuccessStatusRejected" to ::testNonSuccessStatusRejected,
         "nonHttpsAndEmptyPinnedCertsConfigRejected" to ::testNonHttpsAndEmptyPinnedCertsConfigRejected,
+        "c2AssertionInjectionAndMandatorySubjectConfirmation" to ::testC2AssertionInjectionAndMandatorySubjectConfirmation,
+        "hardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction" to ::testHardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction,
     )
     for ((name, fn) in tests) {
         fn()

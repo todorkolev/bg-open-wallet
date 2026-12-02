@@ -216,6 +216,112 @@ private class MockRegiXServer(
                     </soap:Envelope>
                 """.trimIndent()
 
+                "EGN_MISMATCH" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:HasError>false</reg:HasError>
+                        <reg:Data><reg:Response>
+                          <ValidPersonResponse>
+                            <EGN>7501020018</EGN>
+                            <FirstName>ИВАН</FirstName>
+                            <FamilyName>ПЕТРОВ</FamilyName>
+                            <BirthDate>1985-06-15</BirthDate>
+                            <Nationality>BG</Nationality>
+                            <PermanentAddress>София</PermanentAddress>
+                          </ValidPersonResponse>
+                        </reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
+                "MISSING_EGN" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:HasError>false</reg:HasError>
+                        <reg:Data><reg:Response>
+                          <ValidPersonResponse>
+                            <FirstName>ИВАН</FirstName>
+                            <FamilyName>ПЕТРОВ</FamilyName>
+                            <BirthDate>1985-06-15</BirthDate>
+                            <Nationality>BG</Nationality>
+                            <PermanentAddress>София</PermanentAddress>
+                          </ValidPersonResponse>
+                        </reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
+                "MISSING_HAS_ERROR" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:Data><reg:Response>
+                          <ValidPersonResponse>
+                            <EGN>$VALID_EGN</EGN>
+                            <FirstName>ИВАН</FirstName>
+                            <FamilyName>ПЕТРОВ</FamilyName>
+                            <BirthDate>1985-06-15</BirthDate>
+                            <Nationality>BG</Nationality>
+                            <PermanentAddress>София</PermanentAddress>
+                          </ValidPersonResponse>
+                        </reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
+                "DUPLICATE_HAS_ERROR" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:HasError>false</reg:HasError>
+                        <reg:HasError>true</reg:HasError>
+                        <reg:Data><reg:Response>
+                          <ValidPersonResponse>
+                            <EGN>$VALID_EGN</EGN>
+                            <FirstName>ИВАН</FirstName>
+                            <FamilyName>ПЕТРОВ</FamilyName>
+                            <BirthDate>1985-06-15</BirthDate>
+                            <Nationality>BG</Nationality>
+                            <PermanentAddress>София</PermanentAddress>
+                          </ValidPersonResponse>
+                        </reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
+                "DUPLICATE_EGN" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:HasError>false</reg:HasError>
+                        <reg:Data><reg:Response>
+                          <ValidPersonResponse>
+                            <EGN>$VALID_EGN</EGN>
+                            <EGN>7501020018</EGN>
+                            <FirstName>ИВАН</FirstName>
+                            <FamilyName>ПЕТРОВ</FamilyName>
+                            <BirthDate>1985-06-15</BirthDate>
+                            <Nationality>BG</Nationality>
+                            <PermanentAddress>София</PermanentAddress>
+                          </ValidPersonResponse>
+                        </reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
+                "DUPLICATE_BODY" -> 200 to """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:reg="http://egov.bg/RegiX/RegiXEntryPointV2">
+                      <soap:Body><reg:ExecuteSynchronousResponse><reg:ExecuteSynchronousResult>
+                        <reg:HasError>false</reg:HasError>
+                        <reg:Data><reg:Response><ValidPersonResponse><EGN>$VALID_EGN</EGN></ValidPersonResponse></reg:Response></reg:Data>
+                      </reg:ExecuteSynchronousResult></reg:ExecuteSynchronousResponse></soap:Body>
+                      <soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>Hidden fault</faultstring></soap:Fault></soap:Body>
+                    </soap:Envelope>
+                """.trimIndent()
+
                 else -> 200 to buildSuccessResponse(body)
             }
 
@@ -437,13 +543,106 @@ private fun testMissingLawReasonAndNonHttpsConfigRejected(pki: TestPki) {
 
 private fun testMtlsClientCertRequiredByServer(pki: TestPki) {
     MockRegiXServer(pki).use { server ->
-        val noCertAdapter = RegiXAuthenticSourceAdapter(makeConfig(server.url, pki.clientNoCertSslContext))
-        val ctx = noCertAdapter.defaultCallContext(lawReason = "чл. 2 от ЗЕУ")
-        val err = assertThrows<RegiXException> {
-            noCertAdapter.queryGraoPerson(VALID_EGN, ctx)
+        RegiXAuthenticSourceAdapter(makeConfig(server.url, pki.clientNoCertSslContext)).use { noCertAdapter ->
+            val ctx = noCertAdapter.defaultCallContext(lawReason = "чл. 2 от ЗЕУ")
+            val err = assertThrows<RegiXException> {
+                noCertAdapter.queryGraoPerson(VALID_EGN, ctx)
+            }
+            assertEquals("TRANSPORT_FAILURE", err.code)
+            assertEquals(0, server.requestCount.get())
         }
-        assertEquals("TRANSPORT_FAILURE", err.code)
-        assertEquals(0, server.requestCount.get())
+    }
+}
+
+private fun testHardeningH7H8L2M1Regressions(pki: TestPki) {
+    // M-1: Invalid EGN error message must not leak raw EGN
+    MockRegiXServer(pki).use { server ->
+        RegiXAuthenticSourceAdapter(makeConfig(server.url, pki.clientMtlsSslContext)).use { adapter ->
+            val ctx = adapter.defaultCallContext(lawReason = "чл. 2 от ЗЕУ")
+
+            val invalidEgnErr = assertThrows<RegiXException> { adapter.queryGraoPerson(INVALID_EGN, ctx) }
+            assertEquals("INVALID_EGN", invalidEgnErr.code)
+            assertTrue(!invalidEgnErr.message.orEmpty().contains(INVALID_EGN)) {
+                "INVALID_EGN error must not leak raw EGN: ${invalidEgnErr.message}"
+            }
+
+            // H-7: Returned EGN mismatch rejected
+            server.mode = "EGN_MISMATCH"
+            val mismatchErr = assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }
+            assertEquals("EGN_MISMATCH", mismatchErr.code)
+            assertTrue(!mismatchErr.message.orEmpty().contains(VALID_EGN))
+
+            // H-7: Missing EGN rejected (no silent fallback to queried EGN)
+            server.mode = "MISSING_EGN"
+            val missingEgnErr = assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }
+            assertEquals("EGN_MISMATCH", missingEgnErr.code)
+
+            // H-7: Missing HasError fails closed
+            server.mode = "MISSING_HAS_ERROR"
+            val missingHasErr = assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }
+            assertEquals("MISSING_HAS_ERROR", missingHasErr.code)
+
+            // Round-2 LOW-2: Duplicate critical SOAP/RegiX elements rejected fail-closed
+            server.mode = "DUPLICATE_HAS_ERROR"
+            assertEquals(
+                "AMBIGUOUS_XML_ELEMENT",
+                assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }.code,
+            )
+
+            server.mode = "DUPLICATE_EGN"
+            assertEquals(
+                "AMBIGUOUS_XML_ELEMENT",
+                assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }.code,
+            )
+
+            server.mode = "DUPLICATE_BODY"
+            assertEquals(
+                "AMBIGUOUS_XML_ELEMENT",
+                assertThrows<RegiXException> { adapter.queryGraoPerson(VALID_EGN, ctx) }.code,
+            )
+        }
+    }
+
+    // L-2: Illegal XML 1.0 control chars rejected in CallContext & xmlEscape
+    assertThrows<IllegalArgumentException> {
+        RegiXCallContext(
+            serviceUri = "BGOW-001",
+            serviceType = "Service",
+            employeeIdentifier = "emp@egov.bg",
+            lawReason = "чл. 2\u0000от ЗЕУ",
+            administrationOid = "2.16.100.1",
+            administrationName = "MEU",
+        )
+    }
+    assertThrows<IllegalArgumentException> { RegiXAuthenticSourceAdapter.xmlEscape("bad\u000Bchar") }
+
+    // L-2: Strict parseIsoDate rejects trailing garbage, accepts valid ISO date & timestamps
+    assertEquals(LocalDate.of(2022, 3, 10), RegiXAuthenticSourceAdapter.parseIsoDate("2022-03-10", "test"))
+    assertEquals(LocalDate.of(2022, 3, 10), RegiXAuthenticSourceAdapter.parseIsoDate("2022-03-10T14:30:00+02:00", "test"))
+    assertEquals(LocalDate.of(2022, 3, 10), RegiXAuthenticSourceAdapter.parseIsoDate("2022-03-10T14:30:00", "test"))
+    assertEquals(
+        "INVALID_DATE",
+        assertThrows<RegiXException> { RegiXAuthenticSourceAdapter.parseIsoDate("2022-03-10GARBAGE", "test") }.code,
+    )
+
+    // H-8 / L-5 / Round-2 HIGH-2: SSRF private/link-local/CGNAT/ULA/NAT64/SIIT/v4-compat/6to4/Teredo/doc & query/fragment rejected
+    for (badUrl in listOf(
+        "https://169.254.169.254/RegiXEntryPointV2.svc",
+        "https://10.0.0.1/RegiXEntryPointV2.svc",
+        "https://100.64.0.1/RegiXEntryPointV2.svc",
+        "https://[fc00::1]/RegiXEntryPointV2.svc",
+        "https://[64:ff9b::169.254.169.254]/RegiXEntryPointV2.svc",
+        "https://[::ffff:0:169.254.169.254]/RegiXEntryPointV2.svc",
+        "https://[::127.0.0.1]/RegiXEntryPointV2.svc",
+        "https://[2002:a9fe:a9fe::1]/RegiXEntryPointV2.svc",
+        "https://[2001:0000::1]/RegiXEntryPointV2.svc",
+        "https://[2001:db8::1]/RegiXEntryPointV2.svc",
+        "https://regix.egov.bg/RegiXEntryPointV2.svc?x=1",
+        "https://regix.egov.bg/RegiXEntryPointV2.svc#frag",
+    )) {
+        assertThrows<IllegalArgumentException> {
+            makeConfig(badUrl, pki.clientMtlsSslContext, allowLoopback = false)
+        }
     }
 }
 
@@ -455,6 +654,7 @@ fun main() {
         "invalidEgnRejectedBeforeNetworkCall" to { testInvalidEgnRejectedBeforeNetworkCall(pki) },
         "missingLawReasonAndNonHttpsConfigRejected" to { testMissingLawReasonAndNonHttpsConfigRejected(pki) },
         "mtlsClientCertRequiredByServer" to { testMtlsClientCertRequiredByServer(pki) },
+        "hardeningH7H8L2M1Regressions" to { testHardeningH7H8L2M1Regressions(pki) },
     )
     for ((name, fn) in tests) {
         fn()

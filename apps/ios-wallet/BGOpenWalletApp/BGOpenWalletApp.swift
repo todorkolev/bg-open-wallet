@@ -83,7 +83,7 @@ struct BGOpenWalletApp: App {
             sessionKeys = SecureEnclaveOperationFacade.physicalKeys
             #endif
             let transport = PinnedWalletTransport(trustStore: try liveTrustStore())
-            let live = LiveSyntheticHTTPGateway(
+            let live = LiveWalletHTTPGateway(
                 transport: transport, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
                 recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport),
@@ -103,8 +103,14 @@ struct BGOpenWalletApp: App {
             #endif
             enrollmentKeys = keys
             #endif
+            let pidPool = try PidBatchPool(
+                persistence: WalletPlatformPidBatchPoolStore(storage: storage),
+                onDestroyKeyAlias: { alias in
+                    try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
+                }
+            )
             liveEnrollmentKeys = liveKeys
-            model = WalletViewModel(demo: demo, live: live, locale: language)
+            model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool)
             loadFailed = false
         } catch { loadFailed = true }
     }

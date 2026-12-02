@@ -197,4 +197,376 @@ class ProximityVerifierTest {
         assertFalse(isHardwareBackedReaderKey(29, false, -2, 1, 4))
         assertFalse(isHardwareBackedReaderKey(29, true, -2, 2, 4))
     }
+
+    @Test fun deviceResponseVerifierRejectsCraftedUnsignedCborAndAcceptsSignedIso18013DeviceResponse() {
+        val holder = SyntheticAgeHolder.load()
+        val transcript = CborEncoding.array(
+            byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(byteArrayOf(0xA0.toByte())),
+            byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(byteArrayOf(0xA0.toByte())),
+            CborEncoding.nullValue(),
+        )
+        // 1. Raw 14-byte crafted unsigned CBOR {"age_over_18": true} MUST be rejected!
+        val forged = CborEncoding.map(
+            CborEncoding.text("age_over_18") to byteArrayOf(0xF5.toByte()),
+        )
+        assertEquals(14, forged.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = forged,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(holder.admittedIaca),
+                verificationTime = holder.verificationTime,
+            )
+        }
+
+        // 2. Build a genuinely signed ISO/IEC 18013-5 DeviceResponse using holder's real IssuerSigned + DeviceSignature
+        val deviceNameSpacesBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(CborEncoding.map())
+        val deviceAuthBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
+            CborEncoding.array(
+                CborEncoding.text("DeviceAuthentication"),
+                transcript,
+                CborEncoding.text(AGE_DOCUMENT),
+                deviceNameSpacesBytes,
+            ),
+        )
+        val deviceSignature = holder.deviceKey.sign(deviceAuthBytes)
+        val signedDeviceResponse = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("documents") to CborEncoding.array(
+                CborEncoding.map(
+                    CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                    CborEncoding.text("issuerSigned") to holder.issuerSigned(),
+                    CborEncoding.text("deviceSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                        CborEncoding.text("deviceAuth") to CborEncoding.map(
+                            CborEncoding.text("deviceSignature") to deviceSignature,
+                        ),
+                    ),
+                ),
+            ),
+            CborEncoding.text("status") to CborEncoding.integer(0L),
+        )
+
+        val verified = Iso18013DeviceResponseVerifier.verifyAgeResponse(
+            deviceResponseCbor = signedDeviceResponse,
+            sessionTranscript = transcript,
+            trustedIacaRoots = listOf(holder.admittedIaca),
+            verificationTime = holder.verificationTime,
+        )
+        assertEquals(AGE_DOCUMENT, verified.docType)
+        assertTrue(verified.ageOver18)
+
+        // 3. Reject when bound to a different SessionTranscript
+        val otherTranscript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = signedDeviceResponse,
+                sessionTranscript = otherTranscript,
+                trustedIacaRoots = listOf(holder.admittedIaca),
+                verificationTime = holder.verificationTime,
+            )
+        }
+
+        // 4. Reject when MSO validity window has expired
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = signedDeviceResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(holder.admittedIaca),
+                verificationTime = holder.verificationTime.plusSeconds(3_600),
+            )
+        }
+
+        // 5. Reject when trusted IACA root list is empty or foreign
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = signedDeviceResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = emptyList(),
+                verificationTime = holder.verificationTime,
+            )
+        }
+
+        // 6. DeviceAuth via deviceMac (COSE_Mac0) bound to SessionTranscript + eReaderPrivateKey
+        val readerKeyPair = p256KeyPair()
+        val ecdhSecret = javax.crypto.KeyAgreement.getInstance("ECDH").run {
+            init(readerKeyPair.private)
+            doPhase(holder.deviceKey.publicKey, true)
+            generateSecret()
+        }
+        val salt = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(transcript))
+        fun hmac(key: ByteArray, data: ByteArray): ByteArray = javax.crypto.Mac.getInstance("HmacSHA256").run {
+            init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
+            doFinal(data)
+        }
+        val emacKey = hmac(hmac(salt, ecdhSecret), "EMacKey\u0001".toByteArray(Charsets.US_ASCII))
+        val macProtected = CborEncoding.map(CborEncoding.integer(1L) to CborEncoding.integer(5L))
+        val macStructure = CborEncoding.array(
+            CborEncoding.text("MAC0"),
+            CborEncoding.bytes(macProtected),
+            CborEncoding.bytes(ByteArray(0)),
+            CborEncoding.bytes(deviceAuthBytes),
+        )
+        val deviceMac = CborEncoding.array(
+            CborEncoding.bytes(macProtected),
+            CborEncoding.map(),
+            CborEncoding.nullValue(),
+            CborEncoding.bytes(hmac(emacKey, macStructure)),
+        )
+        val macDeviceResponse = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("documents") to CborEncoding.array(
+                CborEncoding.map(
+                    CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                    CborEncoding.text("issuerSigned") to holder.issuerSigned(),
+                    CborEncoding.text("deviceSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                        CborEncoding.text("deviceAuth") to CborEncoding.map(
+                            CborEncoding.text("deviceMac") to deviceMac,
+                        ),
+                    ),
+                ),
+            ),
+            CborEncoding.text("status") to CborEncoding.integer(0L),
+        )
+        val verifiedMac = Iso18013DeviceResponseVerifier.verifyAgeResponse(
+            deviceResponseCbor = macDeviceResponse,
+            sessionTranscript = transcript,
+            trustedIacaRoots = listOf(holder.admittedIaca),
+            verificationTime = holder.verificationTime,
+            eReaderPrivateKey = readerKeyPair.private,
+        )
+        assertTrue(verifiedMac.ageOver18)
+        // Missing eReaderPrivateKey fails closed for deviceMac
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = macDeviceResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(holder.admittedIaca),
+                verificationTime = holder.verificationTime,
+                eReaderPrivateKey = null,
+            )
+        }
+    }
+
+    @Test fun deviceResponseVerifierEnforcesX509PathLenConstraint() {
+        val now = java.time.Instant.parse("2026-12-01T12:00:00Z")
+        val notBefore = now.minusSeconds(3600)
+        val notAfter = now.plusSeconds(86_400)
+
+        fun derLen(len: Int): ByteArray = when {
+            len < 128 -> byteArrayOf(len.toByte())
+            len <= 0xFF -> byteArrayOf(0x81.toByte(), len.toByte())
+            else -> byteArrayOf(0x82.toByte(), (len ushr 8).toByte(), len.toByte())
+        }
+        fun derTlv(tag: Int, body: ByteArray): ByteArray = byteArrayOf(tag.toByte()) + derLen(body.size) + body
+        fun derSeq(vararg items: ByteArray): ByteArray = derTlv(0x30, items.fold(ByteArray(0)) { a, b -> a + b })
+        fun derSet(vararg items: ByteArray): ByteArray = derTlv(0x31, items.fold(ByteArray(0)) { a, b -> a + b })
+        fun derInt(v: java.math.BigInteger): ByteArray = derTlv(0x02, v.toByteArray())
+        fun derBool(v: Boolean): ByteArray = derTlv(0x01, byteArrayOf(if (v) 0xFF.toByte() else 0x00))
+        fun derOctet(v: ByteArray): ByteArray = derTlv(0x04, v)
+        fun derBitString(v: ByteArray, unused: Int = 0): ByteArray = derTlv(0x03, byteArrayOf(unused.toByte()) + v)
+        fun derUtf8(s: String): ByteArray = derTlv(0x0C, s.toByteArray(Charsets.UTF_8))
+        fun derOid(oid: String): ByteArray {
+            val parts = oid.split('.').map(String::toInt)
+            val out = java.io.ByteArrayOutputStream()
+            out.write(parts[0] * 40 + parts[1])
+            for (i in 2 until parts.size) {
+                var n = parts[i]
+                val buf = mutableListOf<Byte>()
+                buf += (n and 0x7F).toByte()
+                n = n ushr 7
+                while (n > 0) {
+                    buf += ((n and 0x7F) or 0x80).toByte()
+                    n = n ushr 7
+                }
+                buf.reversed().forEach { out.write(it.toInt()) }
+            }
+            return derTlv(0x06, out.toByteArray())
+        }
+        fun derUtc(instant: java.time.Instant): ByteArray {
+            val fmt = java.text.SimpleDateFormat("yyMMddHHmmss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }
+            return derTlv(0x17, fmt.format(java.util.Date.from(instant)).toByteArray(Charsets.US_ASCII))
+        }
+        fun derName(cn: String): ByteArray = derSeq(derSet(derSeq(derOid("2.5.4.3"), derUtf8(cn))))
+        fun derExt(oid: String, critical: Boolean, inner: ByteArray): ByteArray =
+            if (critical) derSeq(derOid(oid), derBool(true), derOctet(inner))
+            else derSeq(derOid(oid), derOctet(inner))
+
+        fun issueCert(
+            subjectCn: String,
+            issuerCn: String,
+            subjectKey: java.security.PublicKey,
+            issuerPrivate: java.security.PrivateKey,
+            serial: Long,
+            isCa: Boolean,
+            pathLen: Int? = null,
+        ): java.security.cert.X509Certificate {
+            val algId = derSeq(derOid("1.2.840.10045.4.3.2"))
+            val bcInner = when {
+                !isCa -> derSeq()
+                pathLen != null -> derSeq(derBool(true), derInt(java.math.BigInteger.valueOf(pathLen.toLong())))
+                else -> derSeq(derBool(true))
+            }
+            val kuBits = if (isCa) byteArrayOf(0x04) else byteArrayOf(0x80.toByte())
+            val kuUnused = if (isCa) 2 else 7
+            val exts = listOf(
+                derExt("2.5.29.19", true, bcInner),
+                derExt("2.5.29.15", true, derBitString(kuBits, kuUnused)),
+            )
+            val tbs = derSeq(
+                derTlv(0xA0, derInt(java.math.BigInteger.valueOf(2))),
+                derInt(java.math.BigInteger.valueOf(serial)),
+                algId,
+                derName(issuerCn),
+                derSeq(derUtc(notBefore), derUtc(notAfter)),
+                derName(subjectCn),
+                subjectKey.encoded,
+                derTlv(0xA3, derSeq(*exts.toTypedArray())),
+            )
+            val sig = Signature.getInstance("SHA256withECDSA").run {
+                initSign(issuerPrivate)
+                update(tbs)
+                sign()
+            }
+            return X509Certificates.parse(derSeq(tbs, algId, derBitString(sig)))
+        }
+
+        fun fixed32(value: java.math.BigInteger): ByteArray {
+            val raw = value.toByteArray()
+            val unsigned = if (raw.size == 33 && raw[0] == 0.toByte()) raw.copyOfRange(1, 33) else raw
+            return ByteArray(32 - unsigned.size) + unsigned
+        }
+
+        val rootKey = p256KeyPair()
+        val intKey = p256KeyPair()
+        val dsKey = p256KeyPair()
+        val deviceKey = p256KeyPair()
+
+        val rootPathLen0 = issueCert("Test IACA Root", "Test IACA Root", rootKey.public, rootKey.private, 1, isCa = true, pathLen = 0)
+        val rootPathLen1 = issueCert("Test IACA Root", "Test IACA Root", rootKey.public, rootKey.private, 2, isCa = true, pathLen = 1)
+        val intermediate = issueCert("Test Intermediate CA", "Test IACA Root", intKey.public, rootKey.private, 3, isCa = true, pathLen = 0)
+        val leaf = issueCert("Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 4, isCa = false)
+
+        val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
+        val itemInner = CborEncoding.map(
+            CborEncoding.text("digestID") to CborEncoding.integer(0L),
+            CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (it + 1).toByte() }),
+            CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_18"),
+            CborEncoding.text("elementValue") to byteArrayOf(0xF5.toByte()),
+        )
+        val itemTag24 = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(itemInner)
+        val itemDigest = java.security.MessageDigest.getInstance("SHA-256").digest(itemTag24)
+
+        val deviceEcPub = deviceKey.public as java.security.interfaces.ECPublicKey
+        val deviceCoseKey = CborEncoding.map(
+            CborEncoding.integer(1L) to CborEncoding.integer(2L),
+            CborEncoding.integer(-1L) to CborEncoding.integer(1L),
+            CborEncoding.integer(-2L) to CborEncoding.bytes(fixed32(deviceEcPub.w.affineX)),
+            CborEncoding.integer(-3L) to CborEncoding.bytes(fixed32(deviceEcPub.w.affineY)),
+        )
+        fun tdate(instant: java.time.Instant): ByteArray = byteArrayOf(0xC0.toByte()) + CborEncoding.text(instant.toString())
+        val mso = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+            CborEncoding.text("valueDigests") to CborEncoding.map(
+                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(
+                    CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest),
+                ),
+            ),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(
+                CborEncoding.text("deviceKey") to deviceCoseKey,
+            ),
+            CborEncoding.text("validityInfo") to CborEncoding.map(
+                CborEncoding.text("signed") to tdate(notBefore),
+                CborEncoding.text("validFrom") to tdate(notBefore),
+                CborEncoding.text("validUntil") to tdate(notAfter),
+            ),
+        )
+        val msoPayload = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(mso)
+        val protectedHeader = CborEncoding.map(CborEncoding.integer(1L) to CborEncoding.integer(-7L))
+        val issuerSigStructure = CborEncoding.array(
+            CborEncoding.text("Signature1"),
+            CborEncoding.bytes(protectedHeader),
+            CborEncoding.bytes(ByteArray(0)),
+            CborEncoding.bytes(msoPayload),
+        )
+        val issuerSig = bg.openwallet.androidwallet.EcdsaP1363.sign(dsKey.private, issuerSigStructure)
+
+        val deviceNameSpacesBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(CborEncoding.map())
+        val deviceAuthBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
+            CborEncoding.array(
+                CborEncoding.text("DeviceAuthentication"),
+                transcript,
+                CborEncoding.text(AGE_DOCUMENT),
+                deviceNameSpacesBytes,
+            ),
+        )
+        val deviceSig = CoseSign1.signDetached(deviceKey.private, deviceAuthBytes)
+
+        fun buildDeviceResponse(x5chain: List<java.security.cert.X509Certificate>): ByteArray {
+            val issuerAuth = CborEncoding.array(
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.map(
+                    CborEncoding.integer(33L) to CborEncoding.array(*x5chain.map { CborEncoding.bytes(it.encoded) }.toTypedArray()),
+                ),
+                CborEncoding.bytes(msoPayload),
+                CborEncoding.bytes(issuerSig),
+            )
+            return CborEncoding.map(
+                CborEncoding.text("version") to CborEncoding.text("1.0"),
+                CborEncoding.text("documents") to CborEncoding.array(
+                    CborEncoding.map(
+                        CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                        CborEncoding.text("issuerSigned") to CborEncoding.map(
+                            CborEncoding.text("nameSpaces") to CborEncoding.map(
+                                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(itemTag24),
+                            ),
+                            CborEncoding.text("issuerAuth") to issuerAuth,
+                        ),
+                        CborEncoding.text("deviceSigned") to CborEncoding.map(
+                            CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                            CborEncoding.text("deviceAuth") to CborEncoding.map(
+                                CborEncoding.text("deviceSignature") to deviceSig,
+                            ),
+                        ),
+                    ),
+                ),
+                CborEncoding.text("status") to CborEncoding.integer(0L),
+            )
+        }
+
+        // [leaf, intermediate, root(pathLen=0)] MUST be rejected!
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate, rootPathLen0)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen0),
+                verificationTime = now,
+            )
+        }
+
+        // [leaf, intermediate] matched against root(pathLen=0) MUST also be rejected!
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen0),
+                verificationTime = now,
+            )
+        }
+
+        // Control: [leaf, intermediate] matched against root(pathLen=1) MUST be accepted!
+        val accepted = Iso18013DeviceResponseVerifier.verifyAgeResponse(
+            deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate)),
+            sessionTranscript = transcript,
+            trustedIacaRoots = listOf(rootPathLen1),
+            verificationTime = now,
+        )
+        assertTrue(accepted.ageOver18)
+    }
 }

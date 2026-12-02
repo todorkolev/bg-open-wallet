@@ -91,6 +91,17 @@ internal class AttestationStateStore(
         nonces[value] = updated
     }
 
+    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant) {
+        val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.requestDigest != null || !now.isBefore(state.expiresAt)) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
+        val consumed = state.copy(requestDigest = "CONSUMED")
+        val staged = LinkedHashMap(nonces).apply { put(value, consumed) }
+        persist(nonceRows = staged.values)
+        nonces[value] = consumed
+    }
+
     @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) {
         val live = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         val key = "$jkt:$jti"

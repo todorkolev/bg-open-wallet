@@ -1,13 +1,18 @@
-# SunPKCS11 Production Hardware HSM Configuration Template
+# SunPKCS11 Production Hardware HSM Configuration Reference Template
 # Bulgarian Open Wallet (BGOW) — FIPS 140-3 Level 3 / Common Criteria EAL4+
 #
 # Supported certified hardware PKCS#11 modules (set BGOW_HSM_PKCS11_LIBRARY):
-#   - Thales Luna Network HSM : /opt/hsm/lib/libCryptoki2_64.so
-#   - Utimaco SecurityServer  : /opt/hsm/lib/libcs_pkcs11_R3.so
-#   - Entrust nShield         : /opt/hsm/lib/libcknfast.so
-#   - YubiHSM 2               : /opt/hsm/lib/yubihsm_pkcs11.so
+#   - AWS CloudHSM v2         : /opt/cloudhsm/lib/libcloudhsm_pkcs11.so (TCP 2223-2225)
+#   - Thales Luna Network HSM : /opt/hsm/lib/libCryptoki2_64.so         (TCP 1792)
+#   - Utimaco SecurityServer  : /opt/hsm/lib/libcs_pkcs11_R3.so         (TCP 3001)
+#   - Entrust nShield         : /opt/hsm/lib/libcknfast.so              (TCP 9004)
 #
-# PROHIBITED: SoftHSM (libsofthsm2.so) is strictly forbidden in production and staging.
+# PROHIBITED: SoftHSM (libsofthsm2.so) and non-FIPS-140-3-L3 USB tokens are
+# strictly forbidden in production and staging.
+#
+# NOTE: For Kubernetes deployments, do NOT mount this file with unexpanded
+# placeholders. The Helm chart renders concrete per-service SunPKCS11 ConfigMaps
+# (templates/hsm-configmap.yaml) with explicit slotListIndex and library values.
 
 name = BGOW-Prod-HSM-${BGOW_HSM_SLOT_NAME}
 library = ${BGOW_HSM_PKCS11_LIBRARY}
@@ -50,12 +55,13 @@ attributes(generate, CKO_PUBLIC_KEY, CKK_EC) = {
     CKA_VERIFY = true
 }
 
-attributes(generate, CKO_SECRET_KEY, CKK_SHA256_HMAC) = {
+attributes(generate, CKO_SECRET_KEY, *) = {
     CKA_TOKEN = true
     CKA_PRIVATE = true
     CKA_SENSITIVE = true
     CKA_EXTRACTABLE = false
     CKA_MODIFIABLE = false
+    CKA_COPYABLE = false
     CKA_SIGN = true
     CKA_VERIFY = true
 }

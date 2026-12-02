@@ -45,7 +45,7 @@ internal object WalletAttestationEngine {
         val ka = validateKa(
             request.kaJwt, root, request.expectedNonce, request.expectedKeyCount, now, signerTrust, minimumKeyAssurance,
         )
-        val kaStatusExpiry = statusExpiry(ka.payload.obj("key_storage_status"))
+        val kaStatusExpiry = ka.statusExpiry
         val exactStatusExpiry = minOf(request.teardown.plusSeconds(31L * 86_400), request.statusRootNotAfter)
         requireRule(wiaStatusExpiry == exactStatusExpiry && kaStatusExpiry == exactStatusExpiry,
             FindingDimension.STATUS, FindingCode.STATUS_REFERENCE_EXPIRY, ValidationObservation.STATUS_INVALID,
@@ -59,6 +59,7 @@ internal object WalletAttestationEngine {
     internal data class KaValidation(
         val payload: JsonObject,
         val keys: List<JsonObject>,
+        val statusExpiry: Instant,
     )
 
     internal fun validateKa(
@@ -91,7 +92,11 @@ internal object WalletAttestationEngine {
             "KA attested keys are not distinct")
         requireAssuranceArray(ka.payload, "key_storage", minimumKeyAssurance)
         requireAssuranceArray(ka.payload, "user_authentication", minimumKeyAssurance)
-        return KaValidation(ka.payload, keys)
+        val kaStatusExpiry = statusExpiry(ka.payload.obj("key_storage_status"))
+        requireRule(now.isBefore(kaStatusExpiry), FindingDimension.STATUS,
+            FindingCode.STATUS_REFERENCE_EXPIRY, ValidationObservation.STATUS_INVALID,
+            "KA key_storage_status is expired")
+        return KaValidation(ka.payload, keys, kaStatusExpiry)
     }
 
     private fun verifyAttestation(
@@ -119,7 +124,15 @@ internal object WalletAttestationEngine {
         node.exact("exp", "status")
         val status = node.obj("status")
         status.exact("status_list")
-        status.obj("status_list").also { it.exact("idx", "uri"); it.integer("idx"); it.string("uri") }
+        status.obj("status_list").also { list ->
+            list.exact("idx", "uri")
+            val idx = list.integer("idx")
+            val uri = list.string("uri")
+            requireRule(idx >= 0L, FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE,
+                ValidationObservation.STATUS_INVALID, "status_list idx must be non-negative")
+            requireRule(uri.isNotBlank(), FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE,
+                ValidationObservation.STATUS_INVALID, "status_list uri must not be blank")
+        }
         return epoch(node.integer("exp"), "status reference exp")
     }
 

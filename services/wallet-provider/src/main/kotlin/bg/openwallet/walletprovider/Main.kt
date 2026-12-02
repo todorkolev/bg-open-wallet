@@ -211,6 +211,7 @@ fun main() {
     val keyOperations = HttpKeyOperations(URI(required("BGOW_WP_OPS_KEYS_URL")), required("BGOW_WP_OPS_KEYS_TOKEN"))
     val adapterKey = publicKeyFromX509(Base64.getDecoder().decode(required("BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509")))
     val runId = required("BGOW_RUN_ID")
+    val syntheticWireHighCompat = environment["BGOW_WP_SYNTHETIC_WIRE_HIGH_COMPAT"] == "true"
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
@@ -246,6 +247,8 @@ fun main() {
         pidCleanupWorkloadKey = environment["BGOW_WP_PID_CLEANUP_PUBLIC_KEY_X509"]?.let {
             publicKeyFromX509(Base64.getDecoder().decode(it))
         },
+        syntheticWireHighCompat = syntheticWireHighCompat,
+        strictAssuranceRequired = !syntheticWireHighCompat,
     )
     val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
     val lifecycle = walletLifecycleServiceForEnvironment(

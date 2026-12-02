@@ -23,9 +23,11 @@ public enum Iso18013ProximityError: Error, Sendable, Equatable {
     case emptyPayload
     case payloadTooLarge(maxBytes: Int)
     case invalidMTU(Int)
+    case invalidIdentLength(Int)
     case malformedFrame
     case invalidFrameMarker(UInt8)
     case malformedNdef(String)
+    case bleUnavailable(String)
 }
 
 /// Pure-Swift ISO/IEC 18013-5 BLE framing (chunking, reassembly, and BLE Ident HKDF-SHA256 derivation).
@@ -46,16 +48,17 @@ public struct Iso18013BleFramer: Sendable {
         var frames: [Data] = []
         frames.reserveCapacity((payload.count + maxDataBytes - 1) / maxDataBytes)
 
-        var offset = 0
-        while offset < payload.count {
-            let remaining = payload.count - offset
+        var index = payload.startIndex
+        while index < payload.endIndex {
+            let remaining = payload.distance(from: index, to: payload.endIndex)
             let length = min(maxDataBytes, remaining)
-            let isLast = (offset + length) >= payload.count
+            let nextIndex = payload.index(index, offsetBy: length)
+            let isLast = nextIndex >= payload.endIndex
             var frame = Data(capacity: 1 + length)
             frame.append(isLast ? Iso18013BleConstants.chunkLast : Iso18013BleConstants.chunkMore)
-            frame.append(payload[offset..<(offset + length)])
+            frame.append(payload[index..<nextIndex])
             frames.append(frame)
-            offset += length
+            index = nextIndex
         }
         return frames
     }
@@ -64,10 +67,12 @@ public struct Iso18013BleFramer: Sendable {
     public static func deriveBleIdent(eDeviceKeyBytes: Data) throws -> Data {
         guard !eDeviceKeyBytes.isEmpty else { throw Iso18013ProximityError.emptyPayload }
         let zeroSalt = Data(repeating: 0, count: 32)
-        let prk = try WalletCrypto.hmacSHA256(key: zeroSalt, data: eDeviceKeyBytes)
+        var prk = try WalletCrypto.hmacSHA256(key: zeroSalt, data: eDeviceKeyBytes)
+        defer { prk.resetBytes(in: prk.indices) }
         var expandInput = bleIdentInfo
         expandInput.append(0x01)
-        let okm = try WalletCrypto.hmacSHA256(key: prk, data: expandInput)
+        var okm = try WalletCrypto.hmacSHA256(key: prk, data: expandInput)
+        defer { okm.resetBytes(in: okm.indices) }
         return Data(okm.prefix(Iso18013BleConstants.identLength))
     }
 
@@ -282,23 +287,27 @@ public struct Iso18013NdefHandover: Sendable {
             let typeLength = Int(bytes[offset])
             offset += 1
 
-            let payloadLength: Int
+            let payloadLength64: Int64
             if shortRecord {
                 guard offset < bytes.count else {
                     throw Iso18013ProximityError.malformedNdef("Truncated NDEF short payload length")
                 }
-                payloadLength = Int(bytes[offset])
+                payloadLength64 = Int64(bytes[offset])
                 offset += 1
             } else {
                 guard offset + 4 <= bytes.count else {
                     throw Iso18013ProximityError.malformedNdef("Truncated NDEF payload length")
                 }
-                payloadLength = (Int(bytes[offset]) << 24)
-                    | (Int(bytes[offset + 1]) << 16)
-                    | (Int(bytes[offset + 2]) << 8)
-                    | Int(bytes[offset + 3])
+                payloadLength64 = (Int64(bytes[offset]) << 24)
+                    | (Int64(bytes[offset + 1]) << 16)
+                    | (Int64(bytes[offset + 2]) << 8)
+                    | Int64(bytes[offset + 3])
                 offset += 4
             }
+            guard payloadLength64 >= 0, payloadLength64 <= 32_765 else {
+                throw Iso18013ProximityError.malformedNdef("NDEF payload length out of bounds")
+            }
+            let payloadLength = Int(payloadLength64)
 
             let idLength: Int
             if hasID {
@@ -311,7 +320,8 @@ public struct Iso18013NdefHandover: Sendable {
                 idLength = 0
             }
 
-            guard offset + typeLength + idLength + payloadLength <= bytes.count else {
+            let totalNeed64 = Int64(offset) + Int64(typeLength) + Int64(idLength) + payloadLength64
+            guard totalNeed64 <= Int64(bytes.count) else {
                 throw Iso18013ProximityError.malformedNdef("Truncated NDEF record body")
             }
             let type = Data(bytes[offset..<(offset + typeLength)])
@@ -362,18 +372,53 @@ public struct Iso18013NdefHandover: Sendable {
 }
 
 /// Single-use unlinkable PID credential instance bound to an isolated Secure Enclave key alias.
-public struct SingleUsePidInstance: Sendable, Equatable {
+public struct SingleUsePidInstance: Sendable, Equatable, Codable {
     public let instanceID: String
     public let keyAlias: String
     public let statusIndex: Int
     public let encodedCredential: Data
+    public let validUntil: Date
 
-    public init(instanceID: String, keyAlias: String, statusIndex: Int, encodedCredential: Data) {
+    public init(
+        instanceID: String,
+        keyAlias: String,
+        statusIndex: Int,
+        encodedCredential: Data,
+        validUntil: Date = .distantFuture
+    ) {
         self.instanceID = instanceID
         self.keyAlias = keyAlias
         self.statusIndex = statusIndex
         self.encodedCredential = encodedCredential
+        self.validUntil = validUntil
     }
+
+    public func isExpired(at now: Date) -> Bool {
+        validUntil <= now
+    }
+}
+
+/// Serializable snapshot of unconsumed PID instances plus durable burn-list across restarts.
+public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
+    public let available: [SingleUsePidInstance]
+    public let consumedInstanceIDs: Set<String>
+    public let consumedKeyAliases: Set<String>
+
+    public init(
+        available: [SingleUsePidInstance],
+        consumedInstanceIDs: Set<String>,
+        consumedKeyAliases: Set<String>
+    ) {
+        self.available = available
+        self.consumedInstanceIDs = consumedInstanceIDs
+        self.consumedKeyAliases = consumedKeyAliases
+    }
+}
+
+/// Persistence contract for durable PID pool + burn-list storage across app restarts.
+public protocol PidBatchPoolPersistence: Sendable {
+    func load() throws -> PidBatchPoolSnapshot?
+    func save(_ snapshot: PidBatchPoolSnapshot) throws
 }
 
 public enum PidBatchPoolError: Error, Sendable, Equatable {
@@ -384,20 +429,136 @@ public enum PidBatchPoolError: Error, Sendable, Equatable {
     case exhausted
 }
 
-/// Thread-safe single-use PID batch pool enforcing zero credential/key reuse and low-water replenishment.
+/// Active single-use PID presentation lease whose Secure Enclave key alias stays usable for
+/// signing until `finish()` (or `deinit`) wipes credential bytes and destroys the key alias.
+public final class ConsumedSingleUsePid: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedInstance: SingleUsePidInstance
+    private let onDestroyKeyAlias: (@Sendable (String) -> Void)?
+    private var finished = false
+
+    init(instance: SingleUsePidInstance, onDestroyKeyAlias: (@Sendable (String) -> Void)?) {
+        self.storedInstance = instance
+        self.onDestroyKeyAlias = onDestroyKeyAlias
+    }
+
+    public var instance: SingleUsePidInstance {
+        lock.withLock { storedInstance }
+    }
+
+    public var instanceID: String { storedInstance.instanceID }
+    public var keyAlias: String { storedInstance.keyAlias }
+    public var statusIndex: Int { storedInstance.statusIndex }
+    public var encodedCredential: Data { lock.withLock { storedInstance.encodedCredential } }
+    public var validUntil: Date { storedInstance.validUntil }
+
+    public func finish() {
+        let aliasToDestroy: String? = lock.withLock {
+            guard !finished else { return nil }
+            finished = true
+            var bytes = storedInstance.encodedCredential
+            if !bytes.isEmpty {
+                bytes.resetBytes(in: bytes.indices)
+            }
+            storedInstance = SingleUsePidInstance(
+                instanceID: storedInstance.instanceID,
+                keyAlias: storedInstance.keyAlias,
+                statusIndex: storedInstance.statusIndex,
+                encodedCredential: Data(),
+                validUntil: storedInstance.validUntil
+            )
+            return storedInstance.keyAlias
+        }
+        if let aliasToDestroy {
+            onDestroyKeyAlias?(aliasToDestroy)
+        }
+    }
+
+    deinit {
+        finish()
+    }
+}
+
+/// Thread-safe single-use PID batch pool enforcing zero credential/key reuse, expiry filtering,
+/// durable burn-list persistence, key-alias destruction, and credential zeroization.
 public final class PidBatchPool: @unchecked Sendable {
     public static let defaultLowWaterMark = 3
 
+    private struct StoredInstance {
+        let instanceID: String
+        let keyAlias: String
+        let statusIndex: Int
+        var encodedCredential: Data
+        let validUntil: Date
+
+        func detachedCopy() -> SingleUsePidInstance {
+            let copiedBytes = encodedCredential.withUnsafeBytes { Data($0) }
+            return SingleUsePidInstance(
+                instanceID: instanceID,
+                keyAlias: keyAlias,
+                statusIndex: statusIndex,
+                encodedCredential: copiedBytes,
+                validUntil: validUntil
+            )
+        }
+
+        mutating func wipe() {
+            if !encodedCredential.isEmpty {
+                encodedCredential.resetBytes(in: encodedCredential.indices)
+            }
+        }
+    }
+
     private let lock = NSLock()
     private let lowWaterMark: Int
-    private var available: [SingleUsePidInstance] = []
+    private let persistence: (any PidBatchPoolPersistence)?
+    private let onDestroyKeyAlias: (@Sendable (String) -> Void)?
+    private var available: [StoredInstance] = []
     private var queuedInstanceIDs: Set<String> = []
     private var queuedKeyAliases: Set<String> = []
     private var consumedInstanceIDs: Set<String> = []
     private var consumedKeyAliases: Set<String> = []
 
-    public init(lowWaterMark: Int = PidBatchPool.defaultLowWaterMark) {
+    public init(
+        lowWaterMark: Int = PidBatchPool.defaultLowWaterMark,
+        onDestroyKeyAlias: (@Sendable (String) -> Void)? = nil
+    ) {
         self.lowWaterMark = max(0, lowWaterMark)
+        self.persistence = nil
+        self.onDestroyKeyAlias = onDestroyKeyAlias
+    }
+
+    public init(
+        lowWaterMark: Int = PidBatchPool.defaultLowWaterMark,
+        persistence: any PidBatchPoolPersistence,
+        onDestroyKeyAlias: (@Sendable (String) -> Void)? = nil
+    ) throws {
+        self.lowWaterMark = max(0, lowWaterMark)
+        self.persistence = persistence
+        self.onDestroyKeyAlias = onDestroyKeyAlias
+        if let restored = try persistence.load() {
+            lock.withLock {
+                consumedInstanceIDs.formUnion(restored.consumedInstanceIDs)
+                consumedKeyAliases.formUnion(restored.consumedKeyAliases)
+                for item in restored.available {
+                    if !consumedInstanceIDs.contains(item.instanceID),
+                       !consumedKeyAliases.contains(item.keyAlias),
+                       !queuedInstanceIDs.contains(item.instanceID),
+                       !queuedKeyAliases.contains(item.keyAlias) {
+                        queuedInstanceIDs.insert(item.instanceID)
+                        queuedKeyAliases.insert(item.keyAlias)
+                        let copied = item.encodedCredential.withUnsafeBytes { Data($0) }
+                        available.append(StoredInstance(
+                            instanceID: item.instanceID,
+                            keyAlias: item.keyAlias,
+                            statusIndex: item.statusIndex,
+                            encodedCredential: copied,
+                            validUntil: item.validUntil
+                        ))
+                    }
+                }
+            }
+        }
     }
 
     public var remainingCount: Int {
@@ -410,6 +571,10 @@ public final class PidBatchPool: @unchecked Sendable {
 
     public var needsReplenishment: Bool {
         lock.withLock { available.count <= lowWaterMark }
+    }
+
+    public func snapshot() -> PidBatchPoolSnapshot {
+        lock.withLock { snapshotLocked() }
     }
 
     @discardableResult
@@ -436,25 +601,95 @@ public final class PidBatchPool: @unchecked Sendable {
                     throw PidBatchPoolError.duplicateOrBurnedKeyAlias(item.keyAlias)
                 }
             }
-            for item in instances {
-                available.append(item)
-                queuedInstanceIDs.insert(item.instanceID)
-                queuedKeyAliases.insert(item.keyAlias)
+            var candidateCopies: [StoredInstance] = instances.map { item in
+                let copied = item.encodedCredential.withUnsafeBytes { Data($0) }
+                return StoredInstance(
+                    instanceID: item.instanceID,
+                    keyAlias: item.keyAlias,
+                    statusIndex: item.statusIndex,
+                    encodedCredential: copied,
+                    validUntil: item.validUntil
+                )
+            }
+            do {
+                try persistSnapshotLocked(
+                    availableItems: available + candidateCopies,
+                    consumedIDs: consumedInstanceIDs,
+                    consumedAliases: consumedKeyAliases
+                )
+            } catch {
+                for index in candidateCopies.indices {
+                    candidateCopies[index].wipe()
+                }
+                throw error
+            }
+            for copy in candidateCopies {
+                available.append(copy)
+                queuedInstanceIDs.insert(copy.instanceID)
+                queuedKeyAliases.insert(copy.keyAlias)
             }
             return instances.count
         }
     }
 
-    public func consumeNextForPresentation() throws -> SingleUsePidInstance {
-        try lock.withLock {
-            guard !available.isEmpty else { throw PidBatchPoolError.exhausted }
-            let next = available.removeFirst()
-            queuedInstanceIDs.remove(next.instanceID)
-            queuedKeyAliases.remove(next.keyAlias)
-            consumedInstanceIDs.insert(next.instanceID)
-            consumedKeyAliases.insert(next.keyAlias)
-            return next
+    /// Atomically burns the next non-expired PID instance and persists the burn-list BEFORE
+    /// invoking `body` (so hardware signing can use `instance.keyAlias`), then wipes credential
+    /// bytes and destroys `instance.keyAlias` in `defer` immediately after `body` completes.
+    public func withNextForPresentation<T>(
+        now: Date = Date(),
+        _ body: (SingleUsePidInstance) throws -> T
+    ) throws -> T {
+        let lease = try consumeNextForPresentation(now: now)
+        defer { lease.finish() }
+        return try body(lease.instance)
+    }
+
+    /// Atomically burns the next non-expired single-use PID instance, immediately destroys skipped
+    /// expired key aliases, and returns a `ConsumedSingleUsePid` lease whose `finish()` / `deinit`
+    /// wipes bytes and destroys `selected.keyAlias` after signing.
+    public func consumeNextForPresentation(now: Date = Date()) throws -> ConsumedSingleUsePid {
+        var expiredAliases: [String] = []
+        let selected: SingleUsePidInstance? = try lock.withLock {
+            var consumedFromHead = 0
+            var chosen: SingleUsePidInstance?
+            var nextConsumedIDs = consumedInstanceIDs
+            var nextConsumedAliases = consumedKeyAliases
+            for candidate in available {
+                consumedFromHead += 1
+                nextConsumedIDs.insert(candidate.instanceID)
+                nextConsumedAliases.insert(candidate.keyAlias)
+                if candidate.validUntil <= now {
+                    expiredAliases.append(candidate.keyAlias)
+                } else {
+                    chosen = candidate.detachedCopy()
+                    break
+                }
+            }
+            if consumedFromHead > 0 {
+                let remainingAfter = Array(available.dropFirst(consumedFromHead))
+                try persistSnapshotLocked(
+                    availableItems: remainingAfter,
+                    consumedIDs: nextConsumedIDs,
+                    consumedAliases: nextConsumedAliases
+                )
+                for _ in 0..<consumedFromHead {
+                    var removed = available.removeFirst()
+                    queuedInstanceIDs.remove(removed.instanceID)
+                    queuedKeyAliases.remove(removed.keyAlias)
+                    consumedInstanceIDs.insert(removed.instanceID)
+                    consumedKeyAliases.insert(removed.keyAlias)
+                    removed.wipe()
+                }
+            }
+            return chosen
         }
+        for alias in expiredAliases {
+            onDestroyKeyAlias?(alias)
+        }
+        guard let selected else {
+            throw PidBatchPoolError.exhausted
+        }
+        return ConsumedSingleUsePid(instance: selected, onDestroyKeyAlias: onDestroyKeyAlias)
     }
 
     public func isConsumed(_ instanceID: String) -> Bool {
@@ -463,10 +698,178 @@ public final class PidBatchPool: @unchecked Sendable {
 
     public func clear() {
         lock.withLock {
+            try? persistSnapshotLocked(
+                availableItems: [],
+                consumedIDs: consumedInstanceIDs,
+                consumedAliases: consumedKeyAliases
+            )
+            for index in available.indices {
+                available[index].wipe()
+            }
             available.removeAll(keepingCapacity: false)
             queuedInstanceIDs.removeAll(keepingCapacity: false)
             queuedKeyAliases.removeAll(keepingCapacity: false)
         }
+    }
+
+    private func snapshotLocked() -> PidBatchPoolSnapshot {
+        PidBatchPoolSnapshot(
+            available: available.map { $0.detachedCopy() },
+            consumedInstanceIDs: consumedInstanceIDs,
+            consumedKeyAliases: consumedKeyAliases
+        )
+    }
+
+    private func persistSnapshotLocked(
+        availableItems: [StoredInstance],
+        consumedIDs: Set<String>,
+        consumedAliases: Set<String>
+    ) throws {
+        guard let persistence else { return }
+        let snap = PidBatchPoolSnapshot(
+            available: availableItems.map { $0.detachedCopy() },
+            consumedInstanceIDs: consumedIDs,
+            consumedKeyAliases: consumedAliases
+        )
+        try persistence.save(snap)
+    }
+}
+
+/// Pure-Swift ISO/IEC 18013-5 BLE peripheral GATT session binding and write-validation state machine.
+/// Enforces that `activeCentralID` is bound exclusively when a subscribed central writes 1-byte
+/// `STATE_START` (`0x01`) while no session is active, and rejects `CLIENT2SERVER`, `STATE_END`,
+/// and invalid `STATE` writes from non-active centrals without disrupting an active session.
+public struct Iso18013BlePeripheralSessionState: Sendable {
+    public enum WriteRejection: Equatable, Sendable {
+        case writeNotPermitted
+        case invalidAttributeValueLength
+    }
+
+    public enum Event: Equatable, Sendable {
+        case sessionStarted(centralID: UUID)
+        case messageReceived(Data)
+        case sessionEnded
+        case error(Iso18013ProximityError)
+    }
+
+    public enum WriteOutcome: Equatable, Sendable {
+        case accepted([Event])
+        case rejected(WriteRejection)
+    }
+
+    public struct WriteRequest: Equatable, Sendable {
+        public let centralID: UUID
+        public let characteristicUUID: String
+        public let value: Data
+
+        public init(centralID: UUID, characteristicUUID: String, value: Data) {
+            self.centralID = centralID
+            self.characteristicUUID = characteristicUUID
+            self.value = value
+        }
+    }
+
+    public private(set) var subscribedCentrals: Set<UUID> = []
+    public private(set) var activeCentralID: UUID?
+    private var reassembler: Iso18013BleFramer.Reassembler
+
+    public init(maxMessageBytes: Int = Iso18013BleConstants.maxMessageBytes) {
+        self.reassembler = Iso18013BleFramer.Reassembler(maxBytes: maxMessageBytes)
+    }
+
+    public mutating func didSubscribe(centralID: UUID, characteristicUUID: String) {
+        if characteristicUUID.uppercased() == Iso18013BleConstants.server2ClientUUIDString {
+            subscribedCentrals.insert(centralID)
+        }
+    }
+
+    @discardableResult
+    public mutating func didUnsubscribe(centralID: UUID, characteristicUUID: String) -> Bool {
+        guard characteristicUUID.uppercased() == Iso18013BleConstants.server2ClientUUIDString else {
+            return false
+        }
+        subscribedCentrals.remove(centralID)
+        guard activeCentralID == centralID else {
+            return false
+        }
+        activeCentralID = nil
+        reassembler.reset()
+        return true
+    }
+
+    public mutating func handleWrites(_ requests: [WriteRequest]) -> WriteOutcome {
+        let stateUUID = Iso18013BleConstants.stateUUIDString
+        let c2sUUID = Iso18013BleConstants.client2ServerUUIDString
+
+        // Atomic validation pass before mutating state (matches CoreBluetooth didReceiveWrite contract).
+        var simulatedActive = activeCentralID
+        for request in requests {
+            let uuid = request.characteristicUUID.uppercased()
+            let value = request.value
+            if uuid == stateUUID {
+                if value.count == 1, value[value.startIndex] == Iso18013BleConstants.stateStart {
+                    guard subscribedCentrals.contains(request.centralID), simulatedActive == nil else {
+                        return .rejected(.writeNotPermitted)
+                    }
+                    simulatedActive = request.centralID
+                } else if value.count == 1, value[value.startIndex] == Iso18013BleConstants.stateEnd {
+                    guard simulatedActive == request.centralID else {
+                        return .rejected(.writeNotPermitted)
+                    }
+                    simulatedActive = nil
+                } else {
+                    guard simulatedActive == request.centralID else {
+                        return .rejected(.writeNotPermitted)
+                    }
+                    return .rejected(.invalidAttributeValueLength)
+                }
+            } else if uuid == c2sUUID {
+                guard simulatedActive == request.centralID else {
+                    return .rejected(.writeNotPermitted)
+                }
+                guard value.count >= 2 else {
+                    return .rejected(.invalidAttributeValueLength)
+                }
+            } else {
+                return .rejected(.writeNotPermitted)
+            }
+        }
+
+        // Mutation pass: all requests in this batch are authorized and well-formed.
+        var events: [Event] = []
+        for request in requests {
+            let uuid = request.characteristicUUID.uppercased()
+            let value = request.value
+            if uuid == stateUUID {
+                let stateByte = value[value.startIndex]
+                if stateByte == Iso18013BleConstants.stateStart {
+                    activeCentralID = request.centralID
+                    reassembler.reset()
+                    events.append(.sessionStarted(centralID: request.centralID))
+                } else if stateByte == Iso18013BleConstants.stateEnd {
+                    activeCentralID = nil
+                    reassembler.reset()
+                    events.append(.sessionEnded)
+                }
+            } else if uuid == c2sUUID {
+                do {
+                    if let message = try reassembler.append(value) {
+                        events.append(.messageReceived(message))
+                    }
+                } catch let error as Iso18013ProximityError {
+                    events.append(.error(error))
+                } catch {
+                    events.append(.error(.malformedFrame))
+                }
+            }
+        }
+        return .accepted(events)
+    }
+
+    public mutating func reset() {
+        subscribedCentrals.removeAll()
+        activeCentralID = nil
+        reassembler.reset()
     }
 }
 
@@ -476,7 +879,7 @@ public final class PidBatchPool: @unchecked Sendable {
 /// iOS CoreBluetooth GATT Peripheral Server Mode controller for ISO/IEC 18013-5 presentation.
 public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendable, CBPeripheralManagerDelegate {
     private let serviceUUID: CBUUID
-    private let identValue: Data
+    private var identValue: Data
     private let queue: DispatchQueue
     private let onSessionStarted: @Sendable () -> Void
     private let onMessageReceived: @Sendable (Data) -> Void
@@ -486,9 +889,11 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
     private var peripheralManager: CBPeripheralManager?
     private var stateCharacteristic: CBMutableCharacteristic?
     private var server2ClientCharacteristic: CBMutableCharacteristic?
-    private var subscribedCentral: CBCentral?
-    private var reassembler = Iso18013BleFramer.Reassembler()
+    private var subscribedCentrals: Set<UUID> = []
+    private var activeCentral: CBCentral?
+    private var sessionState = Iso18013BlePeripheralSessionState()
     private var pendingChunks: [Data] = []
+    private var stopped = false
 
     public init(
         serviceUUID: UUID,
@@ -498,9 +903,12 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
         onMessageReceived: @escaping @Sendable (Data) -> Void,
         onSessionEnded: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (Error) -> Void
-    ) {
+    ) throws {
+        guard identValue.count == Iso18013BleConstants.identLength else {
+            throw Iso18013ProximityError.invalidIdentLength(identValue.count)
+        }
         self.serviceUUID = CBUUID(nsuuid: serviceUUID)
-        self.identValue = identValue
+        self.identValue = identValue.withUnsafeBytes { Data($0) }
         self.queue = queue
         self.onSessionStarted = onSessionStarted
         self.onMessageReceived = onMessageReceived
@@ -511,14 +919,14 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
 
     public func start() {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.stopped else { return }
             self.peripheralManager = CBPeripheralManager(delegate: self, queue: self.queue)
         }
     }
 
     public func sendMessage(_ payload: Data) {
         queue.async { [weak self] in
-            guard let self, let central = self.subscribedCentral else { return }
+            guard let self, !self.stopped, let central = self.activeCentral else { return }
             let mtu = max(Iso18013BleConstants.minMTU, central.maximumUpdateValueLength + 3)
             do {
                 let chunks = try Iso18013BleFramer.chunk(payload, mtu: mtu)
@@ -533,49 +941,79 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
     public func stop() {
         queue.async { [weak self] in
             guard let self else { return }
-            if let manager = self.peripheralManager, let stateChar = self.stateCharacteristic {
-                _ = manager.updateValue(Data([Iso18013BleConstants.stateEnd]), for: stateChar, onSubscribedCentrals: nil)
+            self.stopped = true
+            if let manager = self.peripheralManager {
+                if let stateChar = self.stateCharacteristic, let central = self.activeCentral {
+                    _ = manager.updateValue(Data([Iso18013BleConstants.stateEnd]), for: stateChar, onSubscribedCentrals: [central])
+                }
                 manager.stopAdvertising()
                 manager.removeAllServices()
             }
-            self.pendingChunks.removeAll()
-            self.reassembler.reset()
-            self.subscribedCentral = nil
+            self.wipePendingChunks()
+            self.sessionState.reset()
+            self.subscribedCentrals.removeAll()
+            self.activeCentral = nil
+            self.stateCharacteristic = nil
+            self.server2ClientCharacteristic = nil
             self.peripheralManager = nil
+            if !self.identValue.isEmpty {
+                self.identValue.resetBytes(in: self.identValue.indices)
+            }
         }
     }
 
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        guard peripheral.state == .poweredOn else { return }
-        let stateChar = CBMutableCharacteristic(
-            type: CBUUID(string: Iso18013BleConstants.stateUUIDString),
-            properties: [.notify, .writeWithoutResponse],
-            value: nil,
-            permissions: [.writeable]
-        )
-        let c2sChar = CBMutableCharacteristic(
-            type: CBUUID(string: Iso18013BleConstants.client2ServerUUIDString),
-            properties: [.writeWithoutResponse],
-            value: nil,
-            permissions: [.writeable]
-        )
-        let s2cChar = CBMutableCharacteristic(
-            type: CBUUID(string: Iso18013BleConstants.server2ClientUUIDString),
-            properties: [.notify],
-            value: nil,
-            permissions: [.readable]
-        )
-        let identChar = CBMutableCharacteristic(
-            type: CBUUID(string: Iso18013BleConstants.identUUIDString),
-            properties: [.read],
-            value: identValue,
-            permissions: [.readable]
-        )
-        let service = CBMutableService(type: serviceUUID, primary: true)
-        service.characteristics = [stateChar, c2sChar, s2cChar, identChar]
-        stateCharacteristic = stateChar
-        server2ClientCharacteristic = s2cChar
-        peripheral.add(service)
+        guard !stopped else { return }
+        switch peripheral.state {
+        case .poweredOn:
+            let stateChar = CBMutableCharacteristic(
+                type: CBUUID(string: Iso18013BleConstants.stateUUIDString),
+                properties: [.notify, .writeWithoutResponse],
+                value: nil,
+                permissions: [.writeable]
+            )
+            let c2sChar = CBMutableCharacteristic(
+                type: CBUUID(string: Iso18013BleConstants.client2ServerUUIDString),
+                properties: [.writeWithoutResponse],
+                value: nil,
+                permissions: [.writeable]
+            )
+            let s2cChar = CBMutableCharacteristic(
+                type: CBUUID(string: Iso18013BleConstants.server2ClientUUIDString),
+                properties: [.notify],
+                value: nil,
+                permissions: [.readable]
+            )
+            let identChar = CBMutableCharacteristic(
+                type: CBUUID(string: Iso18013BleConstants.identUUIDString),
+                properties: [.read],
+                value: nil,
+                permissions: [.readable]
+            )
+            let service = CBMutableService(type: serviceUUID, primary: true)
+            service.characteristics = [stateChar, c2sChar, s2cChar, identChar]
+            stateCharacteristic = stateChar
+            server2ClientCharacteristic = s2cChar
+            peripheral.add(service)
+        case .poweredOff:
+            onError(Iso18013ProximityError.bleUnavailable("poweredOff"))
+        case .unauthorized:
+            onError(Iso18013ProximityError.bleUnavailable("unauthorized"))
+        case .unsupported:
+            onError(Iso18013ProximityError.bleUnavailable("unsupported"))
+        case .unknown, .resetting:
+            break
+        @unknown default:
+            onError(Iso18013ProximityError.bleUnavailable("unknown"))
+        }
+    }
+
+    public func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        guard !stopped else { return }
+        if let error {
+            onError(error)
+            return
+        }
         peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [serviceUUID]])
     }
 
@@ -584,12 +1022,32 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
         central: CBCentral,
         didSubscribeTo characteristic: CBCharacteristic
     ) {
-        if characteristic.uuid == CBUUID(string: Iso18013BleConstants.server2ClientUUIDString) {
-            subscribedCentral = central
+        sessionState.didSubscribe(centralID: central.identifier, characteristicUUID: characteristic.uuid.uuidString)
+        subscribedCentrals = sessionState.subscribedCentrals
+    }
+
+    public func peripheralManager(
+        _ peripheral: CBPeripheralManager,
+        central: CBCentral,
+        didUnsubscribeFrom characteristic: CBCharacteristic
+    ) {
+        let endedActive = sessionState.didUnsubscribe(
+            centralID: central.identifier,
+            characteristicUUID: characteristic.uuid.uuidString
+        )
+        subscribedCentrals = sessionState.subscribedCentrals
+        if endedActive {
+            activeCentral = nil
+            wipePendingChunks()
+            onSessionEnded()
         }
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        guard !stopped else {
+            peripheral.respond(to: request, withResult: .unlikelyError)
+            return
+        }
         if request.characteristic.uuid == CBUUID(string: Iso18013BleConstants.identUUIDString) {
             guard request.offset <= identValue.count else {
                 peripheral.respond(to: request, withResult: .invalidOffset)
@@ -603,26 +1061,45 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
-        for request in requests {
-            let value = request.value ?? Data()
-            if request.characteristic.uuid == CBUUID(string: Iso18013BleConstants.stateUUIDString) {
-                if value.first == Iso18013BleConstants.stateStart {
-                    reassembler.reset()
+        guard let firstRequest = requests.first else { return }
+        guard !stopped else {
+            peripheral.respond(to: firstRequest, withResult: .unlikelyError)
+            return
+        }
+        let batch = requests.map {
+            Iso18013BlePeripheralSessionState.WriteRequest(
+                centralID: $0.central.identifier,
+                characteristicUUID: $0.characteristic.uuid.uuidString,
+                value: $0.value ?? Data()
+            )
+        }
+        let centralsByID = Dictionary(
+            requests.map { ($0.central.identifier, $0.central) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        switch sessionState.handleWrites(batch) {
+        case .rejected(.writeNotPermitted):
+            peripheral.respond(to: firstRequest, withResult: .writeNotPermitted)
+        case .rejected(.invalidAttributeValueLength):
+            peripheral.respond(to: firstRequest, withResult: .invalidAttributeValueLength)
+        case let .accepted(events):
+            for event in events {
+                switch event {
+                case let .sessionStarted(centralID):
+                    activeCentral = centralsByID[centralID]
+                    wipePendingChunks()
                     onSessionStarted()
-                } else if value.first == Iso18013BleConstants.stateEnd {
-                    reassembler.reset()
+                case let .messageReceived(message):
+                    onMessageReceived(message)
+                case .sessionEnded:
+                    activeCentral = nil
+                    wipePendingChunks()
                     onSessionEnded()
-                }
-            } else if request.characteristic.uuid == CBUUID(string: Iso18013BleConstants.client2ServerUUIDString) {
-                do {
-                    if let message = try reassembler.append(value) {
-                        onMessageReceived(message)
-                    }
-                } catch {
+                case let .error(error):
                     onError(error)
                 }
             }
-            peripheral.respond(to: request, withResult: .success)
+            peripheral.respond(to: firstRequest, withResult: .success)
         }
     }
 
@@ -630,13 +1107,21 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
         flushPendingChunks()
     }
 
+    private func wipePendingChunks() {
+        for index in pendingChunks.indices {
+            pendingChunks[index].resetBytes(in: pendingChunks[index].indices)
+        }
+        pendingChunks.removeAll()
+    }
+
     private func flushPendingChunks() {
-        guard let manager = peripheralManager, let s2cChar = server2ClientCharacteristic else { return }
+        guard !stopped, let manager = peripheralManager, let s2cChar = server2ClientCharacteristic,
+              let central = activeCentral else { return }
         while !pendingChunks.isEmpty {
             let chunk = pendingChunks[0]
-            let targets = subscribedCentral.map { [$0] }
-            if manager.updateValue(chunk, for: s2cChar, onSubscribedCentrals: targets) {
-                pendingChunks.removeFirst()
+            if manager.updateValue(chunk, for: s2cChar, onSubscribedCentrals: [central]) {
+                var sent = pendingChunks.removeFirst()
+                sent.resetBytes(in: sent.indices)
             } else {
                 break
             }
@@ -653,6 +1138,7 @@ public final class Iso18013NfcHandoverController: NSObject, @unchecked Sendable,
     private let alertMessage: String
     private let onHandover: @Sendable (Iso18013NdefHandover.HandoverSelectPayload) -> Void
     private let onError: @Sendable (Error) -> Void
+    private let lock = NSLock()
     private var session: NFCNDEFReaderSession?
 
     public init(
@@ -673,17 +1159,43 @@ public final class Iso18013NfcHandoverController: NSObject, @unchecked Sendable,
         }
         let reader = NFCNDEFReaderSession(delegate: self, queue: nil, invalidateAfterFirstRead: true)
         reader.alertMessage = alertMessage
-        session = reader
+        let previous = lock.withLock { () -> NFCNDEFReaderSession? in
+            let old = session
+            session = reader
+            return old
+        }
+        previous?.invalidate()
         reader.begin()
     }
 
     public func stop() {
-        session?.invalidate()
-        session = nil
+        let current = lock.withLock { () -> NFCNDEFReaderSession? in
+            let active = session
+            session = nil
+            return active
+        }
+        current?.invalidate()
     }
 
     public func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
-        self.session = nil
+        lock.withLock {
+            if self.session === session {
+                self.session = nil
+            }
+        }
+        if let nfcError = error as? NFCReaderError {
+            switch nfcError.code {
+            case .readerSessionInvalidationErrorFirstNDEFTagRead,
+                 .readerSessionInvalidationErrorUserCanceled:
+                return
+            default:
+                break
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NFCErrorDomain && (nsError.code == 200 || nsError.code == 204) {
+            return
+        }
         onError(error)
     }
 

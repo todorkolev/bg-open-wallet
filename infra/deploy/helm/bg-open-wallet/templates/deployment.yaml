@@ -1,6 +1,8 @@
 {{- include "bg-open-wallet.validateHsmPolicy" . -}}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if $svc.enabled }}
+{{- $probeType := ($svc.probes.type | default "httpGet") }}
+{{- $probeScheme := ($svc.probes.scheme | default "HTTP") }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,7 +56,7 @@ spec:
               {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 14 }}
       containers:
         - name: {{ $serviceName }}
-          image: {{ include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageRegistry "image" $svc.image "serviceName" $serviceName) | quote }}
+          image: {{ include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageRegistry "environment" $.Values.global.environment "image" $svc.image "serviceName" $serviceName) | quote }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
           securityContext:
             runAsNonRoot: true
@@ -100,52 +102,72 @@ spec:
               value: {{ $.Values.global.postgres.tlsMinVersion | quote }}
             - name: BGOW_DB_SSLROOTCERT
               value: /etc/bgow/postgres-ca/ca.crt
-            - name: BGOW_DB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ printf "%s%s" $.Values.global.postgres.credentialsSecretPrefix $serviceName | quote }}
-                  key: username
-            - name: BGOW_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ printf "%s%s" $.Values.global.postgres.credentialsSecretPrefix $serviceName | quote }}
-                  key: password
+            - name: BGOW_DB_USER_FILE
+              value: /run/secrets/db/username
+            - name: BGOW_DB_PASSWORD_FILE
+              value: /run/secrets/db/password
             {{- end }}
             {{- if $svc.hsmAccess }}
             - name: BGOW_HSM_MODE
               value: "pkcs11"
             - name: BGOW_HSM_FORBID_SOFTHSM
               value: "true"
+            - name: BGOW_HSM_PKCS11_CONFIG_DIR
+              value: /etc/bgow/hsm
+            {{- if $svc.hsmSlots }}
+            {{- $firstSlot := first $svc.hsmSlots }}
             - name: BGOW_HSM_PKCS11_CONFIG
-              value: /etc/bgow/hsm/pkcs11-production.cfg
+              value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $firstSlot.name | quote }}
+            {{- range $slot := $svc.hsmSlots }}
+            - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") }}
+              value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $slot.name | quote }}
+            {{- end }}
+            {{- end }}
             - name: BGOW_HSM_PKCS11_LIBRARY
               value: {{ $.Values.global.hsm.libraryPath | quote }}
-            - name: BGOW_HSM_PIN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ printf "%s-hsm-pin" $serviceName | quote }}
-                  key: pin
+            - name: BGOW_HSM_MTLS_CERT_DIR
+              value: /etc/bgow/hsm-certs
+            - name: BGOW_HSM_PIN_FILE
+              value: /run/secrets/hsm/pin
             {{- end }}
           livenessProbe:
+            {{- if eq $probeType "tcpSocket" }}
+            tcpSocket:
+              port: http
+            {{- else }}
             httpGet:
               path: {{ $svc.probes.livenessPath }}
               port: http
+              scheme: {{ $probeScheme }}
+            {{- end }}
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           readinessProbe:
+            {{- if eq $probeType "tcpSocket" }}
+            tcpSocket:
+              port: http
+            {{- else }}
             httpGet:
               path: {{ $svc.probes.readinessPath }}
               port: http
+              scheme: {{ $probeScheme }}
+            {{- end }}
             initialDelaySeconds: 10
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
           startupProbe:
+            {{- if eq $probeType "tcpSocket" }}
+            tcpSocket:
+              port: http
+            {{- else }}
             httpGet:
               path: {{ $svc.probes.livenessPath }}
               port: http
+              scheme: {{ $probeScheme }}
+            {{- end }}
             periodSeconds: 5
             failureThreshold: 24
           resources:
@@ -162,13 +184,22 @@ spec:
             - name: postgres-ca
               mountPath: /etc/bgow/postgres-ca
               readOnly: true
+            - name: db-credentials
+              mountPath: /run/secrets/db
+              readOnly: true
             {{- end }}
             {{- if $svc.hsmAccess }}
             - name: hsm-pkcs11-config
               mountPath: /etc/bgow/hsm
               readOnly: true
+            - name: hsm-pkcs11-lib
+              mountPath: {{ $.Values.global.hsm.libraryMountPath }}
+              readOnly: true
             - name: hsm-mtls-client
               mountPath: /etc/bgow/hsm-certs
+              readOnly: true
+            - name: hsm-pin
+              mountPath: /run/secrets/hsm
               readOnly: true
             {{- end }}
       volumes:
@@ -186,17 +217,33 @@ spec:
         - name: postgres-ca
           secret:
             secretName: {{ $.Values.global.postgres.caCertSecretName }}
-            defaultMode: 0440
+            defaultMode: 288 # 0440
+        - name: db-credentials
+          secret:
+            secretName: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $ "serviceName" $serviceName) }}
+            defaultMode: 288 # 0440
         {{- end }}
         {{- if $svc.hsmAccess }}
         - name: hsm-pkcs11-config
           configMap:
-            name: {{ $.Values.global.hsm.pkcs11ConfigConfigMap }}
-            defaultMode: 0440
+            name: {{ include "bg-open-wallet.hsmConfigMapName" (dict "root" $ "serviceName" $serviceName) }}
+            defaultMode: 288 # 0440
+        - name: hsm-pkcs11-lib
+          {{- if $.Values.global.hsm.libraryVolume }}
+          {{- toYaml $.Values.global.hsm.libraryVolume | nindent 10 }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ printf "%s-hsm-pkcs11-lib" (include "bg-open-wallet.fullname" $) | trunc 63 | trimSuffix "-" }}
+            readOnly: true
+          {{- end }}
         - name: hsm-mtls-client
           secret:
-            secretName: {{ $.Values.global.hsm.pkcs11ClientCertSecret }}
-            defaultMode: 0400
+            secretName: {{ include "bg-open-wallet.hsmMtlsSecretName" (dict "root" $ "serviceName" $serviceName) }}
+            defaultMode: 288 # 0440
+        - name: hsm-pin
+          secret:
+            secretName: {{ include "bg-open-wallet.hsmPinSecretName" (dict "root" $ "serviceName" $serviceName) }}
+            defaultMode: 288 # 0440
         {{- end }}
 {{- end }}
 {{- end }}

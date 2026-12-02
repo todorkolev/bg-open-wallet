@@ -110,7 +110,11 @@ class PidBatchIssuanceEngine(
     }
 
     @Synchronized
-    fun issueBatch(record: CanonicalPidRecord, request: PidBatchRequest): PidBatchResponse {
+    fun issueBatch(
+        record: CanonicalPidRecord,
+        request: PidBatchRequest,
+        preallocatedStatusRefs: List<StatusReference>? = null,
+    ): PidBatchResponse {
         val now = clock.instant()
         validateRequest(request)
         validateRecord(record, now)
@@ -130,7 +134,17 @@ class PidBatchIssuanceEngine(
         val thumbprints = holderJwks.map { it.thumbprint() }
         validateKeyUniqueness(thumbprints, request.wiaThumbprint, request.dpopThumbprint)
 
-        val statusRefs = allocateRandomizedStatuses(request.format, holderJwks.size)
+        val statusRefs = if (preallocatedStatusRefs != null) {
+            if (preallocatedStatusRefs.size != holderJwks.size ||
+                preallocatedStatusRefs.distinct().size != holderJwks.size ||
+                preallocatedStatusRefs.any { it in allocatedStatuses }
+            ) {
+                throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            preallocatedStatusRefs
+        } else {
+            allocateRandomizedStatuses(request.format, holderJwks.size)
+        }
         val batchId = "batch-${UUID.randomUUID()}"
 
         val issuedInstances = holderJwks.indices.map { index ->
@@ -173,6 +187,68 @@ class PidBatchIssuanceEngine(
             instanceIds = instanceIds,
         )
 
+        return PidBatchResponse(
+            batchId = batchId,
+            issuedCount = issuedInstances.size,
+            singleUse = policy.singleUseEnforced,
+            credentials = issuedInstances.map { it.copy(encodedCredential = CredentialBytes(it.encodedCredential.bytes())) },
+        )
+    }
+
+    internal fun buildBatchCredentials(
+        record: CanonicalPidRecord,
+        format: PidConfiguration,
+        holderJwks: List<PublicJwk>,
+        statusRefs: List<StatusReference>,
+        issuedAt: Instant,
+    ): List<BatchPidInstance> {
+        validateRecord(record, issuedAt)
+        require(holderJwks.size == statusRefs.size)
+        return holderJwks.indices.map { index ->
+            val jwk = holderJwks[index]
+            val statusRef = statusRefs[index]
+            val encoded = when (format) {
+                PidConfiguration.MDOC -> mdocIssuer.issue(record, jwk, statusRef, issuedAt)
+                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, issuedAt)
+            }
+            BatchPidInstance(
+                instanceId = "pid-${UUID.randomUUID()}",
+                keyThumbprint = jwk.thumbprint(),
+                statusRef = statusRef,
+                encodedCredential = encoded,
+                format = format,
+                maxUses = 1,
+            )
+        }
+    }
+
+    @Synchronized
+    internal fun recordCommittedBatch(
+        transactionId: String,
+        format: PidConfiguration,
+        nonce: String,
+        issuedInstances: List<BatchPidInstance>,
+    ): PidBatchResponse {
+        val batchId = "batch-${UUID.randomUUID()}"
+        issuedKeyThumbprints.addAll(issuedInstances.map { it.keyThumbprint })
+        usedNonces.add(nonce)
+        allocatedStatuses.addAll(issuedInstances.map { it.statusRef })
+        val instanceIds = issuedInstances.map { instance ->
+            instances[instance.instanceId] = StoredInstance(
+                batchId = batchId,
+                instanceId = instance.instanceId,
+                keyThumbprint = instance.keyThumbprint,
+                statusRef = instance.statusRef,
+                format = instance.format,
+            )
+            instance.instanceId
+        }
+        batches[batchId] = StoredBatch(
+            batchId = batchId,
+            transactionId = transactionId,
+            format = format,
+            instanceIds = instanceIds,
+        )
         return PidBatchResponse(
             batchId = batchId,
             issuedCount = issuedInstances.size,

@@ -248,6 +248,114 @@ internal class PidCertificateVerifier(
             minOf(validity.validUntil, iat.plusSeconds(60)))
     }
 
+    data class VerifiedBatchCredentialProofs(
+        val keys: List<PublicJwk>,
+        val nonce: String,
+        val kaDigest: String,
+        val proofDigests: List<String>,
+        val validUntil: Instant,
+    )
+
+    fun verifyBatchCredentialProofs(proofs: List<String>, runId: String): VerifiedBatchCredentialProofs {
+        if (proofs.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val now = clock.instant()
+        val parsedKeys = mutableListOf<PublicJwk>()
+        val proofDigests = mutableListOf<String>()
+        var batchNonce: String? = null
+        var sharedKaCompact: String? = null
+        var minProofValidUntil: Instant? = null
+
+        for (compact in proofs) {
+            val jws = Jose.decode(compact)
+            Jose.exact(jws.header, setOf("alg", "jwk", "key_attestation", "typ"), FailureReason.WRONG_HEADER)
+            Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
+            if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
+                jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.credentialProofType) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) {
+                throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+            }
+            val proofJwk = try {
+                PublicJwk.from(jws.header["jwk"])
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (proofJwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            val proofKey = try {
+                proofJwk.publicKey()
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            Jose.verify(jws, proofKey)
+            val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
+            if (iat.isBefore(now.minusSeconds(60)) || iat.isAfter(now.plusSeconds(5))) {
+                throw ProtocolFailure(FailureReason.WRONG_TIME)
+            }
+            val proofNonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
+            if (proofNonce.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            if (batchNonce == null) batchNonce = proofNonce
+            else if (batchNonce != proofNonce) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+
+            val kaCompact = jws.header["key_attestation"].requireText(FailureReason.WRONG_HEADER)
+            if (sharedKaCompact == null) sharedKaCompact = kaCompact
+            else if (sharedKaCompact != kaCompact) throw ProtocolFailure(FailureReason.WRONG_HEADER)
+
+            parsedKeys.add(proofJwk)
+            proofDigests.add(sha256Hex(compact.toByteArray(Charsets.US_ASCII)))
+            val proofExpiry = iat.plusSeconds(60)
+            minProofValidUntil = minProofValidUntil?.let { minOf(it, proofExpiry) } ?: proofExpiry
+        }
+
+        val kaCompact = sharedKaCompact!!
+        val ka = Jose.decode(kaCompact)
+        Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
+        Jose.exact(
+            ka.payload,
+            setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"),
+            FailureReason.WRONG_BODY,
+        )
+        if (ka.header["alg"].requireText(FailureReason.WRONG_HEADER) !in setOf("ES256", "ES384", "ES512") ||
+            ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.kaType
+        ) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
+        val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
+        val attested = ka.payload["attested_keys"]
+        if (!attested.isArray || attested.size() != parsedKeys.size) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        val attestedJwks = (0 until attested.size()).map { idx ->
+            val presented = attested[idx] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
+            Jose.exact(presented, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_HEADER)
+            val jwk = try {
+                PublicJwk.from(presented)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            jwk.publicKey()
+            jwk
+        }
+        if (attestedJwks.map { it.thumbprint() }.distinct().size != attestedJwks.size) {
+            throw ProtocolFailure(FailureReason.KEY_REUSE)
+        }
+        if (attestedJwks != parsedKeys) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) != batchNonce) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
+        return VerifiedBatchCredentialProofs(
+            keys = parsedKeys,
+            nonce = batchNonce,
+            kaDigest = sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII)),
+            proofDigests = proofDigests,
+            validUntil = minOf(validity.validUntil, minProofValidUntil!!),
+        )
+    }
+
     fun verifyActivationPayload(payload: ObjectNode, transaction: Transaction, challenge: ActivationChallenge) {
         Jose.exact(payload, setOf("activation_kind", "activation_request_id", "activation_challenge", "domain", "issuance_transaction_id", "ordered_pair_digest", "predecessor_pair_reference", "profile_id", "run_id"), FailureReason.WRONG_BODY)
         val expectedKind = when (transaction.reissuanceKind) {

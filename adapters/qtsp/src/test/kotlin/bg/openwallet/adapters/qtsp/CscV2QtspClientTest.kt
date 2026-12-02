@@ -3,6 +3,7 @@ package bg.openwallet.adapters.qtsp
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.security.KeyPair
@@ -12,6 +13,8 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.PSSParameterSpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
@@ -19,7 +22,21 @@ import java.util.Date
 import java.util.concurrent.Executors
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.ASN1Primitive
+import org.bouncycastle.asn1.DERNull
+import org.bouncycastle.asn1.DERSet
+import org.bouncycastle.asn1.cms.Attribute
+import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.asn1.cms.ContentInfo
+import org.bouncycastle.asn1.cms.SignedData
+import org.bouncycastle.asn1.cms.SignerInfo
+import org.bouncycastle.asn1.ess.ESSCertIDv2
+import org.bouncycastle.asn1.ess.SigningCertificateV2
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
@@ -32,9 +49,14 @@ import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaCertStore
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedData
+import org.bouncycastle.cms.CMSSignedDataGenerator
+import org.bouncycastle.cms.DefaultSignedAttributeTableGenerator
+import org.bouncycastle.cms.jcajce.JcaSignerInfoGeneratorBuilder
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoGeneratorBuilder
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
+import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import org.bouncycastle.tsp.TSPAlgorithms
@@ -65,12 +87,23 @@ private inline fun <reified T : Throwable> assertThrows(crossinline block: () ->
 }
 
 private data class QtspTestPki(
+    val caKeyPair: KeyPair,
     val caCert: X509Certificate,
     val serverSslContext: SSLContext,
     val signerKeyPair: KeyPair,
     val signerCert: X509Certificate,
+    val expiredSignerCert: X509Certificate,
+    val nonCaInterSignerCert: X509Certificate,
     val tsaKeyPair: KeyPair,
     val tsaCert: X509Certificate,
+    val nonTsaKeyPair: KeyPair,
+    val nonTsaCert: X509Certificate,
+    val nonCriticalEkuTsaKeyPair: KeyPair,
+    val nonCriticalEkuTsaCert: X509Certificate,
+    val weakRsaTsaKeyPair: KeyPair,
+    val weakRsaTsaCert: X509Certificate,
+    val rsaTsaKeyPair: KeyPair,
+    val rsaTsaCert: X509Certificate,
 )
 
 private fun buildQtspTestPki(): QtspTestPki {
@@ -149,6 +182,94 @@ private fun buildQtspTestPki(): QtspTestPki {
     tsaBuilder.addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(KeyPurposeId.id_kp_timeStamping))
     val tsaCert = JcaX509CertificateConverter().getCertificate(tsaBuilder.build(caSigner))
 
+    // Expired QES signer cert for negative H-1 test
+    val expiredSignerBuilder = JcaX509v3CertificateBuilder(
+        caDn,
+        BigInteger.valueOf(104),
+        Date.from(now.minus(Duration.ofDays(30))),
+        Date.from(now.minus(Duration.ofHours(2))),
+        X500Name("CN=Expired Signer, C=BG"),
+        signerKp.public,
+    )
+    expiredSignerBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    expiredSignerBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.nonRepudiation))
+    val expiredSignerCert = JcaX509CertificateConverter().getCertificate(expiredSignerBuilder.build(caSigner))
+
+    // Non-CA intermediate leaf signing another leaf (for H-1 non-CA intermediate test)
+    val leafSignedByNonCaKp = genEc()
+    val nonCaSigner = JcaContentSignerBuilder("SHA256withECDSA").build(signerKp.private)
+    val nonCaLeafBuilder = JcaX509v3CertificateBuilder(
+        X500Name("CN=Ivan Petrov, SERIALNUMBER=PNOBG-8506151239, C=BG"),
+        BigInteger.valueOf(105),
+        notBefore,
+        notAfter,
+        X500Name("CN=Spoofed Leaf Under Non-CA, C=BG"),
+        leafSignedByNonCaKp.public,
+    )
+    nonCaLeafBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    nonCaLeafBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.nonRepudiation))
+    val nonCaInterSignerCert = JcaX509CertificateConverter().getCertificate(nonCaLeafBuilder.build(nonCaSigner))
+
+    // Non-TSA cert (missing id-kp-timeStamping EKU) for H-2 test
+    val nonTsaKp = genEc()
+    val nonTsaBuilder = JcaX509v3CertificateBuilder(
+        caDn,
+        BigInteger.valueOf(106),
+        notBefore,
+        notAfter,
+        X500Name("CN=Non-TSA Signer, O=Evrotrust Test, C=BG"),
+        nonTsaKp.public,
+    )
+    nonTsaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    nonTsaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    nonTsaBuilder.addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_emailProtection))
+    val nonTsaCert = JcaX509CertificateConverter().getCertificate(nonTsaBuilder.build(caSigner))
+
+    // TSA cert with id-kp-timeStamping EKU marked NON-critical (violates RFC 3161 §2.3)
+    val nonCritTsaKp = genEc()
+    val nonCritTsaBuilder = JcaX509v3CertificateBuilder(
+        caDn,
+        BigInteger.valueOf(107),
+        notBefore,
+        notAfter,
+        X500Name("CN=Non-Critical EKU TSA, O=Evrotrust Test, C=BG"),
+        nonCritTsaKp.public,
+    )
+    nonCritTsaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    nonCritTsaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    nonCritTsaBuilder.addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_timeStamping))
+    val nonCriticalEkuTsaCert = JcaX509CertificateConverter().getCertificate(nonCritTsaBuilder.build(caSigner))
+
+    // TSA cert with weak RSA-1024 public key
+    val weakRsaTsaKp = KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
+    val weakRsaTsaBuilder = JcaX509v3CertificateBuilder(
+        caDn,
+        BigInteger.valueOf(108),
+        notBefore,
+        notAfter,
+        X500Name("CN=Weak RSA-1024 TSA, O=Evrotrust Test, C=BG"),
+        weakRsaTsaKp.public,
+    )
+    weakRsaTsaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    weakRsaTsaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    weakRsaTsaBuilder.addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(KeyPurposeId.id_kp_timeStamping))
+    val weakRsaTsaCert = JcaX509CertificateConverter().getCertificate(weakRsaTsaBuilder.build(caSigner))
+
+    // Valid RSA-2048 TSA cert for RSASSA-PSS tests
+    val rsaTsaKp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    val rsaTsaBuilder = JcaX509v3CertificateBuilder(
+        caDn,
+        BigInteger.valueOf(109),
+        notBefore,
+        notAfter,
+        X500Name("CN=BGOW QTSP RSA TSA, O=Evrotrust Test, C=BG"),
+        rsaTsaKp.public,
+    )
+    rsaTsaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    rsaTsaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    rsaTsaBuilder.addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(KeyPurposeId.id_kp_timeStamping))
+    val rsaTsaCert = JcaX509CertificateConverter().getCertificate(rsaTsaBuilder.build(caSigner))
+
     val password = "changeit".toCharArray()
     val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
         load(null, null)
@@ -162,22 +283,38 @@ private fun buildQtspTestPki(): QtspTestPki {
     }
 
     return QtspTestPki(
+        caKeyPair = caKp,
         caCert = caCert,
         serverSslContext = serverSsl,
         signerKeyPair = signerKp,
         signerCert = signerCert,
+        expiredSignerCert = expiredSignerCert,
+        nonCaInterSignerCert = nonCaInterSignerCert,
         tsaKeyPair = tsaKp,
         tsaCert = tsaCert,
+        nonTsaKeyPair = nonTsaKp,
+        nonTsaCert = nonTsaCert,
+        nonCriticalEkuTsaKeyPair = nonCritTsaKp,
+        nonCriticalEkuTsaCert = nonCriticalEkuTsaCert,
+        weakRsaTsaKeyPair = weakRsaTsaKp,
+        weakRsaTsaCert = weakRsaTsaCert,
+        rsaTsaKeyPair = rsaTsaKp,
+        rsaTsaCert = rsaTsaCert,
     )
 }
 
 private class MockCscV2Server(private val pki: QtspTestPki) : AutoCloseable {
     @Volatile var keyStatusOverride: String = "enabled"
     @Volatile var keyAlgosOverride: List<String> = listOf(CscV2QtspClient.OID_ECDSA_SHA256)
+    @Volatile var keyLenOverride: Any = 256
+    @Volatile var certStatusOverride: String? = "valid"
+    @Volatile var certChainOverride: List<X509Certificate>? = null
     @Volatile var returnEmptySad: Boolean = false
     @Volatile var returnExpiredSad: Boolean = false
+    @Volatile var expiresInOverride: Any? = null
     @Volatile var tamperSignatureCount: Boolean = false
     @Volatile var forceBadRequestError: Boolean = false
+    @Volatile var timestampMode: String = "VALID"
 
     private val executor = Executors.newFixedThreadPool(4)
     private val server: HttpsServer = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -239,30 +376,31 @@ private class MockCscV2Server(private val pki: QtspTestPki) : AutoCloseable {
                     mapOf("credentialIDs" to listOf(CREDENTIAL_ID)),
                 )
 
-                "/csc/v2/credentials/info" -> sendJson(
-                    exchange,
-                    200,
-                    mapOf(
-                        "SCAL" to "2",
-                        "auth" to mapOf("mode" to "explicit"),
-                        "key" to mapOf(
-                            "status" to keyStatusOverride,
-                            "algo" to keyAlgosOverride,
-                            "len" to 256,
-                        ),
-                        "cert" to mapOf(
-                            "status" to "valid",
-                            "certificates" to listOf(
-                                Base64.getEncoder().encodeToString(pki.signerCert.encoded),
-                                Base64.getEncoder().encodeToString(pki.caCert.encoded),
+                "/csc/v2/credentials/info" -> {
+                    val certsToReturn = certChainOverride ?: listOf(pki.signerCert, pki.caCert)
+                    val certMap = linkedMapOf<String, Any>(
+                        "certificates" to certsToReturn.map { Base64.getEncoder().encodeToString(it.encoded) },
+                    )
+                    certStatusOverride?.let { certMap["status"] = it }
+                    sendJson(
+                        exchange,
+                        200,
+                        mapOf(
+                            "SCAL" to "2",
+                            "auth" to mapOf("mode" to "explicit"),
+                            "key" to mapOf(
+                                "status" to keyStatusOverride,
+                                "algo" to keyAlgosOverride,
+                                "len" to keyLenOverride,
                             ),
+                            "cert" to certMap,
                         ),
-                    ),
-                )
+                    )
+                }
 
                 "/csc/v2/credentials/authorize" -> {
                     val sadValue = if (returnEmptySad) "" else ISSUED_SAD
-                    val expires = if (returnExpiredSad) 0 else 300
+                    val expires: Any = expiresInOverride ?: if (returnExpiredSad) 0 else 300
                     sendJson(
                         exchange,
                         200,
@@ -294,7 +432,87 @@ private class MockCscV2Server(private val pki: QtspTestPki) : AutoCloseable {
 
                 "/csc/v2/signatures/timestamp" -> {
                     val hash = Base64.getDecoder().decode(reqJson["hash"] as String)
-                    val tstBytes = createRfc3161Token(hash)
+                    val tstBytes = when (timestampMode) {
+                        "WRONG_HASH" -> createRfc3161Token(
+                            MessageDigest.getInstance("SHA-256").digest("different-document".toByteArray()),
+                        )
+                        "FORGED_SIG" -> createRfc3161Token(hash).also { bytes ->
+                            bytes[bytes.lastIndex] = (bytes[bytes.lastIndex].toInt() xor 0xFF).toByte()
+                        }
+                        "NON_TSA_CERT" -> createCustomCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.nonTsaKeyPair,
+                            signerCert = pki.nonTsaCert,
+                            essCert = pki.nonTsaCert,
+                            cmsSigAlg = "SHA256withECDSA",
+                        )
+                        "NON_CRITICAL_EKU_TSA" -> createCustomCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.nonCriticalEkuTsaKeyPair,
+                            signerCert = pki.nonCriticalEkuTsaCert,
+                            essCert = pki.nonCriticalEkuTsaCert,
+                            cmsSigAlg = "SHA256withECDSA",
+                        )
+                        "WEAK_TSA_KEY" -> createCustomCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.weakRsaTsaKeyPair,
+                            signerCert = pki.weakRsaTsaCert,
+                            essCert = pki.weakRsaTsaCert,
+                            cmsSigAlg = "SHA256withRSA",
+                        )
+                        "MISMATCHED_ESS_CERT_ID" -> createCustomCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.tsaKeyPair,
+                            signerCert = pki.tsaCert,
+                            essCert = pki.signerCert,
+                            cmsSigAlg = "SHA256withECDSA",
+                        )
+                        "WEAK_CMS_DIGEST" -> createCustomCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.tsaKeyPair,
+                            signerCert = pki.tsaCert,
+                            essCert = pki.tsaCert,
+                            cmsSigAlg = "SHA1withECDSA",
+                        )
+                        "RSASSA_PSS_SHA1_PARAMS" -> rewriteCmsSignerEncryptionAlg(
+                            validTstDer = createSha256PssCmsTimeStampToken(
+                                sha256Hash = hash,
+                                signerKeyPair = pki.rsaTsaKeyPair,
+                                signerCert = pki.rsaTsaCert,
+                            ),
+                            replacementSigAlg = AlgorithmIdentifier(
+                                PKCSObjectIdentifiers.id_RSASSA_PSS,
+                                RSASSAPSSparams(),
+                            ),
+                        )
+                        "RSASSA_PSS_OMITTED_PARAMS" -> rewriteCmsSignerEncryptionAlg(
+                            validTstDer = createSha256PssCmsTimeStampToken(
+                                sha256Hash = hash,
+                                signerKeyPair = pki.rsaTsaKeyPair,
+                                signerCert = pki.rsaTsaCert,
+                            ),
+                            replacementSigAlg = AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS),
+                        )
+                        "UNAPPROVED_CMS_SIG_ALG" -> rewriteCmsSignerEncryptionAlg(
+                            validTstDer = createRfc3161Token(hash),
+                            replacementSigAlg = AlgorithmIdentifier(PKCSObjectIdentifiers.sha1WithRSAEncryption),
+                        )
+                        "VALID_RSASSA_PSS_SHA256" -> createSha256PssCmsTimeStampToken(
+                            sha256Hash = hash,
+                            signerKeyPair = pki.rsaTsaKeyPair,
+                            signerCert = pki.rsaTsaCert,
+                        )
+                        "STALE_GEN_TIME" -> createRfc3161Token(
+                            hash,
+                            genTime = Date.from(Instant.now().minus(Duration.ofMinutes(10))),
+                        )
+                        "FUTURE_GEN_TIME" -> createRfc3161Token(
+                            hash,
+                            genTime = Date.from(Instant.now().plus(Duration.ofMinutes(10))),
+                        )
+                        "TRAILING_BYTES" -> createRfc3161Token(hash) + byteArrayOf(0x05, 0x00)
+                        else -> createRfc3161Token(hash)
+                    }
                     sendJson(
                         exchange,
                         200,
@@ -315,7 +533,7 @@ private class MockCscV2Server(private val pki: QtspTestPki) : AutoCloseable {
 
     val baseUrl: String = "https://127.0.0.1:${server.address.port}"
 
-    private fun createRfc3161Token(sha256Hash: ByteArray): ByteArray {
+    private fun createRfc3161Token(sha256Hash: ByteArray, genTime: Date = Date()): ByteArray {
         val digestProvider = JcaDigestCalculatorProviderBuilder().build()
         val sha256DigestCalc = digestProvider.get(AlgorithmIdentifier(TSPAlgorithms.SHA256))
         val signerInfoGen = JcaSimpleSignerInfoGeneratorBuilder()
@@ -328,8 +546,98 @@ private class MockCscV2Server(private val pki: QtspTestPki) : AutoCloseable {
         tokenGen.addCertificates(JcaCertStore(listOf(pki.tsaCert, pki.caCert)))
         val reqGen = TimeStampRequestGenerator().apply { setCertReq(true) }
         val tsReq = reqGen.generate(TSPAlgorithms.SHA256, sha256Hash)
-        val token = tokenGen.generate(tsReq, BigInteger.valueOf(System.nanoTime()), Date())
+        val token = tokenGen.generate(tsReq, BigInteger.valueOf(System.nanoTime()), genTime)
         return token.encoded
+    }
+
+    private fun createCustomCmsTimeStampToken(
+        sha256Hash: ByteArray,
+        signerKeyPair: KeyPair,
+        signerCert: X509Certificate,
+        essCert: X509Certificate,
+        cmsSigAlg: String,
+    ): ByteArray {
+        val validToken = TimeStampToken(CMSSignedData(createRfc3161Token(sha256Hash)))
+        val tstInfoBytes = validToken.timeStampInfo.encoded
+        val certHash = MessageDigest.getInstance("SHA-256").digest(essCert.encoded)
+        val scv2 = SigningCertificateV2(arrayOf(ESSCertIDv2(AlgorithmIdentifier(TSPAlgorithms.SHA256), certHash)))
+        val signedAttr = Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2))
+        val signerInfoGen = JcaSimpleSignerInfoGeneratorBuilder()
+            .setSignedAttributeGenerator(DefaultSignedAttributeTableGenerator(AttributeTable(signedAttr)))
+            .build(cmsSigAlg, signerKeyPair.private, signerCert)
+        val cmsGen = CMSSignedDataGenerator().apply {
+            addSignerInfoGenerator(signerInfoGen)
+            addCertificates(JcaCertStore(listOf(signerCert, pki.caCert)))
+        }
+        val cms = cmsGen.generate(
+            CMSProcessableByteArray(PKCSObjectIdentifiers.id_ct_TSTInfo, tstInfoBytes),
+            true,
+        )
+        return cms.encoded
+    }
+
+    private fun createSha256PssCmsTimeStampToken(
+        sha256Hash: ByteArray,
+        signerKeyPair: KeyPair,
+        signerCert: X509Certificate,
+    ): ByteArray {
+        val validToken = TimeStampToken(CMSSignedData(createRfc3161Token(sha256Hash)))
+        val tstInfoBytes = validToken.timeStampInfo.encoded
+        val certHash = MessageDigest.getInstance("SHA-256").digest(signerCert.encoded)
+        val scv2 = SigningCertificateV2(arrayOf(ESSCertIDv2(AlgorithmIdentifier(TSPAlgorithms.SHA256), certHash)))
+        val signedAttr = Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2))
+        val digestAlgId = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256, DERNull.INSTANCE)
+        val mgfAlgId = AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, digestAlgId)
+        val pssParams = RSASSAPSSparams(digestAlgId, mgfAlgId, ASN1Integer(32L), ASN1Integer(1L))
+        val pssSigAlgId = AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS, pssParams)
+        val pssSpec = PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1)
+        val pssSigner = object : ContentSigner {
+            private val out = ByteArrayOutputStream()
+            override fun getAlgorithmIdentifier(): AlgorithmIdentifier = pssSigAlgId
+            override fun getOutputStream(): ByteArrayOutputStream = out
+            override fun getSignature(): ByteArray = Signature.getInstance("RSASSA-PSS").run {
+                setParameter(pssSpec)
+                initSign(signerKeyPair.private)
+                update(out.toByteArray())
+                sign()
+            }
+        }
+        val signerInfoGen = JcaSignerInfoGeneratorBuilder(JcaDigestCalculatorProviderBuilder().build())
+            .setSignedAttributeGenerator(DefaultSignedAttributeTableGenerator(AttributeTable(signedAttr)))
+            .build(pssSigner, signerCert)
+        val cmsGen = CMSSignedDataGenerator().apply {
+            addSignerInfoGenerator(signerInfoGen)
+            addCertificates(JcaCertStore(listOf(signerCert, pki.caCert)))
+        }
+        return cmsGen.generate(
+            CMSProcessableByteArray(PKCSObjectIdentifiers.id_ct_TSTInfo, tstInfoBytes),
+            true,
+        ).encoded
+    }
+
+    private fun rewriteCmsSignerEncryptionAlg(
+        validTstDer: ByteArray,
+        replacementSigAlg: AlgorithmIdentifier,
+    ): ByteArray {
+        val outer = ContentInfo.getInstance(ASN1Primitive.fromByteArray(validTstDer))
+        val signedData = SignedData.getInstance(outer.content)
+        val origSigner = SignerInfo.getInstance(signedData.signerInfos.getObjectAt(0))
+        val replacedSigner = SignerInfo(
+            origSigner.sid,
+            origSigner.digestAlgorithm,
+            origSigner.authenticatedAttributes,
+            replacementSigAlg,
+            origSigner.encryptedDigest,
+            origSigner.unauthenticatedAttributes,
+        )
+        val replacedSignedData = SignedData(
+            signedData.digestAlgorithms,
+            signedData.encapContentInfo,
+            signedData.certificates,
+            signedData.getCRLs(),
+            DERSet(replacedSigner),
+        )
+        return ContentInfo(outer.contentType, replacedSignedData).encoded
     }
 
     private fun sendJson(
@@ -362,93 +670,134 @@ private fun testProviderProfilesMetadata() {
 
 private fun testFullCscV2QesFlowAndCryptographicVerification(pki: QtspTestPki) {
     MockCscV2Server(pki).use { server ->
-        var currentNow = Instant.parse("2026-08-20T12:00:00Z")
-        val client = CscV2QtspClient(
-            config = QtspClientConfig(
-                provider = BgQtspProvider.EVROTRUST,
-                baseUrl = server.baseUrl,
-                oauthBearerToken = VALID_TOKEN,
-                trustedRootCerts = listOf(pki.caCert),
-                allowLoopbackTlsForTest = true,
-            ),
+        var currentNow = Instant.now()
+        val cfg = QtspClientConfig(
+            provider = BgQtspProvider.EVROTRUST,
+            baseUrl = server.baseUrl,
+            oauthBearerToken = VALID_TOKEN,
+            trustedRootCerts = listOf(pki.caCert),
+            allowLoopbackTlsForTest = true,
+        )
+        // M-1: toString redacts oauthBearerToken
+        assertTrue(!cfg.toString().contains(VALID_TOKEN))
+        assertTrue(cfg.toString().contains("oauthBearerToken=[REDACTED]"))
+
+        CscV2QtspClient(
+            config = cfg,
             clock = { currentNow },
-        )
+        ).use { client ->
+            // 1. info()
+            val info = client.info()
+            assertTrue(info.specs.startsWith("2."))
+            assertEquals(BgQtspProvider.EVROTRUST.canonicalName, info.name)
+            assertEquals("BG", info.region)
+            assertTrue("signatures/signHash" in info.methods)
+            assertTrue(CscV2QtspClient.OID_ECDSA_SHA256 in info.signAlgorithms)
 
-        // 1. info()
-        val info = client.info()
-        assertTrue(info.specs.startsWith("2."))
-        assertEquals(BgQtspProvider.EVROTRUST.canonicalName, info.name)
-        assertEquals("BG", info.region)
-        assertTrue("signatures/signHash" in info.methods)
-        assertTrue(CscV2QtspClient.OID_ECDSA_SHA256 in info.signAlgorithms)
+            // 2. listCredentials()
+            val creds = client.listCredentials(maxResults = 10)
+            assertEquals(listOf(CREDENTIAL_ID), creds)
 
-        // 2. listCredentials()
-        val creds = client.listCredentials(maxResults = 10)
-        assertEquals(listOf(CREDENTIAL_ID), creds)
+            // 3. credentialInfo()
+            val credInfo = client.credentialInfo(CREDENTIAL_ID, certificates = "chain")
+            assertEquals("enabled", credInfo.keyStatus)
+            assertEquals("valid", credInfo.certStatus)
+            assertEquals("2", credInfo.scal)
+            assertEquals(2, credInfo.certificates.size)
+            val leafCert = credInfo.certificates.first()
+            assertTrue(leafCert.subjectX500Principal.name.contains("Ivan Petrov"))
 
-        // 3. credentialInfo()
-        val credInfo = client.credentialInfo(CREDENTIAL_ID, certificates = "chain")
-        assertEquals("enabled", credInfo.keyStatus)
-        assertEquals("valid", credInfo.certStatus)
-        assertEquals("2", credInfo.scal)
-        assertEquals(2, credInfo.certificates.size)
-        val leafCert = credInfo.certificates.first()
-        assertTrue(leafCert.subjectX500Principal.name.contains("Ivan Petrov"))
+            // 4. authorize()
+            val doc1 = "BG Open Wallet QES Contract #1".toByteArray(Charsets.UTF_8)
+            val doc2 = "BG Open Wallet QES Contract #2".toByteArray(Charsets.UTF_8)
+            val hash1 = MessageDigest.getInstance("SHA-256").digest(doc1)
+            val hash2 = MessageDigest.getInstance("SHA-256").digest(doc2)
+            val sadAuth = client.authorize(
+                credentialId = CREDENTIAL_ID,
+                hashes = listOf(hash1, hash2),
+                numSignatures = 2,
+                otpOrNull = "482910",
+                description = "Sign 2 documents with BG QES",
+            )
+            assertEquals(ISSUED_SAD, sadAuth.sad)
+            assertEquals(300, sadAuth.expiresIn)
+            assertTrue(!sadAuth.isExpired(currentNow))
+            // M-1: CscSadAuthorization.toString redacts SAD
+            assertTrue(!sadAuth.toString().contains(ISSUED_SAD))
+            assertTrue(sadAuth.toString().contains("sad=[REDACTED]"))
 
-        // 4. authorize()
-        val doc1 = "BG Open Wallet QES Contract #1".toByteArray(Charsets.UTF_8)
-        val doc2 = "BG Open Wallet QES Contract #2".toByteArray(Charsets.UTF_8)
-        val hash1 = MessageDigest.getInstance("SHA-256").digest(doc1)
-        val hash2 = MessageDigest.getInstance("SHA-256").digest(doc2)
-        val sadAuth = client.authorize(
-            credentialId = CREDENTIAL_ID,
-            hashes = listOf(hash1, hash2),
-            numSignatures = 2,
-            otpOrNull = "482910",
-            description = "Sign 2 documents with BG QES",
-        )
-        assertEquals(ISSUED_SAD, sadAuth.sad)
-        assertEquals(300, sadAuth.expiresIn)
-        assertTrue(!sadAuth.isExpired(currentNow))
+            // M-7: Wrong credential or wrong hashes rejected before consumption
+            val wrongCredErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = "other-credential-id",
+                    authorization = sadAuth,
+                    hashes = listOf(hash1, hash2),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("SAD_BINDING_MISMATCH", wrongCredErr.code)
 
-        // 5. signHash() + verify real ECDSA signatures against returned X.509 certificate!
-        val signatures = client.signHash(
-            credentialId = CREDENTIAL_ID,
-            authorization = sadAuth,
-            hashes = listOf(hash1, hash2),
-            hashAlgoOid = CscV2QtspClient.OID_SHA256,
-            signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
-        )
-        assertEquals(2, signatures.size)
-        for ((doc, sigBytes) in listOf(doc1 to signatures[0], doc2 to signatures[1])) {
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(leafCert.publicKey)
-            verifier.update(doc)
-            assertTrue(verifier.verify(sigBytes)) { "QES ECDSA signature must verify against returned X.509 leaf cert" }
-        }
+            val wrongHashErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    authorization = sadAuth,
+                    hashes = listOf(hash2, hash1),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("SAD_BINDING_MISMATCH", wrongHashErr.code)
 
-        // 6. timestamp() + verify RFC 3161 TST structure, imprint hash & TSA signature!
-        val tstBytes = client.timestamp(hash1, CscV2QtspClient.OID_SHA256)
-        val tst = TimeStampToken(CMSSignedData(tstBytes))
-        assertTrue(tst.timeStampInfo.messageImprintDigest.contentEquals(hash1)) {
-            "RFC 3161 TST imprint digest must match submitted hash"
-        }
-        assertTrue(tst.isSignatureValid(JcaSimpleSignerInfoVerifierBuilder().build(pki.tsaCert))) {
-            "RFC 3161 TST signature must validate against TSA certificate"
-        }
-
-        // 7. Locally expired SAD rejected fail-closed before network call
-        currentNow = currentNow.plusSeconds(301)
-        val expiredErr = assertThrows<CscV2Exception> {
-            client.signHash(
+            // 5. signHash() + verify real ECDSA signatures against returned X.509 certificate!
+            val signatures = client.signHash(
                 credentialId = CREDENTIAL_ID,
                 authorization = sadAuth,
-                hashes = listOf(hash1),
+                hashes = listOf(hash1, hash2),
                 hashAlgoOid = CscV2QtspClient.OID_SHA256,
                 signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
             )
+            assertEquals(2, signatures.size)
+            for ((doc, sigBytes) in listOf(doc1 to signatures[0], doc2 to signatures[1])) {
+                val verifier = Signature.getInstance("SHA256withECDSA")
+                verifier.initVerify(leafCert.publicKey)
+                verifier.update(doc)
+                assertTrue(verifier.verify(sigBytes)) { "QES ECDSA signature must verify against returned X.509 leaf cert" }
+            }
+
+            // M-7: Single-use SAD replay rejected
+            val replaySadErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    authorization = sadAuth,
+                    hashes = listOf(hash1, hash2),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("SAD_ALREADY_CONSUMED", replaySadErr.code)
+
+            // 6. timestamp() + verify RFC 3161 TST structure, imprint hash & full TSA validation!
+            val tstBytes = client.timestamp(hash1, CscV2QtspClient.OID_SHA256)
+            val tst = TimeStampToken(CMSSignedData(tstBytes))
+            assertTrue(tst.timeStampInfo.messageImprintDigest.contentEquals(hash1)) {
+                "RFC 3161 TST imprint digest must match submitted hash"
+            }
+            tst.validate(JcaSimpleSignerInfoVerifierBuilder().build(pki.tsaCert))
+
+            // 7. Locally expired SAD rejected fail-closed before network call
+            currentNow = currentNow.plusSeconds(301)
+            val expiredErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    authorization = sadAuth,
+                    hashes = listOf(hash1),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("EXPIRED_SAD", expiredErr.code)
         }
-        assertEquals("EXPIRED_SAD", expiredErr.code)
     }
 }
 
@@ -459,6 +808,7 @@ private fun testNegativeConfigAndFailClosedRefusals(pki: QtspTestPki) {
             provider = BgQtspProvider.B_TRUST_BORICA,
             baseUrl = "http://csc.b-trust.org",
             oauthBearerToken = VALID_TOKEN,
+            trustedRootCerts = listOf(pki.caCert),
         )
     }
 
@@ -468,6 +818,7 @@ private fun testNegativeConfigAndFailClosedRefusals(pki: QtspTestPki) {
             provider = BgQtspProvider.INFONOTARY,
             baseUrl = "   ",
             oauthBearerToken = VALID_TOKEN,
+            trustedRootCerts = listOf(pki.caCert),
         )
     }
 
@@ -477,24 +828,52 @@ private fun testNegativeConfigAndFailClosedRefusals(pki: QtspTestPki) {
             provider = BgQtspProvider.STAMPIT,
             baseUrl = "https://csc.stampit.org",
             oauthBearerToken = "",
+            trustedRootCerts = listOf(pki.caCert),
         )
     }
 
-    // Loopback refused unless allowLoopbackTlsForTest = true
+    // H-1: Empty trustedRootCerts rejected fail-closed
     assertThrows<IllegalArgumentException> {
         QtspClientConfig(
-            provider = BgQtspProvider.EUROTRUST,
-            baseUrl = "https://127.0.0.1:8443",
+            provider = BgQtspProvider.EVROTRUST,
+            baseUrl = "https://csc.evrotrust.com",
             oauthBearerToken = VALID_TOKEN,
-            allowLoopbackTlsForTest = false,
+            trustedRootCerts = emptyList(),
         )
+    }
+
+    // Loopback & SSRF private/link-local/CGNAT/ULA/NAT64/SIIT/v4-compat/6to4/Teredo/doc & query/fragment refused
+    for (badUrl in listOf(
+        "https://127.0.0.1:8443",
+        "https://169.254.169.254/latest",
+        "https://10.0.0.5/csc",
+        "https://100.64.0.1/csc",
+        "https://[fc00::1]/csc",
+        "https://[64:ff9b::169.254.169.254]/csc",
+        "https://[::ffff:0:169.254.169.254]/csc",
+        "https://[::127.0.0.1]/csc",
+        "https://[2002:a9fe:a9fe::1]/csc",
+        "https://[2001:0000::1]/csc",
+        "https://[2001:db8::1]/csc",
+        "https://csc.evrotrust.com?foo=bar",
+        "https://csc.evrotrust.com#frag",
+    )) {
+        assertThrows<IllegalArgumentException> {
+            QtspClientConfig(
+                provider = BgQtspProvider.EUROTRUST,
+                baseUrl = badUrl,
+                oauthBearerToken = VALID_TOKEN,
+                trustedRootCerts = listOf(pki.caCert),
+                allowLoopbackTlsForTest = false,
+            )
+        }
     }
 
     MockCscV2Server(pki).use { server ->
         val sampleHash = MessageDigest.getInstance("SHA-256").digest("test".toByteArray())
 
         // HTTP 401 CSC error rejected fail-closed
-        val badTokenClient = CscV2QtspClient(
+        CscV2QtspClient(
             QtspClientConfig(
                 provider = BgQtspProvider.EVROTRUST,
                 baseUrl = server.baseUrl,
@@ -502,13 +881,14 @@ private fun testNegativeConfigAndFailClosedRefusals(pki: QtspTestPki) {
                 trustedRootCerts = listOf(pki.caCert),
                 allowLoopbackTlsForTest = true,
             ),
-        )
-        val err401 = assertThrows<CscV2Exception> { badTokenClient.info() }
-        assertEquals("CSC_ERROR", err401.code)
-        assertEquals(401, err401.httpStatus)
-        assertEquals("invalid_token", err401.cscError)
+        ).use { badTokenClient ->
+            val err401 = assertThrows<CscV2Exception> { badTokenClient.info() }
+            assertEquals("CSC_ERROR", err401.code)
+            assertEquals(401, err401.httpStatus)
+            assertEquals("invalid_token", err401.cscError)
+        }
 
-        val client = CscV2QtspClient(
+        CscV2QtspClient(
             QtspClientConfig(
                 provider = BgQtspProvider.EVROTRUST,
                 baseUrl = server.baseUrl,
@@ -516,75 +896,247 @@ private fun testNegativeConfigAndFailClosedRefusals(pki: QtspTestPki) {
                 trustedRootCerts = listOf(pki.caCert),
                 allowLoopbackTlsForTest = true,
             ),
-        )
+        ).use { client ->
+            // HTTP 400 CSC error rejected fail-closed
+            server.forceBadRequestError = true
+            val err400 = assertThrows<CscV2Exception> { client.listCredentials() }
+            assertEquals("CSC_ERROR", err400.code)
+            assertEquals(400, err400.httpStatus)
+            assertEquals("invalid_request", err400.cscError)
+            server.forceBadRequestError = false
 
-        // HTTP 400 CSC error rejected fail-closed
-        server.forceBadRequestError = true
-        val err400 = assertThrows<CscV2Exception> { client.listCredentials() }
-        assertEquals("CSC_ERROR", err400.code)
-        assertEquals(400, err400.httpStatus)
-        assertEquals("invalid_request", err400.cscError)
-        server.forceBadRequestError = false
+            // Empty SAD from client input rejected
+            val emptySadInputErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    sad = "   ",
+                    hashes = listOf(sampleHash),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("EMPTY_SAD", emptySadInputErr.code)
 
-        // Empty SAD from client input rejected
-        val emptySadInputErr = assertThrows<CscV2Exception> {
-            client.signHash(
-                credentialId = CREDENTIAL_ID,
-                sad = "   ",
-                hashes = listOf(sampleHash),
-                hashAlgoOid = CscV2QtspClient.OID_SHA256,
-                signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+            // M-7: Wrong hash byte length for SHA-256 rejected
+            val badLenErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    sad = ISSUED_SAD,
+                    hashes = listOf(byteArrayOf(1, 2, 3, 4)),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("INVALID_HASH_LENGTH", badLenErr.code)
+
+            // Empty SAD from server rejected
+            server.returnEmptySad = true
+            val emptySadServerErr = assertThrows<CscV2Exception> {
+                client.authorize(CREDENTIAL_ID, listOf(sampleHash))
+            }
+            assertEquals("EMPTY_SAD", emptySadServerErr.code)
+            server.returnEmptySad = false
+
+            // Expired SAD (expiresIn=0) from server rejected
+            server.returnExpiredSad = true
+            val expiredSadServerErr = assertThrows<CscV2Exception> {
+                client.authorize(CREDENTIAL_ID, listOf(sampleHash))
+            }
+            assertEquals("EXPIRED_SAD", expiredSadServerErr.code)
+            server.returnExpiredSad = false
+
+            // Tampered numSignatures != hashes.size rejected
+            val mismatchNumErr = assertThrows<CscV2Exception> {
+                client.authorize(CREDENTIAL_ID, listOf(sampleHash), numSignatures = 2)
+            }
+            assertEquals("HASH_COUNT_MISMATCH", mismatchNumErr.code)
+
+            // Tampered signature count returned by server rejected
+            server.tamperSignatureCount = true
+            val sigCountErr = assertThrows<CscV2Exception> {
+                client.signHash(
+                    credentialId = CREDENTIAL_ID,
+                    sad = ISSUED_SAD,
+                    hashes = listOf(sampleHash),
+                    hashAlgoOid = CscV2QtspClient.OID_SHA256,
+                    signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+                )
+            }
+            assertEquals("SIGNATURE_COUNT_MISMATCH", sigCountErr.code)
+            server.tamperSignatureCount = false
+
+            // Disabled key status rejected
+            server.keyStatusOverride = "disabled"
+            val disabledKeyErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("KEY_NOT_ENABLED", disabledKeyErr.code)
+            server.keyStatusOverride = "enabled"
+
+            // Unsupported signing algorithm OID rejected
+            server.keyAlgosOverride = listOf("1.2.840.113549.1.1.5") // legacy SHA1withRSA
+            val weakAlgoErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("UNSUPPORTED_SIGN_ALGORITHM", weakAlgoErr.code)
+            server.keyAlgosOverride = listOf(CscV2QtspClient.OID_ECDSA_SHA256)
+
+            // M-7: Weak declared key length rejected
+            server.keyLenOverride = 128
+            val weakLenErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("WEAK_KEY_LENGTH", weakLenErr.code)
+            server.keyLenOverride = 256
+
+            // H-1: Missing cert.status rejected fail-closed (no default "valid")
+            server.certStatusOverride = null
+            val missingCertStatusErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("MISSING_FIELD", missingCertStatusErr.code)
+            server.certStatusOverride = "valid"
+
+            // H-1: Expired signer certificate rejected via PKIX CertPathValidator
+            server.certChainOverride = listOf(pki.expiredSignerCert, pki.caCert)
+            val expiredCertErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("UNTRUSTED_CERTIFICATE_CHAIN", expiredCertErr.code)
+
+            // H-1: Non-CA intermediate certificate rejected via PKIX BasicConstraints/KeyUsage check
+            server.certChainOverride = listOf(pki.nonCaInterSignerCert, pki.signerCert, pki.caCert)
+            val nonCaInterErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
+            assertEquals("UNTRUSTED_CERTIFICATE_CHAIN", nonCaInterErr.code)
+            server.certChainOverride = null
+
+            // H-2: RFC 3161 TST negative tests (wrong hash imprint, forged signature, non-TSA cert, trailing ASN.1 bytes)
+            server.timestampMode = "WRONG_HASH"
+            assertEquals(
+                "TIMESTAMP_IMPRINT_MISMATCH",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
             )
-        }
-        assertEquals("EMPTY_SAD", emptySadInputErr.code)
 
-        // Empty SAD from server rejected
-        server.returnEmptySad = true
-        val emptySadServerErr = assertThrows<CscV2Exception> {
-            client.authorize(CREDENTIAL_ID, listOf(sampleHash))
-        }
-        assertEquals("EMPTY_SAD", emptySadServerErr.code)
-        server.returnEmptySad = false
+            server.timestampMode = "FORGED_SIG"
+            val forgedErr = assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }
+            assertTrue(forgedErr.code == "INVALID_TIMESTAMP_SIGNATURE" || forgedErr.code == "INVALID_TIMESTAMP_TOKEN")
 
-        // Expired SAD (expiresIn=0) from server rejected
-        server.returnExpiredSad = true
-        val expiredSadServerErr = assertThrows<CscV2Exception> {
-            client.authorize(CREDENTIAL_ID, listOf(sampleHash))
-        }
-        assertEquals("EXPIRED_SAD", expiredSadServerErr.code)
-        server.returnExpiredSad = false
-
-        // Tampered numSignatures != hashes.size rejected
-        val mismatchNumErr = assertThrows<CscV2Exception> {
-            client.authorize(CREDENTIAL_ID, listOf(sampleHash), numSignatures = 2)
-        }
-        assertEquals("HASH_COUNT_MISMATCH", mismatchNumErr.code)
-
-        // Tampered signature count returned by server rejected
-        server.tamperSignatureCount = true
-        val sigCountErr = assertThrows<CscV2Exception> {
-            client.signHash(
-                credentialId = CREDENTIAL_ID,
-                sad = ISSUED_SAD,
-                hashes = listOf(sampleHash),
-                hashAlgoOid = CscV2QtspClient.OID_SHA256,
-                signAlgoOid = CscV2QtspClient.OID_ECDSA_SHA256,
+            server.timestampMode = "NON_TSA_CERT"
+            assertEquals(
+                "INVALID_TIMESTAMP_SIGNER",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
             )
+
+            server.timestampMode = "TRAILING_BYTES"
+            assertEquals(
+                "INVALID_TIMESTAMP_TOKEN",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            // Round-2 HIGH-1: Non-critical EKU, stale/future genTime, mismatched ESSCertID, weak CMS digest & weak TSA key
+            server.timestampMode = "NON_CRITICAL_EKU_TSA"
+            assertEquals(
+                "INVALID_TIMESTAMP_SIGNER",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "STALE_GEN_TIME"
+            assertEquals(
+                "STALE_OR_FUTURE_TIMESTAMP",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "FUTURE_GEN_TIME"
+            assertEquals(
+                "STALE_OR_FUTURE_TIMESTAMP",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "MISMATCHED_ESS_CERT_ID"
+            assertEquals(
+                "INVALID_TIMESTAMP_SIGNER",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "WEAK_CMS_DIGEST"
+            assertEquals(
+                "UNSUPPORTED_HASH_ALGORITHM",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "WEAK_TSA_KEY"
+            assertEquals(
+                "WEAK_KEY_LENGTH",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            // Round-3 MEDIUM-2: RSASSA-PSS with SHA-1 params, omitted PSS params & unapproved CMS sig OID rejected; valid SHA-256 RSASSA-PSS accepted
+            server.timestampMode = "RSASSA_PSS_SHA1_PARAMS"
+            assertEquals(
+                "UNSUPPORTED_SIGN_ALGORITHM",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "RSASSA_PSS_OMITTED_PARAMS"
+            assertEquals(
+                "UNSUPPORTED_SIGN_ALGORITHM",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "UNAPPROVED_CMS_SIG_ALG"
+            assertEquals(
+                "UNSUPPORTED_SIGN_ALGORITHM",
+                assertThrows<CscV2Exception> { client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256) }.code,
+            )
+
+            server.timestampMode = "VALID_RSASSA_PSS_SHA256"
+            val pssTstBytes = client.timestamp(sampleHash, CscV2QtspClient.OID_SHA256)
+            assertTrue(pssTstBytes.isNotEmpty())
+            server.timestampMode = "VALID"
+
+            // Round-2 LOW-1: Non-integral or out-of-range expiresIn and key.len rejected fail-closed
+            for (badExpiresIn in listOf<Any>(300.5, 86_401L, 4_294_967_596L)) {
+                server.expiresInOverride = badExpiresIn
+                assertEquals(
+                    "INVALID_SAD_EXPIRY",
+                    assertThrows<CscV2Exception> { client.authorize(CREDENTIAL_ID, listOf(sampleHash)) }.code,
+                )
+            }
+            server.expiresInOverride = null
+
+            for (badKeyLen in listOf<Any>(256.5, 0L, 4_294_967_552L)) {
+                server.keyLenOverride = badKeyLen
+                assertEquals(
+                    "INVALID_JSON_TYPE",
+                    assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }.code,
+                )
+            }
+            server.keyLenOverride = 256
         }
-        assertEquals("SIGNATURE_COUNT_MISMATCH", sigCountErr.code)
-        server.tamperSignatureCount = false
 
-        // Disabled key status rejected
-        server.keyStatusOverride = "disabled"
-        val disabledKeyErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
-        assertEquals("KEY_NOT_ENABLED", disabledKeyErr.code)
-        server.keyStatusOverride = "enabled"
+        // Round-2 MEDIUM-2: Non-CA leaf anchor cannot validate a delegated child certificate via PKIX
+        val serverTrustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setCertificateEntry("ca", pki.caCert)
+        }
+        val tlsTmf = javax.net.ssl.TrustManagerFactory.getInstance(
+            javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm(),
+        ).apply { init(serverTrustStore) }
+        val tlsOnlySsl = SSLContext.getInstance("TLSv1.3").apply { init(null, tlsTmf.trustManagers, null) }
+        CscV2QtspClient(
+            QtspClientConfig(
+                provider = BgQtspProvider.EVROTRUST,
+                baseUrl = server.baseUrl,
+                oauthBearerToken = VALID_TOKEN,
+                mtlsSslContextOrNull = tlsOnlySsl,
+                trustedRootCerts = listOf(pki.signerCert), // non-CA leaf!
+                allowLoopbackTlsForTest = true,
+            ),
+        ).use { nonCaAnchorClient ->
+            server.certChainOverride = listOf(pki.nonCaInterSignerCert)
+            assertEquals(
+                "UNTRUSTED_CERTIFICATE_CHAIN",
+                assertThrows<CscV2Exception> { nonCaAnchorClient.credentialInfo(CREDENTIAL_ID) }.code,
+            )
+            server.certChainOverride = null
+        }
 
-        // Unsupported signing algorithm OID rejected
-        server.keyAlgosOverride = listOf("1.2.840.113549.1.1.5") // legacy SHA1withRSA
-        val weakAlgoErr = assertThrows<CscV2Exception> { client.credentialInfo(CREDENTIAL_ID) }
-        assertEquals("UNSUPPORTED_SIGN_ALGORITHM", weakAlgoErr.code)
-        server.keyAlgosOverride = listOf(CscV2QtspClient.OID_ECDSA_SHA256)
+        // H-9 / L-4: CscJson.Parser hardening (depth limit, duplicate keys, strict \uXXXX, non-finite double)
+        val deepJson = "[".repeat(65) + "]".repeat(65)
+        assertThrows<IllegalArgumentException> { CscJson.parseObject("{\"a\":$deepJson}") }
+        assertThrows<IllegalArgumentException> { CscJson.parseObject("{\"k\":1,\"k\":2}") }
+        assertThrows<IllegalArgumentException> { CscJson.parseObject("{\"s\":\"\\u+041\"}") }
+        assertThrows<IllegalArgumentException> { CscJson.parseObject("{\"n\":1e9999}") }
     }
 }
 

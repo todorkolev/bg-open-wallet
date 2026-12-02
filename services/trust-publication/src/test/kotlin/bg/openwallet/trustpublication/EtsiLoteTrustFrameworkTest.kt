@@ -439,6 +439,89 @@ private fun testTwoTierEuLotlAndCrossBorderVerification() {
             if (pointer.schemeTerritory == "DE") wrongTerritoryJws else bgLoteJws
         }
     }
+
+    // 18. H-3 Regression: EU LoTL sequence-number rollback & conflicting digest at equal sequence number
+    val rolledBackLotlDoc = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(sequenceNumber = 104L),
+    )
+    val rolledBackLotlJws = codec.signLote(rolledBackLotlDoc, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    expectLoteRefusal(LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
+        framework.resolveFromLotl(rolledBackLotlJws, listOf(euRootCert), now) { pointer ->
+            requireNotNull(remoteStore[pointer.location])
+        }
+    }
+    val conflictingSameSeqLotlDoc = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(schemeOperatorName = "European Commission Modified"),
+    )
+    val conflictingSameSeqLotlJws = codec.signLote(conflictingSameSeqLotlDoc, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    expectLoteRefusal(LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
+        framework.resolveFromLotl(conflictingSameSeqLotlJws, listOf(euRootCert), now) { pointer ->
+            requireNotNull(remoteStore[pointer.location])
+        }
+    }
+
+    // 19. H-3 Regression: MS LoTE sequence-number rollback rejected
+    val rolledBackDeDoc = deLoteDoc.copy(
+        schemeInformation = deLoteDoc.schemeInformation.copy(sequenceNumber = 16L),
+    )
+    val rolledBackDeJws = codec.signLote(rolledBackDeDoc, deOpSignerPair.private, listOf(deOpSignerCert, deOpCaCert), issueTime)
+    val nextLotlDoc = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(sequenceNumber = 106L),
+    )
+    val nextLotlJws = codec.signLote(nextLotlDoc, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    expectLoteRefusal(LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
+        framework.resolveFromLotl(nextLotlJws, listOf(euRootCert), now) { pointer ->
+            if (pointer.schemeTerritory == "DE") rolledBackDeJws else bgLoteJws
+        }
+    }
+    // Failed resolution must NOT corrupt previously loaded state
+    check(framework.loadedTerritories() == setOf("BG", "DE"))
+
+    // 20. H-3 Regression: Stale territory eviction when Member State removed from newer EU LoTL
+    val bgOnlyLotlDoc = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(
+            sequenceNumber = 107L,
+            pointersToOtherLotes = listOf(LotePointer(bgUrl, "BG", listOf(bgOpCert.encoded))),
+        ),
+    )
+    val bgOnlyLotlJws = codec.signLote(bgOnlyLotlDoc, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    val bgOnlyResult = framework.resolveFromLotl(bgOnlyLotlJws, listOf(euRootCert), now) { pointer ->
+        requireNotNull(remoteStore[pointer.location])
+    }
+    check(bgOnlyResult.memberStateLotes.keys == setOf("BG"))
+    check(framework.loadedTerritories() == setOf("BG"))
+    check(framework.loadedLote("DE") == null)
+    expectLoteRefusal(LoteRefusalReason.TERRITORY_MISMATCH) {
+        framework.verifyEntityCertificate(
+            leafCert = dePidLeafCert,
+            intermediateCerts = listOf(dePidInterCert),
+            expectedServiceType = LoteEntityServiceType.PID_PROVIDER,
+            expectedTerritoryOrNull = "DE",
+            now = now,
+        )
+    }
+
+    // 21. H-3 Regression: duplicate territory pointers and invalid list_type rejected
+    val dupPointerLotl = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(
+            sequenceNumber = 108L,
+            pointersToOtherLotes = listOf(
+                LotePointer(bgUrl, "BG", listOf(bgOpCert.encoded)),
+                LotePointer(bgUrl, "BG", listOf(bgOpCert.encoded)),
+            ),
+        ),
+    )
+    val dupPointerLotlJws = codec.signLote(dupPointerLotl, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    expectLoteRefusal(LoteRefusalReason.INVALID_PAYLOAD) {
+        CrossBorderTrustFramework(codec).resolveFromLotl(dupPointerLotlJws, listOf(euRootCert), now) { bgLoteJws }
+    }
+    val wrongListTypeLotl = euLotlDoc.copy(
+        schemeInformation = euLotlDoc.schemeInformation.copy(listType = LoteListTypes.MEMBER_STATE_LOTE),
+    )
+    val wrongListTypeLotlJws = codec.signLote(wrongListTypeLotl, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
+    expectLoteRefusal(LoteRefusalReason.INVALID_PAYLOAD) {
+        CrossBorderTrustFramework(codec).resolveFromLotl(wrongListTypeLotlJws, listOf(euRootCert), now) { bgLoteJws }
+    }
 }
 
 private fun testLoteCodecRefusalsAndHighSRejection() {
@@ -532,6 +615,99 @@ private fun testLoteCodecRefusalsAndHighSRejection() {
         check(LoteEntityServiceType.fromUri(serviceType.loteUri) == serviceType)
         check(serviceType.etsiUri.startsWith("http://uri.etsi.org/TrstSvc/Svctype/"))
         check(serviceType.loteUri.startsWith("urn:eu:europa:ec:eudi:lote:service:"))
+    }
+
+    // 7. H-4 Regression: RFC 7515 forbidden/unknown header params, crit enforcement, and sigT window
+    fun resignWithHeaderOverride(headerMutator: (tools.jackson.databind.node.ObjectNode) -> Unit): String {
+        val headerObj = JSON.readTree(decodeB64(parts[0])) as tools.jackson.databind.node.ObjectNode
+        headerMutator(headerObj)
+        val newHeaderB64 = B64.encodeToString(Jcs.encode(headerObj))
+        val signingInput = "$newHeaderB64.${parts[1]}".toByteArray(StandardCharsets.US_ASCII)
+        val der = java.security.Signature.getInstance("SHA256withECDSA").run {
+            initSign(opPair.private)
+            update(signingInput)
+            sign()
+        }
+        val seq = org.bouncycastle.asn1.ASN1Sequence.getInstance(der)
+        val r = org.bouncycastle.asn1.ASN1Integer.getInstance(seq.getObjectAt(0)).positiveValue
+        var s = org.bouncycastle.asn1.ASN1Integer.getInstance(seq.getObjectAt(1)).positiveValue
+        if (s > p256Order.shiftRight(1)) s = p256Order.subtract(s)
+        fun fix32(v: BigInteger): ByteArray = v.toByteArray().let { b ->
+            when {
+                b.size == 32 -> b
+                b.size == 33 && b[0] == 0.toByte() -> b.copyOfRange(1, 33)
+                else -> ByteArray(32 - b.size) + b
+            }
+        }
+        val sigB64 = B64.encodeToString(fix32(r) + fix32(s))
+        return "$newHeaderB64.${parts[1]}.$sigB64"
+    }
+
+    // Disallowed header params: jwk, jku, x5u, b64, unknown
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.put("b64", false) }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.put("jku", "https://attacker.example/jwks.json") }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.put("x5u", "https://attacker.example/cert.pem") }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.set("jwk", JSON.createObjectNode().put("kty", "EC")) }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.put("customUnknown", "x") }, listOf(opCert), now)
+    }
+    // Invalid crit headers: empty array, unknown extension, duplicate entry, missing referenced header
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.set("crit", JSON.createArrayNode()) }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.set("crit", JSON.createArrayNode().add("unknownExt")) }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(resignWithHeaderOverride { it.set("crit", JSON.createArrayNode().add("sigT").add("sigT")) }, listOf(opCert), now)
+    }
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(
+            resignWithHeaderOverride {
+                it.remove("sigT")
+                it.set("crit", JSON.createArrayNode().add("sigT"))
+            },
+            listOf(opCert),
+            now,
+        )
+    }
+    // Valid crit=["sigT"] with sigT present succeeds
+    val validCritJws = resignWithHeaderOverride { it.set("crit", JSON.createArrayNode().add("sigT")) }
+    check(codec.verifyLote(validCritJws, listOf(opCert), now).signingTime != null)
+
+    // Future sigT beyond clock skew rejected
+    val futureSigTJws = codec.signLote(validDoc, opPair.private, listOf(opCert), now.plus(Duration.ofMinutes(10)))
+    expectLoteRefusal(LoteRefusalReason.FUTURE_ISSUE_TIME) {
+        codec.verifyLote(futureSigTJws, listOf(opCert), now)
+    }
+    // sigT outside leaf cert validity window (before notBefore) rejected
+    val preCertSigTJws = codec.signLote(validDoc, opPair.private, listOf(opCert), now.minus(Duration.ofDays(30)))
+    expectLoteRefusal(LoteRefusalReason.INVALID_HEADER) {
+        codec.verifyLote(preCertSigTJws, listOf(opCert), now)
+    }
+
+    // 8. Round-2 MEDIUM-2 Regression: non-CA leaf anchor cannot validate a delegated child cert via PKIX
+    val delegatedOpPair = generateEcKeyPair("secp256r1")
+    val delegatedOpCert = issueCert(
+        subject = "CN=Delegated Child Under Non-CA Operator Leaf, C=BG",
+        subjectKey = delegatedOpPair,
+        issuerCert = opCert,
+        issuerKey = opPair,
+        notBefore = now.minus(Duration.ofDays(5)),
+        notAfter = now.plus(Duration.ofDays(90)),
+        isCa = false,
+    )
+    val delegatedLoteJws = codec.signLote(validDoc, delegatedOpPair.private, listOf(delegatedOpCert, opCert), now)
+    expectLoteRefusal(LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN) {
+        codec.verifyLote(delegatedLoteJws, listOf(opCert), now)
     }
 }
 
@@ -663,8 +839,29 @@ private fun testLoteHttpClientTls13EtagAndGuards() {
             }
         }
 
-        // 2. TLS 1.3 HTTPS fetch + ETag 304 caching + HTTP non-TLS rejection
-        LoteHttpClient(sslContext = sslContext, maxResponseBytes = 1024 * 1024).use { client ->
+        // 2. H-8 SSRF regression: loopback and private/link-local/CGNAT/ULA hosts rejected by default
+        LoteHttpClient(sslContext = sslContext, maxResponseBytes = 1024 * 1024).use { strictClient ->
+            for (badUri in listOf(
+                deHttpsUri,
+                URI("https://169.254.169.254/latest/meta-data/"),
+                URI("https://10.0.0.1/lote.jwt"),
+                URI("https://100.64.0.1/lote.jwt"),
+                URI("https://[fc00::1]/lote.jwt"),
+                URI("https://127.0.0.1:$port/lote/de.jwt?x=1"),
+                URI("https://127.0.0.1:$port/lote/de.jwt#frag"),
+            )) {
+                expectLoteRefusal(LoteRefusalReason.INSECURE_TRANSPORT) {
+                    strictClient.fetch(badUri)
+                }
+            }
+        }
+
+        // 3. TLS 1.3 HTTPS fetch + ETag 304 caching + HTTP non-TLS rejection
+        LoteHttpClient(
+            sslContext = sslContext,
+            maxResponseBytes = 1024 * 1024,
+            allowLoopbackForTest = true,
+        ).use { client ->
             // Non-TLS HTTP must be rejected
             expectLoteRefusal(LoteRefusalReason.INSECURE_TRANSPORT) {
                 client.fetch(httpUri)
@@ -679,6 +876,12 @@ private fun testLoteHttpClientTls13EtagAndGuards() {
             val second = client.fetch(deHttpsUri)
             check(second.statusCode == 304 && second.fromCache && second.etag == etagValue && second.body == deLoteJws)
             check(fullFetches.get() == 1 && notModifiedHits.get() == 1)
+
+            // H-10 ETag syntax validation checks
+            check(LoteHttpClient.isValidRfc9110Etag("\"abc-123\""))
+            check(LoteHttpClient.isValidRfc9110Etag("W/\"abc-123\""))
+            check(!LoteHttpClient.isValidRfc9110Etag("\"bad\r\nX-Injected: 1\""))
+            check(!LoteHttpClient.isValidRfc9110Etag("unquoted-etag"))
 
             // End-to-end 2-tier CrossBorderTrustFramework resolution using the real HTTPS LoteHttpClient
             val euLotlJws = codec.signLote(
@@ -713,8 +916,12 @@ private fun testLoteHttpClientTls13EtagAndGuards() {
             check(verified.entity.entityId == "urn:eudi:de:pid:loopback")
         }
 
-        // 3. Response size cap rejection
-        LoteHttpClient(sslContext = sslContext, maxResponseBytes = 512).use { smallClient ->
+        // 4. Response size cap rejection (via bounded BodySubscriber)
+        LoteHttpClient(
+            sslContext = sslContext,
+            maxResponseBytes = 512,
+            allowLoopbackForTest = true,
+        ).use { smallClient ->
             expectLoteRefusal(LoteRefusalReason.RESPONSE_TOO_LARGE) {
                 smallClient.fetch(oversizedUri)
             }

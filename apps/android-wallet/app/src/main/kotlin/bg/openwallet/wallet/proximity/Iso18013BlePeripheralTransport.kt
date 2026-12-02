@@ -166,6 +166,10 @@ class Iso18013BlePeripheralTransport(
     private val identBytes = identValue.copyOf()
     private val lock = Any()
     private val reassembler = Iso18013BleFramer.Reassembler()
+    private val outgoingQueue = ArrayDeque<ByteArray>()
+    private val deviceMtus = LinkedHashMap<String, Int>()
+    private var notificationInFlight = false
+    private var outgoingTargetAddress: String? = null
 
     @Volatile
     private var negotiatedMtu: Int = Iso18013BleFramer.MIN_MTU
@@ -175,16 +179,49 @@ class Iso18013BlePeripheralTransport(
     private var stateCharacteristic: BluetoothGattCharacteristic? = null
     private var server2ClientCharacteristic: BluetoothGattCharacteristic? = null
     private var activeDevice: BluetoothDevice? = null
+    private var activeDeviceAddress: String? = null
     private var advertisingActive = false
+    private var advertisingRequested = false
+
+    private companion object {
+        const val MAX_TRACKED_DEVICE_MTUS = 16
+    }
+
+    private fun recordDeviceMtuLocked(address: String, mtu: Int) {
+        if (mtu < Iso18013BleFramer.MIN_MTU) return
+        if (address !in deviceMtus && deviceMtus.size >= MAX_TRACKED_DEVICE_MTUS) {
+            val oldest = deviceMtus.entries.iterator()
+            if (oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            }
+        }
+        deviceMtus[address] = mtu
+        if (activeDeviceAddress == address) {
+            negotiatedMtu = mtu
+        }
+    }
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            synchronized(lock) { advertisingActive = true }
-            listener.onAdvertisingStarted()
+            val notifyStarted = synchronized(lock) {
+                if (!advertisingRequested) {
+                    false
+                } else {
+                    advertisingActive = true
+                    true
+                }
+            }
+            if (notifyStarted) {
+                listener.onAdvertisingStarted()
+            }
         }
 
         override fun onStartFailure(errorCode: Int) {
-            synchronized(lock) { advertisingActive = false }
+            synchronized(lock) {
+                advertisingActive = false
+                advertisingRequested = false
+            }
             listener.onTransportError(IllegalStateException("BLE advertising failed with code $errorCode"))
         }
     }
@@ -192,22 +229,17 @@ class Iso18013BlePeripheralTransport(
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                synchronized(lock) { activeDevice = device }
+                // Do NOT bind activeDevice on connect; binding occurs exclusively on STATE_START.
+                return
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                synchronized(lock) {
-                    if (activeDevice?.address == device.address) {
-                        activeDevice = null
-                        reassembler.reset()
-                    }
+                if (handleDisconnectAddress(device.address)) {
+                    listener.onSessionEnded(device)
                 }
-                listener.onSessionEnded(device)
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            if (mtu >= Iso18013BleFramer.MIN_MTU) {
-                negotiatedMtu = mtu
-            }
+            handleMtuChangeAddress(device.address, mtu)
         }
 
         @SuppressLint("MissingPermission")
@@ -217,16 +249,16 @@ class Iso18013BlePeripheralTransport(
             offset: Int,
             characteristic: BluetoothGattCharacteristic,
         ) {
-            val server = gattServer ?: return
+            val server = synchronized(lock) { gattServer } ?: return
             if (characteristic.uuid == Iso18013BleFramer.IDENT_UUID) {
                 val slice = if (offset in 0..identBytes.size) {
                     identBytes.copyOfRange(offset, identBytes.size)
                 } else {
                     ByteArray(0)
                 }
-                server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
+                safeSendResponse(server, device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
             } else {
-                server.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
+                safeSendResponse(server, device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
             }
         }
 
@@ -240,31 +272,56 @@ class Iso18013BlePeripheralTransport(
             offset: Int,
             value: ByteArray?,
         ) {
-            val server = gattServer ?: return
+            val server = synchronized(lock) { gattServer } ?: return
             val bytes = value ?: ByteArray(0)
             when (characteristic.uuid) {
                 Iso18013BleFramer.STATE_UUID -> {
-                    if (responseNeeded) {
-                        server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
-                    }
                     when (bytes.singleOrNull()) {
                         Iso18013BleFramer.STATE_START -> {
-                            synchronized(lock) {
-                                activeDevice = device
-                                reassembler.reset()
+                            val accepted = handleStateStart(device.address, device)
+                            if (!accepted) {
+                                if (responseNeeded) {
+                                    safeSendResponse(server, device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
+                                }
+                                return
+                            }
+                            if (responseNeeded) {
+                                safeSendResponse(server, device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
                             }
                             listener.onSessionStarted(device)
                         }
                         Iso18013BleFramer.STATE_END -> {
-                            synchronized(lock) { reassembler.reset() }
+                            val matchesActive = handleStateEnd(device.address)
+                            if (!matchesActive) {
+                                if (responseNeeded) {
+                                    safeSendResponse(server, device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
+                                }
+                                return
+                            }
+                            if (responseNeeded) {
+                                safeSendResponse(server, device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                            }
                             listener.onSessionEnded(device)
                         }
-                        else -> listener.onTransportError(IllegalArgumentException("Invalid ISO 18013-5 BLE State write"))
+                        else -> {
+                            handleInvalidStateWrite(device.address) { status ->
+                                if (responseNeeded) {
+                                    safeSendResponse(server, device, requestId, status, offset, null)
+                                }
+                            }
+                        }
                     }
                 }
                 Iso18013BleFramer.CLIENT2SERVER_UUID -> {
+                    val isActive = isActiveDeviceAddress(device.address)
+                    if (!isActive) {
+                        if (responseNeeded) {
+                            safeSendResponse(server, device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
+                        }
+                        return
+                    }
                     if (responseNeeded) {
-                        server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                        safeSendResponse(server, device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
                     }
                     try {
                         val assembled = synchronized(lock) { reassembler.append(bytes) }
@@ -277,7 +334,7 @@ class Iso18013BlePeripheralTransport(
                 }
                 else -> {
                     if (responseNeeded) {
-                        server.sendResponse(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
+                        safeSendResponse(server, device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
                     }
                 }
             }
@@ -293,15 +350,34 @@ class Iso18013BlePeripheralTransport(
             offset: Int,
             value: ByteArray?,
         ) {
-            val server = gattServer ?: return
+            val server = synchronized(lock) { gattServer } ?: return
             val status = if (descriptor.uuid == Iso18013BleFramer.CCCD_UUID) {
                 BluetoothGatt.GATT_SUCCESS
             } else {
                 BluetoothGatt.GATT_WRITE_NOT_PERMITTED
             }
             if (responseNeeded) {
-                server.sendResponse(device, requestId, status, offset, null)
+                safeSendResponse(server, device, requestId, status, offset, null)
             }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            val server = synchronized(lock) { gattServer } ?: return
+            val characteristic = synchronized(lock) { server2ClientCharacteristic } ?: return
+            handleNotificationSent(
+                deviceAddress = device.address,
+                status = status,
+                sendChunk = { chunk ->
+                    try {
+                        notifyCharacteristic(server, device, characteristic, chunk)
+                    } catch (error: SecurityException) {
+                        stop()
+                        listener.onTransportError(error)
+                        false
+                    }
+                },
+            )
         }
     }
 
@@ -313,8 +389,12 @@ class Iso18013BlePeripheralTransport(
             ?: throw IllegalStateException("BluetoothAdapter unavailable")
         check(adapter.isEnabled) { "Bluetooth adapter is disabled" }
 
-        val server = manager.openGattServer(context, gattCallback)
-            ?: throw IllegalStateException("Failed to open BluetoothGattServer")
+        val server = try {
+            manager.openGattServer(context, gattCallback)
+        } catch (error: SecurityException) {
+            listener.onTransportError(error)
+            throw error
+        } ?: throw IllegalStateException("Failed to open BluetoothGattServer")
 
         val stateChar = BluetoothGattCharacteristic(
             Iso18013BleFramer.STATE_UUID,
@@ -357,7 +437,17 @@ class Iso18013BlePeripheralTransport(
             addCharacteristic(s2cChar)
             addCharacteristic(identChar)
         }
-        check(server.addService(service)) { "Failed to register ISO 18013-5 BLE GATT service" }
+        val added = try {
+            server.addService(service)
+        } catch (error: SecurityException) {
+            runCatching { server.close() }
+            listener.onTransportError(error)
+            throw error
+        }
+        if (!added) {
+            runCatching { server.close() }
+            throw IllegalStateException("Failed to register ISO 18013-5 BLE GATT service")
+        }
 
         val leAdvertiser = adapter.bluetoothLeAdvertiser
             ?: run {
@@ -370,6 +460,10 @@ class Iso18013BlePeripheralTransport(
             advertiser = leAdvertiser
             stateCharacteristic = stateChar
             server2ClientCharacteristic = s2cChar
+            negotiatedMtu = Iso18013BleFramer.MIN_MTU
+            clearOutgoingLocked()
+            advertisingRequested = true
+            advertisingActive = false
         }
 
         val settings = AdvertiseSettings.Builder()
@@ -382,52 +476,279 @@ class Iso18013BlePeripheralTransport(
             .setIncludeDeviceName(false)
             .addServiceUuid(ParcelUuid(serviceUuid))
             .build()
-        leAdvertiser.startAdvertising(settings, data, advertiseCallback)
+        try {
+            leAdvertiser.startAdvertising(settings, data, advertiseCallback)
+        } catch (error: Throwable) {
+            synchronized(lock) {
+                advertisingRequested = false
+                advertisingActive = false
+            }
+            stop()
+            throw error
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun sendMessage(device: BluetoothDevice, payload: ByteArray): Boolean {
-        val server = gattServer ?: return false
-        val characteristic = server2ClientCharacteristic ?: return false
-        val chunks = Iso18013BleFramer.chunk(payload, negotiatedMtu)
-        for (chunk in chunks) {
-            if (!notifyCharacteristic(server, device, characteristic, chunk)) {
-                return false
-            }
+        val server: BluetoothGattServer
+        val characteristic: BluetoothGattCharacteristic
+        val mtu: Int
+        synchronized(lock) {
+            val active = activeDevice ?: return false
+            if (active.address != device.address) return false
+            server = gattServer ?: return false
+            characteristic = server2ClientCharacteristic ?: return false
+            mtu = negotiatedMtu
         }
-        return true
+        return enqueueAndPace(
+            deviceAddress = device.address,
+            payload = payload,
+            mtu = mtu,
+            sendChunk = { chunk ->
+                try {
+                    notifyCharacteristic(server, device, characteristic, chunk)
+                } catch (error: SecurityException) {
+                    stop()
+                    listener.onTransportError(error)
+                    false
+                }
+            },
+        )
     }
 
     @SuppressLint("MissingPermission")
     fun signalSessionEnd(device: BluetoothDevice? = activeDevice): Boolean {
-        val target = device ?: return false
-        val server = gattServer ?: return false
-        val characteristic = stateCharacteristic ?: return false
-        return notifyCharacteristic(server, target, characteristic, byteArrayOf(Iso18013BleFramer.STATE_END))
+        val target: BluetoothDevice
+        val server: BluetoothGattServer
+        val characteristic: BluetoothGattCharacteristic
+        synchronized(lock) {
+            target = device ?: activeDevice ?: return false
+            server = gattServer ?: return false
+            characteristic = stateCharacteristic ?: return false
+            // Drain/wipe any pending outgoing chunks before sending terminal STATE_END notification.
+            clearOutgoingLocked()
+            notificationInFlight = true
+            outgoingTargetAddress = target.address
+        }
+        val stateEndPayload = byteArrayOf(Iso18013BleFramer.STATE_END)
+        val sent = try {
+            notifyCharacteristic(server, target, characteristic, stateEndPayload)
+        } catch (error: SecurityException) {
+            stop()
+            listener.onTransportError(error)
+            false
+        } finally {
+            stateEndPayload.fill(0)
+        }
+        if (!sent) {
+            synchronized(lock) { clearOutgoingLocked() }
+        }
+        return sent
     }
 
     @SuppressLint("MissingPermission")
     fun stop() {
         val currentAdvertiser: BluetoothLeAdvertiser?
         val currentServer: BluetoothGattServer?
-        val wasAdvertising: Boolean
+        val shouldStopAdvertising: Boolean
         synchronized(lock) {
             currentAdvertiser = advertiser
             currentServer = gattServer
-            wasAdvertising = advertisingActive
+            shouldStopAdvertising = advertisingRequested || advertisingActive
             advertiser = null
             gattServer = null
             stateCharacteristic = null
             server2ClientCharacteristic = null
             activeDevice = null
+            activeDeviceAddress = null
+            deviceMtus.clear()
+            negotiatedMtu = Iso18013BleFramer.MIN_MTU
             advertisingActive = false
+            advertisingRequested = false
             reassembler.reset()
+            clearOutgoingLocked()
         }
-        if (wasAdvertising) {
+        if (shouldStopAdvertising) {
             runCatching { currentAdvertiser?.stopAdvertising(advertiseCallback) }
         }
         runCatching { currentServer?.close() }
         identBytes.fill(0)
+    }
+
+    internal fun handleMtuChangeAddress(deviceAddress: String, mtu: Int) {
+        synchronized(lock) {
+            recordDeviceMtuLocked(deviceAddress, mtu)
+        }
+    }
+
+    internal fun handleDisconnectAddress(deviceAddress: String): Boolean = synchronized(lock) {
+        deviceMtus.remove(deviceAddress)
+        if (activeDeviceAddress == deviceAddress) {
+            activeDevice = null
+            activeDeviceAddress = null
+            negotiatedMtu = Iso18013BleFramer.MIN_MTU
+            reassembler.reset()
+            clearOutgoingLocked()
+            true
+        } else {
+            false
+        }
+    }
+
+    internal fun handleStateStart(deviceAddress: String, device: BluetoothDevice? = null): Boolean = synchronized(lock) {
+        if (activeDeviceAddress != null && activeDeviceAddress != deviceAddress) {
+            false
+        } else {
+            activeDevice = device
+            activeDeviceAddress = deviceAddress
+            negotiatedMtu = deviceMtus[deviceAddress] ?: Iso18013BleFramer.MIN_MTU
+            reassembler.reset()
+            clearOutgoingLocked()
+            true
+        }
+    }
+
+    internal fun handleStateEnd(deviceAddress: String): Boolean = synchronized(lock) {
+        if (activeDeviceAddress == deviceAddress) {
+            activeDevice = null
+            activeDeviceAddress = null
+            negotiatedMtu = Iso18013BleFramer.MIN_MTU
+            reassembler.reset()
+            clearOutgoingLocked()
+            true
+        } else {
+            false
+        }
+    }
+
+    internal fun isActiveDeviceAddress(deviceAddress: String): Boolean = synchronized(lock) {
+        activeDeviceAddress != null && activeDeviceAddress == deviceAddress
+    }
+
+    internal fun handleInvalidStateWrite(
+        deviceAddress: String,
+        sendStatus: (Int) -> Unit = {},
+    ): Int {
+        if (!isActiveDeviceAddress(deviceAddress)) {
+            sendStatus(BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
+            return BluetoothGatt.GATT_WRITE_NOT_PERMITTED
+        }
+        sendStatus(BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH)
+        listener.onTransportError(IllegalArgumentException("Invalid ISO 18013-5 BLE State write"))
+        return BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH
+    }
+
+    internal fun activeDeviceAddressForTest(): String? = synchronized(lock) { activeDeviceAddress }
+
+    internal fun negotiatedMtuForTest(): Int = negotiatedMtu
+
+    internal fun acceptClient2ServerWriteForTest(deviceAddress: String, bytes: ByteArray): ByteArray? {
+        if (!isActiveDeviceAddress(deviceAddress)) return null
+        return synchronized(lock) { reassembler.append(bytes) }
+    }
+
+    internal fun enqueueAndPace(
+        deviceAddress: String?,
+        payload: ByteArray,
+        mtu: Int = negotiatedMtu,
+        sendChunk: (ByteArray) -> Boolean,
+    ): Boolean {
+        val chunks = Iso18013BleFramer.chunk(payload, mtu)
+        val headChunk: ByteArray? = synchronized(lock) {
+            chunks.forEach(outgoingQueue::addLast)
+            if (notificationInFlight) {
+                null
+            } else {
+                notificationInFlight = true
+                outgoingTargetAddress = deviceAddress
+                outgoingQueue.removeFirstOrNull()
+            }
+        }
+        if (headChunk == null) return true
+        val sent = try {
+            sendChunk(headChunk)
+        } finally {
+            headChunk.fill(0)
+        }
+        if (!sent) {
+            synchronized(lock) { clearOutgoingLocked() }
+            listener.onTransportError(IllegalStateException("Failed to dispatch BLE notification chunk"))
+            return false
+        }
+        return true
+    }
+
+    internal fun handleNotificationSent(
+        deviceAddress: String?,
+        status: Int,
+        sendChunk: (ByteArray) -> Boolean,
+    ) {
+        val matchesTarget = synchronized(lock) {
+            outgoingTargetAddress == null || deviceAddress == null || outgoingTargetAddress == deviceAddress
+        }
+        if (!matchesTarget) return
+
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            synchronized(lock) { clearOutgoingLocked() }
+            listener.onTransportError(IllegalStateException("BLE notification delivery failed with status $status"))
+            return
+        }
+
+        val nextChunk = synchronized(lock) {
+            val next = outgoingQueue.removeFirstOrNull()
+            if (next == null) {
+                notificationInFlight = false
+                outgoingTargetAddress = null
+            }
+            next
+        } ?: return
+
+        val sent = try {
+            sendChunk(nextChunk)
+        } finally {
+            nextChunk.fill(0)
+        }
+        if (!sent) {
+            synchronized(lock) { clearOutgoingLocked() }
+            listener.onTransportError(IllegalStateException("Failed to dispatch queued BLE notification chunk"))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun safeSendResponse(
+        server: BluetoothGattServer,
+        device: BluetoothDevice,
+        requestId: Int,
+        status: Int,
+        offset: Int,
+        value: ByteArray?,
+    ) {
+        try {
+            server.sendResponse(device, requestId, status, offset, value)
+        } catch (error: SecurityException) {
+            stop()
+            listener.onTransportError(error)
+        }
+    }
+
+    internal fun resetOutgoingForDisconnect() {
+        synchronized(lock) {
+            negotiatedMtu = Iso18013BleFramer.MIN_MTU
+            reassembler.reset()
+            clearOutgoingLocked()
+        }
+    }
+
+    internal fun outgoingQueueSize(): Int = synchronized(lock) { outgoingQueue.size }
+
+    internal fun isNotificationInFlight(): Boolean = synchronized(lock) { notificationInFlight }
+
+    private fun clearOutgoingLocked() {
+        while (outgoingQueue.isNotEmpty()) {
+            outgoingQueue.removeFirst().fill(0)
+        }
+        notificationInFlight = false
+        outgoingTargetAddress = null
     }
 
     @SuppressLint("MissingPermission")

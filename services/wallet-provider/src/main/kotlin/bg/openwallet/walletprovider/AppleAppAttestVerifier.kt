@@ -26,9 +26,12 @@ class VerifiedAppleAppAttest internal constructor(
     val keyId: String,
     leafPublicKeySpkiDer: ByteArray,
     val environment: AppleAppAttestEnvironment,
+    clientDataHash: ByteArray,
 ) {
     private val spki = leafPublicKeySpkiDer.copyOf()
+    private val verifiedClientDataHash = clientDataHash.copyOf()
     val leafPublicKeySpkiDer: ByteArray get() = spki.copyOf()
+    val clientDataHash: ByteArray get() = verifiedClientDataHash.copyOf()
     val signCount: Long get() = 0
     val signalRole: String get() = "APP_INTEGRITY_RISK_SIGNAL"
     val assuranceClaim: String get() = "NONE"
@@ -115,7 +118,7 @@ class AppleAppAttestVerifier(
         require(Encoding.constantTimeEqual(nonce, taggedNonce.explicit().single().octets())) {
             "App Attest nonce mismatch"
         }
-        VerifiedAppleAppAttest(canonicalKeyId, key.encoded, environment)
+        VerifiedAppleAppAttest(canonicalKeyId, key.encoded, environment, clientDataHash)
     }
 
     /**

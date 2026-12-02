@@ -1,9 +1,19 @@
 # Production override values for Bulgarian Open Wallet (BGOW).
 # Strict invariants:
-# - Digest-pinned OCI images ONLY (no floating tags, no :latest).
+# - Digest-pinned OCI images ONLY (no floating tags, no :latest, no synthetic placeholder digests).
+#   Pass immutable release-verified digests from the signed release manifest at deploy time, e.g.:
+#     helm upgrade --install bgow infra/deploy/helm/bg-open-wallet \
+#       -n bg-open-wallet --create-namespace \
+#       -f infra/deploy/helm/bg-open-wallet/values-production.yaml \
+#       -f /path/to/release-image-digests.yaml
+#   (or via --set services.<name>.image.digest=sha256:<64-lowercase-hex>).
+#   Rendering fails closed if any service lacks a real sha256 digest.
 # - Hardware FIPS 140-3 Level 3 / CC EAL4+ PKCS#11 HSM ONLY (SoftHSM explicitly forbidden).
-# - TLS 1.3 forced on ingress and PostgreSQL (verify-full).
-# - SPIFFE/SPIRE mTLS workload identities enabled across all namespaces.
+# - TLS 1.3 forced on ingress controller ConfigMap and PostgreSQL (verify-full).
+# - SPIFFE/SPIRE mTLS workload identities enabled across all namespaces; fullnameOverride: bgow
+#   aligns ServiceAccount names (bgow-<service>) with authorized_spiffe_ids in hsm-slots.yaml.
+
+fullnameOverride: bgow
 
 global:
   environment: production
@@ -25,23 +35,39 @@ global:
     tlsMode: verify-full
     tlsMinVersion: "1.3"
     caCertSecretName: bgow-prod-postgres-ca
-    credentialsSecretPrefix: bgow-prod-pg-cred-
-    cidr: 10.50.20.0/24
+    cidrs:
+      - 10.50.20.0/24
+      - 10.50.21.0/24
+      - 10.50.22.0/24
   hsm:
     mode: pkcs11
-    provider: hardware-hsm-fips140-3-l3
+    provider: aws-cloudhsm-v2-fips140-3-l3
     softHsmEnabled: false
     forbidSoftHsm: true
-    pkcs11ConfigConfigMap: bgow-prod-pkcs11-config
-    pkcs11ClientCertSecret: bgow-prod-hsm-mtls-client
-    libraryPath: /opt/hsm/lib/libCryptoki2_64.so
-    clusterCidr: 10.50.30.0/24
-    clusterPort: 1792
+    # Matches Terraform-provisioned AWS CloudHSM v2 by default.
+    # For on-premises sovereign clusters override libraryPath, libraryMountPath, and clusterPorts
+    # (e.g. Thales Luna: /opt/hsm/lib/libCryptoki2_64.so, /opt/hsm/lib, [1792]).
+    libraryPath: /opt/cloudhsm/lib/libcloudhsm_pkcs11.so
+    libraryMountPath: /opt/cloudhsm/lib
+    clusterCidrs:
+      - 10.50.30.0/24
+      - 10.50.31.0/24
+      - 10.50.32.0/24
+    clusterPorts:
+      - 2223
+      - 2224
+      - 2225
   networkPolicy:
     enabled: true
     defaultDenyAll: true
+    monitoringNamespace: monitoring
+    monitoringPodSelector:
+      app.kubernetes.io/name: prometheus
   ingress:
     enabled: true
+    manageControllerConfigMap: true
+    controllerNamespace: ingress-nginx
+    controllerConfigMapName: ingress-nginx-controller
     className: nginx
     tlsMinVersion: "1.3"
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
@@ -53,7 +79,7 @@ services:
     replicaCount: 3
     image:
       repository: wallet-provider
-      digest: "sha256:1010101010101010101010101010101010101010101010101010101010101010"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 16
@@ -67,7 +93,7 @@ services:
     replicaCount: 3
     image:
       repository: pid-provider
-      digest: "sha256:2020202020202020202020202020202020202020202020202020202020202020"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -81,7 +107,7 @@ services:
     replicaCount: 3
     image:
       repository: attestation-provider
-      digest: "sha256:3030303030303030303030303030303030303030303030303030303030303030"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -95,7 +121,7 @@ services:
     replicaCount: 3
     image:
       repository: trust-publication
-      digest: "sha256:4040404040404040404040404040404040404040404040404040404040404040"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 12
@@ -109,7 +135,7 @@ services:
     replicaCount: 3
     image:
       repository: status-service
-      digest: "sha256:5050505050505050505050505050505050505050505050505050505050505050"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -123,7 +149,7 @@ services:
     replicaCount: 3
     image:
       repository: rp-registry
-      digest: "sha256:6060606060606060606060606060606060606060606060606060606060606060"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -137,7 +163,7 @@ services:
     replicaCount: 3
     image:
       repository: validation-service
-      digest: "sha256:7070707070707070707070707070707070707070707070707070707070707070"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 16
@@ -148,7 +174,7 @@ services:
     replicaCount: 3
     image:
       repository: verifier
-      digest: "sha256:8080808080808080808080808080808080808080808080808080808080808080"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -162,7 +188,7 @@ services:
     replicaCount: 3
     image:
       repository: transparency-service
-      digest: "sha256:9090909090909090909090909090909090909090909090909090909090909090"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -176,7 +202,7 @@ services:
     replicaCount: 3
     image:
       repository: witness-service
-      digest: "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 6
@@ -187,7 +213,7 @@ services:
     replicaCount: 3
     image:
       repository: catalogue
-      digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -201,7 +227,7 @@ services:
     replicaCount: 3
     image:
       repository: provider-registry
-      digest: "sha256:c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -212,7 +238,7 @@ services:
     replicaCount: 2
     image:
       repository: operator-portal
-      digest: "sha256:d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+      digest: ""
     hpa:
       minReplicas: 2
       maxReplicas: 6
@@ -226,9 +252,34 @@ services:
     replicaCount: 3
     image:
       repository: wallet-unit-services
-      digest: "sha256:e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+      digest: ""
     hpa:
       minReplicas: 3
       maxReplicas: 16
     pdb:
       minAvailable: 2
+
+  incident-orchestration:
+    replicaCount: 2
+    image:
+      repository: incident-orchestration
+      digest: ""
+    hpa:
+      minReplicas: 2
+      maxReplicas: 8
+    pdb:
+      minAvailable: 1
+
+  selfcare-portal:
+    replicaCount: 3
+    image:
+      repository: selfcare-portal
+      digest: ""
+    hpa:
+      minReplicas: 3
+      maxReplicas: 12
+    pdb:
+      minAvailable: 2
+    ingress:
+      host: selfcare.wallet.egov.bg
+      tlsSecretName: prod-selfcare-portal-tls

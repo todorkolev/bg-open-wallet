@@ -6,10 +6,14 @@ import androidx.lifecycle.viewModelScope
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.ExchangeStage
+import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
 import bg.openwallet.verifier.proximity.ProximityFixture
 import bg.openwallet.verifier.proximity.RefusalCode
 import bg.openwallet.verifier.proximity.SyntheticProximityVerifier
 import java.security.GeneralSecurityException
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,7 +33,10 @@ internal sealed interface VerifierScreen {
     data class Result(val check: CompletedCheck) : VerifierScreen
 }
 
-internal class VerifierSession : ViewModel() {
+internal class VerifierSession internal constructor(
+    private val scheduleExpiryOverride: (() -> Unit)?,
+) : ViewModel() {
+    constructor() : this(null)
     private var cachedVerifier: SyntheticProximityVerifier? = null
     private var cachedVerifierCreatedAtMs: Long = 0L
     private val diagnostics = VerifierDiagnostics(Build.VERSION.SDK_INT)
@@ -105,6 +112,10 @@ internal class VerifierSession : ViewModel() {
     }
 
     private fun scheduleResultExpiry() {
+        scheduleExpiryOverride?.let {
+            it()
+            return
+        }
         resultExpiry?.cancel()
         resultExpiry = viewModelScope.launch {
             while (true) {
@@ -120,6 +131,84 @@ internal class VerifierSession : ViewModel() {
         if (current.value !is VerifierScreen.Result) return
         if (android.os.SystemClock.elapsedRealtime() >= resultDeadlineRealtimeMs) reset()
         else scheduleResultExpiry()
+    }
+
+    private fun defaultTrustedIacaRoots(): List<X509Certificate> =
+        runCatching { Iso18013DeviceResponseVerifier.bundledAdmittedIacaRoots() }.getOrDefault(emptyList())
+
+    internal fun verifyProximityResponse(
+        responsePayload: ByteArray,
+        sessionTranscript: ByteArray,
+        trustedIacaRoots: List<X509Certificate> = defaultTrustedIacaRoots(),
+        verificationTime: Instant = Instant.now(),
+        eReaderPrivateKey: PrivateKey? = null,
+    ): CompletedCheck {
+        val responseCopy = responsePayload.copyOf()
+        val transcriptCopy = sessionTranscript.copyOf()
+        return try {
+            val verified = Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = responseCopy,
+                sessionTranscript = transcriptCopy,
+                trustedIacaRoots = trustedIacaRoots,
+                verificationTime = verificationTime,
+                eReaderPrivateKey = eReaderPrivateKey,
+            )
+            CompletedCheck(
+                outcome = CheckOutcome.Verified(ageOver18 = verified.ageOver18),
+                stage = ExchangeStage.SESSION_ESTABLISHED,
+                sessionBytesErased = true,
+            )
+        } catch (_: GeneralSecurityException) {
+            CompletedCheck(
+                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                stage = ExchangeStage.SESSION_ESTABLISHED,
+                sessionBytesErased = true,
+            )
+        } catch (_: IllegalArgumentException) {
+            CompletedCheck(
+                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                stage = ExchangeStage.SESSION_ESTABLISHED,
+                sessionBytesErased = true,
+            )
+        } catch (_: IllegalStateException) {
+            CompletedCheck(
+                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                stage = ExchangeStage.SESSION_ESTABLISHED,
+                sessionBytesErased = true,
+            )
+        } catch (_: java.security.ProviderException) {
+            CompletedCheck(
+                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                stage = ExchangeStage.SESSION_ESTABLISHED,
+                sessionBytesErased = true,
+            )
+        } finally {
+            responseCopy.fill(0)
+            transcriptCopy.fill(0)
+        }
+    }
+
+    fun onProximityResponse(
+        responsePayload: ByteArray,
+        sessionTranscript: ByteArray,
+        trustedIacaRoots: List<X509Certificate> = defaultTrustedIacaRoots(),
+        verificationTime: Instant = Instant.now(),
+        eReaderPrivateKey: PrivateKey? = null,
+    ) {
+        val check = verifyProximityResponse(
+            responsePayload = responsePayload,
+            sessionTranscript = sessionTranscript,
+            trustedIacaRoots = trustedIacaRoots,
+            verificationTime = verificationTime,
+            eReaderPrivateKey = eReaderPrivateKey,
+        )
+        diagnostics.admit(when (check.outcome) {
+            is CheckOutcome.Verified -> VerifierDiagnostics.HealthCode.EXCHANGE_COMPLETED
+            is CheckOutcome.Refused -> VerifierDiagnostics.HealthCode.EXCHANGE_REFUSED
+        })
+        current.value = VerifierScreen.Result(check)
+        resultDeadlineRealtimeMs = android.os.SystemClock.elapsedRealtime() + 15 * 60 * 1000L
+        scheduleResultExpiry()
     }
 
     fun reset() {

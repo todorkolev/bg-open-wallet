@@ -225,6 +225,7 @@ public enum WalletOperation: Hashable, Sendable { case general, refresh, disclos
 public final class WalletViewModel {
     public static let backgroundGraceInterval: TimeInterval = 120
     public var state: WalletAppState
+    @ObservationIgnored public let pidBatchPool: PidBatchPool
     @ObservationIgnored private let demo: any WalletFlowGateway
     @ObservationIgnored private let live: any WalletFlowGateway
     @ObservationIgnored private let clock: @Sendable () -> Date
@@ -234,11 +235,48 @@ public final class WalletViewModel {
     @ObservationIgnored private var backgroundClearTask: Task<Void, Never>?
 
     public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en,
-                clock: @escaping @Sendable () -> Date = Date.init) {
+                clock: @escaping @Sendable () -> Date = Date.init,
+                pidBatchPool: PidBatchPool = PidBatchPool()) {
         self.demo = demo
         self.live = live
         self.clock = clock
+        self.pidBatchPool = pidBatchPool
         self.state = WalletAppState(locale: locale)
+    }
+
+    public func withSingleUsePidForPresentation<T>(_ body: (SingleUsePidInstance) throws -> T) throws -> T? {
+        guard pidBatchPool.remainingCount > 0 else { return nil }
+        return try pidBatchPool.withNextForPresentation(now: clock(), body)
+    }
+
+    /// Approves a pending incoming ISO/IEC 18013-5 BLE presentation using a single-use PID and
+    /// real ES256 `DeviceAuthentication` signing. Fails closed by transmitting ISO 18013-5
+    /// session termination (`status = 20`) and rethrowing if signing fails; never transmits
+    /// `issuerSigned` with an empty `deviceAuth: {}`.
+    public func approveIncomingBlePresentation(
+        _ pending: IncomingMdocSessionRequest,
+        signDeviceAuth: (_ keyAlias: String, _ sigStructure: Data) throws -> Data,
+        sendMessage: (Data) -> Void
+    ) throws {
+        do {
+            var deviceResponse: Data = try withSingleUsePidForPresentation { pid in
+                try pending.buildSignedDeviceResponse(issuerSigned: pid.encodedCredential) { sigStructure in
+                    try signDeviceAuth(pid.keyAlias, sigStructure)
+                }
+            } ?? CborEncoding.map([
+                (CborEncoding.text("version"), CborEncoding.text("1.0")),
+                (CborEncoding.text("status"), CborEncoding.integer(Int64(ProximityPresentationClient.deviceResponseStatus))),
+            ])
+            defer { deviceResponse.resetBytes(in: deviceResponse.indices) }
+            var encryptedSessionData = try pending.encryptResponse(deviceResponse)
+            defer { encryptedSessionData.resetBytes(in: encryptedSessionData.indices) }
+            sendMessage(encryptedSessionData)
+        } catch {
+            var termination = EstablishedMdocSession.encodeSessionTermination()
+            defer { termination.resetBytes(in: termination.indices) }
+            sendMessage(termination)
+            throw error
+        }
     }
 
     public func refresh() async {

@@ -234,6 +234,66 @@ enum SecureEnclaveOperationFacade {
         }
         #endif
     }
+
+    nonisolated static func deletePidKey(alias: String) throws {
+        #if targetEnvironment(simulator)
+        let status = SecItemDelete(PlatformOperationSigner.keyIdentity(alias) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw WalletIssue.storage }
+        #else
+        if let separator = alias.firstIndex(of: ":"),
+           let purpose = WalletKeyPurpose(rawValue: String(alias[..<separator])) {
+            try physicalKeys.removeKey(id: String(alias[alias.index(after: separator)...]), purpose: purpose)
+        } else {
+            try physicalKeys.removeKey(id: alias, purpose: .holder)
+        }
+        #endif
+    }
+
+    /// Signs ISO/IEC 18013-5 `DeviceAuthentication` COSE_Sign1 `Sig_structure` payload using the
+    /// single-use PID key alias and returns a canonical 64-byte raw IEEE P1363 low-S signature.
+    /// Fails closed (throws) if the key is missing or signing fails.
+    nonisolated static func signPidDeviceAuth(alias: String, payload: Data) throws -> Data {
+        guard !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !payload.isEmpty else {
+            throw WalletIssue.reauthentication
+        }
+        #if targetEnvironment(simulator)
+        var lookup = PlatformOperationSigner.keyIdentity(alias)
+        lookup[kSecReturnData] = true
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &item)
+        guard status == errSecSuccess, var rawKey = item as? Data else {
+            throw WalletIssue.reauthentication
+        }
+        defer { rawKey.resetBytes(in: rawKey.indices) }
+        do {
+            let key = try P256.Signing.PrivateKey(rawRepresentation: rawKey)
+            let der = try key.signature(for: payload).derRepresentation
+            return try ECDSASignatureCodec.derToRawLowS(der)
+        } catch {
+            throw WalletIssue.reauthentication
+        }
+        #else
+        do {
+            let keyID: String
+            let purpose: WalletKeyPurpose
+            if let separator = alias.firstIndex(of: ":"),
+               let parsed = WalletKeyPurpose(rawValue: String(alias[..<separator])) {
+                keyID = String(alias[alias.index(after: separator)...])
+                purpose = parsed
+            } else {
+                keyID = alias
+                purpose = .holder
+            }
+            let handle = try physicalKeys.openKey(id: keyID, purpose: purpose)
+            let der = try physicalKeys.signFresh(payload, with: handle)
+            return try ECDSASignatureCodec.derToRawLowS(der)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WalletIssue.reauthentication
+        }
+        #endif
+    }
 }
 
 #if canImport(LocalAuthentication)

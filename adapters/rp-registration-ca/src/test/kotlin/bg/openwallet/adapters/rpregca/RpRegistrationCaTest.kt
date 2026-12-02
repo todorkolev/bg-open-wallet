@@ -1,16 +1,49 @@
 package bg.openwallet.adapters.rpregca
 
+import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DERNull
+import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.oiw.OIWObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.KeyPurposeId
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.qualified.ETSIQCObjectIdentifiers
+import org.bouncycastle.asn1.x509.qualified.QCStatement
+import org.bouncycastle.cert.X509v2CRLBuilder
+import org.bouncycastle.cert.jcajce.JcaX509CRLConverter
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.PSSParameterSpec
 import java.time.Duration
 import java.time.Instant
+import java.util.Date
 
 private val BASE_NOW: Instant = Instant.parse("2026-09-01T12:00:00Z")
 
@@ -22,6 +55,8 @@ fun main(args: Array<String>) {
         "invalid-request-fields-rejected" to ::testInvalidRequestFieldsRejected,
         "revocation-and-signed-crl-verification" to ::testRevocationAndSignedCrlVerification,
         "expired-wrprc-and-expired-crl-rejected" to ::testExpiredWrprcAndExpiredCrlRejected,
+        "hardening-h6-and-l3-regressions" to ::testHardeningH6AndL3Regressions,
+        "round3-rsassa-pss-and-ca-backend-regressions" to ::testRound3RsaSsaPssAndCaBackendRegressions,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
@@ -366,6 +401,424 @@ private fun testExpiredWrprcAndExpiredCrlRejected() {
             crl,
             now.plus(Duration.ofHours(12)),
         )
+    }
+}
+
+private fun testHardeningH6AndL3Regressions() {
+    val now = BASE_NOW
+    val caPair = generateEcKeyPair("secp256r1")
+    val backend = InMemoryCaSigningBackend.createSelfSigned(
+        keyPair = caPair,
+        subjectDn = "CN=BG Hardening WRPRC CA, C=BG",
+        notBefore = now.minus(Duration.ofDays(30)),
+        notAfter = now.plus(Duration.ofDays(730)),
+    )
+    val ca = RpRegistrationCa(backend = backend, clock = { now })
+
+    // 1. Oversized CSR (> 32 KiB) rejected
+    expectRefusal(RpCaRefusal.INVALID_CSR) {
+        ca.issueRegistrationCertificate(baseRequest(ByteArray(33 * 1024)))
+    }
+
+    // 2. Weak SHA-1 CSR signature algorithm rejected
+    val rpPair = generateEcKeyPair("secp256r1")
+    val sha1Csr = createCsr(rpPair, "CN=Weak Sig RP, C=BG", "SHA1withECDSA")
+    expectRefusal(RpCaRefusal.INVALID_CSR_SIGNATURE) {
+        ca.issueRegistrationCertificate(baseRequest(sha1Csr))
+    }
+
+    // 3. Issue valid cert, test minCrlNumber rollback rejection
+    val validCsr = createCsr(rpPair, "CN=Valid RP, C=BG", "SHA256withECDSA")
+    val issued = ca.issueRegistrationCertificate(baseRequest(validCsr))
+    val crl1 = ca.issueCrl(now = now, nextUpdate = now.plus(Duration.ofHours(24)))
+    val crl2 = ca.issueCrl(now = now, nextUpdate = now.plus(Duration.ofHours(24)))
+    // CRL #2 passes minCrlNumber=2, CRL #1 fails minCrlNumber=2
+    RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, ca.caCertificate, crl2, now, minCrlNumber = BigInteger.TWO)
+    expectRefusal(RpCaRefusal.INVALID_CRL) {
+        RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, ca.caCertificate, crl1, now, minCrlNumber = BigInteger.TWO)
+    }
+
+    // 4. Non-CA cert passed as caCert to verifyRegistrationCertificate rejected
+    expectRefusal(RpCaRefusal.INVALID_EXTENSIONS) {
+        RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, issued.certificate, null, now)
+    }
+
+    // 5. Cert with qcStatements lacking QcType=WRPRC rejected
+    val fakeLeafPair = generateEcKeyPair("secp256r1")
+    val badQcBuilder = JcaX509v3CertificateBuilder(
+        X500Name.getInstance(ca.caCertificate.subjectX500Principal.encoded),
+        BigInteger.valueOf(777777L),
+        Date.from(now.minusSeconds(60)),
+        Date.from(now.plus(Duration.ofDays(30))),
+        X500Name("CN=Bad QC RP, O=Bad QC RP, organizationIdentifier=NTRBG-987654321, C=BG"),
+        fakeLeafPair.public,
+    )
+    badQcBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    badQcBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    badQcBuilder.addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(WRPRC_EKU_OID))))
+    // Only QcCompliance, missing QcType=WRPRC
+    badQcBuilder.addExtension(
+        Extension.qCStatements,
+        false,
+        DERSequence(arrayOf<ASN1Encodable>(QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance))),
+    )
+    badQcBuilder.addExtension(
+        ASN1ObjectIdentifier(WRPRC_ENTITLEMENTS_EXTENSION_OID),
+        false,
+        DERSequence(
+            arrayOf<ASN1Encodable>(
+                ASN1Integer(1L),
+                DERUTF8String("NTRBG-987654321"),
+                DERSequence(DERUTF8String("eu.europa.ec.eudi.pid.1")),
+                DERSequence(DERUTF8String("ONLINE_AUTH")),
+            ),
+        ),
+    )
+    val badQcCert = JcaX509CertificateConverter().getCertificate(
+        badQcBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caPair.private)),
+    )
+    expectRefusal(RpCaRefusal.INVALID_EXTENSIONS) {
+        RpRegistrationCa.verifyRegistrationCertificate(badQcCert, ca.caCertificate, null, now)
+    }
+
+    // 6. CERTIFICATE_HOLD release and upgrade, plus conflicting permanent revocation rejection
+    ca.revoke(issued.serialNumber, RevocationReason.CERTIFICATE_HOLD, now)
+    check(ca.isRevoked(issued.serialNumber))
+    ca.releaseHold(issued.serialNumber)
+    check(!ca.isRevoked(issued.serialNumber))
+    ca.revoke(issued.serialNumber, RevocationReason.CERTIFICATE_HOLD, now)
+    // Upgrade hold -> permanent KEY_COMPROMISE succeeds
+    ca.revoke(issued.serialNumber, RevocationReason.KEY_COMPROMISE, now)
+    check(ca.isRevoked(issued.serialNumber))
+    // Conflicting duplicate permanent revocation rejected
+    expectRefusal(RpCaRefusal.ALREADY_REVOKED) {
+        ca.revoke(issued.serialNumber, RevocationReason.SUPERSEDED, now)
+    }
+
+    // 7. Round-2 MEDIUM-4 Regressions: cert/CRL sigAlgOID, CA/leaf key strength & exact ECParameterSpec matching
+    fun buildManualWrprc(subjectPubKey: PublicKey, sigAlg: String, issuerPair: KeyPair = caPair, issuerCert: X509Certificate = ca.caCertificate): X509Certificate {
+        val builder = JcaX509v3CertificateBuilder(
+            X500Name.getInstance(issuerCert.subjectX500Principal.encoded),
+            BigInteger.valueOf(888888L + System.nanoTime().and(0xFFFFL)),
+            Date.from(now.minusSeconds(60)),
+            Date.from(now.plus(Duration.ofDays(30))),
+            X500Name("CN=Manual RP, O=Manual RP, organizationIdentifier=NTRBG-987654321, C=BG"),
+            subjectPubKey,
+        )
+        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+        builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+        builder.addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(WRPRC_EKU_OID))))
+        builder.addExtension(
+            Extension.qCStatements,
+            false,
+            DERSequence(
+                arrayOf<ASN1Encodable>(
+                    QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance),
+                    QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcType, DERSequence(ASN1ObjectIdentifier(WRPRC_QC_TYPE_OID))),
+                ),
+            ),
+        )
+        builder.addExtension(
+            ASN1ObjectIdentifier(WRPRC_ENTITLEMENTS_EXTENSION_OID),
+            false,
+            DERSequence(
+                arrayOf<ASN1Encodable>(
+                    ASN1Integer(1L),
+                    DERUTF8String("NTRBG-987654321"),
+                    DERSequence(DERUTF8String("eu.europa.ec.eudi.pid.1")),
+                    DERSequence(DERUTF8String("ONLINE_AUTH")),
+                ),
+            ),
+        )
+        return JcaX509CertificateConverter().getCertificate(
+            builder.build(JcaContentSignerBuilder(sigAlg).build(issuerPair.private)),
+        )
+    }
+
+    // 7a. WRPRC signed with weak SHA1withECDSA rejected
+    val sha1Cert = buildManualWrprc(generateEcKeyPair("secp256r1").public, "SHA1withECDSA")
+    expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
+        RpRegistrationCa.verifyRegistrationCertificate(sha1Cert, ca.caCertificate, null, now)
+    }
+
+    // 7b. CRL signed with weak SHA1withECDSA rejected
+    val sha1CrlBuilder = X509v2CRLBuilder(
+        X500Name.getInstance(ca.caCertificate.subjectX500Principal.encoded),
+        Date.from(now.minusSeconds(60)),
+    )
+    sha1CrlBuilder.setNextUpdate(Date.from(now.plus(Duration.ofHours(24))))
+    val sha1Crl = JcaX509CRLConverter().getCRL(
+        sha1CrlBuilder.build(JcaContentSignerBuilder("SHA1withECDSA").build(caPair.private)),
+    )
+    expectRefusal(RpCaRefusal.INVALID_CRL) {
+        RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, ca.caCertificate, sha1Crl, now)
+    }
+
+    // 7c. WRPRC with weak RSA-2048 leaf key rejected during verification
+    val weakLeafCert = buildManualWrprc(generateRsaKeyPair(2048).public, "SHA256withECDSA")
+    expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
+        RpRegistrationCa.verifyRegistrationCertificate(weakLeafCert, ca.caCertificate, null, now)
+    }
+
+    // 7d. CA certificate with weak RSA-2048 key rejected during verification
+    val weakCaPair = generateRsaKeyPair(2048)
+    val weakCaDn = X500Name("CN=Weak RSA-2048 CA, C=BG")
+    val weakCaBuilder = JcaX509v3CertificateBuilder(
+        weakCaDn,
+        BigInteger.valueOf(999001L),
+        Date.from(now.minus(Duration.ofDays(10))),
+        Date.from(now.plus(Duration.ofDays(365))),
+        weakCaDn,
+        weakCaPair.public,
+    )
+    weakCaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+    weakCaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    val weakCaCert = JcaX509CertificateConverter().getCertificate(
+        weakCaBuilder.build(JcaContentSignerBuilder("SHA256withRSA").build(weakCaPair.private)),
+    )
+    val leafUnderWeakCa = buildManualWrprc(generateEcKeyPair("secp256r1").public, "SHA256withRSA", weakCaPair, weakCaCert)
+    expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
+        RpRegistrationCa.verifyRegistrationCertificate(leafUnderWeakCa, weakCaCert, null, now)
+    }
+
+    // 7e. Spoofed ECParameterSpec with P-256 order & cofactor=1 but modified generator rejected
+    val realEcPub = issued.certificate.publicKey as ECPublicKey
+    val realParams = realEcPub.params
+    val spoofedGenerator = ECPoint(realParams.generator.affineX.add(BigInteger.ONE), realParams.generator.affineY)
+    val spoofedParams = ECParameterSpec(realParams.curve, spoofedGenerator, realParams.order, realParams.cofactor)
+    val spoofedPubKey = object : ECPublicKey by realEcPub {
+        override fun getParams(): ECParameterSpec = spoofedParams
+    }
+    val spoofedCert = object : X509Certificate() {
+        override fun getPublicKey(): PublicKey = spoofedPubKey
+        override fun getEncoded(): ByteArray = issued.certificate.encoded
+        override fun verify(key: PublicKey) = issued.certificate.verify(key)
+        override fun verify(key: PublicKey, sigProvider: String) = issued.certificate.verify(key, sigProvider)
+        override fun toString(): String = issued.certificate.toString()
+        override fun checkValidity() = issued.certificate.checkValidity()
+        override fun checkValidity(date: Date) = issued.certificate.checkValidity(date)
+        override fun getVersion(): Int = issued.certificate.version
+        override fun getSerialNumber(): BigInteger = issued.certificate.serialNumber
+        @Deprecated("Deprecated in X509Certificate")
+        @Suppress("DEPRECATION")
+        override fun getIssuerDN(): java.security.Principal = issued.certificate.issuerDN
+        @Deprecated("Deprecated in X509Certificate")
+        @Suppress("DEPRECATION")
+        override fun getSubjectDN(): java.security.Principal = issued.certificate.subjectDN
+        override fun getNotBefore(): Date = issued.certificate.notBefore
+        override fun getNotAfter(): Date = issued.certificate.notAfter
+        override fun getTBSCertificate(): ByteArray = issued.certificate.tbsCertificate
+        override fun getSignature(): ByteArray = issued.certificate.signature
+        override fun getSigAlgName(): String = issued.certificate.sigAlgName
+        override fun getSigAlgOID(): String = issued.certificate.sigAlgOID
+        override fun getSigAlgParams(): ByteArray? = issued.certificate.sigAlgParams
+        override fun getIssuerUniqueID(): BooleanArray? = issued.certificate.issuerUniqueID
+        override fun getSubjectUniqueID(): BooleanArray? = issued.certificate.subjectUniqueID
+        override fun getKeyUsage(): BooleanArray? = issued.certificate.keyUsage
+        override fun getBasicConstraints(): Int = issued.certificate.basicConstraints
+        override fun hasUnsupportedCriticalExtension(): Boolean = issued.certificate.hasUnsupportedCriticalExtension()
+        override fun getCriticalExtensionOIDs(): MutableSet<String>? = issued.certificate.criticalExtensionOIDs
+        override fun getNonCriticalExtensionOIDs(): MutableSet<String>? = issued.certificate.nonCriticalExtensionOIDs
+        override fun getExtensionValue(oid: String): ByteArray? = issued.certificate.getExtensionValue(oid)
+    }
+    expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
+        RpRegistrationCa.verifyRegistrationCertificate(spoofedCert, ca.caCertificate, null, now)
+    }
+}
+
+private fun testRound3RsaSsaPssAndCaBackendRegressions() {
+    val now = BASE_NOW
+    val rsaCaPair = generateRsaKeyPair(3072)
+    val rsaBackend = InMemoryCaSigningBackend.createSelfSigned(
+        keyPair = rsaCaPair,
+        subjectDn = "CN=BG RSA-3072 WRPRC CA, O=Ministry of e-Governance, C=BG",
+        notBefore = now.minus(Duration.ofDays(30)),
+        notAfter = now.plus(Duration.ofDays(730)),
+    )
+    val ca = RpRegistrationCa(backend = rsaBackend, clock = { now })
+
+    // 1. MEDIUM-1: SHA-1 RSASSA-PSS CSR rejected, omitted-params RSASSA-PSS CSR rejected, valid SHA-256 RSASSA-PSS CSR accepted
+    val rsaRpPair = generateRsaKeyPair(3072)
+    val sha1PssCsr = JcaPKCS10CertificationRequestBuilder(X500Name("CN=SHA1 PSS RP, C=BG"), rsaRpPair.public)
+        .build(pssContentSigner(rsaRpPair.private, "SHA-1", OIWObjectIdentifiers.idSHA1, MGF1ParameterSpec.SHA1, 20))
+        .encoded
+    expectRefusal(RpCaRefusal.INVALID_CSR_SIGNATURE) {
+        ca.issueRegistrationCertificate(baseRequest(sha1PssCsr))
+    }
+
+    val omittedParamsPssSigner = object : ContentSigner {
+        private val out = ByteArrayOutputStream()
+        override fun getAlgorithmIdentifier(): AlgorithmIdentifier =
+            AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS)
+        override fun getOutputStream(): ByteArrayOutputStream = out
+        override fun getSignature(): ByteArray = ByteArray(384)
+    }
+    val omittedParamsPssCsr = JcaPKCS10CertificationRequestBuilder(X500Name("CN=Omitted PSS RP, C=BG"), rsaRpPair.public)
+        .build(omittedParamsPssSigner)
+        .encoded
+    expectRefusal(RpCaRefusal.INVALID_CSR_SIGNATURE) {
+        ca.issueRegistrationCertificate(baseRequest(omittedParamsPssCsr))
+    }
+
+    val validSha256PssCsr = JcaPKCS10CertificationRequestBuilder(X500Name("CN=SHA256 PSS RP, C=BG"), rsaRpPair.public)
+        .build(pssContentSigner(rsaRpPair.private, "SHA-256", NISTObjectIdentifiers.id_sha256, MGF1ParameterSpec.SHA256, 32))
+        .encoded
+    val issuedFromPssCsr = ca.issueRegistrationCertificate(baseRequest(validSha256PssCsr))
+    check(issuedFromPssCsr.rpIdentifier == "NTRBG-987654321")
+
+    // Helper to build a WRPRC signed with an arbitrary ContentSigner under rsaCaPair
+    fun buildWrprcWithSigner(signer: ContentSigner): X509Certificate {
+        val builder = JcaX509v3CertificateBuilder(
+            X500Name.getInstance(ca.caCertificate.subjectX500Principal.encoded),
+            BigInteger.valueOf(777000L + System.nanoTime().and(0xFFFFL)),
+            Date.from(now.minusSeconds(60)),
+            Date.from(now.plus(Duration.ofDays(30))),
+            X500Name("CN=PSS RP, O=PSS RP, organizationIdentifier=NTRBG-987654321, C=BG"),
+            rsaRpPair.public,
+        )
+        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+        builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+        builder.addExtension(
+            Extension.extendedKeyUsage,
+            false,
+            ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(WRPRC_EKU_OID))),
+        )
+        builder.addExtension(
+            Extension.qCStatements,
+            false,
+            DERSequence(
+                arrayOf<ASN1Encodable>(
+                    QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance),
+                    QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcType, DERSequence(ASN1ObjectIdentifier(WRPRC_QC_TYPE_OID))),
+                ),
+            ),
+        )
+        builder.addExtension(
+            ASN1ObjectIdentifier(WRPRC_ENTITLEMENTS_EXTENSION_OID),
+            false,
+            DERSequence(
+                arrayOf<ASN1Encodable>(
+                    ASN1Integer(1L),
+                    DERUTF8String("NTRBG-987654321"),
+                    DERSequence(DERUTF8String("eu.europa.ec.eudi.pid.1")),
+                    DERSequence(DERUTF8String("ONLINE_AUTH")),
+                ),
+            ),
+        )
+        return JcaX509CertificateConverter().getCertificate(builder.build(signer))
+    }
+
+    // 2. MEDIUM-1: SHA-1 RSASSA-PSS cert and omitted-params RSASSA-PSS cert rejected; valid SHA-256 RSASSA-PSS cert accepted
+    val sha1PssCert = buildWrprcWithSigner(
+        pssContentSigner(rsaCaPair.private, "SHA-1", OIWObjectIdentifiers.idSHA1, MGF1ParameterSpec.SHA1, 20),
+    )
+    expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
+        RpRegistrationCa.verifyRegistrationCertificate(sha1PssCert, ca.caCertificate, null, now)
+    }
+
+    val omittedParamsPssCert = buildWrprcWithSigner(omittedParamsPssSigner)
+    expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
+        RpRegistrationCa.verifyRegistrationCertificate(omittedParamsPssCert, ca.caCertificate, null, now)
+    }
+
+    val validSha256PssCert = buildWrprcWithSigner(
+        pssContentSigner(rsaCaPair.private, "SHA-256", NISTObjectIdentifiers.id_sha256, MGF1ParameterSpec.SHA256, 32),
+    )
+    val verifiedPssCert = RpRegistrationCa.verifyRegistrationCertificate(validSha256PssCert, ca.caCertificate, null, now)
+    check(verifiedPssCert.rpIdentifier == "NTRBG-987654321")
+
+    // 3. MEDIUM-1: SHA-1 RSASSA-PSS CRL rejected; valid SHA-256 RSASSA-PSS CRL accepted
+    fun buildCrlWithSigner(signer: ContentSigner): java.security.cert.X509CRL {
+        val crlBuilder = X509v2CRLBuilder(
+            X500Name.getInstance(ca.caCertificate.subjectX500Principal.encoded),
+            Date.from(now.minusSeconds(60)),
+        )
+        crlBuilder.setNextUpdate(Date.from(now.plus(Duration.ofHours(24))))
+        return JcaX509CRLConverter().getCRL(crlBuilder.build(signer))
+    }
+
+    val sha1PssCrl = buildCrlWithSigner(
+        pssContentSigner(rsaCaPair.private, "SHA-1", OIWObjectIdentifiers.idSHA1, MGF1ParameterSpec.SHA1, 20),
+    )
+    expectRefusal(RpCaRefusal.INVALID_CRL) {
+        RpRegistrationCa.verifyRegistrationCertificate(validSha256PssCert, ca.caCertificate, sha1PssCrl, now)
+    }
+
+    val validSha256PssCrl = buildCrlWithSigner(
+        pssContentSigner(rsaCaPair.private, "SHA-256", NISTObjectIdentifiers.id_sha256, MGF1ParameterSpec.SHA256, 32),
+    )
+    RpRegistrationCa.verifyRegistrationCertificate(validSha256PssCert, ca.caCertificate, validSha256PssCrl, now)
+
+    // 4. LOW-1: Custom CaSigningBackend with weak RSA-2048 CA cert fails closed in RpRegistrationCa constructor
+    val weakRsaCaPair = generateRsaKeyPair(2048)
+    val weakCaDn = X500Name("CN=Custom Weak RSA-2048 CA, C=BG")
+    val weakCaBuilder = JcaX509v3CertificateBuilder(
+        weakCaDn,
+        BigInteger.valueOf(999002L),
+        Date.from(now.minus(Duration.ofDays(10))),
+        Date.from(now.plus(Duration.ofDays(365))),
+        weakCaDn,
+        weakRsaCaPair.public,
+    )
+    weakCaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+    weakCaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    val weakRsaCaCert = JcaX509CertificateConverter().getCertificate(
+        weakCaBuilder.build(JcaContentSignerBuilder("SHA256withRSA").build(weakRsaCaPair.private)),
+    )
+    val customWeakBackend = object : CaSigningBackend {
+        override fun sign(algorithm: String, data: ByteArray): ByteArray =
+            Signature.getInstance(algorithm).run {
+                initSign(weakRsaCaPair.private)
+                update(data)
+                sign()
+            }
+        override fun certificateChain(): List<X509Certificate> = listOf(weakRsaCaCert)
+    }
+    expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
+        RpRegistrationCa(backend = customWeakBackend, clock = { now })
+    }
+
+    // Also verify custom backend with empty certificate chain fails closed with IllegalArgumentException
+    val emptyChainBackend = object : CaSigningBackend {
+        override fun sign(algorithm: String, data: ByteArray): ByteArray = ByteArray(0)
+        override fun certificateChain(): List<X509Certificate> = emptyList()
+    }
+    val emptyChainThrew = try {
+        RpRegistrationCa(backend = emptyChainBackend, clock = { now })
+        false
+    } catch (_: IllegalArgumentException) {
+        true
+    }
+    check(emptyChainThrew) { "expected IllegalArgumentException for empty CA certificate chain" }
+}
+
+private fun pssContentSigner(
+    privateKey: PrivateKey,
+    digestName: String,
+    digestOid: ASN1ObjectIdentifier,
+    mgf1Spec: MGF1ParameterSpec,
+    saltLen: Int,
+): ContentSigner {
+    val digestAlgId = AlgorithmIdentifier(digestOid, DERNull.INSTANCE)
+    val mgfAlgId = AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, digestAlgId)
+    val pssParams = RSASSAPSSparams(
+        digestAlgId,
+        mgfAlgId,
+        ASN1Integer(saltLen.toLong()),
+        ASN1Integer(1L),
+    )
+    val sigAlgId = AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS, pssParams)
+    val pssSpec = PSSParameterSpec(digestName, "MGF1", mgf1Spec, saltLen, 1)
+    return object : ContentSigner {
+        private val out = ByteArrayOutputStream()
+        override fun getAlgorithmIdentifier(): AlgorithmIdentifier = sigAlgId
+        override fun getOutputStream(): ByteArrayOutputStream = out
+        override fun getSignature(): ByteArray = Signature.getInstance("RSASSA-PSS").run {
+            setParameter(pssSpec)
+            initSign(privateKey)
+            update(out.toByteArray())
+            sign()
+        }
     }
 }
 

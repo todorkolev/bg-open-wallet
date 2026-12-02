@@ -106,6 +106,7 @@ private class TestContext(
         executionOverlay = executionOverlay,
         verifierWalletProvisioning = verifierWalletProvisioning,
         pidCleanupWorkloadKey = pidCleanupKeyPair.public,
+        syntheticWireHighCompat = true,
     )
     val service = newService(repository, keyOperations)
 

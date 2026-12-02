@@ -181,10 +181,15 @@ class Iso18013NdefApduProcessor(ndefMessage: ByteArray) {
 
     private var appSelected = false
     private var selectedFile = SelectedFile.NONE
+    private var ndefPayloadFullyRead = false
+
+    val isNdefPayloadFullyRead: Boolean
+        get() = ndefPayloadFullyRead
 
     fun reset() {
         appSelected = false
         selectedFile = SelectedFile.NONE
+        ndefPayloadFullyRead = false
     }
 
     fun processCommandApdu(apdu: ByteArray): ByteArray {
@@ -203,7 +208,7 @@ class Iso18013NdefApduProcessor(ndefMessage: ByteArray) {
     private fun handleSelect(apdu: ByteArray, p1: Int, p2: Int): ByteArray {
         if (apdu.size < 5) return SW_WRONG_LENGTH
         val lc = apdu[4].toInt() and 0xFF
-        if (apdu.size < 5 + lc) return SW_WRONG_LENGTH
+        if (apdu.size != 5 + lc && apdu.size != 5 + lc + 1) return SW_WRONG_LENGTH
         val data = apdu.copyOfRange(5, 5 + lc)
 
         return when (p1) {
@@ -242,7 +247,19 @@ class Iso18013NdefApduProcessor(ndefMessage: ByteArray) {
 
     private fun handleReadBinary(apdu: ByteArray, p1: Int, p2: Int): ByteArray {
         if (!appSelected || selectedFile == SelectedFile.NONE) return SW_CONDITIONS_NOT_SATISFIED
-        if (apdu.size < 5) return SW_WRONG_LENGTH
+        if ((p1 and 0x80) != 0) return SW_WRONG_P1P2
+
+        val requested = when {
+            apdu.size == 5 -> {
+                val rawLe = apdu[4].toInt() and 0xFF
+                if (rawLe == 0) 256 else rawLe
+            }
+            apdu.size == 7 && apdu[4] == 0x00.toByte() -> {
+                val extLe = ((apdu[5].toInt() and 0xFF) shl 8) or (apdu[6].toInt() and 0xFF)
+                if (extLe == 0) 65536 else extLe
+            }
+            else -> return SW_WRONG_LENGTH
+        }
 
         val target = when (selectedFile) {
             SelectedFile.CC -> CAPABILITY_CONTAINER
@@ -251,8 +268,6 @@ class Iso18013NdefApduProcessor(ndefMessage: ByteArray) {
         }
 
         val offset = (p1 shl 8) or p2
-        val rawLe = apdu[4].toInt() and 0xFF
-        val requested = if (rawLe == 0) 256 else rawLe
         if (offset > target.size) return SW_WRONG_P1P2
 
         val available = target.size - offset
@@ -260,6 +275,9 @@ class Iso18013NdefApduProcessor(ndefMessage: ByteArray) {
         val response = ByteArray(length + 2)
         if (length > 0) {
             System.arraycopy(target, offset, response, 0, length)
+        }
+        if (selectedFile == SelectedFile.NDEF && length > 0 && offset + length >= ndefFile.size && offset + length > 2) {
+            ndefPayloadFullyRead = true
         }
         response[length] = SW_OK[0]
         response[length + 1] = SW_OK[1]
@@ -275,19 +293,42 @@ class Iso18013NfcHandoverService : HostApduService() {
         private val lock = Any()
         @Volatile
         private var activeProcessor: Iso18013NdefApduProcessor? = null
+        private var activeHandoverSelectBytes: ByteArray? = null
+        @Volatile
+        private var handoverReadByPeer: Boolean = false
 
-        fun setActiveHandover(serviceUuid: UUID, deviceEngagementCbor: ByteArray) {
+        fun setActiveHandover(serviceUuid: UUID, deviceEngagementCbor: ByteArray): ByteArray {
             val ndefMessage = Iso18013NdefHandoverBuilder.buildHandoverSelectNdefMessage(serviceUuid, deviceEngagementCbor)
             synchronized(lock) {
+                activeHandoverSelectBytes?.fill(0)
+                activeHandoverSelectBytes = ndefMessage.copyOf()
                 activeProcessor = Iso18013NdefApduProcessor(ndefMessage)
+                handoverReadByPeer = false
             }
+            return ndefMessage
         }
 
         fun clearActiveHandover() {
             synchronized(lock) {
                 activeProcessor?.reset()
                 activeProcessor = null
+                activeHandoverSelectBytes?.fill(0)
+                activeHandoverSelectBytes = null
+                handoverReadByPeer = false
             }
+        }
+
+        internal fun activeHandoverSelectIfRead(): ByteArray? = synchronized(lock) {
+            if (handoverReadByPeer) activeHandoverSelectBytes?.copyOf() else null
+        }
+
+        internal fun processApduLocked(apdu: ByteArray): ByteArray = synchronized(lock) {
+            val processor = activeProcessor ?: return@synchronized Iso18013NdefApduProcessor.SW_FILE_NOT_FOUND
+            val response = processor.processCommandApdu(apdu)
+            if (processor.isNdefPayloadFullyRead) {
+                handoverReadByPeer = true
+            }
+            response
         }
 
         internal fun hasActiveHandover(): Boolean = synchronized(lock) { activeProcessor != null }
@@ -295,8 +336,7 @@ class Iso18013NfcHandoverService : HostApduService() {
 
     override fun processCommandApdu(commandApdu: ByteArray?, extras: Bundle?): ByteArray {
         val apdu = commandApdu ?: return Iso18013NdefApduProcessor.SW_WRONG_LENGTH
-        val processor = synchronized(lock) { activeProcessor } ?: return Iso18013NdefApduProcessor.SW_FILE_NOT_FOUND
-        return synchronized(lock) { processor.processCommandApdu(apdu) }
+        return processApduLocked(apdu)
     }
 
     override fun onDeactivated(reason: Int) {

@@ -13,6 +13,9 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+private const val SYNTHETIC_ONBOARDING_PROFILE_ID = "onboarding-synthetic-v1"
+private const val SYNTHETIC_ONBOARDING_CLIENT_ID = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1"
+
 interface KeyOperations {
     fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray
     fun ready(): Boolean
@@ -38,8 +41,11 @@ class WalletProviderConfig(
     val executionOverlay: String? = null,
     val verifierWalletProvisioning: VerifierWalletProvisioning? = null,
     val pidCleanupWorkloadKey: PublicKey? = null,
-    val syntheticWireHighCompat: Boolean = true,
+    val syntheticWireHighCompat: Boolean = false,
     val evaluatedAssurance: EvaluatedKeyAssurance? = null,
+    val remoteHsmWscdPolicy: RemoteHsmWscdPolicy? = null,
+    val minOsPatchLevel: Int = KeyAssuranceEvaluator.DEFAULT_MIN_OS_PATCH_LEVEL,
+    internal val strictAssuranceRequired: Boolean = (profileId != SYNTHETIC_ONBOARDING_PROFILE_ID),
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
@@ -48,6 +54,9 @@ class WalletProviderConfig(
     init {
         require(!wiaSigner.leafPublicKey.encoded.contentEquals(kaSigner.leafPublicKey.encoded)) {
             "WIA and KA signers must be distinct"
+        }
+        require(!syntheticWireHighCompat || profileId == SYNTHETIC_ONBOARDING_PROFILE_ID) {
+            "syntheticWireHighCompat is only permitted for $SYNTHETIC_ONBOARDING_PROFILE_ID"
         }
         evaluatedAssurance?.let { assurance ->
             require(
@@ -93,6 +102,8 @@ class WalletProviderService(
 
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
+    private val hsmChallengeReplayGuard = HsmChallengeReplayGuard()
+    private val appleAppAttestReplayGuard = HsmChallengeReplayGuard()
 
     init {
         require(!fullSelfCareEnabled || lifecycle != null)
@@ -494,23 +505,19 @@ class WalletProviderService(
         return record
     }
 
-    fun issueWithHardwareEvidence(command: IssueCommand, evidence: HardwareKeyEvidence): IssuanceResult {
-        val evaluated = KeyAssuranceEvaluator.evaluate(evidence, clock.instant())
-        return issue(command, evaluatedAssurance = evaluated)
-    }
+    private data class ReplayReservation(
+        val guard: HsmChallengeReplayGuard,
+        val keys: List<String>,
+        val errorCode: String,
+    )
 
-    fun issue(
-        command: IssueCommand,
-        evaluatedAssurance: EvaluatedKeyAssurance? = config.evaluatedAssurance,
-    ): IssuanceResult {
-        val resolvedAssurance = resolveKeyAssurance(evaluatedAssurance)
+    private fun authenticateUnitForIssuance(command: IssueCommand, now: Instant): UnitRecord {
         requireId(command.processId, "WUA_BINDING_FAILED")
         if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
         val presentedHash = Encoding.sha256(command.unitAuthorization.toByteArray(StandardCharsets.US_ASCII))
         val tokenHash = presentedHash.joinToString("") { "%02x".format(it) }
         val unit = repository.findUnitBySessionTokenHash(tokenHash)
             ?: throw WalletProviderException("WUA_BINDING_FAILED")
-        val now = clock.instant()
         if (!Encoding.constantTimeEqual(presentedHash, hex(unit.sessionTokenHash))) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
@@ -520,23 +527,323 @@ class WalletProviderService(
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
         lifecycle?.requireIssuanceAllowed(unit.unitHandle)
+        return unit
+    }
+
+    private fun validateRequestedTargetKeys(command: IssueCommand): List<P256PublicJwk> {
         val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
         val requestedKeys = command.targetKeys.toList()
         if (requestedKeys.size != count || requestedKeys.distinct().size != count) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
+        return requestedKeys.map { it.requireValid() }
+    }
+
+    fun issueWithHardwareEvidence(command: IssueCommand, evidence: HardwareKeyEvidence): IssuanceResult {
+        val now = clock.instant()
+        val unit = authenticateUnitForIssuance(command, now)
+        val requestedKeys = validateRequestedTargetKeys(command)
+        val targetSpkis = requestedKeys.map { it.toPublicKey().encoded }
+        when (evidence) {
+            is HardwareKeyEvidence.AndroidKeyAttestationEvidence,
+            is HardwareKeyEvidence.AppleAppAttestEvidence,
+            -> if (config.strictAssuranceRequired) {
+                throw WalletProviderException("WUA_UNVERIFIED_HARDWARE_EVIDENCE_REJECTED")
+            }
+            is HardwareKeyEvidence.VerifiedAndroidKeyEvidence -> {
+                if (targetSpkis.size != 1 || !Encoding.constantTimeEqual(evidence.verified.leafPublicKeySpkiDer, targetSpkis[0])) {
+                    throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                }
+            }
+            is HardwareKeyEvidence.VerifiedAndroidKeyBatchEvidence -> {
+                if (evidence.chains.size != targetSpkis.size) {
+                    throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                }
+                for (i in targetSpkis.indices) {
+                    if (!Encoding.constantTimeEqual(evidence.chains[i].leafPublicKeySpkiDer, targetSpkis[i])) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                }
+            }
+            is HardwareKeyEvidence.VerifiedAppleAppAttestEvidence -> {
+                if (targetSpkis.size != 1 || !Encoding.constantTimeEqual(evidence.verified.leafPublicKeySpkiDer, targetSpkis[0])) {
+                    throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                }
+            }
+            is HardwareKeyEvidence.VerifiedAppleAppAttestBatchEvidence -> {
+                if (evidence.attestations.size != targetSpkis.size) {
+                    throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                }
+                if (evidence.attestations.map { it.keyId }.toSet().size != targetSpkis.size) {
+                    throw WalletProviderException("WUA_APP_ATTEST_REPLAY")
+                }
+                for (i in targetSpkis.indices) {
+                    if (!Encoding.constantTimeEqual(evidence.attestations[i].leafPublicKeySpkiDer, targetSpkis[i])) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                }
+            }
+            is HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence -> Unit
+            HardwareKeyEvidence.SoftwareKeyEvidence -> Unit
+        }
+        val expectedAndroidChallenge = when (evidence) {
+            is HardwareKeyEvidence.VerifiedAndroidKeyEvidence,
+            is HardwareKeyEvidence.VerifiedAndroidKeyBatchEvidence,
+            -> runCatching { Encoding.decodeBase64Url(command.nonce) }.getOrNull()
+            else -> null
+        }
+        val expectedAppleClientDataHash = when (evidence) {
+            is HardwareKeyEvidence.VerifiedAppleAppAttestEvidence,
+            is HardwareKeyEvidence.VerifiedAppleAppAttestBatchEvidence,
+            -> KeyAssuranceEvaluator.canonicalAppleAppAttestClientDataHash(
+                runId = config.runId,
+                unitHandle = unit.unitHandle,
+                processId = command.processId,
+                nonce = command.nonce,
+                targetKeys = requestedKeys,
+            )
+            else -> null
+        }
+        val expectedHsmChallenge = if (evidence is HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence) {
+            KeyAssuranceEvaluator.canonicalHsmChallenge(
+                runId = config.runId,
+                unitHandle = unit.unitHandle,
+                processId = command.processId,
+                nonce = command.nonce,
+                targetKeys = requestedKeys,
+            )
+        } else null
+        // Evaluate cryptographic validity without consuming replay guards yet; idempotent stored
+        // issuances are resolved before replay consumption on commit.
+        val evaluated = KeyAssuranceEvaluator.evaluate(
+            evidence = evidence,
+            now = now,
+            minOsPatchLevel = config.minOsPatchLevel,
+            remoteHsmPolicy = if (evidence is HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence) config.remoteHsmWscdPolicy else null,
+            expectedHsmChallenge = expectedHsmChallenge,
+            hsmChallengeReplayGuard = null,
+            expectedAndroidChallenge = expectedAndroidChallenge,
+            expectedAppleClientDataHash = expectedAppleClientDataHash,
+        )
+        val replayReservation = when (evidence) {
+            is HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence -> ReplayReservation(
+                guard = hsmChallengeReplayGuard,
+                keys = listOf(Encoding.sha256Hex(evidence.signedChallenge)),
+                errorCode = "WUA_WSCD_CHALLENGE_REPLAY",
+            )
+            is HardwareKeyEvidence.VerifiedAppleAppAttestEvidence -> ReplayReservation(
+                guard = appleAppAttestReplayGuard,
+                keys = listOf(evidence.verified.keyId),
+                errorCode = "WUA_APP_ATTEST_REPLAY",
+            )
+            is HardwareKeyEvidence.VerifiedAppleAppAttestBatchEvidence -> ReplayReservation(
+                guard = appleAppAttestReplayGuard,
+                keys = evidence.attestations.map { it.keyId },
+                errorCode = "WUA_APP_ATTEST_REPLAY",
+            )
+            else -> null
+        }
+        return issueInternal(
+            command = command,
+            evaluatedAssurance = evaluated,
+            now = now,
+            authenticatedUnit = unit,
+            replayReservation = replayReservation,
+        )
+    }
+
+    internal fun issueWithHttpHardwareAttestation(
+        command: IssueCommand,
+        hardwareAttestation: JsonValue.Object,
+    ): IssuanceResult {
+        val now = clock.instant()
+        // Authenticate and authorize the wallet unit BEFORE any hardware attestation crypto/parsing.
+        val unit = authenticateUnitForIssuance(command, now)
+        val requestedKeys = validateRequestedTargetKeys(command)
+        val targetSpkis = requestedKeys.map { it.toPublicKey().encoded }
+        val type = hardwareAttestation.string("type")
+        val evidence: HardwareKeyEvidence = when (type) {
+            "android_key_attestation" -> {
+                val verifier = requireHardwareDeviceEvidenceVerifier()
+                val challengeBytes = runCatching { Encoding.decodeBase64Url(command.nonce) }
+                    .getOrElse { throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID") }
+                val chainsField = hardwareAttestation.fields["certificate_chains"]
+                if (chainsField != null) {
+                    val outerValues = (chainsField as? JsonValue.Array)?.values
+                        ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                    if (outerValues.size != targetSpkis.size) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                    val verifiedChains = outerValues.mapIndexed { index, chainNode ->
+                        val chainValues = (chainNode as? JsonValue.Array)?.values
+                            ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                        val chainDer = chainValues.map {
+                            val b64 = (it as? JsonValue.StringValue)?.value
+                                ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                            decodeAttestationBase64(b64, maxBytes = 16 * 1024)
+                        }
+                        verifier.verifyAndroid(
+                            chain = chainDer,
+                            expectedChallenge = challengeBytes,
+                            expectedHolderPublicKeySpkiDer = targetSpkis[index],
+                            now = now,
+                            expectedPurpose = AndroidKeyPurpose.CREDENTIAL_HOLDER,
+                        ).platformKeyEvidence ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                    }
+                    if (verifiedChains.size == 1) {
+                        HardwareKeyEvidence.VerifiedAndroidKeyEvidence(verifiedChains[0])
+                    } else {
+                        HardwareKeyEvidence.VerifiedAndroidKeyBatchEvidence(verifiedChains)
+                    }
+                } else {
+                    if (targetSpkis.size != 1) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                    val chainValues = (hardwareAttestation.fields["certificate_chain"] as? JsonValue.Array)?.values
+                        ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                    val chainDer = chainValues.map {
+                        val b64 = (it as? JsonValue.StringValue)?.value
+                            ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                        decodeAttestationBase64(b64, maxBytes = 16 * 1024)
+                    }
+                    val verified = verifier.verifyAndroid(
+                        chain = chainDer,
+                        expectedChallenge = challengeBytes,
+                        expectedHolderPublicKeySpkiDer = targetSpkis[0],
+                        now = now,
+                        expectedPurpose = AndroidKeyPurpose.CREDENTIAL_HOLDER,
+                    ).platformKeyEvidence ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
+                    HardwareKeyEvidence.VerifiedAndroidKeyEvidence(verified)
+                }
+            }
+            "apple_app_attest" -> {
+                val verifier = requireHardwareDeviceEvidenceVerifier()
+                val clientDataHash = KeyAssuranceEvaluator.canonicalAppleAppAttestClientDataHash(
+                    runId = config.runId,
+                    unitHandle = unit.unitHandle,
+                    processId = command.processId,
+                    nonce = command.nonce,
+                    targetKeys = requestedKeys,
+                )
+                val batchField = hardwareAttestation.fields["attestations"]
+                if (batchField != null) {
+                    val items = (batchField as? JsonValue.Array)?.values
+                        ?: throw WalletProviderException("WUA_APP_ATTEST_INVALID")
+                    if (items.size != targetSpkis.size) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                    val verifiedList = items.mapIndexed { index, item ->
+                        val obj = item as? JsonValue.Object
+                            ?: throw WalletProviderException("WUA_APP_ATTEST_INVALID")
+                        val attestationObject = decodeAttestationBase64(
+                            obj.string("attestation_object"),
+                            maxBytes = 128 * 1024,
+                        )
+                        val keyId = obj.string("key_id")
+                        val verified = verifier.verifyApple(
+                            attestationObject = attestationObject,
+                            clientDataHash = clientDataHash,
+                            keyId = keyId,
+                            now = now,
+                        ).appIntegritySignal ?: throw WalletProviderException("WUA_APP_ATTEST_INVALID")
+                        if (!Encoding.constantTimeEqual(verified.leafPublicKeySpkiDer, targetSpkis[index])) {
+                            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                        }
+                        verified
+                    }
+                    if (verifiedList.size == 1) {
+                        HardwareKeyEvidence.VerifiedAppleAppAttestEvidence(verifiedList[0])
+                    } else {
+                        HardwareKeyEvidence.VerifiedAppleAppAttestBatchEvidence(verifiedList)
+                    }
+                } else {
+                    if (targetSpkis.size != 1) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                    val attestationObject = decodeAttestationBase64(
+                        hardwareAttestation.string("attestation_object"),
+                        maxBytes = 128 * 1024,
+                    )
+                    val keyId = hardwareAttestation.string("key_id")
+                    val verified = verifier.verifyApple(
+                        attestationObject = attestationObject,
+                        clientDataHash = clientDataHash,
+                        keyId = keyId,
+                        now = now,
+                    ).appIntegritySignal ?: throw WalletProviderException("WUA_APP_ATTEST_INVALID")
+                    if (!Encoding.constantTimeEqual(verified.leafPublicKeySpkiDer, targetSpkis[0])) {
+                        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    }
+                    HardwareKeyEvidence.VerifiedAppleAppAttestEvidence(verified)
+                }
+            }
+            "remote_hsm_wscd" -> {
+                val certFactory = java.security.cert.CertificateFactory.getInstance("X.509")
+                val leafDer = decodeAttestationBase64(hardwareAttestation.string("wscd_certificate"), maxBytes = 16 * 1024)
+                val leafCert = runCatching {
+                    certFactory.generateCertificate(leafDer.inputStream()) as java.security.cert.X509Certificate
+                }.getOrElse { throw WalletProviderException("WUA_WSCD_CERTIFICATE_INVALID") }
+                val intermediateCerts = (hardwareAttestation.fields["intermediate_certificates"] as? JsonValue.Array)
+                    ?.values.orEmpty().map {
+                        val b64 = (it as? JsonValue.StringValue)?.value
+                            ?: throw WalletProviderException("WUA_WSCD_CERTIFICATE_INVALID")
+                        val der = decodeAttestationBase64(b64, maxBytes = 16 * 1024)
+                        runCatching {
+                            certFactory.generateCertificate(der.inputStream()) as java.security.cert.X509Certificate
+                        }.getOrElse { throw WalletProviderException("WUA_WSCD_CERTIFICATE_INVALID") }
+                    }
+                val sigBytes = decodeAttestationBase64(hardwareAttestation.string("hsm_attestation_signature"), maxBytes = 256)
+                val challengeBytes = decodeAttestationBase64(hardwareAttestation.string("signed_challenge"), maxBytes = 4096)
+                HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence(
+                    wscdCertificate = leafCert,
+                    hsmAttestationSignature = sigBytes,
+                    signedChallenge = challengeBytes,
+                    intermediateCertificates = intermediateCerts,
+                )
+            }
+            else -> throw WalletProviderException("WUA_HARDWARE_EVIDENCE_UNSUPPORTED")
+        }
+        return issueWithHardwareEvidence(command, evidence)
+    }
+
+    fun issue(
+        command: IssueCommand,
+        evaluatedAssurance: EvaluatedKeyAssurance? = config.evaluatedAssurance,
+    ): IssuanceResult {
+        val now = clock.instant()
+        return issueInternal(
+            command = command,
+            evaluatedAssurance = evaluatedAssurance,
+            now = now,
+            authenticatedUnit = null,
+            replayReservation = null,
+        )
+    }
+
+    private fun issueInternal(
+        command: IssueCommand,
+        evaluatedAssurance: EvaluatedKeyAssurance?,
+        now: Instant,
+        authenticatedUnit: UnitRecord?,
+        replayReservation: ReplayReservation?,
+    ): IssuanceResult {
+        val resolvedAssurance = resolveKeyAssurance(evaluatedAssurance)
+        val unit = authenticatedUnit ?: authenticateUnitForIssuance(command, now)
+        val requestedKeys = validateRequestedTargetKeys(command)
         if (fullSelfCareEnabled && unit.webAuthn.publicKey in requestedKeys) {
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val targetKeys = requestedKeys.mapIndexed { index, jwk ->
-            DeviceKey("target-$index", jwk.requireValid())
+            DeviceKey("target-$index", jwk)
         }
         val evidenceIssuedAt = deviceEvidenceVerifier.verifyTargetKeys(
             command.deviceEvidence, config.runId, unit.unitHandle, command.processId, command.nonce, requestedKeys,
         )
-        // A stored request from before adapter verification is ineligible for reconciliation.
+        // A stored request from before adapter verification is ineligible for reconciliation;
+        // bind resolved assurance levels into the digest so replays cannot return mismatched KA assurance.
         val requestDigest = Encoding.sha256Hex(
-            "device-bound-ka-v1:${command.requestDigest}".toByteArray(StandardCharsets.US_ASCII) +
+            "device-bound-ka-v2:${resolvedAssurance.first}:${resolvedAssurance.second}:${command.requestDigest}"
+                .toByteArray(StandardCharsets.US_ASCII) +
                 Encoding.sha256(checkNotNull(command.deviceEvidence).payload),
         )
         repository.findStoredIssuance(command.processId, command.kind)?.let { stored ->
@@ -568,27 +875,44 @@ class WalletProviderService(
             !statusExpiry.isAfter(nonce.maximumCredentialValidUntil)
         ) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
 
+        val consumedReplayKeys = mutableListOf<String>()
+        if (replayReservation != null) {
+            for (key in replayReservation.keys) {
+                if (!replayReservation.guard.consume(key)) {
+                    consumedReplayKeys.forEach(replayReservation.guard::release)
+                    throw WalletProviderException(replayReservation.errorCode)
+                }
+                consumedReplayKeys.add(key)
+            }
+        }
         val preparation = IssuancePreparation(
             requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
         )
-        return repository.commitIssuance(preparation) { existing, reservations ->
-            validateProcess(existing, command, nonce, now)
-            val canonicalTargets = targetKeys.map { it.publicKey.canonicalJson() }
-            val alreadyUsed = existing?.usedTargetKeys.orEmpty()
-            if (canonicalTargets.any { it in alreadyUsed }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-            requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
-            val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, reservations)
-            val kaStatus = allocateWalletStatus(
-                WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations, wia.status.index,
-            )
-            requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
-            val ka = issueKa(targetKeys, nonce, now, kaStatus, resolvedAssurance)
-            val process = IssuanceProcess(
-                command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
-                existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,
-                existing?.completedKinds.orEmpty() + command.kind,
-            )
-            IssuanceCommit(process, IssuanceResult(command.processId, wia, ka))
+        return try {
+            repository.commitIssuance(preparation) { existing, reservations ->
+                validateProcess(existing, command, nonce, now)
+                val canonicalTargets = targetKeys.map { it.publicKey.canonicalJson() }
+                val alreadyUsed = existing?.usedTargetKeys.orEmpty()
+                if (canonicalTargets.any { it in alreadyUsed }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
+                val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, reservations)
+                val kaStatus = allocateWalletStatus(
+                    WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations, wia.status.index,
+                )
+                requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
+                val ka = issueKa(targetKeys, nonce, now, kaStatus, resolvedAssurance)
+                val process = IssuanceProcess(
+                    command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
+                    existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,
+                    existing?.completedKinds.orEmpty() + command.kind,
+                )
+                IssuanceCommit(process, IssuanceResult(command.processId, wia, ka))
+            }
+        } catch (failure: Throwable) {
+            if (replayReservation != null) {
+                consumedReplayKeys.forEach(replayReservation.guard::release)
+            }
+            throw failure
         }
     }
 
@@ -735,7 +1059,11 @@ class WalletProviderService(
             }
             return evaluatedAssurance.keyStorage.wireValue to evaluatedAssurance.userAuthentication.wireValue
         }
-        if (config.syntheticWireHighCompat) {
+        val legacySyntheticHarnessCompat = !config.strictAssuranceRequired &&
+            config.profileId == SYNTHETIC_ONBOARDING_PROFILE_ID &&
+            config.clientId == SYNTHETIC_ONBOARDING_CLIENT_ID &&
+            hardwareDeviceEvidenceVerifier == null
+        if (config.syntheticWireHighCompat || legacySyntheticHarnessCompat) {
             return KA_HIGH_ASSURANCE to KA_HIGH_ASSURANCE
         }
         throw WalletProviderException("WUA_KEY_ASSURANCE_EVIDENCE_REQUIRED")
@@ -834,6 +1162,8 @@ class WalletProviderService(
             verifierWalletProvisioning: VerifierWalletProvisioning? = null,
             pidCleanupWorkloadKey: PublicKey? = null,
             evaluatedAssurance: EvaluatedKeyAssurance? = null,
+            remoteHsmWscdPolicy: RemoteHsmWscdPolicy? = null,
+            minOsPatchLevel: Int = KeyAssuranceEvaluator.DEFAULT_MIN_OS_PATCH_LEVEL,
         ): WalletProviderConfig = WalletProviderConfig(
             profileId = profileId,
             clientId = clientId,
@@ -856,6 +1186,9 @@ class WalletProviderService(
             pidCleanupWorkloadKey = pidCleanupWorkloadKey,
             syntheticWireHighCompat = false,
             evaluatedAssurance = evaluatedAssurance,
+            remoteHsmWscdPolicy = remoteHsmWscdPolicy,
+            minOsPatchLevel = minOsPatchLevel,
+            strictAssuranceRequired = true,
         )
     }
 

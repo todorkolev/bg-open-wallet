@@ -1,9 +1,13 @@
 # Isolated Sovereign Network Module
-# Partitions the VPC into three strictly segmented private tiers:
-#   1. Services tier (Kubernetes worker nodes & pods)
-#   2. Data tier     (PostgreSQL 18 HA — no internet route)
-#   3. HSM tier      (Hardware PKCS#11 HSM cluster — no internet route, explicit SG allow only)
-# Outbound internet egress from the services tier passes through an explicit domain-allowlist firewall.
+# Partitions the VPC into strictly segmented tiers:
+#   1. Services tier    (Kubernetes worker nodes & pods — PrivateLink VPC Endpoints for AWS APIs/ECR/S3;
+#                        internet egress routed via Network Firewall -> NAT GW -> IGW)
+#   2. Data tier        (PostgreSQL 18 HA — isolated route table, zero internet route)
+#   3. HSM tier         (Hardware PKCS#11 HSM cluster — isolated route table, zero internet route)
+#   4. Firewall tier    (AWS Network Firewall VPC endpoints — domain-allowlist stateful inspection)
+#   5. Public NAT tier  (NAT Gateways ONLY — symmetric return route through Network Firewall; no ELB tag)
+#   6. Ingress LB tier  (Dedicated public ALB/NLB subnets tagged kubernetes.io/role/elb=1 —
+#                        0.0.0.0/0 -> IGW and direct VPC local route to services, never blackholed by firewall)
 
 variable "name_prefix" {
   type = string
@@ -21,6 +25,15 @@ variable "allowed_egress_domains" {
   type = list(string)
 }
 
+variable "container_registry_domain" {
+  type    = string
+  default = "registry.wallet.egov.bg"
+}
+
+data "aws_caller_identity" "current" {}
+
+data "aws_region" "current" {}
+
 resource "aws_vpc" "this" {
   cidr_block           = var.vpc_cidr
   enable_dns_hostnames = true
@@ -29,6 +42,109 @@ resource "aws_vpc" "this" {
   tags = {
     Name = "${var.name_prefix}-vpc"
   }
+}
+
+# KMS-encrypted VPC Flow Logs retained for 365 days.
+resource "aws_kms_key" "flow_logs" {
+  description             = "${var.name_prefix} VPC Flow Logs encryption key"
+  deletion_window_in_days = 30
+  enable_key_rotation     = true
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "EnableRootAccountPermissions"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowCloudWatchLogsEncryption"
+        Effect = "Allow"
+        Principal = {
+          Service = "logs.${data.aws_region.current.name}.amazonaws.com"
+        }
+        Action = [
+          "kms:Encrypt*",
+          "kms:Decrypt*",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:Describe*"
+        ]
+        Resource = "*"
+        Condition = {
+          ArnEquals = {
+            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/vpc/${var.name_prefix}/flow-logs"
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_kms_alias" "flow_logs" {
+  name          = "alias/${var.name_prefix}-vpc-flow-logs"
+  target_key_id = aws_kms_key.flow_logs.key_id
+}
+
+resource "aws_cloudwatch_log_group" "vpc_flow_logs" {
+  name              = "/aws/vpc/${var.name_prefix}/flow-logs"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.flow_logs.arn
+}
+
+resource "aws_iam_role" "vpc_flow_logs" {
+  name = "${var.name_prefix}-vpc-flow-logs-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "vpc-flow-logs.amazonaws.com" }
+        Action    = "sts:AssumeRole"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "vpc_flow_logs" {
+  name = "${var.name_prefix}-vpc-flow-logs-policy"
+  role = aws_iam_role.vpc_flow_logs.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams"
+        ]
+        Resource = "${aws_cloudwatch_log_group.vpc_flow_logs.arn}:*"
+      }
+    ]
+  })
+}
+
+resource "aws_flow_log" "this" {
+  vpc_id               = aws_vpc.this.id
+  traffic_type         = "ALL"
+  log_destination_type = "cloud-watch-logs"
+  log_destination      = aws_cloudwatch_log_group.vpc_flow_logs.arn
+  iam_role_arn         = aws_iam_role.vpc_flow_logs.arn
+
+  tags = {
+    Name = "${var.name_prefix}-vpc-flow-log"
+  }
+
+  depends_on = [aws_iam_role_policy.vpc_flow_logs]
 }
 
 resource "aws_subnet" "services" {
@@ -84,7 +200,70 @@ resource "aws_subnet" "firewall" {
   }
 }
 
-# Isolated route tables for data & HSM subnets (no 0.0.0.0/0 route at all).
+# Dedicated NAT-only public subnets (NO kubernetes.io/role/elb tag) for symmetric
+# egress inspection through AWS Network Firewall.
+resource "aws_subnet" "nat" {
+  count                   = length(var.availability_zones)
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 50 + count.index)
+  availability_zone       = var.availability_zones[count.index]
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "${var.name_prefix}-nat-${var.availability_zones[count.index]}"
+    Tier = "public-nat"
+  }
+}
+
+# Dedicated public ALB/NLB ingress subnets tagged kubernetes.io/role/elb=1.
+# Uses the VPC local route directly to services and 0.0.0.0/0 -> IGW so inbound
+# load balancer traffic to ingress-nginx is never blackholed by the egress firewall.
+resource "aws_subnet" "ingress_lb" {
+  count                   = length(var.availability_zones)
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 60 + count.index)
+  availability_zone       = var.availability_zones[count.index]
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name                     = "${var.name_prefix}-ingress-lb-${var.availability_zones[count.index]}"
+    Tier                     = "public-ingress-lb"
+    "kubernetes.io/role/elb" = "1"
+  }
+}
+
+resource "aws_internet_gateway" "this" {
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-igw"
+  }
+}
+
+resource "aws_eip" "nat" {
+  count  = length(var.availability_zones)
+  domain = "vpc"
+
+  tags = {
+    Name = "${var.name_prefix}-nat-eip-${var.availability_zones[count.index]}"
+  }
+
+  depends_on = [aws_internet_gateway.this]
+}
+
+resource "aws_nat_gateway" "this" {
+  count         = length(var.availability_zones)
+  allocation_id = aws_eip.nat[count.index].id
+  subnet_id     = aws_subnet.nat[count.index].id
+
+  tags = {
+    Name = "${var.name_prefix}-nat-${var.availability_zones[count.index]}"
+  }
+
+  depends_on = [aws_internet_gateway.this]
+}
+
+# Isolated route table for data & HSM subnets (no 0.0.0.0/0 route at all).
 resource "aws_route_table" "isolated" {
   vpc_id = aws_vpc.this.id
 
@@ -105,7 +284,24 @@ resource "aws_route_table_association" "hsm" {
   route_table_id = aws_route_table.isolated.id
 }
 
-# Egress domain-allowlist firewall (strictly blocks arbitrary outbound internet access).
+locals {
+  egress_allowlist_targets = distinct(concat(
+    var.allowed_egress_domains,
+    [var.container_registry_domain],
+  ))
+
+  interface_vpc_endpoints = toset([
+    "ecr.api",
+    "ecr.dkr",
+    "sts",
+    "ec2",
+    "logs",
+    "secretsmanager",
+  ])
+}
+
+# Egress domain-allowlist firewall (strictly blocks arbitrary outbound internet access;
+# AWS EKS/ECR/Logs/Secrets Manager APIs stay private over VPC Endpoints below).
 resource "aws_networkfirewall_rule_group" "egress_domain_allowlist" {
   capacity = 100
   name     = "${var.name_prefix}-egress-allowlist"
@@ -116,7 +312,7 @@ resource "aws_networkfirewall_rule_group" "egress_domain_allowlist" {
       rules_source_list {
         generated_rules_type = "ALLOWLIST"
         target_types         = ["TLS_SNI"]
-        targets              = var.allowed_egress_domains
+        targets              = local.egress_allowlist_targets
       }
     }
     stateful_rule_options {
@@ -131,7 +327,7 @@ resource "aws_networkfirewall_firewall_policy" "egress" {
   firewall_policy {
     stateless_default_actions          = ["aws:forward_to_sfe"]
     stateless_fragment_default_actions = ["aws:drop"]
-    stateful_default_actions           = ["aws:drop_strict", "aws:alert_strict"]
+    stateful_default_actions           = ["aws:drop_established", "aws:alert_established"]
 
     stateful_engine_options {
       rule_order = "STRICT_ORDER"
@@ -157,19 +353,116 @@ resource "aws_networkfirewall_firewall" "egress" {
   }
 }
 
-# Strict tier security groups.
+locals {
+  firewall_endpoints = {
+    for ss in aws_networkfirewall_firewall.egress.firewall_status[0].sync_states :
+    ss.availability_zone => ss.attachment[0].endpoint_id
+  }
+}
+
+# Per-AZ services route tables: services -> Network Firewall VPC endpoint.
+resource "aws_route_table" "services" {
+  count  = length(var.availability_zones)
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-services-rt-${var.availability_zones[count.index]}"
+  }
+}
+
+resource "aws_route" "services_to_firewall" {
+  count                  = length(var.availability_zones)
+  route_table_id         = aws_route_table.services[count.index].id
+  destination_cidr_block = "0.0.0.0/0"
+  vpc_endpoint_id        = local.firewall_endpoints[var.availability_zones[count.index]]
+}
+
+resource "aws_route_table_association" "services" {
+  count          = length(aws_subnet.services)
+  subnet_id      = aws_subnet.services[count.index].id
+  route_table_id = aws_route_table.services[count.index].id
+}
+
+# Per-AZ firewall route tables: Network Firewall -> NAT Gateway.
+resource "aws_route_table" "firewall" {
+  count  = length(var.availability_zones)
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-firewall-rt-${var.availability_zones[count.index]}"
+  }
+}
+
+resource "aws_route" "firewall_to_nat" {
+  count                  = length(var.availability_zones)
+  route_table_id         = aws_route_table.firewall[count.index].id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.this[count.index].id
+}
+
+resource "aws_route_table_association" "firewall" {
+  count          = length(aws_subnet.firewall)
+  subnet_id      = aws_subnet.firewall[count.index].id
+  route_table_id = aws_route_table.firewall[count.index].id
+}
+
+# Per-AZ public NAT route tables: NAT Gateway -> IGW, with symmetric return route to Network Firewall.
+resource "aws_route_table" "nat" {
+  count  = length(var.availability_zones)
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-nat-rt-${var.availability_zones[count.index]}"
+  }
+}
+
+resource "aws_route" "nat_to_igw" {
+  count                  = length(var.availability_zones)
+  route_table_id         = aws_route_table.nat[count.index].id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.this.id
+}
+
+resource "aws_route" "nat_return_to_firewall" {
+  count                  = length(var.availability_zones)
+  route_table_id         = aws_route_table.nat[count.index].id
+  destination_cidr_block = aws_subnet.services[count.index].cidr_block
+  vpc_endpoint_id        = local.firewall_endpoints[var.availability_zones[count.index]]
+}
+
+resource "aws_route_table_association" "nat" {
+  count          = length(aws_subnet.nat)
+  subnet_id      = aws_subnet.nat[count.index].id
+  route_table_id = aws_route_table.nat[count.index].id
+}
+
+# Public ingress LB route table: 0.0.0.0/0 -> IGW and implicit VPC local route to services
+# (never overrides services CIDR to the egress-only Network Firewall).
+resource "aws_route_table" "ingress_lb" {
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-ingress-lb-rt"
+  }
+}
+
+resource "aws_route" "ingress_lb_to_igw" {
+  route_table_id         = aws_route_table.ingress_lb.id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.this.id
+}
+
+resource "aws_route_table_association" "ingress_lb" {
+  count          = length(aws_subnet.ingress_lb)
+  subnet_id      = aws_subnet.ingress_lb[count.index].id
+  route_table_id = aws_route_table.ingress_lb.id
+}
+
+# Strict tier security groups (managed exclusively via standalone aws_security_group_rule resources).
 resource "aws_security_group" "kubernetes" {
   name        = "${var.name_prefix}-k8s-sg"
   description = "Security group for BGOW Kubernetes control plane and private worker nodes"
   vpc_id      = aws_vpc.this.id
-
-  egress {
-    description = "Allow TLS 1.3 egress via network firewall"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
 
   tags = {
     Name = "${var.name_prefix}-k8s-sg"
@@ -178,16 +471,8 @@ resource "aws_security_group" "kubernetes" {
 
 resource "aws_security_group" "data" {
   name        = "${var.name_prefix}-postgres-sg"
-  description = "Restrict PostgreSQL 18 port 5432 exclusively to Kubernetes workload security group"
+  description = "Restrict PostgreSQL 18 port 5432 exclusively to Kubernetes workload security groups"
   vpc_id      = aws_vpc.this.id
-
-  ingress {
-    description     = "PostgreSQL TLS 1.3 from Kubernetes workloads only"
-    from_port       = 5432
-    to_port         = 5432
-    protocol        = "tcp"
-    security_groups = [aws_security_group.kubernetes.id]
-  }
 
   tags = {
     Name = "${var.name_prefix}-postgres-sg"
@@ -196,40 +481,207 @@ resource "aws_security_group" "data" {
 
 resource "aws_security_group" "hsm" {
   name        = "${var.name_prefix}-hsm-sg"
-  description = "Restrict PKCS#11 HSM port 1792 exclusively to Kubernetes workload security group"
+  description = "Restrict PKCS#11 HSM ports (CloudHSM 2223-2225 and sovereign on-prem 1792) exclusively to Kubernetes workloads"
   vpc_id      = aws_vpc.this.id
-
-  ingress {
-    description     = "PKCS#11 mTLS from Kubernetes HSM-authorized workloads only"
-    from_port       = 1792
-    to_port         = 1792
-    protocol        = "tcp"
-    security_groups = [aws_security_group.kubernetes.id]
-  }
-
-  ingress {
-    description = "Inter-HSM cluster synchronization"
-    from_port   = 2223
-    to_port     = 2225
-    protocol    = "tcp"
-    self        = true
-  }
-
-  egress {
-    description = "Inter-HSM cluster synchronization"
-    from_port   = 2223
-    to_port     = 2225
-    protocol    = "tcp"
-    self        = true
-  }
 
   tags = {
     Name = "${var.name_prefix}-hsm-sg"
   }
 }
 
+resource "aws_security_group" "vpc_endpoints" {
+  name        = "${var.name_prefix}-vpc-endpoints-sg"
+  description = "Restrict AWS PrivateLink VPC Interface Endpoints (TCP 443) to Kubernetes workers and EKS cluster SG"
+  vpc_id      = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-vpc-endpoints-sg"
+  }
+}
+
+# Kubernetes SG rules.
+resource "aws_security_group_rule" "k8s_self_ingress" {
+  type              = "ingress"
+  description       = "Intra-cluster Kubernetes node and pod communication"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  self              = true
+  security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "k8s_self_egress" {
+  type              = "egress"
+  description       = "Intra-cluster Kubernetes node and pod communication"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  self              = true
+  security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_postgres" {
+  type                     = "egress"
+  description              = "PostgreSQL 18 TLS 1.3 egress to data tier"
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.kubernetes.id
+  source_security_group_id = aws_security_group.data.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_cloudhsm" {
+  type                     = "egress"
+  description              = "AWS CloudHSM v2 PKCS#11 mTLS egress (TCP 2223-2225) to HSM tier"
+  from_port                = 2223
+  to_port                  = 2225
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.kubernetes.id
+  source_security_group_id = aws_security_group.hsm.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_luna_hsm" {
+  type                     = "egress"
+  description              = "On-premises sovereign HSM PKCS#11 mTLS egress (TCP 1792) to HSM tier"
+  from_port                = 1792
+  to_port                  = 1792
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.kubernetes.id
+  source_security_group_id = aws_security_group.hsm.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_dns_udp" {
+  type              = "egress"
+  description       = "VPC DNS resolution (UDP 53)"
+  from_port         = 53
+  to_port           = 53
+  protocol          = "udp"
+  cidr_blocks       = [var.vpc_cidr]
+  security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_dns_tcp" {
+  type              = "egress"
+  description       = "VPC DNS resolution (TCP 53)"
+  from_port         = 53
+  to_port           = 53
+  protocol          = "tcp"
+  cidr_blocks       = [var.vpc_cidr]
+  security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "k8s_egress_https" {
+  type              = "egress"
+  description       = "Allow TLS 1.3 egress via Network Firewall"
+  from_port         = 443
+  to_port           = 443
+  protocol          = "tcp"
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.kubernetes.id
+}
+
+# Data SG rules.
+resource "aws_security_group_rule" "data_ingress_postgres" {
+  type                     = "ingress"
+  description              = "PostgreSQL TLS 1.3 from Kubernetes worker security group"
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.data.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+# HSM SG rules.
+resource "aws_security_group_rule" "hsm_ingress_cloudhsm" {
+  type                     = "ingress"
+  description              = "AWS CloudHSM v2 PKCS#11 mTLS from Kubernetes worker security group"
+  from_port                = 2223
+  to_port                  = 2225
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.hsm.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "hsm_ingress_luna" {
+  type                     = "ingress"
+  description              = "On-premises sovereign HSM PKCS#11 mTLS (TCP 1792) from Kubernetes worker security group"
+  from_port                = 1792
+  to_port                  = 1792
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.hsm.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "hsm_sync_ingress" {
+  type              = "ingress"
+  description       = "Inter-HSM cluster synchronization"
+  from_port         = 2223
+  to_port           = 2225
+  protocol          = "tcp"
+  self              = true
+  security_group_id = aws_security_group.hsm.id
+}
+
+resource "aws_security_group_rule" "hsm_sync_egress" {
+  type              = "egress"
+  description       = "Inter-HSM cluster synchronization"
+  from_port         = 2223
+  to_port           = 2225
+  protocol          = "tcp"
+  self              = true
+  security_group_id = aws_security_group.hsm.id
+}
+
+# VPC Interface Endpoints SG rules (EKS cluster SG ingress rule is wired in root main.tf).
+resource "aws_security_group_rule" "vpc_endpoints_ingress_from_k8s_workers" {
+  type                     = "ingress"
+  description              = "HTTPS (TCP 443) to AWS PrivateLink VPC Interface Endpoints from Kubernetes worker security group"
+  from_port                = 443
+  to_port                  = 443
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.vpc_endpoints.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+# AWS PrivateLink VPC Interface Endpoints for private EKS worker bootstrap, ECR image pulls,
+# CloudWatch Logs, and Secrets Manager without traversing the egress Network Firewall.
+resource "aws_vpc_endpoint" "interface" {
+  for_each = local.interface_vpc_endpoints
+
+  vpc_id              = aws_vpc.this.id
+  service_name        = "com.amazonaws.${data.aws_region.current.name}.${each.key}"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.services[*].id
+  security_group_ids  = [aws_security_group.vpc_endpoints.id]
+  private_dns_enabled = true
+
+  tags = {
+    Name = "${var.name_prefix}-vpce-${replace(each.key, ".", "-")}"
+  }
+}
+
+# S3 Gateway VPC Endpoint attached to services route tables for private ECR layer pulls.
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = aws_route_table.services[*].id
+
+  tags = {
+    Name = "${var.name_prefix}-vpce-s3"
+  }
+}
+
 output "vpc_id" {
   value = aws_vpc.this.id
+}
+
+output "nat_subnet_ids" {
+  value = aws_subnet.nat[*].id
+}
+
+output "ingress_lb_subnet_ids" {
+  value = aws_subnet.ingress_lb[*].id
 }
 
 output "service_subnet_ids" {
@@ -256,6 +708,44 @@ output "hsm_security_group_id" {
   value = aws_security_group.hsm.id
 }
 
+output "vpc_endpoints_security_group_id" {
+  value = aws_security_group.vpc_endpoints.id
+}
+
+output "interface_vpc_endpoint_ids" {
+  value = { for k, v in aws_vpc_endpoint.interface : k => v.id }
+}
+
+output "s3_vpc_endpoint_id" {
+  value = aws_vpc_endpoint.s3.id
+}
+
 output "egress_firewall_arn" {
   value = aws_networkfirewall_firewall.egress.arn
+}
+
+output "worker_network_ready_ids" {
+  description = "Network resource IDs (PrivateLink interface endpoints, S3 gateway endpoint, worker/endpoint SG rules, and services/firewall/NAT routes) required before EKS worker bootstrap and preserved until worker teardown."
+  value = concat(
+    [for k in sort(keys(aws_vpc_endpoint.interface)) : aws_vpc_endpoint.interface[k].id],
+    [
+      aws_vpc_endpoint.s3.id,
+      aws_security_group_rule.vpc_endpoints_ingress_from_k8s_workers.id,
+      aws_security_group_rule.k8s_self_ingress.id,
+      aws_security_group_rule.k8s_self_egress.id,
+      aws_security_group_rule.k8s_egress_postgres.id,
+      aws_security_group_rule.k8s_egress_cloudhsm.id,
+      aws_security_group_rule.k8s_egress_luna_hsm.id,
+      aws_security_group_rule.k8s_egress_dns_udp.id,
+      aws_security_group_rule.k8s_egress_dns_tcp.id,
+      aws_security_group_rule.k8s_egress_https.id,
+    ],
+    aws_route_table_association.services[*].id,
+    aws_route.services_to_firewall[*].id,
+    aws_route_table_association.firewall[*].id,
+    aws_route.firewall_to_nat[*].id,
+    aws_route_table_association.nat[*].id,
+    aws_route.nat_to_igw[*].id,
+    aws_route.nat_return_to_firewall[*].id,
+  )
 }

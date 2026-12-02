@@ -96,6 +96,7 @@ internal interface PidPersistence {
     fun findByPoaRefreshTokenDigest(digest: String): Transaction?
     fun findByPoaAccessToken(accessToken: String): Transaction?
     fun reserveStatus(transaction: Transaction, configuration: PidConfiguration, random: SecureRandom): StatusIndexAllocation
+    fun reserveBatchStatuses(transaction: Transaction, configuration: PidConfiguration, count: Int, random: SecureRandom): List<StatusIndexAllocation>
     fun statusSlots(runId: String, configuration: PidConfiguration): StatusListSlots
     fun rejectPartial(expected: Transaction): PersistenceOutcome
     fun save(
@@ -114,6 +115,13 @@ internal interface PidPersistence {
         artifactDigests: Set<String>,
         premises: CommitPremises,
         statusIndex: StatusIndexAllocation? = null,
+    ): PersistenceOutcome
+    fun commitBatchCredentials(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndices: List<StatusIndexAllocation>,
     ): PersistenceOutcome
     fun receipt(idempotencyKey: String): StoredReceipt?
     fun activateAtomically(
@@ -150,6 +158,12 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
     fun findByPoaAccessToken(accessToken: String): Transaction? = persistence.findByPoaAccessToken(accessToken)
     internal fun reserveStatus(transaction: Transaction, configuration: PidConfiguration, random: SecureRandom): StatusIndexAllocation =
         persistence.reserveStatus(transaction, configuration, random)
+    internal fun reserveBatchStatuses(
+        transaction: Transaction,
+        configuration: PidConfiguration,
+        count: Int,
+        random: SecureRandom,
+    ): List<StatusIndexAllocation> = persistence.reserveBatchStatuses(transaction, configuration, count, random)
 
     internal fun rejectPartial(expected: Transaction) {
         if (!expected.hasFirstPidLegOnly()) return
@@ -189,6 +203,19 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
         statusIndex: StatusIndexAllocation? = null,
     ): Boolean {
         val outcome = persistence.commitCredential(transaction, nonce, artifactDigests, premises, statusIndex)
+        if (outcome == PersistenceOutcome.STATUS_INDEX_EXISTS) return false
+        requireApplied(outcome)
+        return true
+    }
+
+    internal fun commitBatchCredentials(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndices: List<StatusIndexAllocation>,
+    ): Boolean {
+        val outcome = persistence.commitBatchCredentials(transaction, nonce, artifactDigests, premises, statusIndices)
         if (outcome == PersistenceOutcome.STATUS_INDEX_EXISTS) return false
         requireApplied(outcome)
         return true
@@ -312,6 +339,34 @@ internal class MemoryPidPersistence(
         }
     }
 
+    @Synchronized override fun reserveBatchStatuses(
+        transaction: Transaction,
+        configuration: PidConfiguration,
+        count: Int,
+        random: SecureRandom,
+    ): List<StatusIndexAllocation> {
+        if (transactions[transaction.issuanceId]?.revision != transaction.revision) throw ProtocolFailure(FailureReason.CONFLICT)
+        var slots = statusSlots(transaction.runId, configuration)
+        var listNumber = slots.listNumber
+        val assignedInList = slots.assigned.toMutableSet()
+        val chosen = mutableListOf<StatusIndexAllocation>()
+        repeat(count) {
+            val nextList = openStatusList(listNumber, assignedInList.size)
+            if (nextList != listNumber) {
+                listNumber = nextList
+                assignedInList.clear()
+            }
+            val uri = pidStatusUri(transaction.runId, configuration, listNumber)
+            val decoys = statusLayouts.getOrPut(uri) {
+                PidStatusLists.newLayout(uri, configuration.statusListType, assignedInList, statusLayoutRandom)
+            }
+            val index = PidStatusLists.reserve(uri, configuration.statusListType, decoys, assignedInList, random::nextInt)
+            assignedInList.add(index)
+            chosen.add(StatusIndexAllocation(transaction.runId, transaction.issuanceId, configuration, index, listNumber, reserved = false))
+        }
+        return chosen
+    }
+
     @Synchronized internal fun statusLayout(uri: String): ByteArray =
         statusLayouts.getValue(uri).copyOf()
 
@@ -403,6 +458,48 @@ internal class MemoryPidPersistence(
             val assigned = currentList?.takeIf { it.number == statusIndex.listNumber }
                 ?: AssignedStatusList(statusIndex.listNumber).also { statusLists[namespace] = it }
             assigned.indices.add(statusIndex.index)
+        }
+        nonces[nonce] = nonceState.copy(used = true, sourceIp = null)
+        persistNext(transaction)
+        commitReplays(premises.replayReservations, premises.clock?.instant() ?: premises.evaluatedAt)
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun commitBatchCredentials(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndices: List<StatusIndexAllocation>,
+    ): PersistenceOutcome {
+        if (statusIndices.isEmpty()) return PersistenceOutcome.STATUS_INDEX_EXISTS
+        if (statusIndices.map { it.listUri to it.index }.distinct().size != statusIndices.size) {
+            return PersistenceOutcome.STATUS_INDEX_EXISTS
+        }
+        for (allocation in statusIndices) {
+            val namespace = allocation.runId to allocation.configuration
+            val currentList = statusLists[namespace]
+            if (currentList != null && currentList.number == allocation.listNumber && allocation.index in currentList.indices) {
+                return PersistenceOutcome.STATUS_INDEX_EXISTS
+            }
+            val decoys = statusLayouts[allocation.listUri]
+            if (decoys != null && decoys[allocation.index] != 0.toByte()) {
+                return PersistenceOutcome.STATUS_INDEX_EXISTS
+            }
+        }
+        if (artifactDigests.any(artifacts::contains)) return PersistenceOutcome.ARTIFACT_EXISTS
+        val nonceState = nonces[nonce] ?: return PersistenceOutcome.NONCE_MISSING
+        if (nonceState.used) return PersistenceOutcome.NONCE_USED
+        if (!premises.evaluatedAt.isBefore(nonceState.expiresAt)) return PersistenceOutcome.NONCE_EXPIRED
+        val current = transactions[transaction.issuanceId] ?: return PersistenceOutcome.ISSUANCE_MISSING
+        if (current.revision != transaction.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        checkPremises(premises)?.let { return it }
+        artifacts.addAll(artifactDigests)
+        for (allocation in statusIndices) {
+            val namespace = allocation.runId to allocation.configuration
+            val assigned = statusLists[namespace]?.takeIf { it.number == allocation.listNumber }
+                ?: AssignedStatusList(allocation.listNumber).also { statusLists[namespace] = it }
+            assigned.indices.add(allocation.index)
         }
         nonces[nonce] = nonceState.copy(used = true, sourceIp = null)
         persistNext(transaction)
@@ -589,7 +686,7 @@ internal class R2dbcPidPersistence(
                 .then(lockStatusList(transaction.runId, configuration))
                 .then(database.sql("""
                     SELECT list_number,status_index FROM pid_status_index_allocation
-                    WHERE run_id=:run AND issuance_id=:id AND configuration=:configuration
+                    WHERE run_id=:run AND issuance_id=:id AND configuration=:configuration AND NOT credential_committed
                 """.trimIndent()).bind("run", transaction.runId).bind("id", transaction.issuanceId)
                     .bind("configuration", configuration.name).map { row, _ ->
                         StatusIndexAllocation(transaction.runId, transaction.issuanceId, configuration,
@@ -604,6 +701,45 @@ internal class R2dbcPidPersistence(
                         }
                     }
                 })
+        }.single().block()!!
+    } catch (failure: IdentifiedConstraint) {
+        if (failure.outcome != PersistenceOutcome.ISSUANCE_MISSING &&
+            failure.outcome != PersistenceOutcome.SNAPSHOT_CHANGED &&
+            failure.outcome != PersistenceOutcome.STATUS_INDEX_EXISTS
+        ) throw failure
+        throw ProtocolFailure(FailureReason.CONFLICT)
+    }
+
+    override fun reserveBatchStatuses(
+        transaction: Transaction,
+        configuration: PidConfiguration,
+        count: Int,
+        random: SecureRandom,
+    ): List<StatusIndexAllocation> = try {
+        transactions.execute {
+            lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
+                .then(lockStatusList(transaction.runId, configuration))
+                .then(readStatusSlots(transaction.runId, configuration))
+                .flatMap { initialSlots ->
+                    fun nextAlloc(
+                        remaining: Int,
+                        listNumber: Int,
+                        assigned: MutableSet<Int>,
+                        acc: MutableList<StatusIndexAllocation>,
+                    ): Mono<List<StatusIndexAllocation>> {
+                        if (remaining == 0) return Mono.just(acc)
+                        val openList = openStatusList(listNumber, assigned.size)
+                        val currentAssigned = if (openList == listNumber) assigned else mutableSetOf()
+                        val uri = pidStatusUri(transaction.runId, configuration, openList)
+                        return statusLayout(transaction.runId, configuration, uri, currentAssigned).flatMap { decoys ->
+                            val index = PidStatusLists.reserve(uri, configuration.statusListType, decoys, currentAssigned, random::nextInt)
+                            currentAssigned.add(index)
+                            acc.add(StatusIndexAllocation(transaction.runId, transaction.issuanceId, configuration, index, openList, reserved = false))
+                            nextAlloc(remaining - 1, openList, currentAssigned, acc)
+                        }
+                    }
+                    nextAlloc(count, initialSlots.listNumber, initialSlots.assigned.toMutableSet(), mutableListOf())
+                }
         }.single().block()!!
     } catch (failure: IdentifiedConstraint) {
         if (failure.outcome != PersistenceOutcome.ISSUANCE_MISSING &&
@@ -752,6 +888,54 @@ internal class R2dbcPidPersistence(
                 .then(insertReplays(premises.replayReservations)).then(inserts)
                 .then(database.sql("UPDATE pid_issuer_nonce SET used=true,source_ip=NULL WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
                 .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
+                .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
+        }
+        if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
+        return outcome
+    }
+
+    override fun commitBatchCredentials(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndices: List<StatusIndexAllocation>,
+    ): PersistenceOutcome {
+        if (statusIndices.isEmpty() || statusIndices.map { it.listUri to it.index }.distinct().size != statusIndices.size) {
+            return PersistenceOutcome.STATUS_INDEX_EXISTS
+        }
+        val outcome = identifiedTransaction {
+            val artifactsAbsent = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+                chain.then(database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
+                    .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one()
+                    .flatMap { exists -> if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty() })
+            }
+            val lockNonce = database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
+                .bind("nonce", nonce).map { row, _ ->
+                    (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
+                }.one()
+                .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_MISSING)))
+                .flatMap { (used, expiresAt) -> when {
+                    used -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_USED))
+                    !premises.evaluatedAt.isBefore(expiresAt) -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_EXPIRED))
+                    else -> Mono.empty()
+                } }
+            val inserts = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+                chain.then(database.sql("INSERT INTO pid_used_issuance_artifact(artifact_digest,issuance_id,committed_at) VALUES(:digest,:id,:at) ON CONFLICT (artifact_digest) DO NOTHING")
+                    .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", clock.instant())
+                    .fetch().rowsUpdated().requireOne(PersistenceOutcome.ARTIFACT_EXISTS))
+            }
+            val statusCommits = statusIndices.fold(Mono.empty<Void>()) { chain, allocation ->
+                chain.then(commitStatusAllocation(allocation))
+            }
+            lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
+                .then(reserve(NegativePremiseReservations.credential(nonce, artifactDigests)))
+                .then(artifactsAbsent).then(lockNonce)
+                .then(guardPremises(premises))
+                .then(statusCommits)
+                .then(insertReplays(premises.replayReservations)).then(inserts)
+                .then(database.sql("UPDATE pid_issuer_nonce SET used=true,source_ip=NULL WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
+                    .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
                 .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
         }
         if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1

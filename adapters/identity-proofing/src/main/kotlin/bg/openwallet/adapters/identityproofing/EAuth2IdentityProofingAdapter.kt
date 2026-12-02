@@ -3,24 +3,33 @@ package bg.openwallet.adapters.identityproofing
 import java.io.StringReader
 import java.io.StringWriter
 import java.net.URI
+import java.security.AlgorithmParameters
 import java.security.Key
 import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECKey
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAKey
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Base64
 import java.util.Collections
 import java.util.Date
-import java.util.concurrent.ConcurrentHashMap
 import javax.xml.XMLConstants
 import javax.xml.crypto.AlgorithmMethod
 import javax.xml.crypto.KeySelector
 import javax.xml.crypto.KeySelectorException
 import javax.xml.crypto.KeySelectorResult
+import javax.xml.crypto.NodeSetData
 import javax.xml.crypto.XMLCryptoContext
 import javax.xml.crypto.dsig.CanonicalizationMethod
 import javax.xml.crypto.dsig.DigestMethod
@@ -71,6 +80,7 @@ data class EAuth2Config(
     val pinnedIdpCertificates: List<X509Certificate>,
     val clockSkew: Duration = Duration.ofSeconds(60),
     val requireLoaHigh: Boolean = true,
+    val maxAuthnAge: Duration = Duration.ofHours(1),
 ) {
     init {
         requireHttpsEndpoint(idpSsoUrl, "idpSsoUrl")
@@ -83,11 +93,20 @@ data class EAuth2Config(
         require(!clockSkew.isNegative && clockSkew <= MAX_CLOCK_SKEW) {
             "clockSkew must be between 0 and $MAX_CLOCK_SKEW"
         }
-        val keyAlg = spSigningKey.algorithm.uppercase()
-        require(keyAlg == "RSA" || keyAlg == "EC") {
-            "Unsupported spSigningKey algorithm '$keyAlg'; expected RSA or EC"
+        require(!maxAuthnAge.isZero && !maxAuthnAge.isNegative) {
+            "maxAuthnAge must be positive"
         }
+        validateSpSigningKey(spSigningKey)
+        pinnedIdpCertificates.forEach(::validateIdpCertKeyAndUsage)
     }
+
+    override fun toString(): String =
+        "EAuth2Config(idpSsoUrl='$idpSsoUrl', idpEntityId='$idpEntityId', spEntityId='$spEntityId', " +
+            "assertionConsumerServiceUrl='$assertionConsumerServiceUrl', requestedServiceOid='$requestedServiceOid', " +
+            "requestedProviderOid='$requestedProviderOid', spSigningKey=[REDACTED], " +
+            "spCertificateSubject='${spCertificate.subjectX500Principal}', " +
+            "pinnedIdpCertificatesCount=${pinnedIdpCertificates.size}, clockSkew=$clockSkew, " +
+            "requireLoaHigh=$requireLoaHigh, maxAuthnAge=$maxAuthnAge)"
 
     companion object {
         private val MAX_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
@@ -104,6 +123,32 @@ data class EAuth2Config(
             }
             require(!uri.host.isNullOrBlank()) { "$fieldName must include a non-blank host" }
             require(uri.userInfo == null) { "$fieldName must not contain embedded credentials" }
+            require(uri.rawQuery == null && uri.rawFragment == null) {
+                "$fieldName must not contain query or fragment"
+            }
+        }
+
+        private fun validateSpSigningKey(key: PrivateKey) {
+            when (key) {
+                is RSAKey -> require(key.modulus.bitLength() >= 2048) {
+                    "spSigningKey RSA modulus must be >= 2048 bits"
+                }
+                is ECKey -> require(EAuth2IdentityProofingAdapter.isApprovedNistEcCurve(key.params)) {
+                    "spSigningKey EC key must use NIST P-256, P-384, or P-521"
+                }
+                else -> throw IllegalArgumentException(
+                    "Unsupported spSigningKey algorithm '${key.algorithm}'; expected RSA or EC",
+                )
+            }
+        }
+
+        private fun validateIdpCertKeyAndUsage(cert: X509Certificate) {
+            cert.keyUsage?.let { ku ->
+                require(ku[0] || ku[1]) {
+                    "Pinned IdP certificate lacks digitalSignature/contentCommitment KeyUsage"
+                }
+            }
+            EAuth2IdentityProofingAdapter.validatePublicKeyStrength(cert.publicKey)
         }
     }
 }
@@ -185,16 +230,16 @@ object BulgarianIdentityValidator {
         if (!trimmed.startsWith("PNO") || trimmed.length < 7 || trimmed[5] != '-') {
             throw EAuth2Exception(
                 "INVALID_PERSON_IDENTIFIER",
-                "Expected PNO<CC>-<identifier> format, got '$trimmed'",
+                "Expected PNO<CC>-<identifier> format",
             )
         }
         val country = trimmed.substring(3, 5)
         if (!country.all { it in 'A'..'Z' }) {
-            throw EAuth2Exception("INVALID_PERSON_IDENTIFIER", "Invalid country code in personIdentifier: '$country'")
+            throw EAuth2Exception("INVALID_PERSON_IDENTIFIER", "Invalid country code in personIdentifier")
         }
         val idValue = trimmed.substring(6)
         if (idValue.isBlank()) {
-            throw EAuth2Exception("INVALID_PERSON_IDENTIFIER", "Empty national identifier in '$trimmed'")
+            throw EAuth2Exception("INVALID_PERSON_IDENTIFIER", "Empty national identifier in personIdentifier")
         }
         if (country == "BG") {
             return when {
@@ -202,7 +247,7 @@ object BulgarianIdentityValidator {
                 isValidLnch(idValue) -> BulgarianPersonIdentifierType.LNCH to idValue
                 else -> throw EAuth2Exception(
                     "INVALID_BG_IDENTIFIER_CHECKSUM",
-                    "Bulgarian personIdentifier '$trimmed' failed both EGN and LNCh validation",
+                    "Bulgarian personIdentifier failed both EGN and LNCh checksum validation",
                 )
             }
         }
@@ -215,18 +260,40 @@ object BulgarianIdentityValidator {
  *
  * Implements:
  * - XMLDSig-signed SAML 2.0 `AuthnRequest` construction with `<egovbga:RequestedService>` extension
- *   and mandatory `http://eidas.europa.eu/LoA/high` authentication context.
+ *   and mandatory `http://eidas.europa.eu/LoA/high` (or substantial when configured) authentication context.
  * - XXE-hardened DOM parsing and XSW-resistant XMLDSig verification strictly against
  *   [EAuth2Config.pinnedIdpCertificates] (never trusting unpinned `<ds:KeyInfo>` certificates).
- * - Strict status, `InResponseTo`, one-time replay, `Issuer`, `Conditions` (`NotBefore`/`NotOnOrAfter`),
- *   `AudienceRestriction`, LoA High enforcement, and Bulgarian EGN/LNCh checksum validation.
+ * - Strict status, `InResponseTo`, mandatory bearer `SubjectConfirmationData`, bounded atomic replay protection,
+ *   `Issuer`, `Conditions` (`NotBefore`/`NotOnOrAfter`), `AudienceRestriction`, LoA enforcement, and Bulgarian
+ *   EGN/LNCh checksum validation.
  */
 class EAuth2IdentityProofingAdapter(
     private val config: EAuth2Config,
 ) {
-    private val seenRequestIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val seenResponseIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val seenAssertionIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val replayLock = Any()
+    private val seenRequestIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
+    private val seenResponseIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
+    private val seenAssertionIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
+
+    private fun createBoundedReplayMap(): LinkedHashMap<String, Instant> =
+        object : LinkedHashMap<String, Instant>(256, 0.75f, false) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Instant>?): Boolean =
+                size > MAX_REPLAY_ENTRIES
+        }
+
+    private fun evictExpiredReplayEntriesLocked(now: Instant) {
+        fun purge(map: LinkedHashMap<String, Instant>) {
+            val iter = map.entries.iterator()
+            while (iter.hasNext()) {
+                if (!now.isBefore(iter.next().value)) {
+                    iter.remove()
+                }
+            }
+        }
+        purge(seenRequestIds)
+        purge(seenResponseIds)
+        purge(seenAssertionIds)
+    }
 
     /**
      * Builds and signs a SAML 2.0 `AuthnRequest` XML document with Bulgarian eAuth 2.0 extensions.
@@ -285,7 +352,7 @@ class EAuth2IdentityProofingAdapter(
         val requestedAuthnContext = doc.createElementNS(SAMLP_NS, "samlp:RequestedAuthnContext")
         requestedAuthnContext.setAttribute("Comparison", "minimum")
         val authnContextClassRef = doc.createElementNS(SAML_NS, "saml:AuthnContextClassRef")
-        authnContextClassRef.textContent = EIDAS_LOA_HIGH
+        authnContextClassRef.textContent = if (config.requireLoaHigh) EIDAS_LOA_HIGH else EIDAS_LOA_SUBSTANTIAL
         requestedAuthnContext.appendChild(authnContextClassRef)
         root.appendChild(requestedAuthnContext)
 
@@ -321,14 +388,23 @@ class EAuth2IdentityProofingAdapter(
         if (samlResponseXml.isBlank()) {
             throw EAuth2Exception("EMPTY_RESPONSE", "SAML response XML must not be blank")
         }
+        if (samlResponseXml.length > MAX_SAML_XML_CHARS) {
+            throw EAuth2Exception(
+                "XML_TOO_LARGE",
+                "SAML response XML length ${samlResponseXml.length} exceeds limit $MAX_SAML_XML_CHARS",
+            )
+        }
         if (expectedInResponseTo.isBlank()) {
             throw EAuth2Exception("INVALID_EXPECTED_REQUEST_ID", "expectedInResponseTo must not be blank")
         }
-        if (seenRequestIds.contains(expectedInResponseTo)) {
-            throw EAuth2Exception(
-                "REPLAY_DETECTED",
-                "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
-            )
+        synchronized(replayLock) {
+            evictExpiredReplayEntriesLocked(now)
+            if (seenRequestIds.containsKey(expectedInResponseTo)) {
+                throw EAuth2Exception(
+                    "REPLAY_DETECTED",
+                    "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
+                )
+            }
         }
 
         val doc = parseHardenedXml(samlResponseXml)
@@ -340,11 +416,11 @@ class EAuth2IdentityProofingAdapter(
             )
         }
 
+        // Fail closed on any duplicate XML ID anywhere in the DOM (XSW protection)
+        scanSamlDomForDuplicateIds(responseEl, mutableSetOf())
+
         val responseId = responseEl.getAttribute("ID").takeIf { it.isNotBlank() }
             ?: throw EAuth2Exception("MISSING_RESPONSE_ID", "samlp:Response missing ID attribute")
-        if (seenResponseIds.contains(responseId)) {
-            throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
-        }
 
         val version = responseEl.getAttribute("Version")
         if (version != "2.0") {
@@ -359,17 +435,21 @@ class EAuth2IdentityProofingAdapter(
             )
         }
 
-        val destination = responseEl.getAttribute("Destination")
-        if (destination.isNotBlank() && destination != config.assertionConsumerServiceUrl) {
+        // HTTP-POST binding requires mandatory Destination matching our configured ACS URL
+        val destination = responseEl.getAttribute("Destination").trim()
+        if (destination.isEmpty() || destination != config.assertionConsumerServiceUrl) {
             throw EAuth2Exception(
                 "DESTINATION_MISMATCH",
-                "Response Destination '$destination' does not match configured ACS URL",
+                "Response Destination '$destination' is missing or does not match configured ACS URL",
             )
         }
 
         // Verify Status == Success
-        val statusEl = directChildElement(responseEl, SAMLP_NS, "Status")
-            ?: throw EAuth2Exception("MISSING_STATUS", "samlp:Response missing samlp:Status")
+        val statuses = directChildElements(responseEl, SAMLP_NS, "Status")
+        if (statuses.size != 1) {
+            throw EAuth2Exception("MISSING_STATUS", "samlp:Response must contain exactly 1 samlp:Status")
+        }
+        val statusEl = statuses.single()
         val statusCodeEl = directChildElement(statusEl, SAMLP_NS, "StatusCode")
             ?: throw EAuth2Exception("MISSING_STATUS_CODE", "samlp:Status missing samlp:StatusCode")
         val statusValue = statusCodeEl.getAttribute("Value")
@@ -395,8 +475,15 @@ class EAuth2IdentityProofingAdapter(
         if (assertionId == responseId) {
             throw EAuth2Exception("DUPLICATE_XML_ID", "Assertion ID must not equal Response ID")
         }
-        if (seenAssertionIds.contains(assertionId)) {
-            throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
+
+        synchronized(replayLock) {
+            evictExpiredReplayEntriesLocked(now)
+            if (seenResponseIds.containsKey(responseId)) {
+                throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
+            }
+            if (seenAssertionIds.containsKey(assertionId)) {
+                throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
+            }
         }
 
         // Register ID attributes ONLY on the validated Response and Assertion elements
@@ -404,18 +491,25 @@ class EAuth2IdentityProofingAdapter(
         assertionEl.setIdAttribute("ID", true)
 
         // Verify XMLDSig strictly against pinned IdP certificates (XSW-resistant)
-        verifyResponseOrAssertionSignature(responseEl, responseId, assertionEl, assertionId, now)
+        val responseSigned = verifyResponseOrAssertionSignature(responseEl, responseId, assertionEl, assertionId, now)
 
         // Verify Issuer(s)
-        val responseIssuer = directChildElement(responseEl, SAML_NS, "Issuer")?.textContent?.trim()
+        val responseIssuers = directChildElements(responseEl, SAML_NS, "Issuer")
+        if (responseIssuers.size > 1) {
+            throw EAuth2Exception("AMBIGUOUS_ISSUER", "samlp:Response must not contain multiple saml:Issuer elements")
+        }
+        val responseIssuer = responseIssuers.singleOrNull()?.textContent?.trim()
         if (responseIssuer != null && responseIssuer != config.idpEntityId) {
             throw EAuth2Exception(
                 "ISSUER_MISMATCH",
                 "Response Issuer '$responseIssuer' does not match configured idpEntityId '${config.idpEntityId}'",
             )
         }
-        val assertionIssuer = directChildElement(assertionEl, SAML_NS, "Issuer")?.textContent?.trim()
-            ?: throw EAuth2Exception("MISSING_ASSERTION_ISSUER", "saml:Assertion missing saml:Issuer")
+        val assertionIssuers = directChildElements(assertionEl, SAML_NS, "Issuer")
+        if (assertionIssuers.size != 1) {
+            throw EAuth2Exception("MISSING_ASSERTION_ISSUER", "saml:Assertion must contain exactly 1 saml:Issuer")
+        }
+        val assertionIssuer = assertionIssuers.single().textContent.trim()
         if (assertionIssuer != config.idpEntityId) {
             throw EAuth2Exception(
                 "ISSUER_MISMATCH",
@@ -423,41 +517,88 @@ class EAuth2IdentityProofingAdapter(
             )
         }
 
-        // Verify SubjectConfirmationData if present
-        directChildElement(assertionEl, SAML_NS, "Subject")?.let { subjectEl ->
-            directChildElement(subjectEl, SAML_NS, "SubjectConfirmation")?.let { scEl ->
-                directChildElement(scEl, SAML_NS, "SubjectConfirmationData")?.let { scdEl ->
-                    val scdInResponseTo = scdEl.getAttribute("InResponseTo")
-                    if (scdInResponseTo.isNotBlank() && scdInResponseTo != expectedInResponseTo) {
-                        throw EAuth2Exception(
-                            "SUBJECT_CONFIRMATION_IN_RESPONSE_TO_MISMATCH",
-                            "SubjectConfirmationData InResponseTo '$scdInResponseTo' != '$expectedInResponseTo'",
-                        )
-                    }
-                    val recipient = scdEl.getAttribute("Recipient")
-                    if (recipient.isNotBlank() && recipient != config.assertionConsumerServiceUrl) {
-                        throw EAuth2Exception(
-                            "SUBJECT_CONFIRMATION_RECIPIENT_MISMATCH",
-                            "SubjectConfirmationData Recipient '$recipient' != ACS URL",
-                        )
-                    }
-                    val scdNotOnOrAfterRaw = scdEl.getAttribute("NotOnOrAfter")
-                    if (scdNotOnOrAfterRaw.isNotBlank()) {
-                        val scdNotOnOrAfter = parseInstant(scdNotOnOrAfterRaw, "SubjectConfirmationData/@NotOnOrAfter")
-                        if (!now.isBefore(scdNotOnOrAfter.plus(config.clockSkew))) {
-                            throw EAuth2Exception(
-                                "SUBJECT_CONFIRMATION_EXPIRED",
-                                "SubjectConfirmationData expired at $scdNotOnOrAfter (now=$now)",
-                            )
-                        }
-                    }
-                }
+        // C-2: Mandatory Subject -> single bearer SubjectConfirmation -> single SubjectConfirmationData
+        //      binding InResponseTo, Recipient, and NotOnOrAfter inside the signed Assertion!
+        val subjects = directChildElements(assertionEl, SAML_NS, "Subject")
+        if (subjects.size != 1) {
+            throw EAuth2Exception("MISSING_SUBJECT", "saml:Assertion must contain exactly 1 saml:Subject")
+        }
+        val subjectEl = subjects.single()
+        val subjectConfs = directChildElements(subjectEl, SAML_NS, "SubjectConfirmation")
+        if (subjectConfs.size != 1) {
+            throw EAuth2Exception(
+                "INVALID_SUBJECT_CONFIRMATION",
+                "saml:Subject must contain exactly 1 bearer saml:SubjectConfirmation, found ${subjectConfs.size}",
+            )
+        }
+        val scEl = subjectConfs.single()
+        val scMethod = scEl.getAttribute("Method").trim()
+        if (scMethod != SAML_CM_BEARER) {
+            throw EAuth2Exception(
+                "INVALID_SUBJECT_CONFIRMATION",
+                "SubjectConfirmation Method must be '$SAML_CM_BEARER', got '$scMethod'",
+            )
+        }
+        val scdElements = directChildElements(scEl, SAML_NS, "SubjectConfirmationData")
+        if (scdElements.size != 1) {
+            throw EAuth2Exception(
+                "MISSING_SUBJECT_CONFIRMATION_DATA",
+                "Bearer SubjectConfirmation must contain exactly 1 SubjectConfirmationData",
+            )
+        }
+        val scdEl = scdElements.single()
+        val scdInResponseTo = scdEl.getAttribute("InResponseTo").trim()
+        if (scdInResponseTo.isEmpty() || scdInResponseTo != expectedInResponseTo) {
+            throw EAuth2Exception(
+                "SUBJECT_CONFIRMATION_IN_RESPONSE_TO_MISMATCH",
+                "SubjectConfirmationData InResponseTo '$scdInResponseTo' is missing or != '$expectedInResponseTo'",
+            )
+        }
+        val scdRecipient = scdEl.getAttribute("Recipient").trim()
+        if (scdRecipient.isEmpty() || scdRecipient != config.assertionConsumerServiceUrl) {
+            throw EAuth2Exception(
+                "SUBJECT_CONFIRMATION_RECIPIENT_MISMATCH",
+                "SubjectConfirmationData Recipient '$scdRecipient' is missing or != ACS URL",
+            )
+        }
+        val scdNotOnOrAfterRaw = scdEl.getAttribute("NotOnOrAfter").takeIf { it.isNotBlank() }
+            ?: throw EAuth2Exception(
+                "MISSING_SUBJECT_CONFIRMATION_NOT_ON_OR_AFTER",
+                "SubjectConfirmationData missing required NotOnOrAfter attribute",
+            )
+        val scdNotOnOrAfter = parseInstant(scdNotOnOrAfterRaw, "SubjectConfirmationData/@NotOnOrAfter")
+        val scdNotBeforeRaw = scdEl.getAttribute("NotBefore").takeIf { it.isNotBlank() }
+        if (scdNotBeforeRaw != null) {
+            val scdNotBefore = parseInstant(scdNotBeforeRaw, "SubjectConfirmationData/@NotBefore")
+            if (!scdNotBefore.isBefore(scdNotOnOrAfter)) {
+                throw EAuth2Exception(
+                    "INVALID_SUBJECT_CONFIRMATION_WINDOW",
+                    "SubjectConfirmationData NotBefore ($scdNotBefore) must precede NotOnOrAfter ($scdNotOnOrAfter)",
+                )
+            }
+            if (now.plus(config.clockSkew).isBefore(scdNotBefore)) {
+                throw EAuth2Exception(
+                    "SUBJECT_CONFIRMATION_NOT_YET_VALID",
+                    "SubjectConfirmationData not valid before $scdNotBefore (now=$now)",
+                )
             }
         }
+        if (!now.isBefore(scdNotOnOrAfter.plus(config.clockSkew))) {
+            throw EAuth2Exception(
+                "SUBJECT_CONFIRMATION_EXPIRED",
+                "SubjectConfirmationData expired at $scdNotOnOrAfter (now=$now)",
+            )
+        }
 
-        // Verify Conditions (NotBefore / NotOnOrAfter + AudienceRestriction)
-        val conditionsEl = directChildElement(assertionEl, SAML_NS, "Conditions")
-            ?: throw EAuth2Exception("MISSING_CONDITIONS", "saml:Assertion missing saml:Conditions")
+        // Verify Conditions (exactly 1, NotBefore / NotOnOrAfter + AudienceRestriction)
+        val conditionsList = directChildElements(assertionEl, SAML_NS, "Conditions")
+        if (conditionsList.size != 1) {
+            throw EAuth2Exception(
+                "MISSING_CONDITIONS",
+                "saml:Assertion must contain exactly 1 saml:Conditions, found ${conditionsList.size}",
+            )
+        }
+        val conditionsEl = conditionsList.single()
         val notBeforeRaw = conditionsEl.getAttribute("NotBefore").takeIf { it.isNotBlank() }
             ?: throw EAuth2Exception("MISSING_NOT_BEFORE", "saml:Conditions missing NotBefore")
         val notOnOrAfterRaw = conditionsEl.getAttribute("NotOnOrAfter").takeIf { it.isNotBlank() }
@@ -478,37 +619,68 @@ class EAuth2IdentityProofingAdapter(
         if (audienceRestrictions.isEmpty()) {
             throw EAuth2Exception("MISSING_AUDIENCE_RESTRICTION", "saml:Conditions missing saml:AudienceRestriction")
         }
-        val audiences = audienceRestrictions.flatMap { ar ->
-            directChildElements(ar, SAML_NS, "Audience").map { it.textContent.trim() }
+        val allRestrictionsSatisfied = audienceRestrictions.all { ar ->
+            directChildElements(ar, SAML_NS, "Audience").any { it.textContent.trim() == config.spEntityId }
         }
-        if (config.spEntityId !in audiences) {
+        if (!allRestrictionsSatisfied) {
+            val foundSets = audienceRestrictions.map { ar ->
+                directChildElements(ar, SAML_NS, "Audience").map { it.textContent.trim() }
+            }
             throw EAuth2Exception(
                 "AUDIENCE_MISMATCH",
-                "Expected Audience '${config.spEntityId}', found $audiences",
+                "Expected Audience '${config.spEntityId}' in every saml:AudienceRestriction, found $foundSets",
             )
         }
 
-        // Verify AuthnStatement & AuthnContextClassRef == eIDAS LoA High
-        val authnStatementEl = directChildElement(assertionEl, SAML_NS, "AuthnStatement")
-            ?: throw EAuth2Exception("MISSING_AUTHN_STATEMENT", "saml:Assertion missing saml:AuthnStatement")
+        // Verify AuthnStatement (exactly 1) & AuthnInstant freshness & LoA
+        val authnStatements = directChildElements(assertionEl, SAML_NS, "AuthnStatement")
+        if (authnStatements.size != 1) {
+            throw EAuth2Exception(
+                "MISSING_AUTHN_STATEMENT",
+                "saml:Assertion must contain exactly 1 saml:AuthnStatement, found ${authnStatements.size}",
+            )
+        }
+        val authnStatementEl = authnStatements.single()
         val authnInstantRaw = authnStatementEl.getAttribute("AuthnInstant").takeIf { it.isNotBlank() }
             ?: throw EAuth2Exception("MISSING_AUTHN_INSTANT", "saml:AuthnStatement missing AuthnInstant")
         val authnInstant = parseInstant(authnInstantRaw, "AuthnStatement/@AuthnInstant")
+        if (authnInstant.isAfter(now.plus(config.clockSkew))) {
+            throw EAuth2Exception(
+                "FUTURE_AUTHN_INSTANT",
+                "AuthnInstant ($authnInstant) is in the future beyond clock skew at $now",
+            )
+        }
+        if (authnInstant.isBefore(now.minus(config.maxAuthnAge).minus(config.clockSkew))) {
+            throw EAuth2Exception(
+                "STALE_AUTHN_INSTANT",
+                "AuthnInstant ($authnInstant) exceeds maximum authentication age ${config.maxAuthnAge}",
+            )
+        }
         val authnContextEl = directChildElement(authnStatementEl, SAML_NS, "AuthnContext")
             ?: throw EAuth2Exception("MISSING_AUTHN_CONTEXT", "saml:AuthnStatement missing saml:AuthnContext")
         val loa = directChildElement(authnContextEl, SAML_NS, "AuthnContextClassRef")?.textContent?.trim()
             ?: throw EAuth2Exception("MISSING_LOA", "saml:AuthnContext missing saml:AuthnContextClassRef")
-        if (config.requireLoaHigh && loa != EIDAS_LOA_HIGH) {
+        val allowedLoas = if (config.requireLoaHigh) {
+            setOf(EIDAS_LOA_HIGH)
+        } else {
+            setOf(EIDAS_LOA_HIGH, EIDAS_LOA_SUBSTANTIAL)
+        }
+        if (loa !in allowedLoas) {
             throw EAuth2Exception(
                 "INSUFFICIENT_LOA",
-                "Required Level of Assurance '$EIDAS_LOA_HIGH', got '$loa'",
+                "Required Level of Assurance in $allowedLoas, got '$loa'",
             )
         }
 
-        // Extract Bulgarian eAuth 2.0 attributes
-        val attributeStatementEl = directChildElement(assertionEl, SAML_NS, "AttributeStatement")
-            ?: throw EAuth2Exception("MISSING_ATTRIBUTE_STATEMENT", "saml:Assertion missing saml:AttributeStatement")
-        val attributes = extractAttributes(attributeStatementEl)
+        // Extract Bulgarian eAuth 2.0 attributes (exactly 1 AttributeStatement, no duplicate critical attributes)
+        val attributeStatements = directChildElements(assertionEl, SAML_NS, "AttributeStatement")
+        if (attributeStatements.size != 1) {
+            throw EAuth2Exception(
+                "MISSING_ATTRIBUTE_STATEMENT",
+                "saml:Assertion must contain exactly 1 saml:AttributeStatement, found ${attributeStatements.size}",
+            )
+        }
+        val attributes = extractAttributes(attributeStatements.single())
 
         val personIdentifierRaw = attributes[ATTR_PERSON_IDENTIFIER]?.takeIf { it.isNotBlank() }
             ?: throw EAuth2Exception("MISSING_PERSON_IDENTIFIER", "Missing required attribute $ATTR_PERSON_IDENTIFIER")
@@ -521,29 +693,42 @@ class EAuth2IdentityProofingAdapter(
             try {
                 LocalDate.parse(rawDob)
             } catch (ex: DateTimeParseException) {
-                throw EAuth2Exception("INVALID_DATE_OF_BIRTH", "Invalid dateOfBirth '$rawDob'", ex)
+                throw EAuth2Exception("INVALID_DATE_OF_BIRTH", "Invalid dateOfBirth format", ex)
             }
         }
         val email = attributes[ATTR_EMAIL]?.takeIf { it.isNotBlank() }
 
-        // Atomically record replay-protection tokens after full cryptographic & semantic validation
-        if (!seenRequestIds.add(expectedInResponseTo)) {
-            throw EAuth2Exception(
-                "REPLAY_DETECTED",
-                "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
-            )
+        // Atomically check-and-insert all 3 replay-protection tokens under replayLock
+        val replayExpiry = maxOf(
+            maxOf(notOnOrAfter, scdNotOnOrAfter).plus(config.clockSkew),
+            now.plus(Duration.ofHours(1)),
+        )
+        synchronized(replayLock) {
+            evictExpiredReplayEntriesLocked(now)
+            if (seenRequestIds.containsKey(expectedInResponseTo)) {
+                throw EAuth2Exception(
+                    "REPLAY_DETECTED",
+                    "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
+                )
+            }
+            if (seenResponseIds.containsKey(responseId)) {
+                throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
+            }
+            if (seenAssertionIds.containsKey(assertionId)) {
+                throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
+            }
+            seenRequestIds[expectedInResponseTo] = replayExpiry
+            seenResponseIds[responseId] = replayExpiry
+            seenAssertionIds[assertionId] = replayExpiry
         }
-        if (!seenResponseIds.add(responseId)) {
-            throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
-        }
-        if (!seenAssertionIds.add(assertionId)) {
-            throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
-        }
+
+        // Bind inResponseTo from signed SubjectConfirmationData (which equals validated Response/@InResponseTo)
+        val verifiedInResponseTo = if (responseSigned) inResponseTo else scdInResponseTo
 
         return VerifiedEAuthIdentity(
             responseId = responseId,
             assertionId = assertionId,
-            inResponseTo = inResponseTo,
+            inResponseTo = verifiedInResponseTo,
             issuer = assertionIssuer,
             levelOfAssurance = loa,
             personIdentifierRaw = personIdentifierRaw,
@@ -559,13 +744,37 @@ class EAuth2IdentityProofingAdapter(
         )
     }
 
+    private fun scanSamlDomForDuplicateIds(element: Element, seenIds: MutableSet<String>) {
+        val attrs = element.attributes
+        for (i in 0 until attrs.length) {
+            val attr = attrs.item(i)
+            val local = attr.localName ?: attr.nodeName
+            val isIdAttr = (attr.namespaceURI == null && (local == "ID" || local == "Id")) ||
+                (attr.namespaceURI == XMLConstants.XML_NS_URI && local == "id") ||
+                attr.nodeName == "xml:id"
+            if (isIdAttr) {
+                val value = attr.nodeValue?.trim().orEmpty()
+                if (value.isEmpty() || !seenIds.add(value)) {
+                    throw EAuth2Exception("DUPLICATE_XML_ID", "Duplicate or empty XML ID attribute '$value' detected")
+                }
+            }
+        }
+        val children = element.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child is Element) {
+                scanSamlDomForDuplicateIds(child, seenIds)
+            }
+        }
+    }
+
     private fun verifyResponseOrAssertionSignature(
         responseEl: Element,
         responseId: String,
         assertionEl: Element,
         assertionId: String,
         now: Instant,
-    ) {
+    ): Boolean {
         val responseSigs = directChildElements(responseEl, XMLDSIG_NS, "Signature")
         val assertionSigs = directChildElements(assertionEl, XMLDSIG_NS, "Signature")
         if (responseSigs.size > 1 || assertionSigs.size > 1) {
@@ -573,26 +782,29 @@ class EAuth2IdentityProofingAdapter(
         }
 
         val candidates = buildList {
-            responseSigs.singleOrNull()?.let { add(it to "#$responseId") }
-            assertionSigs.singleOrNull()?.let { add(it to "#$assertionId") }
+            responseSigs.singleOrNull()?.let { add(Triple(it, responseEl, "#$responseId")) }
+            assertionSigs.singleOrNull()?.let { add(Triple(it, assertionEl, "#$assertionId")) }
         }
         if (candidates.isEmpty()) {
             throw EAuth2Exception("MISSING_SIGNATURE", "Neither samlp:Response nor saml:Assertion is signed")
         }
 
         // Every signature present on Response or Assertion must be valid against pinned IdP certs
-        for ((sigElement, expectedRefUri) in candidates) {
+        for ((sigElement, targetElement, expectedRefUri) in candidates) {
             verifySingleXmlSignature(
                 signatureElement = sigElement,
+                expectedTargetElement = targetElement,
                 expectedReferenceUri = expectedRefUri,
                 trustedCertificates = config.pinnedIdpCertificates,
                 now = now,
             )
         }
+        return responseSigs.isNotEmpty()
     }
 
     private fun verifySingleXmlSignature(
         signatureElement: Element,
+        expectedTargetElement: Element,
         expectedReferenceUri: String,
         trustedCertificates: List<X509Certificate>,
         now: Instant,
@@ -602,6 +814,8 @@ class EAuth2IdentityProofingAdapter(
         val validPinnedCerts = trustedCertificates.filter { cert ->
             try {
                 cert.checkValidity(checkDate)
+                cert.keyUsage?.let { ku -> if (!ku[0] && !ku[1]) return@filter false }
+                validatePublicKeyStrength(cert.publicKey)
                 true
             } catch (_: Exception) {
                 false
@@ -614,15 +828,25 @@ class EAuth2IdentityProofingAdapter(
             )
         }
 
+        val expectedId = expectedReferenceUri.removePrefix("#")
         var verified = false
         for (cert in validPinnedCerts) {
             val selector = PinnedKeySelector(cert.publicKey)
             val validateContext = DOMValidateContext(selector, signatureElement)
             validateContext.setProperty("org.jcp.xml.dsig.secureValidation", java.lang.Boolean.TRUE)
+            validateContext.setProperty("javax.xml.crypto.dsig.cacheReference", java.lang.Boolean.TRUE)
             val signature: XMLSignature = try {
                 factory.unmarshalXMLSignature(validateContext)
             } catch (ex: Exception) {
                 throw EAuth2Exception("MALFORMED_SIGNATURE", "Failed to unmarshal XMLDSig signature", ex)
+            }
+
+            val c14nAlg = signature.signedInfo.canonicalizationMethod.algorithm
+            if (c14nAlg !in ALLOWED_SAML_C14N_METHODS) {
+                throw EAuth2Exception(
+                    "DISALLOWED_C14N_ALGORITHM",
+                    "Disallowed XMLDSig CanonicalizationMethod: '$c14nAlg'",
+                )
             }
 
             val sigMethodUri = signature.signedInfo.signatureMethod.algorithm
@@ -654,12 +878,68 @@ class EAuth2IdentityProofingAdapter(
                 )
             }
 
+            // H-5: Strict Reference transforms allowlist (1 enveloped + at most 1 Exclusive C14N)
+            val transformAlgs = ref.transforms.map { it.algorithm }
+            var envelopedCount = 0
+            var c14nCount = 0
+            for (tAlg in transformAlgs) {
+                when {
+                    tAlg == Transform.ENVELOPED -> envelopedCount++
+                    tAlg in ALLOWED_SAML_C14N_METHODS -> c14nCount++
+                    else -> throw EAuth2Exception(
+                        "DISALLOWED_TRANSFORM",
+                        "Disallowed XMLDSig Reference transform: '$tAlg'",
+                    )
+                }
+            }
+            if (envelopedCount != 1 || c14nCount > 1) {
+                throw EAuth2Exception(
+                    "DISALLOWED_TRANSFORM",
+                    "SAML Reference must contain exactly 1 enveloped transform and at most 1 Exclusive C14N transform",
+                )
+            }
+
+            val resolvedTarget = validateContext.getElementById(expectedId)
+                ?: expectedTargetElement.ownerDocument.getElementById(expectedId)
+            if (resolvedTarget !== expectedTargetElement) {
+                throw EAuth2Exception(
+                    "SIGNATURE_TARGET_MISMATCH",
+                    "ID '$expectedId' does not resolve to expected signed element",
+                )
+            }
+
             val isValid = try {
                 signature.validate(validateContext)
             } catch (_: Exception) {
                 false
             }
             if (isValid) {
+                val deref = ref.dereferencedData
+                if (deref !is NodeSetData<*>) {
+                    throw EAuth2Exception(
+                        "SIGNATURE_TARGET_MISMATCH",
+                        "Signature reference did not dereference to a DOM node set",
+                    )
+                }
+                var foundTarget = false
+                val iter = deref.iterator()
+                while (iter.hasNext()) {
+                    val node = iter.next()
+                    if (node === expectedTargetElement) {
+                        foundTarget = true
+                    } else if (node is Element && !isSelfOrDescendantOf(node, expectedTargetElement)) {
+                        throw EAuth2Exception(
+                            "SIGNATURE_TARGET_MISMATCH",
+                            "Signature reference dereferenced an element outside expected signed node",
+                        )
+                    }
+                }
+                if (!foundTarget) {
+                    throw EAuth2Exception(
+                        "SIGNATURE_TARGET_MISMATCH",
+                        "Signature reference did not dereference to expected signed DOM node",
+                    )
+                }
                 verified = true
                 break
             }
@@ -678,8 +958,23 @@ class EAuth2IdentityProofingAdapter(
         for (attrEl in directChildElements(attributeStatementEl, SAML_NS, "Attribute")) {
             val name = attrEl.getAttribute("Name").trim()
             if (name.isEmpty()) continue
-            val valueEl = directChildElement(attrEl, SAML_NS, "AttributeValue") ?: continue
-            result[name] = valueEl.textContent.trim()
+            val valueElements = directChildElements(attrEl, SAML_NS, "AttributeValue")
+            if (valueElements.isEmpty()) continue
+            if (name in SINGLE_VALUED_CRITICAL_ATTRIBUTES) {
+                if (valueElements.size > 1) {
+                    throw EAuth2Exception(
+                        "DUPLICATE_ATTRIBUTE",
+                        "Multiple AttributeValue elements for critical attribute '$name'",
+                    )
+                }
+                if (result.containsKey(name)) {
+                    throw EAuth2Exception(
+                        "DUPLICATE_ATTRIBUTE",
+                        "Duplicate critical SAML attribute '$name'",
+                    )
+                }
+            }
+            result[name] = valueElements.first().textContent.trim()
         }
         return result
     }
@@ -707,6 +1002,7 @@ class EAuth2IdentityProofingAdapter(
 
         const val HTTP_POST_BINDING: String = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"
         const val SAML_STATUS_SUCCESS: String = "urn:oasis:names:tc:SAML:2.0:status:Success"
+        const val SAML_CM_BEARER: String = "urn:oasis:names:tc:SAML:2.0:cm:bearer"
         const val EIDAS_LOA_HIGH: String = "http://eidas.europa.eu/LoA/high"
         const val EIDAS_LOA_SUBSTANTIAL: String = "http://eidas.europa.eu/LoA/substantial"
         const val EIDAS_LOA_LOW: String = "http://eidas.europa.eu/LoA/low"
@@ -718,7 +1014,23 @@ class EAuth2IdentityProofingAdapter(
         const val ATTR_DATE_OF_BIRTH: String = "urn:egov:bg:eauth:2.0:attributes:dateOfBirth"
         const val ATTR_EMAIL: String = "urn:egov:bg:eauth:2.0:attributes:email"
 
+        private const val MAX_SAML_XML_CHARS: Int = 512 * 1024
+        private const val MAX_REPLAY_ENTRIES: Int = 10_000
         private val XML_NCNAME_REGEX = Regex("^[A-Za-z_][A-Za-z0-9._-]{0,127}$")
+
+        private val SINGLE_VALUED_CRITICAL_ATTRIBUTES = setOf(
+            ATTR_PERSON_IDENTIFIER,
+            ATTR_PERSON_NAME,
+            ATTR_LATIN_NAME,
+            ATTR_PERSON_NAME_LATIN,
+            ATTR_DATE_OF_BIRTH,
+            ATTR_EMAIL,
+        )
+
+        private val ALLOWED_SAML_C14N_METHODS = setOf(
+            CanonicalizationMethod.EXCLUSIVE,
+            CanonicalizationMethod.EXCLUSIVE_WITH_COMMENTS,
+        )
 
         private val ALLOWED_SIGNATURE_METHODS = setOf(
             SignatureMethod.RSA_SHA256,
@@ -734,6 +1046,35 @@ class EAuth2IdentityProofingAdapter(
             DigestMethod.SHA384,
             DigestMethod.SHA512,
         )
+
+        private val NIST_P256_SPEC: ECParameterSpec = loadNamedEcCurve("secp256r1")
+        private val NIST_P384_SPEC: ECParameterSpec = loadNamedEcCurve("secp384r1")
+        private val NIST_P521_SPEC: ECParameterSpec = loadNamedEcCurve("secp521r1")
+
+        private fun loadNamedEcCurve(curveName: String): ECParameterSpec =
+            AlgorithmParameters.getInstance("EC").apply {
+                init(ECGenParameterSpec(curveName))
+            }.getParameterSpec(ECParameterSpec::class.java)
+
+        internal fun isApprovedNistEcCurve(spec: ECParameterSpec): Boolean =
+            listOf(NIST_P256_SPEC, NIST_P384_SPEC, NIST_P521_SPEC).any { expected ->
+                spec.curve == expected.curve &&
+                    spec.generator == expected.generator &&
+                    spec.order == expected.order &&
+                    spec.cofactor == expected.cofactor
+            }
+
+        internal fun validatePublicKeyStrength(publicKey: PublicKey) {
+            when (publicKey) {
+                is RSAPublicKey -> require(publicKey.modulus.bitLength() >= 2048) {
+                    "RSA public key must be >= 2048 bits (got ${publicKey.modulus.bitLength()})"
+                }
+                is ECPublicKey -> require(isApprovedNistEcCurve(publicKey.params)) {
+                    "EC public key must use NIST P-256, P-384, or P-521"
+                }
+                else -> throw IllegalArgumentException("Unsupported public key algorithm: ${publicKey.algorithm}")
+            }
+        }
 
         internal fun newHardenedDocumentBuilder(): DocumentBuilder {
             val dbf = DocumentBuilderFactory.newInstance()
@@ -764,9 +1105,17 @@ class EAuth2IdentityProofingAdapter(
             signingCertificate: X509Certificate,
         ) {
             val factory = XMLSignatureFactory.getInstance("DOM")
-            val signatureMethodUri = when (signingKey.algorithm.uppercase()) {
-                "RSA" -> SignatureMethod.RSA_SHA256
-                "EC" -> SignatureMethod.ECDSA_SHA256
+            val signatureMethodUri = when (signingKey) {
+                is RSAKey -> SignatureMethod.RSA_SHA256
+                is ECKey -> when (val bits = signingKey.params.order.bitLength()) {
+                    in 250..260 -> SignatureMethod.ECDSA_SHA256
+                    in 380..390 -> SignatureMethod.ECDSA_SHA384
+                    in 515..530 -> SignatureMethod.ECDSA_SHA512
+                    else -> throw EAuth2Exception(
+                        "UNSUPPORTED_SIGNING_KEY",
+                        "Unsupported EC curve bit length: $bits",
+                    )
+                }
                 else -> throw EAuth2Exception(
                     "UNSUPPORTED_SIGNING_KEY",
                     "Unsupported signing key algorithm: ${signingKey.algorithm}",
@@ -819,9 +1168,9 @@ class EAuth2IdentityProofingAdapter(
         }
 
         private fun parseInstant(raw: String, field: String): Instant = try {
-            Instant.parse(raw.trim())
+            OffsetDateTime.parse(raw.trim()).toInstant()
         } catch (ex: DateTimeParseException) {
-            throw EAuth2Exception("INVALID_TIMESTAMP", "Invalid ISO-8601 instant in $field: '$raw'", ex)
+            throw EAuth2Exception("INVALID_TIMESTAMP", "Invalid ISO-8601 instant in $field", ex)
         }
 
         private fun directChildElements(parent: Element, namespaceUri: String, localName: String): List<Element> {
@@ -838,5 +1187,14 @@ class EAuth2IdentityProofingAdapter(
 
         private fun directChildElement(parent: Element, namespaceUri: String, localName: String): Element? =
             directChildElements(parent, namespaceUri, localName).firstOrNull()
+
+        private fun isSelfOrDescendantOf(node: Node, ancestor: Element): Boolean {
+            var current: Node? = node
+            while (current != null) {
+                if (current === ancestor) return true
+                current = current.parentNode
+            }
+            return false
+        }
     }
 }

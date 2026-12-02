@@ -92,6 +92,7 @@ internal class LiveWalletHttpGateway(
     private data class ActivePresentation(val ref: String, val requestId: String)
     private val presentationLock = Mutex()
     private var activePresentation: ActivePresentation? = null
+    private var activePeerEngagement: WalletOwnedMdocEngagement? = null
     private var disclosureRevision: Long = 0L
     private val activationLock get() = activationStore.lock
     private var inactiveProgress = ActivationProgress(WalletUnitActivationState.INSTALLED)
@@ -1020,8 +1021,19 @@ internal class LiveWalletHttpGateway(
     override suspend fun quarantineHistory(): QuarantineEvidence = unavailable()
     override suspend fun handoff(kind: HandoffKind): HandoffResult = unavailable()
 
-    override suspend fun startPeerHolder(): WalletOwnedMdocEngagement = unavailable()
-    override suspend fun authorizePeerHolder(qrUri: String, trust: PeerTrust, consent: Boolean): Boolean = unavailable()
+    override suspend fun startPeerHolder(): WalletOwnedMdocEngagement = presentationLock.withLock {
+        val engagement = WalletOwnedMdocEngagement.start()
+        activePeerEngagement = engagement
+        engagement
+    }
+    override suspend fun authorizePeerHolder(qrUri: String, trust: PeerTrust, consent: Boolean): Boolean =
+        presentationLock.withLock {
+            val current = activePeerEngagement
+            if (current == null || current.qrUri != qrUri) unavailable()
+            activePeerEngagement = null
+            if (!consent) return@withLock false
+            unavailable()
+        }
     override suspend fun verifyPeer(envelope: ByteArray): Boolean {
         envelope.fill(0)
         unavailable()
@@ -1047,6 +1059,7 @@ internal class LiveWalletHttpGateway(
     override suspend fun clearFullSession() {
         val previous = presentationLock.withLock {
             disclosureRevision++
+            activePeerEngagement = null
             activePresentation.also { activePresentation = null }
         }
         if (previous != null) {

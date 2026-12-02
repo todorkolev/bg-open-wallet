@@ -20,29 +20,55 @@ global:
     tlsMode: verify-full
     tlsMinVersion: "1.3"
     caCertSecretName: bgow-postgres-ca
-    credentialsSecretPrefix: bgow-pg-cred-
-    cidr: 10.40.20.0/24
+    cidrs:
+      - 10.40.20.0/24
+      - 10.40.21.0/24
+      - 10.40.22.0/24
   hsm:
     mode: pkcs11
-    provider: hardware-hsm
+    provider: aws-cloudhsm-v2
     softHsmEnabled: false
     forbidSoftHsm: true
-    pkcs11ConfigConfigMap: bgow-pkcs11-config
-    pkcs11ClientCertSecret: bgow-hsm-mtls-client
-    libraryPath: /opt/hsm/lib/libCryptoki2_64.so
-    clusterCidr: 10.40.30.0/24
-    clusterPort: 1792
+    # Supported certified FIPS 140-3 Level 3 / CC EAL4+ libraries:
+    #   - AWS CloudHSM v2         : /opt/cloudhsm/lib/libcloudhsm_pkcs11.so (ports: [2223, 2224, 2225])
+    #   - Thales Luna Network HSM : /opt/hsm/lib/libCryptoki2_64.so         (ports: [1792])
+    #   - Utimaco SecurityServer  : /opt/hsm/lib/libcs_pkcs11_R3.so         (ports: [3001])
+    #   - Entrust nShield         : /opt/hsm/lib/libcknfast.so              (ports: [9004])
+    libraryPath: /opt/cloudhsm/lib/libcloudhsm_pkcs11.so
+    libraryMountPath: /opt/cloudhsm/lib
+    libraryVolume: null
+    clusterCidrs:
+      - 10.40.30.0/24
+      - 10.40.31.0/24
+      - 10.40.32.0/24
+    clusterPorts:
+      - 2223
+      - 2224
+      - 2225
   networkPolicy:
     enabled: true
     defaultDenyAll: true
     ingressControllerNamespace: ingress-nginx
     ingressControllerPodSelector:
       app.kubernetes.io/name: ingress-nginx
+    monitoringNamespace: monitoring
+    monitoringPodSelector:
+      app.kubernetes.io/name: prometheus
     dnsNamespace: kube-system
     dnsPodSelector:
       k8s-app: kube-dns
+    externalHttpsCidrs:
+      - 0.0.0.0/0
+    externalHttpsExceptCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
   ingress:
     enabled: true
+    manageControllerConfigMap: true
+    controllerNamespace: ingress-nginx
+    controllerConfigMapName: ingress-nginx-controller
     className: nginx
     tlsMinVersion: "1.3"
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
@@ -59,10 +85,16 @@ services:
       repository: wallet-provider
       digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
     hsmAccess: true
+    hsmSlots:
+      - name: wua-ka-signer
+        slotIndex: 2
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: httpGet
+      scheme: HTTP
+      livenessPath: /livez
+      readinessPath: /readyz
     resources:
       requests:
         cpu: 250m
@@ -85,12 +117,16 @@ services:
       tlsSecretName: wallet-provider-tls
     allowedIngressServices:
       - operator-portal
+      - selfcare-portal
+      - incident-orchestration
     egressTargets:
       - service: wallet-unit-services
         port: 8080
       - service: status-service
         port: 8080
       - service: transparency-service
+        port: 8080
+      - service: incident-orchestration
         port: 8080
 
   pid-provider:
@@ -102,10 +138,16 @@ services:
       repository: pid-provider
       digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
     hsmAccess: true
+    hsmSlots:
+      - name: pid-issuer
+        slotIndex: 0
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: httpGet
+      scheme: HTTP
+      livenessPath: /health
+      readinessPath: /health
     resources:
       requests:
         cpu: 250m
@@ -144,10 +186,13 @@ services:
       repository: attestation-provider
       digest: "sha256:3333333333333333333333333333333333333333333333333333333333333333"
     hsmAccess: true
+    hsmSlots:
+      - name: attestation-issuer
+        slotIndex: 1
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 250m
@@ -186,10 +231,16 @@ services:
       repository: trust-publication
       digest: "sha256:4444444444444444444444444444444444444444444444444444444444444444"
     hsmAccess: true
+    hsmSlots:
+      - name: trust-lote-signer
+        slotIndex: 3
     databaseAccess: true
+    egressExternalHttps: true
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: httpGet
+      scheme: HTTP
+      livenessPath: /health
+      readinessPath: /health
     resources:
       requests:
         cpu: 200m
@@ -229,10 +280,13 @@ services:
       repository: status-service
       digest: "sha256:5555555555555555555555555555555555555555555555555555555555555555"
     hsmAccess: true
+    hsmSlots:
+      - name: status-list-signer
+        slotIndex: 6
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 200m
@@ -260,6 +314,7 @@ services:
       - attestation-provider
       - validation-service
       - verifier
+      - incident-orchestration
     egressTargets: []
 
   rp-registry:
@@ -271,10 +326,15 @@ services:
       repository: rp-registry
       digest: "sha256:6666666666666666666666666666666666666666666666666666666666666666"
     hsmAccess: true
+    hsmSlots:
+      - name: rp-access-ca
+        slotIndex: 4
+      - name: rp-registration-ca
+        slotIndex: 5
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 200m
@@ -314,10 +374,11 @@ services:
       repository: validation-service
       digest: "sha256:7777777777777777777777777777777777777777777777777777777777777777"
     hsmAccess: false
+    hsmSlots: []
     databaseAccess: false
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 250m
@@ -358,10 +419,11 @@ services:
       repository: verifier
       digest: "sha256:8888888888888888888888888888888888888888888888888888888888888888"
     hsmAccess: false
+    hsmSlots: []
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 250m
@@ -402,10 +464,13 @@ services:
       repository: transparency-service
       digest: "sha256:9999999999999999999999999999999999999999999999999999999999999999"
     hsmAccess: true
+    hsmSlots:
+      - name: transparency-log
+        slotIndex: 7
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 200m
@@ -444,10 +509,13 @@ services:
       repository: witness-service
       digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     hsmAccess: true
+    hsmSlots:
+      - name: witness-cosigner
+        slotIndex: 8
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 150m
@@ -483,10 +551,11 @@ services:
       repository: catalogue
       digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     hsmAccess: false
+    hsmSlots: []
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 150m
@@ -509,7 +578,6 @@ services:
       tlsSecretName: catalogue-tls
     allowedIngressServices:
       - operator-portal
-      - provider-registry
     egressTargets:
       - service: provider-registry
         port: 8080
@@ -523,10 +591,11 @@ services:
       repository: provider-registry
       digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     hsmAccess: false
+    hsmSlots: []
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 150m
@@ -561,10 +630,14 @@ services:
       repository: operator-portal
       digest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
     hsmAccess: false
+    hsmSlots: []
     databaseAccess: false
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: httpGet
+      scheme: HTTP
+      livenessPath: /healthz
+      readinessPath: /healthz
     resources:
       requests:
         cpu: 200m
@@ -599,6 +672,8 @@ services:
         port: 8080
       - service: provider-registry
         port: 8080
+      - service: incident-orchestration
+        port: 8080
 
   wallet-unit-services:
     enabled: true
@@ -609,10 +684,13 @@ services:
       repository: wallet-unit-services
       digest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
     hsmAccess: true
+    hsmSlots:
+      - name: wua-ka-signer
+        slotIndex: 2
     databaseAccess: true
+    egressExternalHttps: false
     probes:
-      livenessPath: /health/live
-      readinessPath: /health/ready
+      type: tcpSocket
     resources:
       requests:
         cpu: 250m
@@ -640,4 +718,86 @@ services:
       - operator-portal
     egressTargets:
       - service: status-service
+        port: 8080
+
+  incident-orchestration:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: incident-orchestration
+      digest: "sha256:f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+    hsmAccess: false
+    hsmSlots: []
+    databaseAccess: true
+    egressExternalHttps: true
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: false
+      host: ""
+      path: /
+      tlsSecretName: ""
+    allowedIngressServices:
+      - operator-portal
+      - wallet-provider
+    egressTargets:
+      - service: wallet-provider
+        port: 8080
+      - service: status-service
+        port: 8080
+
+  selfcare-portal:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    metricsPort: 9090
+    image:
+      repository: selfcare-portal
+      digest: "sha256:f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+    hsmAccess: false
+    hsmSlots: []
+    databaseAccess: false
+    egressExternalHttps: false
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    pdb:
+      minAvailable: 1
+    ingress:
+      exposed: true
+      host: selfcare.staging.wallet.egov.bg
+      path: /
+      tlsSecretName: selfcare-portal-tls
+    allowedIngressServices: []
+    egressTargets:
+      - service: wallet-provider
         port: 8080

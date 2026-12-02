@@ -13,6 +13,8 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -33,8 +35,20 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.TrustManagerFactory
+import javax.xml.XMLConstants
+import javax.xml.crypto.dsig.CanonicalizationMethod
 import javax.xml.crypto.dsig.DigestMethod
 import javax.xml.crypto.dsig.SignatureMethod
+import javax.xml.crypto.dsig.Transform
+import javax.xml.crypto.dsig.XMLSignatureFactory
+import javax.xml.crypto.dsig.dom.DOMSignContext
+import javax.xml.crypto.dsig.spec.C14NMethodParameterSpec
+import javax.xml.crypto.dsig.spec.TransformParameterSpec
+import javax.xml.crypto.dsig.spec.XPathFilterParameterSpec
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
 
 private val XML_LOTL_TEST_NOW: Instant = Instant.parse("2026-12-01T12:00:00Z")
 private val XML_SERIAL_SEQ = AtomicLong(5000L)
@@ -428,6 +442,176 @@ private fun testXmlTslNegativeSecurityCases() {
     expectXmlRefusal(XmlTslRefusalReason.MISSING_SIGNATURE) {
         EtsiTs119612XmlLotl.verifyXmlTsl(unsignedXml, listOf(trustedCert), now)
     }
+
+    // 8. C-1 Regression: XML Signature Wrapping (XSW) with duplicate Id="ID0001"
+    //    Genuinely sign an inner <TrustServiceStatusList Id="ID0001"> using URI="#ID0001",
+    //    then wrap it inside <ds:Object> of a forged outer <TrustServiceStatusList Id="ID0001">
+    //    with a tampered attacker TSLLocation.
+    val signedInnerById = signXmlTslWithExplicitIdReference(
+        unsignedXmlBytes = unsignedXml,
+        rootId = "ID0001",
+        signerKey = trustedPair.private,
+        signerCert = trustedCert,
+    )
+    // Sanity check: genuine signed document with URI="#ID0001" verifies cleanly
+    val verifiedGenuineIdRef = EtsiTs119612XmlLotl.verifyXmlTsl(signedInnerById, listOf(trustedCert), now)
+    check(verifiedGenuineIdRef.document.schemeInformation.pointersToOtherTsl.single().tslLocation == "https://crc.bg/files/_en/TSL_BG.xml")
+
+    val forgedOuterDoc = doc.copy(
+        schemeInformation = doc.schemeInformation.copy(
+            pointersToOtherTsl = listOf(
+                XmlTslPointer(
+                    tslLocation = "https://attacker.evil.example/FAKE_TSL_BG.xml",
+                    schemeTerritory = "BG",
+                    mimeType = ETSI_TSL_XML_MIME_TYPE,
+                    tslType = LoteListTypes.MEMBER_STATE_LOTE,
+                    certificatesDer = listOf(rogueCert.encoded),
+                ),
+            ),
+        ),
+    )
+    val xswWrappedBytes = buildXswWrappedTsl(
+        forgedOuterXml = EtsiTs119612XmlLotl.buildXmlTsl(forgedOuterDoc, rootId = "ID0001"),
+        genuineSignedInnerXml = signedInnerById,
+    )
+    expectXmlRefusal(XmlTslRefusalReason.INVALID_REFERENCE_COVERAGE) {
+        EtsiTs119612XmlLotl.verifyXmlTsl(xswWrappedBytes, listOf(trustedCert), now)
+    }
+
+    // 9. H-3 Regression: sequence-number rollback & conflicting digest at equal sequence number
+    expectXmlRefusal(XmlTslRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
+        EtsiTs119612XmlLotl.verifyXmlTsl(
+            xmlBytes = signedXml,
+            pinnedSigningCertificates = listOf(trustedCert),
+            now = now,
+            previousSequenceNumber = 401L,
+        )
+    }
+    expectXmlRefusal(XmlTslRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
+        EtsiTs119612XmlLotl.verifyXmlTsl(
+            xmlBytes = signedXml,
+            pinnedSigningCertificates = listOf(trustedCert),
+            now = now,
+            previousSequenceNumber = 400L,
+            previousDigestSha256 = "00".repeat(32),
+        )
+    }
+    // Same sequence number and matching digest succeeds
+    EtsiTs119612XmlLotl.verifyXmlTsl(
+        xmlBytes = signedXml,
+        pinnedSigningCertificates = listOf(trustedCert),
+        now = now,
+        previousSequenceNumber = 400L,
+        previousDigestSha256 = sha256Hex(signedXml),
+    )
+
+    // 10. H-5 Regression: XPath transform on whole-TSL reference is rejected
+    val xpathSignedXml = signXmlTslWithXPathTransform(unsignedXml, trustedPair.private, trustedCert)
+    expectXmlRefusal(XmlTslRefusalReason.UNSUPPORTED_ALGORITHM) {
+        EtsiTs119612XmlLotl.verifyXmlTsl(xpathSignedXml, listOf(trustedCert), now)
+    }
+
+    // 11. Round-2 MEDIUM-2 Regression: non-CA leaf anchor cannot validate a delegated child cert via PKIX
+    val delegatedChildPair = genRsaKeyPair(2048)
+    val delegatedChildCert = issueXmlTestCert(
+        subject = "CN=Delegated Child Under Non-CA Leaf, C=EU",
+        subjectKey = delegatedChildPair,
+        issuerCert = trustedCert,
+        issuerKey = trustedPair,
+        notBefore = now.minus(Duration.ofDays(5)),
+        notAfter = now.plus(Duration.ofDays(90)),
+        isCa = false,
+        sigAlg = "SHA256withRSA",
+    )
+    val delegatedSignedXml = EtsiTs119612XmlLotl.signXmlTsl(
+        unsignedXmlBytes = unsignedXml,
+        signerKey = delegatedChildPair.private,
+        signerCertChain = listOf(delegatedChildCert, trustedCert),
+    )
+    expectXmlRefusal(XmlTslRefusalReason.UNTRUSTED_SIGNER) {
+        EtsiTs119612XmlLotl.verifyXmlTsl(delegatedSignedXml, listOf(trustedCert), now)
+    }
+}
+
+private fun signXmlTslWithExplicitIdReference(
+    unsignedXmlBytes: ByteArray,
+    rootId: String,
+    signerKey: java.security.PrivateKey,
+    signerCert: X509Certificate,
+): ByteArray {
+    val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    val dom = dbf.newDocumentBuilder().parse(ByteArrayInputStream(unsignedXmlBytes))
+    val root = dom.documentElement
+    root.setIdAttribute("Id", true)
+    val factory = XMLSignatureFactory.getInstance("DOM")
+    val transforms = listOf(
+        factory.newTransform(Transform.ENVELOPED, null as TransformParameterSpec?),
+        factory.newTransform(CanonicalizationMethod.EXCLUSIVE, null as TransformParameterSpec?),
+    )
+    val ref = factory.newReference("#$rootId", factory.newDigestMethod(DigestMethod.SHA256, null), transforms, null, null)
+    val signedInfo = factory.newSignedInfo(
+        factory.newCanonicalizationMethod(CanonicalizationMethod.EXCLUSIVE, null as C14NMethodParameterSpec?),
+        factory.newSignatureMethod(SignatureMethod.RSA_SHA256, null),
+        listOf(ref),
+    )
+    val kiFactory = factory.keyInfoFactory
+    val keyInfo = kiFactory.newKeyInfo(listOf(kiFactory.newX509Data(listOf(signerCert))))
+    val signContext = DOMSignContext(signerKey, root).apply { defaultNamespacePrefix = "ds" }
+    factory.newXMLSignature(signedInfo, keyInfo).sign(signContext)
+    return serializeTestDom(dom)
+}
+
+private fun buildXswWrappedTsl(forgedOuterXml: ByteArray, genuineSignedInnerXml: ByteArray): ByteArray {
+    val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    val outerDom = dbf.newDocumentBuilder().parse(ByteArrayInputStream(forgedOuterXml))
+    val innerDom = dbf.newDocumentBuilder().parse(ByteArrayInputStream(genuineSignedInnerXml))
+    val innerRoot = innerDom.documentElement
+    val innerSig = innerRoot.getElementsByTagNameNS(XMLDSIG_NS, "Signature").item(0)
+    // Detach signature from inner, attach signature to outer, and hide genuine inner inside <ds:Object>
+    innerRoot.removeChild(innerSig)
+    val importedSig = outerDom.importNode(innerSig, true)
+    val importedInner = outerDom.importNode(innerRoot, true)
+    val dsObject = outerDom.createElementNS(XMLDSIG_NS, "ds:Object")
+    dsObject.appendChild(importedInner)
+    importedSig.appendChild(dsObject)
+    outerDom.documentElement.appendChild(importedSig)
+    return serializeTestDom(outerDom)
+}
+
+private fun signXmlTslWithXPathTransform(
+    unsignedXmlBytes: ByteArray,
+    signerKey: java.security.PrivateKey,
+    signerCert: X509Certificate,
+): ByteArray {
+    val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    val dom = dbf.newDocumentBuilder().parse(ByteArrayInputStream(unsignedXmlBytes))
+    val root = dom.documentElement
+    val factory = XMLSignatureFactory.getInstance("DOM")
+    val transforms = listOf(
+        factory.newTransform(Transform.ENVELOPED, null as TransformParameterSpec?),
+        factory.newTransform(Transform.XPATH, XPathFilterParameterSpec("not(ancestor-or-self::*[local-name()='OtherTSLPointer'])")),
+        factory.newTransform(CanonicalizationMethod.EXCLUSIVE, null as TransformParameterSpec?),
+    )
+    val ref = factory.newReference("", factory.newDigestMethod(DigestMethod.SHA256, null), transforms, null, null)
+    val signedInfo = factory.newSignedInfo(
+        factory.newCanonicalizationMethod(CanonicalizationMethod.EXCLUSIVE, null as C14NMethodParameterSpec?),
+        factory.newSignatureMethod(SignatureMethod.RSA_SHA256, null),
+        listOf(ref),
+    )
+    val kiFactory = factory.keyInfoFactory
+    val keyInfo = kiFactory.newKeyInfo(listOf(kiFactory.newX509Data(listOf(signerCert))))
+    val signContext = DOMSignContext(signerKey, root).apply { defaultNamespacePrefix = "ds" }
+    factory.newXMLSignature(signedInfo, keyInfo).sign(signContext)
+    return serializeTestDom(dom)
+}
+
+private fun serializeTestDom(doc: org.w3c.dom.Document): ByteArray {
+    val tf = TransformerFactory.newInstance().apply {
+        setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+    }
+    val out = ByteArrayOutputStream()
+    tf.newTransformer().transform(DOMSource(doc), StreamResult(out))
+    return out.toByteArray()
 }
 
 private fun testXmlLotlTls13FetchAndGuards() {
@@ -473,18 +657,51 @@ private fun testXmlLotlTls13FetchAndGuards() {
         val port = server.address.port
         val tls13Client = EtsiTs119612XmlLotl.createTls13HttpClient(sslContext)
         try {
-            // Valid TLS 1.3 fetch
+            // Valid TLS 1.3 fetch with explicit loopback test flag
             val fetched = EtsiTs119612XmlLotl.fetchPublicEuLotl(
                 client = tls13Client,
                 uri = URI("https://127.0.0.1:$port/eu-lotl.xml"),
+                allowLoopbackForTest = true,
             )
             check(fetched.contentEquals(lotlPayload))
+
+            // H-8 SSRF Regression: loopback refused by default (allowLoopbackForTest = false)
+            expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
+                EtsiTs119612XmlLotl.fetchPublicEuLotl(
+                    client = tls13Client,
+                    uri = URI("https://127.0.0.1:$port/eu-lotl.xml"),
+                )
+            }
+            // Private, link-local, CGNAT, IPv6 ULA/NAT64/SIIT/v4-compat/6to4/Teredo/doc, query/fragment rejected
+            for (badUri in listOf(
+                URI("https://169.254.169.254/latest/meta-data/"),
+                URI("https://10.0.0.1/eu-lotl.xml"),
+                URI("https://100.64.0.1/eu-lotl.xml"),
+                URI("https://[fc00::1]/eu-lotl.xml"),
+                URI("https://[64:ff9b::169.254.169.254]/eu-lotl.xml"),
+                URI("https://[::ffff:0:169.254.169.254]/eu-lotl.xml"),
+                URI("https://[::127.0.0.1]/eu-lotl.xml"),
+                URI("https://[2002:a9fe:a9fe::1]/eu-lotl.xml"),
+                URI("https://[2001:0000::1]/eu-lotl.xml"),
+                URI("https://[2001:db8::1]/eu-lotl.xml"),
+                URI("https://127.0.0.1:$port/eu-lotl.xml?foo=bar"),
+                URI("https://127.0.0.1:$port/eu-lotl.xml#frag"),
+            )) {
+                expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
+                    EtsiTs119612XmlLotl.fetchPublicEuLotl(
+                        client = tls13Client,
+                        uri = badUri,
+                        allowLoopbackForTest = false,
+                    )
+                }
+            }
 
             // Plain HTTP rejected fail-closed
             expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
                 EtsiTs119612XmlLotl.fetchPublicEuLotl(
                     client = tls13Client,
                     uri = URI("http://127.0.0.1:$port/eu-lotl.xml"),
+                    allowLoopbackForTest = true,
                 )
             }
 
@@ -494,6 +711,7 @@ private fun testXmlLotlTls13FetchAndGuards() {
                     client = tls13Client,
                     uri = URI("https://127.0.0.1:$port/oversize.xml"),
                     maxResponseBytes = 1024,
+                    allowLoopbackForTest = true,
                 )
             }
         } finally {
@@ -503,17 +721,64 @@ private fun testXmlLotlTls13FetchAndGuards() {
         // HttpClient allowing TLS 1.2 rejected before sending request
         val tls12Client = HttpClient.newBuilder()
             .sslContext(sslContext)
-            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.2", "TLSv1.3") })
+            .sslParameters(
+                SSLParameters().apply {
+                    protocols = arrayOf("TLSv1.2", "TLSv1.3")
+                    endpointIdentificationAlgorithm = "HTTPS"
+                },
+            )
             .build()
         try {
             expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
                 EtsiTs119612XmlLotl.fetchPublicEuLotl(
                     client = tls12Client,
                     uri = URI("https://127.0.0.1:$port/eu-lotl.xml"),
+                    allowLoopbackForTest = true,
                 )
             }
         } finally {
             tls12Client.close()
+        }
+
+        // HttpClient missing HTTPS hostname verification rejected
+        val noHostnameVerifyClient = HttpClient.newBuilder()
+            .sslContext(sslContext)
+            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build()
+        try {
+            expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
+                EtsiTs119612XmlLotl.fetchPublicEuLotl(
+                    client = noHostnameVerifyClient,
+                    uri = URI("https://127.0.0.1:$port/eu-lotl.xml"),
+                    allowLoopbackForTest = true,
+                )
+            }
+        } finally {
+            noHostnameVerifyClient.close()
+        }
+
+        // Round-2 MEDIUM-1: HttpClient with Redirect.NORMAL rejected before sending request
+        val redirectNormalClient = HttpClient.newBuilder()
+            .sslContext(sslContext)
+            .sslParameters(
+                SSLParameters().apply {
+                    protocols = arrayOf("TLSv1.3")
+                    endpointIdentificationAlgorithm = "HTTPS"
+                },
+            )
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build()
+        try {
+            expectXmlRefusal(XmlTslRefusalReason.INSECURE_TRANSPORT) {
+                EtsiTs119612XmlLotl.fetchPublicEuLotl(
+                    client = redirectNormalClient,
+                    uri = URI("https://127.0.0.1:$port/eu-lotl.xml"),
+                    allowLoopbackForTest = true,
+                )
+            }
+        } finally {
+            redirectNormalClient.close()
         }
     } finally {
         server.stop(0)

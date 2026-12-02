@@ -2,6 +2,9 @@
 # Enforces:
 #   - Multi-AZ synchronous standby replication
 #   - Forced TLS 1.3 connections ONLY (rds.force_ssl=1, ssl_min_protocol_version=TLSv1.3)
+#   - pgaudit preloaded via shared_preload_libraries with DDL/role/write auditing
+#   - AWS Secrets Manager KMS-encrypted master user password (zero plaintext password in tfstate)
+#   - Pinned RSA-4096 RDS CA certificate (rds-ca-rsa4096-g1)
 #   - Customer-managed KMS encryption for storage, read replicas, and automated backups
 #   - Zero public accessibility, isolated data subnets only
 
@@ -14,10 +17,6 @@ variable "engine_version" {
 }
 
 variable "instance_class" {
-  type = string
-}
-
-variable "vpc_id" {
   type = string
 }
 
@@ -39,8 +38,13 @@ variable "deletion_protection" {
   default = true
 }
 
+variable "final_snapshot_suffix" {
+  type    = string
+  default = ""
+}
+
 resource "aws_kms_key" "postgres" {
-  description             = "${var.name_prefix} PostgreSQL 18 storage and backup encryption key"
+  description             = "${var.name_prefix} PostgreSQL 18 storage, secret, and backup encryption key"
   deletion_window_in_days = 30
   enable_key_rotation     = true
 }
@@ -58,6 +62,12 @@ resource "aws_db_subnet_group" "this" {
 resource "aws_db_parameter_group" "postgres18_tls13" {
   name   = "${var.name_prefix}-pg18-tls13"
   family = "postgres18"
+
+  parameter {
+    name         = "shared_preload_libraries"
+    value        = "pgaudit"
+    apply_method = "pending-reboot"
+  }
 
   parameter {
     name         = "rds.force_ssl"
@@ -90,10 +100,8 @@ resource "aws_db_parameter_group" "postgres18_tls13" {
   }
 }
 
-resource "random_password" "master" {
-  length           = 32
-  special          = true
-  override_special = "!#%&*()-_=+[]{}<>:?"
+resource "random_id" "final_snapshot" {
+  byte_length = 4
 }
 
 resource "aws_db_instance" "this" {
@@ -111,15 +119,17 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name                = aws_db_subnet_group.this.name
   vpc_security_group_ids              = [var.db_security_group_id]
   parameter_group_name                = aws_db_parameter_group.postgres18_tls13.name
+  ca_cert_identifier                  = "rds-ca-rsa4096-g1"
   username                            = "bgow_admin"
-  password                            = random_password.master.result
+  manage_master_user_password         = true
+  master_user_secret_kms_key_id       = aws_kms_key.postgres.arn
   backup_retention_period             = var.backup_retention_days
   backup_window                       = "01:00-02:00"
   maintenance_window                  = "sun:02:30-sun:03:30"
   copy_tags_to_snapshot               = true
   deletion_protection                 = var.deletion_protection
   skip_final_snapshot                 = false
-  final_snapshot_identifier           = "${var.name_prefix}-postgres-final"
+  final_snapshot_identifier           = var.final_snapshot_suffix != "" ? "${var.name_prefix}-postgres-final-${var.final_snapshot_suffix}" : "${var.name_prefix}-postgres-final-${random_id.final_snapshot.hex}"
   auto_minor_version_upgrade          = false
   iam_database_authentication_enabled = true
   enabled_cloudwatch_logs_exports     = ["postgresql", "upgrade"]
@@ -135,4 +145,8 @@ output "db_arn" {
 
 output "kms_key_arn" {
   value = aws_kms_key.postgres.arn
+}
+
+output "master_user_secret_arn" {
+  value = aws_db_instance.this.master_user_secret[0].secret_arn
 }

@@ -28,7 +28,7 @@ Third-Party Attributions
    Adapted from the EUDI Keycloak client-attestation authenticator and mapper.
 
 2. QR Code Generator Routines
-   File: apps/android-wallet/app/src/main/kotlin/bg/openwallet/synthetic/wallet/EngagementQr.kt
+   File: apps/android-wallet/app/src/main/kotlin/bg/openwallet/wallet/EngagementQr.kt
    Copyright (c) Project Nayuki
    License: MIT (LICENSES/MIT.txt)
    Adapted from https://www.nayuki.io/page/qr-code-generator-library.

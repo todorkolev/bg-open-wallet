@@ -209,52 +209,54 @@ private fun testFcmV1LoopbackAndRs256Jwt(tls: LoopbackTlsContext) {
 
     try {
         val port = server.address.port
-        val sender = FcmV1Sender(
-            FcmV1Config(
-                projectId = "bgow-wallet-prod",
-                serviceAccountEmail = "bgow-push@bgow-prod.iam.gserviceaccount.com",
-                serviceAccountPrivateKey = rsaKp.private as RSAPrivateKey,
-                privateKeyId = "sa-key-01",
-                tokenEndpoint = URI.create("https://127.0.0.1:$port/token"),
-                fcmEndpointBase = URI.create("https://127.0.0.1:$port"),
-                sslContext = tls.clientSslContext,
-                clock = fixedClock,
-            ),
+        val fcmCfg = FcmV1Config(
+            projectId = "bgow-wallet-prod",
+            serviceAccountEmail = "bgow-push@bgow-prod.iam.gserviceaccount.com",
+            serviceAccountPrivateKey = rsaKp.private as RSAPrivateKey,
+            privateKeyId = "sa-key-01",
+            tokenEndpoint = URI.create("https://127.0.0.1:$port/token"),
+            fcmEndpointBase = URI.create("https://127.0.0.1:$port"),
+            sslContext = tls.clientSslContext,
+            clock = fixedClock,
+            allowLoopbackForTest = true,
         )
-        val payload = PrivacySafePayload(
-            eventId = "evt_a1b2c3d4e5f6",
-            eventType = NotificationEventType.CREDENTIAL_ISSUANCE_READY,
-            opaqueCorrelationId = "corr_7f8e9d0c1b2a",
-            timestampEpochSeconds = fixedNow.epochSecond,
-        )
-        val result = sender.send("fcm-opaque-device-token-abc123", payload)
-        check(result.transport == "fcm-v1") { "Unexpected transport: ${result.transport}" }
-        check(result.statusCode == 200) { "Unexpected status: ${result.statusCode}" }
-        check(result.remoteMessageId == "projects/bgow-wallet-prod/messages/msg-987654") {
-            "Unexpected remoteMessageId: ${result.remoteMessageId}"
-        }
-        check(tokenCalls.get() == 1) { "Expected 1 OAuth2 token call, got ${tokenCalls.get()}" }
-        check(sendCalls.get() == 1) { "Expected 1 FCM send call, got ${sendCalls.get()}" }
-        check(capturedPath.get() == "/v1/projects/bgow-wallet-prod/messages:send") {
-            "Unexpected FCM path: ${capturedPath.get()}"
-        }
-        check(capturedAuth.get() == "Bearer ya29.test-fcm-token") {
-            "Unexpected Authorization header: ${capturedAuth.get()}"
-        }
-        check(capturedBody.get().contains("\"event_type\":\"CREDENTIAL_ISSUANCE_READY\"")) {
-            "Payload missing event_type: ${capturedBody.get()}"
-        }
-        check(!capturedBody.get().contains("\"notification\"")) {
-            "FCM payload must be silent data-only without notification block"
-        }
+        check(fcmCfg.toString().contains("serviceAccountPrivateKey=[REDACTED]")) { "FcmV1Config must redact key" }
+        FcmV1Sender(fcmCfg).use { sender ->
+            val payload = PrivacySafePayload(
+                eventId = "evt_a1b2c3d4e5f6",
+                eventType = NotificationEventType.CREDENTIAL_ISSUANCE_READY,
+                opaqueCorrelationId = "corr_7f8e9d0c1b2a",
+                timestampEpochSeconds = fixedNow.epochSecond,
+            )
+            val result = sender.send("fcm-opaque-device-token-abc123", payload)
+            check(result.transport == "fcm-v1") { "Unexpected transport: ${result.transport}" }
+            check(result.statusCode == 200) { "Unexpected status: ${result.statusCode}" }
+            check(result.remoteMessageId == "projects/bgow-wallet-prod/messages/msg-987654") {
+                "Unexpected remoteMessageId: ${result.remoteMessageId}"
+            }
+            check(tokenCalls.get() == 1) { "Expected 1 OAuth2 token call, got ${tokenCalls.get()}" }
+            check(sendCalls.get() == 1) { "Expected 1 FCM send call, got ${sendCalls.get()}" }
+            check(capturedPath.get() == "/v1/projects/bgow-wallet-prod/messages:send") {
+                "Unexpected FCM path: ${capturedPath.get()}"
+            }
+            check(capturedAuth.get() == "Bearer ya29.test-fcm-token") {
+                "Unexpected Authorization header: ${capturedAuth.get()}"
+            }
+            check(capturedBody.get().contains("\"event_type\":\"CREDENTIAL_ISSUANCE_READY\"")) {
+                "Payload missing event_type: ${capturedBody.get()}"
+            }
+            check(!capturedBody.get().contains("\"notification\"")) {
+                "FCM payload must be silent data-only without notification block"
+            }
 
-        // Second send reuses cached OAuth2 access token.
-        sender.send(
-            "fcm-opaque-device-token-abc123",
-            payload.copy(eventId = "evt_f6e5d4c3b2a1", eventType = NotificationEventType.BATCH_REPLENISHMENT_DUE),
-        )
-        check(tokenCalls.get() == 1) { "Expected cached OAuth2 token reuse, got ${tokenCalls.get()} calls" }
-        check(sendCalls.get() == 2) { "Expected 2 FCM send calls, got ${sendCalls.get()}" }
+            // Second send reuses cached OAuth2 access token.
+            sender.send(
+                "fcm-opaque-device-token-abc123",
+                payload.copy(eventId = "evt_f6e5d4c3b2a1", eventType = NotificationEventType.BATCH_REPLENISHMENT_DUE),
+            )
+            check(tokenCalls.get() == 1) { "Expected cached OAuth2 token reuse, got ${tokenCalls.get()} calls" }
+            check(sendCalls.get() == 2) { "Expected 2 FCM send calls, got ${sendCalls.get()}" }
+        }
     } finally {
         server.stop(0)
     }
@@ -271,6 +273,7 @@ private fun testApnsHttp2LoopbackAndEs256Jwt(tls: LoopbackTlsContext) {
     val capturedPushType = AtomicReference<String>()
     val capturedPriority = AtomicReference<String>()
     val capturedBody = AtomicReference<String>()
+    val capturedJwts = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     val server = startTls13LoopbackServer(tls.serverSslContext) { exchange ->
         capturedPath.set(exchange.requestURI.path)
@@ -283,6 +286,7 @@ private fun testApnsHttp2LoopbackAndEs256Jwt(tls: LoopbackTlsContext) {
             ?: error("Missing APNs authorization header")
         check(authHeader.startsWith("bearer ")) { "Expected bearer token, got $authHeader" }
         val jwt = authHeader.removePrefix("bearer ")
+        capturedJwts.add(jwt)
         val (header, claims) = verifyEs256Jwt(jwt, ecKp.public as ECPublicKey)
         check(header == "{\"alg\":\"ES256\",\"kid\":\"KEY1234567\"}") { "Unexpected APNs JWT header: $header" }
         check(claims == "{\"iss\":\"TEAM987654\",\"iat\":${fixedNow.epochSecond}}") {
@@ -294,39 +298,46 @@ private fun testApnsHttp2LoopbackAndEs256Jwt(tls: LoopbackTlsContext) {
 
     try {
         val port = server.address.port
-        val sender = ApnsHttp2Sender(
-            ApnsConfig(
-                teamId = "TEAM987654",
-                keyId = "KEY1234567",
-                bundleTopic = "bg.egov.openwallet",
-                signingKey = ecKp.private as ECPrivateKey,
-                apnsEndpointBase = URI.create("https://127.0.0.1:$port"),
-                sslContext = tls.clientSslContext,
-                clock = fixedClock,
-            ),
+        val apnsCfg = ApnsConfig(
+            teamId = "TEAM987654",
+            keyId = "KEY1234567",
+            bundleTopic = "bg.egov.openwallet",
+            signingKey = ecKp.private as ECPrivateKey,
+            apnsEndpointBase = URI.create("https://127.0.0.1:$port"),
+            sslContext = tls.clientSslContext,
+            clock = fixedClock,
+            allowLoopbackForTest = true,
         )
-        check(sender.httpClient.version() == HttpClient.Version.HTTP_2) {
-            "APNs client must be configured for HTTP/2"
-        }
-        val deviceToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        val payload = PrivacySafePayload(
-            eventId = "evt_apns0001",
-            eventType = NotificationEventType.WALLET_UNIT_ACTION_REQUIRED,
-            opaqueCorrelationId = "corr_apns_9a8b7c6d",
-            timestampEpochSeconds = fixedNow.epochSecond,
-        )
-        val result = sender.send(deviceToken, payload)
-        check(result.transport == "apns-http2") { "Unexpected transport: ${result.transport}" }
-        check(result.statusCode == 200) { "Unexpected APNs status: ${result.statusCode}" }
-        check(capturedPath.get() == "/3/device/$deviceToken") { "Unexpected APNs path: ${capturedPath.get()}" }
-        check(capturedTopic.get() == "bg.egov.openwallet") { "Unexpected apns-topic: ${capturedTopic.get()}" }
-        check(capturedPushType.get() == "background") { "Unexpected apns-push-type: ${capturedPushType.get()}" }
-        check(capturedPriority.get() == "5") { "Unexpected apns-priority: ${capturedPriority.get()}" }
-        check(capturedBody.get().contains("\"content-available\":1")) {
-            "APNs body missing background content-available: ${capturedBody.get()}"
-        }
-        check(capturedBody.get().contains("\"event_type\":\"WALLET_UNIT_ACTION_REQUIRED\"")) {
-            "APNs body missing event_type: ${capturedBody.get()}"
+        check(apnsCfg.toString().contains("signingKey=[REDACTED]")) { "ApnsConfig must redact signingKey" }
+        ApnsHttp2Sender(apnsCfg).use { sender ->
+            check(sender.httpClient.version() == HttpClient.Version.HTTP_2) {
+                "APNs client must be configured for HTTP/2"
+            }
+            val deviceToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            val payload = PrivacySafePayload(
+                eventId = "evt_apns0001",
+                eventType = NotificationEventType.WALLET_UNIT_ACTION_REQUIRED,
+                opaqueCorrelationId = "corr_apns_9a8b7c6d",
+                timestampEpochSeconds = fixedNow.epochSecond,
+            )
+            val result = sender.send(deviceToken, payload)
+            check(result.transport == "apns-http2") { "Unexpected transport: ${result.transport}" }
+            check(result.statusCode == 200) { "Unexpected APNs status: ${result.statusCode}" }
+            check(capturedPath.get() == "/3/device/$deviceToken") { "Unexpected APNs path: ${capturedPath.get()}" }
+            check(capturedTopic.get() == "bg.egov.openwallet") { "Unexpected apns-topic: ${capturedTopic.get()}" }
+            check(capturedPushType.get() == "background") { "Unexpected apns-push-type: ${capturedPushType.get()}" }
+            check(capturedPriority.get() == "5") { "Unexpected apns-priority: ${capturedPriority.get()}" }
+            check(capturedBody.get().contains("\"content-available\":1")) {
+                "APNs body missing background content-available: ${capturedBody.get()}"
+            }
+            check(capturedBody.get().contains("\"event_type\":\"WALLET_UNIT_ACTION_REQUIRED\"")) {
+                "APNs body missing event_type: ${capturedBody.get()}"
+            }
+            // M-5: Second send within 45 min TTL reuses cached APNs provider JWT
+            sender.send(deviceToken, payload.copy(eventId = "evt_apns0002"))
+            check(capturedJwts.size == 2 && capturedJwts[0] == capturedJwts[1]) {
+                "Expected APNs provider JWT caching to reuse identical JWT within 45 min TTL"
+            }
         }
     } finally {
         server.stop(0)
@@ -361,28 +372,29 @@ private fun testSignedWebhookLoopbackAndVerification(tls: LoopbackTlsContext) {
 
     try {
         val port = server.address.port
-        val webhookSender = SignedWebhookSender(
-            SignedWebhookConfig(
-                endpoint = URI.create("https://127.0.0.1:$port/hooks/bgow"),
-                hmacSecret = secret,
-                sslContext = tls.clientSslContext,
-                clock = fixedClock,
-            ),
+        val whCfg = SignedWebhookConfig(
+            endpoint = URI.create("https://127.0.0.1:$port/hooks/bgow"),
+            hmacSecret = secret,
+            sslContext = tls.clientSslContext,
+            clock = fixedClock,
+            allowLoopbackForTest = true,
         )
-        val adapter = NotificationAdapter(webhookSender = webhookSender)
-        val payload = PrivacySafePayload(
-            eventId = "evt_wh_9988aabb",
-            eventType = NotificationEventType.CREDENTIAL_REVOCATION_SYNC,
-            opaqueCorrelationId = "corr_rev_112233aa",
-            timestampEpochSeconds = fixedNow.epochSecond,
-        )
-        val result = adapter.dispatch(NotificationTarget.SignedWebhook, payload)
-        check(result.transport == "signed-webhook") { "Unexpected transport: ${result.transport}" }
-        check(result.statusCode == 202) { "Unexpected webhook status: ${result.statusCode}" }
-        check(result.remoteMessageId == "wh-deliv-42") { "Unexpected deliveryId: ${result.remoteMessageId}" }
-        check(verifiedOnServer.get()) { "Webhook HMAC-SHA256 verification failed on server" }
-        check(capturedBody.get() == payload.toCanonicalJson()) {
-            "Webhook payload mismatch: ${capturedBody.get()}"
+        check(whCfg.toString().contains("hmacSecret=[REDACTED]")) { "SignedWebhookConfig must redact hmacSecret" }
+        NotificationAdapter(webhookSender = SignedWebhookSender(whCfg)).use { adapter ->
+            val payload = PrivacySafePayload(
+                eventId = "evt_wh_9988aabb",
+                eventType = NotificationEventType.CREDENTIAL_REVOCATION_SYNC,
+                opaqueCorrelationId = "corr_rev_112233aa",
+                timestampEpochSeconds = fixedNow.epochSecond,
+            )
+            val result = adapter.dispatch(NotificationTarget.SignedWebhook, payload)
+            check(result.transport == "signed-webhook") { "Unexpected transport: ${result.transport}" }
+            check(result.statusCode == 202) { "Unexpected webhook status: ${result.statusCode}" }
+            check(result.remoteMessageId == "wh-deliv-42") { "Unexpected deliveryId: ${result.remoteMessageId}" }
+            check(verifiedOnServer.get()) { "Webhook HMAC-SHA256 verification failed on server" }
+            check(capturedBody.get() == payload.toCanonicalJson()) {
+                "Webhook payload mismatch: ${capturedBody.get()}"
+            }
         }
     } finally {
         server.stop(0)
@@ -515,7 +527,7 @@ private fun testNegativeHttp4xxAnd5xxFailClosed(tls: LoopbackTlsContext) {
 
     try {
         val port = server.address.port
-        val fcmTokenFail = FcmV1Sender(
+        FcmV1Sender(
             FcmV1Config(
                 projectId = "bgow-fail-401",
                 serviceAccountEmail = "sa@bgow.iam.gserviceaccount.com",
@@ -524,13 +536,15 @@ private fun testNegativeHttp4xxAnd5xxFailClosed(tls: LoopbackTlsContext) {
                 fcmEndpointBase = URI.create("https://127.0.0.1:$port"),
                 sslContext = tls.clientSslContext,
                 clock = fixedClock,
+                allowLoopbackForTest = true,
             ),
-        )
-        assertThrows<NotificationDeliveryException>("FCM 401 token exchange failure") {
-            fcmTokenFail.send("fcm-token-12345678", payload)
+        ).use { fcmTokenFail ->
+            assertThrows<NotificationDeliveryException>("FCM 401 token exchange failure") {
+                fcmTokenFail.send("fcm-token-12345678", payload)
+            }
         }
 
-        val fcmSendFail = FcmV1Sender(
+        FcmV1Sender(
             FcmV1Config(
                 projectId = "bgow-fail-503",
                 serviceAccountEmail = "sa@bgow.iam.gserviceaccount.com",
@@ -539,13 +553,15 @@ private fun testNegativeHttp4xxAnd5xxFailClosed(tls: LoopbackTlsContext) {
                 fcmEndpointBase = URI.create("https://127.0.0.1:$port"),
                 sslContext = tls.clientSslContext,
                 clock = fixedClock,
+                allowLoopbackForTest = true,
             ),
-        )
-        assertThrows<NotificationDeliveryException>("FCM 503 send failure") {
-            fcmSendFail.send("fcm-token-12345678", payload)
+        ).use { fcmSendFail ->
+            assertThrows<NotificationDeliveryException>("FCM 503 send failure") {
+                fcmSendFail.send("fcm-token-12345678", payload)
+            }
         }
 
-        val apnsFail = ApnsHttp2Sender(
+        ApnsHttp2Sender(
             ApnsConfig(
                 teamId = "TEAM987654",
                 keyId = "KEY1234567",
@@ -554,22 +570,150 @@ private fun testNegativeHttp4xxAnd5xxFailClosed(tls: LoopbackTlsContext) {
                 apnsEndpointBase = URI.create("https://127.0.0.1:$port"),
                 sslContext = tls.clientSslContext,
                 clock = fixedClock,
+                allowLoopbackForTest = true,
             ),
-        )
-        assertThrows<NotificationDeliveryException>("APNs 410 Unregistered failure") {
-            apnsFail.send("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", payload)
+        ).use { apnsFail ->
+            assertThrows<NotificationDeliveryException>("APNs 410 Unregistered failure") {
+                apnsFail.send("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", payload)
+            }
         }
 
-        val webhookFail = SignedWebhookSender(
+        SignedWebhookSender(
             SignedWebhookConfig(
                 endpoint = URI.create("https://127.0.0.1:$port/hook-500"),
                 hmacSecret = secret,
                 sslContext = tls.clientSslContext,
                 clock = fixedClock,
+                allowLoopbackForTest = true,
             ),
+        ).use { webhookFail ->
+            assertThrows<NotificationDeliveryException>("Webhook 500 failure") {
+                webhookFail.send(payload)
+            }
+        }
+    } finally {
+        server.stop(0)
+    }
+}
+
+private fun testHardeningH8M5L1Regressions(tls: LoopbackTlsContext) {
+    val rsaKp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, SecureRandom()) }.generateKeyPair()
+    val weakRsaKp = KeyPairGenerator.getInstance("RSA").apply { initialize(1024, SecureRandom()) }.generateKeyPair()
+    val ecP384Kp = KeyPairGenerator.getInstance("EC").apply {
+        initialize(ECGenParameterSpec("secp384r1"), SecureRandom())
+    }.generateKeyPair()
+    val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }
+
+    // H-8 / L-5 / Round-2 HIGH-2: Loopback, private, link-local, CGNAT, ULA, NAT64, SIIT, v4-compat, 6to4, Teredo, doc & query/fragment rejected
+    for (badUri in listOf(
+        URI.create("https://127.0.0.1:8443/hook"),
+        URI.create("https://169.254.169.254/latest/meta-data/"),
+        URI.create("https://10.0.0.1/hook"),
+        URI.create("https://100.64.0.1/hook"),
+        URI.create("https://[fc00::1]/hook"),
+        URI.create("https://[64:ff9b::169.254.169.254]/hook"),
+        URI.create("https://[::ffff:0:169.254.169.254]/hook"),
+        URI.create("https://[::127.0.0.1]/hook"),
+        URI.create("https://[2002:a9fe:a9fe::1]/hook"),
+        URI.create("https://[2001:0000::1]/hook"),
+        URI.create("https://[2001:db8::1]/hook"),
+        URI.create("https://rp.example.bg/hook?x=1"),
+        URI.create("https://rp.example.bg/hook#frag"),
+    )) {
+        assertThrows<NotificationTransportSecurityException>("SSRF/URI refusal for $badUri") {
+            SignedWebhookConfig(endpoint = badUri, hmacSecret = secret)
+        }
+    }
+
+    // M-5: Weak RSA < 2048 rejected in FcmV1Config; non-P-256 EC curve rejected in ApnsConfig
+    assertThrows<IllegalArgumentException>("FCM weak RSA-1024 key") {
+        FcmV1Config(
+            projectId = "bgow-wallet-prod",
+            serviceAccountEmail = "sa@bgow.iam.gserviceaccount.com",
+            serviceAccountPrivateKey = weakRsaKp.private as RSAPrivateKey,
         )
-        assertThrows<NotificationDeliveryException>("Webhook 500 failure") {
-            webhookFail.send(payload)
+    }
+    assertThrows<IllegalArgumentException>("APNs non-P-256 EC key") {
+        ApnsConfig(
+            teamId = "TEAM987654",
+            keyId = "KEY1234567",
+            bundleTopic = "bg.egov.openwallet",
+            signingKey = ecP384Kp.private as ECPrivateKey,
+        )
+    }
+
+    // M-5: PrivacyGuard allows random Base64URL opaque ID containing "Egn" inside alphanumeric run
+    val opaqueWithEgnSubstring = PrivacySafePayload(
+        eventId = "evt_aB3xEgn9kL2mP4qR",
+        eventType = NotificationEventType.CREDENTIAL_ISSUANCE_READY,
+        opaqueCorrelationId = "corr_9zKmEgn7qW2nX5vB",
+        timestampEpochSeconds = 1763203200L,
+    )
+    check(opaqueWithEgnSubstring.eventId == "evt_aB3xEgn9kL2mP4qR")
+
+    // M-5: escapeJson escapes \b, \f, and control chars 0x00..0x1F
+    val escaped = escapeJson("\b\u000C\u0000\u001F")
+    check(escaped == "\\b\\f\\u0000\\u001f") { "Unexpected escaped JSON: $escaped" }
+
+    // L-1: WebhookSignature.verify handles Long.MIN_VALUE / Long.MAX_VALUE without overflow
+    val now = Instant.parse("2026-11-15T11:00:00Z")
+    val body = "{\"event_id\":\"evt_abc12345\"}".toByteArray(StandardCharsets.UTF_8)
+    val minSig = WebhookSignature.sign(secret, Long.MIN_VALUE, body)
+    check(!WebhookSignature.verify(secret, Long.MIN_VALUE, body, minSig, now)) {
+        "Long.MIN_VALUE timestamp must be rejected without overflow"
+    }
+    val maxSig = WebhookSignature.sign(secret, Long.MAX_VALUE, body)
+    check(!WebhookSignature.verify(secret, Long.MAX_VALUE, body, maxSig, now)) {
+        "Long.MAX_VALUE timestamp must be rejected without overflow"
+    }
+
+    // M-5: FCM HTTP 401 invalidates cached token and retries once with refreshed token
+    val tokenCounter = AtomicInteger(0)
+    val sendCounter = AtomicInteger(0)
+    val fixedNow = Instant.parse("2026-11-15T12:30:00Z")
+    val fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC)
+    val server = startTls13LoopbackServer(tls.serverSslContext) { exchange ->
+        when (exchange.requestURI.path) {
+            "/token" -> {
+                val n = tokenCounter.incrementAndGet()
+                // Round-2 LOW-1: huge expires_in (Long.MAX_VALUE) must clamp safely without Instant overflow
+                respond(exchange, 200, "{\"access_token\":\"tok-$n\",\"expires_in\":9223372036854775807}")
+            }
+            else -> {
+                sendCounter.incrementAndGet()
+                val auth = exchange.requestHeaders.getFirst("Authorization")
+                if (auth == "Bearer tok-1") {
+                    respond(exchange, 401, "{\"error\":\"UNAUTHENTICATED\"}")
+                } else {
+                    respond(exchange, 200, "{\"name\":\"projects/bgow-retry/messages/msg-ok\"}")
+                }
+            }
+        }
+    }
+    try {
+        val port = server.address.port
+        FcmV1Sender(
+            FcmV1Config(
+                projectId = "bgow-retry",
+                serviceAccountEmail = "sa@bgow.iam.gserviceaccount.com",
+                serviceAccountPrivateKey = rsaKp.private as RSAPrivateKey,
+                tokenEndpoint = URI.create("https://127.0.0.1:$port/token"),
+                fcmEndpointBase = URI.create("https://127.0.0.1:$port"),
+                sslContext = tls.clientSslContext,
+                clock = fixedClock,
+                allowLoopbackForTest = true,
+            ),
+        ).use { sender ->
+            val payload = PrivacySafePayload(
+                eventId = "evt_retry401a",
+                eventType = NotificationEventType.CREDENTIAL_ISSUANCE_READY,
+                opaqueCorrelationId = "corr_retry401a",
+                timestampEpochSeconds = fixedNow.epochSecond,
+            )
+            val res = sender.send("fcm-device-token-retry", payload)
+            check(res.statusCode == 200)
+            check(tokenCounter.get() == 2) { "Expected 2 token fetches on 401 retry, got ${tokenCounter.get()}" }
+            check(sendCounter.get() == 2) { "Expected 2 send attempts on 401 retry, got ${sendCounter.get()}" }
         }
     } finally {
         server.stop(0)
@@ -584,5 +728,6 @@ fun main() {
     testNegativeZeroPiiEnforcement()
     testNegativeNonHttpsAndHmacTampering()
     testNegativeHttp4xxAnd5xxFailClosed(tls)
+    testHardeningH8M5L1Regressions(tls)
     println("NotificationAdapterTest: ALL PASSED")
 }

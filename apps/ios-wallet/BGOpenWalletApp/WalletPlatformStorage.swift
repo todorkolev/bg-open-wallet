@@ -4,6 +4,18 @@ import IOSWalletCore
 import Security
 
 final class WalletPlatformStorage: DemoWalletStorage {
+    #if PRODUCTION_BUILD
+    private static let storageDirectoryName = "BGOpenWallet"
+    private static let storageAADPrefix = "bg.openwallet.wallet.v1:"
+    private static let keychainService = "bg.openwallet.wallet"
+    private static let keychainAccount = "wallet-storage"
+    #else
+    private static let storageDirectoryName = "SyntheticWallet"
+    private static let storageAADPrefix = "bg.openwallet.demo.v1:"
+    private static let keychainService = "bg.openwallet.synthetic"
+    private static let keychainAccount = "demo-wallet-storage"
+    #endif
+
     private let directory: URL
     private let lock = NSLock()
     private let key: SymmetricKey
@@ -11,7 +23,7 @@ final class WalletPlatformStorage: DemoWalletStorage {
     init() throws {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
-        var destination = root.appendingPathComponent("SyntheticWallet", isDirectory: true)
+        var destination = root.appendingPathComponent(Self.storageDirectoryName, isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true,
                                                 attributes: [.protectionKey: FileProtectionType.complete])
         var storagePolicy = URLResourceValues()
@@ -57,13 +69,13 @@ final class WalletPlatformStorage: DemoWalletStorage {
     }
 
     private func aad(_ partition: DemoWalletPartition) -> Data {
-        Data(("bg.openwallet.demo.v1:" + partition.rawValue).utf8)
+        Data((Self.storageAADPrefix + partition.rawValue).utf8)
     }
 
     private static func keychainKey(in directory: URL) throws -> SymmetricKey {
         let identity: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: "bg.openwallet.synthetic",
-            kSecAttrAccount: "demo-wallet-storage", kSecAttrSynchronizable: false,
+            kSecClass: kSecClassGenericPassword, kSecAttrService: Self.keychainService,
+            kSecAttrAccount: Self.keychainAccount, kSecAttrSynchronizable: false,
         ]
         var lookup = identity
         lookup[kSecReturnData] = true
@@ -119,5 +131,30 @@ final class WalletPlatformCatalogueCheckpoints: CatalogueCheckpointStore {
             ? scopeKey
             : "\(legacy.runID ?? "")|\(legacy.releaseKeyFingerprint ?? "")"
         return [legacyKey: legacy]
+    }
+}
+
+final class WalletPlatformPidBatchPoolStore: PidBatchPoolPersistence, @unchecked Sendable {
+    private let storage: WalletPlatformStorage
+    private let lock = NSLock()
+
+    init(storage: WalletPlatformStorage) {
+        self.storage = storage
+    }
+
+    func load() throws -> PidBatchPoolSnapshot? {
+        try lock.withLock {
+            guard var bytes = try storage.load(.pidBatchPool) else { return nil }
+            defer { bytes.resetBytes(in: bytes.indices) }
+            return try JSONDecoder().decode(PidBatchPoolSnapshot.self, from: bytes)
+        }
+    }
+
+    func save(_ snapshot: PidBatchPoolSnapshot) throws {
+        try lock.withLock {
+            var encoded = try JSONEncoder().encode(snapshot)
+            defer { encoded.resetBytes(in: encoded.indices) }
+            try storage.save(encoded, partition: .pidBatchPool)
+        }
     }
 }

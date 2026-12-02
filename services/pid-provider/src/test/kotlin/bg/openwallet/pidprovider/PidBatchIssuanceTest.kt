@@ -615,6 +615,17 @@ private fun testBatchPidHttpEndpointLoopback() {
             addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(walletRoot))
         }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(walletRootKey.private)),
     )
+    val kaSignerCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(
+            walletRootName, BigInteger.valueOf(22), Date.from(activation.minusSeconds(1800)),
+            Date.from(activation.plusSeconds(50L * 24 * 3600)), X500Name("CN=BGOW Batch HTTP KA Signer"), kaSignerKey.public,
+        ).apply {
+            addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+            addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+            addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(kaSignerKey.public))
+            addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(walletRoot))
+        }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(walletRootKey.private)),
+    )
     val attestationTrust = AttestationSignerTrust(walletRoot, setOf(wiaSignerKey.public), setOf(kaSignerKey.public))
     val statusResolver = AttestationStatusResolver { _, _, _, _ -> attestationExpiry }
     val wiaStatusUri = CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1")
@@ -627,6 +638,7 @@ private fun testBatchPidHttpEndpointLoopback() {
         kaStatusUri,
         attestationExpiry,
     )
+    val store = PidStateStore(MemoryPidPersistence())
     val service = PidIssuanceService(
         activeRunId = runId,
         walletAuthority = walletRootKey.public,
@@ -640,7 +652,7 @@ private fun testBatchPidHttpEndpointLoopback() {
         sdJwtIssuer = sdJwtIssuer,
         receiptKey = generateP256KeyPair(),
         clock = clock,
-        store = PidStateStore(MemoryPidPersistence()),
+        store = store,
         attestationProfile = profile,
         poaGrantKey = generateP256KeyPair(),
         poaTokenKey = generateP256KeyPair(),
@@ -678,7 +690,15 @@ private fun testBatchPidHttpEndpointLoopback() {
         val port = (context as ReactiveWebServerApplicationContext).webServer!!.port
         val base = URI("http://127.0.0.1:$port")
         var jtiCounter = 0
-        fun nextJti(): String = B64.encodeToString(ByteArray(16) { (it + (++jtiCounter)).toByte() })
+        fun nextJti(): String {
+            val seq = ++jtiCounter
+            val bytes = ByteArray(16)
+            bytes[0] = (seq ushr 24).toByte()
+            bytes[1] = (seq ushr 16).toByte()
+            bytes[2] = (seq ushr 8).toByte()
+            bytes[3] = seq.toByte()
+            return B64.encodeToString(bytes)
+        }
 
         fun send(
             method: String,
@@ -845,34 +865,202 @@ private fun testBatchPidHttpEndpointLoopback() {
 
         val batchEndpoint = service.batchCredentialEndpoint(runId)
 
-        fun postBatch(
-            targetRunId: String = runId,
-            body: ByteArray,
-            headers: Map<String, String> = mapOf(
-                "Content-Type" to "application/json",
-                "Accept" to "application/json",
-                "Authorization" to "DPoP $accessToken",
-                "DPoP" to dpop(service.batchCredentialEndpoint(targetRunId), accessToken),
-                "OAuth-Client-Attestation" to wia,
-            ),
-        ): HttpResponse<ByteArray> = send("POST", "/openid4vci/$targetRunId/pid-batch-credential", body, headers)
-
-        fun batchPayload(configId: String, nonce: String, keys: List<PublicJwk>): ByteArray {
-            val arr = JSON.createArrayNode()
-            keys.forEach { arr.add(it.canonicalNode()) }
-            return JSON.writeValueAsBytes(
+        fun buildKeyAttestation(
+            nonce: String,
+            keys: List<PublicJwk>,
+            signerKey: KeyPair = kaSignerKey,
+            signerCert: X509Certificate = kaSignerCert,
+        ): String {
+            val attested = JSON.createArrayNode()
+            keys.forEach { attested.add(it.canonicalNode()) }
+            return Jose.sign(
                 JSON.createObjectNode()
-                    .put("credential_configuration_id", configId)
+                    .put("alg", "ES256")
+                    .put("typ", CanonicalPidProfile.kaType)
+                    .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(signerCert.encoded))),
+                JSON.createObjectNode()
+                    .set("attested_keys", attested)
+                    .put("certification", CanonicalPidProfile.keyCertificationUri)
+                    .put("exp", now.plusSeconds(600).epochSecond)
+                    .put("iat", now.epochSecond)
+                    .set("key_storage", JSON.createArrayNode().add(CanonicalPidProfile.keyStorage))
+                    .set(
+                        "key_storage_status",
+                        JSON.createObjectNode()
+                            .put("exp", attestationExpiry.epochSecond)
+                            .set(
+                                "status",
+                                JSON.createObjectNode().set(
+                                    "status_list",
+                                    JSON.createObjectNode().put("idx", 11).put("uri", kaStatusUri),
+                                ),
+                            ),
+                    )
                     .put("nonce", nonce)
-                    .set("holder_public_keys", arr),
+                    .set("user_authentication", JSON.createArrayNode().add(CanonicalPidProfile.userAuthentication)),
+                signerKey,
             )
         }
 
-        // 2. Issue batch of 10 single-use mDoc PIDs over HTTP POST /openid4vci/{runId}/pid-batch-credential
+        fun buildProofJwt(
+            holderKeyPair: KeyPair,
+            nonce: String,
+            kaCompact: String?,
+            extraHeader: Pair<String, String>? = null,
+        ): String {
+            val header = JSON.createObjectNode()
+                .put("alg", "ES256")
+                .set("jwk", PublicJwk.fromKey(holderKeyPair.public).canonicalNode())
+                .put("typ", CanonicalPidProfile.credentialProofType)
+            if (kaCompact != null) header.put("key_attestation", kaCompact)
+            if (extraHeader != null) header.put(extraHeader.first, extraHeader.second)
+            val payload = JSON.createObjectNode()
+                .put("aud", CanonicalPidProfile.credentialIssuer)
+                .put("iat", now.epochSecond)
+                .put("nonce", nonce)
+            return Jose.sign(header, payload, holderKeyPair)
+        }
+
+        fun batchProofsPayload(
+            configId: String,
+            nonce: String,
+            keyPairs: List<KeyPair>,
+            kaKeysOverride: List<PublicJwk>? = null,
+            kaSignerKeyOverride: KeyPair = kaSignerKey,
+            kaSignerCertOverride: X509Certificate = kaSignerCert,
+            omitKa: Boolean = false,
+            extraHeader: Pair<String, String>? = null,
+        ): ByteArray {
+            val jwks = keyPairs.map { PublicJwk.fromKey(it.public) }
+            val ka = if (omitKa) null else buildKeyAttestation(nonce, kaKeysOverride ?: jwks, kaSignerKeyOverride, kaSignerCertOverride)
+            val arr = JSON.createArrayNode()
+            keyPairs.forEach { kp -> arr.add(buildProofJwt(kp, nonce, ka, extraHeader)) }
+            return JSON.writeValueAsBytes(
+                JSON.createObjectNode()
+                    .put("credential_configuration_id", configId)
+                    .set("proofs", JSON.createObjectNode().set("jwt", arr)),
+            )
+        }
+
+        fun postBatch(
+            targetRunId: String = runId,
+            body: ByteArray,
+            token: String = accessToken,
+            dpopToken: String = dpop(service.batchCredentialEndpoint(targetRunId), token),
+            wiaHeader: String? = wia,
+            headers: Map<String, String>? = null,
+        ): HttpResponse<ByteArray> {
+            val effectiveHeaders = headers ?: buildMap {
+                put("Content-Type", "application/json")
+                put("Accept", "application/json")
+                put("Authorization", "DPoP $token")
+                put("DPoP", dpopToken)
+                if (wiaHeader != null) put("OAuth-Client-Attestation", wiaHeader)
+            }
+            return send("POST", "/openid4vci/$targetRunId/pid-batch-credential", body, effectiveHeaders)
+        }
+
+        // Helper to mint a fresh authorized access token for negative tests that need a clean transaction
+        fun mintFreshAuthorization(): Pair<String, String> {
+            val freshWiaKey = generateP256KeyPair()
+            val freshWiaJwk = PublicJwk.fromKey(freshWiaKey.public)
+            val freshWia = Jose.sign(
+                JSON.createObjectNode()
+                    .put("alg", "ES256")
+                    .put("typ", CanonicalPidProfile.wiaType)
+                    .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(wiaSignerCert.encoded))),
+                JSON.createObjectNode()
+                    .set(
+                        "client_status",
+                        JSON.createObjectNode()
+                            .put("exp", attestationExpiry.epochSecond)
+                            .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", 7).put("uri", wiaStatusUri))),
+                    )
+                    .set("cnf", JSON.createObjectNode().set("jwk", freshWiaJwk.canonicalNode()))
+                    .put("exp", now.plusSeconds(600).epochSecond)
+                    .put("sub", CanonicalPidProfile.clientId)
+                    .put("wallet_link", CanonicalPidProfile.walletLink)
+                    .put("wallet_name", CanonicalPidProfile.walletName)
+                    .put("wallet_solution_certification_information", CanonicalPidProfile.walletCertificationUri)
+                    .put("wallet_version", "1.0.0-batch-test"),
+                wiaSignerKey,
+            )
+            fun freshWiaPop(): String = Jose.sign(
+                JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalPidProfile.wiaPopType),
+                JSON.createObjectNode()
+                    .put("aud", CanonicalPidProfile.authorizationServerIssuer)
+                    .put("iat", now.epochSecond)
+                    .put("iss", CanonicalPidProfile.clientId)
+                    .put("jti", nextJti()),
+                freshWiaKey,
+            )
+            val v = "batch-http-verifier-" + nextJti()
+            val st = B64.encodeToString(ByteArray(32) { (it + jtiCounter).toByte() })
+            val pRes = send(
+                "POST",
+                "/oauth/$runId/par",
+                formEncode(
+                    linkedMapOf(
+                        "client_id" to CanonicalPidProfile.clientId,
+                        "code_challenge" to sha256B64(v),
+                        "code_challenge_method" to "S256",
+                        "dpop_jkt" to ordinaryDpopJkt,
+                        "proof_of_age_replenishment_dpop_jkt" to poaDpopJkt,
+                        "proof_of_age_replenishment_dpop_proof" to poaDpop(parEndpoint),
+                        "redirect_uri" to CanonicalPidProfile.androidRedirectUri,
+                        "response_type" to "code",
+                        "scope" to listOf(CanonicalPidProfile.mdoc.scope, CanonicalPidProfile.sdJwt.scope, CanonicalPidProfile.proofOfAgeScope).joinToString(" "),
+                        "state" to st,
+                    ),
+                ),
+                mapOf(
+                    "Content-Type" to "application/x-www-form-urlencoded",
+                    "OAuth-Client-Attestation" to freshWia,
+                    "OAuth-Client-Attestation-PoP" to freshWiaPop(),
+                ),
+            )
+            check(pRes.statusCode() == 200)
+            val rUri = JSON.readTree(pRes.body())["request_uri"].asString()
+            val aRes = send(
+                "GET",
+                "/oauth/$runId/authorize?client_id=${URLEncoder.encode(CanonicalPidProfile.clientId, StandardCharsets.UTF_8)}" +
+                    "&proof_of_age_replenishment_consent=granted-consent&request_uri=${URLEncoder.encode(rUri, StandardCharsets.UTF_8)}",
+            )
+            check(aRes.statusCode() == 302)
+            val c = URI(aRes.headers().firstValue("Location").orElseThrow()).rawQuery.split('&').first { it.startsWith("code=") }.substringAfter("code=")
+            val tRes = send(
+                "POST",
+                "/oauth/$runId/token",
+                formEncode(
+                    linkedMapOf(
+                        "client_id" to CanonicalPidProfile.clientId,
+                        "code" to c,
+                        "code_verifier" to v,
+                        "grant_type" to "authorization_code",
+                        "proof_of_age_replenishment_dpop_proof" to poaDpop(tokenEndpoint),
+                        "redirect_uri" to CanonicalPidProfile.androidRedirectUri,
+                    ),
+                ),
+                mapOf(
+                    "Content-Type" to "application/x-www-form-urlencoded",
+                    "OAuth-Client-Attestation" to freshWia,
+                    "OAuth-Client-Attestation-PoP" to freshWiaPop(),
+                    "DPoP" to dpop(tokenEndpoint),
+                ),
+            )
+            check(tRes.statusCode() == 200)
+            return JSON.readTree(tRes.body())["access_token"].asString() to freshWia
+        }
+
+        // 2. Issue batch of 10 single-use mDoc PIDs over HTTP POST with signed proofs.jwt + key_attestation
         val mdocNonce = fetchNonce()
-        val mdocKeys = List(10) { PublicJwk.fromKey(generateP256KeyPair().public) }
-        val mdocRes = postBatch(body = batchPayload("bgow_pid_mdoc", mdocNonce, mdocKeys))
+        val mdocKeyPairs = List(10) { generateP256KeyPair() }
+        val mdocKeys = mdocKeyPairs.map { PublicJwk.fromKey(it.public) }
+        val mdocDpop = dpop(batchEndpoint, accessToken)
+        val mdocRes = postBatch(body = batchProofsPayload("bgow_pid_mdoc", mdocNonce, mdocKeyPairs), dpopToken = mdocDpop)
         check(mdocRes.statusCode() == 200) { "mDoc batch failed: ${mdocRes.statusCode()} ${String(mdocRes.body())}" }
+        // H-2: Nonce MUST be marked used in PidStateStore!
+        check(store.loadNonce(mdocNonce)?.used == true) { "Batch issuance must consume c_nonce in PidStateStore" }
         val mdocBody = JSON.readTree(mdocRes.body())
         check(mdocBody["format"].asString() == "mso_mdoc")
         check(mdocBody["single_use"].asBoolean())
@@ -906,11 +1094,34 @@ private fun testBatchPidHttpEndpointLoopback() {
             check(mso["status"]["status_list"]["uri"].AsString() == statusUri)
         }
 
-        // 3. Issue batch of 10 single-use SD-JWT PIDs over HTTP POST /openid4vci/{runId}/pid-batch-credential
+        // H-2: Replaying the exact same DPoP proof must fail with HTTP 401 invalid_dpop_proof
+        val replayDpopRes = postBatch(
+            body = batchProofsPayload("bgow_pid_sd_jwt", fetchNonce(), listOf(generateP256KeyPair())),
+            dpopToken = mdocDpop,
+        )
+        check(replayDpopRes.statusCode() == 401) { "expected 401 for replayed DPoP, got ${replayDpopRes.statusCode()}" }
+        check(JSON.readTree(replayDpopRes.body())["error"].asString() == "invalid_dpop_proof")
+
+        // H-3: Second mDoc batch on the same access token exceeds per-format quota -> 400
+        val secondMdocBatchRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair())),
+        )
+        check(secondMdocBatchRes.statusCode() == 400) { "expected 400 for duplicate mDoc batch quota, got ${secondMdocBatchRes.statusCode()}" }
+
+        // H-2: Cross-endpoint key reuse: reusing an mDoc batch key in SD-JWT batch -> 400 invalid_proof
+        val reuseCrossFormatRes = postBatch(
+            body = batchProofsPayload("bgow_pid_sd_jwt", fetchNonce(), listOf(mdocKeyPairs[0])),
+        )
+        check(reuseCrossFormatRes.statusCode() == 400) { "expected 400 for cross-batch key reuse, got ${reuseCrossFormatRes.statusCode()}" }
+        check(JSON.readTree(reuseCrossFormatRes.body())["error"].asString() == "invalid_proof")
+
+        // 3. Issue batch of 10 single-use SD-JWT PIDs over HTTP POST with signed proofs.jwt + key_attestation
         val sdNonce = fetchNonce()
-        val sdKeys = List(10) { PublicJwk.fromKey(generateP256KeyPair().public) }
-        val sdRes = postBatch(body = batchPayload("bgow_pid_sd_jwt", sdNonce, sdKeys))
+        val sdKeyPairs = List(10) { generateP256KeyPair() }
+        val sdKeys = sdKeyPairs.map { PublicJwk.fromKey(it.public) }
+        val sdRes = postBatch(body = batchProofsPayload("bgow_pid_sd_jwt", sdNonce, sdKeyPairs))
         check(sdRes.statusCode() == 200) { "SD-JWT batch failed: ${sdRes.statusCode()} ${String(sdRes.body())}" }
+        check(store.loadNonce(sdNonce)?.used == true) { "SD-JWT batch issuance must consume c_nonce in PidStateStore" }
         val sdBody = JSON.readTree(sdRes.body())
         check(sdBody["format"].asString() == "dc+sd-jwt")
         check(sdBody["single_use"].asBoolean())
@@ -928,61 +1139,258 @@ private fun testBatchPidHttpEndpointLoopback() {
             check(PublicJwk.from(jws.payload["cnf"]["jwk"]) == sdKeys[i])
         }
 
-        // 4. Negative HTTP 400 tests
-        // 4a. Duplicate keys in batch -> 400 invalid_proof
-        val dupKey = PublicJwk.fromKey(generateP256KeyPair().public)
-        val dupRes = postBatch(body = batchPayload("bgow_pid_mdoc", fetchNonce(), listOf(dupKey, dupKey)))
-        check(dupRes.statusCode() == 400) { "expected 400 for duplicate keys, got ${dupRes.statusCode()}" }
-        check(JSON.readTree(dupRes.body())["error"].asString() == "invalid_proof")
+        // 4. Negative security regression tests on a fresh authorization (C-2, H-2, H-3, H-4, L-2)
+        val (freshToken, freshWia) = mintFreshAuthorization()
 
-        // 4b. Batch size 0 -> 400 invalid_credential_request
-        val emptyRes = postBatch(body = batchPayload("bgow_pid_mdoc", fetchNonce(), emptyList()))
-        check(emptyRes.statusCode() == 400) { "expected 400 for batch size 0, got ${emptyRes.statusCode()}" }
-        check(JSON.readTree(emptyRes.body())["error"].asString() == "invalid_credential_request")
-
-        // 4c. Batch size 31 -> 400 invalid_credential_request
-        val overRes = postBatch(body = batchPayload("bgow_pid_mdoc", fetchNonce(), List(31) { PublicJwk.fromKey(generateP256KeyPair().public) }))
-        check(overRes.statusCode() == 400) { "expected 400 for batch size 31, got ${overRes.statusCode()}" }
-        check(JSON.readTree(overRes.body())["error"].asString() == "invalid_credential_request")
-
-        // 4d. Invalid runId -> 400 invalid_credential_request
-        val wrongRunId = B64.encodeToString(ByteArray(16) { 0x42 })
-        val wrongRunRes = postBatch(
-            targetRunId = wrongRunId,
-            body = batchPayload("bgow_pid_mdoc", fetchNonce(), listOf(PublicJwk.fromKey(generateP256KeyPair().public))),
-        )
-        check(wrongRunRes.statusCode() == 400) { "expected 400 for wrong runId, got ${wrongRunRes.statusCode()}" }
-        check(JSON.readTree(wrongRunRes.body())["error"].asString() == "invalid_credential_request")
-
-        // 4e. Replayed nonce -> 400 invalid_proof
-        val replayRes = postBatch(body = batchPayload("bgow_pid_mdoc", mdocNonce, listOf(PublicJwk.fromKey(generateP256KeyPair().public))))
-        check(replayRes.statusCode() == 400) { "expected 400 for replayed nonce, got ${replayRes.statusCode()}" }
-        check(JSON.readTree(replayRes.body())["error"].asString() == "invalid_proof")
-
-        // 4f. Unknown field -> 400 invalid_credential_request
-        val extraFieldBody = JSON.writeValueAsBytes(
+        // 4a. C-2: Unsigned holder_public_keys MUST be rejected (400)
+        val unsignedHolderKeysBody = JSON.writeValueAsBytes(
             JSON.createObjectNode()
                 .put("credential_configuration_id", "bgow_pid_mdoc")
                 .put("nonce", fetchNonce())
-                .put("unexpected_field", "boom")
                 .set("holder_public_keys", JSON.createArrayNode().add(PublicJwk.fromKey(generateP256KeyPair().public).canonicalNode())),
         )
-        val extraFieldRes = postBatch(body = extraFieldBody)
-        check(extraFieldRes.statusCode() == 400) { "expected 400 for unknown field, got ${extraFieldRes.statusCode()}" }
-        check(JSON.readTree(extraFieldRes.body())["error"].asString() == "invalid_credential_request")
+        val unsignedHolderKeysRes = postBatch(body = unsignedHolderKeysBody, token = freshToken, wiaHeader = freshWia)
+        check(unsignedHolderKeysRes.statusCode() == 400) { "unsigned holder_public_keys must be rejected" }
 
-        // 4g. Missing OAuth-Client-Attestation header -> 400 invalid_proof
-        val noWiaRes = postBatch(
-            body = batchPayload("bgow_pid_mdoc", fetchNonce(), listOf(PublicJwk.fromKey(generateP256KeyPair().public))),
+        // 4b. C-2: Unsigned proofs.jwk MUST be rejected (400)
+        val unsignedProofsJwkBody = JSON.writeValueAsBytes(
+            JSON.createObjectNode()
+                .put("credential_configuration_id", "bgow_pid_mdoc")
+                .put("nonce", fetchNonce())
+                .set("proofs", JSON.createObjectNode().set("jwk", JSON.createArrayNode().add(PublicJwk.fromKey(generateP256KeyPair().public).canonicalNode()))),
+        )
+        val unsignedProofsJwkRes = postBatch(body = unsignedProofsJwkBody, token = freshToken, wiaHeader = freshWia)
+        check(unsignedProofsJwkRes.statusCode() == 400) { "unsigned proofs.jwk must be rejected" }
+
+        // 4c. C-2: proofs.jwt WITHOUT key_attestation MUST be rejected (400)
+        val noKaRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair()), omitKa = true),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(noKaRes.statusCode() == 400) { "proofs.jwt without key_attestation must be rejected, got ${noKaRes.statusCode()}" }
+
+        // 4d. C-2: proofs.jwt with untrusted/rogue key_attestation signer MUST be rejected (400)
+        val rogueKaKey = generateP256KeyPair()
+        val rogueKaCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+            JcaX509v3CertificateBuilder(
+                walletRootName, BigInteger.valueOf(99), Date.from(activation.minusSeconds(1800)),
+                Date.from(activation.plusSeconds(50L * 24 * 3600)), X500Name("CN=Rogue KA"), rogueKaKey.public,
+            ).apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+                addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+            }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rogueKaKey.private)),
+        )
+        val rogueKaRes = postBatch(
+            body = batchProofsPayload(
+                "bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair()),
+                kaSignerKeyOverride = rogueKaKey, kaSignerCertOverride = rogueKaCert,
+            ),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(rogueKaRes.statusCode() == 400) { "rogue KA signer must be rejected, got ${rogueKaRes.statusCode()}" }
+
+        // 4e. C-2: proofs.jwt where KA attested_keys does not cover all batch keys -> 400
+        val partialKaKeys = listOf(generateP256KeyPair(), generateP256KeyPair())
+        val partialKaRes = postBatch(
+            body = batchProofsPayload(
+                "bgow_pid_mdoc", fetchNonce(), partialKaKeys,
+                kaKeysOverride = listOf(PublicJwk.fromKey(partialKaKeys[0].public)),
+            ),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(partialKaRes.statusCode() == 400) { "partial KA attested_keys must be rejected" }
+
+        // 4f. L-2: Extra unexpected header on proof JWT -> 400
+        val extraHdrRes = postBatch(
+            body = batchProofsPayload(
+                "bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair()),
+                extraHeader = "unexpected_hdr" to "boom",
+            ),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(extraHdrRes.statusCode() == 400) { "extra proof JWT header must be rejected" }
+
+        // 4g. Duplicate keys in batch -> 400 invalid_proof
+        val dupKeyPair = generateP256KeyPair()
+        val dupRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(dupKeyPair, dupKeyPair)),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(dupRes.statusCode() == 400) { "expected 400 for duplicate keys, got ${dupRes.statusCode()}" }
+        check(JSON.readTree(dupRes.body())["error"].asString() == "invalid_proof")
+
+        // 4h. Batch size 0 -> 400 invalid_credential_request
+        val emptyRes = postBatch(
+            body = JSON.writeValueAsBytes(
+                JSON.createObjectNode()
+                    .put("credential_configuration_id", "bgow_pid_mdoc")
+                    .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode())),
+            ),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(emptyRes.statusCode() == 400) { "expected 400 for batch size 0, got ${emptyRes.statusCode()}" }
+        check(JSON.readTree(emptyRes.body())["error"].asString() == "invalid_credential_request")
+
+        // 4i. Batch size 31 -> 400 invalid_credential_request
+        val overRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), List(31) { generateP256KeyPair() }),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(overRes.statusCode() == 400) { "expected 400 for batch size 31, got ${overRes.statusCode()}" }
+        check(JSON.readTree(overRes.body())["error"].asString() == "invalid_credential_request")
+
+        // 4j. Invalid runId -> 400 invalid_credential_request
+        val wrongRunId = B64.encodeToString(ByteArray(16) { 0x42 })
+        val wrongRunRes = postBatch(
+            targetRunId = wrongRunId,
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair())),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(wrongRunRes.statusCode() == 400) { "expected 400 for wrong runId, got ${wrongRunRes.statusCode()}" }
+
+        // 4k. Replayed nonce -> 400 invalid_proof
+        val replayRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", mdocNonce, listOf(generateP256KeyPair())),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(replayRes.statusCode() == 400) { "expected 400 for replayed nonce, got ${replayRes.statusCode()}" }
+        check(JSON.readTree(replayRes.body())["error"].asString() == "invalid_proof")
+
+        // 4l. H-4 + L-2: Invalid access token -> 401 invalid_token (checked BEFORE proof parsing!)
+        val badTokenRes = postBatch(
+            body = JSON.writeValueAsBytes(
+                JSON.createObjectNode()
+                    .put("credential_configuration_id", "bgow_pid_mdoc")
+                    .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add("not-even-a-jwt"))),
+            ),
+            token = "invalid-token-value",
+            wiaHeader = freshWia,
+        )
+        check(badTokenRes.statusCode() == 401) { "expected 401 for bad access token, got ${badTokenRes.statusCode()}" }
+        check(JSON.readTree(badTokenRes.body())["error"].asString() == "invalid_token")
+
+        // 4m. L-2: Missing DPoP header -> 401 invalid_dpop_proof
+        val noDpopRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair())),
             headers = mapOf(
                 "Content-Type" to "application/json",
                 "Accept" to "application/json",
-                "Authorization" to "DPoP $accessToken",
-                "DPoP" to dpop(batchEndpoint, accessToken),
+                "Authorization" to "DPoP $freshToken",
+                "OAuth-Client-Attestation" to freshWia,
             ),
+        )
+        check(noDpopRes.statusCode() == 401) { "expected 401 for missing DPoP, got ${noDpopRes.statusCode()}" }
+        check(JSON.readTree(noDpopRes.body())["error"].asString() == "invalid_dpop_proof")
+
+        // 4n. Missing OAuth-Client-Attestation header -> 400 invalid_proof
+        val noWiaRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair())),
+            token = freshToken,
+            wiaHeader = null,
         )
         check(noWiaRes.statusCode() == 400) { "expected 400 for missing WIA, got ${noWiaRes.statusCode()}" }
         check(JSON.readTree(noWiaRes.body())["error"].asString() == "invalid_proof")
+
+        // 4o. H-3: SUSPENDED PID pair must block batch issuance
+        val suspendedTx = store.findByAccessToken(freshToken)!!
+        suspendedTx.state = PairState.ACTIVE
+        suspendedTx.pairStatus = PairStatus.SUSPENDED
+        store.save(suspendedTx)
+        val suspendedRes = postBatch(
+            body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), listOf(generateP256KeyPair())),
+            token = freshToken,
+            wiaHeader = freshWia,
+        )
+        check(suspendedRes.statusCode() == 400) { "expected 400 for SUSPENDED PID pair, got ${suspendedRes.statusCode()}" }
+
+        // 4p. HIGH-3: TOCTOU — transaction rejected between outer check and synchronized commit MUST NOT issue a batch!
+        var onKaStatusCheck: (() -> Unit)? = null
+        val toctouStore = PidStateStore(MemoryPidPersistence())
+        val toctouService = PidIssuanceService(
+            activeRunId = runId,
+            walletAuthority = walletRootKey.public,
+            pidSource = CanonicalPidSource { issuanceId ->
+                CanonicalPidDecision(
+                    syntheticCanonicalRecord(issuanceId, now.minusSeconds(30), now.minusSeconds(30), now.plusSeconds(20L * 86400)),
+                    null,
+                )
+            },
+            mdocIssuer = mdocIssuer,
+            sdJwtIssuer = sdJwtIssuer,
+            receiptKey = generateP256KeyPair(),
+            clock = clock,
+            store = toctouStore,
+            attestationProfile = profile,
+            poaGrantKey = generateP256KeyPair(),
+            poaTokenKey = generateP256KeyPair(),
+            walletCleanup = WalletCleanup { error("unexpected cleanup") },
+            consentAuthority = PoaConsentAuthority { decision, _ -> sha256Hex(decision.toByteArray(StandardCharsets.UTF_8)) },
+            unitInvalidationAuthority = UnitInvalidationAuthority { _, _ -> error("unexpected invalidation") },
+            attestationSignerTrust = attestationTrust,
+            attestationStatusResolver = AttestationStatusResolver { role, ref, rId, at ->
+                if (role == AttestationSignerRole.KA) onKaStatusCheck?.invoke()
+                statusResolver.requireValid(role, ref, rId, at)
+            },
+            plannedTeardown = teardown,
+        )
+        val toctouTx = Transaction(
+            runId = runId,
+            issuanceId = toctouService.newTransactionId(),
+            wia = wia,
+            wiaDigest = sha256Hex(wia.toByteArray(StandardCharsets.US_ASCII)),
+            wiaJkt = wiaJwk.thumbprint(),
+            dpopJkt = ordinaryDpopJkt,
+            poaDpopJkt = poaDpopJkt,
+            clientId = CanonicalPidProfile.clientId,
+            redirectUri = "https://wallet.bg-open-wallet.test/callback",
+            stateValue = "toctou-state",
+            codeChallenge = "toctou-challenge",
+            requestUri = "urn:ietf:params:oauth:request_uri:toctou",
+            predecessor = null,
+            state = PairState.READY_TO_ISSUE,
+            record = syntheticCanonicalRecord("toctou-rec", now.minusSeconds(30), now.minusSeconds(30), now.plusSeconds(20L * 86400)),
+            accessToken = "toctou-access-token",
+            accessTokenExpiresAt = now.plusSeconds(600),
+            pairStatus = PairStatus.VALID,
+        )
+        toctouStore.create(toctouTx)
+        val toctouNonce = toctouService.nonce(runId, "127.0.0.1").nonce
+        val toctouHolder = generateP256KeyPair()
+        val toctouBody = JSON.readTree(batchProofsPayload("bgow_pid_mdoc", toctouNonce, listOf(toctouHolder)))
+        val toctouProofs = (0 until toctouBody["proofs"]["jwt"].size()).map { toctouBody["proofs"]["jwt"][it].asString() }
+        // Simulate concurrent rejection happening while verifyBatchCredentialProofs runs (before synchronized commit)
+        onKaStatusCheck = {
+            val current = toctouStore.findByAccessToken("toctou-access-token")!!
+            current.state = PairState.REJECTED
+            toctouStore.save(current)
+        }
+        val toctouFailure = try {
+            toctouService.issueBatchCredential(
+                BatchCredentialCommand(
+                    runId = runId,
+                    endpoint = toctouService.batchCredentialEndpoint(runId),
+                    accessToken = "toctou-access-token",
+                    dpop = dpop(toctouService.batchCredentialEndpoint(runId), "toctou-access-token"),
+                    clientAttestation = wia,
+                    configuration = PidConfiguration.MDOC,
+                    proofs = toctouProofs,
+                ),
+            )
+            error("expected ProtocolFailure(CONFLICT) when transaction transitions to REJECTED before commit")
+        } catch (ex: ProtocolFailure) {
+            ex
+        }
+        check(toctouFailure.reason == FailureReason.CONFLICT) { "expected CONFLICT for TOCTOU REJECTED, got ${toctouFailure.reason}" }
+        check(toctouStore.findByAccessToken("toctou-access-token")!!.batchIssuedFormats.isEmpty())
     } finally {
         client.close()
         context.close()

@@ -106,20 +106,30 @@ class WalletShellTest {
         assertEquals("@xml/backup_rules", application.getAttributeNS(android, "fullBackupContent"))
         assertEquals("@xml/data_extraction_rules", application.getAttributeNS(android, "dataExtractionRules"))
         val tools = "http://schemas.android.com/tools"
+        val declaredPermissions = manifest.children("uses-permission")
+            .filter { it.getAttributeNS(tools, "node") != "remove" }
         assertEquals(
             listOf(
                 "android.permission.INTERNET",
                 "android.permission.USE_BIOMETRIC",
                 "android.permission.CAMERA",
                 "android.permission.NFC",
+                "android.permission.BLUETOOTH",
+                "android.permission.BLUETOOTH_ADMIN",
                 "android.permission.BLUETOOTH_SCAN",
                 "android.permission.BLUETOOTH_ADVERTISE",
                 "android.permission.BLUETOOTH_CONNECT",
             ),
-            manifest.children("uses-permission")
-                .filter { it.getAttributeNS(tools, "node") != "remove" }
-                .map { it.getAttributeNS(android, "name") },
+            declaredPermissions.map { it.getAttributeNS(android, "name") },
         )
+        for (legacyPerm in setOf("android.permission.BLUETOOTH", "android.permission.BLUETOOTH_ADMIN")) {
+            val element = declaredPermissions.single { it.getAttributeNS(android, "name") == legacyPerm }
+            assertEquals("30", element.getAttributeNS(android, "maxSdkVersion"))
+        }
+        val features = manifest.children("uses-feature").associate {
+            it.getAttributeNS(android, "name") to it.getAttributeNS(android, "required")
+        }
+        assertEquals("false", features["android.hardware.nfc.hce"])
         assertEquals("false", application.getAttributeNS(android, "usesCleartextTraffic"))
         assertEquals("@xml/network_security_config", application.getAttributeNS(android, "networkSecurityConfig"))
         val network = xml("res/xml/network_security_config.xml")

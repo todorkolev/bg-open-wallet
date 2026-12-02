@@ -303,6 +303,20 @@ internal fun wiaKaEngineKat() {
     check(runCatching {
         WalletAttestationSignerTrust(listOf(chain.leafPair.public.encoded), listOf(chain.leafPair.public.encoded))
     }.exceptionOrNull() is IllegalArgumentException)
+
+    // L-2 regression: negative status_list idx and blank status_list uri must be rejected on both WIA and KA
+    val statusExp = fixture.teardown.plusSeconds(31L * 86_400).epochSecond
+    val negIdxStatus = mapOf("exp" to statusExp, "status" to mapOf("status_list" to mapOf("idx" to -1, "uri" to "https://status.bg-open-wallet.test/oracle")))
+    val blankUriStatus = mapOf("exp" to statusExp, "status" to mapOf("status_list" to mapOf("idx" to 1, "uri" to "   ")))
+    val negIdxWia = sign("oauth-client-attestation+jwt", fixture.wiaPayload + mapOf("client_status" to negIdxStatus), chain.leafPair, chain.leaf)
+    val blankUriWia = sign("oauth-client-attestation+jwt", fixture.wiaPayload + mapOf("client_status" to blankUriStatus), chain.leafPair, chain.leaf)
+    val negIdxKa = sign("key-attestation+jwt", fixture.kaPayload + mapOf("key_storage_status" to negIdxStatus), fixture.kaPair, fixture.kaLeaf)
+    val blankUriKa = sign("key-attestation+jwt", fixture.kaPayload + mapOf("key_storage_status" to blankUriStatus), fixture.kaPair, fixture.kaLeaf)
+    expect(validate(wia = negIdxWia), ValidationOutcome.INVALID, FindingCode.STATUS_LIST_PROFILE)
+    expect(validate(wia = blankUriWia), ValidationOutcome.INVALID, FindingCode.STATUS_LIST_PROFILE)
+    expect(validate(ka = negIdxKa), ValidationOutcome.INVALID, FindingCode.STATUS_LIST_PROFILE)
+    expect(validate(ka = blankUriKa), ValidationOutcome.INVALID, FindingCode.STATUS_LIST_PROFILE)
+
     keyAssurancePolicyKat(fixture)
     println("ATTACKED WIA/KA red=${red.findings.single().code} no_hyphen_ts3_erratum=true " +
         "indeterminate=${unavailableReplayState.findings.single().observation}")
@@ -415,6 +429,50 @@ internal fun poaEngineKat() {
     val red = ValidationService().validate(PoaRequest(context("openid4vci-proof+jwt"), forged, fixture.ka,
         fixture.chain.root.encoded, AUDIENCE, NONCE, 30, OneUseState.FRESH, fixture.signerTrust))
     expect(red, ValidationOutcome.INVALID, FindingCode.NONCE_MISMATCH)
+
+    // MEDIUM-9: PoA engine MUST strictly validate KA key_storage_status (idx < 0, expired, non-object)
+    fun poaWithKeyStorageStatus(statusOverride: Any): PoaRequest {
+        val badKa = Oracle.jws(
+            mapOf("alg" to "ES256", "typ" to "key-attestation+jwt", "x5c" to Oracle.x5c(fixture.kaLeaf)),
+            fixture.kaPayload + mapOf("key_storage_status" to statusOverride),
+            fixture.kaPair,
+        )
+        val hdr = mapOf(
+            "alg" to "ES256", "jwk" to fixture.keys.first(),
+            "key_attestation" to badKa.toString(StandardCharsets.US_ASCII),
+            "typ" to "openid4vci-proof+jwt",
+        )
+        val p = Oracle.jws(hdr, proofPayload, fixture.targetPairs.first())
+        return PoaRequest(
+            context("openid4vci-proof+jwt"), p, badKa, fixture.chain.root.encoded,
+            AUDIENCE, NONCE, 30, OneUseState.FRESH, fixture.signerTrust,
+        )
+    }
+    val validStatusExp = fixture.teardown.plusSeconds(31L * 86_400).epochSecond
+    expect(
+        ValidationService().validate(
+            poaWithKeyStorageStatus(
+                mapOf("exp" to validStatusExp, "status" to mapOf("status_list" to mapOf("idx" to -1, "uri" to "https://status.bg-open-wallet.test/oracle"))),
+            ),
+        ),
+        ValidationOutcome.INVALID,
+        FindingCode.STATUS_LIST_PROFILE,
+    )
+    expect(
+        ValidationService().validate(
+            poaWithKeyStorageStatus(
+                mapOf("exp" to NOW.minusSeconds(1).epochSecond, "status" to mapOf("status_list" to mapOf("idx" to 1, "uri" to "https://status.bg-open-wallet.test/oracle"))),
+            ),
+        ),
+        ValidationOutcome.INVALID,
+        FindingCode.STATUS_REFERENCE_EXPIRY,
+    )
+    expect(
+        ValidationService().validate(poaWithKeyStorageStatus("not-an-object")),
+        ValidationOutcome.INVALID,
+        FindingCode.MALFORMED_ENCODING,
+    )
+
     println("ATTACKED PoA red=${red.findings.single().code} proof_ka_c_nonce_binding=true")
 }
 

@@ -31,7 +31,7 @@ SPDX-FileCopyrightText = "2023-2026 European Commission"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = "apps/android-wallet/app/src/main/kotlin/bg/openwallet/synthetic/wallet/EngagementQr.kt"
+path = "apps/android-wallet/app/src/main/kotlin/bg/openwallet/wallet/EngagementQr.kt"
 precedence = "override"
 SPDX-FileCopyrightText = "Project Nayuki"
 SPDX-License-Identifier = "MIT"

@@ -2300,6 +2300,55 @@ private fun testPostgresStatusListRollover() {
         persistence.purgeIdentityMaterial()
         database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     }
+    testPostgresBatchThenReserveStatus()
+}
+
+private fun testPostgresBatchThenReserveStatus() {
+    val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
+    val database = DatabaseClient.create(connections)
+    val persistence = R2dbcPidPersistence(
+        database,
+        TransactionalOperator.create(R2dbcTransactionManager(connections)),
+        Clock.systemUTC(),
+        testSagaCipher,
+    )
+    val tx = persistenceTransaction("postgres-batch-then-reserve").apply {
+        state = PairState.READY_TO_ISSUE
+        pairStatus = PairStatus.VALID
+    }
+    persistence.purgeIdentityMaterial()
+    database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
+    try {
+        check(persistence.create(tx) == PersistenceOutcome.APPLIED)
+        // 1. Reserve and commit a 3-credential batch while in READY_TO_ISSUE
+        val batchAllocations = persistence.reserveBatchStatuses(tx, PidConfiguration.MDOC, 3, SecureRandom())
+        check(batchAllocations.size == 3)
+        val batchNonce = "pg-batch-nonce-01"
+        check(persistence.createNonce(NonceState(batchNonce, persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        val nextTx = tx.deepCopy().apply { batchIssuedFormats.add(PidConfiguration.MDOC) }
+        check(
+            persistence.commitBatchCredentials(
+                nextTx,
+                batchNonce,
+                setOf("pg-batch-ka-digest", "pg-batch-proof-1", "pg-batch-proof-2", "pg-batch-proof-3"),
+                persistencePremises(),
+                batchAllocations,
+            ) == PersistenceOutcome.APPLIED,
+        )
+        // 2. HIGH-4: Subsequent standard /credential reserveStatus MUST NOT fail on committed batch rows
+        // and MUST allocate a distinct uncommitted status index!
+        val singleReservation = persistence.reserveStatus(nextTx, PidConfiguration.MDOC, SecureRandom())
+        val batchIndices = batchAllocations.map { it.listNumber to it.index }.toSet()
+        check((singleReservation.listNumber to singleReservation.index) !in batchIndices) {
+            "standard reserveStatus collided with committed batch slot $singleReservation"
+        }
+        // Calling reserveStatus again before commit returns the same uncommitted reservation idempotently
+        val repeatReservation = persistence.reserveStatus(nextTx, PidConfiguration.MDOC, SecureRandom())
+        check(repeatReservation.listNumber == singleReservation.listNumber && repeatReservation.index == singleReservation.index)
+    } finally {
+        persistence.purgeIdentityMaterial()
+        database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
+    }
 }
 
 private fun testUpgradeWithSealedPidStatusList() {

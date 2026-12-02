@@ -13,32 +13,40 @@ import com.upokecenter.cbor.CBORObject
 import com.upokecenter.cbor.CBORType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.node.StringNode
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.KeyPair
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.cert.CRLException
+import java.security.cert.CertPathValidator
 import java.security.cert.CertificateException
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateFactory
 import java.security.cert.CertificateNotYetValidException
+import java.security.cert.PKIXParameters
+import java.security.cert.TrustAnchor
+import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.format.DateTimeParseException
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.Date
 
 const val MDL_DOC_TYPE = "org.iso.18013.5.1.mDL"
 const val MDL_NAMESPACE = "org.iso.18013.5.1"
+const val MDL_DS_EKU_OID = "1.0.18013.5.1.2"
 const val EHIC_VCT = "eu.europa.ec.eudi.ehic.1"
 const val EHIC_SD_JWT_TYP = "dc+sd-jwt"
 const val DEFAULT_ATTESTATION_ISSUER_ID = "https://attest.bg-open-wallet.test"
+const val DEFAULT_STATUS_BASE_URI = "https://status.bg-open-wallet.test"
 
 val VALID_BG_EU_VEHICLE_CATEGORIES: Set<String> = setOf(
     "AM", "A1", "A2", "A",
@@ -47,6 +55,117 @@ val VALID_BG_EU_VEHICLE_CATEGORIES: Set<String> = setOf(
     "D1", "D1E", "D", "DE",
     "Tkt", "Ttm",
 )
+
+enum class ExtendedSignerPurpose {
+    MDL,
+    EHIC,
+}
+
+/**
+ * Dedicated purpose-scoped document signer material for mDL (ISO 18013-5 DS EKU 1.0.18013.5.1.2)
+ * or EHIC issuance. Enforces teardown deadline, IACA chain validation, and live CRL verification
+ * before every signing operation.
+ */
+class ExtendedDocumentSignerMaterial(
+    val purpose: ExtendedSignerPurpose,
+    val keyPair: KeyPair,
+    documentSignerDer: ByteArray,
+    iacaDer: ByteArray,
+    crlDer: ByteArray,
+    val teardown: Instant,
+) {
+    private val signerBytes = documentSignerDer.copyOf()
+    private val iacaBytes = iacaDer.copyOf()
+    private val crlBytes = crlDer.copyOf()
+
+    fun signerDer(): ByteArray = signerBytes.copyOf()
+    fun signer(): X509Certificate =
+        CertificateFactory.getInstance("X.509").generateCertificate(signerBytes.copyOf().inputStream()) as X509Certificate
+
+    fun iaca(): X509Certificate =
+        CertificateFactory.getInstance("X.509").generateCertificate(iacaBytes.copyOf().inputStream()) as X509Certificate
+
+    fun crl(): X509CRL =
+        CertificateFactory.getInstance("X.509").generateCRL(crlBytes.copyOf().inputStream()) as X509CRL
+
+    fun validateAt(now: Instant): X509Certificate {
+        if (!now.isBefore(teardown)) {
+            throw ProtocolFailure(FailureReason.EXPIRED)
+        }
+        try {
+            val signer = signer()
+            val iaca = iaca()
+            val crl = crl()
+            val date = Date.from(now)
+            iaca.checkValidity(date)
+            signer.checkValidity(date)
+            if (iaca.basicConstraints < 0 || signer.basicConstraints >= 0 || signer.keyUsage?.getOrNull(0) != true) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
+            if (purpose == ExtendedSignerPurpose.MDL) {
+                if (signer.extendedKeyUsage?.contains(MDL_DS_EKU_OID) != true) {
+                    throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+                }
+            }
+            val certPath = CertificateFactory.getInstance("X.509").generateCertPath(listOf(signer))
+            val pkixParams = PKIXParameters(setOf(TrustAnchor(iaca, null))).apply {
+                isRevocationEnabled = false
+                this.date = date
+            }
+            CertPathValidator.getInstance("PKIX").validate(certPath, pkixParams)
+
+            crl.verify(iaca.publicKey)
+            if (crl.issuerX500Principal != iaca.subjectX500Principal ||
+                crl.thisUpdate == null || crl.thisUpdate.toInstant().isAfter(now) ||
+                crl.nextUpdate == null || !crl.nextUpdate.toInstant().isAfter(now) ||
+                crl.isRevoked(signer)
+            ) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
+
+            requireP256PublicKey(keyPair.public, FailureReason.SIGNER_UNAVAILABLE)
+            requireP256PublicKey(signer.publicKey, FailureReason.SIGNER_UNAVAILABLE)
+            if (!keyPair.public.encoded.contentEquals(signer.publicKey.encoded)) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
+            val probe = "BGOW_EXTENDED_SIGNER_BINDING_V1:${purpose.name}".toByteArray(StandardCharsets.US_ASCII)
+            val sig = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                initSign(keyPair.private)
+                update(probe)
+                sign()
+            }
+            val ok = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                initVerify(signer.publicKey)
+                update(probe)
+                verify(sig)
+            }
+            if (!ok) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            return signer
+        } catch (failure: ProtocolFailure) {
+            throw failure
+        } catch (_: CertificateException) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        } catch (_: CRLException) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        } catch (_: GeneralSecurityException) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        }
+    }
+}
+
+/**
+ * Authoritative server-side source for resolving mDL and EHIC records bound to an authenticated
+ * OpenID4VCI subject/authorization grant. Caller-supplied claim payloads are never trusted.
+ */
+interface AuthoritativeExtendedRecordProvider {
+    fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord?
+    fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord?
+}
+
+internal object UnavailableAuthoritativeExtendedRecordProvider : AuthoritativeExtendedRecordProvider {
+    override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord? = null
+    override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? = null
+}
 
 data class DrivingPrivilegeRecord(
     val vehicleCategoryCode: String,
@@ -67,7 +186,7 @@ data class DrivingPrivilegeRecord(
     }
 }
 
-data class MdlSourceRecord(
+class MdlSourceRecord(
     val familyName: String,
     val givenName: String,
     val birthDate: LocalDate,
@@ -78,7 +197,11 @@ data class MdlSourceRecord(
     val documentNumber: String,
     val drivingPrivileges: List<DrivingPrivilegeRecord>,
     val unDistinguishingSign: String = "BG",
+    portrait: ByteArray,
 ) {
+    private val portraitBytes = portrait.copyOf()
+    val portrait: ByteArray get() = portraitBytes.copyOf()
+
     init {
         require(familyName.isNotBlank()) { "familyName must not be blank" }
         require(givenName.isNotBlank()) { "givenName must not be blank" }
@@ -92,6 +215,64 @@ data class MdlSourceRecord(
         require(drivingPrivileges.map { it.vehicleCategoryCode }.distinct().size == drivingPrivileges.size) {
             "duplicate vehicle category codes are not permitted"
         }
+        require(portraitBytes.isNotEmpty()) { "ISO 18013-5 mandatory portrait must not be empty" }
+    }
+
+    fun copy(
+        familyName: String = this.familyName,
+        givenName: String = this.givenName,
+        birthDate: LocalDate = this.birthDate,
+        issueDate: LocalDate = this.issueDate,
+        expiryDate: LocalDate = this.expiryDate,
+        issuingCountry: String = this.issuingCountry,
+        issuingAuthority: String = this.issuingAuthority,
+        documentNumber: String = this.documentNumber,
+        drivingPrivileges: List<DrivingPrivilegeRecord> = this.drivingPrivileges,
+        unDistinguishingSign: String = this.unDistinguishingSign,
+        portrait: ByteArray = this.portrait,
+    ): MdlSourceRecord = MdlSourceRecord(
+        familyName = familyName,
+        givenName = givenName,
+        birthDate = birthDate,
+        issueDate = issueDate,
+        expiryDate = expiryDate,
+        issuingCountry = issuingCountry,
+        issuingAuthority = issuingAuthority,
+        documentNumber = documentNumber,
+        drivingPrivileges = drivingPrivileges.toList(),
+        unDistinguishingSign = unDistinguishingSign,
+        portrait = portrait.copyOf(),
+    )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MdlSourceRecord) return false
+        return familyName == other.familyName &&
+            givenName == other.givenName &&
+            birthDate == other.birthDate &&
+            issueDate == other.issueDate &&
+            expiryDate == other.expiryDate &&
+            issuingCountry == other.issuingCountry &&
+            issuingAuthority == other.issuingAuthority &&
+            documentNumber == other.documentNumber &&
+            drivingPrivileges == other.drivingPrivileges &&
+            unDistinguishingSign == other.unDistinguishingSign &&
+            portraitBytes.contentEquals(other.portraitBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = familyName.hashCode()
+        result = 31 * result + givenName.hashCode()
+        result = 31 * result + birthDate.hashCode()
+        result = 31 * result + issueDate.hashCode()
+        result = 31 * result + expiryDate.hashCode()
+        result = 31 * result + issuingCountry.hashCode()
+        result = 31 * result + issuingAuthority.hashCode()
+        result = 31 * result + documentNumber.hashCode()
+        result = 31 * result + drivingPrivileges.hashCode()
+        result = 31 * result + unDistinguishingSign.hashCode()
+        result = 31 * result + portraitBytes.contentHashCode()
+        return result
     }
 }
 
@@ -153,7 +334,7 @@ data class OpenId4VciCredentialConfiguration(
     val docType: String? = null,
     val vct: String? = null,
     val cryptographicBindingMethodsSupported: List<String>,
-    val credentialSigningAlgValuesSupported: List<String>,
+    val credentialSigningAlgValuesSupported: List<Any>,
     val proofTypesSupported: Map<String, ProofTypeMetadata>,
 ) {
     fun toJsonObject(): ObjectNode {
@@ -166,7 +347,14 @@ data class OpenId4VciCredentialConfiguration(
             cryptographicBindingMethodsSupported.forEach(arr::add)
         })
         node.set("credential_signing_alg_values_supported", JSON.createArrayNode().also { arr ->
-            credentialSigningAlgValuesSupported.forEach(arr::add)
+            credentialSigningAlgValuesSupported.forEach { alg ->
+                when (alg) {
+                    is Int -> arr.add(alg)
+                    is Long -> arr.add(alg)
+                    is String -> arr.add(alg)
+                    else -> throw IllegalArgumentException("Unsupported signing algorithm value: $alg")
+                }
+            }
         })
         val proofsNode = JSON.createObjectNode()
         proofTypesSupported.entries.sortedBy { it.key }.forEach { (proofType, meta) ->
@@ -213,6 +401,7 @@ object MdlAndEhicIssuer {
         "issuing_country",
         "issuing_authority",
         "document_number",
+        "portrait",
         "driving_privileges",
         "un_distinguishing_sign",
     )
@@ -226,16 +415,20 @@ object MdlAndEhicIssuer {
         issuerCert: X509Certificate,
         random: SecureRandom = SecureRandom(),
     ): ExactBytes {
-        validateIssuerSigningMaterial(issuerKey, issuerCert, issuedAt)
+        if (statusRef.index < 0 || statusRef.uri.isBlank()) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        validateIssuerSigningMaterial(issuerKey, issuerCert, issuedAt, requiredEkuOid = MDL_DS_EKU_OID)
         holderDeviceKey.publicKey(FailureReason.WRONG_KEY)
 
+        val issuedSec = issuedAt.truncatedTo(ChronoUnit.SECONDS)
         val recordExpiryInstant = record.expiryDate.atTime(23, 59, 59).toInstant(ZoneOffset.UTC)
         val validUntil = listOf(
             recordExpiryInstant,
             issuerCert.notAfter.toInstant(),
             statusRef.validUntil,
-        ).minOrNull() ?: throw ProtocolFailure(FailureReason.EXPIRED)
-        if (!validUntil.isAfter(issuedAt)) {
+        ).minOrNull()?.truncatedTo(ChronoUnit.SECONDS) ?: throw ProtocolFailure(FailureReason.EXPIRED)
+        if (!validUntil.isAfter(issuedSec)) {
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
 
@@ -249,6 +442,7 @@ object MdlAndEhicIssuer {
             "issue_date" to CBORObject.FromObjectAndTag(record.issueDate.toString(), 1004),
             "issuing_authority" to CBORObject.FromObject(record.issuingAuthority),
             "issuing_country" to CBORObject.FromObject(record.issuingCountry),
+            "portrait" to CBORObject.FromObject(record.portrait),
             "un_distinguishing_sign" to CBORObject.FromObject(record.unDistinguishingSign),
         )
 
@@ -272,8 +466,8 @@ object MdlAndEhicIssuer {
             .Add(-2, decodeBase64Url(holderDeviceKey.x))
             .Add(-3, decodeBase64Url(holderDeviceKey.y))
         val validityInfo = CBORObject.NewMap()
-            .Add("signed", CBORObject.FromObjectAndTag(issuedAt.toString(), 0))
-            .Add("validFrom", CBORObject.FromObjectAndTag(issuedAt.toString(), 0))
+            .Add("signed", CBORObject.FromObjectAndTag(issuedSec.toString(), 0))
+            .Add("validFrom", CBORObject.FromObjectAndTag(issuedSec.toString(), 0))
             .Add("validUntil", CBORObject.FromObjectAndTag(validUntil.toString(), 0))
         val statusMap = CBORObject.NewMap().Add(
             "status_list",
@@ -338,7 +532,7 @@ object MdlAndEhicIssuer {
         val x5chainObj = sign1.findAttribute(CBORObject.FromObject(X5CHAIN_HEADER_LABEL))
             ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val certChain = parseX5ChainCbor(x5chainObj)
-        val leafCert = verifyCertificateChain(certChain, issuerRootCert, now)
+        val leafCert = verifyCertificateChain(certChain, issuerRootCert, now, expectedEkuOid = MDL_DS_EKU_OID)
         val leafPublicKey = requireP256PublicKey(leafCert.publicKey, FailureReason.WRONG_KEY)
 
         val validSignature = try {
@@ -377,6 +571,7 @@ object MdlAndEhicIssuer {
 
         val validityInfo = mso["validityInfo"]?.takeIf { it.type == CBORType.Map }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        parseTaggedInstant(validityInfo["signed"])
         val validFrom = parseTaggedInstant(validityInfo["validFrom"])
         val validUntil = parseTaggedInstant(validityInfo["validUntil"])
         if (now.isBefore(validFrom)) throw ProtocolFailure(FailureReason.WRONG_TIME)
@@ -384,7 +579,9 @@ object MdlAndEhicIssuer {
 
         val deviceKey = mso["deviceKeyInfo"]?.get("deviceKey")?.takeIf { it.type == CBORType.Map }
             ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
-        if (deviceKey[1]?.AsInt32() != 2 || deviceKey[-1]?.AsInt32() != 1) {
+        val kty = requireCborInt32(deviceKey[1], FailureReason.WRONG_KEY)
+        val crv = requireCborInt32(deviceKey[-1], FailureReason.WRONG_KEY)
+        if (kty != 2 || crv != 1) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         val xBytes = deviceKey[-2]?.takeIf { it.type == CBORType.ByteString }?.GetByteString()
@@ -402,9 +599,9 @@ object MdlAndEhicIssuer {
         val statusList = mso["status"]?.get("status_list")?.takeIf { it.type == CBORType.Map }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val statusUri = statusList["uri"]?.takeIf { it.type == CBORType.TextString }?.AsString()
-            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val statusIdx = statusList["idx"]?.takeIf { it.type == CBORType.Integer }?.AsInt32()
-            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            ?.takeIf(String::isNotBlank) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val statusIdx = requireCborInt32(statusList["idx"], FailureReason.WRONG_BODY)
+        if (statusIdx < 0) throw ProtocolFailure(FailureReason.WRONG_BODY)
 
         val namespaceDigests = mso["valueDigests"]?.get(MDL_NAMESPACE)?.takeIf { it.type == CBORType.Map }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -424,8 +621,7 @@ object MdlAndEhicIssuer {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             if (item.type != CBORType.Map) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            val digestId = item["digestID"]?.takeIf { it.type == CBORType.Integer }?.AsInt32()
-                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val digestId = requireCborInt32(item["digestID"], FailureReason.WRONG_BODY)
             if (!seenDigestIds.add(digestId)) throw ProtocolFailure(FailureReason.WRONG_BODY)
 
             val randomBytes = item["random"]?.takeIf { it.type == CBORType.ByteString }?.GetByteString()
@@ -448,6 +644,10 @@ object MdlAndEhicIssuer {
         }
 
         if (!claims.keys.containsAll(REQUIRED_MDL_ELEMENTS)) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val portrait = claims["portrait"] as? ByteArray
+        if (portrait == null || portrait.isEmpty()) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
 
@@ -473,7 +673,10 @@ object MdlAndEhicIssuer {
         issuerIdentifier: String = DEFAULT_ATTESTATION_ISSUER_ID,
         random: SecureRandom = SecureRandom(),
     ): String {
-        validateIssuerSigningMaterial(issuerKey, issuerCert, issuedAt)
+        if (statusRef.index < 0 || statusRef.uri.isBlank()) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        validateIssuerSigningMaterial(issuerKey, issuerCert, issuedAt, requiredEkuOid = null)
         holderDeviceKey.publicKey(FailureReason.WRONG_KEY)
         if (issuerIdentifier.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
 
@@ -483,7 +686,9 @@ object MdlAndEhicIssuer {
             issuerCert.notAfter.toInstant(),
             statusRef.validUntil,
         ).minOrNull() ?: throw ProtocolFailure(FailureReason.EXPIRED)
-        if (!expiresAt.isAfter(issuedAt)) {
+        val issuedSec = issuedAt.truncatedTo(ChronoUnit.SECONDS)
+        val expiresSec = expiresAt.truncatedTo(ChronoUnit.SECONDS)
+        if (!expiresSec.isAfter(issuedSec)) {
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
 
@@ -517,9 +722,9 @@ object MdlAndEhicIssuer {
         val payload = JSON.createObjectNode()
             .put("iss", issuerIdentifier)
             .put("vct", EHIC_VCT)
-            .put("iat", issuedAt.epochSecond)
-            .put("nbf", issuedAt.epochSecond)
-            .put("exp", expiresAt.epochSecond)
+            .put("iat", issuedSec.epochSecond)
+            .put("nbf", issuedSec.epochSecond)
+            .put("exp", expiresSec.epochSecond)
             .put("_sd_alg", "sha-256")
         payload.set("_sd", sdArray)
         payload.set("cnf", JSON.createObjectNode().set("jwk", holderDeviceKey.node()))
@@ -582,7 +787,7 @@ object MdlAndEhicIssuer {
             }
         }
 
-        val leafCert = verifyCertificateChain(certChain, issuerRootCert, now)
+        val leafCert = verifyCertificateChain(certChain, issuerRootCert, now, expectedEkuOid = null)
         Jose.verify(jws, leafCert.publicKey, FailureReason.WRONG_KEY)
 
         val vct = jws.payload["vct"].requireText(FailureReason.WRONG_BODY)
@@ -606,11 +811,14 @@ object MdlAndEhicIssuer {
         val statusListNode = jws.payload["status"]?.get("status_list")
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val statusUri = statusListNode["uri"].requireText(FailureReason.WRONG_BODY)
+        if (statusUri.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val statusIndex = statusListNode["idx"].requireInt(FailureReason.WRONG_BODY)
+        if (statusIndex < 0) throw ProtocolFailure(FailureReason.WRONG_BODY)
 
         val sdNode = jws.payload["_sd"]?.takeIf { it.isArray && it.size() >= 1 }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val expectedDigests = (0 until sdNode.size()).map { sdNode[it].requireText(FailureReason.WRONG_BODY) }.toSet()
+        val topLevelClaimNames = jws.payload.propertyNames().toSet()
 
         val seenDigests = mutableSetOf<String>()
         val disclosedClaims = linkedMapOf<String, Any>()
@@ -630,7 +838,12 @@ object MdlAndEhicIssuer {
             }
             val salt = disclosureNode[0].requireText(FailureReason.WRONG_BODY)
             val claimName = disclosureNode[1].requireText(FailureReason.WRONG_BODY)
-            if (salt.isBlank() || claimName.isBlank() || claimName in RESERVED_SD_JWT_CLAIMS || claimName in disclosedClaims) {
+            if (salt.isBlank() ||
+                claimName.isBlank() ||
+                claimName in RESERVED_SD_JWT_CLAIMS ||
+                claimName in topLevelClaimNames ||
+                claimName in disclosedClaims
+            ) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             disclosedClaims[claimName] = decodeJsonClaimValue(disclosureNode[2])
@@ -648,10 +861,13 @@ object MdlAndEhicIssuer {
         )
     }
 
-    fun supportedCredentialConfigurations(): Map<String, OpenId4VciCredentialConfiguration> {
+    fun supportedCredentialConfigurations(
+        acceptedAssurances: List<String> = AttestationKeyAssurance.HIGH.acceptedWireValues(),
+    ): Map<String, OpenId4VciCredentialConfiguration> {
+        require(acceptedAssurances.isNotEmpty()) { "acceptedAssurances must not be empty" }
         val requiredAttestations = KeyAttestationsRequiredMetadata(
-            keyStorage = listOf("iso_18045_moderate", "iso_18045_high"),
-            userAuthentication = listOf("iso_18045_moderate", "iso_18045_high"),
+            keyStorage = acceptedAssurances.toList(),
+            userAuthentication = acceptedAssurances.toList(),
         )
         val proofTypes = linkedMapOf(
             "attestation" to ProofTypeMetadata(
@@ -671,7 +887,7 @@ object MdlAndEhicIssuer {
                 docType = MDL_DOC_TYPE,
                 vct = null,
                 cryptographicBindingMethodsSupported = listOf("cose_key"),
-                credentialSigningAlgValuesSupported = listOf("ES256"),
+                credentialSigningAlgValuesSupported = listOf(-7),
                 proofTypesSupported = proofTypes,
             ),
             EHIC_VCT to OpenId4VciCredentialConfiguration(
@@ -687,9 +903,11 @@ object MdlAndEhicIssuer {
         )
     }
 
-    fun supportedCredentialConfigurationsJson(): ObjectNode {
+    fun supportedCredentialConfigurationsJson(
+        acceptedAssurances: List<String> = AttestationKeyAssurance.HIGH.acceptedWireValues(),
+    ): ObjectNode {
         val root = JSON.createObjectNode()
-        supportedCredentialConfigurations().forEach { (id, config) ->
+        supportedCredentialConfigurations(acceptedAssurances).forEach { (id, config) ->
             root.set(id, config.toJsonObject())
         }
         return root
@@ -698,124 +916,39 @@ object MdlAndEhicIssuer {
     fun extendedCredentialConfigurationsMetadata(
         runId: String,
         issuerIdentifier: String = CanonicalAttestationProfile.issuer,
+        acceptedAssurances: List<String> = AttestationKeyAssurance.HIGH.acceptedWireValues(),
     ): ObjectNode = JSON.createObjectNode()
         .put("credential_issuer", issuerIdentifier)
         .put("mdl_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/mdl-credential")
         .put("ehic_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/ehic-credential")
         .also { root ->
-            root.set("credential_configurations_supported", supportedCredentialConfigurationsJson())
+            root.set("credential_configurations_supported", supportedCredentialConfigurationsJson(acceptedAssurances))
         }
 
-    fun parseMdlCredentialRequest(body: ByteArray): Pair<PublicJwk, MdlSourceRecord> {
+    /**
+     * Parses an OpenID4VCI extended credential request body containing ONLY
+     * `credential_configuration_id` and `proofs.jwt` (1 compact proof JWT).
+     * Any caller-supplied identity record (`mdl_record`, `ehic_record`, `holder_public_key`, etc.)
+     * is strictly rejected.
+     */
+    fun parseExtendedCredentialProofRequest(body: ByteArray, expectedConfigId: String): String {
         val root = parseStrictJsonObject(body)
-        if (root.propertyNames().toSet() != setOf("holder_public_key", "mdl_record")) {
+        if (root.propertyNames().toSet() != setOf("credential_configuration_id", "proofs")) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val holderKey = PublicJwk.from(root["holder_public_key"])
-        val recordNode = root["mdl_record"] as? ObjectNode
+        val configId = (root["credential_configuration_id"] as? StringNode)?.asString()
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val requiredFields = setOf(
-            "family_name",
-            "given_name",
-            "birth_date",
-            "issue_date",
-            "expiry_date",
-            "document_number",
-            "driving_privileges",
-        )
-        val optionalFields = setOf(
-            "issuing_country",
-            "issuing_authority",
-            "un_distinguishing_sign",
-        )
-        val presentedFields = recordNode.propertyNames().toSet()
-        if (!presentedFields.containsAll(requiredFields) || !presentedFields.all { it in requiredFields || it in optionalFields }) {
+        if (configId != expectedConfigId) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val privilegesNode = recordNode["driving_privileges"]?.takeIf { it.isArray && it.size() > 0 }
+        val proofs = root["proofs"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (proofs.propertyNames().toSet() != setOf("jwt")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val jwtArray = proofs["jwt"]?.takeIf { it.isArray && it.size() == 1 }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val privileges = (0 until privilegesNode.size()).map { idx ->
-            val entry = privilegesNode[idx] as? ObjectNode
-                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-            val entryKeys = entry.propertyNames().toSet()
-            val privRequired = setOf("vehicle_category_code", "issue_date", "expiry_date")
-            val privOptional = setOf("codes")
-            if (!entryKeys.containsAll(privRequired) || !entryKeys.all { it in privRequired || it in privOptional }) {
-                throw ProtocolFailure(FailureReason.WRONG_BODY)
-            }
-            val codes = entry["codes"]?.let { codesNode ->
-                if (!codesNode.isArray) throw ProtocolFailure(FailureReason.WRONG_BODY)
-                (0 until codesNode.size()).map { cIdx ->
-                    codesNode[cIdx].requireText(FailureReason.WRONG_BODY)
-                }
-            }.orEmpty()
-            try {
-                DrivingPrivilegeRecord(
-                    vehicleCategoryCode = entry["vehicle_category_code"].requireText(FailureReason.WRONG_BODY),
-                    issueDate = parseIsoDate(entry["issue_date"].requireText(FailureReason.WRONG_BODY)),
-                    expiryDate = parseIsoDate(entry["expiry_date"].requireText(FailureReason.WRONG_BODY)),
-                    codes = codes,
-                )
-            } catch (_: IllegalArgumentException) {
-                throw ProtocolFailure(FailureReason.WRONG_BODY)
-            }
-        }
-        val record = try {
-            MdlSourceRecord(
-                familyName = recordNode["family_name"].requireText(FailureReason.WRONG_BODY),
-                givenName = recordNode["given_name"].requireText(FailureReason.WRONG_BODY),
-                birthDate = parseIsoDate(recordNode["birth_date"].requireText(FailureReason.WRONG_BODY)),
-                issueDate = parseIsoDate(recordNode["issue_date"].requireText(FailureReason.WRONG_BODY)),
-                expiryDate = parseIsoDate(recordNode["expiry_date"].requireText(FailureReason.WRONG_BODY)),
-                issuingCountry = recordNode["issuing_country"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
-                issuingAuthority = recordNode["issuing_authority"]?.requireText(FailureReason.WRONG_BODY) ?: "МВР / MVR",
-                documentNumber = recordNode["document_number"].requireText(FailureReason.WRONG_BODY),
-                drivingPrivileges = privileges,
-                unDistinguishingSign = recordNode["un_distinguishing_sign"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
-            )
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        return holderKey to record
-    }
-
-    fun parseEhicCredentialRequest(body: ByteArray): Pair<PublicJwk, EhicSourceRecord> {
-        val root = parseStrictJsonObject(body)
-        if (root.propertyNames().toSet() != setOf("holder_public_key", "ehic_record")) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        val holderKey = PublicJwk.from(root["holder_public_key"])
-        val recordNode = root["ehic_record"] as? ObjectNode
+        return (jwtArray[0] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val requiredFields = setOf(
-            "personal_administrative_number",
-            "document_number",
-            "date_of_issuance",
-            "date_of_expiry",
-        )
-        val optionalFields = setOf(
-            "issuing_country",
-            "issuing_authority_name",
-            "issuing_authority_id",
-        )
-        val presentedFields = recordNode.propertyNames().toSet()
-        if (!presentedFields.containsAll(requiredFields) || !presentedFields.all { it in requiredFields || it in optionalFields }) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        val record = try {
-            EhicSourceRecord(
-                personalAdministrativeNumber = recordNode["personal_administrative_number"].requireText(FailureReason.WRONG_BODY),
-                issuingCountry = recordNode["issuing_country"]?.requireText(FailureReason.WRONG_BODY) ?: "BG",
-                issuingAuthorityName = recordNode["issuing_authority_name"]?.requireText(FailureReason.WRONG_BODY) ?: "НЗОК / NHIF",
-                issuingAuthorityId = recordNode["issuing_authority_id"]?.requireText(FailureReason.WRONG_BODY) ?: "BG-NHIF",
-                documentNumber = recordNode["document_number"].requireText(FailureReason.WRONG_BODY),
-                dateOfIssuance = parseIsoDate(recordNode["date_of_issuance"].requireText(FailureReason.WRONG_BODY)),
-                dateOfExpiry = parseIsoDate(recordNode["date_of_expiry"].requireText(FailureReason.WRONG_BODY)),
-            )
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        return holderKey to record
     }
 
     private fun parseStrictJsonObject(body: ByteArray): ObjectNode {
@@ -836,13 +969,19 @@ object MdlAndEhicIssuer {
         }
     }
 
-    private fun parseIsoDate(raw: String): LocalDate = try {
-        LocalDate.parse(raw)
-    } catch (_: DateTimeParseException) {
-        throw ProtocolFailure(FailureReason.WRONG_BODY)
+    private fun requireCborInt32(node: CBORObject?, reason: FailureReason): Int {
+        if (node == null || node.type != CBORType.Integer || !node.CanValueFitInInt32()) {
+            throw ProtocolFailure(reason)
+        }
+        return node.AsInt32()
     }
 
-    private fun validateIssuerSigningMaterial(issuerKey: KeyPair, issuerCert: X509Certificate, now: Instant) {
+    private fun validateIssuerSigningMaterial(
+        issuerKey: KeyPair,
+        issuerCert: X509Certificate,
+        now: Instant,
+        requiredEkuOid: String?,
+    ) {
         requireP256PublicKey(issuerKey.public, FailureReason.SIGNER_UNAVAILABLE)
         requireP256PublicKey(issuerCert.publicKey, FailureReason.SIGNER_UNAVAILABLE)
         if (!issuerKey.public.encoded.contentEquals(issuerCert.publicKey.encoded)) {
@@ -850,6 +989,12 @@ object MdlAndEhicIssuer {
         }
         try {
             issuerCert.checkValidity(Date.from(now))
+            if (issuerCert.basicConstraints >= 0 || issuerCert.keyUsage?.getOrNull(0) != true) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
+            if (requiredEkuOid != null && issuerCert.extendedKeyUsage?.contains(requiredEkuOid) != true) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
             val probe = "BGOW_MDL_EHIC_SIGNER_BINDING_V1".toByteArray(Charsets.US_ASCII)
             val sig = Signature.getInstance("SHA256withECDSAinP1363Format").run {
                 initSign(issuerKey.private)
@@ -862,6 +1007,8 @@ object MdlAndEhicIssuer {
                 verify(sig)
             }
             if (!ok) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        } catch (failure: ProtocolFailure) {
+            throw failure
         } catch (_: CertificateException) {
             throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         } catch (_: GeneralSecurityException) {
@@ -913,6 +1060,7 @@ object MdlAndEhicIssuer {
         chain: List<X509Certificate>,
         issuerRootCert: X509Certificate,
         now: Instant,
+        expectedEkuOid: String?,
     ): X509Certificate {
         if (chain.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val date = Date.from(now)
@@ -920,24 +1068,32 @@ object MdlAndEhicIssuer {
             issuerRootCert.checkValidity(date)
             chain.forEach { it.checkValidity(date) }
             val leaf = chain.first()
-            if (chain.size == 1 && leaf.encoded.contentEquals(issuerRootCert.encoded)) {
-                leaf.verify(issuerRootCert.publicKey)
-                return leaf
-            }
             if (issuerRootCert.basicConstraints < 0 || leaf.basicConstraints >= 0) {
                 throw ProtocolFailure(FailureReason.WRONG_KEY)
             }
-            chain.zipWithNext().forEach { (child, parent) ->
-                if (parent.basicConstraints < 0 || child.issuerX500Principal != parent.subjectX500Principal) {
-                    throw ProtocolFailure(FailureReason.WRONG_KEY)
-                }
-                child.verify(parent.publicKey)
-            }
-            val top = chain.last()
-            if (top.issuerX500Principal != issuerRootCert.subjectX500Principal) {
+            if (leaf.keyUsage?.getOrNull(0) != true) {
                 throw ProtocolFailure(FailureReason.WRONG_KEY)
             }
-            top.verify(issuerRootCert.publicKey)
+            if (leaf.hasUnsupportedCriticalExtension()) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (expectedEkuOid != null && leaf.extendedKeyUsage?.contains(expectedEkuOid) != true) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+
+            // Strip trailing root if the caller included the exact pinned trust anchor.
+            val pathCerts = if (chain.size > 1 && chain.last().encoded.contentEquals(issuerRootCert.encoded)) {
+                chain.dropLast(1)
+            } else {
+                chain
+            }
+            val certFactory = CertificateFactory.getInstance("X.509")
+            val certPath = certFactory.generateCertPath(pathCerts)
+            val pkixParams = PKIXParameters(setOf(TrustAnchor(issuerRootCert, null))).apply {
+                isRevocationEnabled = false
+                this.date = date
+            }
+            CertPathValidator.getInstance("PKIX").validate(certPath, pkixParams)
             return leaf
         } catch (failure: ProtocolFailure) {
             throw failure
@@ -990,7 +1146,10 @@ object MdlAndEhicIssuer {
             value.HasMostOuterTag(1004) && value.type == CBORType.TextString -> parseTaggedLocalDate(value)
             value.type == CBORType.TextString -> value.AsString()
             value.type == CBORType.Boolean -> value.AsBoolean()
-            value.type == CBORType.Integer -> value.AsInt64Value()
+            value.type == CBORType.Integer -> {
+                if (!value.CanValueFitInInt64()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+                value.AsInt64Value()
+            }
             value.type == CBORType.ByteString -> value.GetByteString()
             else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
@@ -1010,7 +1169,10 @@ object MdlAndEhicIssuer {
     private fun decodeJsonClaimValue(node: JsonNode): Any = when {
         node.isString -> node.asString()
         node.isBoolean -> node.asBoolean()
-        node.isIntegralNumber -> node.asLong()
+        node.isIntegralNumber -> {
+            if (!node.canConvertToLong()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            node.asLong()
+        }
         node.isObject -> linkedMapOf<String, Any>().also { map ->
             node.properties().forEach { (k, v) -> map[k] = decodeJsonClaimValue(v) }
         }
@@ -1023,15 +1185,31 @@ internal class ExtendedCredentialStatusAllocator(
     private val runId: String,
     private val random: SecureRandom = SecureRandom(),
     private val shards: Int = 16,
+    private val statusBaseUri: String = DEFAULT_STATUS_BASE_URI,
+    private val entriesPerList: Int = CanonicalAttestationProfile.statusEntriesPerList,
 ) {
     private val allocated = mutableSetOf<Pair<String, Int>>()
+    private val maxCapacity: Long = shards.toLong() * entriesPerList.toLong()
+
+    init {
+        require(runId.isNotBlank()) { "runId must not be blank" }
+        require(shards >= 1) { "shards must be >= 1" }
+        require(entriesPerList >= 1) { "entriesPerList must be >= 1" }
+        require(statusBaseUri.startsWith("https://") && !statusBaseUri.endsWith("/")) {
+            "statusBaseUri must be an https:// origin without trailing slash"
+        }
+    }
 
     @Synchronized
     fun allocate(kind: String, validUntil: Instant): StatusReference {
+        require(kind.matches(Regex("^[a-z0-9-]+$"))) { "invalid status kind: $kind" }
+        if (allocated.size.toLong() >= maxCapacity) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
+        }
         repeat(256) {
             val shard = 1 + random.nextInt(shards)
-            val uri = "https://status.bg-open-wallet.test/$kind/v1/$runId/list-$shard"
-            val idx = random.nextInt(CanonicalAttestationProfile.statusEntriesPerList)
+            val uri = "$statusBaseUri/$kind/v1/$runId/list-$shard"
+            val idx = random.nextInt(entriesPerList)
             if (allocated.add(uri to idx)) {
                 return StatusReference(ordinal = 0, uri = uri, index = idx, validUntil = validUntil)
             }

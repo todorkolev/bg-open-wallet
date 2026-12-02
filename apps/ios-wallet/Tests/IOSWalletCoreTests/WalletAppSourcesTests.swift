@@ -37,7 +37,11 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(bg["tab.documents"] == "Документи")
     let enPermissions = try localized("en", table: "InfoPlist")
     let bgPermissions = try localized("bg", table: "InfoPlist")
-    #expect(Set(enPermissions.keys) == ["NSFaceIDUsageDescription"])
+    #expect(Set(enPermissions.keys) == [
+        "NSFaceIDUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NFCReaderUsageDescription",
+    ])
     #expect(Set(enPermissions.keys) == Set(bgPermissions.keys))
     var required: Set<String> = []
     func append(_ prefix: String, _ values: [String]) {
@@ -321,6 +325,17 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let enclaveFacade = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveOperationFacade.swift"), encoding: .utf8)
     #expect(!enclaveFacade.contains("deleteLegacyEnrollmentKey"))
     #expect(enclaveFacade.contains("if Task.isCancelled { throw CancellationError() }"))
+
+    // Round 3 HIGH-1 & MEDIUM-4: real DeviceAuthentication signing (never empty deviceAuth) & STATE_START binding
+    #expect(enclaveFacade.contains("static func signPidDeviceAuth(alias: String, payload: Data) throws -> Data"))
+    #expect(enclaveFacade.contains("ECDSASignatureCodec.derToRawLowS"))
+    #expect(peerView.contains("model.approveIncomingBlePresentation("))
+    #expect(peerView.contains("SecureEnclaveOperationFacade.signPidDeviceAuth"))
+    #expect(!peerView.contains("(CborEncoding.text(\"deviceAuth\"), CborEncoding.map([]))"))
+    let transport = try String(contentsOf: packageRoot.appendingPathComponent("Sources/IOSWalletCore/Iso18013ProximityTransport.swift"), encoding: .utf8)
+    #expect(transport.contains("private var subscribedCentrals: Set<UUID>"))
+    #expect(transport.contains("private var activeCentral: CBCentral?"))
+    #expect(!transport.contains("private var subscribedCentral: CBCentral?"))
 }
 
 @Test @MainActor func backgroundGraceWindowKeepsNavigationShortTermAndClearsAfterTimeout() async throws {

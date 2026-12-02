@@ -249,7 +249,7 @@ private func r1Proof(_ signer: (key: WalletECDSAKey, reference: String), challen
     }
 }
 
-// MARK: - MEDIUM-2: LiveSyntheticHTTPGateway Strict Validation
+// MARK: - MEDIUM-2: LiveWalletHTTPGateway Strict Validation
 
 private actor R1LiveTransport: WalletHTTPTransport {
     private var steps: [(status: Int, body: Data)]
@@ -294,7 +294,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveSyntheticHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "a.b.c"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.unexpectedResponse) {
@@ -311,7 +311,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveSyntheticHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "not-a-jwt"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.authorizationRequired) {
@@ -341,7 +341,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveSyntheticHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "\(dpopHeader).\(dpopPayload).sig"),
                                           clock: { r1BaseDate })
         await #expect(throws: WalletIssue.invalidSignature) {

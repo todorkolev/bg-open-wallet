@@ -28,9 +28,15 @@ class VerifiedAndroidKeyAttestation internal constructor(
     val deviceLocked: Boolean,
     val osPatchLevel: Int?,
     val bootPatchLevel: Int?,
+    val verifiedPurpose: AndroidKeyPurpose,
+    val biometricStrongEnforced: Boolean,
+    challenge: ByteArray,
+    val keymasterSecurityLevel: AndroidAttestationSecurityLevel = securityLevel,
 ) {
     private val spki = leafPublicKeySpkiDer.copyOf()
+    private val challengeBytes = challenge.copyOf()
     val leafPublicKeySpkiDer: ByteArray get() = spki.copyOf()
+    val challenge: ByteArray get() = challengeBytes.copyOf()
     val assuranceClaim: String get() = "NONE"
 }
 
@@ -82,8 +88,11 @@ class AndroidKeyAttestationVerifier(
         val attestationLevel = securityLevel(description.read().enumerated(), version)
         val keymasterVersion = description.read().int()
         require(keymasterVersion == KEYMASTER_VERSIONS[version]) { "unsupported Android attestation version" }
-        securityLevel(description.read().enumerated(), version)
-        require(Encoding.constantTimeEqual(description.read().octets(), expectedChallenge)) {
+        val keymasterLevel = securityLevel(description.read().enumerated(), version)
+        val effectiveSecurityLevel =
+            if (keymasterLevel.ordinal < attestationLevel.ordinal) keymasterLevel else attestationLevel
+        val attestationChallenge = description.read().octets()
+        require(Encoding.constantTimeEqual(attestationChallenge, expectedChallenge)) {
             "Android attestation challenge mismatch"
         }
         description.read().octets() // uniqueId
@@ -98,10 +107,11 @@ class AndroidKeyAttestationVerifier(
         require(hardware.getValueOrReject(2).int() == 3 && hardware.getValueOrReject(3).int() == 256 &&
             hardware.getValueOrReject(10).int() == 1 && hardware.getValueOrReject(702).int() == 0
         ) { "hardware must generate the P-256 signing key" }
+        val biometricStrongEnforced = 503 !in hardware && 503 !in software &&
+            505 !in hardware && 505 !in software &&
+            hardware[504]?.unsignedInteger() == BigInteger.TWO
         if (expectedPurpose == AndroidKeyPurpose.CREDENTIAL_HOLDER) {
-            require(503 !in hardware && 503 !in software && 505 !in hardware && 505 !in software &&
-                hardware[504]?.unsignedInteger() == BigInteger.TWO
-            ) { "hardware must enforce per-use biometric authentication" }
+            require(biometricStrongEnforced) { "hardware must enforce per-use biometric authentication" }
         }
 
         val boot = readRootOfTrust(hardware.getValueOrReject(704), version)
@@ -109,7 +119,16 @@ class AndroidKeyAttestationVerifier(
             "Android verified boot is required"
         }
         VerifiedAndroidKeyAttestation(
-            attestationLevel, spki, boot.state, boot.deviceLocked, hardware[706]?.int(), hardware[719]?.int(),
+            securityLevel = effectiveSecurityLevel,
+            leafPublicKeySpkiDer = spki,
+            verifiedBootState = boot.state,
+            deviceLocked = boot.deviceLocked,
+            osPatchLevel = hardware[706]?.int(),
+            bootPatchLevel = hardware[719]?.int(),
+            verifiedPurpose = expectedPurpose,
+            biometricStrongEnforced = biometricStrongEnforced,
+            challenge = attestationChallenge,
+            keymasterSecurityLevel = keymasterLevel,
         )
     }
 

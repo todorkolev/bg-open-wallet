@@ -140,7 +140,9 @@ object Iso18013NfcApduExchange {
         while (remaining > 0) {
             val chunkLen = minOf(remaining, cc.maxReadLength)
             val chunk = requireSuccessPayload(transceive(readBinaryApdu(offset, chunkLen)), "READ NDEF")
-            require(chunk.isNotEmpty()) { "Empty NDEF chunk at offset $offset" }
+            require(chunk.size in 1..remaining) {
+                "Invalid NDEF chunk size ${chunk.size} (remaining=$remaining) at offset $offset"
+            }
             ndefOut.write(chunk)
             offset += chunk.size
             remaining -= chunk.size
@@ -194,19 +196,22 @@ object Iso18013NfcApduExchange {
             require(offset < message.size) { "Truncated NDEF type length" }
             val typeLength = message[offset++].toInt() and 0xFF
 
-            val payloadLength = if (shortRecord) {
+            val payloadLengthLong: Long = if (shortRecord) {
                 require(offset < message.size) { "Truncated NDEF short payload length" }
-                message[offset++].toInt() and 0xFF
+                (message[offset++].toInt() and 0xFF).toLong()
             } else {
                 require(offset + 4 <= message.size) { "Truncated NDEF payload length" }
-                val len = ((message[offset].toInt() and 0xFF) shl 24) or
-                    ((message[offset + 1].toInt() and 0xFF) shl 16) or
-                    ((message[offset + 2].toInt() and 0xFF) shl 8) or
-                    (message[offset + 3].toInt() and 0xFF)
+                val len = ((message[offset].toLong() and 0xFFL) shl 24) or
+                    ((message[offset + 1].toLong() and 0xFFL) shl 16) or
+                    ((message[offset + 2].toLong() and 0xFFL) shl 8) or
+                    (message[offset + 3].toLong() and 0xFFL)
                 offset += 4
                 len
             }
-            require(payloadLength >= 0) { "Negative NDEF payload length" }
+            require(payloadLengthLong in 0L..MAX_NDEF_BYTES.toLong()) {
+                "NDEF payload length out of bounds: $payloadLengthLong"
+            }
+            val payloadLength = payloadLengthLong.toInt()
 
             val idLength = if (hasId) {
                 require(offset < message.size) { "Truncated NDEF ID length" }
@@ -215,8 +220,8 @@ object Iso18013NfcApduExchange {
                 0
             }
 
-            val totalNeed = typeLength + idLength + payloadLength
-            require(offset + totalNeed <= message.size) { "Truncated NDEF record body" }
+            val totalNeedLong = typeLength.toLong() + idLength.toLong() + payloadLengthLong
+            require(offset.toLong() + totalNeedLong <= message.size.toLong()) { "Truncated NDEF record body" }
 
             val type = message.copyOfRange(offset, offset + typeLength)
             offset += typeLength
@@ -262,6 +267,7 @@ class Iso18013NfcReader(
 ) : NfcAdapter.ReaderCallback {
     fun enable(activity: Activity): Boolean {
         val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return false
+        if (!adapter.isEnabled) return false
         adapter.enableReaderMode(
             activity,
             this,

@@ -1,13 +1,16 @@
 package bg.openwallet.adapters.rpregca
 
 import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1InputStream
 import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1Null
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.X500NameBuilder
 import org.bouncycastle.asn1.x500.style.BCStyle
@@ -31,6 +34,7 @@ import org.bouncycastle.asn1.x509.qualified.QCStatement
 import org.bouncycastle.cert.X509v2CRLBuilder
 import org.bouncycastle.cert.X509v3CertificateBuilder
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.DefaultSignatureAlgorithmIdentifierFinder
 import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder
@@ -38,6 +42,7 @@ import org.bouncycastle.pkcs.PKCS10CertificationRequest
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
@@ -52,6 +57,8 @@ import java.security.interfaces.ECKey
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAKey
 import java.security.interfaces.RSAPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
@@ -72,15 +79,44 @@ const val WRPRC_ENTITLEMENTS_EXTENSION_OID: String = "1.3.6.1.4.1.55555.25.1"
 
 private const val EC_PUBLIC_KEY_OID = "1.2.840.10045.2.1"
 private const val RSA_PUBLIC_KEY_OID = "1.2.840.113549.1.1.1"
+private const val RSASSA_PSS_OID = "1.2.840.113549.1.1.10"
+private const val ID_MGF1_OID = "1.2.840.113549.1.1.8"
 private const val MIN_RSA_KEY_BITS = 3072
 private const val MAX_VALIDITY_DAYS = 365L
+private const val MAX_CSR_DER_BYTES = 32 * 1024
 private const val DEFAULT_CRL_DISTRIBUTION_POINT = "https://ca.rpreg.bg-open-wallet.eu/wrprc/crl.der"
 
-private val P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
-private val P384_ORDER = BigInteger(
-    "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
-    16,
+private val APPROVED_PSS_HASH_LENGTHS = mapOf(
+    "2.16.840.1.101.3.4.2.1" to 32, // SHA-256
+    "2.16.840.1.101.3.4.2.2" to 48, // SHA-384
+    "2.16.840.1.101.3.4.2.3" to 64, // SHA-512
 )
+
+private val ALLOWED_SIGNATURE_ALGORITHM_OIDS = setOf(
+    "1.2.840.10045.4.3.2", // ecdsa-with-SHA256
+    "1.2.840.10045.4.3.3", // ecdsa-with-SHA384
+    "1.2.840.10045.4.3.4", // ecdsa-with-SHA512
+    "1.2.840.113549.1.1.11", // sha256WithRSAEncryption
+    "1.2.840.113549.1.1.12", // sha384WithRSAEncryption
+    "1.2.840.113549.1.1.13", // sha512WithRSAEncryption
+    RSASSA_PSS_OID, // id-RSASSA-PSS
+)
+
+private val NIST_P256_SPEC: ECParameterSpec = loadNamedEcSpec("secp256r1")
+private val NIST_P384_SPEC: ECParameterSpec = loadNamedEcSpec("secp384r1")
+private val BC_PROVIDER: BouncyCastleProvider = BouncyCastleProvider()
+
+private fun loadNamedEcSpec(curveName: String): ECParameterSpec =
+    AlgorithmParameters.getInstance("EC").apply {
+        init(ECGenParameterSpec(curveName))
+    }.getParameterSpec(ECParameterSpec::class.java)
+
+private fun matchesEcSpec(actual: ECParameterSpec, expected: ECParameterSpec): Boolean =
+    actual.curve == expected.curve &&
+        actual.generator == expected.generator &&
+        actual.order == expected.order &&
+        actual.cofactor == expected.cofactor
+
 private val ISO_COUNTRIES: Set<String> = Locale.getISOCountries().toSet()
 private val RP_ID_PATTERN = Regex("^[A-Za-z0-9:._-]{3,128}$")
 
@@ -219,6 +255,7 @@ enum class RpCaRefusal {
     WEAK_PUBLIC_KEY,
     CA_KEY_REUSE,
     UNKNOWN_SERIAL,
+    ALREADY_REVOKED,
     INVALID_SIGNATURE,
     ISSUER_MISMATCH,
     CERTIFICATE_EXPIRED,
@@ -282,19 +319,27 @@ class RpRegistrationCa(
     private val crlNumberCounter = AtomicLong(0L)
     private val extensionUtils = JcaX509ExtensionUtils()
 
-    val caCertificate: X509Certificate = backend.certificateChain().first()
-    private val caSignatureAlgorithm: String = defaultSignatureAlgorithmForPublicKey(caCertificate.publicKey)
-    private val caSpki: SubjectPublicKeyInfo = SubjectPublicKeyInfo.getInstance(caCertificate.publicKey.encoded)
-    private val caSpkiSha256: String = sha256Hex(caCertificate.publicKey.encoded)
-    private val issuerX500Name: X500Name = X500Name.getInstance(caCertificate.subjectX500Principal.encoded)
+    val caCertificate: X509Certificate
+    private val caSignatureAlgorithm: String
+    private val caSpki: SubjectPublicKeyInfo
+    private val caSpkiSha256: String
+    private val issuerX500Name: X500Name
 
     init {
         require(crlDistributionPointUri.startsWith("https://")) {
             "CRL distribution point URI must use HTTPS"
         }
+        val chain = backend.certificateChain()
+        require(chain.isNotEmpty()) { "CA certificate chain must not be empty" }
+        caCertificate = chain.first()
         require(caCertificate.basicConstraints >= 0) { "CA certificate must have BasicConstraints CA=true" }
         val ku = caCertificate.keyUsage
         require(ku != null && ku[5] && ku[6]) { "CA certificate must have keyCertSign and cRLSign KeyUsage" }
+        validateKeyStrength(caCertificate.publicKey)
+        caSignatureAlgorithm = defaultSignatureAlgorithmForPublicKey(caCertificate.publicKey)
+        caSpki = SubjectPublicKeyInfo.getInstance(caCertificate.publicKey.encoded)
+        caSpkiSha256 = sha256Hex(caCertificate.publicKey.encoded)
+        issuerX500Name = X500Name.getInstance(caCertificate.subjectX500Principal.encoded)
     }
 
     fun issuedCertificate(serial: BigInteger): IssuedWrprc? = issuedRegistry[serial]
@@ -413,7 +458,39 @@ class RpRegistrationCa(
         if (!issuedRegistry.containsKey(serial)) {
             throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
         }
-        revocations.putIfAbsent(serial, RevocationEntry(reason, revokedAt.truncatedTo(ChronoUnit.SECONDS)))
+        val normalizedTime = revokedAt.truncatedTo(ChronoUnit.SECONDS)
+        val existing = revocations[serial]
+        if (existing == null) {
+            revocations[serial] = RevocationEntry(reason, normalizedTime)
+            return
+        }
+        if (existing.reason == reason) {
+            return
+        }
+        if (existing.reason == RevocationReason.CERTIFICATE_HOLD) {
+            revocations[serial] = RevocationEntry(reason, normalizedTime)
+            return
+        }
+        throw RpRegistrationCaException(
+            RpCaRefusal.ALREADY_REVOKED,
+            "WRPRC serial $serial is already permanently revoked with reason ${existing.reason}; cannot change to $reason",
+        )
+    }
+
+    @Synchronized
+    fun releaseHold(serial: BigInteger) {
+        if (!issuedRegistry.containsKey(serial)) {
+            throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
+        }
+        val existing = revocations[serial]
+            ?: throw RpRegistrationCaException(RpCaRefusal.INVALID_REQUEST, "WRPRC serial $serial is not on hold")
+        if (existing.reason != RevocationReason.CERTIFICATE_HOLD) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.ALREADY_REVOKED,
+                "WRPRC serial $serial is permanently revoked (${existing.reason}) and cannot be released from hold",
+            )
+        }
+        revocations.remove(serial)
     }
 
     @Synchronized
@@ -483,14 +560,26 @@ class RpRegistrationCa(
         if (csrDer.isEmpty()) {
             throw RpRegistrationCaException(RpCaRefusal.INVALID_CSR, "PKCS#10 CSR DER is empty")
         }
+        if (csrDer.size > MAX_CSR_DER_BYTES) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.INVALID_CSR,
+                "PKCS#10 CSR DER size ${csrDer.size} exceeds maximum $MAX_CSR_DER_BYTES bytes",
+            )
+        }
         val csr = try {
             PKCS10CertificationRequest(csrDer)
         } catch (failure: Exception) {
             throw RpRegistrationCaException(RpCaRefusal.INVALID_CSR, "failed to parse PKCS#10 CSR", failure)
         }
+        validateSignatureAlgorithm(
+            oid = csr.signatureAlgorithm?.algorithm?.id,
+            paramsDerOrAsn1 = csr.signatureAlgorithm?.parameters,
+            refusal = RpCaRefusal.INVALID_CSR_SIGNATURE,
+            contextLabel = "PKCS#10 CSR",
+        )
         val publicKey = extractAndValidatePublicKey(csr.subjectPublicKeyInfo)
         val validSig = try {
-            val verifier = JcaContentVerifierProviderBuilder().build(publicKey)
+            val verifier = JcaContentVerifierProviderBuilder().setProvider(BC_PROVIDER).build(publicKey)
             csr.isSignatureValid(verifier)
         } catch (failure: Exception) {
             throw RpRegistrationCaException(
@@ -519,15 +608,40 @@ class RpRegistrationCa(
     companion object {
         /**
          * Independently verifies a WRPRC against its issuing CA certificate and optional CRL at [now],
-         * checking cryptographic signature, validity window, non-revocation, critical extensions,
-         * WRPRC EKU, qcStatements, and extracting the embedded entitlements and intended uses.
+         * checking CA authority constraints, cryptographic signature, validity window, non-revocation,
+         * critical extensions, WRPRC EKU, qcStatements (QcCompliance + QcType=WRPRC), and extracting
+         * the embedded entitlements and intended uses.
          */
         fun verifyRegistrationCertificate(
             cert: X509Certificate,
             caCert: X509Certificate,
             crlOrNull: X509CRL?,
             now: Instant,
+            minCrlNumber: BigInteger? = null,
         ): VerifiedWrprc {
+            // H-6: Verify CA certificate itself has BasicConstraints CA=true and keyCertSign KeyUsage
+            if (caCert.basicConstraints < 0) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_EXTENSIONS,
+                    "issuing CA certificate must have BasicConstraints CA=true",
+                )
+            }
+            val caKu = caCert.keyUsage
+            if (caKu == null || !caKu[5]) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_EXTENSIONS,
+                    "issuing CA certificate must assert keyCertSign KeyUsage",
+                )
+            }
+            validateKeyStrength(caCert.publicKey)
+            validateKeyStrength(cert.publicKey)
+            validateSignatureAlgorithm(
+                oid = cert.sigAlgOID,
+                paramsDerOrAsn1 = parseSigAlgParamsOrNull(cert.sigAlgParams, RpCaRefusal.INVALID_SIGNATURE, "WRPRC"),
+                refusal = RpCaRefusal.INVALID_SIGNATURE,
+                contextLabel = "WRPRC",
+            )
+
             if (cert.issuerX500Principal != caCert.subjectX500Principal) {
                 throw RpRegistrationCaException(
                     RpCaRefusal.ISSUER_MISMATCH,
@@ -606,17 +720,17 @@ class RpRegistrationCa(
                 )
             }
 
-            // qcStatements must be present
-            if (cert.getExtensionValue(Extension.qCStatements.id) == null) {
-                throw RpRegistrationCaException(
+            // H-6: Decode qcStatements ASN.1 sequence and verify QcCompliance + QcType(WRPRC)
+            val qcExtValue = cert.getExtensionValue(Extension.qCStatements.id)
+                ?: throw RpRegistrationCaException(
                     RpCaRefusal.INVALID_EXTENSIONS,
                     "WRPRC missing required qcStatements extension",
                 )
-            }
+            verifyWrprcQcStatements(qcExtValue)
 
             // Optional CRL verification & revocation check
             if (crlOrNull != null) {
-                verifyCrlAndRevocation(cert, caCert, crlOrNull, now)
+                verifyCrlAndRevocation(cert, caCert, crlOrNull, now, minCrlNumber)
             }
 
             // Extract embedded entitlements & intended uses
@@ -634,10 +748,10 @@ class RpRegistrationCa(
                 ?: extractRdnValue(subjectX500, BCStyle.CN)
                 ?: throw RpRegistrationCaException(RpCaRefusal.MISSING_WRPRC_DATA, "WRPRC subject missing organization (O/CN)")
             val subjectOrgId = extractRdnValue(subjectX500, BCStyle.ORGANIZATION_IDENTIFIER)
-            if (subjectOrgId != null && subjectOrgId != rpId) {
+            if (subjectOrgId == null || subjectOrgId != rpId) {
                 throw RpRegistrationCaException(
                     RpCaRefusal.INVALID_EXTENSIONS,
-                    "subject organizationIdentifier ($subjectOrgId) disagrees with WRPRC extension ($rpId)",
+                    "subject organizationIdentifier ($subjectOrgId) is missing or disagrees with WRPRC extension ($rpId)",
                 )
             }
 
@@ -654,15 +768,80 @@ class RpRegistrationCa(
             )
         }
 
+        private fun verifyWrprcQcStatements(extValue: ByteArray) {
+            try {
+                val outerOctet = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(extValue))
+                val statements = ASN1Sequence.getInstance(ASN1Primitive.fromByteArray(outerOctet.octets))
+                var hasQcCompliance = false
+                var hasWrprcQcType = false
+                for (i in 0 until statements.size()) {
+                    val stmt = QCStatement.getInstance(statements.getObjectAt(i))
+                    when (stmt.statementId) {
+                        ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance -> hasQcCompliance = true
+                        ETSIQCObjectIdentifiers.id_etsi_qcs_QcType -> {
+                            val typeSeq = ASN1Sequence.getInstance(stmt.statementInfo)
+                            for (j in 0 until typeSeq.size()) {
+                                val oid = ASN1ObjectIdentifier.getInstance(typeSeq.getObjectAt(j))
+                                if (oid.id == WRPRC_QC_TYPE_OID) {
+                                    hasWrprcQcType = true
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!hasQcCompliance) {
+                    throw RpRegistrationCaException(
+                        RpCaRefusal.INVALID_EXTENSIONS,
+                        "WRPRC qcStatements missing id-etsi-qcs-QcCompliance (${ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance.id})",
+                    )
+                }
+                if (!hasWrprcQcType) {
+                    throw RpRegistrationCaException(
+                        RpCaRefusal.INVALID_EXTENSIONS,
+                        "WRPRC qcStatements missing id-etsi-qcs-QcType containing $WRPRC_QC_TYPE_OID",
+                    )
+                }
+            } catch (failure: RpRegistrationCaException) {
+                throw failure
+            } catch (failure: Exception) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_EXTENSIONS,
+                    "failed to decode WRPRC qcStatements extension",
+                    failure,
+                )
+            }
+        }
+
         private fun verifyCrlAndRevocation(
             cert: X509Certificate,
             caCert: X509Certificate,
             crl: X509CRL,
             now: Instant,
+            minCrlNumber: BigInteger?,
         ) {
+            val caKu = caCert.keyUsage
+            if (caKu == null || !caKu[6]) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_CRL,
+                    "CA certificate lacks cRLSign KeyUsage required to verify CRL",
+                )
+            }
+            val criticalCrlOids = crl.criticalExtensionOIDs
+            if (!criticalCrlOids.isNullOrEmpty()) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_CRL,
+                    "CRL contains unrecognized critical extensions: $criticalCrlOids",
+                )
+            }
             if (crl.issuerX500Principal != caCert.subjectX500Principal) {
                 throw RpRegistrationCaException(RpCaRefusal.INVALID_CRL, "CRL issuer DN does not match CA subject DN")
             }
+            validateSignatureAlgorithm(
+                oid = crl.sigAlgOID,
+                paramsDerOrAsn1 = parseSigAlgParamsOrNull(crl.sigAlgParams, RpCaRefusal.INVALID_CRL, "CRL"),
+                refusal = RpCaRefusal.INVALID_CRL,
+                contextLabel = "CRL",
+            )
             try {
                 crl.verify(caCert.publicKey)
             } catch (failure: Exception) {
@@ -677,6 +856,22 @@ class RpRegistrationCa(
                     RpCaRefusal.INVALID_CRL,
                     "CRL is outside validity window [$thisUpdate, $nextUpdate) at $now",
                 )
+            }
+            if (minCrlNumber != null) {
+                val crlNumExt = crl.getExtensionValue(Extension.cRLNumber.id)
+                    ?: throw RpRegistrationCaException(RpCaRefusal.INVALID_CRL, "CRL missing required CRLNumber extension")
+                val actualCrlNum = try {
+                    val oct = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(crlNumExt))
+                    ASN1Integer.getInstance(ASN1Primitive.fromByteArray(oct.octets)).positiveValue
+                } catch (failure: Exception) {
+                    throw RpRegistrationCaException(RpCaRefusal.INVALID_CRL, "malformed CRLNumber extension", failure)
+                }
+                if (actualCrlNum < minCrlNumber) {
+                    throw RpRegistrationCaException(
+                        RpCaRefusal.INVALID_CRL,
+                        "CRL rollback detected: CRLNumber $actualCrlNum < minCrlNumber $minCrlNumber",
+                    )
+                }
             }
             if (crl.isRevoked(cert)) {
                 throw RpRegistrationCaException(
@@ -722,15 +917,12 @@ private fun extractAndValidatePublicKey(spki: SubjectPublicKeyInfo): PublicKey {
 private fun validateKeyStrength(publicKey: PublicKey) {
     when (publicKey) {
         is ECPublicKey -> {
-            val fieldSize = publicKey.params.curve.field.fieldSize
-            val order = publicKey.params.order
-            val cofactor = publicKey.params.cofactor
-            val isP256 = fieldSize == 256 && order == P256_ORDER && cofactor == 1
-            val isP384 = fieldSize == 384 && order == P384_ORDER && cofactor == 1
-            if (!isP256 && !isP384) {
+            val params = publicKey.params
+            val isApproved = matchesEcSpec(params, NIST_P256_SPEC) || matchesEcSpec(params, NIST_P384_SPEC)
+            if (!isApproved) {
                 throw RpRegistrationCaException(
                     RpCaRefusal.WEAK_PUBLIC_KEY,
-                    "EC public key must use NIST P-256 or P-384 (got fieldSize=$fieldSize)",
+                    "EC public key must use exact NIST P-256 or P-384 (got fieldSize=${params.curve.field.fieldSize})",
                 )
             }
         }
@@ -750,24 +942,155 @@ private fun validateKeyStrength(publicKey: PublicKey) {
     }
 }
 
-private fun defaultSignatureAlgorithmFor(privateKey: PrivateKey): String = when (privateKey) {
-    is ECKey -> when (privateKey.params.curve.field.fieldSize) {
-        256 -> "SHA256withECDSA"
-        384 -> "SHA384withECDSA"
-        else -> throw IllegalArgumentException("unsupported EC curve size: ${privateKey.params.curve.field.fieldSize}")
+private fun parseSigAlgParamsOrNull(
+    paramsDer: ByteArray?,
+    refusal: RpCaRefusal,
+    contextLabel: String,
+): ASN1Primitive? {
+    if (paramsDer == null || paramsDer.isEmpty()) return null
+    return try {
+        ASN1InputStream(paramsDer).use { ais ->
+            val obj = ais.readObject() ?: return null
+            if (ais.readObject() != null) {
+                throw RpRegistrationCaException(
+                    refusal,
+                    "$contextLabel signature algorithm parameters contain trailing ASN.1 bytes",
+                )
+            }
+            obj
+        }
+    } catch (failure: RpRegistrationCaException) {
+        throw failure
+    } catch (failure: Exception) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel signature algorithm parameters are malformed ASN.1",
+            failure,
+        )
     }
-    is RSAKey -> "SHA256withRSA"
-    else -> throw IllegalArgumentException("unsupported CA private key algorithm: ${privateKey.algorithm}")
 }
 
-private fun defaultSignatureAlgorithmForPublicKey(publicKey: PublicKey): String = when (publicKey) {
-    is ECPublicKey -> when (publicKey.params.curve.field.fieldSize) {
-        256 -> "SHA256withECDSA"
-        384 -> "SHA384withECDSA"
-        else -> throw IllegalArgumentException("unsupported EC curve size: ${publicKey.params.curve.field.fieldSize}")
+private fun validateSignatureAlgorithm(
+    oid: String?,
+    paramsDerOrAsn1: ASN1Encodable?,
+    refusal: RpCaRefusal,
+    contextLabel: String,
+) {
+    if (oid == null || oid !in ALLOWED_SIGNATURE_ALGORITHM_OIDS) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel uses unsupported or weak signature algorithm OID: $oid",
+        )
     }
-    is RSAPublicKey -> "SHA256withRSA"
-    else -> throw IllegalArgumentException("unsupported CA public key algorithm: ${publicKey.algorithm}")
+    if (oid != RSASSA_PSS_OID) return
+
+    if (paramsDerOrAsn1 == null || paramsDerOrAsn1 is ASN1Null) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS signature missing required RSASSA-PSS-params",
+        )
+    }
+    val pssParams = try {
+        RSASSAPSSparams.getInstance(paramsDerOrAsn1)
+    } catch (failure: Exception) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS parameters are malformed",
+            failure,
+        )
+    }
+    val hashOid = pssParams.hashAlgorithm?.algorithm?.id
+    val hashBytes = APPROVED_PSS_HASH_LENGTHS[hashOid]
+        ?: throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS uses unsupported or weak hash algorithm OID: $hashOid",
+        )
+    val mgf = pssParams.maskGenAlgorithm
+    if (mgf == null || mgf.algorithm?.id != ID_MGF1_OID) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS maskGenAlgorithm must be id-mgf1 ($ID_MGF1_OID), got ${mgf?.algorithm?.id}",
+        )
+    }
+    val mgfParams = mgf.parameters
+    if (mgfParams == null || mgfParams is ASN1Null) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS MGF1 missing inner hash algorithm parameters",
+        )
+    }
+    val mgfHashOid = try {
+        AlgorithmIdentifier.getInstance(mgfParams).algorithm?.id
+    } catch (failure: Exception) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS MGF1 parameters are malformed",
+            failure,
+        )
+    }
+    if (mgfHashOid != hashOid) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS MGF1 hash OID ($mgfHashOid) does not match hashAlgorithm OID ($hashOid)",
+        )
+    }
+    val saltLength = pssParams.saltLength
+    if (saltLength == null || saltLength < BigInteger.valueOf(hashBytes.toLong())) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS saltLength ($saltLength) is below required $hashBytes bytes",
+        )
+    }
+    if (pssParams.trailerField != BigInteger.ONE) {
+        throw RpRegistrationCaException(
+            refusal,
+            "$contextLabel RSASSA-PSS trailerField must be 1 (got ${pssParams.trailerField})",
+        )
+    }
+}
+
+private fun defaultSignatureAlgorithmFor(privateKey: PrivateKey): String = when (privateKey) {
+    is ECKey -> when {
+        matchesEcSpec(privateKey.params, NIST_P256_SPEC) -> "SHA256withECDSA"
+        matchesEcSpec(privateKey.params, NIST_P384_SPEC) -> "SHA384withECDSA"
+        else -> throw RpRegistrationCaException(
+            RpCaRefusal.WEAK_PUBLIC_KEY,
+            "EC private key must use exact NIST P-256 or P-384 (got fieldSize=${privateKey.params.curve.field.fieldSize})",
+        )
+    }
+    is RSAKey -> {
+        val bits = privateKey.modulus.bitLength()
+        if (bits < MIN_RSA_KEY_BITS) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.WEAK_PUBLIC_KEY,
+                "RSA private key must be >= $MIN_RSA_KEY_BITS bits (got $bits)",
+            )
+        }
+        "SHA256withRSA"
+    }
+    else -> throw RpRegistrationCaException(
+        RpCaRefusal.WEAK_PUBLIC_KEY,
+        "unsupported CA private key algorithm: ${privateKey.algorithm}",
+    )
+}
+
+private fun defaultSignatureAlgorithmForPublicKey(publicKey: PublicKey): String {
+    validateKeyStrength(publicKey)
+    return when (publicKey) {
+        is ECPublicKey -> when {
+            matchesEcSpec(publicKey.params, NIST_P256_SPEC) -> "SHA256withECDSA"
+            matchesEcSpec(publicKey.params, NIST_P384_SPEC) -> "SHA384withECDSA"
+            else -> throw RpRegistrationCaException(
+                RpCaRefusal.WEAK_PUBLIC_KEY,
+                "EC public key must use exact NIST P-256 or P-384 (got fieldSize=${publicKey.params.curve.field.fieldSize})",
+            )
+        }
+        is RSAPublicKey -> "SHA256withRSA"
+        else -> throw RpRegistrationCaException(
+            RpCaRefusal.WEAK_PUBLIC_KEY,
+            "unsupported CA public key algorithm: ${publicKey.algorithm}",
+        )
+    }
 }
 
 private fun encodeWrprcEntitlementsExtension(

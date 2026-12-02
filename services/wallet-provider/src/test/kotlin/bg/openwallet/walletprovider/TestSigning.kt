@@ -93,4 +93,5 @@ internal fun testWalletProviderConfig(clock: java.time.Clock, pidCleanupKey: Pub
     },
     issuerCallbackSecret = ByteArray(32),
     pidCleanupWorkloadKey = pidCleanupKey,
+    syntheticWireHighCompat = true,
 )

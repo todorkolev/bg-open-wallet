@@ -2,6 +2,7 @@ package bg.openwallet.attestationprovider
 
 import com.upokecenter.cbor.CBOREncodeOptions
 import com.upokecenter.cbor.CBORObject
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
@@ -39,6 +40,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Base64
 import java.util.Date
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
@@ -57,13 +59,21 @@ private data class IssuerCertPair(
     val rootCert: X509Certificate,
     val leafKey: KeyPair,
     val leafCert: X509Certificate,
+    val crl: X509CRL,
 )
+
+private val SAMPLE_PORTRAIT = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02, 0x03, 0x04)
 
 private fun generateEcP256(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
     initialize(ECGenParameterSpec("secp256r1"))
 }.generateKeyPair()
 
-private fun buildIssuerCertPair(label: String, now: Instant): IssuerCertPair {
+private fun buildIssuerCertPair(
+    label: String,
+    now: Instant,
+    ekuOid: String? = null,
+    revokeLeaf: Boolean = false,
+): IssuerCertPair {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = generateEcP256()
     val leafKey = generateEcP256()
@@ -93,12 +103,31 @@ private fun buildIssuerCertPair(label: String, now: Instant): IssuerCertPair {
         ).apply {
             addExtension(Extension.basicConstraints, true, BasicConstraints(false))
             addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+            if (ekuOid != null) {
+                addExtension(
+                    Extension.extendedKeyUsage,
+                    false,
+                    ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(ekuOid))),
+                )
+            }
             addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(leafKey.public))
             addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(rootCert))
         }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)),
     )
 
-    return IssuerCertPair(rootKey, rootCert, leafKey, leafCert)
+    val crlBuilder = X509v2CRLBuilder(rootName, Date.from(now.minusSeconds(60))).apply {
+        setNextUpdate(Date.from(now.plusSeconds(23 * 3600L)))
+        addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(rootCert))
+        if (revokeLeaf) {
+            addCRLEntry(leafCert.serialNumber, Date.from(now.minusSeconds(30)), 1)
+        }
+    }
+    val crl = CertificateFactory.getInstance("X.509").generateCRL(
+        crlBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private))
+            .encoded.inputStream(),
+    ) as X509CRL
+
+    return IssuerCertPair(rootKey, rootCert, leafKey, leafCert, crl)
 }
 
 private fun expectProtocolFailure(expected: FailureReason, block: () -> Unit) {
@@ -112,9 +141,11 @@ private fun expectProtocolFailure(expected: FailureReason, block: () -> Unit) {
 }
 
 private fun testMdlIssuanceVerificationAndNegativeCases() {
-    val now = Instant.parse("2026-09-01T12:00:00Z")
-    val certs = buildIssuerCertPair("mDL", now)
-    val foreignCerts = buildIssuerCertPair("Foreign-mDL", now)
+    // Sub-second timestamp tests M-1 truncation of MSO signed/validFrom/validUntil to ChronoUnit.SECONDS
+    val now = Instant.parse("2026-09-01T12:00:00.456789Z")
+    val certs = buildIssuerCertPair("mDL", now, ekuOid = MDL_DS_EKU_OID)
+    val noEkuCerts = buildIssuerCertPair("mDL-NoEKU", now, ekuOid = null)
+    val foreignCerts = buildIssuerCertPair("Foreign-mDL", now, ekuOid = MDL_DS_EKU_OID)
     val holderKey = PublicJwk.fromKey(generateEcP256().public)
     val statusRef = StatusReference(
         ordinal = 0,
@@ -123,13 +154,11 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
         validUntil = now.plusSeconds(365L * 86400 * 2),
     )
 
-    // Verify all official Bulgarian/EU categories are accepted
     for (category in VALID_BG_EU_VEHICLE_CATEGORIES) {
         val rec = DrivingPrivilegeRecord(category, LocalDate.of(2024, 1, 15), LocalDate.of(2034, 1, 15))
         check(rec.vehicleCategoryCode == category)
     }
 
-    // Invalid BG/EU categories must be rejected
     for (invalidCat in listOf("Z9", "CLASS-B", "b", "", "C2", "T")) {
         val err = runCatching {
             DrivingPrivilegeRecord(invalidCat, LocalDate.of(2024, 1, 15), LocalDate.of(2034, 1, 15))
@@ -152,7 +181,18 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
             DrivingPrivilegeRecord("Tkt", LocalDate.of(2025, 3, 1), LocalDate.of(2027, 3, 1)),
         ),
         unDistinguishingSign = "BG",
+        portrait = SAMPLE_PORTRAIT,
     )
+
+    // H-6: Issuing mDL with a cert missing ISO 18013-5 DS EKU 1.0.18013.5.1.2 -> rejected
+    expectProtocolFailure(FailureReason.SIGNER_UNAVAILABLE) {
+        MdlAndEhicIssuer.issueMdlMdoc(record, holderKey, statusRef, now, noEkuCerts.leafKey, noEkuCerts.leafCert)
+    }
+
+    // M-1: Negative status index rejected
+    expectProtocolFailure(FailureReason.WRONG_BODY) {
+        MdlAndEhicIssuer.issueMdlMdoc(record, holderKey, statusRef.copy(index = -1), now, certs.leafKey, certs.leafCert)
+    }
 
     val encoded = MdlAndEhicIssuer.issueMdlMdoc(
         record = record,
@@ -163,11 +203,13 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
         issuerCert = certs.leafCert,
     )
 
-    // Full verification passes
+    // Full verification passes and checks MSO truncation + mandatory portrait
     val verified = MdlAndEhicIssuer.verifyMdlMdoc(encoded, certs.rootCert, now.plusSeconds(60))
     check(verified.docType == MDL_DOC_TYPE)
     check(verified.holderDeviceKey == holderKey)
     check(verified.statusUri == statusRef.uri && verified.statusIndex == statusRef.index)
+    check(verified.validFrom == now.truncatedTo(ChronoUnit.SECONDS))
+    check(verified.validUntil.nano == 0)
     check(verified.claims["family_name"] == "ИВАНОВ")
     check(verified.claims["given_name"] == "ГЕОРГИ")
     check(verified.claims["birth_date"] == LocalDate.of(1990, 5, 14))
@@ -175,11 +217,12 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
     check(verified.claims["issuing_authority"] == "МВР / MVR")
     check(verified.claims["document_number"] == "284910293")
     check(verified.claims["un_distinguishing_sign"] == "BG")
+    check((verified.claims["portrait"] as ByteArray).contentEquals(SAMPLE_PORTRAIT))
     val privileges = verified.claims["driving_privileges"] as List<*>
     check(privileges.size == 3)
     check((privileges[0] as DrivingPrivilegeRecord).codes == listOf("01.06"))
 
-    // Tampered claim digest detection: alter document_number inside IssuerSignedItem without re-signing MSO
+    // Tampered claim digest detection
     val tamperedRoot = CBORObject.DecodeFromBytes(encoded.bytes())
     val items = tamperedRoot["nameSpaces"][MDL_NAMESPACE]
     var tampered = false
@@ -192,9 +235,8 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
         }
     }
     check(tampered)
-    val tamperedBytes = ExactBytes(tamperedRoot.EncodeToBytes(CBOREncodeOptions.Default))
     expectProtocolFailure(FailureReason.WRONG_BODY) {
-        MdlAndEhicIssuer.verifyMdlMdoc(tamperedBytes, certs.rootCert, now.plusSeconds(60))
+        MdlAndEhicIssuer.verifyMdlMdoc(ExactBytes(tamperedRoot.EncodeToBytes(CBOREncodeOptions.Default)), certs.rootCert, now.plusSeconds(60))
     }
 
     // Wrong issuer root certificate -> rejected
@@ -214,14 +256,7 @@ private fun testMdlIssuanceVerificationAndNegativeCases() {
         drivingPrivileges = listOf(DrivingPrivilegeRecord("B", LocalDate.of(2015, 1, 1), LocalDate.of(2025, 1, 1))),
     )
     expectProtocolFailure(FailureReason.EXPIRED) {
-        MdlAndEhicIssuer.issueMdlMdoc(
-            record = expiredRecord,
-            holderDeviceKey = holderKey,
-            statusRef = statusRef,
-            issuedAt = now,
-            issuerKey = certs.leafKey,
-            issuerCert = certs.leafCert,
-        )
+        MdlAndEhicIssuer.issueMdlMdoc(expiredRecord, holderKey, statusRef, now, certs.leafKey, certs.leafCert)
     }
 }
 
@@ -256,7 +291,6 @@ private fun testEhicSdJwtIssuanceSelectiveDisclosureAndNegativeCases() {
         issuerCert = certs.leafCert,
     )
 
-    // Full verification with all disclosures
     val verified = MdlAndEhicIssuer.verifyEhicSdJwt(sdJwt, certs.rootCert, now.plusSeconds(30))
     check(verified.vct == EHIC_VCT)
     check(verified.issuer == DEFAULT_ATTESTATION_ISSUER_ID)
@@ -270,19 +304,42 @@ private fun testEhicSdJwtIssuanceSelectiveDisclosureAndNegativeCases() {
     val authority = verified.disclosedClaims["issuing_authority"] as Map<*, *>
     check(authority["id"] == "BG-NHIF" && authority["name"] == "НЗОК / NHIF")
 
-    // Selective disclosure: present only a subset of disclosures (e.g. first 2)
+    // Selective disclosure
     val segments = sdJwt.split('~')
     val selectivePresentation = "${segments[0]}~${segments[1]}~${segments[2]}~"
     val selectiveVerified = MdlAndEhicIssuer.verifyEhicSdJwt(selectivePresentation, certs.rootCert, now.plusSeconds(30))
     check(selectiveVerified.disclosedClaims.size == 2)
 
-    // Tampered disclosure rejection: modify claim value inside disclosure -> digest mismatch
+    // M-1: SD-JWT disclosure whose claim name collides with a top-level claim in jws.payload MUST be rejected!
+    val collidingDisclosure = B64.encodeToString(
+        Jcs.encode(JSON.createArrayNode().add("salt-collide-1").add("custom_top").add("overridden")),
+    )
+    val collidingPayload = JSON.createObjectNode()
+        .put("iss", DEFAULT_ATTESTATION_ISSUER_ID)
+        .put("vct", EHIC_VCT)
+        .put("iat", now.epochSecond)
+        .put("nbf", now.epochSecond)
+        .put("exp", now.plusSeconds(3600).epochSecond)
+        .put("_sd_alg", "sha-256")
+        .put("custom_top", "original")
+    collidingPayload.set("_sd", JSON.createArrayNode().add(sha256B64(collidingDisclosure)))
+    collidingPayload.set("cnf", JSON.createObjectNode().set("jwk", holderKey.node()))
+    collidingPayload.set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", 1).put("uri", statusRef.uri)))
+    val collidingHeader = JSON.createObjectNode()
+        .put("alg", "ES256")
+        .put("typ", EHIC_SD_JWT_TYP)
+        .also { it.set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(certs.leafCert.encoded))) }
+    val collidingSdJwt = "${Jose.sign(collidingHeader, collidingPayload, certs.leafKey)}~$collidingDisclosure~"
+    expectProtocolFailure(FailureReason.WRONG_BODY) {
+        MdlAndEhicIssuer.verifyEhicSdJwt(collidingSdJwt, certs.rootCert, now.plusSeconds(30))
+    }
+
+    // Tampered disclosure rejection
     val forgedDisclosure = B64.encodeToString(
         Jcs.encode(JSON.createArrayNode().add("forged-salt").add("issuing_country").add("DE")),
     )
-    val tamperedSdJwt = "${segments[0]}~$forgedDisclosure~"
     expectProtocolFailure(FailureReason.WRONG_BODY) {
-        MdlAndEhicIssuer.verifyEhicSdJwt(tamperedSdJwt, certs.rootCert, now.plusSeconds(30))
+        MdlAndEhicIssuer.verifyEhicSdJwt("${segments[0]}~$forgedDisclosure~", certs.rootCert, now.plusSeconds(30))
     }
 
     // Wrong issuer root certificate -> rejected
@@ -294,6 +351,40 @@ private fun testEhicSdJwtIssuanceSelectiveDisclosureAndNegativeCases() {
     expectProtocolFailure(FailureReason.EXPIRED) {
         MdlAndEhicIssuer.verifyEhicSdJwt(sdJwt, certs.rootCert, verified.expiresAt.plusSeconds(1))
     }
+
+    // LOW-10: Sub-second expiresAt in the same epoch second as issuedAt must be rejected BEFORE signing
+    val subSecondIssuedAt = Instant.ofEpochSecond(now.epochSecond, 100_000_000)
+    val sameSecondStatusRef = statusRef.copy(
+        validUntil = Instant.ofEpochSecond(now.epochSecond, 900_000_000),
+    )
+    expectProtocolFailure(FailureReason.EXPIRED) {
+        MdlAndEhicIssuer.issueEhicSdJwt(
+            record = record,
+            holderDeviceKey = holderKey,
+            statusRef = sameSecondStatusRef,
+            issuedAt = subSecondIssuedAt,
+            issuerKey = certs.leafKey,
+            issuerCert = certs.leafCert,
+        )
+    }
+
+    // LOW-10: Oversized integral JSON number (> Long.MAX_VALUE) in SD-JWT disclosure -> WRONG_BODY
+    val bigIntDisclosureJson = """["salt-bigint-1","oversized_int",99999999999999999999999999999999999999]"""
+    val bigIntDisclosure = B64.encodeToString(bigIntDisclosureJson.toByteArray(StandardCharsets.UTF_8))
+    val bigIntPayload = JSON.createObjectNode()
+        .put("iss", DEFAULT_ATTESTATION_ISSUER_ID)
+        .put("vct", EHIC_VCT)
+        .put("iat", now.epochSecond)
+        .put("nbf", now.epochSecond)
+        .put("exp", now.plusSeconds(3600).epochSecond)
+        .put("_sd_alg", "sha-256")
+    bigIntPayload.set("_sd", JSON.createArrayNode().add(sha256B64(bigIntDisclosure)))
+    bigIntPayload.set("cnf", JSON.createObjectNode().set("jwk", holderKey.node()))
+    bigIntPayload.set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", 1).put("uri", statusRef.uri)))
+    val bigIntSdJwt = "${Jose.sign(collidingHeader, bigIntPayload, certs.leafKey)}~$bigIntDisclosure~"
+    expectProtocolFailure(FailureReason.WRONG_BODY) {
+        MdlAndEhicIssuer.verifyEhicSdJwt(bigIntSdJwt, certs.rootCert, now.plusSeconds(30))
+    }
 }
 
 private fun testOpenId4VciCredentialConfigurationsMetadata() {
@@ -304,15 +395,21 @@ private fun testOpenId4VciCredentialConfigurationsMetadata() {
     check(mdl.format == "mso_mdoc")
     check(mdl.docType == MDL_DOC_TYPE)
     check(mdl.vct == null)
-    check("ES256" in mdl.credentialSigningAlgValuesSupported)
+    // M-1: mso_mdoc MUST advertise integer COSE algorithm -7 (not string "ES256")
+    check(-7 in mdl.credentialSigningAlgValuesSupported)
     check("cose_key" in mdl.cryptographicBindingMethodsSupported)
     check(mdl.proofTypesSupported.containsKey("attestation"))
     check(mdl.proofTypesSupported.containsKey("jwt"))
-    mdl.proofTypesSupported.values.forEach { proof ->
-        check(proof.proofSigningAlgValuesSupported == listOf("ES256"))
-        check(proof.keyAttestationsRequired.keyStorage.isNotEmpty())
-        check(proof.keyAttestationsRequired.userAuthentication.isNotEmpty())
-    }
+    // LOW-10: default policy (HIGH) advertises only iso_18045_high
+    check(mdl.proofTypesSupported.getValue("jwt").keyAttestationsRequired.keyStorage == listOf("iso_18045_high"))
+
+    // LOW-10: MODERATE policy propagates iso_18045_moderate + iso_18045_high to metadata
+    val moderateMeta = MdlAndEhicIssuer.extendedCredentialConfigurationsMetadata(
+        runId = "RUN-META-TEST",
+        acceptedAssurances = AttestationKeyAssurance.MODERATE.acceptedWireValues(),
+    )
+    val modKeyStorage = moderateMeta["credential_configurations_supported"][MDL_DOC_TYPE]["proof_types_supported"]["jwt"]["key_attestations_required"]["key_storage"]
+    check(modKeyStorage.size() == 2 && modKeyStorage[0].asString() == "iso_18045_moderate" && modKeyStorage[1].asString() == "iso_18045_high")
 
     val ehic = configs.getValue(EHIC_VCT)
     check(ehic.format == EHIC_SD_JWT_TYP)
@@ -322,13 +419,9 @@ private fun testOpenId4VciCredentialConfigurationsMetadata() {
     check("jwk" in ehic.cryptographicBindingMethodsSupported)
 
     val metadataJson = MdlAndEhicIssuer.supportedCredentialConfigurationsJson()
-    check(metadataJson.has(MDL_DOC_TYPE) && metadataJson.has(EHIC_VCT))
-    check(metadataJson[MDL_DOC_TYPE]["format"].asString() == "mso_mdoc")
-    check(metadataJson[MDL_DOC_TYPE]["doctype"].asString() == MDL_DOC_TYPE)
-    check(metadataJson[MDL_DOC_TYPE]["proof_types_supported"]["jwt"].has("key_attestations_required"))
-    check(metadataJson[EHIC_VCT]["format"].asString() == EHIC_SD_JWT_TYP)
-    check(metadataJson[EHIC_VCT]["vct"].asString() == EHIC_VCT)
-    check(metadataJson[EHIC_VCT]["proof_types_supported"]["attestation"]["proof_signing_alg_values_supported"][0].asString() == "ES256")
+    check(metadataJson[MDL_DOC_TYPE]["credential_signing_alg_values_supported"][0].isInt)
+    check(metadataJson[MDL_DOC_TYPE]["credential_signing_alg_values_supported"][0].asInt() == -7)
+    check(metadataJson[EHIC_VCT]["credential_signing_alg_values_supported"][0].asString() == "ES256")
 }
 
 private data class SimpleH2Response(
@@ -354,6 +447,7 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
         path: String,
         body: ByteArray = ByteArray(0),
         extraHeaders: List<Pair<String, String>> = emptyList(),
+        customDataFrames: List<Pair<ByteArray, Boolean>>? = null,
     ): SimpleH2Response {
         val socket = sslContext.socketFactory.createSocket() as SSLSocket
         socket.use { tls ->
@@ -371,7 +465,6 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
 
             val output = BufferedOutputStream(tls.getOutputStream())
             val input = BufferedInputStream(tls.getInputStream())
-            // Client preface + SETTINGS(HEADER_TABLE_SIZE=0)
             output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             writeFrame(output, 4, 0, 0, ByteBuffer.allocate(6).putShort(1).putInt(0).array())
 
@@ -383,9 +476,13 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
                 addAll(extraHeaders)
             }
             val headerBlock = encodeNeverIndexed(headers)
-            val endStreamOnHeaders = body.isEmpty()
+            val endStreamOnHeaders = customDataFrames == null && body.isEmpty()
             writeFrame(output, 1, if (endStreamOnHeaders) 5 else 4, 1, headerBlock)
-            if (!endStreamOnHeaders) {
+            if (customDataFrames != null) {
+                for ((chunk, endStream) in customDataFrames) {
+                    writeFrame(output, 0, if (endStream) 1 else 0, 1, chunk)
+                }
+            } else if (!endStreamOnHeaders) {
                 var offset = 0
                 while (offset < body.size) {
                     val count = minOf(16_384, body.size - offset)
@@ -514,8 +611,8 @@ private fun buildAppDocumentSignerMaterial(now: Instant, runId: String): Pair<Do
     val iacaKey = generateEcP256()
     val signerKey = generateEcP256()
     val trustProjectionKey = generateEcP256()
-    val iacaName = X500Name("CN=BGOW mDL/EHIC App Test IACA")
-    val signerName = X500Name("CN=BGOW mDL/EHIC App Test DS")
+    val iacaName = X500Name("CN=BGOW PoA App Test IACA")
+    val signerName = X500Name("CN=BGOW PoA App Test DS")
     val ext = JcaX509ExtensionUtils()
 
     val iaca = JcaX509CertificateConverter().setProvider("BC").getCertificate(
@@ -630,198 +727,490 @@ private fun testMdlAndEhicHttp2EndpointsLoopback() {
     val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
     val clock = Clock.fixed(now, ZoneOffset.UTC)
     val runId = B64.encodeToString(ByteArray(16) { (it + 33).toByte() })
-    val (docSigner, iacaRoot) = buildAppDocumentSignerMaterial(now, runId)
+    val (poaDocSigner, _) = buildAppDocumentSignerMaterial(now, runId)
     val (tlsMaterial, tlsRoot) = buildAppTlsMaterial(now)
     val tempDir = Files.createTempDirectory("bgow-mdl-ehic-h2-test")
     val statePath = tempDir.resolve("state.jcs")
 
+    // Dedicated purpose-scoped mDL (with ISO 18013-5 DS EKU 1.0.18013.5.1.2) and EHIC signers (H-6)
+    val mdlCerts = buildIssuerCertPair("Dedicated-mDL", now, ekuOid = MDL_DS_EKU_OID)
+    val ehicCerts = buildIssuerCertPair("Dedicated-EHIC", now, ekuOid = null)
+    val mdlSignerMaterial = ExtendedDocumentSignerMaterial(
+        purpose = ExtendedSignerPurpose.MDL,
+        keyPair = mdlCerts.leafKey,
+        documentSignerDer = mdlCerts.leafCert.encoded,
+        iacaDer = mdlCerts.rootCert.encoded,
+        crlDer = mdlCerts.crl.encoded,
+        teardown = poaDocSigner.teardown,
+    )
+    val ehicSignerMaterial = ExtendedDocumentSignerMaterial(
+        purpose = ExtendedSignerPurpose.EHIC,
+        keyPair = ehicCerts.leafKey,
+        documentSignerDer = ehicCerts.leafCert.encoded,
+        iacaDer = ehicCerts.rootCert.encoded,
+        crlDer = ehicCerts.crl.encoded,
+        teardown = poaDocSigner.teardown,
+    )
+
+    // Access token signer + Wallet Authority + admitted KA signer
+    val accessTokenSignerKey = generateEcP256()
+    val kaCerts = buildIssuerCertPair("Wallet-KA", now)
+    val kaStatusUri = CanonicalAttestationProfile.kaStatusUriTemplate
+        .replace("{run_id}", runId)
+        .replace("{list_id}", "list-1")
+    val kaStatusExpiry = poaDocSigner.teardown.plusSeconds(31L * 86400)
+
+    // Authoritative server-side record provider (C-1: never trust caller-supplied records!)
+    val authoritativeMdlRecord = MdlSourceRecord(
+        familyName = "ПЕТРОВ",
+        givenName = "ИВАН",
+        birthDate = LocalDate.of(1988, 4, 21),
+        issueDate = today.minusYears(1),
+        expiryDate = today.plusYears(5),
+        issuingCountry = "BG",
+        issuingAuthority = "МВР / MVR",
+        documentNumber = "285001122",
+        drivingPrivileges = listOf(
+            DrivingPrivilegeRecord("B", today.minusYears(5), today.plusYears(5), listOf("01.06")),
+            DrivingPrivilegeRecord("Tkt", today.minusYears(1), today.plusYears(5)),
+        ),
+        unDistinguishingSign = "BG",
+        portrait = SAMPLE_PORTRAIT,
+    )
+    val authoritativeEhicRecord = EhicSourceRecord(
+        personalAdministrativeNumber = "BG-NHIF-8804210001",
+        issuingCountry = "BG",
+        issuingAuthorityName = "НЗОК / NHIF",
+        issuingAuthorityId = "BG-NHIF",
+        documentNumber = "80100009998887776655",
+        dateOfIssuance = today.minusDays(30),
+        dateOfExpiry = today.plusYears(1),
+    )
+    val recordProvider = object : AuthoritativeExtendedRecordProvider {
+        override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord? =
+            if (subject == "bg-citizen-880421") authoritativeMdlRecord else null
+
+        override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? =
+            if (subject == "bg-citizen-880421") authoritativeEhicRecord else null
+    }
+
+    // H-6 negative check: reusing PoA documentSigner key for mDL MUST be rejected!
+    val reusePoaKeyError = runCatching {
+        AttestationApplication.start(
+            AttestationConfiguration(
+                runId = runId,
+                clock = clock,
+                teardown = poaDocSigner.teardown,
+                grantSigner = generateEcP256().public,
+                accessTokenSigner = accessTokenSignerKey.public,
+                walletAuthority = kaCerts.rootCert.publicKey,
+                statusEvidenceKey = generateEcP256().public,
+                pidTerminalizationKey = generateEcP256().public,
+                walletTerminalizationKey = generateEcP256().public,
+                documentSigner = poaDocSigner,
+                statePath = statePath,
+                mdlSigner = ExtendedDocumentSignerMaterial(
+                    purpose = ExtendedSignerPurpose.MDL,
+                    keyPair = poaDocSigner.keyPair,
+                    documentSignerDer = mdlCerts.leafCert.encoded,
+                    iacaDer = mdlCerts.rootCert.encoded,
+                    crlDer = mdlCerts.crl.encoded,
+                    teardown = poaDocSigner.teardown,
+                ),
+            ),
+            tlsMaterial,
+        )
+    }.exceptionOrNull()
+    check(reusePoaKeyError is IllegalArgumentException) { "PoA signer key reuse for mDL must be rejected" }
+
     val config = AttestationConfiguration(
         runId = runId,
         clock = clock,
-        teardown = docSigner.teardown,
+        teardown = poaDocSigner.teardown,
         grantSigner = generateEcP256().public,
-        accessTokenSigner = generateEcP256().public,
-        walletAuthority = generateEcP256().public,
+        accessTokenSigner = accessTokenSignerKey.public,
+        walletAuthority = kaCerts.rootCert.publicKey,
         statusEvidenceKey = generateEcP256().public,
         pidTerminalizationKey = generateEcP256().public,
         walletTerminalizationKey = generateEcP256().public,
-        documentSigner = docSigner,
+        documentSigner = poaDocSigner,
         statePath = statePath,
+        admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaCerts.leafCert.publicKey.encoded)),
+        upstreamStatusResolver = UpstreamStatusResolver { _, _, _, _ -> kaStatusExpiry },
+        minimumKeyAssurance = AttestationKeyAssurance.MODERATE,
+        mdlSigner = mdlSignerMaterial,
+        ehicSigner = ehicSignerMaterial,
+        extendedRecordProvider = recordProvider,
     )
 
     try {
         AttestationApplication.start(config, tlsMaterial).use { app ->
             val client = SimpleH2Client(app.localPort, tlsRoot)
+            var jtiSeq = 0
+            fun nextJti(): String {
+                val seq = ++jtiSeq
+                val bytes = ByteArray(16)
+                bytes[0] = (seq ushr 24).toByte()
+                bytes[1] = (seq ushr 16).toByte()
+                bytes[2] = (seq ushr 8).toByte()
+                bytes[3] = seq.toByte()
+                return B64.encodeToString(bytes)
+            }
+
+            val dpopKey = generateEcP256()
+            val dpopJwk = PublicJwk.fromKey(dpopKey.public)
+            val dpopJkt = dpopJwk.thumbprint()
+
+            fun mintAccessToken(scope: String, subject: String = "bg-citizen-880421"): String = Jose.sign(
+                JSON.createObjectNode()
+                    .put("alg", "ES256")
+                    .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenSignerKey.public))
+                    .put("typ", CanonicalAttestationProfile.accessTokenType),
+                JSON.createObjectNode()
+                    .set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
+                    .set("cnf", JSON.createObjectNode().put("jkt", dpopJkt))
+                    .put("epoch_id", "1")
+                    .put("exp", now.plusSeconds(CanonicalAttestationProfile.accessTokenTtlSeconds).epochSecond)
+                    .put("iat", now.epochSecond)
+                    .put("iss", CanonicalAttestationProfile.pidIssuer)
+                    .put("jti", nextJti())
+                    .put("profile_id", CanonicalAttestationProfile.profileId)
+                    .put("run_id", runId)
+                    .put("scope", scope)
+                    .put("sub", subject),
+                accessTokenSignerKey,
+            )
+
+            fun mintDpop(endpoint: String, accessToken: String, key: KeyPair = dpopKey): String = Jose.sign(
+                JSON.createObjectNode()
+                    .put("alg", "ES256")
+                    .set("jwk", PublicJwk.fromKey(key.public).node())
+                    .put("typ", "dpop+jwt"),
+                JSON.createObjectNode()
+                    .put("ath", sha256B64(accessToken))
+                    .put("htm", "POST")
+                    .put("htu", endpoint)
+                    .put("iat", now.epochSecond)
+                    .put("jti", nextJti()),
+                key,
+            )
+
+            val testRandom = SecureRandom()
+            fun fetchNonce(): String {
+                val paddedNonceReq = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, testRandom)
+                val paddedRes = app.service.nonce(paddedNonceReq)
+                val inner = BgowPad.decode(paddedRes, CanonicalAttestationProfile.nonceResponseBytes)
+                return JSON.readTree(inner)["c_nonce"].asString()
+            }
+
+            fun mintProofJwt(
+                holderKeyPair: KeyPair,
+                nonce: String,
+                assurance: String = "iso_18045_moderate",
+                kaSignerPair: KeyPair = kaCerts.leafKey,
+                kaSignerCert: X509Certificate = kaCerts.leafCert,
+            ): String {
+                val holderJwk = PublicJwk.fromKey(holderKeyPair.public)
+                val ka = Jose.sign(
+                    JSON.createObjectNode()
+                        .put("alg", "ES256")
+                        .put("typ", CanonicalAttestationProfile.kaType)
+                        .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(kaSignerCert.encoded))),
+                    JSON.createObjectNode()
+                        .set("attested_keys", JSON.createArrayNode().add(holderJwk.node()))
+                        .put("certification", CanonicalAttestationProfile.kaCertificationUri)
+                        .put("exp", now.plusSeconds(600).epochSecond)
+                        .put("iat", now.epochSecond)
+                        .set("key_storage", JSON.createArrayNode().add(assurance))
+                        .set(
+                            "key_storage_status",
+                            JSON.createObjectNode()
+                                .put("exp", kaStatusExpiry.epochSecond)
+                                .set(
+                                    "status",
+                                    JSON.createObjectNode().set(
+                                        "status_list",
+                                        JSON.createObjectNode().put("idx", 11).put("uri", kaStatusUri),
+                                    ),
+                                ),
+                        )
+                        .put("nonce", nonce)
+                        .set("user_authentication", JSON.createArrayNode().add(assurance)),
+                    kaSignerPair,
+                )
+                return Jose.sign(
+                    JSON.createObjectNode()
+                        .put("alg", "ES256")
+                        .set("jwk", holderJwk.node())
+                        .put("key_attestation", ka)
+                        .put("typ", CanonicalAttestationProfile.proofType),
+                    JSON.createObjectNode()
+                        .put("aud", CanonicalAttestationProfile.issuer)
+                        .put("iat", now.epochSecond)
+                        .put("nonce", nonce),
+                    holderKeyPair,
+                )
+            }
+
+            fun buildProofRequestBody(configId: String, proofJwt: String): ByteArray = Jcs.encode(
+                JSON.createObjectNode()
+                    .put("credential_configuration_id", configId)
+                    .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proofJwt))),
+            )
 
             // 1. Existing /.well-known/openid-credential-issuer remains 100% untouched
             val baseMeta = client.exchange("GET", "/.well-known/openid-credential-issuer")
             check(baseMeta.status == 200 && baseMeta.tlsProtocol == "TLSv1.3" && baseMeta.alpn == "h2")
-            val baseMetaJson = JSON.readTree(baseMeta.body)
-            val baseConfigs = baseMetaJson["credential_configurations_supported"]
+            val baseConfigs = JSON.readTree(baseMeta.body)["credential_configurations_supported"]
             check(baseConfigs.propertyNames().toSet() == setOf(CanonicalAttestationProfile.configurationId))
 
             // 2. GET /openid4vci/{runId}/extended-credential-configurations
             val extMeta = client.exchange("GET", "/openid4vci/$runId/extended-credential-configurations")
-            check(extMeta.status == 200 && extMeta.tlsProtocol == "TLSv1.3" && extMeta.alpn == "h2")
-            val extMetaJson = JSON.readTree(extMeta.body)
-            check(extMetaJson["credential_issuer"].asString() == CanonicalAttestationProfile.issuer)
-            val supported = extMetaJson["credential_configurations_supported"]
+            check(extMeta.status == 200)
+            val supported = JSON.readTree(extMeta.body)["credential_configurations_supported"]
             check(supported.has(MDL_DOC_TYPE) && supported.has(EHIC_VCT))
-            check(supported[MDL_DOC_TYPE]["format"].asString() == "mso_mdoc")
-            check(supported[EHIC_VCT]["format"].asString() == EHIC_SD_JWT_TYP)
+            check(supported[MDL_DOC_TYPE]["credential_signing_alg_values_supported"][0].asInt() == -7)
 
-            // 3. POST /openid4vci/{runId}/mdl-credential (Bearer auth)
-            val mdlHolderKey = PublicJwk.fromKey(generateEcP256().public)
-            val mdlRequestJson = JSON.createObjectNode().apply {
-                set("holder_public_key", mdlHolderKey.node())
-                set(
-                    "mdl_record",
-                    JSON.createObjectNode()
-                        .put("family_name", "ПЕТРОВ")
-                        .put("given_name", "ИВАН")
-                        .put("birth_date", "1988-04-21")
-                        .put("issue_date", today.minusYears(1).toString())
-                        .put("expiry_date", today.plusYears(5).toString())
-                        .put("issuing_country", "BG")
-                        .put("issuing_authority", "МВР / MVR")
-                        .put("document_number", "285001122")
-                        .put("un_distinguishing_sign", "BG")
-                        .set(
-                            "driving_privileges",
-                            JSON.createArrayNode()
-                                .add(
-                                    JSON.createObjectNode()
-                                        .put("vehicle_category_code", "B")
-                                        .put("issue_date", today.minusYears(5).toString())
-                                        .put("expiry_date", today.plusYears(5).toString())
-                                        .set("codes", JSON.createArrayNode().add("01.06")),
-                                )
-                                .add(
-                                    JSON.createObjectNode()
-                                        .put("vehicle_category_code", "Tkt")
-                                        .put("issue_date", today.minusYears(1).toString())
-                                        .put("expiry_date", today.plusYears(5).toString()),
-                                ),
-                        ),
-                )
-            }
-            val mdlPayloadBytes = Jcs.encode(mdlRequestJson)
+            // 3. POST /openid4vci/{runId}/mdl-credential with full OpenID4VCI auth (DPoP + access token + c_nonce + PoP + KA)
+            val mdlEndpoint = "${CanonicalAttestationProfile.issuer}/openid4vci/$runId/mdl-credential"
+            val mdlToken = mintAccessToken(MDL_DOC_TYPE)
+            val mdlDpop = mintDpop(mdlEndpoint, mdlToken)
+            val mdlNonce = fetchNonce()
+            val mdlHolderKp = generateEcP256()
+            val mdlHolderJwk = PublicJwk.fromKey(mdlHolderKp.public)
+            val mdlBody = buildProofRequestBody(MDL_DOC_TYPE, mintProofJwt(mdlHolderKp, mdlNonce))
             val mdlRes = client.exchange(
                 method = "POST",
                 path = "/openid4vci/$runId/mdl-credential",
-                body = mdlPayloadBytes,
+                body = mdlBody,
                 extraHeaders = listOf(
                     "content-type" to "application/json",
-                    "content-length" to mdlPayloadBytes.size.toString(),
-                    "authorization" to "Bearer mdl-access-token-1",
+                    "content-length" to mdlBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mdlDpop,
                 ),
             )
             check(mdlRes.status == 200) { "mDL HTTP/2 issuance failed: ${mdlRes.status} ${String(mdlRes.body)}" }
-            check(mdlRes.tlsProtocol == "TLSv1.3" && mdlRes.alpn == "h2")
             val mdlRespJson = JSON.readTree(mdlRes.body)
             check(mdlRespJson["format"].asString() == "mso_mdoc")
             check(mdlRespJson["doctype"].asString() == MDL_DOC_TYPE)
-            val mdlCredB64 = mdlRespJson["credential"].asString()
-            val mdlStatusIdx = mdlRespJson["status"]["idx"].asInt()
-            val mdlStatusUri = mdlRespJson["status"]["uri"].asString()
-            check(mdlStatusUri.contains("/$runId/"))
-            val verifiedMdl = MdlAndEhicIssuer.verifyMdlMdoc(ExactBytes(decodeBase64Url(mdlCredB64)), iacaRoot, now.plusSeconds(30))
-            check(verifiedMdl.docType == MDL_DOC_TYPE)
-            check(verifiedMdl.holderDeviceKey == mdlHolderKey)
-            check(verifiedMdl.statusIndex == mdlStatusIdx && verifiedMdl.statusUri == mdlStatusUri)
+            val verifiedMdl = MdlAndEhicIssuer.verifyMdlMdoc(
+                ExactBytes(decodeBase64Url(mdlRespJson["credential"].asString())),
+                mdlCerts.rootCert,
+                now.plusSeconds(30),
+            )
+            check(verifiedMdl.holderDeviceKey == mdlHolderJwk)
             check(verifiedMdl.claims["family_name"] == "ПЕТРОВ")
             check(verifiedMdl.claims["document_number"] == "285001122")
+            check((verifiedMdl.claims["portrait"] as ByteArray).contentEquals(SAMPLE_PORTRAIT))
 
-            // 4. POST /openid4vci/{runId}/ehic-credential (DPoP auth)
-            val ehicHolderKey = PublicJwk.fromKey(generateEcP256().public)
-            val ehicRequestJson = JSON.createObjectNode().apply {
-                set("holder_public_key", ehicHolderKey.node())
-                set(
-                    "ehic_record",
-                    JSON.createObjectNode()
-                        .put("personal_administrative_number", "BG-NHIF-8804210001")
-                        .put("issuing_country", "BG")
-                        .put("issuing_authority_name", "НЗОК / NHIF")
-                        .put("issuing_authority_id", "BG-NHIF")
-                        .put("document_number", "80100009998887776655")
-                        .put("date_of_issuance", today.minusDays(30).toString())
-                        .put("date_of_expiry", today.plusYears(1).toString()),
-                )
-            }
-            val ehicPayloadBytes = Jcs.encode(ehicRequestJson)
+            // 4. POST /openid4vci/{runId}/ehic-credential with full OpenID4VCI auth
+            val ehicEndpoint = "${CanonicalAttestationProfile.issuer}/openid4vci/$runId/ehic-credential"
+            val ehicToken = mintAccessToken(EHIC_VCT)
+            val ehicDpop = mintDpop(ehicEndpoint, ehicToken)
+            val ehicNonce = fetchNonce()
+            val ehicHolderKp = generateEcP256()
+            val ehicHolderJwk = PublicJwk.fromKey(ehicHolderKp.public)
+            val ehicBody = buildProofRequestBody(EHIC_VCT, mintProofJwt(ehicHolderKp, ehicNonce))
             val ehicRes = client.exchange(
                 method = "POST",
                 path = "/openid4vci/$runId/ehic-credential",
-                body = ehicPayloadBytes,
+                body = ehicBody,
                 extraHeaders = listOf(
                     "content-type" to "application/json",
-                    "content-length" to ehicPayloadBytes.size.toString(),
-                    "authorization" to "DPoP ehic-access-token-1",
-                    "dpop" to "dpop-proof-token-1",
+                    "content-length" to ehicBody.size.toString(),
+                    "authorization" to "DPoP $ehicToken",
+                    "dpop" to ehicDpop,
                 ),
             )
             check(ehicRes.status == 200) { "EHIC HTTP/2 issuance failed: ${ehicRes.status} ${String(ehicRes.body)}" }
-            check(ehicRes.tlsProtocol == "TLSv1.3" && ehicRes.alpn == "h2")
             val ehicRespJson = JSON.readTree(ehicRes.body)
-            check(ehicRespJson["format"].asString() == EHIC_SD_JWT_TYP)
-            check(ehicRespJson["vct"].asString() == EHIC_VCT)
-            val ehicSdJwt = ehicRespJson["credential"].asString()
-            val ehicStatusIdx = ehicRespJson["status"]["idx"].asInt()
-            val ehicStatusUri = ehicRespJson["status"]["uri"].asString()
-            check(ehicStatusUri.contains("/$runId/"))
-            val verifiedEhic = MdlAndEhicIssuer.verifyEhicSdJwt(ehicSdJwt, iacaRoot, now.plusSeconds(30))
-            check(verifiedEhic.vct == EHIC_VCT)
-            check(verifiedEhic.holderDeviceKey == ehicHolderKey)
-            check(verifiedEhic.statusIndex == ehicStatusIdx && verifiedEhic.statusUri == ehicStatusUri)
+            val verifiedEhic = MdlAndEhicIssuer.verifyEhicSdJwt(
+                ehicRespJson["credential"].asString(),
+                ehicCerts.rootCert,
+                now.plusSeconds(30),
+            )
+            check(verifiedEhic.holderDeviceKey == ehicHolderJwk)
             check(verifiedEhic.disclosedClaims["personal_administrative_number"] == "BG-NHIF-8804210001")
             check(verifiedEhic.disclosedClaims["document_number"] == "80100009998887776655")
 
-            // 5. Negative HTTP 400 / 401 tests over real HTTP/2
-            fun postJson(path: String, bytes: ByteArray, auth: String? = "Bearer token"): SimpleH2Response {
-                val headers = buildList {
-                    add("content-type" to "application/json")
-                    add("content-length" to bytes.size.toString())
-                    if (auth != null) add("authorization" to auth)
-                }
-                return client.exchange("POST", path, bytes, headers)
+            // 5. Negative security regression tests (C-1, H-6, L-1)
+            // 5a. C-1: `Authorization: Bearer x` MUST be REJECTED with 401!
+            val bearerRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = mdlBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to mdlBody.size.toString(),
+                    "authorization" to "Bearer x",
+                ),
+            )
+            check(bearerRes.status == 401) { "Authorization: Bearer x must be rejected with 401, got ${bearerRes.status}" }
+
+            // 5b. C-1: Caller-injected `mdl_record` / `ehic_record` MUST be REJECTED with 400!
+            val injectedMdlBody = Jcs.encode(
+                JSON.createObjectNode()
+                    .put("credential_configuration_id", MDL_DOC_TYPE)
+                    .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(mintProofJwt(generateEcP256(), fetchNonce()))))
+                    .set("mdl_record", JSON.createObjectNode().put("family_name", "FORGED")),
+            )
+            val injectedMdlRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = injectedMdlBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to injectedMdlBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+            )
+            check(injectedMdlRes.status == 400) { "Caller-injected mdl_record must be rejected with 400, got ${injectedMdlRes.status}" }
+
+            // 5c. C-1: Replayed DPoP proof MUST be REJECTED with 401!
+            val replayDpopBody = buildProofRequestBody(MDL_DOC_TYPE, mintProofJwt(generateEcP256(), fetchNonce()))
+            val replayDpopRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = replayDpopBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to replayDpopBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mdlDpop,
+                ),
+            )
+            check(replayDpopRes.status == 401) { "Replayed DPoP must be rejected with 401, got ${replayDpopRes.status}" }
+
+            // 5d. C-1: Replayed c_nonce MUST be REJECTED with 400!
+            val replayNonceBody = buildProofRequestBody(MDL_DOC_TYPE, mintProofJwt(generateEcP256(), mdlNonce))
+            val replayNonceRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = replayNonceBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to replayNonceBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+            )
+            check(replayNonceRes.status == 400) { "Replayed c_nonce must be rejected with 400, got ${replayNonceRes.status}" }
+
+            // 5e. C-1: Wrong token scope (mDL token presented on EHIC endpoint) -> 401!
+            val wrongScopeBody = buildProofRequestBody(EHIC_VCT, mintProofJwt(generateEcP256(), fetchNonce()))
+            val wrongScopeRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/ehic-credential",
+                body = wrongScopeBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to wrongScopeBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(ehicEndpoint, mdlToken),
+                ),
+            )
+            check(wrongScopeRes.status == 401) { "Wrong scope token must be rejected with 401, got ${wrongScopeRes.status}" }
+
+            // 5f. C-1: Insufficient KA assurance (`iso_18045_basic` when MODERATE required) -> 400!
+            val lowAssuranceBody = buildProofRequestBody(
+                MDL_DOC_TYPE,
+                mintProofJwt(generateEcP256(), fetchNonce(), assurance = "iso_18045_basic"),
+            )
+            val lowAssuranceRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = lowAssuranceBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to lowAssuranceBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+            )
+            check(lowAssuranceRes.status == 400) { "Insufficient KA assurance must be rejected with 400, got ${lowAssuranceRes.status}" }
+
+            // 5g. C-1: Unadmitted / rogue KA signer -> 400!
+            val rogueKa = buildIssuerCertPair("Rogue-KA", now)
+            val rogueKaBody = buildProofRequestBody(
+                MDL_DOC_TYPE,
+                mintProofJwt(generateEcP256(), fetchNonce(), kaSignerPair = rogueKa.leafKey, kaSignerCert = rogueKa.leafCert),
+            )
+            val rogueKaRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = rogueKaBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to rogueKaBody.size.toString(),
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+            )
+            check(rogueKaRes.status == 400) { "Rogue KA signer must be rejected with 400, got ${rogueKaRes.status}" }
+
+            // 5h. L-1: Empty non-terminal DATA frame MUST be REJECTED with 400!
+            val emptyFrameRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+                customDataFrames = listOf(
+                    ByteArray(0) to false,
+                    "{}".toByteArray(StandardCharsets.UTF_8) to true,
+                ),
+            )
+            check(emptyFrameRes.status == 400) { "Empty non-terminal DATA frame must be rejected with 400, got ${emptyFrameRes.status}" }
+
+            // 5i. L-1: More than 16 DATA frames MUST be REJECTED with 400!
+            val tooManyFrames = List(17) { idx ->
+                byteArrayOf(' '.code.toByte()) to (idx == 16)
             }
+            val manyFramesRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "authorization" to "DPoP $mdlToken",
+                    "dpop" to mintDpop(mdlEndpoint, mdlToken),
+                ),
+                customDataFrames = tooManyFrames,
+            )
+            check(manyFramesRes.status == 400) { ">16 DATA frames must be rejected with 400, got ${manyFramesRes.status}" }
 
-            // 5a. Malformed JSON -> 400
-            val malformedRes = postJson("/openid4vci/$runId/mdl-credential", "{not-valid-json".toByteArray(StandardCharsets.UTF_8))
-            check(malformedRes.status == 400) { "expected 400 for malformed JSON, got ${malformedRes.status}" }
+            // 5j. Missing Authorization header -> 401
+            val noAuthRes = client.exchange(
+                method = "POST",
+                path = "/openid4vci/$runId/mdl-credential",
+                body = mdlBody,
+                extraHeaders = listOf(
+                    "content-type" to "application/json",
+                    "content-length" to mdlBody.size.toString(),
+                ),
+            )
+            check(noAuthRes.status == 401) { "Missing Authorization must be rejected with 401, got ${noAuthRes.status}" }
+        }
 
-            // 5b. Invalid BG driving category -> 400
-            val invalidCatJson = mdlRequestJson.deepCopy()
-            (invalidCatJson["mdl_record"]["driving_privileges"][0] as tools.jackson.databind.node.ObjectNode)
-                .put("vehicle_category_code", "Z9")
-            val invalidCatRes = postJson("/openid4vci/$runId/mdl-credential", Jcs.encode(invalidCatJson))
-            check(invalidCatRes.status == 400) { "expected 400 for invalid BG category, got ${invalidCatRes.status}" }
-
-            // 5c. Off-curve JWK -> 400
-            val offCurveJwk = JSON.createObjectNode()
-                .put("kty", "EC")
-                .put("crv", "P-256")
-                .put("x", B64.encodeToString(ByteArray(32)))
-                .put("y", B64.encodeToString(ByteArray(32)))
-            val offCurveReq = ehicRequestJson.deepCopy().also { it.set("holder_public_key", offCurveJwk) }
-            val offCurveRes = postJson("/openid4vci/$runId/ehic-credential", Jcs.encode(offCurveReq))
-            check(offCurveRes.status == 400) { "expected 400 for off-curve JWK, got ${offCurveRes.status}" }
-
-            // 5d. Missing required field -> 400
-            val missingFieldReq = ehicRequestJson.deepCopy()
-            (missingFieldReq["ehic_record"] as tools.jackson.databind.node.ObjectNode).remove("document_number")
-            val missingFieldRes = postJson("/openid4vci/$runId/ehic-credential", Jcs.encode(missingFieldReq))
-            check(missingFieldRes.status == 400) { "expected 400 for missing field, got ${missingFieldRes.status}" }
-
-            // 5e. Wrong runId on all 3 endpoints -> 400
-            val wrongRunId = B64.encodeToString(ByteArray(16) { 0x55 })
-            check(client.exchange("GET", "/openid4vci/$wrongRunId/extended-credential-configurations").status == 400)
-            check(postJson("/openid4vci/$wrongRunId/mdl-credential", mdlPayloadBytes).status == 400)
-            check(postJson("/openid4vci/$wrongRunId/ehic-credential", ehicPayloadBytes).status == 400)
-
-            // 5f. Missing Authorization header -> 401
-            val noAuthRes = postJson("/openid4vci/$runId/mdl-credential", mdlPayloadBytes, auth = null)
-            check(noAuthRes.status == 401) { "expected 401 for missing auth, got ${noAuthRes.status}" }
+        // H-6: Revoked dedicated mDL signer on CRL fails validation with SIGNER_UNAVAILABLE!
+        val revokedMdlCerts = buildIssuerCertPair("Revoked-mDL", now, ekuOid = MDL_DS_EKU_OID, revokeLeaf = true)
+        val revokedMaterial = ExtendedDocumentSignerMaterial(
+            purpose = ExtendedSignerPurpose.MDL,
+            keyPair = revokedMdlCerts.leafKey,
+            documentSignerDer = revokedMdlCerts.leafCert.encoded,
+            iacaDer = revokedMdlCerts.rootCert.encoded,
+            crlDer = revokedMdlCerts.crl.encoded,
+            teardown = poaDocSigner.teardown,
+        )
+        expectProtocolFailure(FailureReason.SIGNER_UNAVAILABLE) {
+            revokedMaterial.validateAt(now)
+        }
+        // H-6: Post-teardown signing fails with EXPIRED!
+        expectProtocolFailure(FailureReason.EXPIRED) {
+            mdlSignerMaterial.validateAt(poaDocSigner.teardown.plusSeconds(1))
         }
     } finally {
         Files.walk(tempDir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }

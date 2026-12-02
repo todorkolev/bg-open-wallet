@@ -383,11 +383,11 @@ public extension WalletECDSA {
     }
 }
 
-enum ECDSASignatureCodec {
+public enum ECDSASignatureCodec {
     private static let order = Array(Data(hex: "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"))
     private static let halfOrder = Array(Data(hex: "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"))
 
-    static func derToRawLowS(_ der: Data) throws -> Data {
+    public static func derToRawLowS(_ der: Data) throws -> Data {
         var reader = DERReader(der)
         let sequence = try reader.read(tag: 0x30)
         try requireContract(reader.isAtEnd, "ECDSA DER signature has trailing bytes")
@@ -399,7 +399,7 @@ enum ECDSASignatureCodec {
         return Data(r + s)
     }
 
-    static func rawToDER(_ raw: Data) throws -> Data {
+    public static func rawToDER(_ raw: Data) throws -> Data {
         try requireContract(raw.count == 64, "ES256 signature is not 64-byte P-1363")
         let bytes = Array(raw)
         return DerEncoding.sequence(
@@ -725,6 +725,7 @@ public enum CoseSign1 {
     public static func signDetached(_ payload: Data, signRaw: (Data) throws -> Data) throws -> Data {
         try requireContract(!payload.isEmpty, "COSE detached payload is absent")
         let signature = try signRaw(signatureStructure(payload))
+        try requireContract(signature.count == 64, "COSE ES256 signature must be 64 bytes")
         return CborEncoding.array(
             CborEncoding.bytes(protectedHeader), CborEncoding.map(), CborEncoding.null,
             CborEncoding.bytes(signature)

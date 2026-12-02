@@ -361,7 +361,10 @@ class PidController @Autowired constructor(
             if (authorization == null || !authorization.startsWith("DPoP ") || authorization.length <= 5) {
                 throw ProtocolFailure(FailureReason.WRONG_ATH)
             }
-            if (dpop.isNullOrBlank() || clientAttestation.isNullOrBlank()) {
+            if (dpop.isNullOrBlank()) {
+                throw ProtocolFailure(FailureReason.WRONG_JKT)
+            }
+            if (clientAttestation.isNullOrBlank()) {
                 throw ProtocolFailure(FailureReason.WRONG_KEY)
             }
             if (contentTypeHeader != MediaType.APPLICATION_JSON_VALUE ||
@@ -396,7 +399,7 @@ class PidController @Autowired constructor(
                         "bgow_pid_sd_jwt", CanonicalPidProfile.sdJwt.configurationId -> PidConfiguration.SD_JWT
                         else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
                     }
-                    val (nonce, holderKeys) = parseBatchCredentialPayload(request)
+                    val proofs = parseBatchCredentialProofs(request)
                     val issued = service.issueBatchCredential(
                         BatchCredentialCommand(
                             runId = runId,
@@ -405,8 +408,7 @@ class PidController @Autowired constructor(
                             dpop = dpop!!,
                             clientAttestation = clientAttestation!!,
                             configuration = configuration,
-                            nonce = nonce,
-                            holderPublicKeys = holderKeys,
+                            proofs = proofs,
                         ),
                     )
                     val formatWire = when (configuration) {
@@ -442,98 +444,35 @@ class PidController @Autowired constructor(
         }
     }
 
-    private fun parseBatchCredentialPayload(request: ObjectNode): Pair<String, List<PublicJwk>> {
-        val keys = request.propertyNames().toSet()
-        return when (keys) {
-            setOf("credential_configuration_id", "nonce", "holder_public_keys") -> {
-                val nonce = (request["nonce"] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                val keysNode = request["holder_public_keys"]?.takeIf { it.isArray }
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                val parsedKeys = (0 until keysNode.size()).map { idx ->
-                    parseBatchPublicJwk(keysNode[idx])
-                }
-                nonce to parsedKeys
-            }
-            setOf("credential_configuration_id", "proofs") -> {
-                val proofsNode = request["proofs"] as? ObjectNode
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                if (proofsNode.propertyNames().toSet() != setOf("jwt")) {
-                    throw ProtocolFailure(FailureReason.WRONG_BODY)
-                }
-                val jwtArray = proofsNode["jwt"]?.takeIf { it.isArray }
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                if (jwtArray.size() == 0) throw ProtocolFailure(FailureReason.WRONG_BODY)
-                var batchNonce: String? = null
-                val parsedKeys = (0 until jwtArray.size()).map { idx ->
-                    val compact = (jwtArray[idx] as? StringNode)?.asString()
-                        ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                    val (jwk, proofNonce) = service.verifyBatchJwtProof(compact)
-                    if (batchNonce == null) batchNonce = proofNonce
-                    else if (batchNonce != proofNonce) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-                    jwk
-                }
-                batchNonce!! to parsedKeys
-            }
-            setOf("credential_configuration_id", "nonce", "proofs") -> {
-                val nonce = (request["nonce"] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                val proofsNode = request["proofs"] as? ObjectNode
-                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                val proofKeys = proofsNode.propertyNames().toSet()
-                when (proofKeys) {
-                    setOf("jwk") -> {
-                        val jwkArray = proofsNode["jwk"]?.takeIf { it.isArray }
-                            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                        val parsedKeys = (0 until jwkArray.size()).map { idx ->
-                            parseBatchPublicJwk(jwkArray[idx])
-                        }
-                        nonce to parsedKeys
-                    }
-                    setOf("jwt") -> {
-                        val jwtArray = proofsNode["jwt"]?.takeIf { it.isArray }
-                            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                        val parsedKeys = (0 until jwtArray.size()).map { idx ->
-                            val compact = (jwtArray[idx] as? StringNode)?.asString()
-                                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-                            val (jwk, proofNonce) = service.verifyBatchJwtProof(compact)
-                            if (proofNonce != nonce) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-                            jwk
-                        }
-                        nonce to parsedKeys
-                    }
-                    else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
-                }
-            }
-            else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
+    private fun parseBatchCredentialProofs(request: ObjectNode): List<String> {
+        if (request.propertyNames().toSet() != setOf("credential_configuration_id", "proofs")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-    }
-
-    private fun parseBatchPublicJwk(node: tools.jackson.databind.JsonNode): PublicJwk {
-        val jwk = try {
-            PublicJwk.from(node)
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val proofsNode = request["proofs"] as? ObjectNode
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (proofsNode.propertyNames().toSet() != setOf("jwt")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val jwtArray = proofsNode["jwt"]?.takeIf { it.isArray }
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        return (0 until jwtArray.size()).map { idx ->
+            (jwtArray[idx] as? StringNode)?.asString()?.takeIf(String::isNotBlank)
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        jwk.publicKey()
-        return jwk
     }
 
     private fun batchError(reason: FailureReason): ResponseEntity<Map<String, Any>> {
-        val code = when (reason) {
+        val (status, code) = when (reason) {
+            FailureReason.WRONG_ATH -> HttpStatus.UNAUTHORIZED to "invalid_token"
+            FailureReason.WRONG_JKT -> HttpStatus.UNAUTHORIZED to "invalid_dpop_proof"
             FailureReason.WRONG_KEY,
             FailureReason.KEY_REUSE,
-            FailureReason.WRONG_JKT,
-            FailureReason.WRONG_ATH,
             FailureReason.REPLAY,
             FailureReason.INVALID_NONCE,
-            -> "invalid_proof"
-            else -> "invalid_credential_request"
+            -> HttpStatus.BAD_REQUEST to "invalid_proof"
+            else -> HttpStatus.BAD_REQUEST to "invalid_credential_request"
         }
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        return ResponseEntity.status(status)
             .contentType(MediaType.APPLICATION_JSON)
             .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.PRAGMA, "no-cache")

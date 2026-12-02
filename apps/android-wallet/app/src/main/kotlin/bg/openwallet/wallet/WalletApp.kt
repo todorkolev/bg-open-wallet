@@ -398,7 +398,7 @@ internal fun WalletApp(
                                                 }) { full.clearFullSession() }
                                             },
                                         )
-                                        FullDestination.PEER -> PeerScreen(modifier, actions, session.peer, proximityHost)
+                                        FullDestination.PEER -> PeerScreen(modifier, actions, session.peer, proximityHost, session.signingPrompt)
                                         FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, session.predicate, ::back)
                                         FullDestination.PAYMENT -> PaymentScreen(modifier, session.signingPrompt, actions, session.payment, ::back)
                                         FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, busy = session.busy, onRequest = ::request)

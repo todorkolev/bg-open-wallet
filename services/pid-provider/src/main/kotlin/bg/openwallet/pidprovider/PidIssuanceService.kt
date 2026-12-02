@@ -51,8 +51,7 @@ data class BatchCredentialCommand(
     val dpop: String,
     val clientAttestation: String,
     val configuration: PidConfiguration,
-    val nonce: String,
-    val holderPublicKeys: List<PublicJwk>,
+    val proofs: List<String>,
 )
 data class ActivationChallenge(val requestId: String, val challenge: String, val orderedPairDigest: String, val expiresAt: Instant)
 data class ActivationCommand(val runId: String, val issuanceId: String, val endpoint: String, val idempotencyKey: String, val proofs: List<String>)
@@ -126,7 +125,6 @@ class PidIssuanceService(
     private val batchEngine: PidBatchIssuanceEngine by lazy {
         PidBatchIssuanceEngine(mdocIssuer, sdJwtIssuer, activeRunId, clock)
     }
-    private val batchUsedDpop = mutableSetOf<String>()
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
@@ -855,87 +853,147 @@ class PidIssuanceService(
 
     @Synchronized fun metrics(): FlowMetrics = metrics.copy()
 
-    @Synchronized fun verifyBatchJwtProof(compact: String): Pair<PublicJwk, String> {
-        val jws = Jose.decode(compact)
-        val alg = jws.header["alg"].requireText(FailureReason.WRONG_HEADER)
-        val typ = jws.header["typ"].requireText(FailureReason.WRONG_HEADER)
-        if (alg != "ES256" || typ != CanonicalPidProfile.credentialProofType) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        }
-        val jwkNode = jws.header["jwk"] ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
-        val jwk = try {
-            PublicJwk.from(jwkNode)
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        Jose.verify(jws, jwk.publicKey())
-        Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
-        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) {
-            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        }
-        val issuedAt = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
-        val now = clock.instant()
-        if (issuedAt.isBefore(now.minusSeconds(60)) || issuedAt.isAfter(now.plusSeconds(5))) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
-        val nonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
-        if (nonce.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        return jwk to nonce
-    }
-
-    @Synchronized fun issueBatchCredential(command: BatchCredentialCommand): PidBatchResponse {
+    fun issueBatchCredential(command: BatchCredentialCommand): PidBatchResponse {
+        // H-4: Authenticate runId, endpoint, accessToken, DPoP, clientAttestation, pairStatus,
+        // quota, and batch size BEFORE parsing or verifying any proof JWTs or Key Attestations.
         requireAdmissionOpen()
         requireRun(command.runId)
         if (command.endpoint != batchCredentialEndpoint(command.runId)) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }
+        val now = clock.instant()
         val transaction = store.findByAccessToken(command.accessToken)
             ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+        if (!now.isBefore(transaction.accessTokenExpiresAt)) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        val dpopReservation = try {
+            Jose.verifyDpop(
+                command.dpop,
+                "POST",
+                command.endpoint,
+                now,
+                transaction.dpopJkt,
+                command.accessToken,
+                store::replaySeen,
+            )
+        } catch (_: ProtocolFailure) {
+            throw ProtocolFailure(FailureReason.WRONG_JKT)
+        }
+        if (command.clientAttestation != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val wia = certificateVerifier.verifyWia(command.clientAttestation, command.runId)
         if (transaction.state !in setOf(PairState.READY_TO_ISSUE, PairState.ACTIVE)) {
             throw ProtocolFailure(FailureReason.PENDING)
         }
-        if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        // H-3: Block batch issuance for SUSPENDED or INVALID PID pairs and enforce bounded per-format quota.
+        if (transaction.pairStatus != PairStatus.VALID) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
         }
-        val dpopReservation = Jose.verifyDpop(
-            command.dpop,
-            "POST",
-            command.endpoint,
-            clock.instant(),
-            transaction.dpopJkt,
-            command.accessToken,
-            store::replaySeen,
-        )
-        val dpopReplayKey = "${dpopReservation.keyThumbprint}:${dpopReservation.jti}"
-        if (dpopReplayKey in batchUsedDpop) throw ProtocolFailure(FailureReason.REPLAY)
-        if (command.clientAttestation != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        val wia = certificateVerifier.verifyWia(command.clientAttestation, command.runId)
-        val nonceState = store.loadNonce(command.nonce)
-            ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (nonceState.used || !clock.instant().isBefore(nonceState.expiresAt)) {
-            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (command.configuration in transaction.batchIssuedFormats) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
         }
-        val ecKeys = command.holderPublicKeys.map { jwk ->
-            if (jwk.crv != CanonicalPidProfile.deviceKeyCurve) throw ProtocolFailure(FailureReason.WRONG_KEY)
-            if (jwk.thumbprint() == transaction.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
-            jwk.publicKey() as? java.security.interfaces.ECPublicKey
-                ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
+        if (command.proofs.size !in batchEngine.policy.minBatchSize..batchEngine.policy.maxBatchSize) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        val record = transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val response = batchEngine.issueBatch(
-            record,
-            PidBatchRequest(
-                transactionId = transaction.issuanceId,
-                format = command.configuration,
-                holderPublicKeys = ecKeys,
-                wiaThumbprint = wia.key.thumbprint(),
-                dpopThumbprint = transaction.dpopJkt,
-                nonce = command.nonce,
-            ),
-        )
-        batchUsedDpop.add(dpopReplayKey)
-        return response
+
+        // C-2: Stateless verification of all N holder PoP JWTs and fresh Wallet Provider Key Attestation
+        // covering all N attested_keys (including live KA status-list validation).
+        val verified = certificateVerifier.verifyBatchCredentialProofs(command.proofs, command.runId)
+        val thumbprints = verified.keys.map { it.thumbprint() }
+        val wiaThumbprint = wia.key.thumbprint()
+        for (jkt in thumbprints) {
+            if (jkt in transaction.usedTargetKeys ||
+                jkt == wiaThumbprint ||
+                jkt == transaction.wiaJkt ||
+                jkt == transaction.dpopJkt ||
+                jkt == transaction.poaDpopJkt
+            ) {
+                throw ProtocolFailure(FailureReason.KEY_REUSE)
+            }
+        }
+
+        val artifactDigests = buildSet {
+            add(verified.kaDigest)
+            addAll(verified.proofDigests)
+            thumbprints.forEach { add("KEY:$it") }
+        }
+
+        synchronized(this) {
+            requireAdmissionOpen()
+            val freshTx = store.findByAccessToken(command.accessToken)
+                ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+            val freshTokenExpiresAt = freshTx.accessTokenExpiresAt
+                ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
+            if (!clock.instant().isBefore(freshTokenExpiresAt)) {
+                throw ProtocolFailure(FailureReason.WRONG_ATH)
+            }
+            if (freshTx.state !in setOf(PairState.READY_TO_ISSUE, PairState.ACTIVE)) {
+                throw ProtocolFailure(
+                    if (freshTx.state == PairState.REJECTED || freshTx.state == PairState.REVOKED) {
+                        FailureReason.CONFLICT
+                    } else {
+                        FailureReason.PENDING
+                    },
+                )
+            }
+            if (freshTx.pairStatus != PairStatus.VALID || command.configuration in freshTx.batchIssuedFormats) {
+                throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            if (thumbprints.any { it in freshTx.usedTargetKeys }) {
+                throw ProtocolFailure(FailureReason.KEY_REUSE)
+            }
+            val nonceState = store.requireCredentialReady(verified.nonce, artifactDigests)
+            if (!clock.instant().isBefore(nonceState.expiresAt)) {
+                throw ProtocolFailure(FailureReason.INVALID_NONCE)
+            }
+            val record = freshTx.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+
+            repeat(MAX_STATUS_ALLOCATION_ATTEMPTS) {
+                val allocations = store.reserveBatchStatuses(
+                    freshTx,
+                    command.configuration,
+                    verified.keys.size,
+                    statusIndexRandom,
+                )
+                val statusRefs = allocations.map { StatusReference(it.index, it.listUri) }
+                val issuedAt = clock.instant()
+                val instances = batchEngine.buildBatchCredentials(
+                    record = record,
+                    format = command.configuration,
+                    holderJwks = verified.keys,
+                    statusRefs = statusRefs,
+                    issuedAt = issuedAt,
+                )
+                val nextTx = freshTx.deepCopy().apply {
+                    usedTargetKeys.addAll(thumbprints)
+                    credentialKaDigests.add(verified.kaDigest)
+                    batchIssuedFormats.add(command.configuration)
+                }
+                val committed = store.commitBatchCredentials(
+                    nextTx,
+                    verified.nonce,
+                    artifactDigests,
+                    commitPremises(
+                        listOf(dpopReservation),
+                        listOfNotNull(nextTx.accessTokenExpiresAt, wia.validUntil, verified.validUntil, teardownAt),
+                    ),
+                    allocations,
+                )
+                if (committed) {
+                    metrics = when (command.configuration) {
+                        PidConfiguration.MDOC -> metrics.copy(mdocCredential = metrics.mdocCredential + instances.size)
+                        PidConfiguration.SD_JWT -> metrics.copy(sdJwtCredential = metrics.sdJwtCredential + instances.size)
+                    }
+                    return batchEngine.recordCommittedBatch(
+                        transactionId = freshTx.issuanceId,
+                        format = command.configuration,
+                        nonce = verified.nonce,
+                        issuedInstances = instances,
+                    )
+                }
+            }
+            throw ProtocolFailure(FailureReason.CONFLICT)
+        }
     }
 
     fun activationEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-pair-activation"

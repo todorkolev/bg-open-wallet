@@ -624,4 +624,18 @@
     <string name="full_peer_camera_scanning">Камерата сканира за QR код…</string>
     <string name="full_peer_camera_unavailable">Камерата е недостъпна на това устройство</string>
     <string name="full_peer_qr_scanned">Открит е QR код за свързване</string>
+    <string name="full_peer_scanned_mdoc">Открита е заявка за лично споделяне</string>
+    <string name="full_peer_scanned_openid4vp">Открита е онлайн заявка за проверка</string>
+    <string name="full_peer_scanned_client">Проверяващ</string>
+    <string name="full_peer_scanned_dismiss">Изчисти сканираната заявка</string>
+    <string name="full_peer_qr_unavailable">QR кодът не може да бъде показан за тези данни</string>
+    <string name="full_peer_incoming_title">Входяща заявка за споделяне</string>
+    <string name="full_peer_incoming_confirm_subtitle">Потвърдете с биометрията или заключването на устройството преди споделяне.</string>
+    <string name="full_peer_incoming_reader">Заявител</string>
+    <string name="full_peer_incoming_auth_status">Проверка на заявителя</string>
+    <string name="full_peer_incoming_reader_verified">Проверен заявител</string>
+    <string name="full_peer_incoming_reader_unverified">Неудостоверен заявител</string>
+    <string name="full_peer_incoming_unverified_reader">Непроверен проверяващ наблизо</string>
+    <string name="full_peer_incoming_doctype">Вид документ</string>
+    <string name="full_peer_incoming_consent_hint">Прегледайте поисканите данни. Нищо не се споделя, докато не изберете „Разреши“.</string>
 </resources>
