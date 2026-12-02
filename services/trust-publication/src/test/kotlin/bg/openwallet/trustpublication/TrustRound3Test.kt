@@ -346,6 +346,10 @@ private fun testTrustListVerifierCliExitCodes() {
         // Usage errors: unknown flag, unparsable --now (previously an uncaught DateTimeParseException), bad --oj-certs.
         check(exec("--bogus").first == 64)
         check(exec("--insecure-tofu", "--now", "yesterday").first == 64)
+        for (invalidTerritory in listOf("BGR", "EU", "eu", "ſg")) {
+            val (code, lines) = exec("--insecure-tofu", "--territory", invalidTerritory)
+            check(code == 64 && lines.single().startsWith("usage error: --territory"))
+        }
         check(exec(*base, "--lotl", lotlFile.toString(), "--oj-certs", dir.resolve("absent.pem").toString()).first == 64)
         check(exec(*base, "--lotl", lotlFile.toString(), "--oj-certs", notPem.toString()).first == 64)
         // Verification failures: unreadable LOTL file, failing network fetch, unparsable LOTL under --insecure-tofu.

@@ -1,4 +1,5 @@
 import IOSWalletCore
+import Security
 import SwiftUI
 import UIKit
 
@@ -17,7 +18,19 @@ struct BGOpenWalletApp: App {
     @State private var model: WalletViewModel?
     @State private var enrollmentKeys: EnrollmentKeyStaging?
     @State private var liveEnrollmentKeys: EnrollmentKeyStaging?
-    @State private var loadFailed = false
+    private enum StartupFailure: Error {
+        case trustAnchorsMissing
+        case storage
+
+        var message: String {
+            switch self {
+            case .trustAnchorsMissing: "storage.trustAnchorsMissing"
+            case .storage: "storage.failed"
+            }
+        }
+    }
+    @State private var loadFailure: StartupFailure?
+    @State private var credentialRedirect: URL?
     @State private var captured = false
 
     var body: some Scene {
@@ -25,15 +38,15 @@ struct BGOpenWalletApp: App {
             let language: WalletLocale = languageCode == "bg" ? .bg : .en
             Group {
                 if let model {
-                    ContentView(model: model)
+                    ContentView(model: model, beginCredentialAuthorization: beginCredentialAuthorization)
                         .environment(\.walletEnrollmentKeys, model.state.mode == .live ? liveEnrollmentKeys : enrollmentKeys)
                         .onChange(of: model.state.locale) { _, newValue in
                             languageCode = newValue == .bg ? "bg" : "en"
                         }
                 } else {
                     VStack(spacing: 18) {
-                        if loadFailed {
-                            WalletStatus(key: "storage.failed", icon: "exclamationmark.shield")
+                        if let loadFailure {
+                            WalletStatus(key: loadFailure.message, icon: "exclamationmark.shield")
                             WalletAction(key: "action.retry") { start(language: language) }
                         } else {
                             ProgressView().accessibilityLabel(walletText("action.loading", language))
@@ -69,11 +82,51 @@ struct BGOpenWalletApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
                 captured = UIScreen.main.isCaptured
             }
+            .onOpenURL { url in completeCredentialAuthorization(url) }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL { completeCredentialAuthorization(url) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { model?.noteEnteredBackground() }
                 if phase == .active {
                     if let model { Task { await model.handleReturnedToActive() } }
                     else { start(language: language) }
+                }
+            }
+        }
+    }
+
+    private func beginCredentialAuthorization(_ kind: CredentialKind) {
+        guard let model, model.state.mode == .live else { return }
+        Task { @MainActor in
+            guard let url = await model.perform(.issuance, { gateway in
+                guard let live = gateway as? LiveWalletHTTPGateway else { throw WalletIssue.liveUnavailable }
+                return try await live.beginCredentialAuthorization(kind)
+            }) else { return }
+            guard url.scheme == "https", url.host() != nil, url.user() == nil, url.fragment() == nil,
+                  await UIApplication.shared.open(url) else {
+                model.reportIssue(LiveWalletError.authorizationRequired)
+                return
+            }
+        }
+    }
+
+    private func completeCredentialAuthorization(_ url: URL) {
+        if model == nil {
+            start(language: languageCode == "bg" ? .bg : .en)
+        }
+        guard let model, model.state.mode == .live, let credentialRedirect,
+              url.fragment() == nil, url.query() != nil,
+              url.absoluteString.split(separator: "?", maxSplits: 1).first == credentialRedirect.absoluteString[...]
+        else { return }
+        Task { @MainActor in
+            await model.perform(.issuance) { gateway in
+                guard let live = gateway as? LiveWalletHTTPGateway else { throw WalletIssue.liveUnavailable }
+                let configuration = try await live.completeCredentialAuthorization(callback: url)
+                try await SecureEnclaveOperationFacade.withCredentialUserPresence(
+                    reason: walletText("issuance.auth.reason", model.state.locale)
+                ) {
+                    try await live.issueAuthorizedCredential(configurationID: configuration)
                 }
             }
         }
@@ -90,7 +143,12 @@ struct BGOpenWalletApp: App {
             #else
             sessionKeys = SecureEnclaveOperationFacade.physicalKeys
             #endif
-            let transport = PinnedWalletTransport(trustStore: try liveTrustStore())
+            let domains = try LiveServiceDomains(
+                base: info("BGOWServiceDomain") ?? (walletAllowsDemoMode ? LiveServiceDomains.syntheticBase : LiveServiceDomains.productionBase),
+                allowsSyntheticDomains: walletAllowsDemoMode,
+                walletDomain: info("BGOWWalletDomain"),
+                selfCareDomain: info("BGOWSelfCareDomain"))
+            let transport = PinnedWalletTransport(trustStore: try liveTrustStore(domains: domains))
             let pidPool = try PidBatchPool(
                 persistence: WalletPlatformPidBatchPoolStore(storage: storage),
                 onDestroyKeyAlias: { alias in
@@ -98,15 +156,18 @@ struct BGOpenWalletApp: App {
                 }
             )
             let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
+            if !walletAllowsDemoMode, (issuerRoots.isEmpty || readerTrustRoots().isEmpty) {
+                throw StartupFailure.trustAnchorsMissing
+            }
             let live = LiveWalletHTTPGateway(
                 transport: transport, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
-                recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport),
+                recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport, relyingParty: domains.authority("selfcare")),
                 fullSelfCareEnabled: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveFullSelfCare") as? String == "YES",
                 sessionKeys: sessionKeys,
                 credentialAuthorizer: LiveWalletCredentialAuthorizer(
                     keys: SecureEnclaveOperationFacade.credentialKeys,
-                    runID: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveRunID") as? String ?? ""),
+                    runID: info("BGOWLiveRunID") ?? "", domains: domains),
                 credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
                 pidBatchPool: pidPool,
                 issuerTrustRoots: issuerRoots
@@ -130,8 +191,15 @@ struct BGOpenWalletApp: App {
                                     issuerTrustRoots: issuerRoots,
                                     pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
                                     allowsDemoMode: walletAllowsDemoMode)
-            loadFailed = false
-        } catch { loadFailed = true }
+            credentialRedirect = URL(string: "https://" + domains.authority("wallet") + "/oauth2/ios/callback")
+            loadFailure = nil
+        } catch StartupFailure.trustAnchorsMissing {
+            loadFailure = .trustAnchorsMissing
+        } catch LiveWalletError.trustRequired {
+            loadFailure = .trustAnchorsMissing
+        } catch {
+            loadFailure = .storage
+        }
     }
 
     /// Proximity ReaderAuth trust anchors: comma-separated base64 DER roots. Missing or malformed
@@ -143,28 +211,30 @@ struct BGOpenWalletApp: App {
         guard let encoded = Bundle.main.object(forInfoDictionaryKey: infoKey) as? String else { return [] }
         let roots = encoded.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let decoded = roots.compactMap { entry -> Data? in
-            guard let der = Data(base64Encoded: entry), der.base64EncodedString() == entry else { return nil }
+            guard let der = Data(base64Encoded: entry), der.base64EncodedString() == entry,
+                  SecCertificateCreateWithData(nil, der as CFData) != nil else { return nil }
             return der
         }
         return decoded.count == roots.count ? decoded : []
     }
 
-    private func liveTrustStore() throws -> LiveTrustStore {
+    private func info(_ key: String) -> String? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+              !value.isEmpty, !value.hasPrefix("$(") else { return nil }
+        return value
+    }
+
+    private func liveTrustStore(domains: LiveServiceDomains) throws -> LiveTrustStore {
         guard let encoded = Bundle.main.object(forInfoDictionaryKey: "BGOWLiveRootDERBase64") as? String,
               !encoded.isEmpty else {
             #if PRODUCTION_BUILD
             throw LiveWalletError.trustRequired
             #else
-            return try LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode)
+            return try LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode, domains: domains)
             #endif
         }
         guard let der = Data(base64Encoded: encoded), der.base64EncodedString() == encoded
         else { throw LiveWalletError.trustRequired }
-        // Service domains come from the build configuration (BGOW_SERVICE_DOMAIN); a production
-        // build refuses reserved test domains, so a mismatch fails closed at the trust allowlist.
-        let domains = try LiveServiceDomains(
-            base: Bundle.main.object(forInfoDictionaryKey: LiveServiceDomains.infoPlistKey) as? String,
-            allowsSyntheticDomains: walletAllowsDemoMode)
         return try LiveTrustStore(pinnedRootDER: der, domains: domains)
     }
 

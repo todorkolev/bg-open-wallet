@@ -123,7 +123,15 @@ def main():
 
     assert shell("run-as", PACKAGE, "id").startswith("uid=")
     permissions = shell("dumpsys", "package", PACKAGE).partition("requested permissions:")[2]
-    assert not re.search(r"^\s+android\.permission\.(INTERNET|CAMERA|BLUETOOTH_CONNECT)\b", permissions, re.M)
+    requested = permissions.partition("install permissions:")[0]
+    declared = set(re.findall(r"^[ \t]+([a-zA-Z0-9_.]+)[ \t]*$", requested, re.M))
+    # API 37 omits permissions restricted to Android 11 and older.
+    assert declared == {
+        "android.permission.CAMERA",
+        "android.permission.NFC",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+    }, f"Unexpected verifier permissions: {declared}"
     for store in ("files", "cache", "code_cache", "databases", "shared_prefs", "no_backup"):
         files = shell("run-as", PACKAGE, "find", store, "-type", "f", "2>/dev/null", "||", "true").splitlines()
         for file in files:

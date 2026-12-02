@@ -119,8 +119,11 @@ class CatalogueLauncherConfig internal constructor(
     companion object {
         fun fromEnvironment(environment: Map<String, String>): CatalogueLauncherConfig {
             val env = LaunchEnvironment(environment)
+            val primary = "BGOW_CATALOGUE_ALLOW_NON_LOOPBACK"
+            val legacy = "BGOW_CATALOG_ALLOW_NON_LOOPBACK"
+            val override = if (legacy in environment && primary !in environment) legacy else primary
             return CatalogueLauncherConfig(
-                bindAddress = env.bindAddress("BGOW_CATALOGUE_HOST", "BGOW_CATALOGUE_PORT", "BGOW_CATALOG_ALLOW_NON_LOOPBACK"),
+                bindAddress = env.bindAddress("BGOW_CATALOGUE_HOST", "BGOW_CATALOGUE_PORT", override),
                 stateDirectory = env.directory("BGOW_CATALOGUE_STATE_DIR"),
                 minimumVersion = env.long("BGOW_CATALOGUE_MINIMUM_VERSION", 1, 1L..Long.MAX_VALUE),
                 verifier = catalogueVerifierFromEnvironment(environment),

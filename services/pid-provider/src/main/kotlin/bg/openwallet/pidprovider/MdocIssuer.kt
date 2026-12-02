@@ -71,12 +71,14 @@ class MdocIssuer(
 
         val signer = material.documentSigner()
         val iaca = material.iaca()
-        val validUntil = listOf(
+        val validUntil = minOf(
             material.activation.plusSeconds(30L * 24 * 60 * 60),
             material.teardown,
             signer.notAfter.toInstant(),
             iaca.notAfter.toInstant(),
-        ).minOrNull() ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            record.credentialValidUntil,
+        )
+        if (!validUntil.isAfter(now)) throw ProtocolFailure(FailureReason.WRONG_TIME)
 
         val namespace = CanonicalPidProfile.mdocNamespace
         val items = CBORObject.NewArray()

@@ -1,6 +1,7 @@
 package bg.openwallet.verifier.proximity
 
 import java.io.ByteArrayOutputStream
+import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -16,7 +17,7 @@ enum class CredentialStatus { VALID, REVOKED, SUSPENDED, UNKNOWN }
 
 /** Status-list revocation hook consulted by [Iso18013DeviceResponseVerifier] for every presented MSO. */
 fun interface CredentialStatusChecker {
-    fun status(reference: MsoStatusReference, now: Instant): CredentialStatus
+    fun status(reference: MsoStatusReference, now: Instant, issuingIaca: X509Certificate): CredentialStatus
 }
 
 /** The MSO-referenced credential is revoked or suspended according to supplied status evidence. */
@@ -37,7 +38,7 @@ class TokenStatusListEvidence(
     compressedList: ByteArray,
     private val issuedAt: Instant,
     private val expiresAt: Instant,
-) : CredentialStatusChecker {
+) {
     private val statuses: ByteArray
 
     init {
@@ -47,13 +48,12 @@ class TokenStatusListEvidence(
         statuses = inflate(compressedList)
     }
 
-    override fun status(reference: MsoStatusReference, now: Instant): CredentialStatus {
+    fun status(reference: MsoStatusReference, now: Instant): CredentialStatus {
         if (reference.uri != uri) return CredentialStatus.UNKNOWN
         if (now.isBefore(issuedAt) || !now.isBefore(expiresAt)) return CredentialStatus.UNKNOWN
-        if (reference.index < 0) return CredentialStatus.UNKNOWN
+        if (reference.index !in 0 until statuses.size.toLong() * (8 / bits)) return CredentialStatus.UNKNOWN
         val bitOffset = reference.index * bits
         val byteIndex = bitOffset / 8
-        if (byteIndex >= statuses.size) return CredentialStatus.UNKNOWN
         val shift = (bitOffset % 8).toInt()
         val value = ((statuses[byteIndex.toInt()].toInt() and 0xff) ushr shift) and ((1 shl bits) - 1)
         return when (value) {

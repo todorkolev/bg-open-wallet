@@ -39,6 +39,7 @@ data class StatusRuntimeInputs(
     val heartbeatPublisher: PairSnapshotHeartbeatPublisher,
     val upstreamStatusReader: UpstreamStatusReader,
     val clock: Clock,
+    val poaLifecycleSigner: ProjectionSigner? = null,
 )
 
 @SpringBootApplication(proxyBeanMethods = false)
@@ -94,6 +95,22 @@ class StatusServiceConfiguration {
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+
+    @Bean
+    fun poaLifecycleRoutes(
+        inputs: StatusRuntimeInputs, state: StatusStateStore, repository: R2dbcStatusRepository,
+        database: DatabaseClient, transactions: TransactionalOperator, seal: PrivateOperationSeal,
+    ): RouterFunction<ServerResponse> {
+        val token = System.getenv("BGOW_STATUS_POA_WORKLOAD_TOKEN")?.takeIf(String::isNotBlank)
+        val service = token?.let {
+            require(it.matches(Regex("[A-Za-z0-9._~+/-]{1,2048}={0,2}"))) { "BGOW_STATUS_POA_WORKLOAD_TOKEN is invalid" }
+            val wallet = DatabaseClient.create(ConnectionFactories.get(required("BGOW_STATUS_WALLET_READ_R2DBC_URL")))
+            val signer = requireNotNull(inputs.poaLifecycleSigner) { "BGOW_STATUS_POA_SIGNER_LEAF_CERT is required" }
+            PoaInternalLifecycle(inputs, state, repository, database, transactions, wallet, signer, seal)
+        }
+        val handler = PoaLifecycleHttp(token, service)
+        return poaLifecycleRouter(handler)
+    }
 
     @Bean fun nettyIdleTimeoutCustomizer(): WebServerFactoryCustomizer<NettyReactiveWebServerFactory> =
         WebServerFactoryCustomizer { factory ->

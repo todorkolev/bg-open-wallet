@@ -95,13 +95,15 @@ public struct LiveTrustStore: Sendable {
     /// mode. The app target decides this (its Release configuration defines `PRODUCTION_BUILD`; a
     /// local Swift package does not inherit the app's compilation conditions), so a Release app
     /// passes `false` and can only use a provisioned `pinnedRootDER`.
-    public init(allowsBundledSyntheticRoot: Bool) throws {
+    public init(allowsBundledSyntheticRoot: Bool, domains: LiveServiceDomains? = nil) throws {
         #if PRODUCTION_BUILD
         throw LiveWalletError.trustRequired
         #else
         guard allowsBundledSyntheticRoot else { throw LiveWalletError.trustRequired }
         root = try SyntheticTransportTrust.bundledRootDER()
-        domains = try LiveServiceDomains(base: LiveServiceDomains.syntheticBase, allowsSyntheticDomains: true)
+        let admitted = try domains ?? LiveServiceDomains(base: LiveServiceDomains.syntheticBase, allowsSyntheticDomains: true)
+        guard admitted.isSynthetic else { throw LiveWalletError.trustRequired }
+        self.domains = admitted
         #endif
     }
 

@@ -101,6 +101,7 @@ internal fun buildSignedSamlResponse(
     dateOfBirth: String = "1985-06-15",
     email: String = "ivan.petrov@example.bg",
     signAssertionInsteadOfResponse: Boolean = false,
+    responseIssuer: String = issuer,
 ): String {
     val doc = EAuth2IdentityProofingAdapter.newHardenedDocumentBuilder().newDocument()
     val samlpNs = EAuth2IdentityProofingAdapter.SAMLP_NS
@@ -119,7 +120,7 @@ internal fun buildSignedSamlResponse(
     doc.appendChild(response)
 
     val respIssuer = doc.createElementNS(samlNs, "saml:Issuer")
-    respIssuer.textContent = issuer
+    respIssuer.textContent = responseIssuer
     response.appendChild(respIssuer)
 
     val status = doc.createElementNS(samlpNs, "samlp:Status")
@@ -757,6 +758,19 @@ private fun testHardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction() {
     )
 }
 
+private fun testUnsignedResponseIssuerIsNotEchoed() {
+    val (adapter, _, idp) = newAdapter(idpAlgorithm = "EC")
+    val xml = buildSignedSamlResponse(
+        idp.first,
+        idp.second,
+        signAssertionInsteadOfResponse = true,
+        responseIssuer = "untrusted issuer\nsecond line",
+    )
+    val refusal = assertThrows<EAuth2Exception> { adapter.verifySamlResponse(xml, "_req_001", BASE_NOW) }
+    assertEquals("ISSUER_MISMATCH", refusal.code)
+    assertEquals("ISSUER_MISMATCH: Unexpected samlp:Response Issuer", refusal.message)
+}
+
 fun main() {
     val tests: List<Pair<String, () -> Unit>> = listOf(
         "fullRoundTripRsaAndEcdsa" to ::testFullRoundTripRsaAndEcdsa,
@@ -772,6 +786,7 @@ fun main() {
         "nonHttpsAndEmptyPinnedCertsConfigRejected" to ::testNonHttpsAndEmptyPinnedCertsConfigRejected,
         "c2AssertionInjectionAndMandatorySubjectConfirmation" to ::testC2AssertionInjectionAndMandatorySubjectConfirmation,
         "hardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction" to ::testHardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction,
+        "unsignedResponseIssuerIsNotEchoed" to ::testUnsignedResponseIssuerIsNotEchoed,
     ) + eAuthRound1Tests() + eAuthRound2Tests() + eAuthRound3Tests()
     for ((name, fn) in tests) {
         fn()

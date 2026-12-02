@@ -203,6 +203,14 @@ internal object Jose {
         "ES512" to EcAlgorithm("SHA512withECDSAinP1363Format", 132, NIST_CURVES.getValue("P-521")),
     )
 
+    fun signEvidence(bytes: ByteArray, keyPair: KeyPair): ByteArray {
+        val algorithm = algorithms.getValue("ES256")
+        val signer = Signature.getInstance(algorithm.signatureName)
+        signer.initSign(keyPair.private)
+        signer.update(bytes)
+        return toLowS(signer.sign(), algorithm)
+    }
+
     fun sign(header: ObjectNode, payload: ObjectNode, keyPair: KeyPair, namedLogicalKeyId: String? = null): String {
         verifyPresentedSigningMaterial(header, keyPair, namedLogicalKeyId)
         val encodedHeader = B64.encodeToString(Jcs.encode(header))

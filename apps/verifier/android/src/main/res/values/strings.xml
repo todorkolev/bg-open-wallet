@@ -85,4 +85,7 @@
     <string name="radio_camera_permission">Разрешете достъп до камерата, за да прочетете QR кода</string>
     <string name="radio_camera_unavailable">Камерата не е налична</string>
     <string name="radio_handover_detected">Портфейлът е открит, установява се сесия…</string>
+    <string name="setup_import_status">Импортирай подписани списъци за статус</string>
+    <string name="setup_status_imported">Подписаните списъци за статус са заредени</string>
+    <string name="setup_status_rejected">Списъците за статус са невалидни, непроверени или с изтекъл срок</string>
 </resources>

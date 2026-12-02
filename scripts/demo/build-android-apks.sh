@@ -60,6 +60,14 @@ wallet="$root/apps/android-wallet/app"
 verifier="$root/apps/verifier/android"
 
 build_args=(--no-daemon --console=plain)
+if [[ -n ${BGOW_TRUST_ANCHORS_DIR:-} ]]; then
+  anchors_dir=$(cd -- "$BGOW_TRUST_ANCHORS_DIR" && pwd -P) ||
+    fail "BGOW_TRUST_ANCHORS_DIR must point to a readable directory."
+  build_args+=("-PbgowTrustAnchorsDir=$anchors_dir" -PbgowAllowMissingTrustAnchors=false)
+else
+  printf '%s\n' 'WARNING: Building local demo APKs without provisioned trust anchors. These APKs are for local testing only.' >&2
+  build_args+=(-PbgowAllowMissingTrustAnchors=true)
+fi
 if [[ ${BGOW_ANDROID_OFFLINE:-0} == 1 || -d /dependencies/maven ]]; then
   build_args+=(--offline)
 fi

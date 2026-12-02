@@ -32,6 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.flow.first
 import org.junit.Test
 
 class ProximityTransportTest {
@@ -177,11 +178,33 @@ class ProximityTransportTest {
         val expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(wallet.eDeviceKeyBytes)
         assertFalse(controller.connectBleCentral(serviceUuid, expectedIdent))
         assertEquals(VerifierRadioStatus.UNAVAILABLE, controller.state.value.bleStatus)
+        assertFalse(controller.state.value.handoverDetected)
+        assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
 
         controller.stopScanning(null)
+        assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
         assertFalse(controller.isScanningActive)
         assertEquals(VerifierRadioStatus.IDLE, controller.state.value.bleStatus)
         assertEquals(VerifierRadioStatus.IDLE, controller.state.value.nfcStatus)
+    }
+
+    @Test
+    fun activeSessionDeadlineAndFailedSendClearTheHandover() = kotlinx.coroutines.runBlocking {
+        val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest, sessionDeadlineMillis = 250)
+        val wallet = WalletOwnedMdocEngagement.start()
+        controller.handleScannedQrEngagement(VerifierMdocQrParser.parse(wallet.qrUri))
+        val refused = kotlinx.coroutines.withTimeout(5_000) {
+            controller.state.first { it.refusal == RefusalCode.EXCHANGE_FAILED }
+        }
+        assertFalse(refused.handoverDetected)
+        assertFalse(controller.hasActiveSessionForTest())
+        assertNull(controller.pendingSessionEstablishmentForTest())
+
+        val next = WalletOwnedMdocEngagement.start()
+        controller.handleScannedQrEngagement(VerifierMdocQrParser.parse(next.qrUri))
+        assertFalse(controller.sendRequest(byteArrayOf(1)))
+        assertFalse(controller.state.value.handoverDetected)
+        assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
     }
 
     @Test

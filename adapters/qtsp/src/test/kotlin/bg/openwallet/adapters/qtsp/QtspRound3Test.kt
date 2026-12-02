@@ -3,6 +3,9 @@ package bg.openwallet.adapters.qtsp
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Round-3 regressions: L11 (QcType id-etsi-qct-esign on the QES leaf; ForeSignatures-only TSL anchors) and
@@ -14,6 +17,8 @@ internal fun qtspRound3Tests(sharedPki: QtspTestPki): List<Pair<String, () -> Un
     "r3-l12-verified-credential-ttl" to { r3VerifiedCredentialTtl(sharedPki) },
     "r3-l12-verified-credential-leaf-expiry" to { r3VerifiedCredentialLeafExpiry(sharedPki) },
     "r3-l12-verified-credential-size-bound" to { r3VerifiedCredentialSizeBound(sharedPki) },
+    "r4-failed-credential-refresh-evicts-verification" to { failedCredentialRefreshEvictsVerification(sharedPki) },
+    "r4-superseded-refresh-cannot-restore-verification" to { supersededRefreshCannotRestoreVerification(sharedPki) },
 )
 
 private val R3_HASH: ByteArray = MessageDigest.getInstance("SHA-256").digest("round3".toByteArray())
@@ -58,6 +63,7 @@ private fun r3QcTypeEsignRequired(sharedPki: QtspTestPki) {
         "e-seal QcType" to qesQcStatements(listOf(CscV2QtspClient.OID_QCT_ESEAL)),
         "web QcType" to qesQcStatements(listOf(CscV2QtspClient.OID_QCT_WEB)),
         "esign + e-seal QcType" to qesQcStatements(listOf(CscV2QtspClient.OID_QCT_ESIGN, CscV2QtspClient.OID_QCT_ESEAL)),
+        "esign + unknown QcType" to qesQcStatements(listOf(CscV2QtspClient.OID_QCT_ESIGN, "0.4.0.1862.1.6.99")),
         "missing QcType" to qesQcStatements(qcTypes = null),
         "empty QcType" to qesQcStatements(qcTypes = emptyList()),
     )
@@ -133,6 +139,68 @@ private fun r3VerifiedCredentialLeafExpiry(pki: QtspTestPki) {
                     "CERTIFICATE_NOT_VALID",
             ) { "signHash accepted with an expired cached leaf" }
             r3Check(client.verifiedCredentialCount() == 0) { "expired leaf not evicted" }
+        }
+    }
+}
+
+private fun failedCredentialRefreshEvictsVerification(pki: QtspTestPki) {
+    MockCscV2Server(pki).use { server ->
+        CscV2QtspClient(r3Config(pki, server.baseUrl)).use { client ->
+            client.credentialInfo(CREDENTIAL_ID)
+            val auth = client.authorize(CREDENTIAL_ID, listOf(R3_HASH))
+            fun sign() =
+                client.signHash(CREDENTIAL_ID, auth, listOf(R3_HASH), CscV2QtspClient.OID_SHA256, CscV2QtspClient.OID_ECDSA_SHA256)
+
+            server.keyStatusOverride = "disabled"
+            check(r3Code { client.credentialInfo(CREDENTIAL_ID) } == "KEY_NOT_ENABLED")
+            check(r3Code { sign() } == "CREDENTIAL_NOT_VERIFIED")
+
+            server.keyStatusOverride = "enabled"
+            client.credentialInfo(CREDENTIAL_ID)
+            server.certStatusOverride = "revoked"
+            check(r3Code { client.credentialInfo(CREDENTIAL_ID) } == "CERTIFICATE_NOT_VALID")
+            check(r3Code { sign() } == "CREDENTIAL_NOT_VERIFIED")
+
+            server.certStatusOverride = "valid"
+            client.credentialInfo(CREDENTIAL_ID)
+            server.certChainOverride = listOf(pki.expiredSignerCert, pki.caCert)
+            check(r3Code { client.credentialInfo(CREDENTIAL_ID) } == "UNTRUSTED_CERTIFICATE_CHAIN")
+            check(r3Code { sign() } == "CREDENTIAL_NOT_VERIFIED")
+
+            server.certChainOverride = null
+            client.credentialInfo(CREDENTIAL_ID)
+            check(sign().size == 1)
+        }
+    }
+}
+
+private fun supersededRefreshCannotRestoreVerification(pki: QtspTestPki) {
+    val olderRefreshStartedValidation = CountDownLatch(1)
+    val resumeOlderRefresh = CountDownLatch(1)
+    val olderRefreshThread = "older-credential-refresh"
+    val clock = {
+        if (Thread.currentThread().name == olderRefreshThread) {
+            olderRefreshStartedValidation.countDown()
+            check(resumeOlderRefresh.await(15, TimeUnit.SECONDS))
+        }
+        Instant.now()
+    }
+    MockCscV2Server(pki).use { server ->
+        CscV2QtspClient(r3Config(pki, server.baseUrl), clock = clock).use { client ->
+            client.credentialInfo(CREDENTIAL_ID)
+            Executors.newSingleThreadExecutor { Thread(it, olderRefreshThread) }.use { worker ->
+                val older = worker.submit<CscCredentialInfo> { client.credentialInfo(CREDENTIAL_ID) }
+                try {
+                    check(olderRefreshStartedValidation.await(15, TimeUnit.SECONDS))
+                    check(client.verifiedCredentialCount() == 0)
+                    server.keyStatusOverride = "disabled"
+                    check(r3Code { client.credentialInfo(CREDENTIAL_ID) } == "KEY_NOT_ENABLED")
+                } finally {
+                    resumeOlderRefresh.countDown()
+                }
+                check(older.get(15, TimeUnit.SECONDS).keyStatus == "enabled")
+                check(client.verifiedCredentialCount() == 0)
+            }
         }
     }
 }

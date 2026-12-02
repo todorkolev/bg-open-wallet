@@ -30,6 +30,7 @@ import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.time.Instant
+import java.util.UUID
 import java.util.Date
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -1617,25 +1618,59 @@ private fun rotateKey(
 }
 
 private fun testL5KeyRotationsAreBounded(pki: TestPki) {
-    val service = newService(pki, maxKeyRotationsPerUnit = 2)
+    val rotationLimit = 18
+    val service = newService(pki, maxKeyRotationsPerUnit = rotationLimit)
     val t0 = pki.baseNow
-    val keys = List(3) { generateEcP256KeyPair() }
+    val keys = List(rotationLimit + 1) { generateEcP256KeyPair() }
     var unit = registerValidAndroidUnit(service, pki, keys[0], t0)
     // A challenge issued below the limit cannot be redeemed past it either.
     val early = service.issueKeyRotationChallenge(unit.walletUnitId, t0.plusSeconds(1))
-    repeat(2) { i -> unit = rotateKey(service, pki, unit, keys[i], keys[i + 1], t0.plusSeconds(2L + i)) }
-    check(unit.retiredKeys.size == 2)
+    repeat(rotationLimit) { i -> unit = rotateKey(service, pki, unit, keys[i], keys[i + 1], t0.plusSeconds(2L + i)) }
+    check(unit.retiredKeys.size == 16)
+    check(unit.retiredKeys.first().publicKeyDer.contentEquals(keys[2].public.encoded))
+    check(unit.activeKey.keyId.startsWith("key-19-"))
     assertThrows<InvalidStateTransitionException>("challenge past the rotation limit") {
-        service.issueKeyRotationChallenge(unit.walletUnitId, t0.plusSeconds(10))
+        service.issueKeyRotationChallenge(unit.walletUnitId, t0.plusSeconds(30))
     }
     val extra = generateEcP256KeyPair()
     assertThrows<InvalidStateTransitionException>("rotation past the rotation limit") {
         service.rotateUnitKey(
             unit.walletUnitId, early.challengeId, extra.public.encoded, issueAndroidDeviceChain(pki, extra, early.challenge),
-            ByteArray(8), ByteArray(8), t0.plusSeconds(10),
+            ByteArray(8), ByteArray(8), t0.plusSeconds(30),
         )
     }
     check(service.getWalletUnit(unit.walletUnitId) == unit) { "a refused rotation must change nothing" }
+}
+
+private fun testFullUnitCapacityFitsStateFile(pki: TestPki) {
+    val now = pki.baseNow
+    val service = newService(pki)
+    val sample = registerValidAndroidUnit(service, pki, generateEcP256KeyPair(), now)
+    val state = WalletUnitStateData()
+    val limit = WalletUnitLifecycleService.DEFAULT_STATUS_LIST_CAPACITY
+    repeat(limit) { index ->
+        val id = "wua-${UUID(0, index.toLong())}"
+        val der = sample.activeKey.publicKeyDer.also { bytes ->
+            java.nio.ByteBuffer.wrap(bytes).putInt(bytes.size - Int.SIZE_BYTES, index)
+        }
+        val fingerprint = WalletUnitLifecycleService.sha256Hex(der)
+        val leaf = WalletUnitLifecycleService.sha256Hex("leaf-$index".toByteArray())
+        val key = WalletUnitKeyRecord("key-1-${fingerprint.take(12)}", der, fingerprint, now)
+        state.units[id] = sample.copy(walletUnitId = id, statusListIndex = index, activeKey = key, attestationLeafSha256Hex = leaf)
+        state.seenKeyFingerprints += fingerprint
+        state.seenAttestationLeafFingerprints += leaf
+        state.allocatedStatusIndices += index
+    }
+    val encoded = WalletUnitStateCodec.encode(state)
+    check(encoded.size + 3072L * limit < FileWalletUnitStateStore.MAX_STATE_FILE_BYTES)
+    val recovered = WalletUnitStateCodec.decode(encoded)
+    check(recovered.units.size == limit)
+    val store = WalletUnitStateEngine(recovered)
+    assertThrows<WalletUnitStateCapacityException>("one beyond the maximum wallet unit count") {
+        store.registerUnit(StatusIndexAllocator { _, _ -> error("capacity check must precede allocation") }, 1) {
+            error("capacity check must precede record creation")
+        }
+    }
 }
 
 private fun testL5RevocationHeadroom(pki: TestPki) {
@@ -1730,6 +1765,7 @@ fun main() {
     testAM12FileStoreRestartDurability(pki)
     testAM12FileStoreCorruptionFailsClosed(pki)
     testL5KeyRotationsAreBounded(pki)
+    testFullUnitCapacityFitsStateFile(pki)
     testL5RevocationHeadroom(pki)
     println("WalletUnitLifecycleServiceTest: ALL PASSED")
 }

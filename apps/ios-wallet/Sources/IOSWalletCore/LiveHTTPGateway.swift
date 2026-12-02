@@ -1335,6 +1335,16 @@ extension LiveWalletHTTPGateway {
         try await boundAuthorizer().complete(callback: callback)
     }
 
+    /// Redeems the scope returned by a validated browser callback.
+    public func issueAuthorizedCredential(configurationID: String) async throws {
+        switch configurationID {
+        case LiveCredentialWire.pidConfiguration: _ = try await beginPID(.standard)
+        case LiveCredentialWire.mdlConfiguration: _ = try await issueMDL()
+        case LiveCredentialWire.ehicConfiguration: _ = try await issueEHIC()
+        default: throw LiveWalletError.authorizationRequired
+        }
+    }
+
     private func boundAuthorizer() async throws -> LiveWalletCredentialAuthorizer {
         guard let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer
         else { throw LiveWalletError.authorizationRequired }

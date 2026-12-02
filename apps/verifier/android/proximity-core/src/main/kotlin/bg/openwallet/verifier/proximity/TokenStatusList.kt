@@ -108,25 +108,24 @@ class VerifiedStatusList internal constructor(
 
 /**
  * IETF Token Status List (`statuslist+jwt`) verifier. The token must be an ES256 compact JWS whose
- * `x5c` signer chains to one of [trustedRoots] (the IACA / LoTE-admitted issuer anchors), whose
+ * `x5c` signer chains to the IACA that authenticated the credential's issuer signature, whose
  * `sub` equals the MSO-referenced URI, which is inside its `iat`/`exp` window and whose `ttl` (when
  * present) bounds how long it may be cached. The `status_list.lst` bitstring is zlib-inflated with a
  * size cap by [TokenStatusListEvidence].
  */
 class TokenStatusListVerifier(
-    private val trustedRoots: () -> List<X509Certificate>,
     private val maxClockSkew: Duration = Duration.ofMinutes(5),
     private val maxCacheLifetime: Duration = Duration.ofHours(24),
 ) {
-    fun verify(token: ByteArray, expectedUri: String, now: Instant): VerifiedStatusList = try {
-        verifyStrict(token, expectedUri, now)
+    fun verify(token: ByteArray, expectedUri: String, now: Instant, issuingIaca: X509Certificate): VerifiedStatusList = try {
+        verifyStrict(token, expectedUri, now, issuingIaca)
     } catch (error: StatusListRejected) {
         throw error
     } catch (error: Exception) {
         throw StatusListRejected("Status list token rejected: ${error.message}", error)
     }
 
-    private fun verifyStrict(token: ByteArray, expectedUri: String, now: Instant): VerifiedStatusList {
+    private fun verifyStrict(token: ByteArray, expectedUri: String, now: Instant, issuingIaca: X509Certificate): VerifiedStatusList {
         require(token.isNotEmpty() && token.size <= MAX_TOKEN_BYTES) { "token size out of bounds" }
         require(token.all { it in 0x21..0x7e }) { "token is not a compact JWS" }
         val text = String(token, Charsets.US_ASCII)
@@ -143,9 +142,7 @@ class TokenStatusListVerifier(
             val der = Base64.getDecoder().decode((entry as? JsonString)?.value ?: throw IllegalArgumentException("x5c entry"))
             X509Certificates.parse(der).also { require(it.encoded.contentEquals(der)) { "non-canonical x5c certificate" } }
         }
-        val roots = trustedRoots()
-        if (roots.isEmpty()) throw IacaTrustUnconfigured()
-        val signer = Iso18013DeviceResponseVerifier.validateSignerChain(chain, roots, now).first
+        val signer = Iso18013DeviceResponseVerifier.validateSignerChain(chain, listOf(issuingIaca), now).first
         val signingInput = (parts[0] + "." + parts[1]).toByteArray(Charsets.US_ASCII)
         val signature = url.decode(parts[2])
         require(signature.size == 64) { "ES256 signature must be 64 bytes" }
@@ -176,6 +173,7 @@ class TokenStatusListVerifier(
             expiresAt = exp,
         )
         val cacheUntil = listOfNotNull(exp, ttl?.let(iat::plus), now.plus(maxCacheLifetime)).min()
+        require(now.isBefore(cacheUntil)) { "status list freshness window has elapsed" }
         return VerifiedStatusList(expectedUri, iat, exp, cacheUntil, evidence)
     }
 
@@ -195,7 +193,7 @@ class TokenStatusListVerifier(
 }
 
 /**
- * Production [CredentialStatusChecker]: resolves the MSO `status_list.uri` over TLS, authenticates
+ * Network [CredentialStatusChecker] for callers with HTTPS access: resolves the MSO `status_list.uri` over TLS, authenticates
  * the Status List Token with [verifier] and caches it until `min(exp, iat + ttl)`. Every failure —
  * transport, size, deadline, signature, chain, subject or freshness — yields `UNKNOWN`, which the
  * response verifier turns into a fail-closed refusal.
@@ -209,18 +207,21 @@ class HttpTokenStatusListChecker(
     private val maxTokenBytes: Int = 1 shl 20,
     private val maxCachedLists: Int = 32,
 ) : CredentialStatusChecker {
-    private val cache = object : LinkedHashMap<String, VerifiedStatusList>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VerifiedStatusList>): Boolean =
+    private data class CacheKey(val uri: String, val issuingIaca: X509Certificate)
+
+    private val cache = object : LinkedHashMap<CacheKey, VerifiedStatusList>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, VerifiedStatusList>): Boolean =
             size > maxCachedLists
     }
 
-    override fun status(reference: MsoStatusReference, now: Instant): CredentialStatus {
+    override fun status(reference: MsoStatusReference, now: Instant, issuingIaca: X509Certificate): CredentialStatus {
         val uri = runCatching { URI(reference.uri) }.getOrNull()
         if (uri == null || uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.fragment != null) return CredentialStatus.UNKNOWN
-        val list = cached(reference.uri, now) ?: try {
+        val key = CacheKey(reference.uri, issuingIaca)
+        val list = cached(key, now) ?: try {
             val token = fetcher.fetch(uri, maxTokenBytes, fetchTimeout)
-            verifier.verify(token, reference.uri, now).also { verified ->
-                synchronized(cache) { cache[reference.uri] = verified }
+            verifier.verify(token, reference.uri, now, issuingIaca).also { verified ->
+                synchronized(cache) { cache[key] = verified }
             }
         } catch (_: Exception) {
             return CredentialStatus.UNKNOWN
@@ -228,11 +229,11 @@ class HttpTokenStatusListChecker(
         return list.evidence.status(reference, now)
     }
 
-    private fun cached(uri: String, now: Instant): VerifiedStatusList? = synchronized(cache) {
-        val entry = cache[uri] ?: return@synchronized null
+    private fun cached(key: CacheKey, now: Instant): VerifiedStatusList? = synchronized(cache) {
+        val entry = cache[key] ?: return@synchronized null
         if (now.isBefore(entry.cacheUntil) && !now.isBefore(entry.issuedAt.minusSeconds(300))) entry
         else {
-            cache.remove(uri)
+            cache.remove(key)
             null
         }
     }

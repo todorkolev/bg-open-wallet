@@ -31,6 +31,7 @@ module "kubernetes" {
   name_prefix              = local.name_prefix
   kubernetes_version       = var.kubernetes_version
   service_subnet_ids       = module.network.service_subnet_ids
+  control_plane_subnet_ids = module.network.control_plane_subnet_ids
   cluster_security_grp     = module.network.kubernetes_security_group_id
   worker_network_ready_ids = module.network.worker_network_ready_ids
   workload_namespace       = var.workload_namespace
@@ -60,6 +61,8 @@ module "hsm_pkcs11" {
 
   name_prefix                   = local.name_prefix
   hsm_subnet_ids                = module.network.hsm_subnet_ids
+  witness_hsm_subnet_ids        = module.network.witness_hsm_subnet_ids
+  witness_pod_security_group_id = module.network.witness_pod_security_group_id
   kubernetes_security_group_id  = module.network.kubernetes_security_group_id
   eks_cluster_security_group_id = module.kubernetes.cluster_security_group_id
   hsm_type                      = var.hsm_vendor_type
@@ -83,7 +86,7 @@ resource "aws_security_group_rule" "data_ingress_from_eks_cluster_sg" {
 }
 
 # HSM client ingress is granted only on the CloudHSM cluster-managed security groups (main and
-# witness) inside module.hsm_pkcs11; the network module creates no separate HSM security group.
+# witness) inside module.hsm_pkcs11. The witness cluster accepts only the witness pod SG.
 
 resource "aws_security_group_rule" "vpc_endpoints_ingress_from_eks_cluster_sg" {
   type                     = "ingress"

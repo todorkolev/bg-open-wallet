@@ -38,6 +38,7 @@ import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLContext
+import javax.security.auth.x500.X500Principal
 import javax.xml.XMLConstants
 import javax.xml.crypto.AlgorithmMethod
 import javax.xml.crypto.KeySelector
@@ -101,7 +102,8 @@ data class RegiXOperation(
  *
  * [signResult] (default `true`) sends `SignResult=true` and requires the `ExecuteSynchronousResult`
  * XMLDSig over the `Data` container to verify under a certificate anchored in
- * [resultSignerTrustAnchors]. [allowStatePrivateNetwork] permits RFC 1918 targets (the state
+ * [resultSignerTrustAnchors]. When supplied, [expectedResultSignerIdentity] also requires an exact
+ * X.500 subject match on the end-entity signer. [allowStatePrivateNetwork] permits RFC 1918 targets (the state
  * administration network) and is off by default.
  */
 data class RegiXConfig(
@@ -124,6 +126,7 @@ data class RegiXConfig(
     val employeeAdditionalIdentifier: String? = null,
     val employeePosition: String? = null,
     val responsiblePersonIdentifier: String? = null,
+    val expectedResultSignerIdentity: X500Principal? = null,
 ) {
     init {
         val uri = parseAndValidateHttpsUri(entryPointUrl, allowLoopbackTlsForTest, allowStatePrivateNetwork)
@@ -778,9 +781,10 @@ class RegiXAuthenticSourceAdapter(
         requireOnlyChildren(result, setOf(TEMPURI_NS to "ServiceCallID", TEMPURI_NS to "HasError", TEMPURI_NS to "Error"))
         checkHasError(result, operation.name)
         val idText = requiredNsText(result, "ServiceCallID")
-        val id = idText.toBigDecimalOrNull()?.takeIf { it.signum() > 0 && it.scale() <= 0 }
-            ?: throw RegiXException("INVALID_SERVICE_CALL_ID", "RegiX ExecuteResult ServiceCallID is not a positive integer")
-        return RegiXServiceCall(id)
+        if (!SERVICE_CALL_ID_REGEX.matches(idText)) {
+            throw RegiXException("INVALID_SERVICE_CALL_ID", "RegiX ServiceCallID must be a positive decimal integer of at most 28 digits")
+        }
+        return RegiXServiceCall(BigDecimal(idText))
     }
 
     /**
@@ -789,9 +793,13 @@ class RegiXAuthenticSourceAdapter(
      */
     fun checkResult(serviceCall: RegiXServiceCall, operation: RegiXOperation, argumentXml: String): Element? {
         val expectedArgument = parseArgument(operation, argumentXml)
+        val id = serviceCall.serviceCallId
+        if (id.signum() <= 0 || id.scale() > 0 || id.precision().toLong() - id.scale() > MAX_SERVICE_CALL_ID_DIGITS) {
+            throw RegiXException("INVALID_SERVICE_CALL_ID", "RegiX ServiceCallID must be a positive decimal integer of at most 28 digits")
+        }
         val body = buildString {
             append("<CheckResult xmlns=\"").append(TEMPURI_NS).append("\"><argument>")
-            append("<ServiceCallID>").append(serviceCall.serviceCallId.toPlainString()).append("</ServiceCallID>")
+            append("<ServiceCallID>").append(id.toPlainString()).append("</ServiceCallID>")
             append("</argument></CheckResult>")
         }
         val response = exchange("CheckResult", operation.name, body)
@@ -1048,7 +1056,10 @@ class RegiXAuthenticSourceAdapter(
             throw RegiXException("SIGNATURE_INVALID", "RegiX Data id is not unique in the response document")
         }
         data.setIdAttribute("id", true)
-        val context = DOMValidateContext(AnchoredX509KeySelector(config.resultSignerTrustAnchors), signatureEl)
+        val context = DOMValidateContext(
+            AnchoredX509KeySelector(config.resultSignerTrustAnchors, config.expectedResultSignerIdentity),
+            signatureEl,
+        )
         context.setIdAttributeNS(data, null, "id")
         context.setProperty("org.jcp.xml.dsig.secureValidation", java.lang.Boolean.TRUE)
         val valid = try {
@@ -1080,7 +1091,10 @@ class RegiXAuthenticSourceAdapter(
         if (!valid) throw RegiXException("SIGNATURE_INVALID", "RegiX result XMLDSig does not verify")
     }
 
-    private class AnchoredX509KeySelector(private val anchors: List<X509Certificate>) : KeySelector() {
+    private class AnchoredX509KeySelector(
+        private val anchors: List<X509Certificate>,
+        private val expectedIdentity: X500Principal?,
+    ) : KeySelector() {
         override fun select(
             keyInfo: KeyInfo?,
             purpose: KeySelector.Purpose?,
@@ -1091,6 +1105,12 @@ class RegiXAuthenticSourceAdapter(
                 .filterIsInstance<X509Data>()
                 .flatMap { it.content.orEmpty().filterIsInstance<X509Certificate>() }
             val leaf = certs.firstOrNull() ?: throw KeySelectorException("XMLDSig KeyInfo carries no X509Certificate")
+            if (leaf.basicConstraints >= 0) {
+                throw KeySelectorException("RegiX result signer must be an end-entity certificate")
+            }
+            if (expectedIdentity != null && leaf.subjectX500Principal != expectedIdentity) {
+                throw KeySelectorException("Unexpected RegiX result signer certificate subject")
+            }
             val now = Date.from(Instant.now())
             try {
                 leaf.checkValidity(now)
@@ -1098,7 +1118,9 @@ class RegiXAuthenticSourceAdapter(
                 throw KeySelectorException("RegiX result signer certificate is not valid now", ex)
             }
             leaf.keyUsage?.let { ku ->
-                if (!(ku[0] || ku[1])) throw KeySelectorException("RegiX signer lacks digitalSignature/nonRepudiation")
+                if (ku.getOrNull(0) != true && ku.getOrNull(1) != true) {
+                    throw KeySelectorException("RegiX signer lacks digitalSignature/nonRepudiation")
+                }
             }
             val pinned = anchors.any { it.encoded.contentEquals(leaf.encoded) }
             if (!pinned) {
@@ -1106,7 +1128,8 @@ class RegiXAuthenticSourceAdapter(
                     val path = CertificateFactory.getInstance("X.509").generateCertPath(
                         listOf(leaf) + certs.drop(1).filter { c -> anchors.none { it.encoded.contentEquals(c.encoded) } },
                     )
-                    val params = PKIXParameters(anchors.map { TrustAnchor(it, null) }.toSet()).apply {
+                    val caAnchors = anchors.filter { it.basicConstraints >= 0 }.map { TrustAnchor(it, null) }.toSet()
+                    val params = PKIXParameters(caAnchors).apply {
                         isRevocationEnabled = false
                         date = now
                     }
@@ -1174,6 +1197,8 @@ class RegiXAuthenticSourceAdapter(
         internal val DL_CATEGORIES_NAMES: List<String> = listOf("DLCategоries", "DLCategories")
         private const val MVR_RETURN_CODE_SUCCESS = "0000"
         private val DOCUMENT_NUMBER_REGEX = Regex("^[A-Za-z0-9]{5,20}$")
+        private const val MAX_SERVICE_CALL_ID_DIGITS = 28
+        private val SERVICE_CALL_ID_REGEX = Regex("^[1-9][0-9]{0,${MAX_SERVICE_CALL_ID_DIGITS - 1}}$")
         private val APP_NUMBER_REGEX = Regex("^[A-Za-z0-9/-]{1,32}$")
         private val ID_ATTRIBUTE_NAMES = listOf("id", "Id", "ID")
 

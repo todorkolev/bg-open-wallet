@@ -170,6 +170,11 @@ internal fun attestationListenerFromEnvironment(environment: Map<String, String>
             throw IllegalArgumentException("BGOW_ATTEST_BIND_HOST must be an IP literal or localhost", failure)
         }
     }
+    val proxyCidrs = environment["BGOW_ATTEST_TRUSTED_PROXY_CIDRS"]
+    require(bindAddress.isLoopbackAddress || proxyCidrs != null) {
+        "non-loopback binding requires BGOW_ATTEST_TRUSTED_PROXY_CIDRS"
+    }
+    NonceSourcePolicy.fromEnvironment(proxyCidrs)
     return AttestationListener(bindAddress, port)
 }
 

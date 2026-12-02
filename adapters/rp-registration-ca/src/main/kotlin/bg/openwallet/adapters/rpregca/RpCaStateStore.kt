@@ -128,14 +128,18 @@ class InMemoryRpCaStateStore : RpCaStateStore {
  *   [initializeIfMissing] (first deployment) or called [initializeNewStore]. A lost or mis-mounted
  *   volume therefore fails closed instead of silently restarting CRL numbering at 1.
  */
-class FileRpCaStateStore(
+class FileRpCaStateStore internal constructor(
     private val path: Path,
-    private val initializeIfMissing: Boolean = false,
+    private val initializeIfMissing: Boolean,
+    private val maxStateBytes: Long,
 ) : RpCaStateStore {
+    constructor(path: Path, initializeIfMissing: Boolean = false) : this(path, initializeIfMissing, MAX_STATE_BYTES)
+
     private val lockPath: Path = path.resolveSibling("${path.fileName}.lock")
 
     init {
         require(path.fileName != null) { "state path must name a file" }
+        require(maxStateBytes in 1..MAX_STATE_BYTES) { "invalid WRPRC CA state size limit" }
     }
 
     /**
@@ -146,7 +150,7 @@ class FileRpCaStateStore(
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("WRPRC CA state already exists at $path; refusing to re-initialise")
         }
-        atomicWriteRpCaState(path, encode(RpCaState.EMPTY))
+        writeUnlocked(RpCaState.EMPTY)
     }
 
     override fun load(): RpCaState = locked { readUnlocked() }
@@ -156,7 +160,7 @@ class FileRpCaStateStore(
         if (state.version != current.version) {
             throw RpCaStateConflictException("stale WRPRC CA state version ${state.version} (persisted ${current.version})")
         }
-        atomicWriteRpCaState(path, encode(state.copy(version = Math.addExact(current.version, 1L))))
+        writeUnlocked(state.copy(version = Math.addExact(current.version, 1L)))
     }
 
     override fun update(transform: (RpCaState) -> RpCaState): RpCaState = locked {
@@ -164,8 +168,16 @@ class FileRpCaStateStore(
         val next = transform(current)
         if (next === current) return@locked current
         val committed = next.copy(version = Math.addExact(current.version, 1L))
-        atomicWriteRpCaState(path, encode(committed))
+        writeUnlocked(committed)
         committed
+    }
+
+    private fun writeUnlocked(state: RpCaState) {
+        val bytes = encode(state)
+        if (bytes.size > maxStateBytes) {
+            throw IOException("Encoded WRPRC CA state exceeds the $maxStateBytes-byte limit")
+        }
+        atomicWriteRpCaState(path, bytes)
     }
 
     private fun readUnlocked(): RpCaState {
@@ -177,7 +189,7 @@ class FileRpCaStateStore(
                     "(initialise explicitly for a new CA)",
             )
         }
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > MAX_STATE_BYTES) {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > maxStateBytes) {
             throw IOException("WRPRC CA state at $path is not a bounded regular file")
         }
         return decode(Files.readAllBytes(path))

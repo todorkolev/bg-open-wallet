@@ -35,7 +35,10 @@ data class StatusAssociation(
     val references: List<StatusReference>,
     val createdAt: Instant,
     val expiresAt: Instant,
+    val retirementBinding: RetirementAuthorizationBinding? = null,
 )
+
+data class RetirementAuthorizationBinding(val familyDpopJkt: String, val successorGenerationId: Long)
 
 data class StatusCommitEvidence(
     val commitDigest: String,

@@ -236,7 +236,7 @@ enum SecureEnclaveOperationFacade {
     }
 
     /// `true` only when the device has owner authentication (passcode, optionally biometrics).
-    /// Nearby sharing is refused without it, because the single-use PID keys are unprotected.
+    /// Nearby sharing requires owner authentication before using the single-use holder key.
     nonisolated static func deviceOwnerAuthenticationAvailable() -> Bool {
         #if canImport(LocalAuthentication)
         return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
@@ -245,20 +245,42 @@ enum SecureEnclaveOperationFacade {
         #endif
     }
 
-    /// Fresh OS device-owner authentication (biometry or passcode) for one nearby release decision.
-    /// Returns `false` on cancel, failure or when no device-owner authentication is configured.
-    static func authenticateDeviceOwner(reason: String) async -> Bool {
-        #if canImport(LocalAuthentication)
+    /// Fresh OS device-owner authentication scoped to one issuance or nearby presentation.
+    static func authenticateDeviceOwner(reason: String) async -> AuthenticatedContextBox? {
         let context = LAContext()
+        context.localizedReason = reason
         context.touchIDAuthenticationAllowableReuseDuration = 0
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
-        do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-        } catch {
-            return false
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            context.invalidate()
+            return nil
         }
+        let box = AuthenticatedContextBox(context: context)
+        do {
+            try Task.checkCancellation()
+            let verified = try await withTaskCancellationHandler {
+                try await box.context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            } onCancel: {
+                box.context.invalidate()
+            }
+            try Task.checkCancellation()
+            if verified {
+                context.interactionNotAllowed = true
+                return box
+            }
+        } catch { }
+        context.invalidate()
+        return nil
+    }
+
+    static func withCredentialUserPresence<T: Sendable>(
+        reason: String, operation: @MainActor () async throws -> T
+    ) async throws -> T {
+        #if targetEnvironment(simulator)
+        return try await operation()
         #else
-        return false
+        guard let context = await authenticateDeviceOwner(reason: reason) else { throw WalletIssue.reauthentication }
+        defer { context.context.invalidate() }
+        return try await CredentialUserPresence.$current.withValue(context) { try await operation() }
         #endif
     }
 
@@ -271,7 +293,7 @@ enum SecureEnclaveOperationFacade {
            let purpose = WalletKeyPurpose(rawValue: String(alias[..<separator])) {
             try physicalKeys.removeKey(id: String(alias[alias.index(after: separator)...]), purpose: purpose)
         } else {
-            try physicalKeys.removeKey(id: alias, purpose: .holder)
+            try physicalKeys.removeKey(id: alias, purpose: LiveWalletCredentialAuthorizer.keyPurpose(for: alias))
         }
         #endif
     }
@@ -292,7 +314,7 @@ enum SecureEnclaveOperationFacade {
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw WalletIssue.storage }
         return try WalletECDSA.publicKey(x963: key.publicKey.x963Representation)
         #else
-        let handle = try physicalKeys.createKey(id: alias, purpose: .holder)
+        let handle = try physicalKeys.createKey(id: alias, purpose: LiveWalletCredentialAuthorizer.keyPurpose(for: alias))
         return try WalletECDSA.publicKey(fromSPKI: try physicalKeys.publicKey(for: handle))
         #endif
     }
@@ -318,7 +340,7 @@ enum SecureEnclaveOperationFacade {
             purpose = parsed
         } else {
             keyID = alias
-            purpose = .holder
+            purpose = LiveWalletCredentialAuthorizer.keyPurpose(for: alias)
         }
         guard let handle = try? physicalKeys.openKey(id: keyID, purpose: purpose),
               let spki = try? physicalKeys.publicKey(for: handle) else { return nil }
@@ -359,7 +381,7 @@ enum SecureEnclaveOperationFacade {
                 purpose = parsed
             } else {
                 keyID = alias
-                purpose = .holder
+                purpose = LiveWalletCredentialAuthorizer.keyPurpose(for: alias)
             }
             let handle = try physicalKeys.openKey(id: keyID, purpose: purpose)
             let der = try physicalKeys.signFresh(payload, with: handle)
@@ -374,9 +396,13 @@ enum SecureEnclaveOperationFacade {
 }
 
 #if canImport(LocalAuthentication)
-private final class AuthenticatedContextBox: @unchecked Sendable {
+final class AuthenticatedContextBox: @unchecked Sendable {
     let context: LAContext
     init(context: LAContext) { self.context = context }
+}
+
+enum CredentialUserPresence {
+    @TaskLocal static var current: AuthenticatedContextBox?
 }
 #endif
 

@@ -27,13 +27,15 @@ internal class PortalProxy(trustedProxyCidrs: List<String>) {
 
     data class Client(val host: String, val address: String)
 
+    fun isTrusted(peer: InetAddress): Boolean = trusted.any { it.contains(peer.address) }
+
     fun client(peer: InetAddress, headers: (String) -> List<String>?): Client {
         fun single(name: String): String? = headers(name)?.let {
             require(it.size == 1 && ',' !in it.single()) { "expected one ${name} value" }
             it.single()
         }
         val host = requireNotNull(single("Host"))
-        if (trusted.none { it.contains(peer.address) }) return Client(host, peer.hostAddress)
+        if (!isTrusted(peer)) return Client(host, peer.hostAddress)
         val scheme = single("X-Forwarded-Proto")
         require(scheme == null || scheme == "https")
         return Client(

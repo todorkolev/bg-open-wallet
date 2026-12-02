@@ -606,7 +606,7 @@ class EAuth2IdentityProofingAdapter(
         if (responseIssuer != null && responseIssuer != config.idpEntityId) {
             throw EAuth2Exception(
                 "ISSUER_MISMATCH",
-                "Response Issuer '$responseIssuer' does not match configured idpEntityId '${config.idpEntityId}'",
+                "Unexpected samlp:Response Issuer",
             )
         }
         val assertionIssuers = directChildElements(assertionEl, SAML_NS, "Issuer")

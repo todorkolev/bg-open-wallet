@@ -239,8 +239,9 @@ public final class WalletViewModel {
     @ObservationIgnored public let readerTrustRoots: [Data]
 
     /// Whether the synthetic demo gateway may ever be selected. The app target injects `false` for
-    /// Release (`PRODUCTION_BUILD`) builds: this package is compiled without the app's conditions,
-    /// so the runtime flag, not `#if`, is the production boundary inside IOSWalletCore.
+    /// Xcode Release builds inject `false` at runtime because the package does not inherit the
+    /// app target's compilation conditions. Standalone package builds can define
+    /// `PRODUCTION_BUILD` directly to enforce the same restriction at compile time.
     @ObservationIgnored public let allowsDemoMode: Bool
 
     /// DER issuer (IACA) roots from the signed trust list; issued PID batches must chain to one.

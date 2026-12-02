@@ -99,13 +99,16 @@ internal fun catalogueLauncherConfigFailsClosed() {
         check(refusal { put("BGOW_CATALOGUE_HOST", "catalogue.internal") }.endsWith("BGOW_CATALOGUE_HOST"))
         // Non-loopback binds need the explicit override; a malformed override is itself refused.
         listOf("0.0.0.0", "::", "192.0.2.10").forEach { host ->
-            check(refusal { put("BGOW_CATALOGUE_HOST", host) }.contains("BGOW_CATALOG_ALLOW_NON_LOOPBACK=true"))
+            check(refusal { put("BGOW_CATALOGUE_HOST", host) }.contains("BGOW_CATALOGUE_ALLOW_NON_LOOPBACK=true"))
             check(refusal { put("BGOW_CATALOGUE_HOST", host); put("BGOW_CATALOG_ALLOW_NON_LOOPBACK", "false") }
                 .contains("BGOW_CATALOG_ALLOW_NON_LOOPBACK=true"))
         }
         check(refusal { put("BGOW_CATALOG_ALLOW_NON_LOOPBACK", "yes") }.endsWith("BGOW_CATALOG_ALLOW_NON_LOOPBACK"))
         check(CatalogueLauncherConfig.fromEnvironment(base + mapOf("BGOW_CATALOGUE_HOST" to "0.0.0.0",
             "BGOW_CATALOG_ALLOW_NON_LOOPBACK" to "true")).bindAddress.address.isAnyLocalAddress)
+        check(CatalogueLauncherConfig.fromEnvironment(base + mapOf("BGOW_CATALOGUE_HOST" to "0.0.0.0",
+            "BGOW_CATALOGUE_ALLOW_NON_LOOPBACK" to "true",
+            "BGOW_CATALOG_ALLOW_NON_LOOPBACK" to "false")).bindAddress.address.isAnyLocalAddress)
         check(refusal { remove("BGOW_RUN_ID") }.endsWith("BGOW_RUN_ID"))
         check(CatalogueLauncherConfig.fromEnvironment(base - "BGOW_CATALOGUE_HOST" - "BGOW_CATALOGUE_PORT")
             .bindAddress.let { it.address.isLoopbackAddress && it.port == 8080 })

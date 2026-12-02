@@ -75,6 +75,8 @@ private fun launcherConfigFailsClosed() {
         val ehicOnly = base.filterKeys { !it.startsWith("BGOW_VAL_MDL_") }
         check(ValidationLauncherConfig.fromEnvironment(ehicOnly, fixedClock).trust.mdl == null)
 
+        configRejected(base + ("BGOW_ENVIRONMENT" to "PrOdUcTiOn"), ValidationLauncherConfig.WORKLOAD_TOKEN)
+        configRejected(base + (ValidationLauncherConfig.WORKLOAD_TOKEN to "bad token"), ValidationLauncherConfig.WORKLOAD_TOKEN)
         configRejected(mapOf("PATH" to "/usr/bin"), "no credential trust configured")
         configRejected(base + ("BGOW_VAL_TRUST_ANCHOR_URL" to "https://evil.example/root.der"), "unknown configuration keys")
         configRejected(base - ValidationLauncherConfig.MDL_IACA_DER, ValidationLauncherConfig.MDL_IACA_DER)
@@ -136,10 +138,14 @@ private class Reply(val status: Int, val body: String, val headers: Map<String, 
     fun text(name: String): String = (json().members[name] as JsonString).value
 }
 
-private fun send(port: Int, method: String, path: String, body: String? = null, contentType: String = "application/json"): Reply {
+private fun send(
+    port: Int, method: String, path: String, body: String? = null, contentType: String = "application/json",
+    authorization: String? = null,
+): Reply {
     val client = java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
     client.use { http ->
         val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path")).timeout(Duration.ofSeconds(30))
+        authorization?.let { builder.header("Authorization", it) }
         if (body != null) builder.header("Content-Type", contentType)
         builder.method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody())
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
@@ -270,7 +276,37 @@ private fun launcherHttpSurface() {
     println("PROOF launcher serves /health and /v1/validate with server-pinned trust, strict JSON and bounded bodies")
 }
 
+private fun launcherWorkloadAdmission() {
+    LauncherFixture().use { fixture ->
+        val token = "test-validation-workload-token"
+        val config = ValidationLauncherConfig.fromEnvironment(fixture.environment() + mapOf(
+            "BGOW_ENVIRONMENT" to "production", ValidationLauncherConfig.WORKLOAD_TOKEN to token,
+        ), fixedClock)
+        ValidationHttpServer(config, fixedClock, maxConcurrentRequests = 1).start().use { server ->
+            check(send(server.port, "GET", "/health").status == 200)
+            check(send(server.port, "POST", "/v1/validate", "{}").status == 401)
+            check(send(server.port, "POST", "/v1/validate", "{}", authorization = "Bearer wrong").status == 401)
+            check(send(server.port, "POST", "/v1/validate", "{}", authorization = "Bearer $token").status == 400)
+            java.net.Socket("127.0.0.1", server.port).use { held ->
+                held.soTimeout = 5_000
+                val headers = "POST /v1/validate HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+                    "Authorization: Bearer $token\r\nContent-Length: 2\r\n\r\n"
+                held.getOutputStream().write((headers + "{").toByteArray(StandardCharsets.US_ASCII))
+                held.getOutputStream().flush()
+                val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+                while (server.availablePermits() != 0 && System.nanoTime() < deadline) Thread.sleep(5)
+                check(server.availablePermits() == 0)
+                check(send(server.port, "GET", "/health").status == 503)
+                held.getOutputStream().write('}'.code)
+                held.getOutputStream().flush()
+                check(held.getInputStream().bufferedReader().readLine().contains(" 400 "))
+            }
+        }
+    }
+}
+
 internal val launcherTests: Map<String, () -> Unit> = linkedMapOf(
     "validation-launcher-config-fails-closed" to ::launcherConfigFailsClosed,
     "validation-launcher-http-surface" to ::launcherHttpSurface,
+    "validation-launcher-workload-admission" to ::launcherWorkloadAdmission,
 )

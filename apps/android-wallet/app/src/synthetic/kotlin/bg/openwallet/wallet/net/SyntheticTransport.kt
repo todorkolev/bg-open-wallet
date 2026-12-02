@@ -57,3 +57,6 @@ internal val defaultLiveBases = mapOf(
     LiveService.PID to "https://pid.bg-open-wallet.test",
     LiveService.WALLET_PROVIDER to "https://wallet-provider.bg-open-wallet.test",
 )
+
+internal const val defaultLiveRunId = ""
+internal const val defaultLiveReleaseSpki = ""

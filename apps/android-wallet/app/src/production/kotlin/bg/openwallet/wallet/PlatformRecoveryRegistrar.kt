@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal const val SELF_CARE_RP_ID = "selfcare.bg-open-wallet.test"
+internal const val SELF_CARE_RP_ID = BuildConfig.SELF_CARE_DOMAIN
 internal const val SELF_CARE_ORIGIN = "https://$SELF_CARE_RP_ID"
 
 internal class PlatformRecoveryRegistrar(

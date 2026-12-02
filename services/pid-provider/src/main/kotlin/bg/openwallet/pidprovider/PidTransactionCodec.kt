@@ -73,6 +73,8 @@ data class Transaction(
     val batchIssuedFormats: MutableSet<PidConfiguration> = mutableSetOf(),
     /** B-C2: the single extended scope of an mDL/EHIC authorization; null for the canonical PID pair. */
     var grantedScope: String? = null,
+    var epochTerminalizationDigest: String? = null,
+    var epochTerminalizedAt: Instant? = null,
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
@@ -90,6 +92,10 @@ data class Transaction(
 
     internal fun revokePoaAuthorization() {
         if (poaFamilyState != PoaFamilyState.REVOKED_PENDING_CLEANUP) poaFamilyState = PoaFamilyState.REVOKED
+        clearPoaEpoch()
+    }
+
+    internal fun clearPoaEpoch() {
         poaAccessToken = null
         poaRotationResponse = null
         // The same lookup is needed to finish or recover the separately committed cleanup outcome.
@@ -130,6 +136,8 @@ data class Transaction(
         optional("restartTargetJkt", restartTargetJkt); optional("activationBinding", activationBinding)
         optional("predecessorDisposition", predecessorDisposition); optional("statusOutboxCommit", statusOutboxCommit)
         // Absent for every canonical PID saga, so their stored encoding is unchanged.
+        epochTerminalizationDigest?.let { node.put("epochTerminalizationDigest", it) }
+        epochTerminalizedAt?.let { node.put("epochTerminalizedAt", it.toString()) }
         grantedScope?.let { node.put("grantedScope", it) }
         requestUriExpiresAt?.let { node.put("requestUriExpiresAt", it.toString()) }
         authorizationCodeExpiresAt?.let { node.put("authorizationCodeExpiresAt", it.toString()) }
@@ -251,6 +259,8 @@ data class Transaction(
             transaction.activationBinding = optional("activationBinding"); transaction.predecessorDisposition = optional("predecessorDisposition")
             transaction.statusOutboxCommit = optional("statusOutboxCommit")
             transaction.grantedScope = optional("grantedScope")
+            transaction.epochTerminalizationDigest = optional("epochTerminalizationDigest")
+            transaction.epochTerminalizedAt = optional("epochTerminalizedAt")?.let(Instant::parse)
             return transaction
         }
     }

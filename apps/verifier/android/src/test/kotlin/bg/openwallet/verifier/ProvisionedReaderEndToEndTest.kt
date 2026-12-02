@@ -82,7 +82,7 @@ class ProvisionedReaderEndToEndTest {
         val session = VerifierSession(scheduleExpiryOverride = {})
         session.provisionedReaderSigner = { provisioning.signer() }
         session.trustedIacaSource = { trust.roots }
-        session.statusCheckerSource = { validStatus }
+        session.statusCheckerSource = { { reference, instant, _ -> validStatus.status(reference, instant) } }
         var check: CompletedCheck? = null
         var revokedCheck: CompletedCheck? = null
         var untrustedCheck: CompletedCheck? = null
@@ -90,7 +90,7 @@ class ProvisionedReaderEndToEndTest {
             context = Application(),
             readerRequestSigner = { transcript -> session.signedReaderRequest(transcript) },
             onResponsePayload = { payload, transcript, eReaderPrivateKey ->
-                revokedCheck = session.verifyProximityResponse(payload, transcript, statusChecker = revokedStatus)
+                revokedCheck = session.verifyProximityResponse(payload, transcript, statusChecker = { reference, instant, _ -> revokedStatus.status(reference, instant) })
                 untrustedCheck = session.verifyProximityResponse(payload, transcript, trustedIacaRoots = listOf(MdocTestPki.create(now).iaca))
                 check = session.verifyProximityResponse(payload, transcript, eReaderPrivateKey = eReaderPrivateKey)
             },

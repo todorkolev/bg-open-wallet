@@ -319,6 +319,10 @@ internal object WalletUnitStateCodec {
         }
         if (!sawMeta) corrupt("is missing META")
         validateConsistency(state)
+        state.units.replaceAll { _, unit ->
+            if (unit.retiredKeys.size <= WalletUnitLifecycleService.MAX_RETAINED_RETIRED_KEYS) unit
+            else unit.copy(retiredKeys = unit.retiredKeys.takeLast(WalletUnitLifecycleService.MAX_RETAINED_RETIRED_KEYS))
+        }
         return state
     }
 

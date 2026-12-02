@@ -224,26 +224,111 @@ def blank_hcl(text: str) -> tuple[str, str]:
     return code, blank
 
 
-BLOCK_HEADER = re.compile(r'^(resource|data|module|output|variable|locals|provider|terraform)((?:\s+"[^"\n]*")*)\s*\{', re.MULTILINE)
+HCL_IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
+HCL_LABEL = rf'"[^"\n]*"|{HCL_IDENT}'
+BLOCK_HEADER = re.compile(rf'(?<![\w.-])({HCL_IDENT})((?:[ \t]+(?:{HCL_LABEL}))*)[ \t]*\{{')
+HCL_META_ARGUMENTS = {"source", "version", "providers", "depends_on", "count", "for_each"}
+HCL_BUILTIN_ROOTS = {"each", "count", "self", "path", "terraform"}
+
+
+def hcl_delimiters(blank: str) -> dict[int, int]:
+    stack: list[tuple[str, int]] = []
+    pairs = {}
+    for offset, ch in enumerate(blank):
+        if ch in "{[(":
+            stack.append((ch, offset))
+        elif ch in "}])" and stack and stack[-1][0] == {"}": "{", "]": "[", ")": "("}[ch]:
+            pairs[stack.pop()[1]] = offset
+    return pairs
+
+
+def hcl_block_spans(blank: str) -> list[tuple[re.Match, int, int]]:
+    """Identify immediate blocks and their body offsets within an HCL body."""
+    blocks = []
+    pairs = hcl_delimiters(blank)
+    offsets = iter(sorted(pairs))
+    opening = next(offsets, len(blank))
+    for header in BLOCK_HEADER.finditer(blank):
+        start = header.end() - 1
+        while opening < header.start():
+            close = pairs[opening]
+            if header.start() <= close:
+                break
+            while opening <= close:
+                opening = next(offsets, len(blank))
+        if start == opening:
+            blocks.append((header, start + 1, pairs[start]))
+    return blocks
 
 
 def hcl_blocks(code: str, blank: str) -> list[tuple[str, list[str], str]]:
-    blocks = []
-    for header in BLOCK_HEADER.finditer(blank):
-        open_index = header.end() - 1
-        depth = 0
-        close_index = len(blank)
-        for k in range(open_index, len(blank)):
-            if blank[k] == "{":
-                depth += 1
-            elif blank[k] == "}":
-                depth -= 1
-                if depth == 0:
-                    close_index = k
-                    break
-        labels = re.findall(r'"([^"]*)"', code[header.start(2):header.end(2)])
-        blocks.append((header.group(1), labels, code[open_index + 1:close_index]))
-    return blocks
+    return [(header.group(1), [label.strip('"') for label in re.findall(HCL_LABEL, code[header.start(2):header.end(2)])],
+             code[start:end])
+            for header, start, end in hcl_block_spans(blank)]
+
+
+def hcl_attributes(body: str) -> list[tuple[str, str]]:
+    """Immediate HCL attributes with their complete expressions, including nested groups."""
+    code, blank = blank_hcl(body)
+    pairs = hcl_delimiters(blank)
+    attributes = []
+    offset = 0
+    while offset < len(blank):
+        match = re.match(rf"[ \t]*({HCL_IDENT})[ \t]*=(?!=)", blank[offset:])
+        start = offset + match.end() if match else offset
+        end = start
+        while end < len(blank) and blank[end] != "\n":
+            end = pairs.get(end, end) + 1
+        if match:
+            attributes.append((match.group(1), code[start:end].strip()))
+        offset = end + 1
+    return attributes
+
+
+def named_block(blocks: list[tuple[str, list[str], str]], kind: str, *labels: str) -> str:
+    matches = [body for block, names, body in blocks if block == kind and names == list(labels)]
+    return matches[0] if len(matches) == 1 else ""
+
+
+def compact_hcl(expression: str) -> str:
+    return re.sub(r'"(?:\\.|[^"\\])*"|\s+', lambda match: match[0] if match[0].startswith('"') else "", expression)
+
+
+def hcl_object(expression: str) -> dict[str, str] | None:
+    """Read literal object keys and balanced values. Computed and duplicate keys are refused."""
+    code, blank = blank_hcl(expression.strip())
+    pairs = hcl_delimiters(blank)
+    if not blank.startswith("{") or pairs.get(0) != len(blank) - 1:
+        return None
+    entries = {}
+    i = 1
+    while i < len(blank) - 1:
+        if blank[i].isspace() or blank[i] == ",":
+            i += 1
+            continue
+        key = re.match(rf'({HCL_IDENT}|"[^"]*")\s*[:=]', blank[i:])
+        if not key:
+            return None
+        name = code[i:i + key.end(1)].removeprefix('"').removesuffix('"')
+        if not re.fullmatch(HCL_IDENT, name) or name in entries:
+            return None
+        start = i + key.end()
+        i = start
+        while i < len(blank) - 1 and blank[i] not in ",\n":
+            i = pairs.get(i, i) + 1
+        entries[name] = code[start:i].strip()
+    return entries
+
+
+def addon_configuration(blocks: list[tuple[str, list[str], str]]) -> tuple[dict[str, str], dict[str, str]]:
+    addon = named_block(blocks, "resource", "aws_eks_addon", "vpc_cni")
+    values = [value for key, value in hcl_attributes(addon) if key == "configuration_values"]
+    if len(values) != 1:
+        return {}, {}
+    encoded = re.fullmatch(r"jsonencode\s*\((.*)\)", values[0], re.DOTALL)
+    config = hcl_object(encoded[1]) if encoded else None
+    config = config or {}
+    return config, hcl_object(config.get("env", "")) or {}
 
 
 def block_node(kind: str, labels: list[str]) -> str | None:
@@ -283,38 +368,50 @@ def find_cycle(graph: dict[str, set[str]]) -> list[str] | None:
 
 
 def default_of(variables_tf: str, name: str) -> str | None:
-    code, blank = blank_hcl(variables_tf)
-    for kind, labels, body in hcl_blocks(code, blank):
-        if kind == "variable" and labels == [name]:
-            match = re.search(r'^\s*default\s*=\s*"([^"]*)"', body, re.MULTILINE)
-            return match.group(1) if match else None
-    return None
+    variable = named_block(hcl_blocks(*blank_hcl(variables_tf)), "variable", name)
+    default = dict(hcl_attributes(variable)).get("default", "")
+    match = re.fullmatch(r'"([^"]*)"', default)
+    return match[1] if match else None
 
 
-HCL_META_ARGUMENTS = {"source", "version", "providers", "depends_on", "count", "for_each"}
-HCL_BUILTIN_ROOTS = {"each", "count", "self", "path", "terraform"}
-HCL_IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
-
-
-def depth0_keys(blank_body: str) -> list[str]:
-    """Attribute names assigned at the top level of a block body (``name = ...``)."""
-    keys: list[str] = []
-    depth = 0
-    line_start = True
-    i = 0
-    while i < len(blank_body):
-        ch = blank_body[i]
-        if line_start and depth == 0:
-            match = re.match(rf"[ \t]*({HCL_IDENT})[ \t]*=(?!=)", blank_body[i:])
-            if match:
-                keys.append(match.group(1))
-        line_start = ch == "\n"
-        if ch in "{[(":
-            depth += 1
-        elif ch in "}])":
-            depth -= 1
-        i += 1
-    return keys
+def hcl_iterators(code: str, blank: str) -> list[tuple[int, int, set[str]]]:
+    """The iterator is visible in a for expression's result or a dynamic block's content."""
+    pairs = hcl_delimiters(blank)
+    scopes = []
+    for pattern in (
+        rf"[{{\[]\s*for\s+({HCL_IDENT})(?:\s*,\s*({HCL_IDENT}))?\s+in\b",
+        rf'\bdynamic\s+"\s+"\s*\{{',
+    ):
+        for match in re.finditer(pattern, blank):
+            is_dynamic = match[0].startswith("dynamic")
+            start = match.end() - 1 if is_dynamic else match.start()
+            end = pairs.get(start)
+            if end is None:
+                continue
+            if is_dynamic:
+                body_start = start + 1
+                body = code[body_start:end]
+                body_blank = blank[body_start:end]
+                iterator = dict(hcl_attributes(body)).get("iterator")
+                if iterator is None:
+                    iterator = code[match.start():start].split('"')[1]
+                for header, start_content, end_content in hcl_block_spans(body_blank):
+                    if header[1] == "content" and not header[2]:
+                        scopes.append((body_start + start_content, body_start + end_content, {iterator}))
+                continue
+            offset = match.end()
+            conditional = 0
+            while offset < end:
+                ch = blank[offset]
+                if ch == ":" and conditional == 0:
+                    scopes.append((offset + 1, end, set(filter(None, match.groups()))))
+                    break
+                if ch == "?":
+                    conditional += 1
+                elif ch == ":":
+                    conditional -= 1
+                offset = pairs.get(offset, offset) + 1
+    return scopes
 
 
 class TerraformModule:
@@ -330,50 +427,38 @@ class TerraformModule:
         self.outputs: set[str] = set()
         self.providers: set[str] = set()
         self.scanned: list[tuple[Path, str, str, str]] = []
+        self.duplicates: list[str] = []
+        declared: set[tuple[str, str]] = set()
         for path, text in sorted(files.items()):
             code, blank, expr = scan_hcl(text)
             self.scanned.append((path, code, blank, expr))
-            for header in BLOCK_HEADER.finditer(blank):
-                open_index = header.end() - 1
-                depth = 0
-                close_index = len(blank)
-                for k in range(open_index, len(blank)):
-                    if blank[k] == "{":
-                        depth += 1
-                    elif blank[k] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            close_index = k
-                            break
-                kind = header.group(1)
-                labels = re.findall(r'"([^"]*)"', code[header.start(2):header.end(2)])
-                body_code = code[open_index + 1:close_index]
-                body_blank = blank[open_index + 1:close_index]
+            for kind, labels, body in hcl_blocks(code, blank):
+                attributes = hcl_attributes(body)
+                keys = [key for key, _ in attributes]
+                names = keys if kind == "locals" else [".".join(labels)]
+                if kind in {"resource", "data", "module", "variable", "locals", "output"}:
+                    for name in names:
+                        declaration = (kind, name)
+                        if declaration in declared:
+                            self.duplicates.append(f"terraform: {path.name} duplicates {kind} {name} in {directory.name}")
+                        declared.add(declaration)
                 if kind == "resource" and len(labels) == 2:
-                    self.resources.add(f"{labels[0]}.{labels[1]}")
+                    self.resources.add(".".join(labels))
                 elif kind == "data" and len(labels) == 2:
-                    self.data.add(f"{labels[0]}.{labels[1]}")
+                    self.data.add(".".join(labels))
                 elif kind == "module" and labels:
-                    source = re.search(r'^\s*source\s*=\s*"([^"]*)"', body_code, re.MULTILINE)
-                    self.modules[labels[0]] = (source.group(1) if source else None, depth0_keys(body_blank))
+                    source = dict(attributes).get("source", "")
+                    literal = re.fullmatch(r'"([^"]*)"', source)
+                    self.modules[labels[0]] = (literal[1] if literal else None, keys)
                 elif kind == "variable" and labels:
-                    self.variables[labels[0]] = "default" in depth0_keys(body_blank)
+                    self.variables[labels[0]] = "default" in keys
                 elif kind == "locals":
-                    self.locals.update(depth0_keys(body_blank))
+                    self.locals.update(keys)
                 elif kind == "output" and labels:
                     self.outputs.add(labels[0])
                 elif kind == "terraform":
-                    providers = re.search(r"required_providers\s*\{", body_blank)
-                    if providers:
-                        inner_depth = 0
-                        for k in range(providers.end() - 1, len(body_blank)):
-                            if body_blank[k] == "{":
-                                inner_depth += 1
-                            elif body_blank[k] == "}":
-                                inner_depth -= 1
-                                if inner_depth == 0:
-                                    self.providers.update(depth0_keys(body_blank[providers.end():k]))
-                                    break
+                    providers = named_block(hcl_blocks(*blank_hcl(body)), "required_providers")
+                    self.providers.update(key for key, _ in hcl_attributes(providers))
 
 
 def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str]:
@@ -384,12 +469,13 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
     variables and every child variable without a default. This is what ``terraform validate``
     reports as "Reference to undeclared resource/variable/local/module/output"."""
     by_directory: dict[Path, dict[Path, str]] = {}
+    failures = [f"terraform: JSON configuration is forbidden: {path.relative_to(root)}"
+                for path in sorted(files) if path.name.endswith(".tf.json")]
     for path, text in files.items():
-        by_directory.setdefault(path.parent, {})[path] = text
+        if path.suffix == ".tf":
+            by_directory.setdefault(path.parent, {})[path] = text
     modules = {directory: TerraformModule(directory, members) for directory, members in by_directory.items()}
     providers = set().union(*(module.providers for module in modules.values())) | {"terraform"}
-    failures: list[str] = []
-
     def where(path: Path, expr: str, offset: int) -> str:
         try:
             relative = path.relative_to(root)
@@ -398,6 +484,7 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
         return f"{relative}:{expr.count(chr(10), 0, offset) + 1}"
 
     for directory, module in sorted(modules.items()):
+        failures.extend(module.duplicates)
         children: dict[str, TerraformModule | None] = {}
         for name, (source, arguments) in sorted(module.modules.items()):
             child_dir = (directory / source).resolve() if source and source.startswith(("./", "../")) else None
@@ -414,45 +501,58 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
             for variable, has_default in sorted(child.variables.items()):
                 if not has_default and variable not in arguments:
                     failures.append(f"terraform: module.{name} omits required variable {variable!r} of {source}")
-        for path, code, _, expr in module.scanned:
-            iterators = set(HCL_BUILTIN_ROOTS)
-            for match in re.finditer(rf"\bfor\s+({HCL_IDENT})(?:\s*,\s*({HCL_IDENT}))?\s+in\b", expr):
-                iterators.update(filter(None, match.groups()))
-            iterators.update(re.findall(rf'\bdynamic\s+"({HCL_IDENT})"', code))
-            iterators.update(re.findall(rf"\biterator\s*=\s*({HCL_IDENT})", expr))
-            for match in re.finditer(rf"(?<![\w.\-])(var|local)\.({HCL_IDENT})", expr):
-                kind, name = match.groups()
-                declared = module.variables if kind == "var" else module.locals
-                if name not in declared:
-                    failures.append(f"terraform: {where(path, expr, match.start())} references undeclared {kind}.{name}")
-            for match in re.finditer(rf"(?<![\w.\-])module\.({HCL_IDENT})(?:\.({HCL_IDENT}))?", expr):
-                name, output = match.groups()
-                if name not in module.modules:
-                    failures.append(f"terraform: {where(path, expr, match.start())} references undeclared module.{name}")
+        for path, code, blank, expr in module.scanned:
+            scopes = hcl_iterators(code, blank)
+            for match in re.finditer(rf"{HCL_IDENT}", expr):
+                start, end = match.span()
+                kind = match[0]
+                previous = start - 1
+                while previous >= 0 and expr[previous].isspace():
+                    previous -= 1
+                if previous >= 0 and expr[previous] == ".":
                     continue
-                child = children.get(name)
-                if child is not None and output is not None and output not in child.outputs:
-                    failures.append(
-                        f"terraform: {where(path, expr, match.start())} references module.{name}.{output}, "
-                        f"which {module.modules[name][0]} does not output"
-                    )
-            for match in re.finditer(rf"(?<![\w.\-])data\.({HCL_IDENT})\.({HCL_IDENT})", expr):
-                if f"{match.group(1)}.{match.group(2)}" not in module.data:
-                    failures.append(f"terraform: {where(path, expr, match.start())} references undeclared data.{match.group(1)}.{match.group(2)}")
-            for match in re.finditer(r"(?<![\w.\-])([a-z][a-z0-9]*)_([a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)", expr):
-                provider, rest, name = match.groups()
-                resource_type = f"{provider}_{rest}"
-                if provider not in providers or resource_type in iterators:
+                if kind in HCL_BUILTIN_ROOTS or any(lo <= start < hi and kind in names for lo, hi, names in scopes):
                     continue
-                if f"{resource_type}.{name}" not in module.resources:
-                    failures.append(f"terraform: {where(path, expr, match.start())} references undeclared resource {resource_type}.{name}")
+                attribute = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[end:])
+                if attribute is None:
+                    continue
+                name = attribute[1]
+                suffix = end + attribute.end()
+                location = where(path, expr, start)
+                if kind in {"var", "local"}:
+                    if name not in (module.variables if kind == "var" else module.locals):
+                        failures.append(f"terraform: {location} references undeclared {kind}.{name}")
+                elif kind == "module":
+                    if name not in module.modules:
+                        failures.append(f"terraform: {location} references undeclared module.{name}")
+                        continue
+                    child = children.get(name)
+                    if child is None:
+                        continue
+                    if {"count", "for_each"} & set(module.modules[name][1]):
+                        opening = suffix + len(expr[suffix:]) - len(expr[suffix:].lstrip())
+                        if expr[opening:opening + 1] == "[":
+                            suffix = hcl_delimiters(blank).get(opening, opening) + 1
+                    output = re.match(rf'\s*(?:\.\s*({HCL_IDENT})|\[\s*"(?:[^"\\]|\\.)*"\s*\])', code[suffix:])
+                    if output:
+                        key = output[1]
+                        if key is None:
+                            key = re.search(r'"([^"]*)"', output[0])[1]
+                        if key not in child.outputs:
+                            failures.append(f"terraform: {location} references module.{name}.{key}, which {module.modules[name][0]} does not output")
+                elif kind == "data":
+                    data_name = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[suffix:])
+                    if data_name and f"{name}.{data_name[1]}" not in module.data:
+                        failures.append(f"terraform: {location} references undeclared data.{name}.{data_name[1]}")
+                elif "_" in kind and kind.split("_", 1)[0] in providers and f"{kind}.{name}" not in module.resources:
+                    failures.append(f"terraform: {location} references undeclared resource {kind}.{name}")
     return failures
 
 
 def terraform_files(root: Path) -> dict[Path, str]:
     return {
         path: path.read_text(encoding="utf-8")
-        for path in sorted(root.rglob("*.tf"))
+        for path in sorted((*root.rglob("*.tf"), *root.rglob("*.tf.json")))
         if ".terraform" not in path.relative_to(root).parts
     }
 
@@ -462,53 +562,52 @@ def strict_mode_guard_failures(files: dict[Path, str], root: Path) -> list[str]:
     platform_network_policies_installed (default false), so the platform NetworkPolicies are
     applied before strict mode is switched on."""
     failures: list[str] = []
-    kubernetes = files.get(root / "modules/kubernetes/main.tf", "")
-    root_variables = files.get(root / "variables.tf", "")
-    root_main = files.get(root / "main.tf", "")
-    code, blank = blank_hcl(kubernetes)
-    blocks = hcl_blocks(code, blank)
-    variable = [body for kind, labels, body in blocks if kind == "variable" and labels == ["platform_network_policies_installed"]]
-    if not variable:
-        failures.append("terraform strict guard: modules/kubernetes declares no platform_network_policies_installed variable")
-    elif not (re.search(r"^\s*type\s*=\s*bool\s*$", variable[0], re.MULTILINE)
-              and re.search(r"^\s*default\s*=\s*false\s*$", variable[0], re.MULTILINE)):
-        failures.append("terraform strict guard: platform_network_policies_installed must be a bool defaulting to false")
-    mode = re.search(r"^\s*network_policy_enforcing_mode\s*=\s*(.+?)\s*$", code, re.MULTILINE)
-    if mode is None or re.sub(r"\s+", " ", mode.group(1)) != 'var.platform_network_policies_installed ? "strict" : "standard"':
-        failures.append(
-            'terraform strict guard: local.network_policy_enforcing_mode must be '
-            'var.platform_network_policies_installed ? "strict" : "standard"'
-        )
-    settings = re.findall(r"NETWORK_POLICY_ENFORCING_MODE\s*=\s*(\S+)", code)
-    if settings != ["local.network_policy_enforcing_mode"]:
-        failures.append(f"terraform strict guard: NETWORK_POLICY_ENFORCING_MODE must be set once from the local, got {settings}")
-    root_code, root_blank = blank_hcl(root_variables)
-    root_variable = [
-        body for kind, labels, body in hcl_blocks(root_code, root_blank)
-        if kind == "variable" and labels == ["platform_network_policies_installed"]
-    ]
-    if not root_variable or not re.search(r"^\s*default\s*=\s*false\s*$", root_variable[0], re.MULTILINE):
-        failures.append("terraform strict guard: root variable platform_network_policies_installed must default to false")
-    main_code, main_blank = blank_hcl(root_main)
-    passed = [
-        body for kind, labels, body in hcl_blocks(main_code, main_blank)
-        if kind == "module" and labels == ["kubernetes"]
-        and re.search(r"^\s*platform_network_policies_installed\s*=\s*var\.platform_network_policies_installed\s*$", body, re.MULTILINE)
-    ]
-    if not passed:
+    kubernetes_dir = root / "modules/kubernetes"
+
+    def blocks_in(directory: Path) -> list[tuple[str, list[str], str]]:
+        return [block for path, source in files.items() if path.parent == directory and path.suffix == ".tf"
+                for block in hcl_blocks(*blank_hcl(source))]
+
+    kubernetes = blocks_in(kubernetes_dir)
+    root_blocks = blocks_in(root)
+    variable = "platform_network_policies_installed"
+    for label, blocks in (("modules/kubernetes", kubernetes), ("root", root_blocks)):
+        declaration = dict(hcl_attributes(named_block(blocks, "variable", variable)))
+        if declaration.get("type") != "bool" or declaration.get("default") != "false":
+            failures.append(f"terraform strict guard: {label} {variable} must be a bool defaulting to false")
+
+    modes = [compact_hcl(value) for kind, _, body in kubernetes if kind == "locals"
+             for key, value in hcl_attributes(body) if key == "network_policy_enforcing_mode"]
+    if modes != ['var.platform_network_policies_installed?"strict":"standard"']:
+        failures.append("terraform strict guard: network_policy_enforcing_mode must use the guarded strict/standard conditional")
+
+    config, env = addon_configuration(kubernetes)
+    if (config.get("enableNetworkPolicy") != '"true"' or
+            compact_hcl(env.get("NETWORK_POLICY_ENFORCING_MODE", "")) != "local.network_policy_enforcing_mode"):
+        failures.append("terraform strict guard: VPC CNI configuration must set NETWORK_POLICY_ENFORCING_MODE once from the guarded local")
+
+    module = dict(hcl_attributes(named_block(root_blocks, "module", "kubernetes")))
+    if module.get(variable) != f"var.{variable}":
         failures.append("terraform strict guard: module.kubernetes does not receive var.platform_network_policies_installed")
     return failures
 
 
-def terraform_validate(findings: Findings, terraform: str) -> None:
-    """``terraform init -backend=false`` + ``terraform validate`` against a provider mirror:
-    BGOW_TERRAFORM_PLUGIN_DIR, or an initialized <terraform>/.terraform/providers."""
-    plugin_dir = os.environ.get("BGOW_TERRAFORM_PLUGIN_DIR") or ""
-    if not plugin_dir and (TERRAFORM / ".terraform/providers").is_dir():
-        plugin_dir = str(TERRAFORM / ".terraform/providers")
-    if not plugin_dir or not Path(plugin_dir).is_dir():
-        print("terraform: no provider mirror (BGOW_TERRAFORM_PLUGIN_DIR or .terraform/providers); validate skipped")
-        return
+def missing_tools(terraform: str | None, mirror: Path | None, helm: str | None) -> list[str]:
+    return [name for name, available in (
+        ("terraform", terraform), ("Terraform provider mirror (BGOW_TERRAFORM_PLUGIN_DIR)", mirror), ("helm", helm),
+    ) if not available]
+
+
+def provider_mirror() -> Path | None:
+    configured = os.environ.get("BGOW_TERRAFORM_PLUGIN_DIR")
+    path = (Path(configured) if configured else TERRAFORM / ".terraform/providers").resolve()
+    return path if path.is_dir() and any(
+        item.is_file() for item in path.rglob("terraform-provider-*")
+    ) else None
+
+
+def terraform_validate(findings: Findings, terraform: str, plugin_dir: Path) -> None:
+    """Validate an isolated copy using only the supplied offline provider mirror."""
     with tempfile.TemporaryDirectory(prefix="bgow-tf-validate-") as scratch:
         work = Path(scratch) / "terraform"
         shutil.copytree(TERRAFORM, work, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
@@ -526,12 +625,102 @@ def terraform_validate(findings: Findings, terraform: str) -> None:
         print(f"terraform: validate ran against {plugin_dir} (exit {validate.returncode})")
 
 
+def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
+    """Cross-check the infrastructure controls that the deployment policies depend on."""
+    def blocks(path: str) -> list[tuple[str, list[str], str]]:
+        return hcl_blocks(*blank_hcl(files.get(root / path, "")))
+
+    network = blocks("modules/network/main.tf")
+    kubernetes = blocks("modules/kubernetes/main.tf")
+    hsm = blocks("modules/hsm-pkcs11/main.tf")
+    main = blocks("main.tf")
+    cluster = hcl_blocks(*blank_hcl(named_block(kubernetes, "resource", "aws_eks_cluster", "this")))
+    network_config = dict(hcl_attributes(named_block(cluster, "kubernetes_network_config")))
+    access = dict(hcl_attributes(named_block(cluster, "access_config")))
+    eks_vpc = dict(hcl_attributes(named_block(cluster, "vpc_config")))
+    nodes = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_eks_node_group", "core")))
+    service_cidr = dict(hcl_attributes(named_block(kubernetes, "variable", "service_ipv4_cidr")))
+    kubernetes_call = dict(hcl_attributes(named_block(main, "module", "kubernetes")))
+    failures = []
+
+    def require(condition: bool, message: str) -> None:
+        if not condition:
+            failures.append(message)
+
+    require(service_cidr.get("default") == f'"{API_SERVICE_CIDR}"' and
+            network_config.get("service_ipv4_cidr") == "var.service_ipv4_cidr" and
+            "service_ipv4_cidr" not in kubernetes_call and
+            dict(hcl_attributes(named_block(kubernetes, "output", "service_ipv4_cidr"))).get("value") ==
+            "aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr" and
+            dict(hcl_attributes(named_block(blocks("outputs.tf"), "output", "service_ipv4_cidr"))).get("value") ==
+            "module.kubernetes.service_ipv4_cidr",
+            "terraform: EKS must pin and export the service CIDR required by the API NetworkPolicies")
+    require(eks_vpc.get("subnet_ids") == "var.control_plane_subnet_ids" and nodes.get("subnet_ids") == "var.service_subnet_ids"
+            and kubernetes_call.get("control_plane_subnet_ids") == "module.network.control_plane_subnet_ids",
+            "terraform: EKS control-plane ENIs and workers must use dedicated subnets")
+    require(access.get("authentication_mode") == '"API"', "terraform: EKS must use API access configuration")
+    default_sg = dict(hcl_attributes(named_block(network, "resource", "aws_default_security_group", "locked")))
+    require(default_sg == {"vpc_id": "aws_vpc.this.id", "ingress": "[]", "egress": "[]"},
+            "terraform: default VPC security group must deny ingress and egress")
+    log_group = dict(hcl_attributes(named_block(network, "resource", "aws_cloudwatch_log_group", "firewall")))
+    firewall_logging = compact_hcl(named_block(network, "resource", "aws_networkfirewall_logging_configuration", "egress"))
+    require(log_group.get("kms_key_id") == "aws_kms_key.flow_logs.arn" and 'toset(["FLOW","ALERT"])' in firewall_logging
+            and 'logGroup=aws_cloudwatch_log_group.firewall.name' in firewall_logging
+            and 'log_destination_type="CloudWatchLogs"' in firewall_logging,
+            "terraform: Network Firewall FLOW and ALERT logging must reach an encrypted CloudWatch log group")
+    s3 = dict(hcl_attributes(named_block(network, "resource", "aws_vpc_endpoint", "s3")))
+    interface = dict(hcl_attributes(named_block(network, "resource", "aws_vpc_endpoint", "interface")))
+    require(compact_hcl(s3.get("policy", "")) == (
+        'jsonencode({Version="2012-10-17"Statement=[{Effect="Allow"Principal="*"Action="s3:GetObject"'
+        'Resource="arn:aws:s3:::prod-${data.aws_region.current.name}-starport-layer-bucket/*"}]})'
+    ) and interface.get("for_each") == "local.interface_vpc_endpoint_permissions"
+        and "merge(permission," in interface.get("policy", ""),
+        "terraform: private endpoints must apply scoped S3 and interface policies")
+    kms = compact_hcl(named_block(kubernetes, "resource", "aws_kms_key", "node_ebs"))
+    role = 'arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling'
+    require(kms.count(f'ArnEquals={{"aws:PrincipalArn"="{role}"}}') == 2 and f'AWS="{role}"' not in kms,
+            "terraform: node EBS KMS grants must match the Auto Scaling role without requiring a pre-existing principal")
+    config = hcl_blocks(*blank_hcl(named_block(blocks("versions.tf"), "terraform")))
+    require(any(kind == "backend" and labels == ["s3"] and not body.strip() for kind, labels, body in config),
+            "terraform: require a partial S3 backend")
+
+    _, addon_env = addon_configuration(kubernetes)
+    require(addon_env.get("ENABLE_POD_ENI") == '"true"' and addon_env.get("POD_SECURITY_GROUP_ENFORCING_MODE") == '"standard"'
+            and bool(named_block(kubernetes, "resource", "aws_iam_role_policy_attachment", "pod_resource_controller")),
+            "terraform: VPC CNI must attach witness pod security groups while enforcing NetworkPolicies")
+    transport = dict(hcl_attributes(named_block(
+        network, "resource", "aws_security_group_rule", "k8s_egress_witness_branch_transport",
+    )))
+    require(transport.get("type") == '"egress"' and transport.get("protocol") == '"tcp"'
+            and transport.get("from_port") == "2223" and transport.get("to_port") == "2225"
+            and transport.get("cidr_blocks") == "aws_subnet.witness_hsm[*].cidr_block",
+            "terraform: the node ENI transport for the witness branch ENI must stay within the dedicated witness subnets")
+    hsm_call = dict(hcl_attributes(named_block(main, "module", "hsm_pkcs11")))
+    require(hsm_call.get("witness_hsm_subnet_ids") == "module.network.witness_hsm_subnet_ids" and
+            hsm_call.get("witness_pod_security_group_id") == "module.network.witness_pod_security_group_id" and
+            dict(hcl_attributes(named_block(hsm, "resource", "aws_cloudhsm_v2_cluster", "witness"))).get("subnet_ids") ==
+            "var.witness_hsm_subnet_ids", "terraform: the witness HSM must use its dedicated subnets and client SG")
+    witness = "aws_cloudhsm_v2_cluster.witness.security_group_id"
+    client = "var.witness_pod_security_group_id"
+    rules = [dict(hcl_attributes(body)) for kind, labels, body in hsm
+             if kind == "resource" and labels[0] == "aws_security_group_rule"]
+    boundary = [(rule.get("type"), rule.get("security_group_id"), rule.get("source_security_group_id"))
+                for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}
+                and rule.get("protocol") == '"tcp"' and rule.get("from_port") == "2223" and rule.get("to_port") == "2225"]
+    require(sorted(boundary) == [('"egress"', client, witness), ('"ingress"', witness, client)] and
+            sum(1 for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}) == 2,
+            "terraform: witness PKCS#11 rules must connect only the witness pod SG and the witness cluster SG")
+    return failures
+
+
 def check_terraform_references(findings: Findings) -> None:
     files = terraform_files(TERRAFORM)
     failures = terraform_reference_failures(files, TERRAFORM.parent)
     findings.check(not failures, f"terraform references: {failures}")
     guard = strict_mode_guard_failures(files, TERRAFORM)
     findings.check(not guard, f"{guard}")
+    infrastructure = infrastructure_failures(files, TERRAFORM)
+    findings.check(not infrastructure, f"{infrastructure}")
 
     # Negative self-tests: each injected defect must be reported.
     network = TERRAFORM / "modules/network/main.tf"
@@ -556,18 +745,60 @@ def check_terraform_references(findings: Findings) -> None:
         ("undeclared module", inject(root_outputs, "", 'output "x" {\n  value = module.undeclared.id\n}\n')),
         ("undeclared module argument", inject(root_main, '  source = "./modules/network"\n', "  hsm_port = 1792\n")),
     ]
+    reference_mutations += [
+        ("reference outside a for scope", inject(network, "", 'locals { fixture = [for aws_security_group in [] : aws_security_group.id] }\n'
+            'output "fixture" { value = aws_security_group.undeclared.id }\n')),
+        ("reference in for collection", inject(network, "",
+            'output "fixture" { value = [for aws_security_group in aws_security_group.undeclared : aws_security_group.id] }\n')),
+        ("reference outside a dynamic block", inject(network, "",
+            'resource "aws_fixture" "fixture" {\n  dynamic "aws_security_group_rule" {\n    for_each = []\n'
+            '    content { fixture = aws_security_group_rule.value }\n  }\n'
+            '  fixture = aws_security_group_rule.undeclared.id\n}\n')),
+        ("reference in dynamic for_each", inject(network, "",
+            'resource "aws_fixture" "fixture" {\n  dynamic "aws_security_group_rule" {\n'
+            '    for_each = aws_security_group_rule.undeclared\n    content { fixture = aws_security_group_rule.value }\n  }\n}\n')),
+        ("unary variable after subtraction", inject(network, "",
+            'output "fixture" { value = 0 -var.undeclared }\n')),
+        ("unary local after subtraction", inject(network, "",
+            'output "fixture" { value = 0 -local.undeclared }\n')),
+        ("indexed module output", inject(root_outputs, "",
+            'output "fixture" { value = module.network["missing_output"] }\n')),
+        ("JSON configuration", {**files, TERRAFORM / "fixture.tf.json": "{}"}),
+        ("duplicate unquoted resource", inject(network, "", "resource aws_vpc this {}\n")),
+    ]
+    reference_mutations += [
+        (f"duplicate {label}", {**files, network.parent / "duplicate.tf": declaration})
+        for label, declaration in {
+            "resource": 'resource "aws_vpc" "this" {}',
+            "data": 'data "aws_caller_identity" "current" {}',
+            "variable": 'variable "vpc_cidr" {}',
+            "local": 'locals { egress_allowlist_targets = [] }',
+            "output": 'output "service_subnet_ids" { value = [] }',
+        }.items()
+    ]
+    reference_mutations += [("duplicate module", {**files, TERRAFORM / "duplicate.tf": 'module "network" {}'})]
     for label, variant in reference_mutations:
         findings.check(
-            ready_anchor in files.get(network, "") and bool(terraform_reference_failures(variant, TERRAFORM.parent)),
+            variant != files and bool(terraform_reference_failures(variant, TERRAFORM.parent)),
             f"terraform reference mutation '{label}' was not reported",
         )
+    mode_setting = r"NETWORK_POLICY_ENFORCING_MODE\s*=\s*local\.network_policy_enforcing_mode"
+    conditional_mode = 'var.platform_network_policies_installed ? "strict" : "standard"'
+    kube_source = files[kubernetes]
     guard_mutations: list[tuple[str, dict[Path, str]]] = [
-        ("literal strict mode", {**files, kubernetes: files[kubernetes].replace(
-            "NETWORK_POLICY_ENFORCING_MODE = local.network_policy_enforcing_mode", 'NETWORK_POLICY_ENFORCING_MODE = "strict"')}),
+        ("literal strict mode", {**files, kubernetes: re.sub(mode_setting, 'NETWORK_POLICY_ENFORCING_MODE = "strict"', kube_source)}),
         ("strict by default", {**files, kubernetes: re.sub(
-            r'(variable "platform_network_policies_installed" \{[^}]*default\s*=\s*)false', r"\1true", files[kubernetes])}),
-        ("unconditional strict local", {**files, kubernetes: files[kubernetes].replace(
-            'var.platform_network_policies_installed ? "strict" : "standard"', '"strict"')}),
+            r'(variable "platform_network_policies_installed" \{[^}]*default\s*=\s*)false', r"\1true", kube_source)}),
+        ("unconditional strict local", {**files, kubernetes: kube_source.replace(conditional_mode, '"strict"')}),
+        ("quoted key with colon", {**files, kubernetes: re.sub(
+            mode_setting, '"NETWORK_POLICY_ENFORCING_MODE" : "strict"', kube_source)}),
+        ("merged strict override", {**files, kubernetes: re.sub(
+            r'(configuration_values\s*=\s*jsonencode\()(\{.*?\})(\)\n\})',
+            r'\1merge(\2, { env = { "NETWORK_POLICY_ENFORCING_MODE" = "strict" } })\3', kube_source, flags=re.DOTALL)}),
+        ("nested decoy mode", {**files, kubernetes: (
+            'locals {\n  decoy = {\n    network_policy_enforcing_mode = ' + conditional_mode + '\n  }\n}\n' +
+            kube_source.replace(conditional_mode, '"strict"')
+        )}),
     ]
     for label, variant in guard_mutations:
         findings.check(
@@ -576,7 +807,36 @@ def check_terraform_references(findings: Findings) -> None:
         )
 
 
-def check_terraform(findings: Findings, production: dict) -> None:
+    hsm = TERRAFORM / "modules/hsm-pkcs11/main.tf"
+    for label, path, old, new in [
+        ("service CIDR default", kubernetes, '"172.20.0.0/16"', '"172.21.0.0/16"'),
+        ("service CIDR binding", kubernetes, "service_ipv4_cidr = var.service_ipv4_cidr", 'service_ipv4_cidr = "172.20.0.0/16"'),
+        ("shared EKS control-plane subnets", kubernetes, "var.control_plane_subnet_ids", "var.service_subnet_ids"),
+        ("legacy EKS authentication", kubernetes, 'authentication_mode = "API"', 'authentication_mode = "CONFIG_MAP"'),
+        ("shared witness HSM subnet", hsm, "subnet_ids = var.witness_hsm_subnet_ids", "subnet_ids = var.hsm_subnet_ids"),
+        ("pod security group support disabled", kubernetes, 'ENABLE_POD_ENI                    = "true"',
+         'ENABLE_POD_ENI                    = "false"'),
+        ("witness ingress from workers", hsm, "source_security_group_id = var.witness_pod_security_group_id",
+         "source_security_group_id = var.kubernetes_security_group_id"),
+        ("witness branch transport to main HSM subnets", network, "aws_subnet.witness_hsm[*].cidr_block",
+         "aws_subnet.hsm[*].cidr_block"),
+        ("witness egress to main HSM", hsm, "source_security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id",
+         "source_security_group_id = aws_cloudhsm_v2_cluster.this.security_group_id"),
+        ("default group egress", network, "egress  = []", 'egress  = null'),
+        ("firewall logs without alerts", network, '["FLOW", "ALERT"]', '["FLOW"]'),
+        ("unrestricted S3 endpoint", network, 'Action    = "s3:GetObject"', 'Action    = "s3:*"'),
+        ("unrestricted interface endpoint", network, "merge(permission,", "merge({},"),
+        ("legacy node KMS principal", kubernetes, '"aws:PrincipalArn"', '"aws:SourceArn"'),
+        ("missing S3 backend", TERRAFORM / "versions.tf", 'backend "s3" {}', ''),
+    ]:
+        variant = {**files, path: files[path].replace(old, new, 1)}
+        findings.check(variant != files and bool(infrastructure_failures(variant, TERRAFORM)),
+                       f"terraform infrastructure mutation '{label}' was not reported")
+
+
+def check_terraform(
+    findings: Findings, production: dict, terraform: str | None, mirror: Path | None,
+) -> None:
     tf_files = sorted(path for path in TERRAFORM.rglob("*.tf") if ".terraform" not in path.relative_to(TERRAFORM).parts)
     findings.check(bool(tf_files), "terraform: no .tf files found")
     modules: dict[Path, list[tuple[str, list[str], str]]] = {}
@@ -665,7 +925,6 @@ def check_terraform(findings: Findings, production: dict) -> None:
 
     check_terraform_references(findings)
 
-    terraform = shutil.which("terraform")
     if terraform:
         result = subprocess.run(
             [terraform, "fmt", "-check", "-recursive", str(TERRAFORM)],
@@ -673,9 +932,43 @@ def check_terraform(findings: Findings, production: dict) -> None:
         )
         findings.check(result.returncode == 0, f"terraform fmt -check failed: {result.stdout}{result.stderr}")
         print("terraform: fmt -check ran")
-        terraform_validate(findings, terraform)
-    else:
-        print("terraform: binary not on PATH; static HCL and reference checks only")
+        if mirror:
+            terraform_validate(findings, terraform, mirror)
+
+
+# -------------------------------------------------------- production network fixture
+
+
+def fixture_network_failures(overrides: dict) -> list[str]:
+    g = overrides["global"]
+    failures = []
+    proxy_cidrs = g["ingress"]["trustedProxyCidrs"]
+    worker_cidrs = [str(net) for net in tier_subnets(TERRAFORM, "services")]
+    if not worker_cidrs or set(proxy_cidrs) != set(worker_cidrs):
+        failures.append("production fixture trusted proxies must cover the ingress-nginx pod subnets")
+    witness = g["hsm"]["witness"]
+    witness_subnets = tier_subnets(TERRAFORM, "witness_hsm")
+    endpoints = [ipaddress.ip_address(ip) for ip in witness["endpoints"]]
+    if not endpoints or any(not any(ip in subnet for subnet in witness_subnets) for ip in endpoints) or (
+        set(witness["clusterCidrs"]) != {f"{ip}/32" for ip in endpoints}
+    ):
+        failures.append("production fixture witness HSM CIDRs must match the endpoint IPs in the dedicated witness tier")
+    return failures
+
+
+def check_fixture_network(findings: Findings, overrides: dict) -> None:
+    failures = fixture_network_failures(overrides)
+    findings.check(not failures, f"{failures}")
+    for label, variant in (
+        ("NLB subnets used as trusted proxies", deep_merge(overrides, {
+            "global": {"ingress": {"trustedProxyCidrs": [str(net) for net in tier_subnets(TERRAFORM, "ingress_lb")]}}
+        })),
+        ("witness endpoints in shared HSM tier", deep_merge(overrides, {
+            "global": {"hsm": {"witness": {"endpoints": ["10.50.30.21"], "clusterCidrs": ["10.50.30.21/32"]}}}
+        })),
+    ):
+        findings.check(variant != overrides and bool(fixture_network_failures(variant)),
+                       f"production fixture mutation '{label}' was not reported")
 
 
 # -------------------------------------------------------------------- HSM manifest
@@ -692,6 +985,12 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
     findings.check(
         sorted(libraries) == sorted(CERTIFIED_PKCS11_LIBRARIES),
         f"hsm-slots: allowed_pkcs11_libraries {libraries} differ from the chart allowlist",
+    )
+    module_source = OPS_KEYS_MODULE_SELECTION.read_text(encoding="utf-8")
+    broker_allowlist = module_source.split("PRODUCTION_LIBRARIES = Set.of(", 1)[-1].split(");", 1)[0]
+    findings.check(
+        sorted(re.findall(r'Path\.of\("([^"]+)"\)', broker_allowlist)) == sorted(libraries),
+        "hsm-slots: broker production library allowlist differs from the HSM manifest",
     )
     indices = [slot["slot_index"] for slot in slots]
     findings.check(sorted(indices) == list(range(len(slots))) and len(slots) <= 9, f"hsm-slots: slot indices {indices} are not 0..n-1 (n <= 9)")
@@ -810,6 +1109,30 @@ def check_spring_tls(findings: Findings, values: dict) -> None:
 
 PLATFORM_NAMESPACES = ("kube-system", "ingress-nginx", "spire", "cert-manager", "monitoring")
 
+API_SERVICE_CIDR = "172.20.0.0/16"
+API_CLUSTER_IP = "172.20.0.1/32"
+PLATFORM_API_POLICIES = {
+    ("kube-system", "coredns"): {"k8s-app": "kube-dns"},
+    ("kube-system", "ebs-csi-controller"): {"app": "ebs-csi-controller"},
+    ("kube-system", "ebs-csi-node"): {"app": "ebs-csi-node"},
+    ("ingress-nginx", "ingress-nginx-controller"): {
+        "app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller",
+    },
+    ("ingress-nginx", "ingress-nginx-admission-jobs"): {
+        "app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "admission-webhook",
+    },
+    ("spire", "spire-server"): {"app.kubernetes.io/name": "server"},
+    ("spire", "spire-agent"): {"app.kubernetes.io/name": "agent"},
+    ("cert-manager", "cert-manager-api-and-dns"): {"app.kubernetes.io/instance": "cert-manager"},
+    ("monitoring", "prometheus"): {"app.kubernetes.io/name": "prometheus"},
+    ("monitoring", "grafana"): {"app.kubernetes.io/name": "grafana"},
+    ("monitoring", "prometheus-operator"): {"app": "kube-prometheus-stack-operator"},
+    ("monitoring", "prometheus-operator-admission-jobs"): {
+        "app.kubernetes.io/component": "prometheus-operator-webhook",
+    },
+}
+
+
 
 def load_yaml_documents(path: Path) -> list[Any]:
     with path.open(encoding="utf-8") as handle:
@@ -818,6 +1141,12 @@ def load_yaml_documents(path: Path) -> list[Any]:
 
 def _ports(rule: dict) -> set[tuple[str, int]]:
     return {(str(port.get("protocol", "TCP")), int(port.get("port"))) for port in rule.get("ports") or []}
+
+
+def permits_tcp_port(rule: dict, port: int) -> bool:
+    return any(item.get("protocol", "TCP") == "TCP"
+               and int(item["port"]) <= port <= int(item.get("endPort", item["port"]))
+               for item in rule.get("ports") or [])
 
 
 def _peers(rule: dict, key: str) -> list[dict]:
@@ -836,8 +1165,8 @@ def vpc_resolver(terraform_root: Path) -> set[str]:
     return {f"{ipaddress.ip_network(vpc_cidr).network_address + 2}/32", "169.254.169.253/32"}
 
 
-def services_subnets(terraform_root: Path) -> list[ipaddress.IPv4Network]:
-    """The services-tier subnets of the default Terraform layout (one per default AZ)."""
+def tier_subnets(terraform_root: Path, tier: str) -> list[ipaddress.IPv4Network]:
+    """Subnets for one tier in the default Terraform layout."""
     variables = (terraform_root / "variables.tf").read_text(encoding="utf-8")
     vpc_cidr = default_of(variables, "vpc_cidr")
     code, blank = blank_hcl(variables)
@@ -851,7 +1180,7 @@ def services_subnets(terraform_root: Path) -> list[ipaddress.IPv4Network]:
     ncode, nblank = blank_hcl(network)
     base = None
     for kind, labels, body in hcl_blocks(ncode, nblank):
-        if kind == "resource" and labels == ["aws_subnet", "services"]:
+        if kind == "resource" and labels == ["aws_subnet", tier]:
             match = re.search(r"cidrsubnet\(\s*var\.vpc_cidr\s*,\s*(\d+)\s*,\s*(\d+)\s*\+\s*count\.index\s*\)", body)
             base = (int(match.group(1)), int(match.group(2))) if match else None
     if vpc_cidr is None or base is None or not zones:
@@ -862,7 +1191,8 @@ def services_subnets(terraform_root: Path) -> list[ipaddress.IPv4Network]:
 
 
 def platform_policy_failures(
-    documents: list[Any], values: dict, subnets: list[ipaddress.IPv4Network], resolver: set[str],
+    documents: list[Any], values: dict, subnets: list[ipaddress.IPv4Network],
+    control_plane: set[str], resolver: set[str],
 ) -> list[str]:
     failures: list[str] = []
     policies: dict[tuple[str, str], dict] = {}
@@ -910,9 +1240,6 @@ def platform_policy_failures(
                    if {("UDP", 53), ("TCP", 53)} <= _ports(rule) and resolver and resolver <= _cidrs(rule, "to")]
         if not dns_out:
             failures.append(f"platform policies: CoreDNS egress must reach the VPC resolver {sorted(resolver)} on UDP+TCP 53")
-        api_out = [rule for rule in spec.get("egress") or [] if ("TCP", 443) in _ports(rule) and subnet_cidrs and _cidrs(rule, "to") == subnet_cidrs]
-        if not api_out:
-            failures.append("platform policies: CoreDNS egress must reach the private Kubernetes API (services subnets, 443)")
     for app in ("ebs-csi-controller", "ebs-csi-node"):
         found = [doc for (ns, _), doc in policies.items()
                  if ns == "kube-system" and (doc["spec"].get("podSelector") or {}).get("matchLabels") == {"app": app}]
@@ -931,12 +1258,77 @@ def platform_policy_failures(
     for ns in (network_policy.get("ingressControllerNamespace"), network_policy.get("monitoringNamespace")):
         if ns and not any(namespace == ns and name != "default-deny-all" for namespace, name in policies):
             failures.append(f"platform policies: chart namespace {ns} has no platform allow policy")
-    # Every private ipBlock must be a services subnet or the VPC resolver of the Terraform layout.
-    allowed = subnet_cidrs | resolver | {"169.254.170.23/32", "169.254.169.254/32"}
+    api_cidrs = control_plane | {API_CLUSTER_IP}
+    for key, labels in PLATFORM_API_POLICIES.items():
+        spec = policies.get(key, {}).get("spec") or {}
+        if spec.get("podSelector") != {"matchLabels": labels} or "Egress" not in spec.get("policyTypes", []):
+            failures.append(f"platform policies: {key} has no Kubernetes API policy for {labels}")
+        # Full peer equality rules out a permissive extra selector and an ipBlock except clause.
+        api_rules = [rule for rule in spec.get("egress") or [] if _ports(rule) == {("TCP", 443)}
+                     and all(item.get("endPort", 443) == 443 for item in rule["ports"])]
+        if not any(all(peer == {"ipBlock": {"cidr": peer.get("ipBlock", {}).get("cidr")}}
+                       for peer in _peers(rule, "to")) and _cidrs(rule, "to") == api_cidrs
+                   for rule in api_rules):
+            failures.append(f"platform policies: {key} must admit the Kubernetes API at {sorted(api_cidrs)} on TCP 443")
+
+    def only_peers(key: tuple[str, str], direction: str, port: int, expected: list[dict]) -> None:
+        peer_key = "from" if direction == "ingress" else "to"
+        spec = policies.get(key, {}).get("spec") or {}
+        rules = [rule for rule in spec.get(direction) or [] if permits_tcp_port(rule, port)]
+        actual = [peer for rule in rules for peer in _peers(rule, peer_key)]
+        if len(actual) != len(expected) or any(peer not in actual for peer in expected):
+            failures.append(f"platform policies: {key} {direction} TCP {port} must use scoped peers {expected}")
+
+    def peer(labels: dict) -> dict:
+        return {"podSelector": {"matchLabels": labels}}
+
+    prometheus = {"app.kubernetes.io/name": "prometheus"}
+    alertmanager = {"app.kubernetes.io/name": "alertmanager"}
+    grafana = {"app.kubernetes.io/name": "grafana"}
+    only_peers(("ingress-nginx", "ingress-nginx-controller"), "ingress", 8443,
+               [{"ipBlock": {"cidr": cidr}} for cidr in sorted(control_plane)])
+    only_peers(("monitoring", "prometheus"), "ingress", 9090, [peer(grafana)])
+    only_peers(("monitoring", "prometheus"), "egress", 9093, [peer(alertmanager)])
+    only_peers(("monitoring", "alertmanager"), "ingress", 9093, [peer(prometheus), peer(grafana)])
+    only_peers(("monitoring", "grafana"), "egress", 9093, [peer(alertmanager)])
+    only_peers(("monitoring", "alertmanager"), "ingress", 9094, [peer(alertmanager)])
+    only_peers(("monitoring", "alertmanager"), "egress", 9094, [peer(alertmanager)])
+    only_peers(("monitoring", "grafana"), "egress", 9090, [peer(prometheus)])
+    for (namespace, protected), port in (
+        (("ingress-nginx", "ingress-nginx-controller"), 8443), (("monitoring", "prometheus"), 9090),
+    ):
+        labels = PLATFORM_API_POLICIES[(namespace, protected)]
+        for (ns, name), doc in policies.items():
+            if ns != namespace or name == protected:
+                continue
+            spec = doc["spec"]
+            if any(key in labels and labels[key] != value
+                   for key, value in (spec.get("podSelector", {}).get("matchLabels") or {}).items()):
+                continue
+            if any(permits_tcp_port(rule, port) for rule in spec.get("ingress") or []):
+                failures.append(f"platform policies: {name} also admits TCP {port} to pods selected by {protected}")
+    dns_peer = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": dns_namespace}},
+                **peer(dns_selector)}
+    for key, labels in {
+        ("monitoring", "alertmanager"): alertmanager,
+        **{key: labels for key, labels in PLATFORM_API_POLICIES.items()
+           if key[0] == "monitoring" or key[1] == "ingress-nginx-admission-jobs"},
+    }.items():
+        spec = policies.get(key, {}).get("spec") or {}
+        if spec.get("podSelector") != {"matchLabels": labels} or not any(
+            _ports(rule) == {("UDP", 53), ("TCP", 53)} and _peers(rule, "to") == [dns_peer]
+            for rule in spec.get("egress") or []
+        ):
+            failures.append(f"platform policies: {key} must have narrowly scoped CoreDNS egress for {labels}")
+
+    allowed = subnet_cidrs | api_cidrs | resolver | {"169.254.170.23/32", "169.254.169.254/32"}
     for key, doc in policies.items():
         for direction, peer_key in (("ingress", "from"), ("egress", "to")):
             for rule in doc["spec"].get(direction) or []:
-                for cidr in _cidrs(rule, peer_key):
+                cidrs = _cidrs(rule, peer_key)
+                if direction == "egress" and cidrs & api_cidrs and (cidrs != api_cidrs or _ports(rule) != {("TCP", 443)}):
+                    failures.append(f"platform policies: {key} partially or broadly permits Kubernetes API endpoints")
+                for cidr in cidrs:
                     if cidr != "0.0.0.0/0" and cidr not in allowed:
                         failures.append(f"platform policies: {key} ipBlock {cidr} is not in the Terraform layout {sorted(allowed)}")
     return failures
@@ -944,11 +1336,13 @@ def platform_policy_failures(
 
 def check_platform_policies(findings: Findings, values: dict) -> None:
     documents = load_yaml_documents(PLATFORM_POLICIES)
-    subnets = services_subnets(TERRAFORM)
+    subnets = tier_subnets(TERRAFORM, "services")
+    control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
     resolver = vpc_resolver(TERRAFORM)
     findings.check(len(subnets) >= 3, f"platform policies: cannot derive >= 3 services subnets from Terraform ({subnets})")
+    findings.check(len(control_plane) >= 3, "platform policies: cannot derive three dedicated control-plane ENI subnets")
     findings.check(len(resolver) == 2, "platform policies: cannot derive the VPC resolver from Terraform vpc_cidr")
-    failures = platform_policy_failures(documents, values, subnets, resolver)
+    failures = platform_policy_failures(documents, values, subnets, control_plane, resolver)
     findings.check(not failures, f"{failures}")
 
     def without(predicate: Callable[[dict], bool]) -> list[Any]:
@@ -990,8 +1384,42 @@ def check_platform_policies(findings: Findings, values: dict) -> None:
         if selects(doc, "kube-system", {"k8s-app": "kube-dns"}):
             doc["spec"]["egress"][-1]["to"][0]["ipBlock"]["cidr"] = "10.99.10.0/24"
     mutations.append(("CIDR outside the Terraform layout", off_layout))
+    for (namespace, name), labels in PLATFORM_API_POLICIES.items():
+        variant = copy.deepcopy(documents)
+        for doc in variant:
+            if selects(doc, namespace, labels):
+                for rule in doc["spec"].get("egress", []):
+                    if ("TCP", 443) in _ports(rule):
+                        rule["to"] = [peer for peer in rule["to"]
+                                      if peer.get("ipBlock", {}).get("cidr") != API_CLUSTER_IP]
+        mutations.append((f"{name} missing the Kubernetes Service IP", variant))
+    for namespace, name in (("monitoring", "alertmanager"), ("monitoring", "grafana"),
+                            ("monitoring", "prometheus-operator"), ("ingress-nginx", "ingress-nginx-admission-jobs")):
+        mutations.append((f"missing {name}", without(
+            lambda doc: (doc["metadata"]["namespace"], doc["metadata"]["name"]) == (namespace, name))))
+    for name, port in (("ingress-nginx-controller", 8443), ("prometheus", 9090)):
+        variant = copy.deepcopy(documents)
+        for doc in variant:
+            if doc["metadata"]["name"] == name:
+                doc["spec"]["ingress"].append({
+                    "from": [{"ipBlock": {"cidr": str(subnets[0])}}],
+                    "ports": [{"protocol": "TCP", "port": port}],
+                })
+        mutations.append((f"{name} permits ingress from the pod CIDR on {port}", variant))
+    mutations.append(("separate monitoring policy opens Prometheus", documents + [{
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": {"name": "broad-prometheus", "namespace": "monitoring"},
+        "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{
+            "from": [{"ipBlock": {"cidr": str(subnets[0])}}],
+            "ports": [{"protocol": "TCP", "port": 9090}],
+        }]},
+    }]))
+    mutations.append(("Prometheus without Alertmanager egress", mutated_rules(
+        "monitoring", {"app.kubernetes.io/name": "prometheus"}, "egress",
+        lambda rule: ("TCP", 9093) not in _ports(rule))))
+
     for label, variant in mutations:
-        findings.check(bool(platform_policy_failures(variant, values, subnets, resolver)), f"platform policy mutation '{label}' was not reported")
+        findings.check(bool(platform_policy_failures(variant, values, subnets, control_plane, resolver)), f"platform policy mutation '{label}' was not reported")
 
 
 # ------------------------------------------------------------ readiness gate
@@ -1031,9 +1459,56 @@ def readiness_failures(base: dict, production_only: dict, overrides: dict, readm
     return failures
 
 
+PENDING_LAUNCHERS = ("validation-service", "verifier", "catalogue", "provider-registry", "incident-orchestration")
+RUNTIME_ENV_CONTRACT = (
+    ("pid-provider", "requiredEnv", "BGOW_PID_IDENTITY_MODE"),
+    ("validation-service", "requiredEnv", "BGOW_VAL_EHIC_SIGNER_SPKI_FILES"),
+    ("attestation-provider", "trustedProxyCidrsEnv", "BGOW_ATTEST_TRUSTED_PROXY_CIDRS"),
+    ("verifier", "trustedProxyCidrsEnv", "BGOW_VERIFIER_TRUSTED_PROXY_CIDRS"),
+    ("catalogue", "env", "BGOW_CATALOGUE_ALLOW_NON_LOOPBACK"),
+    ("provider-registry", "env", "BGOW_PREG_ALLOW_NON_LOOPBACK"),
+    ("incident-orchestration", "env", "BGOW_INCIDENT_ALLOW_NON_LOOPBACK"),
+)
+
+
+def runtime_env_failures(base: dict, readme: str) -> list[str]:
+    services = base["services"]
+    failures = []
+    for name in PENDING_LAUNCHERS:
+        pending = services[name]["pendingReason"].lower()
+        if "no deployable" in pending or "tls edge" not in pending or f"| {name} | **pending** |" not in readme:
+            failures.append(f"readiness: {name} must document the deployment prerequisites of its launcher")
+    for name, location, variable in RUNTIME_ENV_CONTRACT:
+        configured = services[name].get(location)
+        if location == "trustedProxyCidrsEnv":
+            matches = configured == variable
+        elif location == "env":
+            matches = (configured or {}).get(variable) == "false"
+        else:
+            matches = variable in (configured or [])
+        if not matches or variable not in readme:
+            failures.append(f"readiness: {name} must configure and document {variable}")
+    return failures
+
+
 def check_readiness(findings: Findings, base: dict, production_only: dict, overrides: dict) -> None:
     readme = CHART_README.read_text(encoding="utf-8")
     module_selection = OPS_KEYS_MODULE_SELECTION.read_text(encoding="utf-8")
+    runtime_failures = runtime_env_failures(base, readme)
+    findings.check(not runtime_failures, f"{runtime_failures}")
+    for name in PENDING_LAUNCHERS:
+        variant = deep_merge(base, {"services": {name: {"pendingReason": "No deployable service main"}}})
+        findings.check(bool(runtime_env_failures(variant, readme)), f"stale {name} pendingReason was not reported")
+    for name, location, variable in RUNTIME_ENV_CONTRACT:
+        variant = copy.deepcopy(base)
+        service = variant["services"][name]
+        if location == "env":
+            service[location].pop(variable, None)
+        elif location == "requiredEnv":
+            service[location] = [item for item in service[location] if item != variable]
+        else:
+            service.pop(location, None)
+        findings.check(variant != base and bool(runtime_env_failures(variant, readme)), f"missing {variable} was not reported")
     failures = readiness_failures(base, production_only, overrides, readme, module_selection)
     findings.check(not failures, f"{failures}")
     ready_base = copy.deepcopy(base)
@@ -1107,7 +1582,13 @@ def render_guard_failures(values: dict) -> list[str]:
         if production and str(cidr).endswith("/0"):
             failures.append("trustedProxyCidrs trusts every address (/0)")
     hsm = g.get("hsm") or {}
-    enabled = {name: svc for name, svc in (values.get("services") or {}).items() if svc.get("enabled")}
+    services = values.get("services") or {}
+    for name, svc in services.items():
+        if (svc.get("ingress") or {}).get("exposed") and not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", str(svc.get("trustedProxyCidrsEnv") or ""),
+        ):
+            failures.append(f"{name}: ingress.exposed without a valid trustedProxyCidrsEnv")
+    enabled = {name: svc for name, svc in services.items() if svc.get("enabled")}
     for name, svc in enabled.items():
         svc_ingress = svc.get("ingress") or {}
         if svc.get("trustedProxyCidrsEnv") and ingress.get("enabled") and svc_ingress and svc_ingress.get("exposed") and not proxy_cidrs:
@@ -1181,6 +1662,11 @@ def render_guard_failures(values: dict) -> list[str]:
                     failures.append(f"{name}: partition slotIndex {index!r} not in 0..8")
                 elif partitions.setdefault(index, slot.get("name")) != slot.get("name"):
                     failures.append(f"partition {index} assigned twice")
+    witness = services.get("witness-service") or {}
+    if production and provider == "cloudhsm" and witness.get("hsmAccess"):
+        group = (hsm.get("witness") or {}).get("podSecurityGroupId") or ""
+        if (group or witness.get("enabled")) and not re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", group):
+            failures.append("witness-service: global.hsm.witness.podSecurityGroupId must name the witness pod SG")
     if any(svc.get("hsmAccess") for svc in enabled.values()):
         failures += image_failures("global.hsm.client", (hsm.get("client") or {}).get("image"), production)
     storage_class = (g.get("persistence") or {}).get("storageClass") or {}
@@ -1189,17 +1675,17 @@ def render_guard_failures(values: dict) -> list[str]:
     return failures
 
 
-def helm_template(value_files: list[Path]) -> tuple[bool, str]:
-    helm = shutil.which("helm")
-    assert helm is not None
+def helm_template(helm: str, value_files: list[Path]) -> tuple[bool, str]:
     command = [helm, "template", "bgow", str(CHART), "--namespace", NAMESPACE]
     for value_file in value_files:
         command += ["-f", str(value_file)]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
-    return result.returncode == 0, result.stderr.strip()[-400:]
+    return (True, result.stdout) if result.returncode == 0 else (False, result.stderr.strip()[-400:])
 
 
-def check_render_guards(findings: Findings, base: dict, production_only: dict, overrides: dict) -> None:
+def check_render_guards(
+    findings: Findings, base: dict, production_only: dict, overrides: dict, helm: str | None,
+) -> None:
     production = deep_merge(deep_merge(base, production_only), overrides)
     unready = render_guard_failures(deep_merge(base, production_only))
     findings.check(bool(unready), "render: values-production.yaml without release/Terraform inputs rendered instead of failing closed")
@@ -1217,9 +1703,7 @@ def check_render_guards(findings: Findings, base: dict, production_only: dict, o
         cursor[path[-1]] = value
         return variant
 
-    # No production-enabled service currently uses PostgreSQL or resolves X-Forwarded-For
-    # (wallet-provider is pending). Those guards are exercised on a variant where wallet-provider
-    # is hypothetically production-ready, whose baseline must render.
+    # Exercise PostgreSQL and forwarded-address guards together with wallet-provider enabled.
     db_ready = deep_merge(production, {"services": {"wallet-provider": {
         "enabled": True, "productionReady": True,
         "image": {"digest": "sha256:bd994ec49c234703770d54c1e2fda58022d05b95302a59875ce48f7df762c19c"},
@@ -1239,6 +1723,9 @@ def check_render_guards(findings: Findings, base: dict, production_only: dict, o
         ("SoftHSM not forbidden", mutated(["global", "hsm", "forbidSoftHsm"], False)),
         ("empty PostgreSQL CIDRs", mutated(["global", "postgres", "cidrs"], [], db_ready)),
         ("empty HSM cluster CIDRs", mutated(["global", "hsm", "clusterCidrs"], [])),
+        ("absent witness pod SG", mutated(["global", "hsm", "witness", "podSecurityGroupId"], "")),
+        ("exposed service without trusted proxy variable", mutated(["services", "verifier", "trustedProxyCidrsEnv"], "")),
+        ("invalid trusted proxy variable name", mutated(["services", "rp-registry", "trustedProxyCidrsEnv"], "bad name")),
         ("empty witness CIDRs", mutated(["global", "hsm", "witness", "clusterCidrs"], [])),
         ("empty HSM endpoints", mutated(["global", "hsm", "endpoints"], [])),
         ("empty trusted proxies", mutated(["global", "ingress", "trustedProxyCidrs"], [], db_ready)),
@@ -1264,23 +1751,94 @@ def check_render_guards(findings: Findings, base: dict, production_only: dict, o
                 command += ["-f", str(value_file)]
             lint = subprocess.run(command, capture_output=True, text=True, check=False)
             findings.check(lint.returncode == 0, f"helm lint ({label}) failed: {(lint.stdout + lint.stderr)[-600:]}")
-        ok, error = helm_template([PRODUCTION_VALUES, CI_FIXTURE])
-        findings.check(ok, f"helm template values-production + CI fixture failed: {error}")
-        ok, _ = helm_template([PRODUCTION_VALUES])
+        ok, output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE])
+        findings.check(ok, f"helm template values-production + CI fixture failed: {output if not ok else ''}")
+        if ok:
+            documents = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc]
+            groups = [doc for doc in documents if doc["kind"] == "SecurityGroupPolicy"]
+            witness = next((doc for doc in documents if doc["kind"] == "StatefulSet"
+                            and doc["metadata"]["name"].endswith("-witness-service")), None)
+            findings.check(
+                len(groups) == 1 and witness is not None
+                and groups[0]["spec"]["podSelector"] == witness["spec"]["selector"]
+                and groups[0]["spec"]["securityGroups"]["groupIds"] == [production["global"]["hsm"]["witness"]["podSecurityGroupId"]],
+                "helm template: witness StatefulSet must select exactly the pods of the dedicated SecurityGroupPolicy",
+            )
+        ok, _ = helm_template(helm, [PRODUCTION_VALUES])
         findings.check(not ok, "helm template values-production without inputs rendered instead of failing closed")
         with tempfile.TemporaryDirectory() as scratch:
+            preinstall = Path(scratch) / "witness-preinstall.yaml"
+            preinstall.write_text(yaml.safe_dump({"services": {"witness-service": {"enabled": False}}}), encoding="utf-8")
+            ok, output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE, preinstall])
+            preinstall_docs = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc] if ok else []
+            findings.check(
+                any(doc["kind"] == "SecurityGroupPolicy" for doc in preinstall_docs)
+                and not any(doc["kind"] == "StatefulSet" and doc["metadata"]["name"].endswith("-witness-service")
+                            for doc in preinstall_docs),
+                "helm template: first install must create the witness SecurityGroupPolicy before the witness pod",
+            )
             baseline_file = Path(scratch) / "db-ready.yaml"
             baseline_file.write_text(yaml.safe_dump(db_ready), encoding="utf-8")
-            ok, error = helm_template([baseline_file])
+            ok, error = helm_template(helm, [baseline_file])
             findings.check(ok, f"helm template ready-wallet-provider baseline failed: {error}")
             for label, variant in mutations:
                 variant_file = Path(scratch) / "variant.yaml"
                 variant_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
-                ok, _ = helm_template([variant_file])
+                ok, _ = helm_template(helm, [variant_file])
                 findings.check(not ok, f"helm template mutation '{label}' rendered instead of failing closed")
         print("helm: lint, template render and negative mutations ran")
-    else:
-        print("helm: binary not on PATH; Python mirror of the fail-closed guards only")
+
+
+def check_android_demo(findings: Findings) -> None:
+    """Run the demo entry point with an inert SDK and capture both Gradle invocations."""
+    with tempfile.TemporaryDirectory(prefix="bgow-android-demo-") as directory:
+        root = Path(directory)
+        script = root / "scripts/demo/build-android-apks.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/demo/build-android-apks.sh", script)
+        jdk, sdk, gradle = root / "jdk", root / "sdk", root / "gradle"
+        (jdk / "bin").mkdir(parents=True)
+        (jdk / "bin/java").touch(mode=0o755)
+        (jdk / "release").write_text('JAVA_VERSION="21.0.8"\nIMPLEMENTOR="Eclipse Adoptium"\n', encoding="utf-8")
+        (sdk / "platforms/android-37").mkdir(parents=True)
+        (sdk / "platforms/android-37/android.jar").touch()
+        (sdk / "build-tools/37.0.0").mkdir(parents=True)
+        (sdk / "build-tools/37.0.0/aapt2").touch(mode=0o755)
+        anchors = root / "trust anchors"
+        anchors.mkdir()
+        gradle.write_text("""#!/usr/bin/env bash
+set -eu
+if [[ " $* " == *' --version '* ]]; then
+  printf '%s\\n' 'Gradle 9.5.0'
+  exit 0
+fi
+printf '%s\\n' "$@" >> "$BGOW_DEMO_ARGS_LOG"
+for directory in apps/android-wallet/app/build/outputs/apk/{synthetic/debug,production/release} apps/verifier/android/build/outputs/apk/debug; do
+  mkdir -p "$directory"
+  printf '%s\\n' fixture > "$directory/test.apk"
+done
+""", encoding="utf-8")
+        gradle.chmod(0o755)
+        log = root / "args.log"
+        env = {**os.environ, "BGOW_ANDROID_JAVA_HOME": str(jdk), "BGOW_ANDROID_SDK_ROOT": str(sdk),
+               "BGOW_ANDROID_GRADLE": str(gradle), "BGOW_DEMO_ARGS_LOG": str(log)}
+        # The script must override an inherited waiver when provisioning is requested.
+        env["BGOW_ALLOW_MISSING_TRUST_ANCHORS"] = "true"
+        for anchor_dir in ("", anchors.name):
+            log.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", str(script)], cwd=root, env={**env, "BGOW_TRUST_ANCHORS_DIR": anchor_dir},
+                capture_output=True, text=True, check=False,
+            )
+            arguments = log.read_text(encoding="utf-8").splitlines()
+            warning = "without provisioned trust anchors" in result.stderr
+            if anchor_dir:
+                valid = (arguments.count(f"-PbgowTrustAnchorsDir={anchors}") == 2 and
+                         arguments.count("-PbgowAllowMissingTrustAnchors=false") == 2 and not warning)
+            else:
+                valid = arguments.count("-PbgowAllowMissingTrustAnchors=true") == 2 and warning
+            findings.check(result.returncode == 0 and valid,
+                           f"Android demo mode {anchor_dir or 'without anchors'} failed: {result.stderr}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1290,9 +1848,23 @@ def main(argv: list[str] | None = None) -> int:
         "--terraform-root", type=Path, default=TERRAFORM,
         help="Terraform root module to check (default: infra/deploy/terraform)",
     )
+    parser.add_argument("--require-tools", action="store_true", help="Require Terraform, its offline provider mirror, and Helm")
     arguments = parser.parse_args(argv)
     TERRAFORM = arguments.terraform_root.resolve()
     findings = Findings()
+    terraform = shutil.which("terraform")
+    helm = shutil.which("helm")
+    mirror = provider_mirror()
+    missing = missing_tools(terraform, mirror, helm)
+    if arguments.require_tools:
+        findings.check(not missing, f"--require-tools: missing {', '.join(missing)}")
+    elif missing:
+        print(f"WARNING: missing {', '.join(missing)}; running the available offline checks", file=sys.stderr)
+    for index, name in enumerate(missing_tools(None, None, None)):
+        availability = ["terraform", Path("/mirror"), "helm"]
+        availability[index] = None
+        findings.check(missing_tools(*availability) == [name], f"tool availability mutation '{name}' was not reported")
+    before_yaml = len(findings.items)
     yaml_inputs = [VALUES, PRODUCTION_VALUES, CI_FIXTURE, HSM_SLOTS, CHART / "Chart.yaml"]
     loaded: dict[Path, Any] = {}
     for path in yaml_inputs:
@@ -1305,7 +1877,7 @@ def main(argv: list[str] | None = None) -> int:
         findings.check(bool(load_yaml_documents(PLATFORM_POLICIES)), f"yaml: {PLATFORM_POLICIES.relative_to(ROOT)} is empty")
     except (OSError, yaml.YAMLError) as error:
         findings.check(False, f"yaml: {PLATFORM_POLICIES.relative_to(ROOT)}: {error}")
-    if findings.items:
+    if len(findings.items) != before_yaml:
         print("\n".join(f"FAIL {item}" for item in findings.items))
         return 1
     base = loaded[VALUES]
@@ -1314,12 +1886,14 @@ def main(argv: list[str] | None = None) -> int:
     production = deep_merge(base, production_only)
 
     checks: list[tuple[str, Callable[[], None]]] = [
-        ("terraform", lambda: check_terraform(findings, production)),
+        ("terraform", lambda: check_terraform(findings, production, terraform, mirror)),
         ("hsm-manifest", lambda: check_hsm_manifest(findings, production)),
         ("platform-network-policies", lambda: check_platform_policies(findings, production)),
+        ("production-fixture-network", lambda: check_fixture_network(findings, overrides)),
         ("readiness", lambda: check_readiness(findings, base, production_only, overrides)),
         ("spring-tls", lambda: check_spring_tls(findings, production)),
-        ("render-guards", lambda: check_render_guards(findings, base, production_only, overrides)),
+        ("render-guards", lambda: check_render_guards(findings, base, production_only, overrides, helm)),
+        ("android-demo", lambda: check_android_demo(findings)),
     ]
     for name, check in checks:
         before = len(findings.items)

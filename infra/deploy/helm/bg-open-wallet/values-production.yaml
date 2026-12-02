@@ -24,6 +24,7 @@
 #   global.persistence.storageClass.kmsKeyId <- kubernetes_pv_kms_key_arn
 #   global.hsm.endpoints                    <- hsm_pkcs11_endpoints
 #   global.hsm.witness.endpoints            <- witness_hsm_pkcs11_endpoints
+#   global.hsm.witness.podSecurityGroupId <- witness_pod_security_group_id
 #   global.hsm.witness.clusterCidrs         <- witness_hsm_pkcs11_endpoints as /32 CIDRs
 #   global.hsm.client.image.digest          <- release-verified PKCS#11 client image digest
 #   global.ingress.trustedProxyCidrs        <- CIDRs of the ingress data plane that sets X-Forwarded-For
@@ -93,6 +94,7 @@ global:
       - 2224
       - 2225
     witness:
+      podSecurityGroupId: ""
       clusterCaSecretName: bgow-prod-hsm-witness-cluster-ca
       endpoints: []
       clusterCidrs: []

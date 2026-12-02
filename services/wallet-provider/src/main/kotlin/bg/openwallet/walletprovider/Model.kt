@@ -58,6 +58,7 @@ data class UnitSessionChallenge(
     val id: String,
     val value: String,
     val expiresAt: Instant,
+    val sourcePrefix: String = "",
 )
 
 internal data class UnitSession(val unit: UnitRecord, val token: String)

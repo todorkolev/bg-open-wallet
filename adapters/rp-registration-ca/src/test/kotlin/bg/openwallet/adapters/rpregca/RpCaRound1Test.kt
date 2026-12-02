@@ -35,6 +35,8 @@ fun rpCaRound1Tests(): Map<String, () -> Unit> = linkedMapOf(
     "r2-ah1-state-bound-to-ca-spki-and-signatures" to ::r2StateBoundToCaSpki,
     "r2-ah1-shared-store-atomic-versioned-update" to ::r2SharedStoreAtomicUpdate,
     "r3-l5-revoked-at-bounded" to ::r3RevokedAtBounded,
+    "r4-file-state-size-bound" to ::fileStateSizeBound,
+    "r4-registration-list-bounds" to ::registrationListBounds,
 )
 
 private fun r1Backend(): InMemoryCaSigningBackend = InMemoryCaSigningBackend.createSelfSigned(
@@ -72,6 +74,48 @@ private fun r1Refusal(expected: RpCaRefusal, block: () -> Unit) {
 private fun crlNumberOf(crl: X509CRL): BigInteger {
     val ext = requireNotNull(crl.getExtensionValue(Extension.cRLNumber.id)) { "CRL has no CRLNumber" }
     return org.bouncycastle.asn1.ASN1Integer.getInstance(ASN1OctetString.getInstance(ext).octets).value
+}
+
+private fun fileStateSizeBound() {
+    val dir = Files.createTempDirectory("bgow-rp-ca-bounded-state")
+    try {
+        val path = dir.resolve("state.txt")
+        val initialStore = FileRpCaStateStore(path, initializeIfMissing = true)
+        initialStore.commit(RpCaState(crlNumber = 9))
+        val originalBytes = Files.readAllBytes(path)
+        val store = FileRpCaStateStore(path, initializeIfMissing = false, maxStateBytes = originalBytes.size.toLong())
+        val before = store.load()
+
+        fun checkRefused(write: () -> Unit) {
+            val failure = runCatching(write).exceptionOrNull()
+            check(failure is IOException && failure.message.orEmpty().contains("exceeds"))
+            check(Files.readAllBytes(path).contentEquals(originalBytes))
+            check(store.load() == before)
+        }
+        checkRefused { store.commit(before.copy(crlNumber = 10)) }
+        checkRefused { store.update { it.copy(crlNumber = 10) } }
+
+        val accepted = store.update { it.copy() }
+        check(accepted.version == before.version + 1)
+        check(store.load() == accepted && Files.size(path) == originalBytes.size.toLong())
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+}
+
+private fun registrationListBounds() {
+    val ca = RpRegistrationCa(backend = r1Backend(), clock = { R1_NOW })
+    val csr = r1Csr()
+    fun request(entitlements: List<String> = listOf("pid"), intendedUses: List<String> = listOf("ONLINE_AUTH")) =
+        RpRegistrationRequest("NTRBG-R4-BOUNDS", "Round4 RP OOD", "BG", entitlements, intendedUses, csr, 30L)
+
+    val valid = List(64) { index -> "x".repeat(254) + index.toString().padStart(2, '0') }
+    for (invalid in listOf(valid + "overflow", listOf("x".repeat(257)), listOf("a\u007fb"), listOf("a\nb"))) {
+        r1Refusal(RpCaRefusal.INVALID_REQUEST) { ca.issueRegistrationCertificate(request(entitlements = invalid)) }
+        r1Refusal(RpCaRefusal.INVALID_REQUEST) { ca.issueRegistrationCertificate(request(intendedUses = invalid)) }
+    }
+    val accepted = ca.issueRegistrationCertificate(request(entitlements = valid, intendedUses = valid))
+    check(accepted.entitlements == valid && accepted.intendedUses == valid)
 }
 
 private fun r1DurableStateRestart() {

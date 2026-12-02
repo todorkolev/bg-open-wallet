@@ -156,6 +156,7 @@ internal class AttestationStateStore(
     private val batches = linkedMapOf<String, BatchRecord>()
     private val allocationIntents = linkedMapOf<String, AllocationIntent>()
     private val dpopReplay = linkedMapOf<String, Instant>()
+    private val extendedTokenUses = linkedMapOf<String, Instant>()
     private val invalidNonceEpochs = linkedMapOf<String, Int>()
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
@@ -207,7 +208,8 @@ internal class AttestationStateStore(
 
     @Synchronized fun bindNonce(value: String, requestDigest: String) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (state.requestDigest != null && state.requestDigest != requestDigest) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.requestDigest == requestDigest) return
+        if (state.requestDigest != null) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         val updated = state.copy(requestDigest = requestDigest)
         val staged = LinkedHashMap(nonces).apply { put(value, updated) }
         persist(nonceRows = staged.values)
@@ -234,6 +236,33 @@ internal class AttestationStateStore(
         persist(dpopReplayRows = live)
         dpopReplay.clear()
         dpopReplay.putAll(live)
+    }
+
+    @Synchronized fun requireUnusedExtendedToken(jti: String, now: Instant) {
+        if (extendedTokenUses[jti]?.isAfter(now) == true) throw ProtocolFailure(FailureReason.REPLAY)
+    }
+
+    @Synchronized fun consumeExtendedIssuance(
+        tokenJti: String, tokenExpiresAt: Instant, dpopJkt: String, dpopJti: String, dpopExpiresAt: Instant,
+        nonceValue: String, now: Instant,
+    ) {
+        requireUnreservedDpop(dpopJkt, dpopJti, now)
+        requireConsumableNonce(nonceValue, now)
+        requireUnusedExtendedToken(tokenJti, now)
+        if (!now.isBefore(tokenExpiresAt) || !now.isBefore(dpopExpiresAt)) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        val tokens = extendedTokenUses.filterTo(linkedMapOf()) { now.isBefore(it.value) }
+        val replay = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
+        if (tokens.size >= MAX_DPOP_REPLAY || replay.size >= maxDpopReplay) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+        tokens[tokenJti] = tokenExpiresAt
+        replay["$dpopJkt:$dpopJti"] = dpopExpiresAt
+        val consumed = nonces.getValue(nonceValue).copy(requestDigest = "CONSUMED")
+        val staged = LinkedHashMap(nonces).apply { put(nonceValue, consumed) }
+        persist(nonceRows = staged.values, dpopReplayRows = replay, extendedTokenRows = tokens)
+        nonces[nonceValue] = consumed
+        dpopReplay.clear()
+        dpopReplay.putAll(replay)
+        extendedTokenUses.clear()
+        extendedTokenUses.putAll(tokens)
     }
 
     @Synchronized fun findByGrant(jti: String): BatchRecord? = batches[jti]?.copySafe()
@@ -352,9 +381,10 @@ internal class AttestationStateStore(
         allocationIntentRows: Collection<AllocationIntent> = allocationIntents.values,
         invalidNonceEpochRows: Map<String, Int> = invalidNonceEpochs,
         batchRowsMap: Map<String, BatchRecord> = batches,
+        extendedTokenRows: Map<String, Instant> = extendedTokenUses,
     ) {
         val parent = Files.createDirectories(path.toAbsolutePath().parent)
-        val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows, batchRowsMap))
+        val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows, batchRowsMap, extendedTokenRows))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -383,6 +413,7 @@ internal class AttestationStateStore(
             nonces[nonce.value] = nonce
         }
         root["dpop_replay"].forEach { row -> dpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
+        root["extended_token_uses"]?.forEach { row -> extendedTokenUses[row["jti"].asString()] = instant(row["expires_at"]) }
         root["allocation_intents"].forEach { row ->
             val value = AllocationIntent(row["grant_jti"].asString(), row["request_digest"].asString(), row["association_id"].asString())
             allocationIntents[value.grantJti] = value
@@ -428,6 +459,7 @@ internal class AttestationStateStore(
         storedAllocationIntents: Collection<AllocationIntent>,
         storedInvalidNonceEpochs: Map<String, Int>,
         storedBatches: Map<String, BatchRecord>,
+        storedExtendedTokens: Map<String, Instant>,
     ): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         storedNonces.forEach { nonce ->
@@ -439,6 +471,11 @@ internal class AttestationStateStore(
         root.set("nonces", nonceRows)
         val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
         root.set("dpop_replay", replayRows)
+        root.set("extended_token_uses", JSON.createArrayNode().also { rows ->
+            storedExtendedTokens.forEach { (jti, expiry) ->
+                rows.add(JSON.createObjectNode().put("jti", jti).put("expires_at", expiry.epochSecond))
+            }
+        })
         root.set("allocation_intents", JSON.createArrayNode().also { rows -> storedAllocationIntents.forEach { value ->
             rows.add(JSON.createObjectNode().put("association_id", value.associationId).put("grant_jti", value.grantJti)
                 .put("request_digest", value.requestDigest))

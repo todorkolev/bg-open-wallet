@@ -107,6 +107,10 @@ object ProductionStatusRuntime {
             broker, svid, "pid-status-signer", value("BGOW_STATUS_PID_SIGNER_PURPOSE"), PID_STATUS_DOMAIN,
             readCertificate(Path.of(value("BGOW_STATUS_PID_SIGNER_LEAF_CERT"))).encoded,
         )
+        val poaSigner = environment["BGOW_STATUS_POA_SIGNER_LEAF_CERT"]?.takeIf(String::isNotBlank)?.let {
+            OpsKeysProjectionSigner(broker, svid, "poa-status-signer", "PROOF_OF_AGE_STATUS_LIST_SIGNING", "poa-status",
+                readCertificate(Path.of(it)).encoded)
+        }
         val authority = PinnedTrustProjectionAuthority(csv(value("BGOW_STATUS_TRUSTED_KEY_VERSIONS")).toSet())
         val objectStore = InMemoryPublishedObjectStore()
         val heartbeat = ProductionPairSnapshotHeartbeat(
@@ -120,7 +124,7 @@ object ProductionStatusRuntime {
         )
         return StatusRuntimeInputs(
             profileId, runId, runStart, plannedTeardown, listOf(pidSigner), authority,
-            R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock,
+            R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock, poaSigner,
         )
     }
 

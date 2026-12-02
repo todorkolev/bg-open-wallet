@@ -547,6 +547,9 @@ internal fun normalizedClientPrefix(source: String): String {
 private fun lifecycleSourceBucket(lane: String, source: String): String =
     "$lane:${Encoding.sha256Hex(normalizedClientPrefix(source).toByteArray(StandardCharsets.UTF_8)).take(32)}"
 
+private fun assertionFailureBucket(accountHandle: String, source: String): String =
+    lifecycleSourceBucket(accountHandle, source)
+
 internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnapshot {
     val known = units.values.mapTo(hashSetOf(), LifecycleUnit::accountHandle)
     val sources = linkedMapOf<String, List<Instant>>()
@@ -559,14 +562,14 @@ internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnaps
         }
     }
     val failureCutoff = now.minus(WalletLifecycleService.ACCOUNT_FAILURE_WINDOW)
-    val failures = accountFailures.entries.asSequence().filter { it.key in known }.mapNotNull { (account, times) ->
+    val failures = accountFailures.entries.asSequence().filter { it.key.substringBeforeLast(':', "") in known }.mapNotNull { (bucket, times) ->
         val recent = times.filter { it.isAfter(failureCutoff) }.takeLast(WalletLifecycleService.ACCOUNT_FAILURE_LIMIT)
-        if (recent.isEmpty()) null else account to recent
+        if (recent.isEmpty()) null else bucket to recent
     }.toMap()
     return copy(
         sourceAttempts = sources,
         accountFailures = failures,
-        accountLockedUntil = accountLockedUntil.filter { (account, until) -> account in known && now.isBefore(until) },
+        accountLockedUntil = accountLockedUntil.filter { (bucket, until) -> bucket.substringBeforeLast(':', "") in known && now.isBefore(until) },
         // Pruning only drops expired challenges. Across units no live challenge is evicted to make room (issuance
         // fails closed at MAX_LIVE_CHALLENGES); only a unit's own excess past its per-unit cap is displaced.
         challenges = challenges.filterValues { now.isBefore(it.expiresAt) },
@@ -617,6 +620,13 @@ internal fun LifecycleSnapshot.registerIssued(unitHandle: String, wia: IssuedWia
         StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, ka.status.uri, ka.status.index, ka.status.expiresAt),
     )
     return copy(statusSources = statusSources + (unitHandle to (statusSources[unitHandle].orEmpty() + issued)))
+}
+
+internal fun LifecycleSnapshot.registerMobileAttestation(unitHandle: String, attestation: MobileAttestation): LifecycleSnapshot {
+    requireIssuanceEligible(unitHandle)
+    val status = attestation.status
+    val reference = StatusIndexRef(attestation.kind, status.uri, status.index, status.expiresAt)
+    return copy(statusSources = statusSources + (unitHandle to (statusSources[unitHandle].orEmpty() + reference)))
 }
 
 internal interface LifecycleStore {
@@ -748,15 +758,18 @@ class WalletLifecycleService internal constructor(
             // Per-unit live-challenge cap: one unit never holds more than MAX_LIVE_CHALLENGES_PER_UNIT live
             // challenges, so no actor can fill the global capacity through one (known) unit handle. At the cap
             // the oldest already-used challenge is retired first, then the oldest one issued to the same client
-            // prefix, and only then the unit's oldest — an actor rotating requests from one network path only
-            // displaces its own challenges. The response is identical either way (no capacity oracle).
+            // prefix. If neither is available, return an unusable decoy to keep the response uniform
+            // with challenges requested for an unknown unit.
             val unitLive = snapshot.challenges.values.filter { it.unitHandle == unitHandle && now.isBefore(it.expiresAt) }
             val retired = if (unitLive.size >= MAX_LIVE_CHALLENGES_PER_UNIT) {
                 val prefix = normalizedClientPrefix(sourceHandle)
                 val order = compareBy<LifecycleChallenge>({ it.expiresAt }, { it.challengeId })
                 (unitLive.filter { it.used }.minWithOrNull(order)
-                    ?: unitLive.filter { normalizedClientPrefix(it.sourceHandle) == prefix }.minWithOrNull(order)
-                    ?: unitLive.minWithOrNull(order))?.challengeId
+                    ?: unitLive.filter { normalizedClientPrefix(it.sourceHandle) == prefix }.minWithOrNull(order))
+                    ?.challengeId ?: run {
+                        saveSnapshot(snapshot)
+                        return LifecycleChallengeResult(id, challenge, expires)
+                    }
             } else null
             val row = LifecycleChallenge(id, challenge, accountHandle, unitHandle, sourceHandle, expires)
             snapshot = snapshot.copy(challenges = (if (retired == null) snapshot.challenges else snapshot.challenges - retired) + (id to row))
@@ -1183,7 +1196,8 @@ class WalletLifecycleService internal constructor(
             saveSnapshot(snapshot.chargeSource("unknown", assertion.sourceHandle, now))
             throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
         }
-        if (snapshot.accountLockedUntil[assertion.accountHandle]?.isAfter(now) == true) {
+        val failureBucket = assertionFailureBucket(assertion.accountHandle, assertion.sourceHandle)
+        if (snapshot.accountLockedUntil[failureBucket]?.isAfter(now) == true) {
             throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         }
         // Everything before a live, unused challenge bound to (account, unit, client prefix) is found —
@@ -1223,9 +1237,9 @@ class WalletLifecycleService internal constructor(
                 allowBrowserExtension = accountScoped,
             )
         } catch (_: RuntimeException) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+            rejectAuthentication(snapshot, failureBucket, challenge)
         } catch (_: GeneralSecurityException) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+            rejectAuthentication(snapshot, failureBucket, challenge)
         }
         val updatedCredential = credential.copy(signCount = signCount)
         return snapshot.copy(
@@ -1235,8 +1249,8 @@ class WalletLifecycleService internal constructor(
                     related.copy(recoveryCredential = updatedCredential)
                 } else related
             },
-            accountFailures = snapshot.accountFailures - assertion.accountHandle,
-            accountLockedUntil = snapshot.accountLockedUntil - assertion.accountHandle,
+            accountFailures = snapshot.accountFailures - failureBucket,
+            accountLockedUntil = snapshot.accountLockedUntil - failureBucket,
         )
     }
 
@@ -1252,20 +1266,21 @@ class WalletLifecycleService internal constructor(
 
     private fun rejectAuthentication(
         snapshot: LifecycleSnapshot,
-        accountHandle: String,
-        reason: LifecycleRejection,
+        failureBucket: String,
+        challenge: LifecycleChallenge,
     ): Nothing {
         val now = clock.instant()
-        val failures = snapshot.accountFailures[accountHandle].orEmpty()
+        val failures = snapshot.accountFailures[failureBucket].orEmpty()
             .filter { it.isAfter(now.minus(ACCOUNT_FAILURE_WINDOW)) } + now
         val locked = if (failures.size >= ACCOUNT_FAILURE_LIMIT) {
-            snapshot.accountLockedUntil + (accountHandle to now.plus(ACCOUNT_LOCKOUT))
+            snapshot.accountLockedUntil + (failureBucket to now.plus(ACCOUNT_LOCKOUT))
         } else snapshot.accountLockedUntil
         saveSnapshot(snapshot.copy(
-            accountFailures = snapshot.accountFailures + (accountHandle to failures),
+            challenges = snapshot.challenges + (challenge.challengeId to challenge.copy(used = true)),
+            accountFailures = snapshot.accountFailures + (failureBucket to failures),
             accountLockedUntil = locked,
         ))
-        throw LifecycleRejected(reason)
+        throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
     }
 
     private fun associatedPoa(

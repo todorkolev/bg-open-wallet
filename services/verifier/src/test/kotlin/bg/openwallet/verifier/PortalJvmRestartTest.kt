@@ -18,16 +18,18 @@ internal fun portalJvmRestart() = withRunDirectory { directory ->
         session = client.session()
         requestId = startRequest(client, session)
         jar = fetchJar(client, requestId)
-        repeat(63) {
+        repeat(15) {
             check(client.request(PORTAL_SESSION, "POST", forwardedAddress = CLIENT_SOURCE).statusCode() == 200)
         }
         checkSessionLimit(client)
+        // A request mutation checkpoints the accumulated browser sessions.
+        startRequest(client, session)
 
         val saved = Files.readString(snapshotPath(directory))
         check(CLIENT_SOURCE !in saved)
         val sessions = StrictJson.objectValue(saved.toByteArray()).obj("sessions")
         val digests = sessions.keys.map { sessions.obj(it).text("sourceDigest") }.toSet()
-        check(sessions.size == 64 && digests.single().matches(Regex("[A-Za-z0-9_-]{43}")))
+        check(sessions.size == 16 && digests.single().matches(Regex("[A-Za-z0-9_-]{43}")))
     }
     val secondPid = withFixtureJvm(directory) { client, result, _ ->
         checkSessionLimit(client)

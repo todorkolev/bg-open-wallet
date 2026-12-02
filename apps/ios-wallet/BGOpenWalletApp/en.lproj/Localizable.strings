@@ -485,3 +485,6 @@
 "peer.scan.openid4vp" = "Online verification request read";
 "peer.scan.dismiss" = "Dismiss";
 "peer.auth.reason" = "Confirm sharing your age with the nearby verifier";
+
+"storage.trustAnchorsMissing" = "Production trust anchors are missing or invalid.";
+"issuance.auth.reason" = "Verify your identity to issue this document.";

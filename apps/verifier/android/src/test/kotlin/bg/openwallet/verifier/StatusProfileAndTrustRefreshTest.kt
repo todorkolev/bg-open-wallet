@@ -17,13 +17,13 @@ import bg.openwallet.verifier.proximity.AgeCheckProfile
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.CredentialStatusChecker
-import bg.openwallet.verifier.proximity.HttpTokenStatusListChecker
+import bg.openwallet.verifier.proximity.OfflineTokenStatusListChecker
+import bg.openwallet.verifier.proximity.VerifierStatusListBundle
 import bg.openwallet.verifier.proximity.ProvisioningTextStore
 import bg.openwallet.verifier.proximity.ReaderAuthKey
 import bg.openwallet.verifier.proximity.ReaderProvisioningKeyStore
 import bg.openwallet.verifier.proximity.RefusalCode
 import bg.openwallet.verifier.proximity.StatusListFetcher
-import bg.openwallet.verifier.proximity.TokenStatusListVerifier
 import bg.openwallet.verifier.proximity.VerifierMdocQrParser
 import bg.openwallet.verifier.proximity.VerifierProximityController
 import bg.openwallet.verifier.proximity.VerifierRadioState
@@ -31,7 +31,6 @@ import bg.openwallet.verifier.proximity.VerifierRadioStatus
 import bg.openwallet.verifier.proximity.VerifierReaderProvisioning
 import bg.openwallet.verifier.proximity.VerifierTrustListLoader
 import java.io.ByteArrayOutputStream
-import java.net.URI
 import java.nio.file.Files
 import java.security.KeyPair
 import java.security.PrivateKey
@@ -74,10 +73,8 @@ class StatusProfileAndTrustRefreshTest {
         val withStatus = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, status = 9L to statusUri)
         val withoutStatus = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, status = null)
 
-        fun checker(token: ByteArray) = HttpTokenStatusListChecker(
-            TokenStatusListVerifier({ listOf(issuer.iaca) }),
-            fetcher = StatusListFetcher { _, _, _ -> token },
-        )
+        fun checker(token: ByteArray) = offlineChecker(token)
+
         val outcomes = LinkedHashMap<String, CheckOutcome?>()
         present(withStatus, device) { session, payload, transcript ->
             fun run(label: String, checker: CredentialStatusChecker?) {
@@ -89,6 +86,8 @@ class StatusProfileAndTrustRefreshTest {
             run("expired", checker(token(statusList(0), iat = now.minusSeconds(7_200), exp = now.minusSeconds(60))))
             run("bad-signature", checker(token(statusList(0), tamper = true)))
             run("null-checker", null)
+            run("missing-bundle", OfflineTokenStatusListChecker { null })
+            run("unexpected-runtime") { _, _, _ -> throw NullPointerException("verification state") }
         }
         assertEquals(CheckOutcome.Verified(ageOver18 = true), outcomes["valid"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_REVOKED), outcomes["revoked"])
@@ -96,6 +95,8 @@ class StatusProfileAndTrustRefreshTest {
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["expired"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["bad-signature"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["null-checker"])
+        assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["missing-bundle"])
+        assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), outcomes["unexpected-runtime"])
 
         var missingReference: CheckOutcome? = null
         present(withoutStatus, device) { session, payload, transcript ->
@@ -108,7 +109,7 @@ class StatusProfileAndTrustRefreshTest {
     fun pidProfileRequestsAndVerifiesOnlyAgeOver18FromThePidNamespace() {
         val device = TestX509.p256()
         val pid = credential(device, DisclosureMinimizer.PID_DOCUMENT_TYPE, status = 9L to statusUri)
-        val valid = HttpTokenStatusListChecker(TokenStatusListVerifier({ listOf(issuer.iaca) }), fetcher = { _, _, _ -> token(statusList(0)) })
+        val valid = offlineChecker(token(statusList(0)))
         var verified: CompletedCheck? = null
         var wrongProfile: CompletedCheck? = null
         var parsed: ParsedMdocDeviceRequest? = null
@@ -133,7 +134,7 @@ class StatusProfileAndTrustRefreshTest {
     fun extraAttributesAndMismatchedDocTypesAreRejectedOnBothSides() {
         val device = TestX509.p256()
         val pid = credential(device, DisclosureMinimizer.PID_DOCUMENT_TYPE, status = 9L to statusUri)
-        val valid = HttpTokenStatusListChecker(TokenStatusListVerifier({ listOf(issuer.iaca) }), fetcher = { _, _, _ -> token(statusList(0)) })
+        val valid = offlineChecker(token(statusList(0)))
         val pidNs = DisclosureMinimizer.PID_DOCUMENT_TYPE
         var overDisclosure: CheckOutcome? = null
         present(
@@ -179,47 +180,40 @@ class StatusProfileAndTrustRefreshTest {
     }
 
     @Test
-    fun runtimeRefreshImportsOnlyNewerVerifiedTrustLists() {
+    fun offlineTrustImportRejectsRollbackAndSurvivesRestart() {
         val operator = TestLote.Operator(now)
         val directory = Files.createTempDirectory("verifier-trust").toFile()
-        var served = ByteArray(0)
-        var requested: URI? = null
-        val configuration = VerifierTrustConfiguration(
-            directory = directory,
-            reader = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), clock = { now }),
-            loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now }),
-            clock = { now },
-            trustListUri = URI("https://trust.example.test/lote/verifier.jws"),
-            fetcher = { uri, maxBytes, _ ->
-                requested = uri
-                assertEquals(VerifierTrustConfiguration.MAX_TRUST_LIST_BYTES, maxBytes)
-                served
-            },
-        )
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
+        val reader = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), clock = { now })
         fun list(sequence: Long, root: X509Certificate) = operator.sign(
             listOf(TestLote.Entity("iaca", TestLote.PID, listOf(root))), now.minusSeconds(60), now.plusSeconds(86_400), sequence,
-        ).toByteArray(Charsets.US_ASCII)
+        )
+        val configuration = VerifierTrustConfiguration(
+            directory, reader, loader, { now }, packagedTrustList = { list(4, issuer.iaca) },
+        )
         try {
-            served = list(4, issuer.iaca)
-            assertEquals(4L, configuration.refreshTrustList()?.sequenceNumber)
-            assertEquals(URI("https://trust.example.test/lote/verifier.jws"), requested)
+            assertEquals(4L, configuration.currentTrustList()?.sequenceNumber)
             assertEquals(listOf(issuer.iaca), configuration.iacaRoots())
-            assertNull("the same sequence is not re-imported", configuration.refreshTrustList())
+            assertThrows(RuntimeException::class.java) { configuration.importTrustList(list(3, issuer.iaca)) }
+            configuration.importTrustList(list(4, issuer.iaca))
+            val snapshot = token(statusList(0)).toString(Charsets.US_ASCII)
+            configuration.importStatusBundle(snapshot)
+            assertThrows(RuntimeException::class.java) { configuration.importStatusBundle("a.b.c") }
+            val reopened = VerifierTrustConfiguration(directory, reader, loader, { now })
+            assertNotNull(reopened.currentStatusBundle())
             val rotated = MdocTestPki.create(now, name = "Rotated IACA").iaca
-            served = list(3, rotated)
-            assertThrows("rollback is refused", RuntimeException::class.java) { configuration.refreshTrustList() }
-            served = "a.b.c".toByteArray()
-            assertThrows("unsigned lists are refused", RuntimeException::class.java) { configuration.refreshTrustList() }
-            assertEquals(listOf(issuer.iaca), configuration.iacaRoots())
-            served = list(5, rotated)
-            assertNotNull(configuration.refreshTrustList())
-            assertEquals(listOf(rotated), configuration.iacaRoots())
-
-            val manualOnly = VerifierTrustConfiguration(directory, configuration.reader, VerifierTrustListLoader(listOf(operator.anchor), clock = { now }), { now })
-            assertNull("no distribution point configured", manualOnly.refreshTrustList())
+            assertThrows(RuntimeException::class.java) { reopened.importTrustList(list(3, rotated)) }
+            assertThrows(RuntimeException::class.java) { reopened.importTrustList("a.b.c") }
+            assertEquals(listOf(issuer.iaca), reopened.iacaRoots())
+            reopened.importTrustList(list(5, rotated))
+            assertEquals(listOf(rotated), reopened.iacaRoots())
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    private fun offlineChecker(token: ByteArray) = OfflineTokenStatusListChecker {
+        VerifierStatusListBundle.parse(token.toString(Charsets.US_ASCII))
     }
 
     private fun credential(device: KeyPair, docType: String, status: Pair<Long, String>?): ByteArray =

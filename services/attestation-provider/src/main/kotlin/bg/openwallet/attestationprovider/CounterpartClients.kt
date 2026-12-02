@@ -284,6 +284,10 @@ internal class HttpStatusLifecycleCounterpart(
             .set("proof_of_age_status_references", refs)
         val root = JSON.createObjectNode().set("association", associationNode)
         if (prior != null) root.set("prior", retirementNode(prior))
+        association.retirementBinding?.let { binding ->
+            root.set("retirement_binding", JSON.createObjectNode().put("family_dpop_jkt", binding.familyDpopJkt)
+                .put("successor_generation_id", binding.successorGenerationId))
+        }
         return root
     }
 

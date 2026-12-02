@@ -264,7 +264,7 @@ class PhysicalWalletKeysTest {
                 )))
             }
             val live = factory.liveGateway(
-                LiveSettings(), checkpoints, manager(TestBackend()),
+                LiveSettings(bases = bg.openwallet.wallet.net.LiveService.entries.associateWith { "" }), checkpoints, manager(TestBackend()),
                 signingKeys = null, ageProver = null, deferredMembership = null, activationStore = store,
             )
             // The JVM's Android stub cannot run Credential Manager, so the wired registrar refuses the platform.

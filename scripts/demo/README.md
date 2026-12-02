@@ -83,3 +83,5 @@ adb install -r apps/verifier/android/build/outputs/apk/debug/verifier-android-de
 ## Граници на демото / Certification gates
 
 The local smoke supplies HTTP behavior evidence with generated data. Formal release and production certification require the profile's sealed build and release evidence, applicable security and accessibility gates, qualified platform and device evidence, authorized trust material and production governance approval. Official Trust Mark rendering, qualified service claims, legal effect, production data, and production issuer, relying-party and PSP integrations are outside this synthetic run. [Profile policy](../../baseline/test-profiles/synthetic-full-v1.yaml)
+
+Set `BGOW_TRUST_ANCHORS_DIR` to the provisioned trust-anchor directory to include the anchors in both Android builds. Without that directory the script prints a warning and explicitly allows missing anchors for local demo APKs only. The underlying Gradle builds also recognize `BGOW_ALLOW_MISSING_TRUST_ANCHORS` for direct Gradle invocations. The demo script sets the equivalent Gradle property explicitly based on whether the anchor directory was supplied.

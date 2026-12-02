@@ -196,7 +196,7 @@ spec:
         {{- if and $g.ingress.enabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) }}
         {{- fail (printf "Service %s is exposed through the ingress; global.ingress.trustedProxyCidrs must not be empty" $serviceName) }}
         {{- end }}
-        # Only the ingress data plane may supply X-Forwarded-For (global.ingress.trustedProxyCidrs).
+        # Publish the direct ingress peers for launchers that validate forwarded client addresses.
         - name: {{ $svc.trustedProxyCidrsEnv }}
           value: {{ join "," $proxyCidrs | quote }}
         {{- end }}

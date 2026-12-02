@@ -78,6 +78,7 @@ class VerifierHttpServer(
         cleanup.scheduleWithFixedDelay({
             try {
                 backend.purgeExpired()
+                backend.flushPortalSessions()
             } catch (_: Exception) {
                 // Keep periodic cleanup alive across transient storage/clock errors.
             }

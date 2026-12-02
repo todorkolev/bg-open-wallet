@@ -342,50 +342,6 @@ internal fun foldStringConcatenation(stripped: String): String {
     }
 }
 
-internal fun stripTomlComments(raw: String): String {
-    val source = normalizeLineEndings(raw)
-    val out = StringBuilder(source.length)
-    var i = 0
-    val n = source.length
-    while (i < n) {
-        val c = source[i]
-        if (c == '"') {
-            out.append(c)
-            i++
-            while (i < n) {
-                val ch = source[i]
-                out.append(ch)
-                i++
-                if (ch == '\\' && i < n) {
-                    out.append(source[i])
-                    i++
-                } else if (ch == '"' || ch == '\n') {
-                    break
-                }
-            }
-            continue
-        }
-        if (c == '\'') {
-            out.append(c)
-            i++
-            while (i < n) {
-                val ch = source[i]
-                out.append(ch)
-                i++
-                if (ch == '\'' || ch == '\n') break
-            }
-            continue
-        }
-        if (c == '#') {
-            while (i < n && source[i] != '\n') i++
-            continue
-        }
-        out.append(c)
-        i++
-    }
-    return out.toString()
-}
-
 internal fun regularFiles(directory: Path): Set<String> {
     if (!Files.isDirectory(directory)) return emptySet()
     Files.list(directory).use { paths ->
@@ -491,15 +447,21 @@ internal object DisabledCapabilitiesOracle {
 
     private val disabledSettingsRoute: Regex
         get() = when (selected) {
-            SelectedProfile.SYNTHETIC_E2E_V1 -> Regex("(^|[:_./\\\\-])(qtsp|csc|qes|qseal|payment)([:_./\\\\-]|$)", RegexOption.IGNORE_CASE)
+            SelectedProfile.SYNTHETIC_E2E_V1 -> Regex("(^|[:_./\\\\-])(qtsps?|cscs?|qes|qseals?|payments?)([:_./\\\\-]|$)", RegexOption.IGNORE_CASE)
             // DEC-030 admits CAP-033 and activates ADP-SCA. Under FULL, ONLY the
             // exact :adp-qtsp project is admitted solely as a fail-closed CSC API v2.0
             // protocol client library (inactive in the registry, no compose/Dockerfile,
             // no application plugin or runtime mainClass, no control-plane binding,
             // no dependency/import outside adapters/qtsp/, and runtime QES remains
             // refused with UNSUPPORTED_QES). Any other qtsp/csc/qes/qseal project is forbidden.
-            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex("(^|[:_./\\\\-])(qtsp|csc|qes|qseal)([:_./\\\\-]|$)", RegexOption.IGNORE_CASE)
+            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex("(^|[:_./\\\\-])(qtsps?|cscs?|qes|qseals?)([:_./\\\\-]|$)", RegexOption.IGNORE_CASE)
         }
+    private fun disabledSettingsName(name: String): Boolean {
+        val separated = name.replace(Regex("([a-z0-9])([A-Z])"), "$1-$2")
+            .replace(Regex("([A-Z])([A-Z][a-z])"), "$1-$2")
+        return disabledSettingsRoute.containsMatchIn(name) || disabledSettingsRoute.containsMatchIn(separated)
+    }
+
     private val allowedSettingsProjects: Set<String>
         get() = when (selected) {
             SelectedProfile.SYNTHETIC_E2E_V1 -> emptySet()
@@ -817,6 +779,7 @@ internal object DisabledCapabilitiesOracle {
      * rename a project.
      */
     private fun parseSettings(source: String, language: SourceLanguage): SettingsCalls {
+        prove(language != SourceLanguage.GROOVY, "GROOVY_SETTINGS_FORBIDDEN")
         val violations = mutableListOf<String>()
         if (source.contains("\\u")) violations += "unicode-escape"
         val stripped = code(source, language)
@@ -994,6 +957,15 @@ internal object DisabledCapabilitiesOracle {
         requireProjects: Boolean = true,
         language: SourceLanguage = SourceLanguage.KOTLIN,
     ) {
+        inspectSettingsCalls(source, allowRootAdmittedProjects, requireProjects, language)
+    }
+
+    private fun inspectSettingsCalls(
+        source: String,
+        allowRootAdmittedProjects: Boolean,
+        requireProjects: Boolean,
+        language: SourceLanguage,
+    ): SettingsCalls {
         val calls = parseSettings(source, language)
         prove(calls.violations.isEmpty(), "SETTINGS_FORM_REJECTED actual=${calls.violations}")
         val includes = calls.includes.toSet()
@@ -1003,12 +975,12 @@ internal object DisabledCapabilitiesOracle {
         val allowed = if (allowRootAdmittedProjects) allowedSettingsProjects else emptySet()
         val disabled = includes.filter { project ->
             project !in allowed &&
-                (project in forbiddenSettingsProjects || disabledSettingsRoute.containsMatchIn(project))
+                (project in forbiddenSettingsProjects || disabledSettingsName(project))
         }
         prove(disabled.isEmpty(), "DISABLED_SETTINGS_PROJECT_PRESENT actual=${disabled.sorted()}")
         val disabledBuilds = includeBuilds.filter { target ->
             target in forbiddenSettingsProjects ||
-                disabledSettingsRoute.containsMatchIn(target) ||
+                disabledSettingsName(target) ||
                 target.contains("qtsp", ignoreCase = true)
         }
         prove(disabledBuilds.isEmpty(), "DISABLED_SETTINGS_INCLUDE_BUILD_PRESENT actual=${disabledBuilds.sorted()}")
@@ -1017,11 +989,17 @@ internal object DisabledCapabilitiesOracle {
             touchesQtsp && !(admitQtsp && project == ":adp-qtsp" && dir == "adapters/qtsp")
         }
         prove(relocated.isEmpty(), "DISABLED_SETTINGS_PROJECT_DIR_PRESENT actual=$relocated")
+        if (admitQtsp && ":adp-qtsp" in includes) {
+            prove(
+                calls.projectDirs.filter { it.first == ":adp-qtsp" } == listOf(":adp-qtsp" to "adapters/qtsp"),
+                "SETTINGS_QTSP_PROJECT_DIR_PIN_REQUIRED",
+            )
+        }
         val renamed = Regex("\\bname\\s*=\\s*\"([^\"]*)\"").findAll(code(source, language))
             .map { it.groupValues[1] }
             .filter { value ->
                 value in forbiddenSettingsProjects || ":$value" in forbiddenSettingsProjects ||
-                    disabledSettingsRoute.containsMatchIn(value)
+                    disabledSettingsName(value)
             }.toList()
         prove(renamed.isEmpty(), "DISABLED_SETTINGS_PROJECT_RENAME_PRESENT actual=$renamed")
         val admittedLines = if (admitQtsp) admittedQtspSettingsLines else emptySet()
@@ -1029,52 +1007,78 @@ internal object DisabledCapabilitiesOracle {
             .map(String::trim)
             .filter { it !in admittedLines && it.contains("qtsp", ignoreCase = true) }
         prove(stray.isEmpty(), "SETTINGS_QTSP_REFERENCE_OUTSIDE_ADMITTED_PROJECT actual=$stray")
+        return calls
     }
 
-    /**
-     * Inspects every settings script Gradle can evaluate in this repository:
-     * the root build, the two required standalone Android builds, and every
-     * other discovered settings file (build-logic, probes, future builds).
-     */
+    /** Inspect discovered settings and every explicitly included composite build. */
     fun inspectAllSettings(repositoryRoot: Path) {
-        standaloneSettingsPaths.forEach { relative ->
-            prove(Files.isRegularFile(repositoryRoot.resolve(relative)), "STANDALONE_SETTINGS_MISSING $relative")
-        }
-        prove(Files.isRegularFile(repositoryRoot.resolve("settings.gradle.kts")), "ROOT_SETTINGS_MISSING")
-        val discovered = mutableListOf<String>()
-        Files.walkFileTree(repositoryRoot, object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (dir == repositoryRoot) return FileVisitResult.CONTINUE
-                val name = dir.fileName.toString()
-                if (dir.parent == repositoryRoot && name in setOf(".git", ".worktrees", "upstream")) {
-                    return FileVisitResult.SKIP_SUBTREE
-                }
-                if (name in setOf("node_modules", "build", ".gradle")) return FileVisitResult.SKIP_SUBTREE
-                return FileVisitResult.CONTINUE
-            }
+        val root = repositoryRoot.toRealPath()
+        val upstream = root.resolve("upstream")
+        val rootSettings = root.resolve("settings.gradle.kts")
+        val qtspDirectory = root.resolve("adapters/qtsp")
+        val discovered = linkedSetOf<Path>()
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+                if (dir.parent == root && dir.fileName.toString() in setOf(".git", ".worktrees", "upstream")) {
+                    FileVisitResult.SKIP_SUBTREE
+                } else FileVisitResult.CONTINUE
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val fileName = file.fileName.toString()
-                if (fileName == "settings.gradle.kts" || fileName == "settings.gradle") {
-                    discovered += repositoryRoot.relativize(file).toString().replace('\\', '/')
-                }
+                prove(file.fileName.toString() != "settings.gradle", "GROOVY_SETTINGS_FORBIDDEN $file")
+                if (file.fileName.toString() == "settings.gradle.kts") discovered.add(file)
                 return FileVisitResult.CONTINUE
             }
         })
-        discovered.sorted().forEach { relative ->
-            val root = relative == "settings.gradle.kts"
-            val standalone = relative in standaloneSettingsPaths
-            inspectSettings(
-                Files.readString(repositoryRoot.resolve(relative)),
-                allowRootAdmittedProjects = root,
-                requireProjects = root || standalone,
-                language = languageOf(relative),
-            )
+        prove(rootSettings in discovered, "ROOT_SETTINGS_MISSING")
+        standaloneSettingsPaths.forEach { relative ->
+            prove(root.resolve(relative) in discovered, "STANDALONE_SETTINGS_MISSING $relative")
         }
-        prove(
-            "settings.gradle.kts" in discovered && discovered.containsAll(standaloneSettingsPaths),
-            "SETTINGS_DISCOVERY_INCOMPLETE actual=${discovered.sorted()}",
-        )
+
+        fun realRepositoryPath(path: Path): Path {
+            val real = runCatching { path.toRealPath() }.getOrElse { throw ProofFailure("SETTINGS_PATH_UNRESOLVED $path") }
+            prove(real.startsWith(root) && !real.startsWith(upstream), "SETTINGS_PATH_OUTSIDE_FIRST_PARTY $path")
+            return real
+        }
+
+        val pending = ArrayDeque(discovered.sorted())
+        val inspected = mutableSetOf<Path>()
+        while (pending.isNotEmpty()) {
+            val file = pending.removeFirst()
+            prove(!Files.isSymbolicLink(file), "SETTINGS_FILE_SYMLINK_FORBIDDEN $file")
+            val realFile = realRepositoryPath(file)
+            if (!inspected.add(realFile)) continue
+            val calls = inspectSettingsCalls(
+                Files.readString(realFile),
+                realFile == rootSettings,
+                realFile == rootSettings || root.relativize(realFile).toString() in standaloneSettingsPaths,
+                SourceLanguage.KOTLIN,
+            )
+            for ((project, directory) in calls.projectDirs) {
+                val target = realRepositoryPath(realFile.parent.resolve(directory))
+                val admitted = realFile == rootSettings && project == ":adp-qtsp" &&
+                    directory == "adapters/qtsp" && selected == SelectedProfile.SYNTHETIC_FULL_V1
+                prove(
+                    if (admitted) target == qtspDirectory else !target.startsWith(qtspDirectory),
+                    "DISABLED_SETTINGS_PROJECT_DIR_PRESENT $project=$target",
+                )
+            }
+            val assigned = calls.projectDirs.map { it.first }.toSet()
+            for (project in calls.includes.filterNot { it in assigned }) {
+                val implicit = realFile.parent.resolve(project.trimStart(':').replace(':', '/'))
+                if (Files.exists(implicit)) {
+                    val target = realRepositoryPath(implicit)
+                    prove(!target.startsWith(qtspDirectory), "DISABLED_SETTINGS_PROJECT_DIR_PRESENT $project=$target")
+                }
+            }
+            for (directory in calls.includeBuilds) {
+                val target = realRepositoryPath(realFile.parent.resolve(directory))
+                prove(!target.startsWith(qtspDirectory), "DISABLED_SETTINGS_INCLUDE_BUILD_PRESENT $directory=$target")
+                prove(!Files.exists(target.resolve("settings.gradle")), "GROOVY_SETTINGS_FORBIDDEN $target")
+                val settings = target.resolve("settings.gradle.kts")
+                prove(Files.isRegularFile(settings), "INCLUDED_BUILD_SETTINGS_MISSING $target")
+                pending.add(settings)
+            }
+        }
     }
 
     /** Identifiers the fail-closed :adp-qtsp library build script may use (besides its own `val` names). */
@@ -1092,8 +1096,49 @@ internal object DisabledCapabilitiesOracle {
         "extensions", "extra", "buildscript", "mainClass",
     )
     private val qtspAllowedPluginLines = setOf("base", "id(\"bgow.kotlin-foundation\")")
-    private val qtspAllowedMainClass =
-        "(org\\.jetbrains\\.kotlin\\.cli\\.jvm\\.K2JVMCompiler|bg\\.openwallet\\.adapters\\.qtsp\\.[A-Za-z0-9_]+TestKt)"
+    private val qtspAllowedMainClass = listOf(
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "bg.openwallet.adapters.qtsp.CscV2QtspClientTestKt",
+        "bg.openwallet.adapters.qtsp.QtspRound1TestKt",
+        "bg.openwallet.adapters.qtsp.QtspRound2TestKt",
+        "bg.openwallet.adapters.qtsp.QtspRound3TestKt",
+    ).joinToString("|", prefix = "(?:", postfix = ")") { Regex.escape(it) }
+
+    private fun parenthesizedArguments(masked: String, source: String, offset: Int): String? {
+        var open = offset
+        while (masked.getOrNull(open)?.isWhitespace() == true) open++
+        if (masked.getOrNull(open) != '(') return null
+        var depth = 1
+        for (i in open + 1 until masked.length) {
+            if (masked[i] == '(') depth++
+            if (masked[i] == ')') depth--
+            if (depth == 0) return source.substring(open + 1, i)
+        }
+        return null
+    }
+
+    private val qtspJvmArguments = Regex("""\s*"--enable-native-access=ALL-UNNAMED"\s*,\s*"-Djansi\.tmpdir=/work"\s*,?\s*""")
+    private val qtspCompilerArguments = listOf(
+        """
+            "-Werror",
+            "-no-stdlib",
+            "-no-reflect",
+            "-classpath", files(kotlinRuntime, componentRuntime).asPath,
+            "-d", mainClasses.get().asFile.absolutePath,
+            "-jvm-target", "25",
+            *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
+        """,
+        """
+            "-Werror",
+            "-no-stdlib",
+            "-no-reflect",
+            "-classpath", files(mainClasses, kotlinRuntime, componentRuntime).asPath,
+            "-d", testClasses.get().asFile.absolutePath,
+            "-Xfriend-paths=${'$'}{mainClasses.get().asFile.absolutePath}",
+            "-jvm-target", "25",
+            *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
+        """,
+    ).map { it.replace(Regex("""\s+"""), "") }.toSet()
 
     /** Declared names that would read as Kotlin property accessors and so resolve to getters/setters. */
     private val qtspAccessorName = Regex("^(get|set|is).*")
@@ -1186,6 +1231,16 @@ internal object DisabledCapabilitiesOracle {
             mainClassTokens == allowedMainClasses && forbiddenMainClassLines.isEmpty(),
             "QTSP_BUILD_RUNTIME_MAINCLASS_PRESENT actual=${forbiddenMainClassLines.map(String::trim)}",
         )
+
+        for (call in Regex("""\b(jvmArgs|args)\b""").findAll(masked)) {
+            val arguments = parenthesizedArguments(masked, stripped, call.range.last + 1)
+            val admitted = arguments != null && if (call.value == "jvmArgs") {
+                qtspJvmArguments.matches(arguments)
+            } else {
+                arguments.replace(Regex("""\s+"""), "") in qtspCompilerArguments
+            }
+            prove(admitted, "QTSP_BUILD_JAVAEXEC_ARGUMENTS_REFUSED ${call.value}")
+        }
 
         val pluginBlocks = Regex("""\bplugins\s*\{([^{}]*)\}""").findAll(masked).toList()
         val pluginTokens = Regex("""\bplugins\b""").findAll(masked).count()
@@ -1325,7 +1380,24 @@ internal object DisabledCapabilitiesOracle {
                     // in code, strings or comments, nor hide text behind unicode escapes.
                     val raw = Files.readString(file)
                     val views = listOf(raw, foldStringConcatenation(raw))
-                    if (views.any(qtspMention::containsMatchIn) || raw.contains("\\u")) dependencyViolations += relative
+                    if (views.any(qtspMention::containsMatchIn) || raw.contains("\\u") ||
+                        (isVersionsToml && Regex("""\\U[0-9A-Fa-f]{8}""").containsMatchIn(raw))
+                    ) dependencyViolations += relative
+                    if (isGradleFile) {
+                        val language = languageOf(fileName)
+                        val stripped = code(raw, language)
+                        val masked = code(raw, language, maskStrings = true)
+                        val projectCalls = Regex("""(?:\b|`)(evaluationDependsOn|project|include)`?\s*\(""")
+                        for (call in projectCalls.findAll(masked)) {
+                            val args = parenthesizedArguments(masked, stripped, call.range.last)
+                            // The demo init script looks up existing projects from a literal list.
+                            val demoInitLookup = relative == "infra/demo-stack/build.init.gradle" &&
+                                call.groupValues[1] == "project" && args?.trim() == "\":${'$'}it\""
+                            if (args == null || ('$' in args && !demoInitLookup)) {
+                                dependencyViolations += "$relative:interpolated-project-call"
+                            }
+                        }
+                    }
                 }
                 if (sourceSuffixes.any(fileName::endsWith) && !isGradleFile) {
                     val raw = Files.readString(file)

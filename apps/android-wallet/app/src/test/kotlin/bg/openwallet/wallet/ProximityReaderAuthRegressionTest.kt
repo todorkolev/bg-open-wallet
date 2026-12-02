@@ -258,7 +258,8 @@ class ProximityReaderAuthRegressionTest {
             )
         }
         var transcriptSeen: ByteArray? = null
-        val reply = controller.handleIncomingSessionEstablishment(
+        val reply = answerTestSessionEstablishment(
+            engagement,
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
         ) { transcript, request ->

@@ -98,7 +98,7 @@ class MdlIssuerTrust(
     init { requireAnchor(this.iacaDer, "mDL IACA") }
 }
 
-/** Server-pinned issuer root, issuer identifier, optional signer pins and status trust for EHIC. */
+/** Server-pinned issuer root, issuer identifier, signer pins and status trust for EHIC. */
 class EhicIssuerTrust(
     issuerRootDer: ByteArray,
     val expectedIssuer: String,
@@ -113,6 +113,7 @@ class EhicIssuerTrust(
         requireAnchor(this.issuerRootDer, "EHIC issuer root")
         require(expectedIssuer.isNotBlank()) { "EHIC issuer must be non-blank" }
         require(admittedSignerSpkis.none { it.isEmpty() }) { "EHIC signer SPKI pins must be non-empty" }
+        require(signerSpkiSha256.isNotEmpty()) { "at least one EHIC signer SPKI pin is required" }
         requireSpkiPins(signerSpkiSha256, "EHIC signer")
     }
 }
@@ -610,7 +611,7 @@ internal object EhicEngine {
         requireRule(leaf.keyUsage?.getOrNull(0) == true && !leaf.hasUnsupportedCriticalExtension(),
             FindingDimension.CHAIN, FindingCode.WRONG_CERTIFICATE_PROFILE, ValidationObservation.CHAIN_INVALID,
             "EHIC signer leaf must carry digitalSignature")
-        requireRule(admitted.signerSpkiSha256.isEmpty() || spkiPin(leaf.publicKey.encoded) in admitted.signerSpkiSha256,
+        requireRule(spkiPin(leaf.publicKey.encoded) in admitted.signerSpkiSha256,
             FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID,
             "EHIC signer SPKI is outside the configured pins")
         verifyEs256(issuer, leaf.publicKey)

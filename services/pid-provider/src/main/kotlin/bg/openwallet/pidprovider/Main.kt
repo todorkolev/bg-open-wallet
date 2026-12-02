@@ -98,6 +98,9 @@ class PidProviderApplication {
             publicKey(required("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509")),
             attestationSignerTrust = attestationTrust, attestationStatusResolver = attestationStatus,
             environment = System.getenv(),
+            epochTerminalizationKey = System.getenv("BGOW_PID_TERMINALIZATION_BEARER_TOKEN")?.takeIf(String::isNotBlank)?.let {
+                keyPair("BGOW_PID_TERMINALIZATION")
+            },
         )
     }
 
@@ -125,6 +128,7 @@ class PidProviderApplication {
         environment: Map<String, String> = emptyMap(),
         canonicalSource: CanonicalPidSource? = null,
         identityBridges: EAuthRegiXBridges? = null,
+        epochTerminalizationKey: KeyPair? = null,
     ): PidIssuanceService {
         // B-C1: BGOW_PID_IDENTITY_MODE is validated on every composition, so EAUTH_REGIX with a missing
         // or malformed eAuth/RegiX configuration refuses to start before any request is admitted.
@@ -150,7 +154,8 @@ class PidProviderApplication {
             unitInvalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationAuthority, clock::instant),
             poaReleaseDelay = poaReleaseDelay, attestationSignerTrust = attestationSignerTrust,
             attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown,
-            extendedScopes = extendedScopes)
+            extendedScopes = extendedScopes, redirectUris = pidRedirectUris(environment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
+            nationalBrowserSource = nationalSource as? EAuthRegiXPidSource, epochTerminalizationKey = epochTerminalizationKey)
     }
 
     @Bean
@@ -289,5 +294,6 @@ internal fun syntheticCanonicalRecord(
 }
 
 fun main(args: Array<String>) {
+    PidIdentityMode.fromEnvironment(System.getenv())
     runApplication<PidProviderApplication>(*args)
 }

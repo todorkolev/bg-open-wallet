@@ -1,5 +1,6 @@
 package bg.openwallet.wallet
 
+import java.net.URI
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -94,6 +95,7 @@ internal fun WalletApp(
     onLocaleChange: (WalletLocale) -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
     proximityHost: ProximityUiHost = ProximityUiHost.NoOp,
+    openCredentialAuthorization: (URI) -> Unit,
 ) = with(session.navigation) {
     val sharePage = if (shareFromFull) WalletScreen.FULL_FLOW else WalletScreen.SHARE
     val projection = remember(locale) { ShellProjection(locale) }
@@ -377,6 +379,7 @@ internal fun WalletApp(
                                         screen = WalletScreen.DOCUMENTS
                                     },
                                     onIssuers = { openFull(FullDestination.ISSUERS, WalletScreen.ISSUE) },
+                                    openAuthorization = openCredentialAuthorization,
                                 )
                                 WalletScreen.SHARE -> ShareRequestScreen(modifier, busy = session.busy, onRequest = ::request)
                                 WalletScreen.FULL_HUB -> FullHub(

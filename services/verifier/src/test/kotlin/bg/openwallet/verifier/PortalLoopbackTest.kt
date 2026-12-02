@@ -556,6 +556,19 @@ internal fun verifierBffPid() {
         val spoof = client.request(PORTAL_SESSION, "POST")
         check(spoof.statusCode() == 403 && spoof.json()["error"] == "HOST_REJECTED")
     }
+    val sources = PortalSessions(ByteArray(32))
+    val now = clock.instant()
+    fun addSession(address: String, index: Int) {
+        val (digest, aggregates) = checkNotNull(sources.admitSource(address, now))
+        sources.sessions[index.toString()] = PortalSessions.Session("https://verifier.bg-open-wallet.test",
+            digest, "unused", now.plusSeconds(900), aggregateSourceDigests = aggregates)
+    }
+    repeat(16) { addSession("2001:db8:de:100::${it + 1}", it) }
+    check(sources.admitSource("2001:db8:de:100::ff", now) == null)
+    repeat(16) { addSession("2001:db8:de:101::${it + 1}", it + 16) }
+    check(sources.admitSource("2001:db8:de:102::1", now) == null)
+    check(sources.admitSource("2001:db8:de:200::1", now) != null)
+    check(sources.admitSource("2001:db8:de:100::ff", now.plusSeconds(61)) != null)
     val proxy = PortalProxy(listOf("2001:db8::/51", "192.0.2.0/25"))
     val fields = mapOf("Host" to listOf("internal"), "X-Forwarded-Host" to listOf("external"),
         "X-Forwarded-For" to listOf("203.0.113.7"))

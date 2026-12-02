@@ -22,6 +22,9 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.UUID
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
@@ -340,6 +343,7 @@ class VerifierProximityController(
      * `null` means no reader key/certificate is provisioned: the controller fails closed.
      */
     private val readerRequestSigner: ((sessionTranscript: ByteArray) -> ByteArray)? = null,
+    private val sessionDeadlineMillis: Long = 30_000,
     private val onResponsePayload: (
         responsePayload: ByteArray,
         sessionTranscript: ByteArray,
@@ -350,6 +354,7 @@ class VerifierProximityController(
     private var bleTransport: Iso18013BleCentralTransport? = null
     private var qrScanner: CameraQrEngagementScanner? = null
     private var activeSession: VerifierEphemeralMdocSession? = null
+    private var sessionDeadline: ScheduledFuture<*>? = null
     private var pendingSessionEstablishment: ByteArray? = null
     private var blePermissionsGranted = false
     private var cameraPermissionGranted = false
@@ -390,6 +395,7 @@ class VerifierProximityController(
         _state.update {
             it.copy(
                 scanningActive = true,
+                refusal = null,
                 nfcStatus = nfcStatus,
                 bleStatus = bleStatus,
                 cameraStatus = cameraStatus,
@@ -463,10 +469,12 @@ class VerifierProximityController(
             return false
         }
         closeBleTransport(clearPendingRequest = false)
+        lateinit var transport: Iso18013BleCentralTransport
         val listener = object : Iso18013BleCentralTransport.Listener {
             override fun onConnected() {
-                _state.update { it.copy(bleStatus = VerifierRadioStatus.CONNECTED) }
                 val requestBytes = synchronized(lock) {
+                    if (bleTransport !== transport) return
+                    _state.update { it.copy(bleStatus = VerifierRadioStatus.CONNECTED) }
                     pendingSessionEstablishment?.copyOf().also {
                         pendingSessionEstablishment?.fill(0)
                         pendingSessionEstablishment = null
@@ -474,9 +482,8 @@ class VerifierProximityController(
                 }
                 if (requestBytes != null) {
                     try {
-                        val transport = synchronized(lock) { bleTransport }
-                        if (transport == null || !transport.sendRequest(requestBytes)) {
-                            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+                        if (!runCatching { transport.sendRequest(requestBytes) }.getOrDefault(false)) {
+                            failExchange(transport = transport)
                         }
                     } finally {
                         requestBytes.fill(0)
@@ -485,43 +492,34 @@ class VerifierProximityController(
             }
 
             override fun onResponseReceived(payload: ByteArray) {
-                handleIncomingBleResponse(payload)
+                handleIncomingBleResponse(payload, transport)
             }
 
-            override fun onDisconnected() {
-                closeActiveSession()
-                _state.update { current ->
-                    current.copy(
-                        bleStatus = if (current.scanningActive) VerifierRadioStatus.SCANNING else VerifierRadioStatus.IDLE,
-                    )
-                }
-            }
+            override fun onDisconnected() = failExchange(transport = transport)
 
-            override fun onError(error: Throwable) {
-                closeActiveSession()
-                _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
-            }
+            override fun onError(error: Throwable) = failExchange(transport = transport)
         }
-        val transport = Iso18013BleCentralTransport(context, serviceUuid, expectedIdent, listener)
+        transport = Iso18013BleCentralTransport(context, serviceUuid, expectedIdent, listener)
         synchronized(lock) { bleTransport = transport }
         return try {
             transport.startScan()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.SCANNING) }
+            synchronized(lock) {
+                if (bleTransport === transport) {
+                    _state.update { it.copy(bleStatus = VerifierRadioStatus.SCANNING) }
+                }
+            }
             true
         } catch (_: Throwable) {
-            runCatching { transport.close() }
-            synchronized(lock) {
-                if (bleTransport === transport) bleTransport = null
-            }
-            closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+            failExchange(transport = transport)
             false
         }
     }
 
     fun sendRequest(payload: ByteArray): Boolean {
-        val transport = synchronized(lock) { bleTransport } ?: return false
-        return transport.sendRequest(payload)
+        val transport = synchronized(lock) { bleTransport }
+        val sent = transport != null && runCatching { transport.sendRequest(payload) }.getOrDefault(false)
+        if (!sent) failExchange(transport = transport)
+        return sent
     }
 
     fun stopScanning(activity: Activity?) {
@@ -530,7 +528,7 @@ class VerifierProximityController(
         }
         stopCameraScanner()
         closeBleTransport()
-        _state.value = VerifierRadioState()
+        _state.update { VerifierRadioState(refusal = it.refusal) }
     }
 
     internal fun handleHandoverSelect(handover: Iso18013HandoverSelect) {
@@ -542,11 +540,10 @@ class VerifierProximityController(
             expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(eDeviceKeyBytes)
             handoverCbor = WalletOwnedMdocEngagement.nfcStaticHandover(handover.rawNdefMessage)
             prepareEphemeralSession(handover.deviceEngagementCbor, eDeviceKeyBytes, handoverCbor)
-            _state.update { it.copy(handoverDetected = true, refusal = null) }
             connectBleCentral(handover.bleServiceUuid, expectedIdent)
         } catch (error: Throwable) {
             closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusalFor(error)) }
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, handoverDetected = false, refusal = refusalFor(error)) }
         } finally {
             eDeviceKeyBytes?.fill(0)
             expectedIdent?.fill(0)
@@ -561,43 +558,53 @@ class VerifierProximityController(
         try {
             expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(scanned.eDeviceKeyBytes)
             prepareEphemeralSession(scanned.deviceEngagementCbor, scanned.eDeviceKeyBytes, handoverCbor = null)
-            _state.update { it.copy(handoverDetected = true, cameraStatus = VerifierRadioStatus.IDLE, refusal = null) }
+            _state.update { it.copy(cameraStatus = VerifierRadioStatus.IDLE) }
             connectBleCentral(scanned.bleServiceUuid, expectedIdent)
         } catch (error: Throwable) {
             closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusalFor(error)) }
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, handoverDetected = false, refusal = refusalFor(error)) }
         } finally {
             expectedIdent?.fill(0)
             scanned.wipe()
         }
     }
 
-    internal fun handleIncomingBleResponse(payload: ByteArray) {
-        val session = synchronized(lock) { activeSession.also { activeSession = null } }
+    internal fun handleIncomingBleResponse(payload: ByteArray, transport: Iso18013BleCentralTransport? = null) {
+        val (session, responseTransport) = synchronized(lock) {
+            if (transport != null && bleTransport !== transport) {
+                payload.fill(0)
+                return
+            }
+            val session = detachActiveSession()
+            val responseTransport = if (session != null) {
+                _state.update { it.copy(handoverDetected = false) }
+                bleTransport.also { bleTransport = null }
+            } else null
+            session to responseTransport
+        }
         var delivered: ByteArray? = null
         var transcript: ByteArray? = null
         var handedOffPrivateKey: PrivateKey? = null
         try {
             if (session == null) {
-                _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+                failExchange()
                 return
             }
             delivered = session.decryptDeviceSessionData(payload)
             transcript = session.sessionTranscriptCopy()
             handedOffPrivateKey = session.takeReaderPrivateKey()
-            closeBleTransport()
             onResponsePayload(delivered, transcript, handedOffPrivateKey)
             handedOffPrivateKey = null
         } catch (error: Throwable) {
             runCatching { handedOffPrivateKey?.destroy() }
             handedOffPrivateKey = null
             val refusal = if (error is HolderDeclined) RefusalCode.HOLDER_DECLINED else RefusalCode.EXCHANGE_FAILED
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusal) }
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, handoverDetected = false, refusal = refusal) }
         } finally {
             delivered?.fill(0)
             transcript?.fill(0)
             runCatching { session?.close() }
-            closeBleTransport()
+            runCatching { responseTransport?.close() }
             payload.fill(0)
         }
     }
@@ -633,12 +640,19 @@ class VerifierProximityController(
             session.close()
             throw error
         }
-        synchronized(lock) {
-            activeSession?.close()
-            pendingSessionEstablishment?.fill(0)
+        val previousTransport = synchronized(lock) {
+            val previousTransport = bleTransport
+            bleTransport = null
+            detachActiveSession()?.close()
             activeSession = session
             pendingSessionEstablishment = establishment
+            _state.update { it.copy(handoverDetected = true, refusal = null) }
+            sessionDeadline = DEADLINES.schedule(
+                { failExchange(session = session) }, sessionDeadlineMillis, TimeUnit.MILLISECONDS,
+            )
+            previousTransport
         }
+        runCatching { previousTransport?.close() }
     }
 
     private class ReaderKeyUnprovisioned : IllegalStateException("No reader key/certificate is provisioned")
@@ -679,22 +693,59 @@ class VerifierProximityController(
         runCatching { current?.stop() }
     }
 
+    /** Called with [lock] held. */
+    private fun detachActiveSession(): VerifierEphemeralMdocSession? {
+        sessionDeadline?.cancel(false)
+        sessionDeadline = null
+        pendingSessionEstablishment?.fill(0)
+        pendingSessionEstablishment = null
+        return activeSession.also { activeSession = null }
+    }
+
     private fun closeActiveSession() {
-        val session = synchronized(lock) {
-            pendingSessionEstablishment?.fill(0)
-            pendingSessionEstablishment = null
-            activeSession.also { activeSession = null }
-        }
+        val session = synchronized(lock) { detachActiveSession() }
         runCatching { session?.close() }
     }
 
+    private fun failExchange(
+        transport: Iso18013BleCentralTransport? = null,
+        session: VerifierEphemeralMdocSession? = null,
+    ) {
+        val (radio, exchange) = synchronized(lock) {
+            if (transport != null && bleTransport !== transport) return
+            if (session != null && activeSession !== session) return
+            if (activeSession != null || _state.value.handoverDetected) {
+                _state.update {
+                    it.copy(
+                        bleStatus = VerifierRadioStatus.UNAVAILABLE,
+                        handoverDetected = false,
+                        refusal = RefusalCode.EXCHANGE_FAILED,
+                    )
+                }
+            } else {
+                _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+            }
+            val radio = bleTransport
+            bleTransport = null
+            radio to detachActiveSession()
+        }
+        runCatching { radio?.close() }
+        runCatching { exchange?.close() }
+    }
+
     private fun closeBleTransport(clearPendingRequest: Boolean = true) {
-        val current = synchronized(lock) {
-            bleTransport.also { bleTransport = null }
+        val (radio, exchange) = synchronized(lock) {
+            val radio = bleTransport
+            bleTransport = null
+            radio to if (clearPendingRequest) detachActiveSession() else null
         }
-        runCatching { current?.close() }
-        if (clearPendingRequest) {
-            closeActiveSession()
-        }
+        runCatching { radio?.close() }
+        runCatching { exchange?.close() }
+    }
+
+    private companion object {
+        val DEADLINES = ScheduledThreadPoolExecutor(1) { work ->
+            Thread(work, "verifier-session-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
     }
 }

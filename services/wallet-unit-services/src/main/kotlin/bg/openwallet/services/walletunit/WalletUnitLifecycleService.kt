@@ -405,7 +405,9 @@ class WalletUnitLifecycleService(
         require(maxAuditEntries > 0) { "maxAuditEntries must be positive" }
         require(maxOutstandingChallenges > 0) { "maxOutstandingChallenges must be positive" }
         require(maxSeenActorNonces > 0) { "maxSeenActorNonces must be positive" }
-        require(maxKeyRotationsPerUnit > 0) { "maxKeyRotationsPerUnit must be positive" }
+        require(maxKeyRotationsPerUnit in 1..DEFAULT_MAX_KEY_ROTATIONS_PER_UNIT) {
+            "maxKeyRotationsPerUnit must be between 1 and $DEFAULT_MAX_KEY_ROTATIONS_PER_UNIT"
+        }
         require(maxPendingChallengesPerSubject > 0) { "maxPendingChallengesPerSubject must be positive" }
         require(allowedAppleAppIds.all { id ->
             id.length in 3..255 && id.substringBefore('.').isNotBlank() &&
@@ -680,7 +682,7 @@ class WalletUnitLifecycleService(
                 )
             }
             val retiredKey = current.activeKey.copy(retiredAt = now)
-            val keyGeneration = current.retiredKeys.size + 2
+            val keyGeneration = current.activeKey.rotationGeneration() + 1
             val promotedKey = WalletUnitKeyRecord(
                 keyId = "key-$keyGeneration-${newKeyFingerprint.take(12)}",
                 publicKeyDer = canonicalNewKeyDer.copyOf(),
@@ -689,7 +691,7 @@ class WalletUnitLifecycleService(
             )
             val updated = current.copy(
                 activeKey = promotedKey,
-                retiredKeys = current.retiredKeys + retiredKey,
+                retiredKeys = (current.retiredKeys + retiredKey).takeLast(MAX_RETAINED_RETIRED_KEYS),
                 attestationLeafSha256Hex = newLeafFingerprint,
                 updatedAt = now,
             )
@@ -952,7 +954,7 @@ class WalletUnitLifecycleService(
             val updated = current.copy(
                 state = WalletUnitState.WIPED,
                 activeKey = retiredFinalKey,
-                retiredKeys = current.retiredKeys + retiredFinalKey,
+                retiredKeys = (current.retiredKeys + retiredFinalKey).takeLast(MAX_RETAINED_RETIRED_KEYS),
                 pendingWipeDirective = null,
                 wipedAt = now,
                 updatedAt = now,
@@ -1013,8 +1015,13 @@ class WalletUnitLifecycleService(
         requireRotationCapacity(current)
     }
 
+    private fun WalletUnitKeyRecord.rotationGeneration(): Int =
+        checkNotNull(keyId.split('-').getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }) {
+            "Wallet unit active key generation is invalid"
+        }
+
     private fun requireRotationCapacity(current: WalletUnitRecord) {
-        if (current.retiredKeys.size >= maxKeyRotationsPerUnit) {
+        if (current.activeKey.rotationGeneration() > maxKeyRotationsPerUnit) {
             throw InvalidStateTransitionException(
                 "Wallet unit '${current.walletUnitId}' reached its limit of $maxKeyRotationsPerUnit key rotations; re-register it",
             )
@@ -1507,7 +1514,8 @@ class WalletUnitLifecycleService(
         private const val DEFAULT_MAX_SEEN_ACTOR_NONCES = 16_384
         private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 256
 
-        /** Retired keys stay on record for good (reuse protection), so each unit's rotations are bounded. */
+        /** Reuse is checked against the state store's lifetime fingerprint index. */
+        internal const val MAX_RETAINED_RETIRED_KEYS = 16
         private const val DEFAULT_MAX_KEY_ROTATIONS_PER_UNIT = 256
 
         /** Bounds the durable size of one revocation, so a bounded store can reserve room for it. */

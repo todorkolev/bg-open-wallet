@@ -23,8 +23,13 @@ import org.junit.Test
 class ProductionBoundaryTest {
     @Test
     fun productionTransportAcceptsHttpsDnsAndRejectsAlternateTrust() {
-        assertTrue(LiveSettings().bases.values.all(String::isEmpty))
-        val settings = LiveSettings(bases = LiveService.entries.associateWith { "https://wallet.example.org" })
+        assertFalse(connectionEditorAvailable)
+        val settings = LiveSettings()
+        assertTrue(settings.bases.values.all { it.endsWith(".${BuildConfig.SERVICE_DOMAIN}") })
+        assertEquals(BuildConfig.LIVE_RUN_ID, settings.runId)
+        assertEquals(BuildConfig.LIVE_RELEASE_SPKI, settings.releaseSpki)
+        assertEquals("https://${BuildConfig.WALLET_DOMAIN}/oauth2/android/callback",
+            bg.openwallet.wallet.net.LiveCredentialWiring.REDIRECT_URI.toASCIIString())
         assertTrue(settings.endpoints(ProductionTransport).values.all { it.scheme == "https" })
         assertNull(ProductionTransport.socketFactory(settings))
         val issuer = settings.endpoints(ProductionTransport).getValue(LiveService.MEMBERSHIP)
@@ -41,11 +46,19 @@ class ProductionBoundaryTest {
             "https://127.0.0.1",
             "https://[::1]",
             "https://foo.localhost",
+            "https://wallet.bg-open-wallet.test",
+            "https://wallet.invalid",
+            "https://wallet.example",
+            "https://wallet.example.com",
+            "https://wallet.example.net",
+            "https://wallet.example.org",
             "https://user@catalogue.example.org",
         )
         for (url in rejected) {
             val changed = settings.copy(bases = settings.bases + (LiveService.CATALOGUE to url))
-            assertFalse(ProductionTransport.admitsIssuerDevelopmentProxy(URI(url)))
+            val uri = URI(url)
+            assertFalse(ProductionTransport.admits(uri, uri.host))
+            assertFalse(ProductionTransport.admitsIssuerDevelopmentProxy(uri))
             assertThrows(url, IllegalArgumentException::class.java) { changed.endpoints(ProductionTransport) }
         }
         assertThrows(IllegalArgumentException::class.java) {
@@ -172,11 +185,27 @@ class ProductionBoundaryTest {
             override fun destroy(alias: String) {}
         }
         val gateway = entrypoint.createLiveHttpGateway(
-            settings = LiveSettings(),
+            settings = LiveSettings(bases = LiveService.entries.associateWith { "" }),
             checkpointStore = checkpoints,
             physicalWalletKeys = AndroidHardwareKeyStore(backend, { true }, {}),
             activationStore = bg.openwallet.wallet.net.InMemoryLiveActivationStateStore(),
         )
         assertEquals("LiveWalletHttpGateway", gateway::class.java.simpleName)
     }
+
+    @Test
+    fun productionSourcesAndCompiledDomainsExcludeSyntheticHosts() {
+        val main = java.io.File(requireNotNull(System.getProperty("wallet.mainSources")))
+        val production = requireNotNull(main.parentFile).resolve("production")
+        val syntheticHost = Regex("""[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)*[.]test(?![a-zA-Z0-9_-])""")
+        val offenders = sequenceOf(main, production).flatMap { it.walkTopDown() }
+            .filter { it.isFile && it.extension in setOf("kt", "java", "xml", "json", "properties") }
+            .filter { syntheticHost.containsMatchIn(it.readText()) }.toList()
+        assertTrue(offenders.toString(), offenders.isEmpty())
+        assertFalse(syntheticHost.containsMatchIn(SELF_CARE_RP_ID))
+        assertEquals("https://${BuildConfig.SELF_CARE_DOMAIN}", SELF_CARE_ORIGIN)
+        val settings = main.resolve("kotlin/bg/openwallet/wallet/SettingsScreen.kt").readText()
+        assertTrue(settings.contains("if (connectionEditorAvailable) TechnicalDetails"))
+    }
+
 }

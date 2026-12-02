@@ -1,9 +1,6 @@
 package bg.openwallet.wallet
 
-import android.app.Activity
 import android.app.KeyguardManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -198,22 +195,10 @@ private fun DeviceSecuritySettings() {
 
 @Composable
 private fun ConnectionSettings(session: WalletSession) {
-    val context = LocalContext.current
-    val confirmTitle = stringResource(R.string.connection_service_heading)
     val mode = session.connectionMode
     val settings = session.liveSettings
     var draft by remember(mode, settings) { mutableStateOf<LiveSettings?>(null) }
     var verified by remember(mode, settings) { mutableStateOf(false) }
-    var connectionLockRequired by remember(mode, settings) { mutableStateOf(false) }
-    var connectionConfirmCancelled by remember(mode, settings) { mutableStateOf(false) }
-    val confirmConnectionEdit = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        if (response.resultCode == Activity.RESULT_OK) {
-            connectionConfirmCancelled = false
-            draft = settings
-        } else {
-            connectionConfirmCancelled = true
-        }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         SectionHeading(if (SYNTHETIC_UI) R.string.connection_mode else R.string.connection_service_heading)
         if (SYNTHETIC_UI) GroupSurface(Modifier.testTag("connection_mode")) {
@@ -227,27 +212,14 @@ private fun ConnectionSettings(session: WalletSession) {
         }
         if (mode == ConnectionMode.LIVE) {
             val currentDraft = draft
-            if (connectionLockRequired) BodyText(R.string.connection_device_lock_required)
-            if (connectionConfirmCancelled) BodyText(R.string.connection_device_confirm_cancelled)
-            TechnicalDetails("connection_technical_details") {
+            if (connectionEditorAvailable) TechnicalDetails("connection_technical_details") {
                 if (currentDraft != null) {
                     LiveEndpointEditor(currentDraft, session.busy, { draft = it }, { draft = null }) {
                         session.saveConnection(currentDraft) { draft = null }
                     }
                 } else {
                     ActionButton(R.string.connection_edit, "connection_edit", !session.busy, secondary = true) {
-                        connectionLockRequired = false
-                        connectionConfirmCancelled = false
-                        if (SYNTHETIC_UI) {
-                            draft = settings
-                        } else {
-                            val prompt = settingsDevicePrompt(context.getSystemService(KeyguardManager::class.java), confirmTitle)
-                            if (prompt != null) {
-                                confirmConnectionEdit.launch(prompt)
-                            } else {
-                                connectionLockRequired = true
-                            }
-                        }
+                        draft = settings
                     }
                 }
             }
@@ -268,9 +240,7 @@ private fun ConnectionSettings(session: WalletSession) {
     }
 }
 
-@Suppress("DEPRECATION")
-private fun settingsDevicePrompt(keyguard: KeyguardManager?, title: String) =
-    keyguard?.createConfirmDeviceCredentialIntent(title, null)
+internal const val connectionEditorAvailable = SYNTHETIC_UI
 
 @Composable
 private fun ConnectionOption(title: Int, detail: Int, tag: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
@@ -295,7 +265,7 @@ private fun LiveEndpointEditor(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         BodyText(connectionHostInstructions)
-        if (!SYNTHETIC_UI || BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG) {
             for (service in LiveService.entries) {
                 OutlinedTextField(
                     draft.bases.getValue(service), { address ->

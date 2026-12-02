@@ -37,6 +37,8 @@ enum class PidIdentityMode {
 
         fun fromEnvironment(environment: Map<String, String>): PidIdentityMode {
             val raw = environment[ENVIRONMENT]?.trim()
+            check(!environment["BGOW_ENVIRONMENT"].orEmpty().trim().equals("production", ignoreCase = true) ||
+                raw == EAUTH_REGIX.name) { "Production requires $ENVIRONMENT=EAUTH_REGIX" }
             if (raw.isNullOrEmpty()) return SYNTHETIC
             return entries.singleOrNull { it.name == raw }
                 ?: throw IllegalStateException("$ENVIRONMENT must be SYNTHETIC or EAUTH_REGIX")
@@ -299,7 +301,7 @@ data class EAuthPidIdentity(
         "EAuthPidIdentity(issuer=$issuer, levelOfAssurance=$levelOfAssurance, identifierType=$identifierType, identity=[REDACTED])"
 }
 
-/** A GRAO (NBD `PersonDataSearch`) civil-registry record plus the registry portrait, as returned by RegiX. */
+/** A GRAO (NBD `PersonDataSearch`) civil-registry record with a portrait when supplied by an authentic source. */
 class RegiXPersonRecord(
     val egn: String,
     val firstName: String,
@@ -346,6 +348,9 @@ class EAuthRegiXPidSource(
     /** The run's planned teardown: no issued credential outlives it. */
     private val credentialNotAfter: Instant? = null,
 ) : CanonicalPidSource {
+    internal val saml: EAuthSamlIdentityResolver? get() = bridges.identities as? EAuthSamlIdentityResolver
+    internal val idpSsoLocation: URI get() = configuration.idpSsoLocation
+
     override fun exactDecision(issuanceId: String): CanonicalPidDecision {
         val now = clock.instant()
         val identity = try {
@@ -409,20 +414,20 @@ class EAuthRegiXPidSource(
         val familyName = requiredText(person.familyName)
         val givenName = listOfNotNull(firstName, person.surName?.trim()?.takeIf(String::isNotEmpty)).joinToString(" ")
         val birthCountry = person.birthCountry?.takeIf(ALPHA2::matches) ?: throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
-        val birthLocality = requiredText(person.birthLocality)
+        val birthLocality = person.birthLocality?.let(::requiredText)
         val nationalities = person.nationalities
         if (nationalities.isEmpty() || nationalities.any { !ALPHA2.matches(it) } || nationalities.toSet().size != nationalities.size) {
             throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
         }
         val portrait = person.portraitJpeg()
-        if (portrait == null || portrait.size < 4 || portrait[0] != 0xff.toByte() || portrait[1] != 0xd8.toByte() ||
-            portrait[portrait.size - 2] != 0xff.toByte() || portrait[portrait.size - 1] != 0xd9.toByte()) {
+        if (portrait != null && (portrait.size < 4 || portrait[0] != 0xff.toByte() || portrait[1] != 0xd8.toByte() ||
+            portrait[portrait.size - 2] != 0xff.toByte() || portrait[portrait.size - 1] != 0xd9.toByte())) {
             throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
         }
         val version = requiredText(person.recordVersion)
         val birthPlace = linkedMapOf("country" to birthCountry)
         person.birthRegion?.trim()?.takeIf(String::isNotEmpty)?.let { birthPlace["region"] = requiredText(it) }
-        birthPlace["locality"] = birthLocality
+        birthLocality?.let { birthPlace["locality"] = it }
         val claims = linkedMapOf<String, Any>(
             "family_name" to familyName,
             "given_name" to givenName,
@@ -431,7 +436,6 @@ class EAuthRegiXPidSource(
             "nationality" to nationalities.toList(),
             "issuing_authority" to configuration.issuingAuthority,
             "issuing_country" to "BG",
-            "portrait" to portrait,
             "personal_administrative_number" to egn,
         )
         fun row(field: String, recordVersion: String = version) = mapOf("source_field" to field, "source_record_version" to recordVersion)
@@ -443,10 +447,13 @@ class EAuthRegiXPidSource(
             "nationality" to row("GRAO.PersonData.Nationality"),
             "issuing_authority" to row("CONFIG.$ISSUING_AUTHORITY_FIELD", "1"),
             "issuing_country" to row("CONFIG.issuing_country", "1"),
-            "portrait" to row("REGIX.Portrait"),
             "personal_administrative_number" to row("EAUTH.${identity.assertionId.take(64)}+GRAO.PersonData.EGN"),
         )
-        if (claims.keys != CanonicalPidProfile.claimMapping.keys || provenance.keys != claims.keys) {
+        if (portrait != null) {
+            claims["portrait"] = portrait
+            provenance["portrait"] = row("REGIX.Portrait")
+        }
+        if (!hasPidClaims(claims.keys) || provenance.keys != claims.keys) {
             throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
         }
         // M2: the source decision stays fresh for minutes only (premises), while the credential's own validity

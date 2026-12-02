@@ -104,6 +104,7 @@ class PresentationBackend(
 
     private val stateFile: PortalStateFile?
     private var stateWriteFailed = false
+    private var portalSessionsDirty = false
 
     init {
         require(runId.matches(Regex("[A-Za-z0-9_-]{21}[AQgw]")))
@@ -130,7 +131,10 @@ class PresentationBackend(
     @Synchronized
     override fun close() {
         try {
-            if (stateFile != null && !stateWriteFailed) purgeExpired()
+            if (stateFile != null && !stateWriteFailed) {
+                purgeExpired()
+                flushPortalSessions()
+            }
         } finally {
             stateWriteFailed = true
             stateFile?.close()
@@ -140,6 +144,15 @@ class PresentationBackend(
     @Synchronized
     internal fun requirePortalState() {
         check(!stateWriteFailed) { "Verifier portal state is unavailable" }
+    }
+
+    internal fun markPortalSessionsDirty() {
+        portalSessionsDirty = true
+    }
+
+    @Synchronized
+    internal fun flushPortalSessions() {
+        if (portalSessionsDirty) persistPortalState()
     }
 
     /** Call under the backend lock, including when changing browser ownership. */
@@ -170,6 +183,7 @@ class PresentationBackend(
                     mapOf("code" to terminal.code.name, "expiresAt" to terminal.expiresAt.toString())
                 },
             ))
+            portalSessionsDirty = false
         } catch (failure: Exception) {
             stateWriteFailed = true
             // The independent worker must be able to expire the last readable snapshot.

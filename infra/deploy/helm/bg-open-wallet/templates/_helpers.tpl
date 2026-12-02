@@ -229,8 +229,11 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- range $name, $svc := .Values.services -}}
+{{- if and $svc.ingress $svc.ingress.exposed (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString ($svc.trustedProxyCidrsEnv | default "")))) -}}
+{{- fail (printf "Service %s declares ingress.exposed but has no valid trustedProxyCidrsEnv" $name) -}}
+{{- end -}}
 {{- if $svc.enabled -}}
-{{- if and $svc.trustedProxyCidrsEnv $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
+{{- if and $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
 {{- fail (printf "Service %s is exposed through the ingress and resolves client addresses from X-Forwarded-For (%s); global.ingress.trustedProxyCidrs must list the ingress data-plane CIDRs" $name $svc.trustedProxyCidrsEnv) -}}
 {{- end -}}
 {{- if and $prod (not $svc.productionReady) -}}

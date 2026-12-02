@@ -7,9 +7,15 @@
 | `helm/bg-open-wallet/` | The workload chart (its own default-deny and per-service NetworkPolicies); see its `README.md` |
 | `hsm/` | HSM slot manifest and PKCS#11 configuration templates |
 
-`make verify-deploy` (`scripts/deploy/verify_deploy.py`) checks all of these offline; see the
-script docstring for the exact list. It runs `terraform fmt`/`validate` and `helm lint`/`template`
-when those binaries (and, for `validate`, an initialized provider cache) are available.
+`make verify-deploy` runs offline checks and warns when Terraform, Helm or the Terraform
+provider mirror is missing. Run `python3 -B scripts/deploy/verify_deploy.py --require-tools`
+to require both binaries and a local provider mirror. Set `BGOW_TERRAFORM_PLUGIN_DIR`
+to the mirror location. Terraform validation runs in a temporary directory with
+`terraform init -backend=false`.
+
+For deployment, initialize the S3 backend with the environment's bucket, state key, region,
+encryption and lock settings. The private EKS control plane uses API authentication. Use
+EKS access entries to grant operator access.
 
 ## NetworkPolicy bootstrap (two steps)
 
@@ -35,8 +41,10 @@ and no encrypted volume can attach. So the cluster is brought up in two steps:
    ```
 
    Confirm DNS resolution from a test pod and that a PVC from the `bgow-encrypted-gp3`
-   StorageClass binds and attaches. If `vpc_cidr` or `availability_zones` differ from the
-   defaults, regenerate the CIDR blocks in the manifest first (its header lists them).
+   StorageClass binds and attaches. The API policy covers both the dedicated EKS
+   control-plane subnets and the Kubernetes API Service IP at `172.20.0.1`. If
+   `vpc_cidr` or `availability_zones` differ from the defaults, update the subnet
+   CIDR blocks in the manifest first.
 2. **Second apply (`strict`).** Set `platform_network_policies_installed = true` and run
    `terraform apply` again; `terraform output kubernetes_network_policy_enforcing_mode` then
    reports `strict`. Install the Helm chart afterwards. Its default-deny and per-service

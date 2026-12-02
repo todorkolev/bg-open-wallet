@@ -35,7 +35,7 @@ private func round3Source(_ path: String) throws -> String {
     let plist = try round3Source("BGOpenWalletApp/Info.plist")
     #expect(plist.contains("<key>BGOWServiceDomain</key><string>$(BGOW_SERVICE_DOMAIN)</string>"))
     let app = try round3Source("BGOpenWalletApp/BGOpenWalletApp.swift")
-    #expect(app.contains("allowsSyntheticDomains: walletAllowsDemoMode)"))
+    #expect(app.contains("allowsSyntheticDomains: walletAllowsDemoMode,"))
     #expect(app.contains("LiveTrustStore(pinnedRootDER: der, domains: domains)"))
 
     // No live service host is a hard-coded literal any more.

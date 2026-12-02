@@ -76,6 +76,15 @@ credentials, with full transfer available for a single eligible synthetic
 membership credential. The destination verifies the owner fingerprint and
 reports each item as pending, successful, or failed.
 
+## Release trust configuration
+
+The Xcode app target's **Verify production trust anchors** phase checks
+`BGOW_LIVE_ROOT_DER_BASE64`, `BGOW_READER_ROOTS_DER_BASE64`, and
+`BGOW_ISSUER_ROOTS_DER_BASE64` in Release. The reader and issuer values use
+comma-separated base64 DER CA certificates. Supply these values through the
+deployment's build settings. The wallet and self-care domains must agree
+with the associated domains for the distributed application.
+
 ## Linux verification
 
 The repository pins Swift **6.2.4**. Run from the repository root so the existing

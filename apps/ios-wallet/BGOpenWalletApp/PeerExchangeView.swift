@@ -1,3 +1,4 @@
+import LocalAuthentication
 import IOSWalletCore
 import SwiftUI
 import CoreImage
@@ -266,8 +267,11 @@ struct PeerExchangeView: View {
         // device passcode the model refuses with SCREEN_LOCK_REQUIRED and nothing is released.
         ownerAuthenticationInFlight = true
         Task { @MainActor in
-            let authenticated = !SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable()
-                || (await SecureEnclaveOperationFacade.authenticateDeviceOwner(reason: walletText("peer.auth.reason", language)))
+            let deviceSecured = SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable()
+            let authenticated = deviceSecured
+                ? await SecureEnclaveOperationFacade.authenticateDeviceOwner(reason: walletText("peer.auth.reason", language))
+                : nil
+            defer { authenticated?.context.invalidate() }
             ownerAuthenticationInFlight = false
             guard pendingIncomingRequest === pending else {
                 pending.close()
@@ -277,22 +281,24 @@ struct PeerExchangeView: View {
             engagement = nil
             confirmed = false
             defer { pending.close() }
-            guard authenticated else {
+            guard !deviceSecured || authenticated != nil else {
                 terminateBleSession()
                 denied = true
                 return
             }
             do {
-                try model.approveIncomingBlePresentation(
-                    pending,
-                    deviceSecured: SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable(),
-                    signDeviceAuth: SecureEnclaveOperationFacade.signPidDeviceAuth,
-                    sendMessage: { payload in
-                        #if canImport(CoreBluetooth)
-                        bleController?.sendMessage(payload)
-                        #endif
-                    }
-                )
+                try CredentialUserPresence.$current.withValue(authenticated) {
+                    try model.approveIncomingBlePresentation(
+                        pending,
+                        deviceSecured: SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable(),
+                        signDeviceAuth: SecureEnclaveOperationFacade.signPidDeviceAuth,
+                        sendMessage: { payload in
+                            #if canImport(CoreBluetooth)
+                            bleController?.sendMessage(payload)
+                            #endif
+                        }
+                    )
+                }
                 bleShared = true
             } catch let refused as MdocRequestRefused {
                 refusal = refused.reason

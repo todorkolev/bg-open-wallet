@@ -452,6 +452,31 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
         ), "run-domain")
         check(cloudHsm.library() == Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so") && cloudHsm.slotIndex() == 0 &&
             cloudHsm.tokenLabel() == "hsm1" && cloudHsm.librarySha256() == vendorSha) { "configured vendor module not selected" }
+        val fakeSoftHsm = Files.writeString(tempDir.resolve("libsofthsm2.so"), "inert test file")
+        val aliasedLibrary = Files.createSymbolicLink(tempDir.resolve("libvendor.so"), fakeSoftHsm)
+        for ((expected, selection) in listOf(
+            "SoftHSM is prohibited" to mapOf(
+                "BGOW_ENVIRONMENT" to "production",
+                "BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so",
+                "BGOW_PKCS11_LIBRARY_SHA256" to SoftHsmToken.SOFTHSM_MODULE_SHA256,
+            ),
+            "outside the production allowlist" to mapOf(
+                "BGOW_ENVIRONMENT" to "production",
+                "BGOW_PKCS11_LIBRARY" to "/tmp/anything.so",
+                "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha,
+            ),
+            "required in production" to mapOf("BGOW_ENVIRONMENT" to "Production"),
+            "SoftHSM is prohibited" to mapOf(
+                "BGOW_HSM_FORBID_SOFTHSM" to "true",
+                "BGOW_PKCS11_LIBRARY" to aliasedLibrary.toString(),
+                "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha,
+            ),
+        )) {
+            val failure = runCatching { SoftHsmToken.ModuleSelection.resolve(selection, "run-domain") }.exceptionOrNull()
+            check(failure is SecurityException && failure.message.orEmpty().contains(expected)) {
+                "Expected PKCS#11 selection to refuse with '$expected', got $failure"
+            }
+        }
         for (refused in listOf(
             mapOf("BGOW_ENVIRONMENT" to "production"),
             mapOf("BGOW_ENVIRONMENT" to "production", "BGOW_PKCS11_LIBRARY" to "/usr/lib/softhsm/libsofthsm2.so"),

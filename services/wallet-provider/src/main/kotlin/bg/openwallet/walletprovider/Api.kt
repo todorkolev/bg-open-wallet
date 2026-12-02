@@ -168,12 +168,50 @@ fun Application.walletProviderApi(
                 )
             }
         }
+        post("/v1/unit/credential-attestations/wallet-instance") {
+            publicResponse(explicitInvalidRequest = true) {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 1024)), setOf("jwk"))
+                val compact = service.mobileWalletInstanceAttestation(call.mobileAuthorization(), mobilePublicKey(request.fields["jwk"]))
+                Json.objectOf("wallet_instance_attestation" to Json.quote(compact))
+            }
+        }
+        post("/v1/unit/credential-attestations/key") {
+            publicResponse(explicitInvalidRequest = true) {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 8192)), setOf("nonce", "keys"))
+                val keys = (request.fields["keys"] as? JsonValue.Array)?.values
+                    ?.takeIf { it.size in 1..30 } ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                val nonce = request.string("nonce").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,256}")) }
+                    ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                val compact = service.mobileKeyAttestation(call.mobileAuthorization(), nonce, keys.map(::mobilePublicKey))
+                Json.objectOf("key_attestation" to Json.quote(compact))
+            }
+        }
+        get("/v1/unit/trust-list") {
+            publicResponse(explicitInvalidRequest = true) {
+                call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
+                if (call.receiveBoundedBody(limit = 1).isNotEmpty()) throw WalletProviderException("WUA_REQUEST_INVALID")
+                Json.objectOf("trust_list" to Json.quote(service.mobileTrustList(call.mobileAuthorization())))
+            }
+        }
+        // Android's trust-list request uses an authenticated POST with an empty JSON object.
+        post("/v1/unit/trust-list") {
+            publicResponse(explicitInvalidRequest = true) {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
+                parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 16)), emptySet())
+                Json.objectOf("trust_list" to Json.quote(service.mobileTrustList(call.mobileAuthorization())))
+            }
+        }
         post("/v1/unit/session/challenge") {
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
                 val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 1024)), setOf("unit_handle"))
-                val challenge = service.issueUnitSessionChallenge(request.string("unit_handle"))
+                val challenge = service.issueUnitSessionChallenge(request.string("unit_handle"), clientResolver.lifecycleSource(call))
                 Json.objectOf(
                     "challenge" to Json.quote(challenge.value),
                     "challenge_id" to Json.quote(challenge.id),
@@ -623,6 +661,18 @@ fun Application.walletProviderApi(
                 Json.objectOf("receipt_id" to Json.quote(request.string("receipt_id")), "stored" to "true")
             }
         }
+        post("/internal/v1/poa/epoch-terminalization") {
+            publicResponse(explicitInvalidRequest = true) {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
+                service.requireTerminalizationBearer(call.mobileAuthorization())
+                val raw = strictUtf8(call.receiveBoundedBody(limit = 2048))
+                val request = parseRequestObject(raw, setOf("access_token_jti", "epoch_id", "grant_jti",
+                    "ka_sha256", "profile_id", "run_id", "wia_sha256"))
+                if (Json.canonical(request) != raw) throw WalletProviderException("WUA_REQUEST_INVALID")
+                service.terminalizeEpoch(request)
+            }
+        }
         post("/internal/v1/wia-ka-cleanups") {
             internalCleanupResponse {
                 call.requireJsonContentType()
@@ -891,7 +941,10 @@ private suspend fun io.ktor.server.routing.RoutingContext.healthResponse(block: 
     }
 }
 
-private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(block: suspend () -> String) {
+private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(
+    explicitInvalidRequest: Boolean = false,
+    block: suspend () -> String,
+) {
     call.response.header(HttpHeaders.CacheControl, "no-store")
     call.response.header("X-Content-Type-Options", "nosniff")
     try {
@@ -903,9 +956,10 @@ private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(block: 
             HttpStatusCode.UnsupportedMediaType,
         )
     } catch (error: WalletProviderException) {
-        call.respondText(
-            Json.objectOf("code" to Json.quote(error.stableCode())), ContentType.Application.Json, error.httpStatus(),
-        )
+        val invalidRequest = explicitInvalidRequest && error.code == "WUA_REQUEST_INVALID"
+        val code = if (invalidRequest) error.code else error.stableCode()
+        val status = if (invalidRequest) HttpStatusCode.BadRequest else error.httpStatus()
+        call.respondText(Json.objectOf("code" to Json.quote(code)), ContentType.Application.Json, status)
     } catch (error: LifecycleRejected) {
         val status = if (error.reason == LifecycleRejection.UNIT_TERMINAL) {
             HttpStatusCode.Conflict
@@ -1046,8 +1100,22 @@ internal class LifecycleClientResolver(trustedProxyCidrs: List<String>) {
     }
 }
 
+private fun io.ktor.server.application.ApplicationCall.mobileAuthorization(): String =
+    request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull()
+        ?: throw WalletProviderException("WUA_BINDING_FAILED")
+
+private fun mobilePublicKey(value: JsonValue?): P256PublicJwk {
+    val jwk = value as? JsonValue.Object ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+    if (jwk.fields.keys != setOf("kty", "crv", "x", "y") || jwk.string("kty") != "EC" || jwk.string("crv") != "P-256") {
+        throw WalletProviderException("WUA_REQUEST_INVALID")
+    }
+    return P256PublicJwk(jwk.string("x"), jwk.string("y")).requireValid()
+}
+
 private val BOOTSTRAP_AND_SESSION_HEADERS =
     setOf("host", "user-agent", "accept", "accept-encoding", "accept-language", "content-type", "content-length", "cache-control")
+private val MOBILE_CREDENTIAL_HEADERS = BOOTSTRAP_AND_SESSION_HEADERS + setOf("authorization", "connection")
+
 private val APPLE_ASSERTION_HEADERS = BOOTSTRAP_AND_SESSION_HEADERS + "authorization"
 
 private fun WalletProviderException.stableCode(): String = when (code) {
@@ -1055,7 +1123,7 @@ private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
     "WUA_TARGET_KEY_EVIDENCE_INVALID", "WUA_UNIT_UNAVAILABLE",
-    "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY", "WUA_RATE_LIMITED" -> code
+    "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY", "WUA_RATE_LIMITED", "WUA_TRUST_LIST_UNAVAILABLE" -> code
     "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "WUA_PHYSICAL_DEVICE_EVIDENCE_INVALID",
     "WUA_ANDROID_KEY_ATTESTATION_INVALID", "WUA_ANDROID_KEY_ATTESTATION_UNAVAILABLE", "WUA_APP_ATTEST_UNAVAILABLE",
     "WUA_APP_ATTEST_INVALID", "WUA_APP_ATTEST_ASSERTION_INVALID", "WUA_APP_ATTEST_CHALLENGE_INVALID",
@@ -1082,6 +1150,7 @@ private fun WalletProviderException.httpStatus(): HttpStatusCode = when (stableC
     "W2W_VERIFIER_UNIT_SUSPENDED" -> HttpStatusCode.Forbidden
     "W2W_VERIFIER_UNAUTHENTICATED" -> HttpStatusCode.Unauthorized
     "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_NOT_CONFIGURED" -> HttpStatusCode.NotFound
+    "WUA_TRUST_LIST_UNAVAILABLE" -> HttpStatusCode.ServiceUnavailable
     "W2W_VERIFIER_RATE_LIMIT_EXCEEDED", "WUA_RATE_LIMITED" -> HttpStatusCode.TooManyRequests
     "W2W_VERIFIER_STATUS_STALE", "W2W_VERIFIER_STATUS_INVALID", "W2W_VERIFIER_QUOTA_UNAVAILABLE",
     "W2W_VERIFIER_FIXTURE_CONFLICT" ->

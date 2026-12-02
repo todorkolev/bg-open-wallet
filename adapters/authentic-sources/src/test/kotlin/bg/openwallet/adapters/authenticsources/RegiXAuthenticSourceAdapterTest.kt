@@ -91,6 +91,7 @@ private data class TestPki(
     val clientMtlsSslContext: SSLContext,
     val clientNoCertSslContext: SSLContext,
     val signerCaCert: X509Certificate,
+    val signerCaKey: PrivateKey,
     val signerKey: PrivateKey,
     val signerCert: X509Certificate,
     val rogueKey: PrivateKey,
@@ -183,6 +184,7 @@ private fun buildTestPki(): TestPki {
         clientMtlsSslContext = makeSslContext(clientKp, arrayOf(clientCert, caCert)),
         clientNoCertSslContext = makeSslContext(null, null),
         signerCaCert = signerCaCert,
+        signerCaKey = signerCaKp.private,
         signerKey = signerKp.private,
         signerCert = signerCert,
         rogueKey = rogueKp.private,
@@ -338,6 +340,7 @@ private class MockRegiXServer(
     @Volatile var lastContentType: String = ""
     @Volatile var innerOverride: String = ""
     @Volatile var notReadyPolls: Int = 0
+    @Volatile var serviceCallIdText: String = "4242"
     @Volatile private var pendingArgument: String = ""
     @Volatile private var pendingOperation: String = ""
 
@@ -414,7 +417,7 @@ private class MockRegiXServer(
             "Execute" -> {
                 pendingArgument = argumentXml(request)
                 pendingOperation = operationName(request)
-                "<ExecuteResponse xmlns=\"$T_NS\"><ExecuteResult><ServiceCallID>4242</ServiceCallID>" +
+                "<ExecuteResponse xmlns=\"$T_NS\"><ExecuteResult><ServiceCallID>$serviceCallIdText</ServiceCallID>" +
                     "<HasError>false</HasError></ExecuteResult></ExecuteResponse>"
             }
             "CheckResult" -> if (notReadyPolls > 0) {
@@ -751,6 +754,64 @@ private fun testXmlDsigResultSignatureEnforced(pki: TestPki) {
             assertEquals("ИВАН", adapter.queryGraoValidPerson(VALID_EGN, ctx).firstName)
             assertTrue(server.lastRequestBody.contains("<SignResult>false</SignResult>"))
         }
+    }
+}
+
+private fun testServiceCallIdDecimalBounds(pki: TestPki) {
+    MockRegiXServer(pki).use { server ->
+        RegiXAuthenticSourceAdapter(makeConfig(server.basicUrl, pki.clientMtlsSslContext, pki)).use { adapter ->
+            val ctx = adapter.defaultCallContext(lawReason = "чл. 2 от ЗЕУ")
+            val op = RegiXAuthenticSourceAdapter.GRAO_VALID_PERSON_SEARCH
+            val argument = RegiXAuthenticSourceAdapter.argument(op, "EGN" to VALID_EGN)
+            for (invalid in listOf("1E+2000000000", "0", "01", "1.0", "9".repeat(29))) {
+                server.serviceCallIdText = invalid
+                assertEquals("INVALID_SERVICE_CALL_ID", regixCode { adapter.execute(op, argument, ctx) })
+            }
+            for (valid in listOf("1", "4242", "9".repeat(28))) {
+                server.serviceCallIdText = " $valid "
+                val call = adapter.execute(op, argument, ctx)
+                assertEquals(BigDecimal(valid), call.serviceCallId)
+                assertEquals("ValidPersonResponse", adapter.checkResult(call, op, argument)?.localName)
+                assertTrue(server.lastRequestBody.contains("<ServiceCallID>$valid</ServiceCallID>"))
+            }
+            val before = server.requestCount.get()
+            val invalidCall = RegiXServiceCall(BigDecimal("1E+28"))
+            assertEquals("INVALID_SERVICE_CALL_ID", regixCode { adapter.checkResult(invalidCall, op, argument) })
+            assertEquals(before, server.requestCount.get())
+        }
+    }
+}
+
+private fun testResultSignerIdentityAndEndEntity(pki: TestPki) {
+    val otherSigner = genEc()
+    val issuer = X500Name.getInstance(pki.signerCaCert.subjectX500Principal.encoded)
+    val subject = X500Name("CN=Other Service, O=IISDA, C=BG")
+    val otherLeaf = issue(issuer, pki.signerCaKey, 13, subject, otherSigner.public, false, KeyUsage.digitalSignature)
+    val caSigner = issue(
+        issuer, pki.signerCaKey, 14, subject, otherSigner.public, true, KeyUsage.keyCertSign or KeyUsage.digitalSignature,
+    )
+    fun query(config: RegiXConfig) = RegiXAuthenticSourceAdapter(config).use { adapter ->
+        adapter.queryGraoValidPerson(VALID_EGN, adapter.defaultCallContext(lawReason = "чл. 2 от ЗЕУ"))
+    }
+    MockRegiXServer(pki).use { server ->
+        val config = makeConfig(server.basicUrl, pki.clientMtlsSslContext, pki)
+            .copy(expectedResultSignerIdentity = pki.signerCert.subjectX500Principal)
+        assertEquals("ИВАН", query(config).firstName)
+        assertEquals("ИВАН", query(config.copy(
+            resultSignerTrustAnchors = listOf(pki.signerCert),
+            expectedResultSignerIdentity = null,
+        )).firstName)
+    }
+    MockRegiXServer(pki.copy(signerKey = otherSigner.private, signerCert = otherLeaf)).use { server ->
+        val config = makeConfig(server.basicUrl, pki.clientMtlsSslContext, pki)
+        assertEquals("ИВАН", query(config).firstName)
+        val constrained = config.copy(expectedResultSignerIdentity = pki.signerCert.subjectX500Principal)
+        assertEquals("SIGNATURE_INVALID", regixCode { query(constrained) })
+    }
+    MockRegiXServer(pki.copy(signerKey = otherSigner.private, signerCert = caSigner)).use { server ->
+        val config = makeConfig(server.basicUrl, pki.clientMtlsSslContext, pki)
+        assertEquals("SIGNATURE_INVALID", regixCode { query(config) })
+        assertEquals("SIGNATURE_INVALID", regixCode { query(config.copy(resultSignerTrustAnchors = listOf(caSigner))) })
     }
 }
 
@@ -1094,6 +1155,8 @@ fun main() {
         "am5-record-and-config-tostring-redacted" to { testRecordAndConfigToStringRedacted(pki) },
         "r1-h1-total-response-deadline" to { testDripTotalDeadline(pki) },
         "r3-l10-server-element-names-never-echoed" to { testServerElementNamesNeverEchoed(pki) },
+        "r4-service-call-id-decimal-bounds" to { testServiceCallIdDecimalBounds(pki) },
+        "r4-result-signer-identity-and-end-entity" to { testResultSignerIdentityAndEndEntity(pki) },
     )
     for ((name, fn) in tests) {
         fn()

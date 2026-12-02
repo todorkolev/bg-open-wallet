@@ -55,3 +55,19 @@ For full Self-Care, set `-PbgowSelfCareTlsSpkiSha256` to the base64 SHA-256
 digest of the Self-Care HTTPS leaf certificate's SPKI. Full enrollment requires
 the deployment to return an `ENROLLED` receipt from enrollment start when a
 previous completion already committed.
+
+## Live wallet build configuration
+
+The synthetic Android app accepts signed LoTE provisioning via
+`-PbgowSyntheticTrustAnchorsDir=/path/to/run/trust` or
+`BGOW_SYNTHETIC_TRUST_ANCHORS_DIR`. Supply the run's public operator anchors in
+`wallet-lote-operator-anchors.base64` and its signed list in
+`wallet-trust-list.jws`. The app checks the list's signature and validity
+before admitting any issuer or reader roots.
+
+Production compiles its service domain, wallet App Link host, and self-care
+relying party from `BGOW_SERVICE_DOMAIN`, `BGOW_WALLET_DOMAIN`, and
+`BGOW_SELFCARE_DOMAIN`. For deployments using run-scoped issuance and the
+catalogue, supply both `BGOW_LIVE_RUN_ID` and `BGOW_LIVE_RELEASE_KEY_SPKI` at
+build time. Register the configured HTTPS callback and publish its Digital
+Asset Links association for the distributed wallet signing certificate.

@@ -340,7 +340,9 @@ internal class ExtFixture {
     fun mdlTrust(iaca: X509Certificate = mdlPki.root, requireCrl: Boolean = true) =
         MdlIssuerTrust(iaca.encoded, mdlStatus.trust(), requireCrl)
 
-    fun ehicTrust(root: X509Certificate = ehicPki.root) = EhicIssuerTrust(root.encoded, EXT_ISSUER, ehicStatus.trust())
+    fun ehicTrust(root: X509Certificate = ehicPki.root) = EhicIssuerTrust(
+        root.encoded, EXT_ISSUER, ehicStatus.trust(), listOf(ehicPki.leaf.publicKey.encoded),
+    )
 
     fun service(mdl: MdlIssuerTrust? = mdlTrust(), ehic: EhicIssuerTrust? = ehicTrust()) =
         ValidationService(ExtendedCredentialTrust(mdl, ehic))
@@ -517,7 +519,7 @@ private fun ehicSignerPins() {
     // Arbitrary leaves issued under the configured roots: admitted by the chain alone, rejected by the pins.
     val otherIssuer = extIssuerPki("EHIC", null, under = f.ehicPki)
     val otherPresentation = ehicPresentation(issueEhic(otherIssuer, f.device), f.device)
-    expect(f.service().validate(f.ehicRequest(otherPresentation)), ValidationOutcome.VALID)
+    expect(service(signerPin = pin(otherIssuer.leaf)).validate(f.ehicRequest(otherPresentation)), ValidationOutcome.VALID)
     expect(service().validate(f.ehicRequest(otherPresentation)), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
     val chain = f.ehicStatus.chain
     val otherPair = Oracle.p256()
@@ -535,6 +537,7 @@ private fun extendedTrustFailsClosed() {
     rejects { MdlIssuerTrust(byteArrayOf(0x30, 0x00), f.mdlStatus.trust()) }
     rejects { ExtendedStatusTrust(f.mdlStatus.chain.leaf.encoded) }
     rejects { ExtendedStatusTrust(f.mdlStatus.chain.root.encoded, statusUriPrefix = "http://insecure/") }
+    rejects { EhicIssuerTrust(f.ehicPki.root.encoded, EXT_ISSUER, f.ehicStatus.trust()) }
     rejects { EhicIssuerTrust(f.ehicPki.root.encoded, " ", f.ehicStatus.trust()) }
     rejects { EhicIssuerTrust(f.ehicPki.root.encoded, EXT_ISSUER, f.ehicStatus.trust(), admittedSignerSpkiSha256 = listOf("AB")) }
     rejects { ExtendedStatusTrust(f.ehicStatus.chain.root.encoded, admittedSignerSpkiSha256 = listOf("ab")) }

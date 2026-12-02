@@ -1,5 +1,6 @@
 package bg.openwallet.pidprovider
 
+import bg.openwallet.adapters.authenticsources.GraoPersonDataRecord
 import bg.openwallet.adapters.authenticsources.RegiXAuthenticSourceAdapter
 import bg.openwallet.adapters.authenticsources.RegiXBinding
 import bg.openwallet.adapters.authenticsources.RegiXCallContext
@@ -16,6 +17,7 @@ import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import bg.openwallet.adapters.authenticsources.TlsTransportPolicy as RegiXTlsPolicy
 
@@ -110,11 +112,7 @@ internal class EAuthSamlIdentityResolver(
     }
 }
 
-/**
- * GRAO `PersonDataSearch` through [RegiXAuthenticSourceAdapter]. GRAO publishes no portrait, no ISO birth country and
- * no record version: those stay absent here (never fabricated), so [EAuthRegiXPidSource] refuses the record with
- * `MATCHING_INSUFFICIENT` until a source that supplies them is composed.
- */
+/** GRAO PersonDataSearch supplies civil registry attributes. Portraits require a separate source. */
 internal class RegiXGraoPersonRegistry(
     private val adapter: RegiXAuthenticSourceAdapter,
     private val callContext: RegiXCallContext,
@@ -126,14 +124,46 @@ internal class RegiXGraoPersonRegistry(
             if (failure.code == "REGIX_NO_DATA") return emptyList()
             throw RegiXUnavailable("RegiX refused the query: ${failure.code}", failure)
         }
-        return listOf(RegiXPersonRecord(
-            egn = record.egn, firstName = record.firstName, surName = record.surName, familyName = record.familyName,
-            birthDate = record.birthDate, birthCountry = null, birthRegion = null, birthLocality = record.placeOfBirth,
-            nationalities = listOfNotNull(record.nationalityCode), deathDate = record.deathDate, recordVersion = "", portraitJpeg = null,
-        ))
+        return listOf(graoPidRecord(record))
     }
 
     override fun close() = adapter.close()
+}
+
+internal fun graoPidRecord(record: GraoPersonDataRecord): RegiXPersonRecord {
+    val nationality = alpha2(record.nationalityCode) ?: alpha2(record.nationalityName)
+    val birthplace = record.placeOfBirth
+    val country = birthplace?.split(',', ';')?.asReversed()?.firstNotNullOfOrNull(::alpha2)
+        ?: nationality?.takeIf { it == "BG" }
+    val version = sha256Hex(Jcs.encode(JSON.valueToTree(linkedMapOf(
+        "birth_date" to record.birthDate.toString(), "birth_place" to birthplace.orEmpty(),
+        "death_date" to record.deathDate?.toString().orEmpty(), "egn" to record.egn,
+        "family_name" to record.familyName, "first_name" to record.firstName,
+        "nationality_code" to record.nationalityCode.orEmpty(), "nationality_name" to record.nationalityName.orEmpty(),
+        "surname" to record.surName.orEmpty(),
+    ))))
+    return RegiXPersonRecord(
+        egn = record.egn, firstName = record.firstName, surName = record.surName, familyName = record.familyName,
+        birthDate = record.birthDate, birthCountry = country, birthRegion = null, birthLocality = birthplace,
+        nationalities = listOfNotNull(nationality), deathDate = record.deathDate, recordVersion = version, portraitJpeg = null,
+    )
+}
+
+private fun alpha2(source: String?): String? {
+    val value = source?.trim()?.uppercase(Locale.ROOT) ?: return null
+    return when {
+        value == "100" || value == "РЕПУБЛИКА БЪЛГАРИЯ" -> "BG"
+        else -> ISO_COUNTRY_NAMES[value]
+    }
+}
+
+private val ISO_COUNTRY_NAMES = buildMap {
+    val bulgarian = Locale.forLanguageTag("bg")
+    for (code in Locale.getISOCountries()) {
+        val country = Locale.Builder().setRegion(code).build()
+        listOf(code, country.getISO3Country(), country.getDisplayCountry(Locale.ENGLISH), country.getDisplayCountry(bulgarian))
+            .forEach { name -> put(name.uppercase(Locale.ROOT), code) }
+    }
 }
 
 /** L1: the real EAUTH_REGIX bridges. Any missing or malformed setting refuses startup. */
@@ -153,9 +183,12 @@ internal fun configuredEAuthRegiXBridges(
             Files.readString(Path.of(required(EAuthRegiXConfiguration.IDP_METADATA_FILE))), emptySet(), clock.instant(),
             expectedEntityId = configuration.idpEntityId, pinnedMetadataSigners = listOf(configuration.idpSigningCertificate),
         )
+        val acs = EAuthRegiXConfiguration.httpsEndpoint(required(EAuthRegiXAdapterEnvironment.ACS_URL),
+            EAuthRegiXAdapterEnvironment.ACS_URL)
+        require(acs.rawPath == "/eauth/acs") { "eAuth ACS URL must use the /eauth/acs path" }
         val config: EAuth2Config = metadata.toConfig(
             spEntityId = required(EAuthRegiXAdapterEnvironment.SP_ENTITY_ID),
-            assertionConsumerServiceUrl = required(EAuthRegiXAdapterEnvironment.ACS_URL),
+            assertionConsumerServiceUrl = acs.toASCIIString(),
             requestedServiceOid = required(EAuthRegiXAdapterEnvironment.SERVICE_OID),
             requestedProviderOid = required(EAuthRegiXAdapterEnvironment.PROVIDER_OID),
             spSigningKey = spKey, spCertificate = spCertificate,

@@ -31,7 +31,9 @@ private fun refusedWith(block: () -> Unit): Throwable? = runCatching(block).exce
 private fun testListenerAuthorityAndStatusOriginValidation() {
     val defaults = attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "8080"))
     check(defaults.bindAddress.isLoopbackAddress && defaults.port == 8080)
-    val any = attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "8443", "BGOW_ATTEST_BIND_HOST" to "0.0.0.0"))
+    val nonLoopback = mapOf("BGOW_ATTEST_PORT" to "8443", "BGOW_ATTEST_BIND_HOST" to "0.0.0.0")
+    check(refusedWith { attestationListenerFromEnvironment(nonLoopback) } is IllegalArgumentException)
+    val any = attestationListenerFromEnvironment(nonLoopback + ("BGOW_ATTEST_TRUSTED_PROXY_CIDRS" to "none"))
     check(any.bindAddress.isAnyLocalAddress && any.port == 8443)
     check(attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "1", "BGOW_ATTEST_BIND_HOST" to "::1")).bindAddress == InetAddress.ofLiteral("::1"))
     for (port in listOf(null, "", "0", "65536", "-1", "80a", "08080", " ")) {
@@ -392,6 +394,7 @@ private fun testExtendedPreconditionsLeaveNonceAndDpopUnconsumed() {
         override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord? = when (mode) {
             "unavailable" -> throw ExtendedRecordSourceUnavailable("registry down")
             "missing" -> null
+            "expired-at-issuance" -> record.copy(expiryDate = today.minusDays(1))
             else -> record
         }
 
@@ -433,7 +436,26 @@ private fun testExtendedPreconditionsLeaveNonceAndDpopUnconsumed() {
             check(issued.status == 200) { "retry after recovery: ${issued.status} ${String(issued.body)}" }
             check(h.app.service.nonceState(nonce)?.requestDigest != null && h.app.service.dpopReserved(h.dpopJkt, dpop.jti))
             check(h.request(ExtendedCredentialKind.MDL, token, dpop, body).status == 401)
-            check(h.request(ExtendedCredentialKind.MDL, token, h.dpop(ExtendedCredentialKind.MDL, token), body).status == 400)
+            val freshNonce = h.nonce()
+            val freshProof = h.dpop(ExtendedCredentialKind.MDL, token)
+            val repeated = h.request(ExtendedCredentialKind.MDL, token, freshProof,
+                h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), freshNonce))
+            check(repeated.status == 401 && JSON.readTree(repeated.body)["error"].asString() == "replay")
+            check(h.app.service.nonceState(freshNonce)?.requestDigest == null)
+            check(!h.app.service.dpopReserved(h.dpopJkt, freshProof.jti))
+
+            val statusFile = directory.resolve("state.jcs.extended-status")
+            val before = Files.readAllBytes(statusFile)
+            mode = "expired-at-issuance"
+            val expiredToken = h.pidMintedAccessToken(MDL_DOC_TYPE, "expired-authoritative-record")
+            val expiredNonce = h.nonce()
+            val expiredProof = h.dpop(ExtendedCredentialKind.MDL, expiredToken)
+            val failed = h.request(ExtendedCredentialKind.MDL, expiredToken, expiredProof,
+                h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), expiredNonce))
+            check(failed.status == 400 && JSON.readTree(failed.body)["error"].asString() == "expired")
+            check(h.app.service.nonceState(expiredNonce)?.requestDigest != null)
+            check(h.app.service.dpopReserved(h.dpopJkt, expiredProof.jti))
+            check(Files.readAllBytes(statusFile).contentEquals(before)) { "an undisclosed status allocation was retained" }
         }
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)

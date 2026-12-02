@@ -49,7 +49,14 @@ object TrustListVerifierCli {
                 "--oj-certs" -> options = options.copy(ojCertsFile = Path.of(value()))
                 "--insecure-tofu" -> options = options.copy(insecureTofu = true)
                 "--lotl" -> options = options.copy(lotl = value())
-                "--territory" -> options = options.copy(territory = value().uppercase())
+                "--territory" -> {
+                    val rawTerritory = value()
+                    val territory = rawTerritory.uppercase()
+                    require(rawTerritory.length == 2 && rawTerritory.all { it in 'A'..'Z' || it in 'a'..'z' } && territory != "EU") {
+                        "--territory must be a two-letter member-state code other than EU"
+                    }
+                    options = options.copy(territory = territory)
+                }
                 "--tsl" -> options = options.copy(tslFile = Path.of(value()))
                 "--pivot-dir" -> options = options.copy(pivotDir = Path.of(value()))
                 "--now" -> options = options.copy(now = Instant.parse(value()))

@@ -71,8 +71,14 @@ interface WalletRepository {
         preparation: IssuancePreparation,
         build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult
+    fun commitMobileAttestation(
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+    ): String = throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+    fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = null
     fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit
 }
+
+data class MobileAttestation(val compact: String, val kind: StatusIndexKind, val status: StatusReference)
 
 data class ActivationCommitResult(val unit: UnitRecord, val newlyCommitted: Boolean)
 
@@ -244,7 +250,9 @@ class InMemoryWalletRepository internal constructor(
     override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = synchronized(this) {
         unitSessionChallenges.values.removeIf { !now.isBefore(it.expiresAt) }
         if (unitSessionChallenges.size >= maxActiveUnitSessionChallenges ||
-            unitSessionChallenges.values.count { it.unitHandle == challenge.unitHandle } >= maxActiveUnitSessionChallengesPerUnit
+            unitSessionChallenges.values.count {
+                it.unitHandle == challenge.unitHandle && it.sourcePrefix == challenge.sourcePrefix
+            } >= maxActiveUnitSessionChallengesPerUnit
         ) {
             throw WalletProviderException("WUA_RATE_LIMITED")
         }
@@ -373,6 +381,34 @@ class InMemoryWalletRepository internal constructor(
         processes[preparation.processId] = commit.process
         issuances[key] = StoredIssuance(preparation.requestDigest, commit.result)
         commit.result
+    }
+
+    override fun commitMobileAttestation(
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+    ): String = synchronized(this) {
+        if (units[unit.unitHandle] != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
+        if (nonce != null && (nonces[nonce.receiptId] != nonce || nonce.consumed || !now.isBefore(nonce.expiresAt))) {
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+        val staged = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
+        val attestation = build(object : WalletStatusReservations {
+            override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
+                statusIndices[kind to listUri].orEmpty().size + staged[kind to listUri].orEmpty().size
+
+            override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean =
+                index !in statusIndices[kind to listUri].orEmpty() && staged.getOrPut(kind to listUri, ::mutableSetOf).add(index)
+        })
+        lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
+        if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
+        staged.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
+        attestation.compact
+    }
+
+    override fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = synchronized(this) {
+        issuances.values.singleOrNull { it.result.wia.digest == wiaDigest && it.result.ka.digest == kaDigest }
+            ?.result?.processId
     }
 
     override fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit = synchronized(this) {
@@ -722,24 +758,25 @@ class JdbcWalletRepository internal constructor(
                     statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
                 },
             )
-            val unitCount = checkNotNull(
-                queryOne(
-                    connection,
-                    "SELECT count(*) FROM wp_unit_session_challenge WHERE unit_handle = ?",
-                    challenge.unitHandle,
-                ) { it.getInt(1) },
-            )
+            val unitCount = connection.prepareStatement(
+                "SELECT count(*) FROM wp_unit_session_challenge WHERE unit_handle = ? AND source_prefix = ?",
+            ).use { statement ->
+                statement.setString(1, challenge.unitHandle)
+                statement.setString(2, challenge.sourcePrefix)
+                statement.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) }
+            }
             if (globalCount >= maxActiveUnitSessionChallenges || unitCount >= maxActiveUnitSessionChallengesPerUnit) {
                 throw WalletProviderException("WUA_RATE_LIMITED")
             }
             val inserted = connection.prepareStatement(
-                """INSERT INTO wp_unit_session_challenge (challenge_id, unit_handle, challenge, expires_at)
-                   VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
+                """INSERT INTO wp_unit_session_challenge (challenge_id, unit_handle, challenge, expires_at, source_prefix)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
             ).use { statement ->
                 statement.setString(1, challenge.id)
                 statement.setString(2, challenge.unitHandle)
                 statement.setString(3, challenge.value)
                 statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
+                statement.setString(5, challenge.sourcePrefix)
                 statement.executeUpdate() == 1
             }
             connection.commit()
@@ -755,13 +792,13 @@ class JdbcWalletRepository internal constructor(
     ): UnitSessionChallenge? = connection().use {
         it.prepareStatement(
             """DELETE FROM wp_unit_session_challenge WHERE unit_handle = ? AND challenge_id = ? AND expires_at > ?
-               RETURNING challenge, expires_at""",
+               RETURNING challenge, expires_at, source_prefix""",
         ).use { statement ->
             statement.setString(1, unitHandle)
             statement.setString(2, id)
             statement.setTimestamp(3, Timestamp.from(now))
             statement.executeQuery().use { rows ->
-                if (rows.next()) UnitSessionChallenge(unitHandle, id, rows.getString(1), rows.getTimestamp(2).toInstant())
+                if (rows.next()) UnitSessionChallenge(unitHandle, id, rows.getString(1), rows.getTimestamp(2).toInstant(), rows.getString(3))
                 else null
             }
         }
@@ -974,6 +1011,50 @@ class JdbcWalletRepository internal constructor(
         } catch (error: Exception) {
             connection.rollback()
             throw error
+        }
+    }
+
+    override fun commitMobileAttestation(
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+    ): String = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            val current = queryOne(connection, "SELECT * FROM wp_unit WHERE unit_handle=? FOR UPDATE", unit.unitHandle,
+                mapper = ::unit)
+            if (current != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
+                throw WalletProviderException("WUA_BINDING_FAILED")
+            }
+            if (nonce != null) {
+                val live = queryOne(connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE", nonce.receiptId,
+                    mapper = ::nonce)
+                if (live != nonce || nonce.consumed || !now.isBefore(nonce.expiresAt)) {
+                    throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                }
+                connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=?").use {
+                    it.setString(1, nonce.receiptId)
+                    check(it.executeUpdate() == 1)
+                }
+            }
+            val attestation = build(JdbcWalletStatusReservations(connection))
+            lifecycleStore?.registerMobileAttestation(connection, unit.unitHandle, attestation)
+            connection.commit()
+            attestation.compact
+        } catch (failure: Exception) {
+            connection.rollback()
+            throw failure
+        }
+    }
+
+    override fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = connection().use { connection ->
+        connection.prepareStatement(
+            """SELECT p.process_id FROM wp_issuance_process p JOIN wp_issuance_leg l ON l.process_id=p.process_id
+               WHERE p.wia_digest=? AND l.ka_digest=? AND l.state='COMMITTED' LIMIT 2""",
+        ).use { statement ->
+            statement.setString(1, wiaDigest)
+            statement.setString(2, kaDigest)
+            statement.executeQuery().use { rows ->
+                if (!rows.next()) null else rows.getString(1).takeUnless { rows.next() }
+            }
         }
     }
 

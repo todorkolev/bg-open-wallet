@@ -734,5 +734,6 @@ fun main() {
     notificationRound1Tests(tls)
     notificationRound2Tests()
     notificationRound3Tests()
+    testGenerateSafeOpaqueId()
     println("NotificationAdapterTest: ALL PASSED")
 }

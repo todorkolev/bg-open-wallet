@@ -453,17 +453,38 @@ private fun testAuthenticationPrecedesIdempotencyAndFabricationFails() {
     lifecycleFixture().let { locked ->
         repeat(canon.accountFailureLimit) { index ->
             check(lifecycleRefusedReason {
-                locked.service.applyUserRequestedHold(UserHoldCommand("bad-$index", locked.assertion("bad-$index", corruptSignature = true)))
+                locked.service.applyUserRequestedHold(UserHoldCommand("bad-$index", locked.assertion("bad-$index", source = "198.51.100.40", corruptSignature = true)))
             } == LifecycleRejection.UNAUTHENTICATED)
         }
         check(lifecycleRefusedReason {
-            locked.service.applyUserRequestedHold(UserHoldCommand("locked", locked.assertion("locked")))
+            locked.service.applyUserRequestedHold(UserHoldCommand("locked", locked.assertion("locked", source = "198.51.100.40")))
         } == LifecycleRejection.RATE_LIMITED)
+    }
+    lifecycleFixture().let { targeted ->
+        val attacker = "203.0.113.17"
+        val holder = "198.51.100.10"
+        repeat(canon.accountFailureLimit) { index ->
+            val request = "targeted-$index"
+            val challenge = targeted.service.issueChallenge(targeted.account, targeted.unit, attacker)
+            val bad = targeted.assertionForChallenge(request, challenge, source = attacker, corruptSignature = true)
+            check(lifecycleRefusedReason {
+                targeted.service.applyUserRequestedHold(UserHoldCommand(request, bad))
+            } == LifecycleRejection.UNAUTHENTICATED)
+            if (index == 0) check(lifecycleRefusedReason {
+                targeted.service.applyUserRequestedHold(UserHoldCommand(request, bad))
+            } == LifecycleRejection.REPLAYED)
+        }
+        val fresh = targeted.service.issueChallenge(targeted.account, targeted.unit, holder)
+        targeted.service.terminalize(TerminalCommand(
+            "revoke-after-targeted-lockout",
+            targeted.assertionForChallenge("holder-revokes", fresh, source = holder),
+            "holder-binding",
+        ))
     }
     // Malformed non-DER signature bytes must NOT escape as checked SignatureException and MUST count toward account lockout.
     lifecycleFixture().let { malformedLocked ->
         repeat(canon.accountFailureLimit) { index ->
-            val valid = malformedLocked.assertion("bad-der-$index")
+            val valid = malformedLocked.assertion("bad-der-$index", source = "198.51.100.40")
             val badDer = HolderAssertion(
                 valid.requestId, valid.unitHandle, valid.accountHandle, valid.credentialId,
                 valid.challengeId, valid.sourceHandle, valid.clientDataJson, valid.authenticatorData,
@@ -474,7 +495,7 @@ private fun testAuthenticationPrecedesIdempotencyAndFabricationFails() {
             } == LifecycleRejection.UNAUTHENTICATED)
         }
         check(lifecycleRefusedReason {
-            malformedLocked.service.applyUserRequestedHold(UserHoldCommand("bad-der-locked", malformedLocked.assertion("bad-der-locked")))
+            malformedLocked.service.applyUserRequestedHold(UserHoldCommand("bad-der-locked", malformedLocked.assertion("bad-der-locked", source = "198.51.100.40")))
         } == LifecycleRejection.RATE_LIMITED)
     }
     lifecycleFixture().let { limited ->
@@ -1232,6 +1253,7 @@ private fun testPreChallengeFailuresNeverLockTheAccount() {
             WebAuthnCredential("independent-factor-b", ecKeyPair().public.toJwk(), 0),
         ),
     )
+    val live = fixture.service.issueChallenge(fixture.account, fixture.unit, "198.51.13.1")
     val attempts = canon.accountFailureLimit * 3
     fun junk(kind: String, index: Int, build: (LifecycleChallengeResult, String) -> HolderAssertion): LifecycleRejection {
         val source = "198.51.$kind.${index + 1}"
@@ -1252,12 +1274,12 @@ private fun testPreChallengeFailuresNeverLockTheAccount() {
         } == LifecycleRejection.UNAUTHENTICATED)
     }
     // None of the pre-challenge failures (3 x attempts) counted: the genuine holder is not locked out.
-    val live = fixture.service.issueChallenge(fixture.account, fixture.unit, "198.51.13.1")
     fixture.service.applyUserRequestedHold(
         UserHoldCommand("after-pre-challenge-junk", fixture.assertionForChallenge("after-pre-challenge-junk", live, source = "198.51.13.1")),
     )
     // Pre-challenge failures are charged to the requesting source instead: one source is throttled, the account is not.
     lifecycleFixture().let { throttled ->
+        val fresh = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.201")
         repeat(WalletLifecycleService.SOURCE_ATTEMPT_LIMIT) { index ->
             val genuine = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.${index + 1}")
             check(lifecycleRefusedReason {
@@ -1273,7 +1295,6 @@ private fun testPreChallengeFailuresNeverLockTheAccount() {
                 "one-source-over", throttled.assertionForChallenge("one-source-over", genuine, source = "203.0.113.66", unitHandle = "junk-x"),
             ))
         } == LifecycleRejection.RATE_LIMITED)
-        val fresh = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.201")
         throttled.service.applyUserRequestedHold(
             UserHoldCommand("other-source-ok", throttled.assertionForChallenge("other-source-ok", fresh, source = "192.0.2.201")),
         )
@@ -1282,18 +1303,18 @@ private fun testPreChallengeFailuresNeverLockTheAccount() {
     lifecycleFixture().let { locked ->
         repeat(canon.accountFailureLimit) { index ->
             check(lifecycleRefusedReason {
-                locked.service.applyUserRequestedHold(UserHoldCommand("crypto-$index", locked.assertion("crypto-$index", corruptSignature = true)))
+                locked.service.applyUserRequestedHold(UserHoldCommand("crypto-$index", locked.assertion("crypto-$index", source = "198.51.100.40", corruptSignature = true)))
             } == LifecycleRejection.UNAUTHENTICATED)
         }
         check(lifecycleRefusedReason {
-            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-locked", locked.assertion("crypto-locked")))
+            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-locked", locked.assertion("crypto-locked", source = "198.51.100.40")))
         } == LifecycleRejection.RATE_LIMITED)
         locked.clock.advance(WalletLifecycleService.ACCOUNT_LOCKOUT.minusSeconds(1))
         check(lifecycleRefusedReason {
-            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-still-locked", locked.assertion("crypto-still-locked")))
+            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-still-locked", locked.assertion("crypto-still-locked", source = "198.51.100.40")))
         } == LifecycleRejection.RATE_LIMITED)
         locked.clock.advance(Duration.ofSeconds(2))
-        locked.service.applyUserRequestedHold(UserHoldCommand("crypto-unlocked", locked.assertion("crypto-unlocked")))
+        locked.service.applyUserRequestedHold(UserHoldCommand("crypto-unlocked", locked.assertion("crypto-unlocked", source = "198.51.100.40")))
     }
     println(
         "PROOF pre-challenge junk-unit=not-counted foreign-unit=not-counted junk-credential=not-counted " +
@@ -1309,7 +1330,12 @@ private fun testPerUnitChallengeCapAndIpv6AggregateTiers() {
     // The holder's own challenge survives an actor flooding the same unit from one network path: the actor only
     // displaces its own challenges, and the unit never holds more than the per-unit cap.
     val holder = fixture.service.issueChallenge(fixture.account, fixture.unit, "198.51.100.10")
-    repeat(perUnit * 2) { fixture.service.issueChallenge(fixture.account, fixture.unit, "203.0.113.5") }
+    repeat(perUnit - 1) { index ->
+        fixture.service.issueChallenge(fixture.account, fixture.unit, "203.0.113.${index + 1}")
+    }
+    val rejected = fixture.service.issueChallenge(fixture.account, fixture.unit, "192.0.2.200")
+    check(rejected.challengeId !in store.load().challenges)
+    check(holder.challengeId in store.load().challenges)
     check(liveForUnit() == perUnit) { "per-unit live challenge cap exceeded: ${liveForUnit()}" }
     fixture.service.applyUserRequestedHold(
         UserHoldCommand("holder-survives", fixture.assertionForChallenge("holder-survives", holder, source = "198.51.100.10")),

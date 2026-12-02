@@ -20,34 +20,62 @@ public struct LiveServiceDomains: Sendable, Equatable {
 
     /// Domains resolved once from the running bundle's Info.plist.
     public static let current: LiveServiceDomains = {
-        let configured = Bundle.main.object(forInfoDictionaryKey: infoPlistKey) as? String
-        return (try? LiveServiceDomains(base: configured)) ?? LiveServiceDomains(trustedBase: defaultBase)
+        func setting(_ key: String) -> String? {
+            guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+                  !value.isEmpty, !value.hasPrefix("$(") else { return nil }
+            return value
+        }
+        return (try? LiveServiceDomains(
+            base: setting(infoPlistKey),
+            walletDomain: setting("BGOWWalletDomain"),
+            selfCareDomain: setting("BGOWSelfCareDomain")
+        )) ?? LiveServiceDomains(trustedBase: defaultBase)
     }()
 
     public let base: String
+    private let walletDomain: String
+    private let selfCareDomain: String
 
-    /// - Throws: `LiveWalletError.trustRequired` for a malformed domain, or for a reserved test
-    ///   domain when `allowsSyntheticDomains` is false.
-    public init(base configured: String?, allowsSyntheticDomains: Bool = defaultAllowsSyntheticDomains) throws {
+    /// Throws `LiveWalletError.trustRequired` for malformed or inadmissible DNS names.
+    public init(base configured: String?, allowsSyntheticDomains: Bool = defaultAllowsSyntheticDomains,
+                walletDomain: String? = nil, selfCareDomain: String? = nil) throws {
         let trimmed = configured?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let candidate = trimmed.isEmpty || trimmed.hasPrefix("$(") ? Self.defaultBase : trimmed
-        guard Self.isValidDomain(candidate) else { throw LiveWalletError.trustRequired }
-        guard allowsSyntheticDomains || !Self.isReserved(candidate) else { throw LiveWalletError.trustRequired }
-        base = candidate
+        let admittedBase = try Self.admittedDomain(candidate, allowsSyntheticDomains: allowsSyntheticDomains)
+        base = admittedBase
+        self.walletDomain = try Self.admittedDomain(walletDomain ?? "wallet." + admittedBase,
+                                                    allowsSyntheticDomains: allowsSyntheticDomains)
+        self.selfCareDomain = try Self.admittedDomain(selfCareDomain ?? "selfcare." + admittedBase,
+                                                      allowsSyntheticDomains: allowsSyntheticDomains)
     }
 
     private init(trustedBase: String) {
         base = trustedBase
+        walletDomain = "wallet." + trustedBase
+        selfCareDomain = "selfcare." + trustedBase
     }
 
     /// True for reserved, never-public test domains (RFC 2606 / RFC 6761).
     public var isSynthetic: Bool { Self.isReserved(base) }
 
-    public func authority(_ label: String) -> String { label + "." + base }
+    public func authority(_ label: String) -> String {
+        switch label {
+        case "wallet": walletDomain
+        case "selfcare": selfCareDomain
+        default: label + "." + base
+        }
+    }
+
+    private static func admittedDomain(_ domain: String, allowsSyntheticDomains: Bool) throws -> String {
+        guard isValidDomain(domain), allowsSyntheticDomains || !isReserved(domain)
+        else { throw LiveWalletError.trustRequired }
+        return domain
+    }
 
     static func isReserved(_ domain: String) -> Bool {
         let tld = domain.split(separator: ".").last.map(String.init) ?? domain
-        return ["test", "localhost", "invalid", "example", "local"].contains(tld)
+        return ["test", "localhost", "invalid", "example", "local"].contains(tld) ||
+            ["example.com", "example.net", "example.org"].contains { domain == $0 || domain.hasSuffix("." + $0) }
     }
 
     static func isValidDomain(_ domain: String) -> Bool {

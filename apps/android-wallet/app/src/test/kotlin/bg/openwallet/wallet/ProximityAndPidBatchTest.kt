@@ -553,7 +553,8 @@ class ProximityAndPidBatchTest {
         val requestPlaintext = reader.signedRequest(pki)
         var receivedRequest: ParsedMdocDeviceRequest? = null
         var receivedTranscript: ByteArray? = null
-        val responseSessionData = controller.handleIncomingSessionEstablishment(
+        val responseSessionData = answerTestSessionEstablishment(
+            engagement,
             reader.establishment(requestPlaintext),
             trustedReaderRoots = listOf(pki.root),
         ) { transcript, req ->
@@ -572,7 +573,8 @@ class ProximityAndPidBatchTest {
         val reader2 = TestReaderSession(engagement2)
         var builderInvoked = false
         val refused = assertThrows(MdocRequestRefused::class.java) {
-            controller.handleIncomingSessionEstablishment(
+            answerTestSessionEstablishment(
+                engagement2,
                 reader2.establishment(reader2.unsignedRequest()),
                 trustedReaderRoots = listOf(pki.root),
             ) { _, _ ->

@@ -12,8 +12,10 @@ import com.sun.net.httpserver.HttpServer
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Clock
@@ -21,6 +23,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -35,10 +38,17 @@ class ValidationLauncherConfig internal constructor(
     val bindHost: String,
     val port: Int,
     val trust: ExtendedCredentialTrust,
+    private val workloadToken: String? = null,
 ) {
+    internal fun admits(authorization: List<String>?): Boolean = workloadToken?.let {
+        MessageDigest.isEqual("Bearer $it".toByteArray(StandardCharsets.US_ASCII),
+            authorization?.singleOrNull()?.toByteArray(StandardCharsets.UTF_8))
+    } ?: true
+
     companion object {
         const val PREFIX = "BGOW_VAL_"
         const val BIND_HOST = "BGOW_VAL_BIND_HOST"
+        const val WORKLOAD_TOKEN = "BGOW_VAL_WORKLOAD_TOKEN"
         const val PORT = "BGOW_VAL_PORT"
         const val ALLOW_NON_LOOPBACK = "BGOW_VAL_ALLOW_NON_LOOPBACK"
         const val MDL_IACA_DER = "BGOW_VAL_MDL_IACA_DER"
@@ -63,7 +73,7 @@ class ValidationLauncherConfig internal constructor(
         private val ehicKeys = setOf(EHIC_ROOT_DER, EHIC_ISSUER, EHIC_SIGNER_SPKI_FILES,
             EHIC_STATUS_SIGNER_SPKI_FILES, EHIC_STATUS_ROOT_DER, EHIC_STATUS_ISSUER,
             EHIC_STATUS_SIGNER_ID, EHIC_STATUS_URI_PREFIX, EHIC_STATUS_BITS)
-        private val knownKeys = setOf(BIND_HOST, PORT, ALLOW_NON_LOOPBACK) + mdlKeys + ehicKeys
+        private val knownKeys = setOf(BIND_HOST, PORT, ALLOW_NON_LOOPBACK, WORKLOAD_TOKEN) + mdlKeys + ehicKeys
         private const val MAX_SPKI_PINS = 16
         private val spkiSha256 = Regex("^[0-9a-f]{64}$")
         private val ipv4 = Regex("^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$")
@@ -78,6 +88,11 @@ class ValidationLauncherConfig internal constructor(
             val unknown = env.keys - knownKeys
             if (unknown.isNotEmpty()) fail("unknown configuration keys: ${unknown.sorted()}")
             env.forEach { (key, value) -> if (value.isBlank() || value != value.trim()) fail("$key is blank or padded") }
+            if (environment["BGOW_ENVIRONMENT"].orEmpty().trim().equals("production", ignoreCase = true) &&
+                WORKLOAD_TOKEN !in env) fail("$WORKLOAD_TOKEN is required in production")
+            if (env[WORKLOAD_TOKEN]?.matches(Regex("[A-Za-z0-9._~+/-]{1,2048}={0,2}")) == false) {
+                fail("$WORKLOAD_TOKEN is invalid")
+            }
             val host = env[BIND_HOST] ?: "127.0.0.1"
             if (!ipv4.matches(host) && !(host.contains(':') && ipv6.matches(host))) fail("$BIND_HOST must be an IP literal")
             val address = try { InetAddress.getByName(host) } catch (_: Exception) { fail("$BIND_HOST is invalid") }
@@ -124,7 +139,7 @@ class ValidationLauncherConfig internal constructor(
                 )
             } else null
             if (mdl == null && ehic == null) fail("no credential trust configured; set the mDL and/or EHIC anchors")
-            return ValidationLauncherConfig(host, port, ExtendedCredentialTrust(mdl, ehic))
+            return ValidationLauncherConfig(host, port, ExtendedCredentialTrust(mdl, ehic), env[WORKLOAD_TOKEN])
         }
 
         private fun statusTrust(
@@ -206,16 +221,26 @@ class ValidationLauncherConfig internal constructor(
 class ValidationHttpServer(
     private val config: ValidationLauncherConfig,
     private val clock: Clock = Clock.systemUTC(),
+    maxConcurrentRequests: Int = 64,
 ) : AutoCloseable {
     private val service = ValidationService(config.trust)
-    private val executor: ExecutorService = Executors.newFixedThreadPool(WORKERS)
+    private val permits = Semaphore(maxConcurrentRequests.also { require(it > 0) })
+    private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
     private val server: HttpServer = HttpServer.create(
         InetSocketAddress(InetAddress.getByName(config.bindHost), config.port), BACKLOG,
     ).also { http ->
         http.executor = executor
         http.createContext("/") { exchange ->
             try {
-                handle(exchange)
+                if (!permits.tryAcquire()) {
+                    error(exchange, 503, "VALIDATION_BUSY")
+                } else {
+                    try {
+                        handle(exchange)
+                    } finally {
+                        permits.release()
+                    }
+                }
             } finally {
                 exchange.close()
             }
@@ -223,6 +248,7 @@ class ValidationHttpServer(
     }
 
     val port: Int get() = server.address.port
+    internal fun availablePermits(): Int = permits.availablePermits()
 
     fun start(): ValidationHttpServer = apply { server.start() }
 
@@ -260,6 +286,10 @@ class ValidationHttpServer(
 
     private fun validate(exchange: HttpExchange) {
         val headers = exchange.requestHeaders
+        if (!config.admits(headers["Authorization"])) {
+            exchange.responseHeaders.set("WWW-Authenticate", "Bearer")
+            return error(exchange, 401, "WORKLOAD_AUTH_REQUIRED")
+        }
         val contentType = headers["Content-Type"]?.singleOrNull()?.lowercase()?.replace(" ", "")
         if (contentType != "application/json" && contentType != "application/json;charset=utf-8") {
             return error(exchange, 415, "VALIDATION_FORMAT_UNSUPPORTED")
@@ -425,7 +455,6 @@ class ValidationHttpServer(
         const val MDL_TYPE = "MDL_MDOC"
         const val EHIC_TYPE = "EHIC_SD_JWT_VC"
         const val MAX_REQUEST_BYTES = 2_097_152L
-        private const val WORKERS = 8
         private const val BACKLOG = 64
     }
 }

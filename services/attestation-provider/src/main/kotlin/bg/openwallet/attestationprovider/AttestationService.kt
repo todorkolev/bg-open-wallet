@@ -161,7 +161,9 @@ internal class AttestationService(
             verified.kaStatus, references.toList(), now, references.maxOf(StatusReference::validUntil))
         val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.retiredAt == null }.maxByOrNull(BatchRecord::generationId)
             ?.let { RetirementCommand(runId, it.generationId, it.association.references.toList()) }
-        val preparedReceipt = statusLifecycle.prepareAssociation(association, prior)
+        val workloadAssociation = if (prior == null) association else
+            association.copy(retirementBinding = RetirementAuthorizationBinding(dpopJkt, generationId))
+        val preparedReceipt = statusLifecycle.prepareAssociation(workloadAssociation, prior)
         if (prior == null && preparedReceipt != "NONE") throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         if (prior != null && preparedReceipt == "NONE") throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         val response = BgowPad.encode(responseBody(credentials, preparedReceipt), CanonicalAttestationProfile.credentialResponseBytes, random)
@@ -173,7 +175,7 @@ internal class AttestationService(
             credentials.map { ExactBytes(it.bytes()) }, response, BatchPhase.PREPARED, retirementReceipt = preparedReceipt)
         store.prepare(prepared)
 
-        val evidence = statusLifecycle.commitAssociation(association, prior, preparedReceipt)
+        val evidence = statusLifecycle.commitAssociation(workloadAssociation, prior, preparedReceipt)
         val associationDigest = associationDigest(association)
         if (evidence.retirementAuthorizationReceipt != preparedReceipt) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         verifyEvidence(evidence.commitDigest, evidence.committedAt, evidence.signature,
@@ -246,7 +248,7 @@ internal class AttestationService(
      * Order: access token, DPoP signature/binding and a read-only replay check, proof-of-possession + KA and a read-only
      * c_nonce check, live upstream KA/WIA status, then the caller's [precondition] (signer availability, authoritative
      * record availability, status capacity) and finally [reserve], which durably allocates what the credential needs
-     * (its status entry). Only when all of these succeed is the DPoP `jti` reserved and the c_nonce consumed; the
+     * (its status entry). Only when all of these succeed are the token and DPoP `jti` and the c_nonce consumed. The
      * reservation and the consumption share one critical section with respect to other issuance on this service. A
      * failed precondition or reservation therefore leaves the nonce and DPoP proof unconsumed so the wallet can retry
      * once the dependency is restored, and a reservation whose request does not commit is handed back to [release].
@@ -275,6 +277,7 @@ internal class AttestationService(
         store.requireUnreservedDpop(dpop.jkt, dpop.jti, now)
         val verifiedProof = verifySingleKeyProof(proofCompact, now, proofAudience)
         store.requireConsumableNonce(verifiedProof.nonce, now)
+        store.requireUnusedExtendedToken(token.jti, now)
         // Verify live KA status (and WIA status when bound on the access token) before consuming nonce / signing.
         upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
         if (token.wiaDigest != null) {
@@ -298,10 +301,11 @@ internal class AttestationService(
             // Re-check first so a concurrent replay that raced the read-only checks never allocates anything.
             store.requireUnreservedDpop(dpop.jkt, dpop.jti, commitAt)
             store.requireConsumableNonce(verifiedProof.nonce, commitAt)
+            store.requireUnusedExtendedToken(token.jti, commitAt)
             reserved = reserve(subject, prepared)
             try {
-                store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, commitAt)
-                store.consumeSingleUseNonce(verifiedProof.nonce, commitAt)
+                store.consumeExtendedIssuance(token.jti, token.expiresAt, dpop.jkt, dpop.jti, dpop.expiresAt,
+                    verifiedProof.nonce, commitAt)
             } catch (failure: Exception) {
                 // The reservation was never disclosed; a failed hand-back only leaves an unused entry until it expires.
                 try { release(reserved) } catch (secondary: Exception) { failure.addSuppressed(secondary) }
@@ -632,7 +636,10 @@ internal class AttestationService(
         if (record.phase == BatchPhase.PREPARED) {
             val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.generationId < record.generationId && it.retiredAt == null }
                 .maxByOrNull(BatchRecord::generationId)?.let { RetirementCommand(runId, it.generationId, it.association.references) }
-            val evidence = statusLifecycle.commitAssociation(record.association, prior, record.retirementReceipt)
+            val workloadAssociation = if (prior == null) record.association else record.association.copy(
+                retirementBinding = RetirementAuthorizationBinding(dpopJkt, record.generationId),
+            )
+            val evidence = statusLifecycle.commitAssociation(workloadAssociation, prior, record.retirementReceipt)
             val digest = associationDigest(record.association)
             if (evidence.retirementAuthorizationReceipt != record.retirementReceipt) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
             verifyEvidence(evidence.commitDigest, evidence.committedAt, evidence.signature,

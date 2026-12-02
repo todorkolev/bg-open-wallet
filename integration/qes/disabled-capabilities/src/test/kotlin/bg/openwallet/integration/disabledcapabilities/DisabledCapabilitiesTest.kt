@@ -664,6 +664,20 @@ private fun mutationLoadBearing() {
 
     val qtspBuildSource = Files.readString(ROOT.resolve("adapters/qtsp/build.gradle.kts"))
     DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource)
+    for ((label, from, to) in listOf(
+        Triple("JVM_CLASSPATH", """jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")""",
+            """jvmArgs("-cp", "fixture", "HelloKt")"""),
+        Triple("UNREVIEWED_TEST_MAIN", "CscV2QtspClientTestKt", "SigningServerTestKt"),
+        Triple("KOTLIN_SCRIPT", "\"-Werror\"", "\"-script\", \"fixture.kts\""),
+    )) {
+        val mutation = qtspBuildSource.replaceFirst(from, to)
+        checkThat(mutation != qtspBuildSource, "JavaExec mutation did not change $label")
+        val code = if (label == "UNREVIEWED_TEST_MAIN") "QTSP_BUILD_RUNTIME_MAINCLASS_PRESENT"
+            else "QTSP_BUILD_JAVAEXEC_ARGUMENTS_REFUSED"
+        expectRedWith("AC2_QTSP_BUILD_${label}_RED", code) {
+            DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
+        }
+    }
     expectRed("AC2_QTSP_BUILD_APPLICATION_PLUGIN_RED") {
         DisabledCapabilitiesOracle.inspectQtspBuildFile(
             qtspBuildSource.replace("plugins {\n    base\n}", "plugins {\n    application\n}"),
@@ -934,6 +948,51 @@ private fun mutationLoadBearing() {
     Files.createDirectories(scratchRoot)
     val scratch = Files.createTempDirectory(scratchRoot, "disabled-capabilities-")
     try {
+        val settingsRoot = scratch.resolve("settings-repository")
+        fun settingsFixture(relative: String, source: String): Path {
+            val path = settingsRoot.resolve(relative)
+            Files.createDirectories(path.parent)
+            Files.writeString(path, source)
+            return path
+        }
+        val checkedRoot = settingsFixture("settings.gradle.kts", "include(\":fixture\")\n")
+        DisabledCapabilitiesOracle.standaloneSettingsPaths.forEach {
+            settingsFixture(it, "include(\":fixture\")\n")
+        }
+        settingsFixture("upstream/settings.gradle", "include ':fixture'")
+        DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
+        for ((label, source) in listOf(
+            "SLASHY" to "file(/\"\"\"/)\ninclude ':qes-runtime'\n",
+            "QUOTED_PROPERTY" to "project(\":adp-reg\").\"name\" = \"qes-runtime\"\n",
+        )) {
+            val forbidden = settingsFixture("fixtures/build/settings.gradle", source)
+            expectRedWith("AC2_GROOVY_SETTINGS_${label}_RED", "GROOVY_SETTINGS_FORBIDDEN") {
+                DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
+            }
+            Files.delete(forbidden)
+        }
+        expectRedWith("AC2_QTSP_UNPINNED_PROJECT_RED", "SETTINGS_QTSP_PROJECT_DIR_PIN_REQUIRED") {
+            DisabledCapabilitiesOracle.inspectSettings("include(\":adp-qtsp\")")
+        }
+        for (name in listOf(":qesRuntime", ":cscClient", ":remote-qseals")) {
+            expectRedWith("AC2_DISABLED_PROJECT_${name}_RED", "DISABLED_SETTINGS_PROJECT_PRESENT") {
+                DisabledCapabilitiesOracle.inspectSettings("include(\"$name\")")
+            }
+        }
+        Files.writeString(checkedRoot, "includeBuild(\"fixtures/build\")\n")
+        val included = settingsFixture("fixtures/build/settings.gradle.kts", "include(\":fixture\")\n")
+        DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
+        Files.writeString(included, "include(\":qes-runtime\")\n")
+        expectRedWith("AC2_NESTED_BUILD_SETTINGS_RED", "DISABLED_SETTINGS_PROJECT_PRESENT") {
+            DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
+        }
+        Files.delete(included)
+        Files.createDirectories(settingsRoot.resolve("adapters/qtsp"))
+        Files.createSymbolicLink(settingsRoot.resolve("adapters/q"), Path.of("qtsp"))
+        Files.writeString(checkedRoot, "include(\":fixture\")\nproject(\":fixture\").projectDir = file(\"adapters/q\")\n")
+        expectRedWith("AC2_QTSP_PROJECT_DIR_SYMLINK_RED", "DISABLED_SETTINGS_PROJECT_DIR_PRESENT") {
+            DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
+        }
         val adapters = scratch.resolve("adapters")
         listOf("qtsp", "payment-sca").forEach { name ->
             Files.createDirectories(adapters.resolve(name))
@@ -1021,6 +1080,14 @@ private fun mutationLoadBearing() {
         }
         Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
 
+        for (call in listOf("evaluationDependsOn", "project", "include")) {
+            Files.writeString(wpBuild, "val suffix = \"fixture\"\n$call(\":${'$'}suffix\")\n")
+            expectRed("AC2_INTERPOLATED_${call}_RED") {
+                DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+            }
+        }
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+
         val buildLogicConvention = depRoot.resolve("build-logic/src/main/kotlin/bgow.qtsp-leak.gradle.kts")
         Files.createDirectories(buildLogicConvention.parent)
         Files.writeString(buildLogicConvention, "dependencies { add(\"implementation\", project(\":adp-qtsp\")) }\n")
@@ -1033,6 +1100,10 @@ private fun mutationLoadBearing() {
         Files.createDirectories(versionsToml.parent)
         Files.writeString(versionsToml, "[libraries]\nqtsp = { module = \"bg.openwallet:adp-qtsp\", version = \"1.0\" }\n")
         expectRed("AC2_QTSP_TOML_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(versionsToml, "[libraries]\ntest = { module = \"bg.openwallet:adp-\\U00000071tsp\", version = \"1.0\" }\n")
+        expectRed("AC2_QTSP_TOML_LONG_UNICODE_ESCAPE_RED") {
             DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
         }
         Files.delete(versionsToml)

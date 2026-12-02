@@ -43,7 +43,7 @@ After that, Helm owns the PSA labels. The Namespace and the StorageClass are ann
 
 ## Runtime environment contract
 
-Each service receives only the variables its real `main` reads:
+The chart uses the following sources for runtime configuration.
 
 | Source | Rendered as |
 | --- | --- |
@@ -54,7 +54,23 @@ Each service receives only the variables its real `main` reads:
 | `services.<svc>.tls.enabled` | Secret `<fullname>-<svc>-tls` (`tls.crt`, `tls.key`, `ca.crt`) mounted at `/etc/bgow/tls` |
 | `services.<svc>.secretMounts` | additional read-only Secret mounts (e.g. the transparency to witness mTLS client) |
 | `services.<svc>.extraEgress` | extra NetworkPolicy egress rules (e.g. the signer endpoints below) |
-| `services.<svc>.trustedProxyCidrsEnv` | the service's own variable (e.g. `BGOW_WP_TRUSTED_PROXY_CIDRS`, `BGOW_PID_TRUSTED_PROXY_CIDRS`) set to `global.ingress.trustedProxyCidrs` joined with `,`. Rendering fails when the service is exposed and the list is empty; `/0` is refused in production |
+| `services.<svc>.trustedProxyCidrsEnv` | Required on every `ingress.exposed` service. The named variable receives the comma-separated CIDRs of the direct ingress peers from `global.ingress.trustedProxyCidrs`. An enabled exposure requires a nonempty list. Production refuses `/0`. |
+
+Wallet Provider, PID Provider, Attestation Provider, Verifier and Operator Portal read
+`BGOW_WP_TRUSTED_PROXY_CIDRS`, `BGOW_PID_TRUSTED_PROXY_CIDRS`,
+`BGOW_ATTEST_TRUSTED_PROXY_CIDRS`, `BGOW_VERIFIER_TRUSTED_PROXY_CIDRS` and
+`OPERATOR_TRUSTED_PROXY_CIDRS`, respectively. The other exposed entries declare the same
+chart contract. Catalogue, Status Service and RP Registry currently do not consume the list.
+Trust Publication's optional refresh proxy and Selfcare's optional ingress CIDR have separate,
+single-peer runtime configuration.
+
+The PID Provider environment Secret includes `BGOW_PID_IDENTITY_MODE`.
+The Validation Service environment Secret includes `BGOW_VAL_EHIC_SIGNER_SPKI_FILES`,
+a comma-separated list of mounted EHIC signer public-key files. Provision the accompanying
+issuer and trust inputs before enabling EHIC validation.
+`BGOW_CATALOGUE_ALLOW_NON_LOOPBACK`, `BGOW_PREG_ALLOW_NON_LOOPBACK` and
+`BGOW_INCIDENT_ALLOW_NON_LOOPBACK` default to `false`. Set the relevant flag to `true`
+with a non-loopback bind address only when the authenticated TLS edge is in place.
 
 Platform variables are always set:
 
@@ -75,7 +91,12 @@ Platform variables are always set:
 | pid-provider | **pending** | Deployment | issuer keys arrive as raw PKCS#8/DER env material, not HSM/OPS-KEYS custody |
 | attestation-provider | **pending** | Deployment | listener binds loopback only; edge TLS comes from inline DER env |
 | status-service | **pending** | Deployment | `ProductionStatusRuntime.load()` refuses to compose a production runtime |
-| validation-service, verifier, catalogue, provider-registry, wallet-unit-services, incident-orchestration | **pending** | n/a | no deployable service main in the current tree |
+| validation-service | **pending** | Deployment | Needs a pinned image, authenticated TLS edge and mounted issuer trust material |
+| verifier | **pending** | Deployment | Needs a pinned image, co-located TLS edge for the loopback launcher, RP access credentials and issuer trust |
+| catalogue | **pending** | Deployment | Needs a pinned image, authenticated TLS edge, mounted signed catalogue and verification keys |
+| provider-registry | **pending** | Deployment | Needs a pinned image, authenticated TLS edge and the catalogue connector credentials and trust material |
+| incident-orchestration | **pending** | Deployment | Needs a pinned image, authenticated TLS edge, workload credentials and durable incident state |
+| wallet-unit-services | **pending** | n/a | No deployable service launcher |
 
 `ops-keys` and `wallet-provider` are `productionReady: false` (and `enabled: false` in
 `values-production.yaml`) until every one of these prerequisites holds:
@@ -153,8 +174,14 @@ these services horizontally: a second writer would fork the log.
   User: the `<fullname>-<svc>-hsm-pin` Secret holds `<cu>:<password>`.
   - The chart renders the SDK 5 `cloudhsm-pkcs11.cfg` from `global.hsm.endpoints` for the main
     cluster, or from `global.hsm.witness.endpoints` for witness-service.
-  - witness-service must use `hsmCluster: witness`, and no other service may. Its egress is
-    limited to `global.hsm.witness.clusterCidrs`: the witness ENI `/32`s in production.
+  - `witness-service` uses `hsmCluster: witness`. Set `global.hsm.witness.clusterCidrs` to
+    the witness ENI `/32`s from Terraform and `global.hsm.witness.podSecurityGroupId` to
+    `witness_pod_security_group_id`. The chart's EKS SecurityGroupPolicy binds the dedicated
+    group to the witness pods. On a new release, install with `services.witness-service.enabled=false`
+    and the group ID populated so the policy exists before the first witness pod is admitted.
+    Enable the witness in the next Helm upgrade.
+    The node SG permits transport to the dedicated witness subnet CIDRs. CloudHSM ingress
+    and witness pod egress require the paired witness security groups. [EKS Security Groups per Pod](https://docs.aws.amazon.com/eks/latest/best-practices/sgpp.html)
 - **`partitioned`** (Luna/Utimaco/Entrust). `slotListIndex = hsmSlots[].slotIndex`, which
   must be in `0..8`, and one partition cannot map to two slot names.
 

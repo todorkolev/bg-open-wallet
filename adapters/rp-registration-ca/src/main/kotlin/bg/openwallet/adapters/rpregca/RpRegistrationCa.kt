@@ -98,6 +98,8 @@ private const val MIN_RSA_KEY_BITS = 3072
 private const val MAX_VALIDITY_DAYS = 365L
 private val MAX_REVOCATION_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
 private const val MAX_CSR_DER_BYTES = 32 * 1024
+private const val MAX_REGISTRATION_LIST_ENTRIES = 64
+private const val MAX_REGISTRATION_ENTRY_LENGTH = 256
 private const val DEFAULT_CRL_DISTRIBUTION_POINT = "https://ca.rpreg.bg-open-wallet.eu/wrprc/crl.der"
 
 private val APPROVED_PSS_HASH_LENGTHS = mapOf(
@@ -456,7 +458,7 @@ class RpRegistrationCa(
     @Synchronized
     fun issueRegistrationCertificate(request: RpRegistrationRequest): IssuedWrprc {
         val now = clock().truncatedTo(ChronoUnit.SECONDS)
-        validateRequestFields(request)
+        val (entitlements, intendedUses) = validateRequestFields(request)
         var result: IssuedWrprc? = null
         mutateState { state ->
             val csr = parseAndVerifyCsr(request.pkcs10CsrDer)
@@ -540,8 +542,8 @@ class RpRegistrationCa(
                 false,
                 encodeWrprcEntitlementsExtension(
                     rpIdentifier = request.rpIdentifier,
-                    entitlements = request.entitlements,
-                    intendedUses = request.intendedUses,
+                    entitlements = entitlements,
+                    intendedUses = intendedUses,
                 ),
             )
 
@@ -555,8 +557,8 @@ class RpRegistrationCa(
                 rpIdentifier = request.rpIdentifier,
                 legalName = request.legalName,
                 countryCode = request.countryCode,
-                entitlements = request.entitlements.toList(),
-                intendedUses = request.intendedUses.toList(),
+                entitlements = entitlements,
+                intendedUses = intendedUses,
                 notBefore = cert.notBefore.toInstant(),
                 notAfter = cert.notAfter.toInstant(),
                 certificateSha256Hex = sha256Hex(der),
@@ -642,7 +644,7 @@ class RpRegistrationCa(
         return crl
     }
 
-    private fun validateRequestFields(request: RpRegistrationRequest) {
+    private fun validateRequestFields(request: RpRegistrationRequest): Pair<List<String>, List<String>> {
         if (!request.rpIdentifier.matches(RP_ID_PATTERN)) {
             throw RpRegistrationCaException(
                 RpCaRefusal.INVALID_REQUEST,
@@ -663,24 +665,35 @@ class RpRegistrationCa(
                 "invalid ISO 3166-1 alpha-2 country code: ${request.countryCode}",
             )
         }
-        if (request.entitlements.isEmpty() || request.entitlements.any(String::isBlank)) {
-            throw RpRegistrationCaException(
-                RpCaRefusal.EMPTY_ENTITLEMENTS,
-                "WRPRC request must include at least one non-blank entitlement",
-            )
-        }
-        if (request.intendedUses.isEmpty() || request.intendedUses.any(String::isBlank)) {
-            throw RpRegistrationCaException(
-                RpCaRefusal.EMPTY_INTENDED_USES,
-                "WRPRC request must include at least one non-blank intendedUse",
-            )
-        }
+        val entitlements = validatedRegistrationList(request.entitlements, "entitlements", RpCaRefusal.EMPTY_ENTITLEMENTS)
+        val intendedUses = validatedRegistrationList(request.intendedUses, "intendedUses", RpCaRefusal.EMPTY_INTENDED_USES)
         if (request.validityDays !in 1L..MAX_VALIDITY_DAYS) {
             throw RpRegistrationCaException(
                 RpCaRefusal.INVALID_VALIDITY_PERIOD,
                 "validityDays must be within 1..$MAX_VALIDITY_DAYS",
             )
         }
+        return entitlements to intendedUses
+    }
+
+    private fun validatedRegistrationList(values: List<String>, field: String, emptyRefusal: RpCaRefusal): List<String> {
+        val entries = values.take(MAX_REGISTRATION_LIST_ENTRIES + 1)
+        if (entries.size > MAX_REGISTRATION_LIST_ENTRIES) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.INVALID_REQUEST,
+                "$field must have at most $MAX_REGISTRATION_LIST_ENTRIES entries",
+            )
+        }
+        if (entries.any { it.length > MAX_REGISTRATION_ENTRY_LENGTH || it.any(Char::isISOControl) }) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.INVALID_REQUEST,
+                "$field entries must have at most $MAX_REGISTRATION_ENTRY_LENGTH characters and no control characters",
+            )
+        }
+        if (entries.isEmpty() || entries.any(String::isBlank)) {
+            throw RpRegistrationCaException(emptyRefusal, "$field must have at least one entry and no blank entries")
+        }
+        return entries
     }
 
     private fun parseAndVerifyCsr(csrDer: ByteArray): PKCS10CertificationRequest {

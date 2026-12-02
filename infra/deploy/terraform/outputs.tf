@@ -1,3 +1,12 @@
+output "service_ipv4_cidr" {
+  value = module.kubernetes.service_ipv4_cidr
+}
+
+output "witness_pod_security_group_id" {
+  description = "Set global.hsm.witness.podSecurityGroupId in the production chart."
+  value       = module.network.witness_pod_security_group_id
+}
+
 output "vpc_id" {
   description = "Isolated sovereign VPC identifier."
   value       = module.network.vpc_id

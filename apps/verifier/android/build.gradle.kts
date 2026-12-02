@@ -17,13 +17,6 @@ val allowMissingTrustAnchors = providers.gradleProperty("bgowAllowMissingTrustAn
     .map { it.equals("true", ignoreCase = true) || it == "1" }
     .orElse(false)
 
-val verifierTrustListUrl = providers.gradleProperty("bgowVerifierTrustListUrl").map { value ->
-    require(value.isEmpty() || value.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?"))) {
-        "bgowVerifierTrustListUrl must be an HTTPS URL."
-    }
-    value
-}.orElse("https://trust.bg-open-wallet.bg/lote/verifier-iaca-trust-list.jws")
-
 val runSuffix = providers.gradleProperty("bgowRunSuffix")
 val verifierApplicationId = runSuffix.map { suffix ->
     require(suffix.matches(Regex("[0-9a-f]{32}"))) {
@@ -43,7 +36,6 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-        buildConfigField("String", "TRUST_LIST_URL", "\"${verifierTrustListUrl.get()}\"")
     }
 
     buildFeatures {
@@ -70,7 +62,7 @@ androidComponents {
         val provision = tasks.register<ProvisionTrustAssets>("provision${variant.name.replaceFirstChar(Char::uppercase)}TrustAssets") {
             sourcePath.set(trustAnchorsDir)
             packagePath.set("bg/openwallet/verifier/proximity")
-            fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64"))
+            fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", "status-lists.jws"))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
         }
         variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)

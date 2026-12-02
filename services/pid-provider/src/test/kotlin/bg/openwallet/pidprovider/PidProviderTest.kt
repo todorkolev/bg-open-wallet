@@ -425,6 +425,7 @@ private class Fixture(
     runtimeCleanup: ((KeyPair, Clock) -> WalletCleanupCounterpart)? = null,
     private val extendedScopes: Set<ExtendedCredentialScope> = emptySet(),
     pidSourceOverride: ((Clock) -> CanonicalPidSource)? = null,
+    epochTerminalizationKey: KeyPair? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -533,7 +534,8 @@ private class Fixture(
             unitInvalidationAuthority = invalidationAuthority,
             poaReleaseDelay = poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
-            extendedScopes = extendedScopes,
+            extendedScopes = extendedScopes, redirectUris = pidRedirectUris(runtimeEnvironment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
+            epochTerminalizationKey = epochTerminalizationKey,
         )
     }
     val http = HttpContractHarness(service)
@@ -893,6 +895,7 @@ internal fun attestationCertificates(
     label: String = "WIA",
     leafKey: KeyPair = ecKey(),
     leafIsCa: Boolean = false,
+    loopbackTls: Boolean = false,
 ): AttestationCertFixture {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = issuer?.rootKey ?: ecKey()
@@ -905,7 +908,14 @@ internal fun attestationCertificates(
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
     val leaf = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(rootName, BigInteger(128, SecureRandom()).setBit(127), Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(30 * 24 * 3600L)), leafName, leafKey.public)
-            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(leafIsCa)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(leafIsCa))
+                addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+                if (loopbackTls) addExtension(Extension.subjectAlternativeName, false,
+                    org.bouncycastle.asn1.x509.GeneralNames(
+                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1"),
+                    ))
+            }
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
     leaf.verify(root.publicKey)
     return AttestationCertFixture(rootKey, root, leafKey, leaf)
@@ -3219,6 +3229,14 @@ private fun testMdocContract() {
     val issuer = MdocIssuer(f.certs.material, f.clock)
     expectReason(FailureReason.SIGNER_UNAVAILABLE) { issuer.issue(canonicalRecord("expired-signer", f.now), jwk(ecKey()),
         StatusReference(1, canonicalStatusUri(BaselineOracle.mdocStatusTemplate, f.runId)), f.certs.ds.notAfter.toInstant().plusSeconds(1)) }
+    val source = canonicalRecord("source-validity", f.now)
+    fun withValidity(end: Instant) = CanonicalPidRecord(source.sourceId, source.retrievedAt, source.validFrom,
+        source.validUntil, source.matchResult, source.claims, source.provenance, end)
+    val status = StatusReference(1, canonicalStatusUri(BaselineOracle.mdocStatusTemplate, f.runId))
+    val end = f.now.plusSeconds(60)
+    val bounded = issuer.issue(withValidity(end), jwk(ecKey()), status, f.now)
+    check(msoInstant(decodeMdoc(bounded.bytes()).mso, "validUntil") == end)
+    expectReason(FailureReason.WRONG_TIME) { issuer.issue(withValidity(f.now), jwk(ecKey()), status, f.now) }
     check(MdocIssuer::class.java.methods.none { it.name.contains("replace", ignoreCase = true) })
     println("PROOF mdoc-contract real_cbor=true real_cose=true wire=${BaselineOracle.msoWireFormat} mso=${BaselineOracle.msoVersion} digest=${BaselineOracle.digestAlgorithm} curve=${BaselineOracle.deviceKeyCurve} random=${BaselineOracle.randomBytes} deterministic_ids=true tag24=true es256=true x5chain_leaf=1 direct_iaca=true crl_fresh=true compromise=fail_closed expiry=fail_closed replacement_route=absent")
 }
@@ -3640,6 +3658,51 @@ private fun testPoaTrueGrantFamily() {
     expectReason(FailureReason.CONFLICT) { f.http.poaGrant(conflict) }
     check(f.sourceLookups == 1)
     println("PROOF poa-true-grant-family transport=http predicate=issuance-stored-no-lookup refresh=dedicated-rotating grant=one-time-private replay=byte-identical oracle=canonical-profile-values-and-test-recomputed-rfc8785-sha256")
+}
+
+private fun testEpochTerminalizationWire() {
+    val signer = ecKey()
+    val f = Fixture(epochTerminalizationKey = signer)
+    val epoch = activePoaEpoch(f)
+    val grantResponse = f.http.poaGrant(poaGrantRequest(f, epoch).first)
+    val grant = Jose.decodeProjectWire(
+        JSON.readTree(oracleUnpad(grantResponse, BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString(),
+    ).payload
+    val token = Jose.decodeProjectWire(epoch.accessToken).payload
+    val command = JSON.createObjectNode().put("access_token_jti", token["jti"].asString())
+        .put("epoch_id", token["epoch_id"].asString()).put("grant_jti", grant["jti"].asString())
+        .put("ka_sha256", grant["ka_sha256"].asString()).put("profile_id", BaselineOracle.poaProfileId)
+        .put("run_id", f.runId).put("wia_sha256", grant["wia_sha256"].asString())
+    val path = "/internal/v1/poa/epoch-terminalization"
+    val bearer = "status-terminalization-test-token"
+    val headers = mapOf("Content-Type" to "application/json")
+    HttpContractHarness(f.service, terminalizationBearer = bearer).use { http ->
+        expectReason(FailureReason.WRONG_ATH) { http.exchange("POST", path, Jcs.encode(command), headers) }
+        val authenticated = headers + ("Authorization" to "Bearer $bearer")
+        expectReason(FailureReason.WRONG_BODY) {
+            http.exchange("POST", path, Jcs.encode(command.deepCopy().put("ka_sha256", "0".repeat(64))), authenticated)
+        }
+        check(f.service.storeView(epoch.flow.issuanceId).poaFamilyState == PoaFamilyState.ACTIVE)
+        val json = JSON.readTree(http.exchange("POST", path, Jcs.encode(command), authenticated).body())
+        val digest = sha256Hex(Jcs.encode(command))
+        check(json["command_digest"].asString() == digest)
+        check(Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initVerify(signer.public)
+            update(digest.toByteArray(Charsets.US_ASCII))
+            verify(B64D.decode(json["signature"].asString()))
+        })
+        val terminal = f.service.storeView(epoch.flow.issuanceId)
+        check(terminal.poaAccessToken == null && terminal.poaGrantJti == null)
+        check(terminal.poaFamilyState == PoaFamilyState.ACTIVE)
+        val newWiaKey = ecKey()
+        val endpoint = f.service.oauthEndpoint(f.runId, "token")
+        val renewed = f.service.refreshPoa(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId,
+            epoch.rotatedRefreshToken, BaselineOracle.proofOfAgeScope, f.wia(newWiaKey, f.runId), f.wiaPop(newWiaKey, endpoint),
+            f.dpop(epoch.flow.poaDpop, endpoint)))
+        check(Jose.decodeProjectWire(renewed.accessToken).payload["epoch_id"].asString() == "2")
+        val replay = JSON.readTree(http.exchange("POST", path, Jcs.encode(command), authenticated).body())
+        check(replay["command_digest"] == json["command_digest"] && replay["committed_at"] == json["committed_at"])
+    }
 }
 
 private fun testPoaFractionalClockGrant() {
@@ -4419,6 +4482,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "extended-scope-token-contract" to ::testExtendedScopeTokenContract,
     "extended-scope-allowlist" to ::testExtendedScopeAllowlist,
     "issuer-metadata-batch-advertisement" to ::testIssuerMetadataBatchAdvertisement,
+    "poa-epoch-terminalization-wire" to ::testEpochTerminalizationWire,
+    "eauth-browser-mobile-pid-batch" to ::testEAuthBrowserMobilePidBatch,
     "eauth-regix-configuration-fail-fast" to ::testEAuthRegiXConfigurationFailFast,
     "eauth-regix-record-translation" to ::testEAuthRegiXRecordTranslation,
     "eauth-regix-adapter-bridges" to ::testEAuthRegiXAdapterBridges,
@@ -5094,7 +5159,7 @@ private fun testIssuerMetadataBatchAdvertisement() {
 private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {
     val idp = attestationCertificates(now, label = "eAuth IdP")
     val regixClient = attestationCertificates(now, label = "RegiX Client")
-    val regixServer = attestationCertificates(now, label = "RegiX Server")
+    val regixServer = attestationCertificates(now, label = "RegiX Server", loopbackTls = true)
     val resultSigner = attestationCertificates(now, label = "RegiX Result")
     val serviceProvider = attestationCertificates(now, label = "eAuth SP")
     private val password = "changeit-${now.epochSecond}"
@@ -5118,7 +5183,7 @@ private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {
         values[EAuthRegiXConfiguration.SUBJECT_PSEUDONYM_KEY_FILE] = secret("pseudonym.key", ByteArray(32) { (it * 7 + 1).toByte() }).toString()
         // L1: settings of the real adapter bridges.
         values[EAuthRegiXAdapterEnvironment.SP_ENTITY_ID] = "https://pid.bgow.invalid/saml"
-        values[EAuthRegiXAdapterEnvironment.ACS_URL] = "https://pid.bgow.invalid/saml/acs"
+        values[EAuthRegiXAdapterEnvironment.ACS_URL] = "https://pid.bgow.invalid/eauth/acs"
         values[EAuthRegiXAdapterEnvironment.SERVICE_OID] = "2.16.100.1.1.1.1.1"
         values[EAuthRegiXAdapterEnvironment.PROVIDER_OID] = "2.16.100.1.1.1.1.2"
         values[EAuthRegiXAdapterEnvironment.SP_KEYSTORE] = keyStore("sp.p12") {
@@ -5132,10 +5197,118 @@ private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {
         values[EAuthRegiXAdapterEnvironment.LAW_REASON] = "Synthetic PID issuance"
     }
 
+    fun <T> withGraoRegistry(egn: String, run: (RegiXPersonRegistry, AtomicInteger) -> T): T {
+        val serverKeys = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setKeyEntry("server", regixServer.leafKey.private, password.toCharArray(), arrayOf(regixServer.leaf, regixServer.root))
+        }
+        val serverTrust = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("client", regixClient.root)
+        }
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(serverKeys, password.toCharArray()) }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(serverTrust) }
+        val tls = SSLContext.getInstance("TLSv1.3").apply { init(keys.keyManagers, trust.trustManagers, null) }
+        val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = AtomicInteger()
+        server.httpsConfigurator = object : HttpsConfigurator(tls) {
+            override fun configure(params: com.sun.net.httpserver.HttpsParameters) {
+                params.setSSLParameters(sslContext.defaultSSLParameters.apply { needClientAuth = true })
+            }
+        }
+        val path = "/RegiX/RegiXEntryPoint.svc/basic"
+        server.createContext(path) { exchange ->
+            try {
+                check((exchange as com.sun.net.httpserver.HttpsExchange).sslSession.peerCertificates.first() == regixClient.leaf)
+                val response = graoResponse(exchange.requestBody.readNBytes(65_537), egn)
+                requests.incrementAndGet()
+                exchange.responseHeaders.set("Content-Type", "text/xml; charset=utf-8")
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.write(response)
+            } finally {
+                exchange.close()
+            }
+        }
+        server.start()
+        try {
+            val client = bg.openwallet.adapters.authenticsources.RegiXAuthenticSourceAdapter(
+                bg.openwallet.adapters.authenticsources.RegiXConfig(
+                    "https://127.0.0.1:${server.address.port}$path", "2.16.100.1.1.1", "Fixture administration",
+                    "urn:bgow:pid:test", "pid-test-worker", configuration(Clock.fixed(now, ZoneOffset.UTC)).regixSslContext,
+                    allowLoopbackTlsForTest = true, resultSignerTrustAnchors = listOf(resultSigner.root),
+                ),
+            )
+            return RegiXGraoPersonRegistry(client, client.defaultCallContext("Synthetic test lookup")).use { run(it, requests) }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun graoResponse(request: ByteArray, egn: String): ByteArray {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val soap = factory.newDocumentBuilder().parse(request.inputStream())
+        val argument = soap.getElementsByTagNameNS("http://tempuri.org/", "Argument").item(0)
+        val argumentElement = (0 until argument.childNodes.length).map(argument.childNodes::item).filterIsInstance<org.w3c.dom.Element>().single()
+        check(argumentElement.textContent.trim() == egn)
+        val echo = serializeXml(argumentElement, omitDeclaration = true).toString(Charsets.UTF_8)
+        val result = factory.newDocumentBuilder().parse("""
+            <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>
+              <ExecuteSynchronousResponse xmlns="http://tempuri.org/"><ExecuteSynchronousResult><IsReady>true</IsReady>
+                <Data id="data-1"><Request id="request-1">$echo</Request><Response id="response-1">
+                  <PersonDataResponse xmlns="http://egov.bg/RegiX/GRAO/NBD/PersonDataResponse">
+                    <PersonNames><FirstName xmlns="http://egov.bg/RegiX/GRAO/NBD">ИВАН</FirstName>
+                      <SurName xmlns="http://egov.bg/RegiX/GRAO/NBD">ПЕТРОВ</SurName>
+                      <FamilyName xmlns="http://egov.bg/RegiX/GRAO/NBD">ИВАНОВ</FamilyName></PersonNames>
+                    <EGN>$egn</EGN><BirthDate>1990-02-03</BirthDate><PlaceBirth>гр. София</PlaceBirth>
+                    <Nationality><NationalityCode xmlns="http://egov.bg/RegiX/GRAO/NBD">100</NationalityCode>
+                      <NationalityName xmlns="http://egov.bg/RegiX/GRAO/NBD">България</NationalityName></Nationality>
+                  </PersonDataResponse>
+                </Response></Data><HasError>false</HasError>
+              </ExecuteSynchronousResult></ExecuteSynchronousResponse>
+            </s:Body></s:Envelope>
+        """.trimIndent().byteInputStream())
+        val data = result.getElementsByTagNameNS("http://tempuri.org/", "Data").item(0) as org.w3c.dom.Element
+        data.setIdAttribute("id", true)
+        val signature = javax.xml.crypto.dsig.XMLSignatureFactory.getInstance("DOM")
+        val noTransformParams: javax.xml.crypto.dsig.spec.TransformParameterSpec? = null
+        val reference = signature.newReference("#data-1",
+            signature.newDigestMethod(javax.xml.crypto.dsig.DigestMethod.SHA256, null),
+            listOf(signature.newTransform(javax.xml.crypto.dsig.CanonicalizationMethod.EXCLUSIVE, noTransformParams)), null, null)
+        val info = signature.newSignedInfo(
+            signature.newCanonicalizationMethod(javax.xml.crypto.dsig.CanonicalizationMethod.EXCLUSIVE,
+                null as javax.xml.crypto.dsig.spec.C14NMethodParameterSpec?),
+            signature.newSignatureMethod(javax.xml.crypto.dsig.SignatureMethod.ECDSA_SHA256, null), listOf(reference),
+        )
+        val keyInfoFactory = signature.keyInfoFactory
+        val keyInfo = keyInfoFactory.newKeyInfo(listOf(keyInfoFactory.newX509Data(listOf(resultSigner.leaf))))
+        signature.newXMLSignature(info, keyInfo).sign(javax.xml.crypto.dsig.dom.DOMSignContext(
+            resultSigner.leafKey.private, data.parentNode, data.nextSibling,
+        ))
+        return serializeXml(result, omitDeclaration = false)
+    }
+
+    private fun serializeXml(node: org.w3c.dom.Node, omitDeclaration: Boolean): ByteArray =
+        java.io.ByteArrayOutputStream().use { output ->
+            javax.xml.transform.TransformerFactory.newInstance().newTransformer().apply {
+                setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION, if (omitDeclaration) "yes" else "no")
+            }.transform(javax.xml.transform.dom.DOMSource(node), javax.xml.transform.stream.StreamResult(output))
+            output.toByteArray()
+        }
+
     /** Signed metadata (enveloped exc-c14n, ECDSA-SHA256) as the eAuth IdP publishes it. */
     fun writeSignedMetadata(name: String, key: PrivateKey = idp.leafKey.private): Path {
+        val document = signedDocument(Files.readString(writeMetadata("unsigned-$name", idp.leaf)), key)
+        return directory.resolve(name).also { path ->
+            Files.newOutputStream(path).use { out ->
+                javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+                    .transform(javax.xml.transform.dom.DOMSource(document), javax.xml.transform.stream.StreamResult(out))
+            }
+        }
+    }
+
+    private fun signedDocument(xml: String, key: PrivateKey): org.w3c.dom.Document {
         val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(Files.readAllBytes(writeMetadata("unsigned-$name", idp.leaf)).inputStream())
+            .newDocumentBuilder().parse(xml.byteInputStream())
         val root = document.documentElement
         root.setIdAttribute("ID", true)
         val factory = javax.xml.crypto.dsig.XMLSignatureFactory.getInstance("DOM")
@@ -5150,11 +5323,44 @@ private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {
             factory.newSignatureMethod(javax.xml.crypto.dsig.SignatureMethod.ECDSA_SHA256, null), listOf(reference))
         factory.newXMLSignature(signedInfo, null)
             .sign(javax.xml.crypto.dsig.dom.DOMSignContext(key, root, root.firstChild))
-        return directory.resolve(name).also { path ->
-            Files.newOutputStream(path).use { out ->
-                javax.xml.transform.TransformerFactory.newInstance().newTransformer()
-                    .transform(javax.xml.transform.dom.DOMSource(document), javax.xml.transform.stream.StreamResult(out))
-            }
+        return document
+    }
+
+    fun signedResponse(inResponseTo: String, egn: String): ByteArray {
+        val recipient = values.getValue(EAuthRegiXAdapterEnvironment.ACS_URL)
+        val audience = values.getValue(EAuthRegiXAdapterEnvironment.SP_ENTITY_ID)
+        val issuer = "https://eauth.egov.bg/idp"
+        val expiry = now.plusSeconds(240)
+        val response = signedDocument("""
+            <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+                ID="_response_fixture" Version="2.0" IssueInstant="$now" InResponseTo="$inResponseTo" Destination="$recipient">
+              <saml:Issuer>$issuer</saml:Issuer>
+              <samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+              <saml:Assertion ID="_assertion_fixture" Version="2.0" IssueInstant="$now">
+                <saml:Issuer>$issuer</saml:Issuer>
+                <saml:Subject><saml:NameID>PNOBG-$egn</saml:NameID>
+                  <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
+                    <saml:SubjectConfirmationData Recipient="$recipient" NotOnOrAfter="$expiry" InResponseTo="$inResponseTo"/>
+                  </saml:SubjectConfirmation>
+                </saml:Subject>
+                <saml:Conditions NotBefore="${now.minusSeconds(30)}" NotOnOrAfter="$expiry">
+                  <saml:AudienceRestriction><saml:Audience>$audience</saml:Audience></saml:AudienceRestriction>
+                </saml:Conditions>
+                <saml:AuthnStatement AuthnInstant="${now.minusSeconds(5)}">
+                  <saml:AuthnContext><saml:AuthnContextClassRef>http://eidas.europa.eu/LoA/high</saml:AuthnContextClassRef></saml:AuthnContext>
+                </saml:AuthnStatement>
+                <saml:AttributeStatement>
+                  <saml:Attribute Name="urn:egov:bg:eauth:2.0:attributes:personIdentifier"><saml:AttributeValue>PNOBG-$egn</saml:AttributeValue></saml:Attribute>
+                  <saml:Attribute Name="urn:egov:bg:eauth:2.0:attributes:personName"><saml:AttributeValue>ИВАН ПЕТРОВ ИВАНОВ</saml:AttributeValue></saml:Attribute>
+                  <saml:Attribute Name="urn:egov:bg:eauth:2.0:attributes:dateOfBirth"><saml:AttributeValue>1990-02-03</saml:AttributeValue></saml:Attribute>
+                </saml:AttributeStatement>
+              </saml:Assertion>
+            </samlp:Response>
+        """.trimIndent(), idp.leafKey.private)
+        return java.io.ByteArrayOutputStream().use { output ->
+            javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+                .transform(javax.xml.transform.dom.DOMSource(response), javax.xml.transform.stream.StreamResult(output))
+            output.toByteArray()
         }
     }
 
@@ -5192,6 +5398,84 @@ private fun withEAuthRegiXEnvironment(now: Instant, block: (EAuthRegiXEnvironmen
     }
 }
 
+private fun testEAuthBrowserMobilePidBatch() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val egn = validEgn("900203123")
+    val callback = "https://wallet.bg-open-wallet.bg/oauth2/ios/callback"
+    val redirectSetting = "BGOW_PID_ALLOWED_REDIRECT_URIS"
+    val invalidRedirect = runCatching { pidRedirectUris("http://wallet.example/callback") }.exceptionOrNull()
+    check(invalidRedirect is IllegalArgumentException && redirectSetting in invalidRedirect.message.orEmpty())
+    withEAuthRegiXEnvironment(now) { env ->
+        env.withGraoRegistry(egn) { registry, lookups ->
+            val fixture = Fixture(initialNow = now, runtimeEnvironment = mapOf(redirectSetting to callback),
+                pidSourceOverride = { clock ->
+                    val configuration = env.configuration(clock)
+                    val adapters = configuredEAuthRegiXBridges(env.values, configuration, clock)
+                    (adapters.registry as RegiXGraoPersonRegistry).close()
+                    EAuthRegiXPidSource(configuration, EAuthRegiXBridges(adapters.identities, registry), clock)
+                })
+            val runId = fixture.runId
+            val http = fixture.http
+            val wiaKey = ecKey()
+            val dpopKey = ecKey()
+            val wia = fixture.wia(wiaKey, runId)
+            val verifier = B64.encodeToString(ByteArray(32) { 0x17 })
+            val state = B64.encodeToString(ByteArray(32) { 0x31 })
+            val parEndpoint = fixture.service.oauthEndpoint(runId, "par")
+            val par = http.parExtended(ParCommand(runId, "unused", parEndpoint, wia, fixture.wiaPop(wiaKey, parEndpoint),
+                jwk(dpopKey).thumbprint(), "", "", listOf(PID_MDOC_BATCH_SCOPE), codeChallenge = sha256B64(verifier),
+                redirectUri = callback, stateValue = state))
+            val authorize = fixture.service.oauthEndpoint(runId, "authorize")
+            val query = http.form(linkedMapOf("client_id" to BaselineOracle.clientId, "request_uri" to par.requestUri))
+            val start = http.exchange("GET", "${URI(authorize).path}?${String(query, Charsets.US_ASCII)}", null, effectiveEndpoint = authorize)
+            check(start.statusCode() == 200)
+            val html = String(start.body(), Charsets.UTF_8)
+            fun hidden(name: String): String = checkNotNull(Regex("""name="$name" value="([^"]+)"""").find(html)).groupValues[1]
+            val authn = Base64.getDecoder().decode(hidden("SAMLRequest")).toString(Charsets.UTF_8)
+            val requestId = checkNotNull(Regex(""" ID="([^"]+)"""").find(authn)).groupValues[1]
+            check("Signature" in authn && lookups.get() == 0)
+            val cookie = start.headers().firstValue("Set-Cookie").orElseThrow().substringBefore(';')
+            val acs = env.values.getValue(EAuthRegiXAdapterEnvironment.ACS_URL)
+            val response = http.form(linkedMapOf("RelayState" to hidden("RelayState"),
+                "SAMLResponse" to Base64.getEncoder().encodeToString(env.signedResponse(requestId, egn))))
+            val formHeader = mapOf("Content-Type" to "application/x-www-form-urlencoded")
+            expectReason(FailureReason.WRONG_HEADER) { http.exchange("POST", "/eauth/acs", response, formHeader, acs) }
+            val returned = http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
+            check(returned.statusCode() == 302)
+            val redirect = URI(returned.headers().firstValue("Location").orElseThrow())
+            check(redirect.toString().startsWith("$callback?") && "state=$state" in redirect.rawQuery && "iss=" in redirect.rawQuery)
+            val code = redirect.rawQuery.substringAfter("code=").substringBefore('&')
+            expectReason(FailureReason.MATCHING_INSUFFICIENT) {
+                http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
+            }
+            val tokenEndpoint = fixture.service.oauthEndpoint(runId, "token")
+            val tokenBody = http.form(linkedMapOf("grant_type" to "authorization_code", "code" to code,
+                "code_verifier" to verifier, "redirect_uri" to callback, "client_id" to BaselineOracle.clientId))
+            val tokenReply = http.exchange("POST", URI(tokenEndpoint).path, tokenBody, formHeader + mapOf(
+                "OAuth-Client-Attestation" to wia, "OAuth-Client-Attestation-PoP" to fixture.wiaPop(wiaKey, tokenEndpoint),
+                "DPoP" to fixture.dpop(dpopKey, tokenEndpoint),
+            ), tokenEndpoint)
+            val token = JSON.readTree(tokenReply.body())
+            check(lookups.get() == 1 && token["scope"].asString() == PID_MDOC_BATCH_SCOPE && token["token_type"].asString() == "DPoP")
+            val accessToken = token["access_token"].asString()
+            val target = ecKey()
+            val nonce = http.nonce(runId).nonce
+            val batchEndpoint = fixture.service.batchCredentialEndpoint(runId)
+            val batch = JSON.createObjectNode().put("credential_configuration_id", PID_MDOC_BATCH_SCOPE)
+                .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(fixture.credentialProof(target, nonce))))
+            val issuance = http.exchange("POST", URI(batchEndpoint).path, Jcs.encode(batch), mapOf(
+                "Content-Type" to "application/json", "Authorization" to "DPoP $accessToken",
+                "OAuth-Client-Attestation" to wia, "OAuth-Client-Attestation-PoP" to fixture.wiaPop(wiaKey, batchEndpoint),
+                "DPoP" to fixture.dpop(dpopKey, batchEndpoint, accessToken),
+            ), batchEndpoint)
+            check(issuance.statusCode() == 200)
+            val result = JSON.readTree(issuance.body())
+            check(result["issued_count"].asInt() == 1 && result["credentials"][0]["credential"].asString().isNotEmpty())
+            check(fixture.service.storeView(par.issuanceId).record?.claims?.containsKey("portrait") == false)
+        }
+    }
+}
+
 /** B-C1: EAUTH_REGIX refuses to start on any missing or malformed eAuth/RegiX configuration. */
 private fun testEAuthRegiXConfigurationFailFast() {
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
@@ -5200,6 +5484,27 @@ private fun testEAuthRegiXConfigurationFailFast() {
     check(PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "SYNTHETIC")) == PidIdentityMode.SYNTHETIC)
     check(PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX")) == PidIdentityMode.EAUTH_REGIX)
     expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "eauth_regix")) }
+    val production = mapOf("BGOW_ENVIRONMENT" to "PrOdUcTiOn")
+    expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(production) }
+    expectStartupRefusal(PidIdentityMode.ENVIRONMENT) {
+        PidIdentityMode.fromEnvironment(production + (PidIdentityMode.ENVIRONMENT to "SYNTHETIC"))
+    }
+    check(PidIdentityMode.fromEnvironment(production + (PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX")) == PidIdentityMode.EAUTH_REGIX)
+    for (mode in listOf(null, "SYNTHETIC")) {
+        val launcher = ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp", requireNotNull(System.getProperty("bgow.pid-provider.main-classpath")), "bg.openwallet.pidprovider.MainKt")
+            .redirectErrorStream(true)
+        launcher.environment()["BGOW_ENVIRONMENT"] = "PrOdUcTiOn"
+        if (mode == null) launcher.environment().remove(PidIdentityMode.ENVIRONMENT)
+        else launcher.environment()[PidIdentityMode.ENVIRONMENT] = mode
+        val child = launcher.start()
+        try {
+            check(child.waitFor(10, TimeUnit.SECONDS) && child.exitValue() != 0)
+            check(child.inputReader().readText().contains("Production requires BGOW_PID_IDENTITY_MODE=EAUTH_REGIX"))
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+    }
     val lineage = CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null)
     val synthetic = CanonicalPidSource { error("unused") }
     check(configuredNationalSource(emptyMap(), clock, lineage, null) { synthetic } === synthetic)
@@ -5277,7 +5582,7 @@ private fun testEAuthRegiXAdapterBridges() {
         try {
             check(resolver.verifiedIdentity("issuance-1") == null)
             val request = String(Base64.getDecoder().decode(resolver.authnRequest("issuance-1")), StandardCharsets.UTF_8)
-            check("https://pid.bgow.invalid/saml/acs" in request && "Signature" in request && "https://eauth.egov.bg/SingleSignOnService" in request)
+            check("https://pid.bgow.invalid/eauth/acs" in request && "Signature" in request && "https://eauth.egov.bg/SingleSignOnService" in request)
             // No outstanding request, an unsigned response and an expired request all leave no identity behind.
             expectReason(FailureReason.MATCHING_INSUFFICIENT) { resolver.accept("issuance-2", "<x/>") }
             val refused = try { resolver.accept("issuance-1", "<x/>"); false } catch (_: RuntimeException) { true }
@@ -5297,7 +5602,7 @@ private fun testEAuthRegiXAdapterBridges() {
         }
         fun refused(fragment: String, vararg changes: Pair<String, String>) =
             expectStartupRefusal(fragment) { configuredEAuthRegiXBridges(env.values + changes, configuration, clock) }
-        refused("BGOW_EAUTH_", EAuthRegiXAdapterEnvironment.ACS_URL to "http://pid.bgow.invalid/saml/acs")
+        refused(EAuthRegiXAdapterEnvironment.ACS_URL, EAuthRegiXAdapterEnvironment.ACS_URL to "http://pid.bgow.invalid/saml/acs")
         refused("METADATA_UNSIGNED", EAuthRegiXConfiguration.IDP_METADATA_FILE to env.writeMetadata("unsigned.xml", env.idp.leaf).toString())
         refused("METADATA_SIGNATURE_INVALID", EAuthRegiXConfiguration.IDP_METADATA_FILE to
             env.writeSignedMetadata("wrong-signer.xml", env.resultSigner.leafKey.private).toString())
@@ -5311,7 +5616,9 @@ private fun testEAuthRegiXAdapterBridges() {
         }
         // The deployed composition seam starts and runs on these bridges; without a verified identity it refuses, never synthesises.
         val f = Fixture(initialNow = now, deployedComposition = true, runtimeEnvironment = env.values)
-        expectReason(FailureReason.MATCHING_INSUFFICIENT) { f.issuePair() }
+        expectReason(FailureReason.MATCHING_INSUFFICIENT) {
+            f.service.authorize(f.runId, "request-without-eauth", BaselineOracle.clientId, "")
+        }
     }
     println("PROOF eauth-regix-bridges adapters=real injected_doubles=none missing_or_malformed=startup_refused")
 }
@@ -5438,7 +5745,6 @@ private fun testEAuthRegiXRecordTranslation() {
             FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(birthDate = LocalDate.of(1990, 3, 2)))),
             FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(deathDate = LocalDate.of(2020, 1, 1)))),
             FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(familyName = "Петров"))),
-            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(portrait = null))),
             FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(portrait = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)))),
             FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(nationalities = listOf("BGR")))),
             FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(nationalities = emptyList()))),

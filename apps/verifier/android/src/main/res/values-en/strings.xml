@@ -85,4 +85,7 @@
     <string name="radio_camera_permission">Grant camera access to read the QR code</string>
     <string name="radio_camera_unavailable">The camera is unavailable</string>
     <string name="radio_handover_detected">Wallet detected, establishing the session…</string>
+    <string name="setup_import_status">Import signed status lists</string>
+    <string name="setup_status_imported">Signed status lists imported</string>
+    <string name="setup_status_rejected">Status lists are invalid, untrusted or expired</string>
 </resources>

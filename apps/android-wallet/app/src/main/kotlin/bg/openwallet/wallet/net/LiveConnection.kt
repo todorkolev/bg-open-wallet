@@ -14,8 +14,8 @@ internal enum class LiveService { CATALOGUE, MEMBERSHIP, VERIFIER, PID, WALLET_P
 
 internal data class LiveSettings(
     val bases: Map<LiveService, String> = defaultLiveBases,
-    val runId: String = "",
-    val releaseSpki: String = "",
+    val runId: String = defaultLiveRunId,
+    val releaseSpki: String = defaultLiveReleaseSpki,
     val tlsRoot: String = "",
     /** Trusted ISO/IEC 18013-5 reader (RP access) roots, Base64 DER, one per line. Empty fails closed. */
     val readerRoots: String = "",

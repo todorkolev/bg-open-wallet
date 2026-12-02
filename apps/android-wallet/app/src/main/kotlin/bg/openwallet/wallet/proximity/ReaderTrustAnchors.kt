@@ -14,17 +14,21 @@ import java.util.Date
  * dropped. An empty result makes every proximity request fail closed (`READER_TRUST_UNCONFIGURED`).
  */
 object ReaderTrustAnchors {
-    private const val MAX_ROOTS = 8
+    private const val MAX_ROOTS = 64
+
+    class TooManyRoots : IllegalArgumentException("At most $MAX_ROOTS reader trust anchors are allowed")
 
     fun admit(configured: String, now: Instant = Instant.now()): List<X509Certificate> {
         val entries = configured.lineSequence()
             .map { line -> line.filterNot(Char::isWhitespace) }
             .filter { it.isNotEmpty() && !it.startsWith("-----") }
             .toList()
+        if (entries.size > MAX_ROOTS) throw TooManyRoots()
         return admitDer(entries.mapNotNull { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }, now)
     }
 
     fun admitDer(roots: List<ByteArray>, now: Instant = Instant.now()): List<X509Certificate> {
+        if (roots.size > MAX_ROOTS) throw TooManyRoots()
         val factory = CertificateFactory.getInstance("X.509")
         val at = Date.from(now)
         return roots.asSequence().mapNotNull { der ->
@@ -38,6 +42,6 @@ object ReaderTrustAnchors {
                 require(key.params.curve.field.fieldSize == 256)
                 cert
             }.getOrNull()
-        }.distinctBy { it.encoded.contentHashCode() }.take(MAX_ROOTS).toList()
+        }.distinct().toList()
     }
 }

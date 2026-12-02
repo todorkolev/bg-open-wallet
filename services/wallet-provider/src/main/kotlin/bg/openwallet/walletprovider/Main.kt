@@ -247,6 +247,14 @@ fun main() {
         pidCleanupWorkloadKey = environment["BGOW_WP_PID_CLEANUP_PUBLIC_KEY_X509"]?.let {
             publicKeyFromX509(Base64.getDecoder().decode(it))
         },
+        terminalizationBearer = environment["BGOW_WP_TERMINALIZATION_BEARER_TOKEN"]?.takeIf(String::isNotBlank),
+        mobileTrustList = environment["BGOW_WP_TRUST_LIST_JWS_FILE"]?.let { location ->
+            java.nio.file.Files.newInputStream(Path.of(location)).use { source ->
+                val bytes = source.readNBytes(MAX_MOBILE_TRUST_LIST_BYTES + 1)
+                require(bytes.size <= MAX_MOBILE_TRUST_LIST_BYTES) { "Wallet trust list file is too large" }
+                bytes.toString(Charsets.US_ASCII).trimEnd('\r', '\n')
+            }
+        },
         syntheticWireHighCompat = syntheticWireHighCompat,
         strictAssuranceRequired = !syntheticWireHighCompat,
     )

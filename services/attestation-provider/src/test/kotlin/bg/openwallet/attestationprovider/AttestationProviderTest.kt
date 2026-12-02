@@ -1890,6 +1890,12 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         store.bindNonce(nonce.value, "d".repeat(64))
         check(store.nonce(nonce.value)?.requestDigest == "d".repeat(64))
 
+        val marker = java.nio.file.attribute.FileTime.from(now.minusSeconds(30))
+        Files.setLastModifiedTime(path, marker)
+        store.bindNonce(nonce.value, "d".repeat(64))
+        check(store.nonce(nonce.value)?.requestDigest == "d".repeat(64))
+        check(Files.getLastModifiedTime(path) == marker) { "an identical nonce binding performed a durable rewrite" }
+
         // 2. beginAllocation
         val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId)
         obstruct { store.beginAllocation(intent) }

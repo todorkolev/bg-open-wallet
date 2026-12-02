@@ -3,6 +3,7 @@ import Foundation
 public enum WalletKeyPurpose: String, Sendable, CaseIterable {
     case unit
     case holder
+    case transport
     case signing = "sign"
 }
 
@@ -29,8 +30,8 @@ private func requireUnitKeyDigest(_ spki: Data, expected: String) throws {
     try requireContract(digest == expected, "hardware unit key binding mismatch")
 }
 
-/// Platform operations expose public material and signatures only. Every sign call
-/// must obtain fresh OS user presence for the specific hardware key.
+/// Platform operations expose public material and signatures only. The key purpose controls
+/// the hardware access policy for signing.
 public protocol SecureEnclaveKeyOperations: Sendable {
     func create(tag: String) throws -> Data
     func readPublicKey(tag: String) throws -> Data

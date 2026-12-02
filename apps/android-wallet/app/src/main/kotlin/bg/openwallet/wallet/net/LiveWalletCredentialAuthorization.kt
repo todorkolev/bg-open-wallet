@@ -1,5 +1,6 @@
 package bg.openwallet.wallet.net
 
+import bg.openwallet.wallet.BuildConfig
 import bg.openwallet.wallet.json
 import bg.openwallet.wallet.objectOf
 import java.net.URI
@@ -169,10 +170,7 @@ internal class LiveWalletCredentialAuthorization(
      * code is exchanged (PKCE verifier, DPoP proof, client attestation) for a DPoP access token.
      */
     suspend fun complete(callback: URI): Set<String> {
-        requireRefusal(
-            callback.scheme == redirectUri.scheme && callback.host == redirectUri.host &&
-                callback.port == redirectUri.port && callback.path == redirectUri.path,
-        )
+        requireRefusal(isAuthorizationCallback(callback, redirectUri))
         val query = parseQuery(callback.rawQuery ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED))
         val state = query["state"] ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         val request = synchronized(pending) { pending.remove(state) } ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
@@ -375,7 +373,7 @@ internal class LiveWalletCredentialAuthorization(
 /** The one place both product flavours build their production credential authorizer. */
 internal object LiveCredentialWiring {
     /** Claimed HTTPS redirect (App Link) for the OpenID4VCI authorization code. */
-    val REDIRECT_URI: URI = URI("https://wallet.bg-open-wallet.bg/oauth2/android/callback")
+    val REDIRECT_URI: URI = URI("https", BuildConfig.WALLET_DOMAIN, "/oauth2/android/callback", null)
 
     fun authorization(
         keys: LiveCredentialKeys,
@@ -399,3 +397,9 @@ internal object LiveCredentialWiring {
         }?.takeIf { transport.admits(it, it.host) }
     }.getOrNull()
 }
+
+
+/** Compare the registered redirect verbatim before reading any response parameters. */
+internal fun isAuthorizationCallback(callback: URI, redirect: URI = LiveCredentialWiring.REDIRECT_URI): Boolean =
+    callback.rawFragment == null && callback.rawQuery != null &&
+        callback.toASCIIString().substringBefore('?') == redirect.toASCIIString()

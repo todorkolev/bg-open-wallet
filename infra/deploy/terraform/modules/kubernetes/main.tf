@@ -30,6 +30,21 @@ variable "service_subnet_ids" {
   type = list(string)
 }
 
+variable "control_plane_subnet_ids" {
+  type = list(string)
+}
+
+variable "service_ipv4_cidr" {
+  description = "Pinned to the Kubernetes API ClusterIP allowed by the platform NetworkPolicies."
+  type        = string
+  default     = "172.20.0.0/16"
+
+  validation {
+    condition     = var.service_ipv4_cidr == "172.20.0.0/16"
+    error_message = "The platform NetworkPolicies require the 172.20.0.0/16 service CIDR."
+  }
+}
+
 variable "cluster_security_grp" {
   type = string
 }
@@ -110,6 +125,7 @@ resource "aws_kms_key" "node_ebs" {
   deletion_window_in_days = 30
   enable_key_rotation     = true
 
+  # Match the role by ARN condition so KMS can create the key before Auto Scaling creates the role.
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -123,11 +139,9 @@ resource "aws_kms_key" "node_ebs" {
         Resource = "*"
       },
       {
-        Sid    = "AllowAutoScalingServiceLinkedRoleUseOfKey"
-        Effect = "Allow"
-        Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
-        }
+        Sid       = "AllowAutoScalingServiceLinkedRoleUseOfKey"
+        Effect    = "Allow"
+        Principal = "*"
         Action = [
           "kms:Encrypt",
           "kms:Decrypt",
@@ -136,18 +150,24 @@ resource "aws_kms_key" "node_ebs" {
           "kms:DescribeKey"
         ]
         Resource = "*"
+        Condition = {
+          ArnEquals = {
+            "aws:PrincipalArn" = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+          }
+        }
       },
       {
-        Sid    = "AllowAutoScalingAttachmentOfPersistentResources"
-        Effect = "Allow"
-        Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
-        }
+        Sid       = "AllowAutoScalingAttachmentOfPersistentResources"
+        Effect    = "Allow"
+        Principal = "*"
         Action = [
           "kms:CreateGrant"
         ]
         Resource = "*"
         Condition = {
+          ArnEquals = {
+            "aws:PrincipalArn" = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+          }
           Bool = {
             "kms:GrantIsForAWSResource" = "true"
           }
@@ -234,6 +254,11 @@ resource "aws_iam_role_policy_attachment" "cluster_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
+resource "aws_iam_role_policy_attachment" "pod_resource_controller" {
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"
+  role       = aws_iam_role.cluster.name
+}
+
 resource "aws_iam_role" "nodes" {
   name = "${var.name_prefix}-k8s-node-role"
 
@@ -270,10 +295,18 @@ resource "aws_eks_cluster" "this" {
   role_arn = aws_iam_role.cluster.arn
 
   vpc_config {
-    subnet_ids              = var.service_subnet_ids
+    subnet_ids              = var.control_plane_subnet_ids
     security_group_ids      = [var.cluster_security_grp]
     endpoint_private_access = true
     endpoint_public_access  = false
+  }
+
+  kubernetes_network_config {
+    service_ipv4_cidr = var.service_ipv4_cidr
+  }
+
+  access_config {
+    authentication_mode = "API"
   }
 
   encryption_config {
@@ -293,6 +326,7 @@ resource "aws_eks_cluster" "this" {
 
   depends_on = [
     aws_iam_role_policy_attachment.cluster_policy,
+    aws_iam_role_policy_attachment.pod_resource_controller,
     aws_cloudwatch_log_group.cluster,
   ]
 }
@@ -349,7 +383,9 @@ resource "aws_eks_addon" "vpc_cni" {
   configuration_values = jsonencode({
     enableNetworkPolicy = "true"
     env = {
-      NETWORK_POLICY_ENFORCING_MODE = local.network_policy_enforcing_mode
+      NETWORK_POLICY_ENFORCING_MODE     = local.network_policy_enforcing_mode
+      ENABLE_POD_ENI                    = "true"
+      POD_SECURITY_GROUP_ENFORCING_MODE = "standard"
     }
   })
 }
@@ -510,6 +546,10 @@ resource "aws_eks_addon" "ebs_csi" {
     aws_iam_role_policy_attachment.ebs_csi,
     aws_iam_role_policy.ebs_csi_kms,
   ]
+}
+
+output "service_ipv4_cidr" {
+  value = aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr
 }
 
 output "cluster_name" {

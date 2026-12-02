@@ -22,10 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
-import bg.openwallet.verifier.proximity.HttpTokenStatusListChecker
-import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
-import bg.openwallet.verifier.proximity.TokenStatusListVerifier
 import bg.openwallet.verifier.proximity.VerifierProximityController
+import bg.openwallet.verifier.proximity.OfflineTokenStatusListChecker
+import bg.openwallet.verifier.proximity.VerifierStatusListBundle
+import bg.openwallet.verifier.proximity.CheckOutcome
+import bg.openwallet.verifier.proximity.CompletedCheck
+import bg.openwallet.verifier.proximity.ExchangeStage
+import bg.openwallet.verifier.proximity.RefusalCode
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -35,22 +38,11 @@ class MainActivity : ComponentActivity() {
     private val trust by lazy { VerifierTrustConfiguration.create(applicationContext) }
     private var setupState by mutableStateOf(VerifierSetupState())
 
-    /** Network-bound verification work (status list fetch, trust refresh) never runs on the UI thread. */
+    /** Cryptographic response verification and snapshot imports run off the UI thread. */
     private val background: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "verifier-background").apply { isDaemon = true }
     }
 
-    /**
-     * Mandatory credential status: IETF Token Status List tokens are fetched over HTTPS and must be
-     * signed by a certificate chaining to the trusted IACA roots (signed list plus packaged anchors).
-     */
-    private val statusChecker by lazy {
-        HttpTokenStatusListChecker(
-            TokenStatusListVerifier({
-                (trust.iacaRoots() + Iso18013DeviceResponseVerifier.configuredIacaRoots()).distinctBy { it.encoded.toList() }
-            }),
-        )
-    }
     private val importTrustListLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         val message = runCatching {
@@ -58,6 +50,15 @@ class MainActivity : ComponentActivity() {
             trust.importTrustList(jws)
         }.fold({ R.string.setup_trust_imported }, { R.string.setup_trust_rejected })
         refreshSetup(message)
+    }
+    private val importStatusBundleLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        background.execute {
+            val message = runCatching {
+                trust.importStatusBundle(readSmallText(uri, VerifierStatusListBundle.MAX_BYTES))
+            }.fold({ R.string.setup_status_imported }, { R.string.setup_status_rejected })
+            runOnUiThread { refreshSetup(message) }
+        }
     }
     private val exportRequestLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/pkcs10"),
@@ -76,10 +77,10 @@ class MainActivity : ComponentActivity() {
         refreshSetup(message)
     }
 
-    private fun readSmallText(uri: android.net.Uri): String =
+    private fun readSmallText(uri: android.net.Uri, limit: Int = MAX_IMPORT_BYTES): String =
         checkNotNull(contentResolver.openInputStream(uri)).use { input ->
-            val bytes = input.readNBytes(MAX_IMPORT_BYTES + 1)
-            require(bytes.size <= MAX_IMPORT_BYTES) { "import exceeds the size limit" }
+            val bytes = input.readNBytes(limit + 1)
+            require(bytes.size <= limit) { "import exceeds the size limit" }
             bytes.toString(Charsets.UTF_8)
         }
 
@@ -109,6 +110,8 @@ class MainActivity : ComponentActivity() {
                             sessionTranscript = transcriptCopy,
                             eReaderPrivateKey = eReaderPrivateKey,
                         )
+                    } catch (_: RuntimeException) {
+                        CompletedCheck(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), ExchangeStage.SESSION_ESTABLISHED, true)
                     } finally {
                         payloadCopy.fill(0)
                         transcriptCopy.fill(0)
@@ -179,9 +182,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         session.provisionedReaderSigner = { trust.readerSigner() }
         session.trustedIacaSource = { trust.iacaRoots() }
+        val statusChecker = OfflineTokenStatusListChecker(trust::currentStatusBundle)
         session.statusCheckerSource = { statusChecker }
         refreshSetup()
-        refreshTrustListInBackground()
         check(applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP == 0)
         window.addFlags(FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
@@ -209,19 +212,12 @@ class MainActivity : ComponentActivity() {
                         onStopRadioScan = ::stopProximityRadioScan,
                         setup = setupState,
                         onImportTrustList = { importTrustListLauncher.launch(arrayOf("application/jose", "application/jwt", "text/plain", "application/octet-stream")) },
+                        onImportStatusBundle = { importStatusBundleLauncher.launch(arrayOf("application/jose", "text/plain", "application/octet-stream")) },
                         onExportReaderRequest = { exportRequestLauncher.launch("reader-request.csr") },
                         onImportReaderCertificate = { importReaderLauncher.launch(arrayOf("application/x-pem-file", "application/pkix-cert", "text/plain", "application/octet-stream")) },
                     )
                 }
             }
-        }
-    }
-
-    /** Startup refresh of the signed IACA trust list; failure keeps the current verified list. */
-    private fun refreshTrustListInBackground() {
-        background.execute {
-            val refreshed = runCatching { trust.refreshTrustList() }.getOrNull()
-            if (refreshed != null) runOnUiThread { refreshSetup(R.string.setup_trust_imported) }
         }
     }
 
@@ -242,7 +238,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         proximityController.stopScanning(null)
-        if (isFinishing) background.shutdown()
+        background.shutdown()
         super.onDestroy()
     }
 }

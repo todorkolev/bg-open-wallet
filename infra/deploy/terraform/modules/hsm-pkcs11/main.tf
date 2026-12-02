@@ -32,6 +32,14 @@ variable "hsm_subnet_ids" {
   type = list(string)
 }
 
+variable "witness_hsm_subnet_ids" {
+  type = list(string)
+}
+
+variable "witness_pod_security_group_id" {
+  type = string
+}
+
 variable "kubernetes_security_group_id" {
   type = string
 }
@@ -140,7 +148,7 @@ resource "aws_cloudhsm_v2_hsm" "nodes" {
 # Independent witness cluster: separate cluster CSR, activation, CO/CU credentials and SG.
 resource "aws_cloudhsm_v2_cluster" "witness" {
   hsm_type   = var.hsm_type
-  subnet_ids = var.hsm_subnet_ids
+  subnet_ids = var.witness_hsm_subnet_ids
   mode       = "FIPS"
 
   # Backup retention is NOT a Terraform argument of aws_cloudhsm_v2_cluster (the
@@ -158,7 +166,7 @@ resource "aws_cloudhsm_v2_cluster" "witness" {
 resource "aws_cloudhsm_v2_hsm" "witness_nodes" {
   count      = var.witness_hsm_node_count
   cluster_id = aws_cloudhsm_v2_cluster.witness.cluster_id
-  subnet_id  = var.hsm_subnet_ids[(count.index + 1) % length(var.hsm_subnet_ids)]
+  subnet_id  = var.witness_hsm_subnet_ids[(count.index + 1) % length(var.witness_hsm_subnet_ids)]
 }
 
 # Wire the AWS CloudHSM v2 cluster-managed security group to accept PKCS#11 client
@@ -193,33 +201,25 @@ resource "aws_security_group_rule" "k8s_workers_egress_to_cloudhsm_cluster" {
   source_security_group_id = aws_cloudhsm_v2_cluster.this.security_group_id
 }
 
-resource "aws_security_group_rule" "witness_cloudhsm_ingress_from_k8s_workers" {
+# CloudHSM creates a separate group per cluster with self-only synchronization rules.
+# The witness client has a branch ENI with its own SG, attached by a SecurityGroupPolicy.
+resource "aws_security_group_rule" "witness_cloudhsm_ingress_from_witness_pods" {
   type                     = "ingress"
-  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS (TCP 2223-2225) from Kubernetes worker nodes"
+  description              = "PKCS#11 mTLS from the witness workload"
   from_port                = 2223
   to_port                  = 2225
   protocol                 = "tcp"
   security_group_id        = aws_cloudhsm_v2_cluster.witness.security_group_id
-  source_security_group_id = var.kubernetes_security_group_id
+  source_security_group_id = var.witness_pod_security_group_id
 }
 
-resource "aws_security_group_rule" "witness_cloudhsm_ingress_from_eks_cluster" {
-  type                     = "ingress"
-  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS (TCP 2223-2225) from EKS cluster-managed security group"
-  from_port                = 2223
-  to_port                  = 2225
-  protocol                 = "tcp"
-  security_group_id        = aws_cloudhsm_v2_cluster.witness.security_group_id
-  source_security_group_id = var.eks_cluster_security_group_id
-}
-
-resource "aws_security_group_rule" "k8s_workers_egress_to_witness_cloudhsm_cluster" {
+resource "aws_security_group_rule" "witness_pods_egress_to_witness_cloudhsm" {
   type                     = "egress"
-  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS egress (TCP 2223-2225) to witness CloudHSM cluster SG"
+  description              = "PKCS#11 mTLS exclusively to the witness cluster"
   from_port                = 2223
   to_port                  = 2225
   protocol                 = "tcp"
-  security_group_id        = var.kubernetes_security_group_id
+  security_group_id        = var.witness_pod_security_group_id
   source_security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id
 }
 

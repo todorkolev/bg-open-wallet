@@ -2,12 +2,15 @@ package bg.openwallet.infra.keys;
 
 import static sun.security.pkcs11.wrapper.PKCS11Constants.*;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -26,7 +29,7 @@ import sun.security.pkcs11.wrapper.PKCS11;
  * <p>The module, slot and token label are deployment configuration ({@link ModuleSelection#resolve}):
  * {@code BGOW_PKCS11_LIBRARY} (+ {@code BGOW_PKCS11_LIBRARY_SHA256} for a vendor module),
  * {@code BGOW_PKCS11_SLOT} and {@code BGOW_PKCS11_TOKEN_LABEL}. The pinned SoftHSM2 module is the
- * default only outside production ({@code BGOW_ENVIRONMENT != "production"}) and without
+ * default only outside production (case-insensitive {@code BGOW_ENVIRONMENT}) and without
  * {@code BGOW_HSM_FORBID_SOFTHSM=true}; either one refuses an absent library and any SoftHSM module.
  * The Helm chart sets {@code BGOW_HSM_FORBID_SOFTHSM=true} on every HSM pod (defense in depth next to
  * the environment check); any value other than {@code true}/{@code false} refuses the start.
@@ -34,6 +37,12 @@ import sun.security.pkcs11.wrapper.PKCS11;
 public class SoftHsmToken implements AutoCloseable {
     static final Path SOFTHSM_MODULE = Path.of("/usr/lib/softhsm/libsofthsm2.so");
     static final String SOFTHSM_MODULE_SHA256 = "10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e";
+    private static final Set<Path> PRODUCTION_LIBRARIES = Set.of(
+        Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so"),
+        Path.of("/opt/hsm/lib/libCryptoki2_64.so"),
+        Path.of("/opt/hsm/lib/libcs_pkcs11_R3.so"),
+        Path.of("/opt/hsm/lib/libcknfast.so")
+    );
     private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern TOKEN_LABEL = Pattern.compile("[\\x20-\\x7e]{1,32}");
     private static final int MAX_SLOT_INDEX = 1024;
@@ -57,7 +66,7 @@ public class SoftHsmToken implements AutoCloseable {
     }
 
     SoftHsmToken(ModuleSelection selection, Path pinFile) throws Exception {
-        String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(selection.library())));
+        String actual = libraryDigest(selection.library());
         if (!selection.librarySha256().equals(actual)) throw new SecurityException("PKCS#11 module digest mismatch");
         requireMountedSecretFile(pinFile, true);
         pkcs11 = PKCS11.getInstance(selection.library().toString(), "C_GetFunctionList", null, false);
@@ -89,13 +98,21 @@ public class SoftHsmToken implements AutoCloseable {
         } finally { Arrays.fill(bytes, (byte) 0); }
     }
 
+    private static String libraryDigest(Path library) throws IOException {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(library)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("JDK does not provide SHA-256", impossible);
+        }
+    }
+
     /**
      * The PKCS#11 module, slot index and token label one broker process uses.
      * {@code slotIndex == -1} selects the unique present slot whose token carries {@code tokenLabel}.
      */
     record ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel) {
         static ModuleSelection resolve(Map<String, String> env, String expectedTokenLabel) {
-            boolean production = "production".equals(env.get("BGOW_ENVIRONMENT"));
+            boolean production = "production".equalsIgnoreCase(env.get("BGOW_ENVIRONMENT"));
             String forbidFlag = env.get("BGOW_HSM_FORBID_SOFTHSM");
             if (forbidFlag != null && !forbidFlag.equals("true") && !forbidFlag.equals("false")) {
                 throw new SecurityException("BGOW_HSM_FORBID_SOFTHSM must be exactly true or false");
@@ -114,14 +131,31 @@ public class SoftHsmToken implements AutoCloseable {
                 if (!library.isAbsolute() || !library.normalize().equals(library)) {
                     throw new SecurityException("BGOW_PKCS11_LIBRARY must be an absolute normalized path");
                 }
-                boolean softHsm = library.equals(SOFTHSM_MODULE) ||
-                    library.getFileName().toString().toLowerCase(Locale.ROOT).contains("softhsm");
-                if (production && softHsm) throw new SecurityException("SoftHSM is prohibited in production");
-                if (forbidSoftHsm && softHsm) throw new SecurityException("SoftHSM is prohibited by BGOW_HSM_FORBID_SOFTHSM=true");
-                if (library.equals(SOFTHSM_MODULE)) {
+                String configuredDigest = blankToNull(env.get("BGOW_PKCS11_LIBRARY_SHA256"));
+                Path configuredPath = library;
+                String actualDigest = null;
+                try {
+                    library = library.toRealPath();
+                    if (!Files.isRegularFile(library)) throw new SecurityException("PKCS#11 module must be a regular file");
+                    if (forbidSoftHsm) actualDigest = libraryDigest(library);
+                } catch (NoSuchFileException missing) {
+                    if (!Files.notExists(configuredPath, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new SecurityException("Cannot resolve PKCS#11 module", missing);
+                    }
+                    // The constructor requires the library at load time, including on an unprovisioned host.
+                } catch (IOException failure) {
+                    throw new SecurityException("Cannot inspect PKCS#11 module", failure);
+                }
+                boolean softHsm = namesSoftHsm(configuredPath) || namesSoftHsm(library)
+                    || SOFTHSM_MODULE_SHA256.equalsIgnoreCase(configuredDigest) || SOFTHSM_MODULE_SHA256.equals(actualDigest);
+                if (forbidSoftHsm && softHsm) throw new SecurityException("SoftHSM is prohibited");
+                if (production && (!PRODUCTION_LIBRARIES.contains(configuredPath) || !PRODUCTION_LIBRARIES.contains(library))) {
+                    throw new SecurityException("PKCS#11 library path is outside the production allowlist");
+                }
+                if (configuredPath.equals(SOFTHSM_MODULE)) {
                     sha256 = SOFTHSM_MODULE_SHA256;
                 } else {
-                    sha256 = blankToNull(env.get("BGOW_PKCS11_LIBRARY_SHA256"));
+                    sha256 = configuredDigest;
                     if (sha256 == null || !SHA256_HEX.matcher(sha256).matches()) {
                         throw new SecurityException("a vendor PKCS#11 module requires a pinned lowercase BGOW_PKCS11_LIBRARY_SHA256");
                     }
@@ -141,6 +175,10 @@ public class SoftHsmToken implements AutoCloseable {
                 throw new SecurityException("PKCS#11 token label must be 1..32 printable ASCII characters");
             }
             return new ModuleSelection(library, sha256, slotIndex, label);
+        }
+
+        private static boolean namesSoftHsm(Path path) {
+            return path.equals(SOFTHSM_MODULE) || path.getFileName().toString().toLowerCase(Locale.ROOT).contains("softhsm");
         }
 
         private static String blankToNull(String value) {

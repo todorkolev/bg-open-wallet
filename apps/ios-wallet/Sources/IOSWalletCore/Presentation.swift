@@ -609,22 +609,7 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
         }
     }
 
-    /// Convenience synchronous `SessionEstablishment` handler for tests.
-    public func handleIncomingSessionEstablishment(
-        _ sessionEstablishmentCBOR: Data,
-        handoverCBOR: Data? = nil,
-        trustedReaderRoots: [Data],
-        now: Date = Date(),
-        buildDeviceResponse: (ParsedMdocDeviceRequest, Data) throws -> Data
-    ) throws -> Data {
-        let pending = try openIncomingSessionEstablishment(
-            sessionEstablishmentCBOR, handoverCBOR: handoverCBOR,
-            trustedReaderRoots: trustedReaderRoots, now: now)
-        defer { pending.close() }
-        var responsePlaintext = try buildDeviceResponse(pending.parsedRequest, pending.sessionTranscript)
-        defer { responsePlaintext.resetBytes(in: responsePlaintext.indices) }
-        return try pending.encryptResponse(responsePlaintext)
-    }
+
 }
 
 /// Fail-closed refusal reasons for an incoming ISO/IEC 18013-5 proximity request. Every refusal

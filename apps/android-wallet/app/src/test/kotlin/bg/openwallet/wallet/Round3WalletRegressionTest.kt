@@ -167,4 +167,26 @@ class Round3WalletRegressionTest {
         assertTrue(build.contains("dependsOn(verifyProductionTrustAnchors)"))
         assertTrue(build.contains("packagePath.set(\"bg/openwallet/wallet/trust\")"))
     }
+
+    @Test
+    fun pidKeysRequireRecentDeviceAuthenticationAndReaderAnchorOverflowIsRejected() {
+        val prefix = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys.ALIAS_PREFIX
+        val pid = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys.keyPolicy(prefix + "pid.fresh")
+        assertTrue(pid.unlockedDeviceRequired && pid.authWindowSeconds > 0)
+        for (alias in listOf("dpop", "instance")) {
+            val transport = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys.keyPolicy(prefix + alias)
+            assertFalse(transport.unlockedDeviceRequired)
+            assertEquals(0, transport.authWindowSeconds)
+        }
+
+        val anchors = bg.openwallet.wallet.proximity.ReaderTrustAnchors
+        assertThrows(bg.openwallet.wallet.proximity.ReaderTrustAnchors.TooManyRoots::class.java) {
+            anchors.admitDer(List(65) { byteArrayOf() })
+        }
+        assertThrows(bg.openwallet.wallet.proximity.ReaderTrustAnchors.TooManyRoots::class.java) {
+            anchors.admit(List(65) { "a" }.joinToString("\n"))
+        }
+        assertTrue(anchors.admitDer(List(64) { byteArrayOf() }).isEmpty())
+    }
+
 }

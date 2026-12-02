@@ -55,6 +55,9 @@ internal class JdbcLifecycleStore(
         loadForUpdate(connection, clock.instant()).requireIssuanceEligible(unitHandle)
     }
 
+    internal fun registerMobileAttestation(connection: Connection, unitHandle: String, attestation: MobileAttestation) =
+        mutate(connection) { it.registerMobileAttestation(unitHandle, attestation) }
+
     internal fun registerIssued(connection: Connection, unitHandle: String, wia: IssuedWia, ka: IssuedKa) =
         mutate(connection) { it.registerIssued(unitHandle, wia, ka) }
 

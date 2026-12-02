@@ -1,5 +1,6 @@
 package bg.openwallet.wallet
 
+import java.net.URI
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -594,9 +595,12 @@ internal fun IssueScreen(
     onAge: (ProofOfAgeResult?) -> Unit,
     onDocuments: () -> Unit,
     onIssuers: () -> Unit,
+    openAuthorization: (URI) -> Unit,
 ) {
     var demos by remember { mutableStateOf(false) }
+    val live = session.connectionMode == bg.openwallet.wallet.net.ConnectionMode.LIVE
     val hasPid = wallet.credentials.any { it.kind == CredentialKind.PID }
+    val canIssuePid = !hasPid || (live && session.pidBatchPool.remainingCount == 0)
     val hasMdl = wallet.credentials.any { it.kind == CredentialKind.MDL }
     val hasEhic = wallet.credentials.any { it.kind == CredentialKind.EHIC }
     val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
@@ -656,8 +660,11 @@ internal fun IssueScreen(
             InfoGroup {
                 SectionHeading(R.string.pid_title)
                 BodyText(R.string.pid_body)
-                ActionButton(if (hasPid) R.string.already_issued else R.string.pid_issue,
-                    "pid_issue", !session.busy && !hasPid) { start(PidScenario.STANDARD) }
+                ActionButton(if (canIssuePid) R.string.pid_issue else R.string.already_issued,
+                    "pid_issue", !session.busy && canIssuePid) {
+                    if (live) session.beginCredentialAuthorization(CredentialKind.PID, openAuthorization)
+                    else start(PidScenario.STANDARD)
+                }
             }
             InfoGroup {
                 SectionHeading(R.string.mdl_card_title)
@@ -672,7 +679,8 @@ internal fun IssueScreen(
                         !session.busy && !hasMdl,
                         secondary = !hasPid,
                     ) {
-                        session.run(onDone = onMdl) { issueDrivingLicence() }
+                        if (live) session.beginCredentialAuthorization(CredentialKind.MDL, openAuthorization)
+                        else session.run(onDone = onMdl) { issueDrivingLicence() }
                     }
                 }
             }
@@ -689,7 +697,8 @@ internal fun IssueScreen(
                         !session.busy && !hasEhic,
                         secondary = !hasPid,
                     ) {
-                        session.run(onDone = onEhic) { issueHealthCard() }
+                        if (live) session.beginCredentialAuthorization(CredentialKind.EHIC, openAuthorization)
+                        else session.run(onDone = onEhic) { issueHealthCard() }
                     }
                 }
             }

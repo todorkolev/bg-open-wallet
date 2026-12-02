@@ -234,7 +234,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(enclaveFacade.contains("try Task.checkCancellation()"))
     #expect(enclaveFacade.components(separatedBy: "withTaskCancellationHandler").count >= 3)
     #expect(enclaveFacade.components(separatedBy: "box.context.invalidate()").count >= 3)
-    #expect(enclaveFacade.contains("#if canImport(LocalAuthentication)\nprivate final class AuthenticatedContextBox"))
+    #expect(enclaveFacade.contains("#if canImport(LocalAuthentication)\nfinal class AuthenticatedContextBox"))
 }
 
 @Test func mobileAuditFindingsRegressionChecksOnIOSAppSources() throws {
@@ -441,7 +441,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let app = try source("BGOpenWalletApp/BGOpenWalletApp.swift")
     #expect(app.contains("#if PRODUCTION_BUILD\nlet walletAllowsDemoMode = false\n#else\nlet walletAllowsDemoMode = true\n#endif"))
     #expect(app.contains("allowsDemoMode: walletAllowsDemoMode"))
-    #expect(app.contains("LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode)"))
+    #expect(app.contains("LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode, domains: domains)"))
     #expect(app.contains("credentialKeys: SecureEnclaveOperationFacade.credentialKeys"))
     #expect(app.contains("pidBatchPool: pidPool"))
     #expect(app.contains("issuerTrustRoots: issuerRoots"))
@@ -496,4 +496,56 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let transport = try source("Sources/IOSWalletCore/Iso18013ProximityTransport.swift")
     #expect(transport.contains("public func stopAfterFlush(timeout: TimeInterval = 2)"))
     #expect(transport.contains("if stopWhenFlushed, pendingChunks.isEmpty { stopNow() }"))
+}
+
+@Test func productionAppSourcesExcludeSyntheticDomainsAndValidateReleaseTrustAnchors() throws {
+    let enumerator = try #require(FileManager.default.enumerator(at: appRoot, includingPropertiesForKeys: nil))
+    let sourceTypes: Set<String> = ["swift", "xcconfig", "entitlements", "plist", "strings", "sh"]
+    let syntheticDomain = try NSRegularExpression(pattern: #"[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)*[.]test(?![A-Za-z0-9_-])"#)
+    for case let file as URL in enumerator where sourceTypes.contains(file.pathExtension) {
+        // The Debug configuration points to its own entitlement file.
+        if file.lastPathComponent == "BGOpenWallet.entitlements" { continue }
+        let source = try String(contentsOf: file, encoding: .utf8)
+        #expect(syntheticDomain.firstMatch(in: source, range: NSRange(source.startIndex..<source.endIndex, in: source)) == nil,
+                "Synthetic domain in \(file.lastPathComponent)")
+    }
+
+    let project = try String(contentsOf: packageRoot.appendingPathComponent("BGOpenWallet.xcodeproj/project.pbxproj"), encoding: .utf8)
+    #expect(project.contains("Verify production trust anchors"))
+    #expect(project.contains("Config/verify-production-trust.sh"))
+    let gate = try String(contentsOf: appRoot.appendingPathComponent("Config/verify-production-trust.sh"), encoding: .utf8)
+    for key in ["BGOW_LIVE_ROOT_DER_BASE64", "BGOW_READER_ROOTS_DER_BASE64", "BGOW_ISSUER_ROOTS_DER_BASE64"] {
+        #expect(gate.contains(key))
+    }
+    let app = try String(contentsOf: appRoot.appendingPathComponent("BGOpenWalletApp.swift"), encoding: .utf8)
+    #expect(app.contains("catch StartupFailure.trustAnchorsMissing"))
+    #expect(app.contains(".onOpenURL"))
+    #expect(app.contains(".onContinueUserActivity(NSUserActivityTypeBrowsingWeb)"))
+    #expect(app.contains("completeCredentialAuthorization(callback: url)"))
+}
+
+@Test func credentialTransportAndHolderKeysUseDifferentAccessPolicies() throws {
+    for alias in [LiveWalletCredentialAuthorizer.dpopAlias, LiveWalletCredentialAuthorizer.instanceAlias] {
+        #expect(LiveWalletCredentialAuthorizer.keyPurpose(for: alias) == .transport)
+    }
+    #expect(LiveWalletCredentialAuthorizer.keyPurpose(for: "pid.fresh") == .holder)
+    let bridge = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveKeyBridge.swift"), encoding: .utf8)
+    #expect(bridge.contains("? [.privateKeyUsage] : [.privateKeyUsage, .userPresence]"))
+    #expect(bridge.contains("query[kSecUseAuthenticationContext] = context"))
+    #expect(bridge.contains("let operation = CredentialUserPresence.current"))
+    let peer = try String(contentsOf: appRoot.appendingPathComponent("PeerExchangeView.swift"), encoding: .utf8)
+    #expect(peer.contains("CredentialUserPresence.$current.withValue(authenticated)"))
+}
+
+
+@Test func configuredWalletAndRecoveryHostsAreAdmittedByProductionTrust() throws {
+    let domains = try LiveServiceDomains(base: "bg-open-wallet.bg", allowsSyntheticDomains: false,
+                                         walletDomain: "wallet.example.bg", selfCareDomain: "recovery.example.bg")
+    let store = try LiveTrustStore(pinnedRootDER: SyntheticTransportTrust.bundledRootDER(), domains: domains)
+    #expect(domains.authority("wallet") == "wallet.example.bg")
+    #expect(try store.plan(for: "recovery.example.bg").authority == "recovery.example.bg")
+    #expect(throws: LiveWalletError.trustRequired) {
+        try LiveServiceDomains(base: "bg-open-wallet.bg", allowsSyntheticDomains: false,
+                               selfCareDomain: "recovery.bg-open-wallet.test")
+    }
 }

@@ -44,6 +44,12 @@ resource "aws_vpc" "this" {
   }
 }
 
+resource "aws_default_security_group" "locked" {
+  vpc_id  = aws_vpc.this.id
+  ingress = []
+  egress  = []
+}
+
 # KMS-encrypted VPC Flow Logs retained for 365 days.
 resource "aws_kms_key" "flow_logs" {
   description             = "${var.name_prefix} VPC Flow Logs encryption key"
@@ -78,7 +84,10 @@ resource "aws_kms_key" "flow_logs" {
         Resource = "*"
         Condition = {
           ArnEquals = {
-            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/vpc/${var.name_prefix}/flow-logs"
+            "kms:EncryptionContext:aws:logs:arn" = [
+              "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/vpc/${var.name_prefix}/flow-logs",
+              "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/network-firewall/${var.name_prefix}/egress",
+            ]
           }
         }
       }
@@ -187,6 +196,32 @@ resource "aws_subnet" "hsm" {
   }
 }
 
+resource "aws_subnet" "control_plane" {
+  count                   = length(var.availability_zones)
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 70 + count.index)
+  availability_zone       = var.availability_zones[count.index]
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "${var.name_prefix}-control-plane-${var.availability_zones[count.index]}"
+    Tier = "isolated-control-plane"
+  }
+}
+
+resource "aws_subnet" "witness_hsm" {
+  count                   = length(var.availability_zones)
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 80 + count.index)
+  availability_zone       = var.availability_zones[count.index]
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "${var.name_prefix}-witness-hsm-${var.availability_zones[count.index]}"
+    Tier = "isolated-witness-hsm"
+  }
+}
+
 resource "aws_subnet" "firewall" {
   count                   = length(var.availability_zones)
   vpc_id                  = aws_vpc.this.id
@@ -263,7 +298,7 @@ resource "aws_nat_gateway" "this" {
   depends_on = [aws_internet_gateway.this]
 }
 
-# Isolated route table for data & HSM subnets (no 0.0.0.0/0 route at all).
+# Isolated route table for data, HSMs and private control-plane ENIs.
 resource "aws_route_table" "isolated" {
   vpc_id = aws_vpc.this.id
 
@@ -284,22 +319,63 @@ resource "aws_route_table_association" "hsm" {
   route_table_id = aws_route_table.isolated.id
 }
 
+resource "aws_route_table_association" "control_plane" {
+  count          = length(aws_subnet.control_plane)
+  subnet_id      = aws_subnet.control_plane[count.index].id
+  route_table_id = aws_route_table.isolated.id
+}
+
+resource "aws_route_table_association" "witness_hsm" {
+  count          = length(aws_subnet.witness_hsm)
+  subnet_id      = aws_subnet.witness_hsm[count.index].id
+  route_table_id = aws_route_table.isolated.id
+}
+
 locals {
   egress_allowlist_targets = distinct(concat(
     var.allowed_egress_domains,
     [var.container_registry_domain],
   ))
 
-  interface_vpc_endpoints = toset([
-    "ecr.api",
-    "ecr.dkr",
-    "sts",
-    "ec2",
-    "logs",
-    "secretsmanager",
-    # EKS Pod Identity (AssumeRoleForPodIdentity) for the EBS CSI controller on private nodes.
-    "eks-auth",
-  ])
+  ecr_repository_arn = "arn:aws:ecr:${data.aws_region.current.name}:*:repository/*"
+  ecr_pull = [
+    { Action = ["ecr:GetAuthorizationToken"], Resource = "*" },
+    { Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = local.ecr_repository_arn },
+  ]
+
+  interface_vpc_endpoint_permissions = {
+    "ecr.api" = local.ecr_pull
+    "ecr.dkr" = local.ecr_pull
+    sts = [
+      { Action = ["sts:AssumeRole", "sts:AssumeRoleWithWebIdentity", "sts:TagSession"], Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/*" },
+      { Action = ["sts:GetCallerIdentity"], Resource = "*" },
+    ]
+    ec2 = [
+      # VPC CNI networking and EBS CSI volume/snapshot operations also require caller IAM permissions.
+      { Action = [
+        "ec2:DescribeAvailabilityZones", "ec2:DescribeInstances", "ec2:DescribeInstanceTypes",
+        "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DescribeTags",
+        "ec2:DescribeVolumes", "ec2:DescribeVolumesModifications", "ec2:DescribeSnapshots",
+        "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses",
+        "ec2:CreateNetworkInterface", "ec2:AttachNetworkInterface", "ec2:DetachNetworkInterface",
+        "ec2:DeleteNetworkInterface", "ec2:ModifyNetworkInterfaceAttribute",
+        "ec2:CreateTags", "ec2:DeleteTags", "ec2:CreateVolume", "ec2:DeleteVolume",
+        "ec2:AttachVolume", "ec2:DetachVolume", "ec2:ModifyVolume", "ec2:EnableFastSnapshotRestores",
+        "ec2:CreateSnapshot", "ec2:DeleteSnapshot", "ec2:LockSnapshot",
+      ], Resource = "*" },
+    ]
+    logs = [
+      { Action = ["logs:DescribeLogGroups"], Resource = "*" },
+      { Action = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"], Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:*" },
+    ]
+    secretsmanager = [
+      { Action = ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], Resource = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:*" },
+    ]
+    # EKS Pod Identity Agent on private nodes.
+    "eks-auth" = [
+      { Action = ["eks-auth:AssumeRoleForPodIdentity"], Resource = "arn:aws:eks:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:cluster/${var.name_prefix}-cluster" },
+    ]
+  }
 }
 
 # Egress domain-allowlist firewall (strictly blocks arbitrary outbound internet access;
@@ -358,6 +434,27 @@ resource "aws_networkfirewall_firewall" "egress" {
     for_each = aws_subnet.firewall
     content {
       subnet_id = subnet_mapping.value.id
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_group" "firewall" {
+  name              = "/aws/network-firewall/${var.name_prefix}/egress"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.flow_logs.arn
+}
+
+resource "aws_networkfirewall_logging_configuration" "egress" {
+  firewall_arn = aws_networkfirewall_firewall.egress.arn
+
+  logging_configuration {
+    dynamic "log_destination_config" {
+      for_each = toset(["FLOW", "ALERT"])
+      content {
+        log_destination      = { logGroup = aws_cloudwatch_log_group.firewall.name }
+        log_destination_type = "CloudWatchLogs"
+        log_type             = log_destination_config.value
+      }
     }
   }
 }
@@ -478,6 +575,44 @@ resource "aws_security_group" "kubernetes" {
   }
 }
 
+resource "aws_security_group" "witness_pod" {
+  name        = "${var.name_prefix}-witness-pod"
+  description = "Branch ENI for the witness workload"
+  vpc_id      = aws_vpc.this.id
+}
+
+resource "aws_security_group_rule" "witness_pod_ingress" {
+  type                     = "ingress"
+  description              = "Witness mTLS from workload and kubelet network"
+  from_port                = 8080
+  to_port                  = 8080
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.witness_pod.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "witness_pod_dns" {
+  for_each                 = toset(["tcp", "udp"])
+  type                     = "egress"
+  description              = "CoreDNS from witness workload"
+  from_port                = 53
+  to_port                  = 53
+  protocol                 = each.key
+  security_group_id        = aws_security_group.witness_pod.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+
+resource "aws_security_group_rule" "workers_ingress_from_witness_dns" {
+  for_each                 = toset(["tcp", "udp"])
+  type                     = "ingress"
+  description              = "CoreDNS queries from witness workload"
+  from_port                = 53
+  to_port                  = 53
+  protocol                 = each.key
+  security_group_id        = aws_security_group.kubernetes.id
+  source_security_group_id = aws_security_group.witness_pod.id
+}
+
 resource "aws_security_group" "data" {
   name        = "${var.name_prefix}-postgres-sg"
   description = "Restrict PostgreSQL 18 port 5432 exclusively to Kubernetes workload security groups"
@@ -531,6 +666,19 @@ resource "aws_security_group_rule" "k8s_egress_postgres" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.kubernetes.id
   source_security_group_id = aws_security_group.data.id
+}
+
+# Standard pod SG mode evaluates the node and branch ENI SGs. This rule
+# enables the node-side transport to the dedicated witness subnet tier.
+# The destination CloudHSM SG admits only the witness branch ENI SG.
+resource "aws_security_group_rule" "k8s_egress_witness_branch_transport" {
+  type              = "egress"
+  description       = "Node ENI leg for witness branch ENI PKCS#11 to dedicated witness subnets"
+  from_port         = 2223
+  to_port           = 2225
+  protocol          = "tcp"
+  cidr_blocks       = aws_subnet.witness_hsm[*].cidr_block
+  security_group_id = aws_security_group.kubernetes.id
 }
 
 resource "aws_security_group_rule" "k8s_egress_dns_udp" {
@@ -591,7 +739,7 @@ resource "aws_security_group_rule" "vpc_endpoints_ingress_from_k8s_workers" {
 # AWS PrivateLink VPC Interface Endpoints for private EKS worker bootstrap, ECR image pulls,
 # CloudWatch Logs, and Secrets Manager without traversing the egress Network Firewall.
 resource "aws_vpc_endpoint" "interface" {
-  for_each = local.interface_vpc_endpoints
+  for_each = local.interface_vpc_endpoint_permissions
 
   vpc_id              = aws_vpc.this.id
   service_name        = "com.amazonaws.${data.aws_region.current.name}.${each.key}"
@@ -599,6 +747,13 @@ resource "aws_vpc_endpoint" "interface" {
   subnet_ids          = aws_subnet.services[*].id
   security_group_ids  = [aws_security_group.vpc_endpoints.id]
   private_dns_enabled = true
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for permission in each.value : merge(permission, {
+      Effect    = "Allow"
+      Principal = "*"
+    })]
+  })
 
   tags = {
     Name = "${var.name_prefix}-vpce-${replace(each.key, ".", "-")}"
@@ -610,7 +765,16 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
   service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = aws_route_table.services[*].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "s3:GetObject"
+      Resource  = "arn:aws:s3:::prod-${data.aws_region.current.name}-starport-layer-bucket/*"
+    }]
+  })
+  route_table_ids = aws_route_table.services[*].id
 
   tags = {
     Name = "${var.name_prefix}-vpce-s3"
@@ -631,6 +795,18 @@ output "ingress_lb_subnet_ids" {
 
 output "service_subnet_ids" {
   value = aws_subnet.services[*].id
+}
+
+output "control_plane_subnet_ids" {
+  value = aws_subnet.control_plane[*].id
+}
+
+output "witness_hsm_subnet_ids" {
+  value = aws_subnet.witness_hsm[*].id
+}
+
+output "witness_pod_security_group_id" {
+  value = aws_security_group.witness_pod.id
 }
 
 output "data_subnet_ids" {

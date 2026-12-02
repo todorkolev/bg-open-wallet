@@ -85,6 +85,7 @@ internal fun VerifierApp(
     onStopRadioScan: () -> Unit = {},
     setup: VerifierSetupState = VerifierSetupState(),
     onImportTrustList: () -> Unit = {},
+    onImportStatusBundle: () -> Unit = {},
     onExportReaderRequest: () -> Unit = {},
     onImportReaderCertificate: () -> Unit = {},
 ) {
@@ -118,6 +119,7 @@ internal fun VerifierApp(
                             onStart = session::start,
                             setup = setup,
                             onImportTrustList = onImportTrustList,
+                            onImportStatusBundle = onImportStatusBundle,
                             onExportReaderRequest = onExportReaderRequest,
                             onImportReaderCertificate = onImportReaderCertificate,
                         )
@@ -216,6 +218,7 @@ private fun Home(
     onStart: () -> Unit,
     setup: VerifierSetupState,
     onImportTrustList: () -> Unit,
+    onImportStatusBundle: () -> Unit,
     onExportReaderRequest: () -> Unit,
     onImportReaderCertificate: () -> Unit,
 ) {
@@ -288,10 +291,10 @@ private fun Home(
                 }
             }
         }
-        SetupPanel(setup, onImportTrustList, onExportReaderRequest, onImportReaderCertificate)
         Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
             Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
         }
+        SetupPanel(setup, onImportTrustList, onImportStatusBundle, onExportReaderRequest, onImportReaderCertificate)
     }
 }
 
@@ -695,6 +698,7 @@ internal data class VerifierSetupState(
 private fun SetupPanel(
     setup: VerifierSetupState,
     onImportTrustList: () -> Unit,
+    onImportStatusBundle: () -> Unit,
     onExportReaderRequest: () -> Unit,
     onImportReaderCertificate: () -> Unit,
 ) {
@@ -730,6 +734,9 @@ private fun SetupPanel(
             }
             OutlinedButton(onImportTrustList, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_trust_list")) {
                 Text(stringResource(R.string.setup_import_trust))
+            }
+            OutlinedButton(onImportStatusBundle, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_status_bundle")) {
+                Text(stringResource(R.string.setup_import_status))
             }
             OutlinedButton(onExportReaderRequest, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_export_csr")) {
                 Text(stringResource(R.string.setup_export_request))

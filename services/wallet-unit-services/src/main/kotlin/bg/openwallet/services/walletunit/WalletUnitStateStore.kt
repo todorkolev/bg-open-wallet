@@ -335,6 +335,9 @@ internal class WalletUnitStateEngine(
     ): T {
         require(maxAuditEntries > 0) { "maxAuditEntries must be positive" }
         return mutate { s ->
+            if (s.units.size >= WalletUnitLifecycleService.DEFAULT_STATUS_LIST_CAPACITY) {
+                throw WalletUnitStateCapacityException("Wallet unit count has reached the status list capacity")
+            }
             val index = allocator.allocate({ it in s.allocatedStatusIndices }, s.allocatedStatusIndices.size)
             check(index >= 0 && index !in s.allocatedStatusIndices) { "Status index allocator returned an unavailable index $index" }
             val write = build(index)

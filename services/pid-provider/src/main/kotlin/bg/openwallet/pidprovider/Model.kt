@@ -38,6 +38,11 @@ class CredentialBytes(bytes: ByteArray) {
 
 data class StatusReference(val idx: Int, val uri: String)
 
+internal fun hasPidClaims(keys: Set<String>): Boolean {
+    val profile = CanonicalPidProfile.claimMapping.keys
+    return keys == profile || keys == profile - "portrait"
+}
+
 class CanonicalPidRecord(
     val sourceId: String,
     val retrievedAt: Instant,

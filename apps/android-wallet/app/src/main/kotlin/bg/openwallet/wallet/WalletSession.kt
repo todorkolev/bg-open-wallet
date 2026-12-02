@@ -10,8 +10,10 @@ import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
 import bg.openwallet.wallet.gateway.*
 import bg.openwallet.wallet.net.*
+import bg.openwallet.wallet.proximity.ReaderTrustAnchors
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
 import java.io.File
+import java.net.URI
 import java.security.KeyStore
 import java.security.Signature
 import java.time.Instant
@@ -20,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 internal class WalletSession(application: Application) : AndroidViewModel(application) {
     val signingPrompt = PlatformSigningPrompt(application)
@@ -57,12 +61,11 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
      * unconfigured: every proximity request is refused (fail closed).
      */
     fun admittedReaderTrustRoots(now: Instant = Instant.now()): List<java.security.cert.X509Certificate> {
-        val signed = runCatching {
-            bg.openwallet.wallet.proximity.ReaderTrustAnchors.admitDer(trustStore.readerRoots().map { it.encoded }, now)
-        }.getOrDefault(emptyList())
+        val configured = runCatching { trustStore.readerRoots().map { it.encoded } }.getOrDefault(emptyList())
+        val signed = ReaderTrustAnchors.admitDer(configured, now)
         if (signed.isNotEmpty() || !SYNTHETIC_UI) return signed
-        return runCatching { bg.openwallet.wallet.proximity.ReaderTrustAnchors.admit(livePreferences.settings().readerRoots, now) }
-            .getOrDefault(emptyList())
+        val synthetic = runCatching { livePreferences.settings().readerRoots }.getOrDefault("")
+        return ReaderTrustAnchors.admit(synthetic, now)
     }
 
     /** Public key of the hardware PID key at [keyAlias], or `null` when absent. */
@@ -147,7 +150,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     var connectionMode by mutableStateOf(if (SYNTHETIC_UI) livePreferences.mode() else ConnectionMode.LIVE)
         private set
-    var liveSettings by mutableStateOf(livePreferences.settings())
+    var liveSettings by mutableStateOf(if (SYNTHETIC_UI) livePreferences.settings() else LiveSettings())
         private set
 
     private fun gateway(mode: ConnectionMode, settings: LiveSettings): WalletFlowGateway {
@@ -212,6 +215,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     }
 
     fun saveConnection(settings: LiveSettings, onDone: () -> Unit) {
+        if (!SYNTHETIC_UI) return
         execute(onDone = {
             liveSettings = settings
             closeLiveGateway()
@@ -279,6 +283,46 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             }
             onDone(refreshed)
         }
+    }
+
+    fun beginCredentialAuthorization(kind: CredentialKind, openBrowser: (URI) -> Unit) {
+        if (connectionMode != ConnectionMode.LIVE) return
+        run(onDone = openBrowser) { liveIssuanceGateway().beginCredentialAuthorization(kind) }
+    }
+
+    private var queuedAuthorizationCallback: URI? = null
+
+    fun completeCredentialAuthorization(callback: URI) {
+        if (!isAuthorizationCallback(callback) || connectionMode != ConnectionMode.LIVE) return
+        if (busy) {
+            queuedAuthorizationCallback = callback
+            return
+        }
+        run {
+            val live = liveIssuanceGateway()
+            when (live.completeCredentialAuthorization(callback).singleOrNull()) {
+                LiveCredentialWire.PID_MDOC_CONFIGURATION -> {
+                    authenticatePidIssuance()
+                    live.beginPid(PidScenario.STANDARD)
+                }
+                LiveCredentialWire.MDL_CONFIGURATION -> live.issueDrivingLicence()
+                LiveCredentialWire.EHIC_CONFIGURATION -> live.issueHealthCard()
+                else -> throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            }
+        }
+    }
+
+    private fun WalletFlowGateway.liveIssuanceGateway(): LiveWalletHttpGateway =
+        this as? LiveWalletHttpGateway ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    private suspend fun authenticatePidIssuance() {
+        val authenticated = suspendCancellableCoroutine<Boolean> { completion ->
+            completion.invokeOnCancellation { signingPrompt.cancelDeviceAuth() }
+            signingPrompt.authenticateDevice(getApplication<Application>().getString(R.string.pid_issue)) {
+                if (completion.isActive) completion.resume(it is DeviceAuthOutcome.Authenticated)
+            }
+        }
+        if (!authenticated) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
     }
 
     fun open() {
@@ -352,6 +396,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                 busy = false
             }
             if (succeeded) after?.invoke()
+            queuedAuthorizationCallback?.let { callback ->
+                queuedAuthorizationCallback = null
+                completeCredentialAuthorization(callback)
+            }
         }
         return true
     }

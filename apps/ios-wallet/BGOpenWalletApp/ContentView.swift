@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: WalletViewModel
+    let beginCredentialAuthorization: @MainActor (CredentialKind) -> Void
     @Environment(\.colorScheme) private var scheme
     @AppStorage("wallet.appearance") private var appearance = WalletAppearance.system.rawValue
 
@@ -52,7 +53,7 @@ struct ContentView: View {
     @ViewBuilder private func destination(_ route: WalletRoute) -> some View {
         switch route {
         case .activation: ActivationView(model: model)
-        case .issuance: IssuanceView(model: model)
+        case .issuance: IssuanceView(model: model, beginCredentialAuthorization: beginCredentialAuthorization)
         case let .document(id): DocumentDetailView(model: model, id: id)
         case .disclosure: DisclosureConsentView(model: model)
         case .signing: SigningView(model: model)

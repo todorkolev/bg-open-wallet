@@ -478,6 +478,7 @@ class CscV2QtspClient(
     private class VerifiedCredential(val leaf: X509Certificate, val scal: String, val verifiedAt: Instant)
 
     private val verifiedCredentials = ConcurrentHashMap<String, VerifiedCredential>()
+    private val credentialRefreshes = mutableMapOf<String, Any>()
     private val sslContext: SSLContext = buildSslContext(config)
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .sslContext(sslContext)
@@ -554,6 +555,32 @@ class CscV2QtspClient(
         credentialId: String,
         certificates: String = "chain",
     ): CscCredentialInfo {
+        val refresh = Any()
+        synchronized(verifiedCredentials) {
+            credentialRefreshes[credentialId] = refresh
+            verifiedCredentials.remove(credentialId)
+        }
+        try {
+            val info = fetchCredentialInfo(credentialId, certificates)
+            val leaf = info.certificates.firstOrNull()
+            if (leaf != null) {
+                val entry = VerifiedCredential(leaf, checkNotNull(info.scal), clock())
+                synchronized(verifiedCredentials) {
+                    // A newer refresh supersedes this one, even if it has already failed.
+                    if (credentialRefreshes[credentialId] === refresh) {
+                        rememberVerifiedCredential(credentialId, entry)
+                    }
+                }
+            }
+            return info
+        } finally {
+            synchronized(verifiedCredentials) {
+                credentialRefreshes.remove(credentialId, refresh)
+            }
+        }
+    }
+
+    private fun fetchCredentialInfo(credentialId: String, certificates: String): CscCredentialInfo {
         if (credentialId.isBlank()) {
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "credentialId must not be blank")
         }
@@ -639,16 +666,11 @@ class CscV2QtspClient(
         val scal = responseObj["SCAL"] as? String
         // QES requires Sole Control Assurance Level 2 (hash-bound SAD); CSC defaults an absent SCAL to "1".
         if (scal != "2") {
-            verifiedCredentials.remove(credentialId)
             throw CscV2Exception(
                 code = "SCAL2_REQUIRED",
                 message = "QES credential '$credentialId' must declare SCAL=2 (got '${scal ?: "absent (=1)"}')",
             )
         }
-        if (parsedCerts.isNotEmpty()) {
-            rememberVerifiedCredential(credentialId, VerifiedCredential(parsedCerts.first(), scal, clock()))
-        }
-
         return CscCredentialInfo(
             credentialId = credentialId,
             keyStatus = keyStatus,
@@ -857,21 +879,18 @@ class CscV2QtspClient(
         return verified
     }
 
-    /** L12: inserts [entry], first dropping stale entries and then the oldest ones beyond the size bound. */
+    /** Inserts [entry] under the cache monitor, dropping stale entries and enforcing the size bound. */
     private fun rememberVerifiedCredential(credentialId: String, entry: VerifiedCredential) {
-        synchronized(verifiedCredentials) {
-            val now = entry.verifiedAt
-            verifiedCredentials.entries.removeIf { (_, cached) ->
-                !now.isBefore(cached.verifiedAt.plus(config.verifiedCredentialTtl)) ||
-                    runCatching { cached.leaf.checkValidity(Date.from(now)) }.isFailure
-            }
-            verifiedCredentials.remove(credentialId)
-            while (verifiedCredentials.size >= config.maxVerifiedCredentials) {
-                val oldest = verifiedCredentials.entries.minByOrNull { it.value.verifiedAt } ?: break
-                verifiedCredentials.remove(oldest.key, oldest.value)
-            }
-            verifiedCredentials[credentialId] = entry
+        val now = entry.verifiedAt
+        verifiedCredentials.entries.removeIf { (_, cached) ->
+            !now.isBefore(cached.verifiedAt.plus(config.verifiedCredentialTtl)) ||
+                runCatching { cached.leaf.checkValidity(Date.from(now)) }.isFailure
         }
+        while (verifiedCredentials.size >= config.maxVerifiedCredentials) {
+            val oldest = verifiedCredentials.entries.minByOrNull { it.value.verifiedAt } ?: break
+            verifiedCredentials.remove(oldest.key, oldest.value)
+        }
+        verifiedCredentials[credentialId] = entry
     }
 
     /** Number of cached credential verifications (test visibility for the L12 bound). */
@@ -1309,13 +1328,12 @@ class CscV2QtspClient(
                     message = "QES leaf certificate must carry QcCompliance and QcSSCD (QSCD) qcStatements",
                 )
             }
-            // L11: ETSI EN 319 412-5 QcType must be id-etsi-qct-esign only; an e-seal or web certificate (or one
-            // without a QcType) is not a qualified certificate for electronic signatures.
+            // ETSI EN 319 412-5 QcType must be exactly id-etsi-qct-esign.
             val qcTypes = qcTypeIds(statements[OID_QC_TYPE])
-            if (qcTypes == null || OID_QCT_ESIGN !in qcTypes || OID_QCT_ESEAL in qcTypes || OID_QCT_WEB in qcTypes) {
+            if (qcTypes != setOf(OID_QCT_ESIGN)) {
                 throw CscV2Exception(
                     code = "NOT_QUALIFIED_CERTIFICATE",
-                    message = "QES leaf certificate must carry QcType id-etsi-qct-esign (not e-seal / web)",
+                    message = "QES leaf certificate must carry only QcType id-etsi-qct-esign",
                 )
             }
         }

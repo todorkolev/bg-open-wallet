@@ -53,6 +53,7 @@ class PidController @Autowired constructor(
     @Value("\${bgow.pid.nonce.trusted-proxy-ip:\${BGOW_PID_TRUSTED_PROXY_IP:}}") nonceTrustedProxy: String = "",
     @Value("\${bgow.pid.nonce.trusted-proxy-cidrs:\${BGOW_PID_TRUSTED_PROXY_CIDRS:}}") nonceTrustedProxyCidrs: String = "",
     @Value("\${bgow.pid.metadata.advertise-batch:\${BGOW_PID_ADVERTISE_BATCH_METADATA:false}}") advertiseBatchMetadata: String = "false",
+    @param:Value("\${BGOW_PID_TERMINALIZATION_BEARER_TOKEN:}") private val terminalizationBearer: String = "",
 ) {
     private val nonceTrustedProxies = TrustedProxyNetworks.parse(nonceTrustedProxyCidrs, nonceTrustedProxy)
 
@@ -68,6 +69,7 @@ class PidController @Autowired constructor(
     }
 
     companion object {
+        private const val SAML_COOKIE = "__Host-bgow-eauth"
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
         private val CANONICAL_PAR_FIELDS = setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
@@ -80,6 +82,26 @@ class PidController @Autowired constructor(
         private val CANONICAL_TOKEN_FIELDS = listOf("client_id", "code", "code_verifier", "grant_type",
             "proof_of_age_replenishment_dpop_proof", "redirect_uri")
         private val EXTENDED_TOKEN_FIELDS = CANONICAL_TOKEN_FIELDS - "proof_of_age_replenishment_dpop_proof"
+    }
+
+    @PostMapping("/internal/v1/poa/epoch-terminalization", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun terminalizeEpoch(exchange: ServerWebExchange): Mono<ResponseEntity<Map<String, Any>>> {
+        val authorization = exactHeader(exchange, HttpHeaders.AUTHORIZATION)
+        if (terminalizationBearer.isEmpty() || authorization == null || !java.security.MessageDigest.isEqual(
+                "Bearer $terminalizationBearer".toByteArray(Charsets.US_ASCII), authorization.toByteArray(Charsets.UTF_8),
+            )) return Mono.error(ProtocolFailure(FailureReason.WRONG_ATH))
+        return exactBodyBytes(exchange, 2048).flatMap { body -> blocking {
+            if (exchange.request.uri.rawQuery != null || exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            val command = try {
+                STRICT_JSON.readTree(body) as? ObjectNode
+            } catch (_: tools.jackson.core.JacksonException) {
+                null
+            } ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            if (!Jcs.encode(command).contentEquals(body)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            noStore(service.terminalizeEpoch(command))
+        } }
     }
 
     @GetMapping("/health")
@@ -160,14 +182,50 @@ class PidController @Autowired constructor(
     }
 
     @GetMapping("/oauth/{runId}/authorize")
-    fun authorize(@PathVariable runId: String, @RequestParam query: MultiValueMap<String, String>): Mono<ResponseEntity<Void>> = blocking {
+    fun authorize(@PathVariable runId: String, @RequestParam query: MultiValueMap<String, String>): Mono<ResponseEntity<ByteArray>> = blocking {
         val values = exactForm(query, if (query.keys == EXTENDED_AUTHORIZE_FIELDS) EXTENDED_AUTHORIZE_FIELDS else CANONICAL_AUTHORIZE_FIELDS)
-        val transaction = service.authorize(runId, values.getValue("request_uri"), values.getValue("client_id"),
-            values["proof_of_age_replenishment_consent"].orEmpty())
+        val requestUri = values.getValue("request_uri")
+        val clientId = values.getValue("client_id")
+        val consent = values["proof_of_age_replenishment_consent"].orEmpty()
+        if (service.eAuthBrowser != null) {
+            val start = service.beginEAuth(runId, requestUri, clientId, consent)
+            ResponseEntity.ok().contentType(MediaType.TEXT_HTML).cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, samlCookie(start.browserSecret, OAUTH_ARTIFACT_TTL_SECONDS))
+                .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action ${start.destination}")
+                .header("Referrer-Policy", "no-referrer")
+                .body(start.html())
+        } else redirectAuthorization(service.authorize(runId, requestUri, clientId, consent))
+    }
+
+    @PostMapping("/eauth/acs", consumes = [MediaType.APPLICATION_FORM_URLENCODED_VALUE])
+    fun eAuthAcs(exchange: ServerWebExchange): Mono<ResponseEntity<ByteArray>> =
+        exactBodyBytes(exchange, 196_608).flatMap { body -> blocking {
+            if (exchange.request.uri.rawQuery != null || exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            val form = exactEncodedForm(body, listOf("SAMLResponse", "RelayState"), ordered = false)
+            val cookie = exchange.request.cookies[SAML_COOKIE]?.singleOrNull()?.value
+                ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            val response = try {
+                java.util.Base64.getDecoder().decode(form.getValue("SAMLResponse"))
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            requireUtf8(response) { throw ProtocolFailure(it) }
+            val transaction = service.finishEAuth(form.getValue("RelayState"), cookie, response.toString(Charsets.UTF_8))
+            redirectAuthorization(transaction, clearSamlCookie = true)
+        } }
+
+    private fun samlCookie(value: String, ttlSeconds: Long): String =
+        "$SAML_COOKIE=$value; Path=/; Max-Age=$ttlSeconds; HttpOnly; Secure; SameSite=None"
+
+    private fun redirectAuthorization(transaction: Transaction, clearSamlCookie: Boolean = false): ResponseEntity<ByteArray> {
         val separator = if (transaction.redirectUri.contains('?')) '&' else '?'
         val encodedIssuer = java.net.URLEncoder.encode(CanonicalPidProfile.authorizationServerIssuer, Charsets.UTF_8)
         val location = transaction.redirectUri + separator + "code=${transaction.authorizationCode}&iss=$encodedIssuer&state=${transaction.stateValue}"
-        ResponseEntity.status(HttpStatus.FOUND).location(URI.create(location)).cacheControl(CacheControl.noStore()).build()
+        val response = ResponseEntity.status(HttpStatus.FOUND).location(URI.create(location)).cacheControl(CacheControl.noStore())
+        if (clearSamlCookie) response.header(HttpHeaders.SET_COOKIE, samlCookie("", 0))
+        return response.build()
     }
 
     @RequestMapping("/oauth/{runId}/token")
@@ -215,7 +273,8 @@ class PidController @Autowired constructor(
                         ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
                     val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
                     val extendedForm = body.count { it == '&'.code.toByte() } == EXTENDED_TOKEN_FIELDS.size - 1
-                    val values = exactEncodedForm(body, if (extendedForm) EXTENDED_TOKEN_FIELDS else CANONICAL_TOKEN_FIELDS)
+                    val values = exactEncodedForm(body, if (extendedForm) EXTENDED_TOKEN_FIELDS else CANONICAL_TOKEN_FIELDS,
+                        ordered = !extendedForm)
                     val token = service.token(TokenCommand(runId, values.getValue("code"), requestEndpoint(exchange),
                         wia, wiaPop, dpop, values.getValue("code_verifier"), values.getValue("client_id"),
                         values.getValue("redirect_uri"), values.getValue("grant_type"),
@@ -568,7 +627,7 @@ class PidController @Autowired constructor(
         if (form.keys != expected || form.any { it.value.size != 1 || it.value.single().isEmpty() }) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return form.mapValues { it.value.single() }
     }
-    private fun exactEncodedForm(body: ByteArray, expected: List<String>): Map<String, String> {
+    private fun exactEncodedForm(body: ByteArray, expected: List<String>, ordered: Boolean = true): Map<String, String> {
         val ascii = try { body.toString(Charsets.US_ASCII) } catch (_: Exception) { throw ProtocolFailure(FailureReason.WRONG_BODY) }
         val rows = ascii.split('&')
         if (rows.size != expected.size || rows.any { '=' !in it }) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -582,7 +641,7 @@ class PidController @Autowired constructor(
             }
             if (key !in expected || value.isEmpty() || result.put(key, value) != null) throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        if (result.keys.toList() != expected) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (ordered && result.keys.toList() != expected) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return result
     }
     private fun rejectCredential(runId: String?, endpoint: String, method: String, accessToken: String, dpop: String, reason: FailureReason): Nothing =

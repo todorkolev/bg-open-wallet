@@ -171,10 +171,10 @@ object Iso18013DeviceResponseVerifier {
         val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now)
         val statusExempt = !requireStatusCheck ||
             statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
-        if (statusChecker != null || !statusExempt) {
+        if (!statusExempt || (statusChecker != null && parsedMso.status != null)) {
             val checker = statusChecker ?: throw CredentialStatusUnknown("No credential status checker is configured")
             val reference = parsedMso.status ?: throw CredentialStatusUnknown("MSO carries no status reference")
-            when (checker.status(reference, now)) {
+            when (checker.status(reference, now, matchedRoot)) {
                 CredentialStatus.VALID -> Unit
                 CredentialStatus.REVOKED, CredentialStatus.SUSPENDED -> throw CredentialRevoked()
                 CredentialStatus.UNKNOWN -> throw CredentialStatusUnknown("credential status could not be established")

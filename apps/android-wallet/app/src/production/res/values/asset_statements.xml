@@ -1,3 +1,0 @@
-<resources>
-    <string name="self_care_asset_statements" translatable="false">[{\"include\": \"https://selfcare.bg-open-wallet.test/.well-known/assetlinks.json\"}]</string>
-</resources>

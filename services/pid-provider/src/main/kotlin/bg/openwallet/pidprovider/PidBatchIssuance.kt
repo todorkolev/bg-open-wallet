@@ -367,10 +367,9 @@ class PidBatchIssuanceEngine(
     }
 
     private fun validateRecord(record: CanonicalPidRecord, now: Instant) {
-        val required = CanonicalPidProfile.claimMapping.keys
         if (record.matchResult != "EXACT_MATCH" ||
-            record.claims.keys != required ||
-            record.provenance.keys != required ||
+            !hasPidClaims(record.claims.keys) ||
+            record.provenance.keys != record.claims.keys ||
             record.retrievedAt.isAfter(now) ||
             record.validFrom.isAfter(now) ||
             !now.isBefore(record.validUntil)

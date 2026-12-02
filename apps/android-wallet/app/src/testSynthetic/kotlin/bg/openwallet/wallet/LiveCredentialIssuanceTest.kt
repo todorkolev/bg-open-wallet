@@ -553,7 +553,11 @@ class LiveCredentialIssuanceTest {
             }
             services.tamper = Tamper.NONE
             val untrusted = Wallet(services, roots = emptyList())
+            val requestsBefore = services.requests.size
             assertEquals(LiveIssue.TRUST_REQUIRED, (runCatching { untrusted.gateway.issueHealthCard() }.exceptionOrNull() as LiveRefusal).issue)
+            assertEquals(LiveIssue.TRUST_REQUIRED, (runCatching { untrusted.gateway.beginPid(PidScenario.STANDARD) }.exceptionOrNull() as LiveRefusal).issue)
+            assertEquals(requestsBefore, services.requests.size)
+            assertTrue(untrusted.keys.keys.isEmpty())
             val foreignRoot = Wallet(services, roots = listOf(MdocTestPki.create(NOW, name = "Other IACA").iaca))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { foreignRoot.gateway.issueDrivingLicence() }.exceptionOrNull() as LiveRefusal).issue)
             assertTrue(foreignRoot.keys.keys.isEmpty())
@@ -654,7 +658,8 @@ class LiveCredentialIssuanceTest {
 
             for (kind in listOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
                 val callback = browse(wallet.gateway.beginCredentialAuthorization(kind))
-                assertEquals(LiveCredentialWiring.REDIRECT_URI.host, callback.host)
+                assertEquals("wallet.bg-open-wallet.test", callback.host)
+                assertTrue(bg.openwallet.wallet.net.isAuthorizationCallback(callback))
                 val granted = wallet.gateway.completeCredentialAuthorization(callback)
                 assertEquals(1, granted.size)
                 assertTrue(authorizer.isAuthorized(granted.single()))
@@ -688,6 +693,14 @@ class LiveCredentialIssuanceTest {
             val authorizer = requireNotNull(wallet.liveAuthorization)
 
             val callback = browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+            for (candidate in listOf(
+                callback.toString().replace("/callback", "/%63allback"),
+                callback.toString().replace("https://", "https://user@"),
+                callback.toString() + "#fragment",
+            )) {
+                val wrong = runCatching { wallet.gateway.completeCredentialAuthorization(URI(candidate)) }.exceptionOrNull()
+                assertEquals(LiveIssue.REQUEST_REFUSED, (wrong as LiveRefusal).issue)
+            }
             val forgedState = URI(callback.toString().replace(Regex("state=[^&]+"), "state=forged"))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(forgedState) }.exceptionOrNull() as LiveRefusal).issue)
 
@@ -696,7 +709,7 @@ class LiveCredentialIssuanceTest {
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(mixUp) }.exceptionOrNull() as LiveRefusal).issue)
             services.callbackIssuerOverride = null
 
-            val foreignRedirect = URI(browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)).toString().replace("wallet.bg-open-wallet.bg", "attacker.example"))
+            val foreignRedirect = URI(browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)).toString().replace(LiveCredentialWiring.REDIRECT_URI.host, "attacker.example"))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(foreignRedirect) }.exceptionOrNull() as LiveRefusal).issue)
             assertTrue(services.tokenBindings.isEmpty())
 

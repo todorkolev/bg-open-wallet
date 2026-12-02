@@ -37,9 +37,34 @@ internal fun notificationRound3Tests() {
         }
     }
     // Delimited digit groups that contain no valid EGN/LNCh window stay usable in opaque identifiers.
-    // Hex groups of a UUID are not whole numeric tokens, so they are not joined across hyphens.
+    // A group containing a hex letter breaks a numeric token run. The UUID below has one
+    // all-decimal group and its tail has no contiguous ten-digit window.
     for (value in listOf("evt_2024_01_15", "req_12_34_56_78_90", "evt_2024_01_15_0001", "batch-17-42", "e5f5fc6f-0e5c-e2de-1413-6746863ae424")) {
         PrivacyGuard.validateOpaqueIdentifier("probe", value)
     }
+    check(PrivacyGuard.collapsedDigitTokenRuns("evt_75__23--16_9263") == listOf("7523169263"))
+    check(PrivacyGuard.collapsedDigitTokenRuns("a75_23_16_9263").isEmpty())
+    check(PrivacyGuard.collapsedDigitTokenRuns("75_23_x16_9263").isEmpty())
+    PrivacyGuard.validateOpaqueIdentifier("probe", "a75_23_16_9263")
+    PrivacyGuard.validateOpaqueIdentifier("probe", "75_23_x16_9263")
+
+    // UUIDv4 can collide through adjacent decimal groups or a contiguous decimal window in its tail.
+    val collapsedUuid = "99752316-9263-4abc-8def-abcdefabcdef"
+    val tailUuid = "aabbccdd-ffff-4abc-8def-a07523169263"
+    check(PrivacyGuard.collapsedDigitTokenRuns(collapsedUuid) == listOf("997523169263"))
+    check(PrivacyGuard.collapsedDigitTokenRuns(tailUuid).isEmpty())
+    for (value in listOf(collapsedUuid, tailUuid)) {
+        check(r3Rejected { PrivacyGuard.validateOpaqueIdentifier("probe", value) })
+    }
     println("PASS notification round-3 delimited personal identifier guard")
+}
+
+internal fun testGenerateSafeOpaqueId() {
+    val ids = List(64) { PrivacyGuard.generateSafeOpaqueId() }
+    check(ids.toSet().size == ids.size)
+    check(ids.all { it.length == 32 && it.all { char -> char in "bcdfghjklmnpqrsv" } })
+    for ((eventId, correlationId) in ids.chunked(2)) {
+        PrivacySafePayload(eventId, NotificationEventType.CREDENTIAL_ISSUANCE_READY, correlationId, R3_TS)
+    }
+    println("PASS notification round-4 safe opaque ID generation")
 }

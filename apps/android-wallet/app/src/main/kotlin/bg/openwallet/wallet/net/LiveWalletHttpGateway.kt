@@ -1031,6 +1031,7 @@ internal class LiveWalletHttpGateway(
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         authorizer.requireAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION)
+        if (vault.issuerRoots().isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val issuer = pidMetadata().string("credential_issuer")
         val nonce = responseObject(exchange(LiveService.PID, "/openid4vci/${runId.opaqueId()}/nonce", "POST", byteArrayOf()).body)
             .string("c_nonce")
@@ -1065,6 +1066,8 @@ internal class LiveWalletHttpGateway(
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val configurationId = if (kind == CredentialKind.MDL) LiveCredentialWire.MDL_CONFIGURATION else LiveCredentialWire.EHIC_CONFIGURATION
         authorizer.requireAuthorized(configurationId)
+        val roots = vault.issuerRoots()
+        if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val issuer = authorizer.extendedIssuer()
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
         requireRefusal(transport.admits(issuer, issuer.host.lowercase(java.util.Locale.ROOT)))
@@ -1093,8 +1096,6 @@ internal class LiveWalletHttpGateway(
                 limit = MAX_BATCH_RESPONSE_BYTES,
             )
             val body = responseObject(response.body)
-            val roots = vault.issuerRoots()
-            if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
             val credential = if (kind == CredentialKind.MDL) {
                 LiveCredentialWire.mdl(body, issuerId, alias, publicKey, roots, now)
             } else {

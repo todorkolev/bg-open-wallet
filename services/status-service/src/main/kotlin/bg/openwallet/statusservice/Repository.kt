@@ -148,8 +148,18 @@ class R2dbcStatusRepository(
                         "UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id AND credential_valid_until>:at",
                     ).bind("id", association.associationId).bind("at", at).fetch().rowsUpdated().flatMap { count ->
                         database.sql(
-                            "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('POA_CASCADE_INVALID',:id,:payload,:at)",
-                        ).bind("id", association.associationId).bind("payload", count.toString()).bind("at", at).fetch().rowsUpdated().map { count }
+                            """UPDATE status_index_allocation allocation SET status_value=1
+                               FROM status_list list, poa_status_reference ref
+                               WHERE ref.association_id=:id AND ref.credential_valid_until>:at
+                               AND list.list_uri=ref.list_uri AND list.list_type='PROOF_OF_AGE_MDOC'
+                               AND allocation.list_id=list.list_id AND allocation.status_index=ref.status_index
+                               AND allocation.index_state='ASSIGNED'""",
+                        ).bind("id", association.associationId).bind("at", at).fetch().rowsUpdated().then(
+                            database.sql(
+                                "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('POA_CASCADE_INVALID',:id,:payload,:at)",
+                            ).bind("id", association.associationId).bind("payload", count.toString()).bind("at", at)
+                                .fetch().rowsUpdated().map { count },
+                        )
                     }
                 }
         }.single().block() ?: 0L
@@ -193,7 +203,7 @@ class R2dbcStatusRepository(
         return DurableCascadeCommit(associationId, invalidated, committed.second)
     }
 
-    private fun loadAssociation(id: String): LifecycleAssociation? {
+    internal fun loadAssociation(id: String): LifecycleAssociation? {
         val head = database.sql("SELECT * FROM poa_association WHERE association_id=:id").bind("id", id).map { row, _ ->
             LifecycleAssociation(
                 row.get("profile_id", String::class.java)!!, row.get("run_id", String::class.java)!!,

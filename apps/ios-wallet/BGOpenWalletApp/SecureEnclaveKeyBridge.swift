@@ -36,9 +36,11 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
             throw WalletIssue.storage
         }
 
+        let flags: SecAccessControlCreateFlags = Self.isTransportKey(tag)
+            ? [.privateKeyUsage] : [.privateKeyUsage, .userPresence]
         var error: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error
+            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error
         ) else { throw Self.failure(error) }
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
@@ -66,6 +68,15 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
     }
 
     func sign(_ payload: Data, tag: String) throws -> Data {
+        if Self.isTransportKey(tag) {
+            let context = Self.readOnlyContext()
+            defer { context.invalidate() }
+            return try sign(payload, tag: tag, context: context)
+        }
+        if tag.hasPrefix("bg.openwallet.se.holder."),
+           let operation = CredentialUserPresence.current {
+            return try sign(payload, tag: tag, context: operation.context)
+        }
         let context = LAContext()
         context.localizedReason = Bundle.main.object(forInfoDictionaryKey: "NSFaceIDUsageDescription") as? String
             ?? "Verify wallet operation."
@@ -75,8 +86,7 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
     }
 
     func sign(_ payload: Data, tag: String, context: LAContext) throws -> Data {
-        // The key's privateKeyUsage + userPresence ACL authorizes this operation
-        // through the fresh context attached to the key lookup.
+        // The context attached to the key lookup authorizes the operation under its ACL.
         let key = try Self.lookup(tag, context: context)
         var error: Unmanaged<CFError>?
         guard let signature = SecKeyCreateSignature(
@@ -92,6 +102,10 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
         query[kSecUseAuthenticationContext] = context
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw WalletIssue.storage }
+    }
+
+    private static func isTransportKey(_ tag: String) -> Bool {
+        tag.hasPrefix("bg.openwallet.se.transport.")
     }
 
     private static func keyIdentity(_ tag: String) -> [CFString: Any] {

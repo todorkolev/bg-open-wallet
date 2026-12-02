@@ -600,25 +600,27 @@ private class AttestationH2Ingress(
                 extended.recordProvider.resolveMdlRecord(subject.subject, subject.accessTokenJti, service.runId())
             }
         }
-        val signerMaterial = prepared.signer
-        val encoded = MdlAndEhicIssuer.issueMdlMdoc(
-            record = prepared.record,
-            holderDeviceKey = auth.holderDeviceKey,
-            statusRef = statusRef,
-            issuedAt = prepared.issuedAt,
-            issuerKey = signerMaterial.keyPair,
-            issuerCert = prepared.signerCertificate,
-            random = random,
-        )
-        val responseNode = JSON.createObjectNode()
-            .put("format", "mso_mdoc")
-            .put("doctype", MDL_DOC_TYPE)
-            .put("credential", B64.encodeToString(encoded.bytes()))
-        responseNode.set(
-            "status",
-            JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
-        )
-        jsonOk(responseNode)
+        withReservedExtendedStatus(statusRef) {
+            val signerMaterial = prepared.signer
+            val encoded = MdlAndEhicIssuer.issueMdlMdoc(
+                record = prepared.record,
+                holderDeviceKey = auth.holderDeviceKey,
+                statusRef = statusRef,
+                issuedAt = prepared.issuedAt,
+                issuerKey = signerMaterial.keyPair,
+                issuerCert = prepared.signerCertificate,
+                random = random,
+            )
+            val responseNode = JSON.createObjectNode()
+                .put("format", "mso_mdoc")
+                .put("doctype", MDL_DOC_TYPE)
+                .put("credential", B64.encodeToString(encoded.bytes()))
+            responseNode.set(
+                "status",
+                JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
+            )
+            jsonOk(responseNode)
+        }
     } catch (failure: ProtocolFailure) {
         extendedProtocolError(failure.reason)
     } catch (refusal: ExtendedIssuanceRefusal) {
@@ -644,31 +646,45 @@ private class AttestationH2Ingress(
                 extended.recordProvider.resolveEhicRecord(subject.subject, subject.accessTokenJti, service.runId())
             }
         }
-        val signerMaterial = prepared.signer
-        val sdJwt = MdlAndEhicIssuer.issueEhicSdJwt(
-            record = prepared.record,
-            holderDeviceKey = auth.holderDeviceKey,
-            statusRef = statusRef,
-            issuedAt = prepared.issuedAt,
-            issuerKey = signerMaterial.keyPair,
-            issuerCert = prepared.signerCertificate,
-            issuerIdentifier = extended.issuerIdentifier,
-            random = random,
-        )
-        val responseNode = JSON.createObjectNode()
-            .put("format", EHIC_SD_JWT_TYP)
-            .put("vct", EHIC_VCT)
-            .put("credential", sdJwt)
-        responseNode.set(
-            "status",
-            JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
-        )
-        jsonOk(responseNode)
+        withReservedExtendedStatus(statusRef) {
+            val signerMaterial = prepared.signer
+            val sdJwt = MdlAndEhicIssuer.issueEhicSdJwt(
+                record = prepared.record,
+                holderDeviceKey = auth.holderDeviceKey,
+                statusRef = statusRef,
+                issuedAt = prepared.issuedAt,
+                issuerKey = signerMaterial.keyPair,
+                issuerCert = prepared.signerCertificate,
+                issuerIdentifier = extended.issuerIdentifier,
+                random = random,
+            )
+            val responseNode = JSON.createObjectNode()
+                .put("format", EHIC_SD_JWT_TYP)
+                .put("vct", EHIC_VCT)
+                .put("credential", sdJwt)
+            responseNode.set(
+                "status",
+                JSON.createObjectNode().put("idx", statusRef.index).put("uri", statusRef.uri),
+            )
+            jsonOk(responseNode)
+        }
     } catch (failure: ProtocolFailure) {
         extendedProtocolError(failure.reason)
     } catch (refusal: ExtendedIssuanceRefusal) {
         jsonError(refusal.status, refusal.error)
     }
+
+    private fun withReservedExtendedStatus(reference: StatusReference, issue: () -> AppWireResponse): AppWireResponse =
+        try {
+            issue()
+        } catch (failure: Exception) {
+            try {
+                extended.allocator.release(reference)
+            } catch (secondary: Exception) {
+                failure.addSuppressed(secondary)
+            }
+            throw failure
+        }
 
     private fun validateExtendedPostRequest(request: AppRawRequest, pathRunId: String): Pair<String, String> {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||

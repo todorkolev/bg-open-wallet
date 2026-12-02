@@ -52,6 +52,10 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     static let keyAttestationPath = "/v1/unit/credential-attestations/key"
     static let metadataPath = "/.well-known/oauth-authorization-server"
 
+    public nonisolated static func keyPurpose(for alias: String) -> WalletKeyPurpose {
+        alias == dpopAlias || alias == instanceAlias ? .transport : .holder
+    }
+
     private struct Pending {
         let configurationID: String
         let verifier: String
@@ -117,7 +121,8 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     /// Pushes the authorization request for one configuration and returns the URL to open in the browser.
     public func begin(configurationID: String) async throws -> URL {
-        guard fullyMatches(configurationID, "[A-Za-z0-9._:-]{1,128}") else { throw LiveWalletError.unexpectedResponse }
+        guard fullyMatches(configurationID, "[A-Za-z0-9._:-]{1,128}")
+        else { throw LiveWalletError.unexpectedResponse }
         let channel = try requireChannel()
         let metadata = try object(await channel.authorizationServerGet(path: Self.metadataPath))
         let issuer = try text(metadata["issuer"])
@@ -156,13 +161,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     /// Completes the claimed-HTTPS redirect and stores the DPoP-bound token; returns its configuration.
     @discardableResult
     public func complete(callback: URL) async throws -> String {
-        guard var components = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-              components.user == nil, components.password == nil, components.fragment == nil
+        guard let components = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+              components.fragment == nil, components.percentEncodedQuery != nil,
+              callback.absoluteString.split(separator: "?", maxSplits: 1).first == redirect[...]
         else { throw LiveWalletError.unexpectedResponse }
         let items = components.queryItems ?? []
-        components.queryItems = nil
         let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
-        guard components.string == redirect, query.count == items.count, let state = query["state"],
+        guard query.count == items.count, let state = query["state"],
               let request = pending.removeValue(forKey: state) else { throw LiveWalletError.unexpectedResponse }
         guard clock() < request.expiresAt, query["error"] == nil else { throw LiveWalletError.authorizationRequired }
         guard query["iss"] == request.issuer, let code = query["code"], (1...512).contains(code.utf8.count)

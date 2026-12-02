@@ -2,6 +2,8 @@ package bg.openwallet.verifier
 
 import bg.openwallet.portal.PortalProxy
 import com.sun.net.httpserver.HttpExchange
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.time.Instant
@@ -21,6 +23,7 @@ private const val ASSISTED_START = "/api/portal/assisted/start"
 private const val ASSISTED_COMPLETE = "/api/portal/assisted/complete"
 private const val REQUESTS_PATH = "/api/portal/requests"
 private const val SESSION_PATH = "/auth/portal/session"
+private val FORWARDED_HEADERS = listOf("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "X-Forwarded-Proto")
 private val OWNED_PATH = Regex("$REQUESTS_PATH/([A-Za-z0-9_-]{43})(/cancel)?")
 private val TOKEN = Regex("[A-Za-z0-9_-]{43}")
 private val PORTAL_INTENTS = mapOf(
@@ -49,6 +52,7 @@ internal class PortalSessions(key: ByteArray) {
         val expiresAt: Instant,
         val requests: MutableMap<String, Instant> = mutableMapOf(),
         val assisted: MutableMap<String, Instant> = mutableMapOf(),
+        val aggregateSourceDigests: List<String> = emptyList(),
     )
 
     val sessions = mutableMapOf<String, Session>()
@@ -59,12 +63,40 @@ internal class PortalSessions(key: ByteArray) {
         b64Url(doFinal(source.toByteArray(UTF_8)))
     }
 
+    fun admitSource(address: String, now: Instant): Pair<String, List<String>>? {
+        val peer = InetAddress.ofLiteral(address)
+        val prefixes = if (peer is Inet6Address) listOf(64, 56, 48).map { bits ->
+            val prefix = peer.address
+            prefix.fill(0, bits / 8)
+            "${InetAddress.getByAddress(prefix).hostAddress}/$bits"
+        } else listOf(peer.hostAddress)
+        val digests = prefixes.map(::sourceDigest)
+        val activeLimits = listOf(64, 128, 256)
+        val minuteLimits = listOf(16, 32, 128)
+        val minuteCutoff = now.plusSeconds(SESSION_SECONDS - 60)
+        if (sessions.size >= 4096 || digests.indices.any { tier ->
+                var active = 0
+                var recent = 0
+                for (session in sessions.values) {
+                    if (session.sourceDigest == null || digests[tier] == session.sourceDigest ||
+                        digests[tier] in session.aggregateSourceDigests
+                    ) {
+                        active++
+                        if (session.expiresAt > minuteCutoff) recent++
+                    }
+                }
+                active >= activeLimits[tier] || recent >= minuteLimits[tier]
+            }) return null
+        return digests.first() to digests.drop(1)
+    }
+
     fun purgeExpired(now: Instant): Boolean = sessions.values.removeIf { !now.isBefore(it.expiresAt) }
 
     fun snapshot() = sessions.mapValues { (_, session) ->
         mapOf(
             "origin" to session.origin, "sourceDigest" to session.sourceDigest, "csrf" to session.csrf,
             "expiresAt" to session.expiresAt.toString(),
+            "aggregateSourceDigests" to session.aggregateSourceDigests,
             "requests" to session.requests.mapValues { it.value.toString() },
             "assisted" to session.assisted.mapValues { it.value.toString() },
         )
@@ -80,7 +112,12 @@ internal class PortalSessions(key: ByteArray) {
             val sourceDigest = if (legacy) null else data.getValue("sourceDigest") as String?
             require(sourceDigest == null || TOKEN.matches(sourceDigest))
             fun expiries(key: String) = data.obj(key).mapValues { Instant.parse(it.value as String) }.toMutableMap()
-            sessions[tokenDigest] = Session(origin, sourceDigest, data.text("csrf"), expiry, expiries("requests"), expiries("assisted"))
+            val aggregate = (data["aggregateSourceDigests"] as? List<*>)?.map {
+                (it as String).also { digest -> require(TOKEN.matches(digest)) }
+            }.orEmpty()
+            require(aggregate.size in setOf(0, 2))
+            sessions[tokenDigest] = Session(origin, sourceDigest, data.text("csrf"), expiry,
+                expiries("requests"), expiries("assisted"), aggregate)
         }
     }
 }
@@ -106,7 +143,11 @@ internal class VerifierPortalBff(
     fun handle(exchange: HttpExchange) {
         try {
             if (exchange.requestURI.rawQuery != null) reject(400, "REQUEST_REJECTED")
-            val client = proxy.client(exchange.remoteAddress.address) { exchange.requestHeaders[it] }
+            val peer = exchange.remoteAddress.address
+            if (!proxy.isTrusted(peer) && FORWARDED_HEADERS.any { it in exchange.requestHeaders }) {
+                reject(403, "HOST_REJECTED")
+            }
+            val client = proxy.client(peer) { exchange.requestHeaders[it] }
             val host = client.host.lowercase().removeSuffix(":443")
             if (host !in setOf(VERIFIER_HOST, MEMBERSHIP_HOST)) reject(403, "HOST_REJECTED")
             val origin = "https://$host"
@@ -248,21 +289,18 @@ internal class VerifierPortalBff(
             .map(String::trim).filter { it.startsWith("$PORTAL_COOKIE=") }
             .singleOrNull()?.substringAfter('=')?.takeIf(TOKEN::matches)
         val now = backend.clock.instant()
-        if (state.purgeExpired(now)) backend.persistPortalState()
+        if (state.purgeExpired(now)) backend.markPortalSessionsDirty()
         val existing = token?.let { state.sessions[requestKey(it)] }?.takeIf { it.origin == origin }
         if (token != null && existing != null && (!create || now.plusSeconds(SESSION_RENEWAL_SECONDS).isBefore(existing.expiresAt))) {
             return token to existing
         }
         if (!create) reject(401, "SESSION_REJECTED")
-        val sourceDigest = state.sourceDigest(source)
-        // Legacy snapshots did not record a source. Count those sessions against every source until expiry.
-        if (state.sessions.size >= 4096 || state.sessions.values.count { it.sourceDigest == null || it.sourceDigest == sourceDigest } >= 64) {
-            reject(429, "SESSION_LIMIT_REACHED")
-        }
+        val (sourceDigest, aggregates) = state.admitSource(source, now) ?: reject(429, "SESSION_LIMIT_REACHED")
         val newToken = b64Url(entropy.bytes(32))
-        val newSession = PortalSessions.Session(origin, sourceDigest, b64Url(entropy.bytes(32)), now.plusSeconds(SESSION_SECONDS))
+        val newSession = PortalSessions.Session(origin, sourceDigest, b64Url(entropy.bytes(32)),
+            now.plusSeconds(SESSION_SECONDS), aggregateSourceDigests = aggregates)
         check(state.sessions.putIfAbsent(requestKey(newToken), newSession) == null)
-        backend.persistPortalState()
+        backend.markPortalSessionsDirty()
         return newToken to newSession
     }
 

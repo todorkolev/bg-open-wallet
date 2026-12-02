@@ -452,17 +452,12 @@ internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
 
     override fun generate(alias: String): PublicKey {
         require(alias.startsWith(ALIAS_PREFIX))
-        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .apply { if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setIsStrongBoxBacked(true) }
-            .build()
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
         return try {
-            generator.initialize(spec(strongBox = true))
+            generator.initialize(keySpec(alias, strongBox = true, Build.VERSION.SDK_INT))
             generator.generateKeyPair().public
         } catch (_: StrongBoxUnavailableException) {
-            generator.initialize(spec(strongBox = false))
+            generator.initialize(keySpec(alias, strongBox = false, Build.VERSION.SDK_INT))
             generator.generateKeyPair().public
         }
     }
@@ -484,6 +479,37 @@ internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
 
     companion object {
         const val ALIAS_PREFIX = "bgow.wallet.credential."
+        private const val PID_AUTH_WINDOW_SECONDS = 60
+
+        internal data class KeyPolicy(val unlockedDeviceRequired: Boolean, val authWindowSeconds: Int)
+
+        internal fun keyPolicy(alias: String): KeyPolicy =
+            if (alias.startsWith(ALIAS_PREFIX + "pid.")) KeyPolicy(true, PID_AUTH_WINDOW_SECONDS)
+            else KeyPolicy(false, 0)
+
+        @Suppress("DEPRECATION")
+        internal fun keySpec(alias: String, strongBox: Boolean, sdk: Int): KeyGenParameterSpec {
+            val policy = keyPolicy(alias)
+            return KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setIsStrongBoxBacked(strongBox)
+                .setUnlockedDeviceRequired(policy.unlockedDeviceRequired)
+                .setUserAuthenticationRequired(policy.authWindowSeconds > 0)
+                .apply {
+                    if (policy.authWindowSeconds > 0) {
+                        if (sdk >= Build.VERSION_CODES.R) {
+                            setUserAuthenticationParameters(
+                                policy.authWindowSeconds,
+                                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                            )
+                        } else {
+                            setUserAuthenticationValidityDurationSeconds(policy.authWindowSeconds)
+                        }
+                    }
+                }
+                .build()
+        }
     }
 }
 

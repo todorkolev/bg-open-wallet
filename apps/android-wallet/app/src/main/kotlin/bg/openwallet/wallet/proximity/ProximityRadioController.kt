@@ -409,49 +409,6 @@ class ProximityRadioController(
         return pending != null
     }
 
-    /**
-     * Convenience helper for direct synchronous `SessionEstablishment` handling in tests. The
-     * request is subjected to the same strict ReaderAuth/retention policy as the consent path.
-     */
-    fun handleIncomingSessionEstablishment(
-        sessionEstablishmentCbor: ByteArray,
-        trustedReaderRoots: List<X509Certificate>,
-        buildDeviceResponse: (sessionTranscript: ByteArray, request: ParsedMdocDeviceRequest) -> ByteArray,
-    ): ByteArray {
-        val (engagement, mode) = synchronized(lock) { activeEngagement to activeEngagementMode }
-        checkNotNull(engagement) { "No active holder engagement" }
-        val handoverCbor = if (mode == EngagementMode.NFC) {
-            Iso18013NfcHandoverService.activeHandoverSelectIfRead()?.let { hs ->
-                try {
-                    WalletOwnedMdocEngagement.nfcStaticHandover(hs)
-                } finally {
-                    hs.fill(0)
-                }
-            }
-        } else {
-            null
-        }
-        val opened = try {
-            engagement.openIncomingSessionEstablishment(sessionEstablishmentCbor, handoverCbor)
-        } finally {
-            handoverCbor?.fill(0)
-        }
-        return opened.use { incoming ->
-            val transcript = incoming.session.sessionTranscript.copyOf()
-            try {
-                val request = MdocDeviceRequestParser.parse(incoming.deviceRequest, transcript, trustedReaderRoots)
-                val response = buildDeviceResponse(transcript, request)
-                try {
-                    incoming.session.encryptDeviceResponse(response).encoded
-                } finally {
-                    response.fill(0)
-                }
-            } finally {
-                transcript.fill(0)
-            }
-        }
-    }
-
     /** True while a verified request awaits consent; further BLE frames are dropped, not processed. */
     internal fun shouldIgnoreIncomingFrame(): Boolean = synchronized(lock) { pendingSession != null || presentationCompleted }
 

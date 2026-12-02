@@ -72,6 +72,7 @@ internal class HttpContractHarness(
     nonceTrustedProxy: String = "",
     nonceTrustedProxyCidrs: String = "",
     advertiseBatchMetadata: String = "false",
+    terminalizationBearer: String = "",
 ) : AutoCloseable {
     companion object {
         private val running = mutableListOf<HttpContractHarness>()
@@ -89,7 +90,8 @@ internal class HttpContractHarness(
             "server.forward-headers-strategy" to "framework",
             "spring.autoconfigure.exclude" to "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration"))
         .initializers(ApplicationContextInitializer<GenericApplicationContext> { application ->
-            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap(), nonceTrustedProxy, nonceTrustedProxyCidrs, advertiseBatchMetadata))
+            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap(), nonceTrustedProxy, nonceTrustedProxyCidrs, advertiseBatchMetadata,
+                    terminalizationBearer))
             application.beanFactory.registerSingleton("contractHarnessPidFailureAdvice", PidFailureAdvice())
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
@@ -422,7 +424,7 @@ internal class HttpContractHarness(
         return node
     }
 
-    private fun exchange(
+    internal fun exchange(
         method: String,
         path: String,
         body: ByteArray?,
@@ -540,7 +542,7 @@ internal class HttpContractHarness(
         append(uri.rawPath)
         uri.rawQuery?.let { append('?').append(it) }
     }
-    private fun form(values: Map<String, String>): ByteArray = values.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }.toByteArray(StandardCharsets.US_ASCII)
+    internal fun form(values: Map<String, String>): ByteArray = values.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }.toByteArray(StandardCharsets.US_ASCII)
     private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
     override fun close() {
         context.close()

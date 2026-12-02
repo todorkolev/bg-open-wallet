@@ -65,8 +65,9 @@ class NotificationDeliveryException(
 object PrivacyGuard {
     private val opaqueTokenRegex = Regex("^[A-Za-z0-9_-]{8,128}$")
     private val digitRunRegex = Regex("\\d{10,}")
+    private const val OPAQUE_ID_ALPHABET = "bcdfghjklmnpqrsv"
 
-    /** L13: separators that may split a personal identifier into digit groups (`evt_75_23_16_9263`, `752316-9263`). */
+    /** One or more adjacent dashes, underscores or dots form a single separator. */
     private val personalIdSeparatorRegex = Regex("[-_.]+")
     private val segmentedPersonalIdRegex = Regex("\\b\\d{2}[-.\\s]\\d{2}[-.\\s]\\d{2}[-.\\s]\\d{4}\\b")
     private val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -85,6 +86,16 @@ object PrivacyGuard {
         "address",
         "citizen",
     )
+
+    /**
+     * Generates an opaque event or correlation ID with UUIDv4 randomness. Encoding the hex digits
+     * as lowercase consonants preserves the random bits and avoids numeric runs and PII markers.
+     */
+    fun generateSafeOpaqueId(): String = buildString(32) {
+        for (char in UUID.randomUUID().toString()) {
+            if (char != '-') append(OPAQUE_ID_ALPHABET[char.digitToInt(16)])
+        }
+    }
 
     fun validateOpaqueIdentifier(fieldName: String, value: String) {
         if (value.isBlank()) {
@@ -113,9 +124,8 @@ object PrivacyGuard {
         if (emailRegex.containsMatchIn(value)) {
             throw PrivacyPolicyViolationException("$fieldName contains an email address (PII forbidden)")
         }
-        // Every 10-digit sliding window of every digit run (an EGN/LNCh embedded in a longer run is
-        // still a personal identifier), plus segmented dd-dd-dd-dddd renderings, plus (L13) every 10-digit
-        // window of consecutive whole numeric tokens collapsed across `-` / `_` / `.` in any grouping.
+        // Check contiguous digit runs, segmented dd-dd-dd-dddd renderings and collapsed runs of
+        // adjacent whole numeric tokens for a 10-digit EGN or LNCh.
         val personalIdCandidates = digitRunRegex.findAll(value).flatMap { run -> run.value.windowedSequence(10) } +
             segmentedPersonalIdRegex.findAll(value).map { match -> match.value.filter(Char::isDigit) } +
             collapsedDigitTokenRuns(value).asSequence().flatMap { collapsed -> collapsed.windowedSequence(10) }
@@ -145,15 +155,14 @@ object PrivacyGuard {
     }
 
     /**
-     * True only for a 10-digit string that is a structurally valid Bulgarian EGN: a real calendar
-     * date of birth (month 1-12 = 1900s, 21-32 = 1800s, 41-52 = 2000s) and a matching mod-11
-     * check digit (weights 2,4,8,5,10,9,7,3,6; remainder 10 maps to 0). Random 10-digit runs in
-     * opaque hex identifiers or UUIDs therefore do not trigger the PII guard.
-     */
-    /**
-     * L13: concatenations (≥ 10 digits) of two or more consecutive all-digit tokens of [value] split on `-` / `_` /
-     * `.`. Only whole numeric tokens are joined, so the hex groups of a random UUID rarely combine (a flag still
-     * requires a valid EGN/LNCh window).
+     * Splits [value] on runs of `-`, `_` or `.` and joins each consecutive run of at least two
+     * ASCII-decimal tokens when they total at least ten digits. A mixed token ends the run.
+     * For example, `evt_75__23--16_9263` yields `7523169263`. In `a75_23_16_9263` the
+     * run starts at `23` and falls short of ten digits. Contiguous windows are checked separately.
+     *
+     * About 0.56% of random UUIDv4 strings contain a window that passes EGN or LNCh validation.
+     * A UUID's hex groups can be entirely decimal, and its 12-character tail can contain a
+     * 10-digit window even if the group also contains letters.
      */
     internal fun collapsedDigitTokenRuns(value: String): List<String> {
         val result = mutableListOf<String>()
@@ -172,6 +181,10 @@ object PrivacyGuard {
         return result
     }
 
+    /**
+     * Checks for a 10-digit Bulgarian EGN encoding a valid birth date and a matching mod-11
+     * check digit. The month range identifies the century.
+     */
     fun isValidBulgarianEgn(candidate: String): Boolean {
         if (candidate.length != 10 || !candidate.all { it in '0'..'9' }) return false
         val digits = candidate.map { it - '0' }

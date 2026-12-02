@@ -89,12 +89,13 @@ class VerifierLauncherConfig internal constructor(
                 .map { env.existingFile(it, "BGOW_VERIFIER_PID_ISSUER_SPKI_FILES") }
             val profile = env.optional("BGOW_VERIFIER_RP_PROJECTION_PROFILE") ?: "onboarding-synthetic-v1"
             if (profile !in setOf("onboarding-synthetic-v1", "synthetic-full-v1")) env.invalid("BGOW_VERIFIER_RP_PROJECTION_PROFILE")
-            val proxies = env.optional("BGOW_VERIFIER_TRUSTED_PROXY_CIDRS").orEmpty()
-                .split(',').map(String::trim).filter(String::isNotEmpty)
+            val proxySetting = "BGOW_VERIFIER_TRUSTED_PROXY_CIDRS"
+            val proxies = env.optional(proxySetting)?.split(',')?.map(String::trim).orEmpty()
+            if (proxySetting in environment && (proxies.isEmpty() || proxies.any(String::isEmpty))) env.invalid(proxySetting)
             try {
                 PortalProxy(proxies)
             } catch (_: Exception) {
-                env.invalid("BGOW_VERIFIER_TRUSTED_PROXY_CIDRS")
+                env.invalid(proxySetting)
             }
             val useCases = env.optional("BGOW_VERIFIER_PORTAL_USE_CASES")
                 ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet()

@@ -15,9 +15,9 @@
 #
 # Addresses follow the default Terraform layout (vpc_cidr 10.50.0.0/16), like
 # ci-production-overrides.yaml; scripts/deploy/verify_deploy.py checks them against Terraform:
-#   10.50.10.0/24, 10.50.11.0/24, 10.50.12.0/24   services subnets: worker nodes, the private
-#                                                 EKS API endpoint ENIs and the PrivateLink
-#                                                 interface endpoints (ec2, sts, eks-auth, ...)
+#   10.50.10.0/24, 10.50.11.0/24, 10.50.12.0/24   worker nodes, pods and AWS PrivateLink endpoints
+#   10.50.70.0/24, 10.50.71.0/24, 10.50.72.0/24   dedicated private EKS control-plane ENIs
+#   172.20.0.1/32                                Kubernetes API Service ClusterIP before DNAT
 #   10.50.0.2/32, 169.254.169.253/32              Amazon-provided VPC DNS resolver
 #   169.254.170.23/32                             EKS Pod Identity Agent (EBS CSI credentials)
 #   169.254.169.254/32                            IMDSv2 (EBS CSI node metadata)
@@ -105,11 +105,13 @@ spec:
     # Kubernetes API (watch Services/EndpointSlices) on the private EKS endpoint.
     - to:
         - ipBlock:
-            cidr: 10.50.10.0/24
+            cidr: 172.20.0.1/32
         - ipBlock:
-            cidr: 10.50.11.0/24
+            cidr: 10.50.70.0/24
         - ipBlock:
-            cidr: 10.50.12.0/24
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
       ports:
         - protocol: TCP
           port: 443
@@ -151,8 +153,19 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Kubernetes API plus the AWS EC2/STS/EKS-auth APIs through the PrivateLink interface
-    # endpoints (all in the services subnets); no internet egress.
+    # Kubernetes API and AWS EC2/STS/EKS-auth PrivateLink endpoints.
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - ipBlock:
             cidr: 10.50.10.0/24
@@ -209,6 +222,18 @@ spec:
           port: 53
     - to:
         - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
             cidr: 10.50.10.0/24
         - ipBlock:
             cidr: 10.50.11.0/24
@@ -261,7 +286,17 @@ spec:
           port: 80
         - protocol: TCP
           port: 443
-    # Admission webhook from the private EKS control plane ENIs, and kubelet probes (10254).
+    # Admission webhook from the private EKS control plane ENIs; kubelet probes use 10254.
+    - from:
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 8443
     - from:
         - ipBlock:
             cidr: 10.50.10.0/24
@@ -270,8 +305,6 @@ spec:
         - ipBlock:
             cidr: 10.50.12.0/24
       ports:
-        - protocol: TCP
-          port: 8443
         - protocol: TCP
           port: 10254
     - from:
@@ -299,11 +332,13 @@ spec:
           port: 53
     - to:
         - ipBlock:
-            cidr: 10.50.10.0/24
+            cidr: 172.20.0.1/32
         - ipBlock:
-            cidr: 10.50.11.0/24
+            cidr: 10.50.70.0/24
         - ipBlock:
-            cidr: 10.50.12.0/24
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
       ports:
         - protocol: TCP
           port: 443
@@ -317,6 +352,45 @@ spec:
           port: 8080
         - protocol: TCP
           port: 8443
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-nginx-admission-jobs
+  namespace: ingress-nginx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx
+      app.kubernetes.io/component: admission-webhook
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
 
 # --------------------------------------------------------------------------------- spire
 ---
@@ -394,11 +468,13 @@ spec:
     # Kubernetes API (k8s_psat TokenReview, bundle ConfigMap).
     - to:
         - ipBlock:
-            cidr: 10.50.10.0/24
+            cidr: 172.20.0.1/32
         - ipBlock:
-            cidr: 10.50.11.0/24
+            cidr: 10.50.70.0/24
         - ipBlock:
-            cidr: 10.50.12.0/24
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
       ports:
         - protocol: TCP
           port: 443
@@ -456,7 +532,19 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
-    # Kubernetes API (443) and the node-local kubelet (10250) for k8s workload attestation.
+    # Kubernetes API and the node-local kubelet for workload attestation.
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - ipBlock:
             cidr: 10.50.10.0/24
@@ -465,8 +553,6 @@ spec:
         - ipBlock:
             cidr: 10.50.12.0/24
       ports:
-        - protocol: TCP
-          port: 443
         - protocol: TCP
           port: 10250
 
@@ -510,11 +596,13 @@ spec:
           port: 53
     - to:
         - ipBlock:
-            cidr: 10.50.10.0/24
+            cidr: 172.20.0.1/32
         - ipBlock:
-            cidr: 10.50.11.0/24
+            cidr: 10.50.70.0/24
         - ipBlock:
-            cidr: 10.50.12.0/24
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
       ports:
         - protocol: TCP
           port: 443
@@ -585,14 +673,22 @@ spec:
     # probes (healthz 6080).
     - from:
         - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 10250
+    - from:
+        - ipBlock:
             cidr: 10.50.10.0/24
         - ipBlock:
             cidr: 10.50.11.0/24
         - ipBlock:
             cidr: 10.50.12.0/24
       ports:
-        - protocol: TCP
-          port: 10250
         - protocol: TCP
           port: 6080
 
@@ -622,19 +718,10 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Queries only from inside the monitoring namespace (e.g. Grafana).
     - from:
-        - podSelector: {}
-      ports:
-        - protocol: TCP
-          port: 9090
-    - from:
-        - ipBlock:
-            cidr: 10.50.10.0/24
-        - ipBlock:
-            cidr: 10.50.11.0/24
-        - ipBlock:
-            cidr: 10.50.12.0/24
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
       ports:
         - protocol: TCP
           port: 9090
@@ -651,7 +738,19 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Kubernetes API service discovery (443), kubelet/cAdvisor (10250) and node-exporter (9100).
+    # Kubernetes API service discovery, kubelet/cAdvisor and node-exporter.
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
     - to:
         - ipBlock:
             cidr: 10.50.10.0/24
@@ -660,8 +759,6 @@ spec:
         - ipBlock:
             cidr: 10.50.12.0/24
       ports:
-        - protocol: TCP
-          port: 443
         - protocol: TCP
           port: 10250
         - protocol: TCP
@@ -705,3 +802,215 @@ spec:
       ports:
         - protocol: TCP
           port: 9402
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9093
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9093
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - protocol: TCP
+          port: 9093
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9094
+        - protocol: UDP
+          port: 9094
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9094
+        - protocol: UDP
+          port: 9094
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-operator
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: kube-prometheus-stack-operator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 10250
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 10250
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-operator-admission-jobs
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: prometheus-operator-webhook
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+    # The dashboard and datasource sidecars watch ConfigMaps through the Kubernetes API.
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9093

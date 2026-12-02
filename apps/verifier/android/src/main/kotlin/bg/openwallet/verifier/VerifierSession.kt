@@ -255,19 +255,7 @@ internal class VerifierSession internal constructor(
                 stage = ExchangeStage.SESSION_ESTABLISHED,
                 sessionBytesErased = true,
             )
-        } catch (_: IllegalArgumentException) {
-            CompletedCheck(
-                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
-                stage = ExchangeStage.SESSION_ESTABLISHED,
-                sessionBytesErased = true,
-            )
-        } catch (_: IllegalStateException) {
-            CompletedCheck(
-                outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
-                stage = ExchangeStage.SESSION_ESTABLISHED,
-                sessionBytesErased = true,
-            )
-        } catch (_: java.security.ProviderException) {
+        } catch (_: RuntimeException) {
             CompletedCheck(
                 outcome = CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
                 stage = ExchangeStage.SESSION_ESTABLISHED,

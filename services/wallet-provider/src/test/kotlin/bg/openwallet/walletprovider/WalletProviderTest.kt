@@ -65,6 +65,8 @@ private class TestContext(
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
     clockOverride: Clock? = null,
     private val hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
+    mobileTrustList: String? = null,
+    terminalizationBearer: String? = null,
 ) {
     val testClock = MutableClock(now)
     val clock = clockOverride ?: testClock
@@ -81,7 +83,7 @@ private class TestContext(
     } else {
         null
     }
-    private val activationRecoveryKeys = mutableMapOf<String, KeyPair>()
+    val activationRecoveryKeys = mutableMapOf<String, KeyPair>()
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
@@ -107,6 +109,8 @@ private class TestContext(
         verifierWalletProvisioning = verifierWalletProvisioning,
         pidCleanupWorkloadKey = pidCleanupKeyPair.public,
         syntheticWireHighCompat = true,
+        mobileTrustList = mobileTrustList,
+        terminalizationBearer = terminalizationBearer,
     )
     val service = newService(repository, keyOperations)
 
@@ -290,8 +294,8 @@ private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLif
         headers: Map<String, String>,
     ): RouteResponse = requestBytes(path, body, listOf(contentType), headers, "POST")
 
-    fun get(path: String, body: String? = null, contentType: String? = null): RouteResponse =
-        request(path, body, listOfNotNull(contentType), emptyMap(), "GET")
+    fun get(path: String, body: String? = null, contentType: String? = null, headers: Map<String, String> = emptyMap()): RouteResponse =
+        request(path, body, listOfNotNull(contentType), headers, "GET")
 
     private fun request(
         path: String,
@@ -682,6 +686,65 @@ private fun testUnitSessionRecovery() {
     verifyUnitSessionRecovery(
         fixture, context.service, context.clock, context.config.plannedTeardown, context.testClock::advance,
     )
+}
+
+private fun testMobileUnitCredentialRoutes() {
+    val context = TestContext(withLifecycle = true, mobileTrustList = "eyJhbGciOiJFUzI1NiJ9.e30.YQ")
+    val lifecycle = checkNotNull(context.lifecycle)
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val pop = ecKeyPair().public.toJwk()
+    val key = ecKeyPair().public.toJwk()
+    val registered = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, pop), DeviceKey("secondary-key", key))
+    val evidence = context.deviceEvidence(start, registered)
+    val (command, _) = context.activationCommand(start.attemptId, start, keyCount = 0)
+    val activation = context.service.activate(command.copy(deviceEvidence = evidence,
+        deviceEvidenceSignature = sign(context.adapterKeyPair.private, evidence)))
+    val unit = checkNotNull(context.repository.findUnit(start.unitHandle))
+    val recoveryKey = context.activationRecoveryKeys.getValue(start.attemptId)
+    val nonce = context.nonce(activation = Activated(context, start, activation, registered, recoveryKey))
+    val headers = mapOf("Authorization" to "Bearer ${activation.sessionToken}")
+    val instancePath = "/v1/unit/credential-attestations/wallet-instance"
+    val keyPath = "/v1/unit/credential-attestations/key"
+    val trustPath = "/v1/unit/trust-list"
+    val instanceBody = Json.objectOf("jwk" to pop.canonicalJson())
+    val keyBody = Json.objectOf("keys" to "[${key.canonicalJson()}]", "nonce" to Json.quote(nonce.nonce))
+    RunningRoutes(context.service).use { routes ->
+        routes.post(instancePath, instanceBody).requireStatus(401)
+        routes.post(keyPath, keyBody).requireStatus(401)
+        routes.get(trustPath).requireStatus(401)
+        routes.post(instancePath, "{}", headers = headers).requireStatus(400)
+        routes.post(keyPath, "{}", headers = headers).requireStatus(400)
+        routes.post(keyPath, keyBody, headers = headers + ("X-Unexpected" to "value")).requireStatus(400)
+        routes.post(trustPath, "{\"extra\":true}", headers = headers).requireStatus(400)
+        val wia = routes.post(instancePath, instanceBody, headers = headers).requireStatus(200)
+            .json().string("wallet_instance_attestation")
+        check(wia.split('.').size == 3)
+        val ka = routes.post(keyPath, keyBody, headers = headers).requireStatus(200).json().string("key_attestation")
+        val claim = Json.parse(String(Encoding.decodeBase64Url(ka.split('.')[1]))) as JsonValue.Object
+        check(claim.string("nonce") == nonce.nonce)
+        check(Json.canonical((claim.fields["attested_keys"] as JsonValue.Array).values.single()) == key.canonicalJson())
+        check(context.repository.findNonce(nonce.receiptId)?.consumed == true)
+        check(routes.post(keyPath, keyBody, headers = headers).status != 200)
+        check(routes.get(trustPath, headers = headers).requireStatus(200).json().string("trust_list") == context.config.mobileTrustList)
+        routes.post(trustPath, "{}", headers = headers).requireStatus(200)
+        context.testClock.advance(Duration.ofMinutes(1))
+        repeat(16) { routes.get(trustPath, headers = headers).requireStatus(200) }
+        routes.get(trustPath, headers = headers).requireStatus(429)
+
+        val source = "127.0.0.1"
+        val challenge = lifecycle.issueChallenge(unit.accountHandle, unit.unitHandle, source)
+        val clientData = Json.objectOf("type" to Json.quote("webauthn.get"), "challenge" to Json.quote(challenge.challenge),
+            "origin" to Json.quote(SELFCARE_ORIGIN), "crossOrigin" to "false").toByteArray()
+        val authenticatorData = Encoding.sha256(SELFCARE_RP_ID.toByteArray()) + byteArrayOf(0x05) + ByteBuffer.allocate(4).putInt(2).array()
+        val proof = HolderAssertion("mobile-revoke", unit.unitHandle, unit.accountHandle, unit.webAuthn.credentialId,
+            challenge.challengeId, source, clientData, authenticatorData,
+            sign(recoveryKey.private, authenticatorData + Encoding.sha256(clientData)))
+        check(lifecycle.terminalize(TerminalCommand("mobile-revoke", proof, "binding")).state == UnitState.REVOKED)
+        check(context.clock.instant().isBefore(unit.sessionExpiresAt))
+        routes.post(instancePath, instanceBody, headers = headers).requireStatus(401)
+        routes.post(keyPath, keyBody, headers = headers).requireStatus(401)
+        routes.get(trustPath, headers = headers).requireStatus(401)
+    }
 }
 
 private fun testUnitSessionRecoveryRequiresDesignatedPopKey() {
@@ -1762,7 +1825,8 @@ private fun testRequestTimeEnrollmentAndGlobalTargetFreshness() {
 }
 
 private fun testPidPeerCompatibleCleanupRoute() {
-    val context = TestContext()
+    val terminalizationBearer = "test-epoch-terminalization-token"
+    val context = TestContext(terminalizationBearer = terminalizationBearer)
     val activated = context.activate(keyCount = 1)
     val command = context.issueCommand(activated, context.nonce(activation = activated))
     val issued = context.service.issue(command)
@@ -1843,9 +1907,35 @@ private fun testPidPeerCompatibleCleanupRoute() {
         check(payload.string("ka_sha256") == issued.ka.digest)
         check(payload.string("run_id") == context.config.runId)
         check(payload.string("wia_sha256") == issued.wia.digest)
+
+        val terminalizationPath = "/internal/v1/poa/epoch-terminalization"
+        fun terminalizationBody(kaDigest: String) = Json.objectOf(
+            "access_token_jti" to Json.quote("AAAAAAAAAAAAAAAAAAAAAQ"),
+            "epoch_id" to "\"1\"",
+            "grant_jti" to Json.quote("AAAAAAAAAAAAAAAAAAAAAg"),
+            "ka_sha256" to Json.quote(kaDigest),
+            "profile_id" to Json.quote("synthetic-proof-of-age-mdoc-v1"),
+            "run_id" to Json.quote(context.config.runId),
+            "wia_sha256" to Json.quote(otherIssued.wia.digest),
+        )
+        val terminalization = terminalizationBody(otherIssued.ka.digest)
+        val workloadHeaders = mapOf("Authorization" to "Bearer $terminalizationBearer")
+        assertStable(routes.post(terminalizationPath, terminalization), 401, bindingFailure)
+        assertStable(routes.post(terminalizationPath, terminalizationBody(issued.ka.digest), headers = workloadHeaders), 401, bindingFailure)
+        check(context.service.issue(otherCommand) == otherIssued)
+        repeat(2) {
+            val response = routes.post(terminalizationPath, terminalization, headers = workloadHeaders)
+            check(response.status == 200)
+            val evidence = Json.parse(response.body) as JsonValue.Object
+            val digest = Encoding.sha256Hex(terminalization.toByteArray(Charsets.UTF_8))
+            check(evidence.string("command_digest") == digest)
+            check(evidence.fields["committed_at"] == JsonValue.NumberValue(context.clock.instant().epochSecond.toString()))
+            context.config.cleanupSigner.verifyLowSEs256(digest.toByteArray(Charsets.US_ASCII),
+                Encoding.decodeBase64Url(evidence.string("signature")), "WUA_BINDING_FAILED")
+        }
     }
     refusedWith("WUA_ATTESTATION_REPLAY") { context.service.issue(command) }
-    check(context.service.issue(otherCommand) == otherIssued)
+    refusedWith("WUA_ATTESTATION_REPLAY") { context.service.issue(otherCommand) }
     println("PROOF cleanup-route pid-peer-shape=exact receipt-replay=byte-identical issuance-bound=true every-command-field=negative-probed")
 }
 
@@ -2345,6 +2435,13 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     check(terminalResult.progress == TerminalProgress.COMPLETE)
     val signingCallsBefore = terminalContext.keyOperations.signingInputs.size
     RunningRoutes(terminalContext.service, lifecycle).use { routes ->
+        val bearer = mapOf("Authorization" to "Bearer ${activated.activation.sessionToken}")
+        val pop = unit.deviceKeys.getValue(WalletProviderService.WIA_POP_HANDLE).publicKey.canonicalJson()
+        routes.post("/v1/unit/credential-attestations/wallet-instance", Json.objectOf("jwk" to pop), headers = bearer)
+            .requireStatus(401)
+        routes.post("/v1/unit/credential-attestations/key",
+            Json.objectOf("nonce" to Json.quote(nonce.nonce), "keys" to "[$pop]"), headers = bearer).requireStatus(401)
+        routes.get("/v1/unit/trust-list", headers = bearer).requireStatus(401)
         val issuanceResponse = routes.postBytes(
             "/proof-of-age/v1/${terminalContext.config.runId}/wallet-attestations",
             paddedAttestation(attestationInner(terminalContext, activated, nonce)),
@@ -3414,6 +3511,7 @@ fun main(args: Array<String>) {
         put("hardware-activation-platform-credential-id", ::testStandardPhysicalActivationAcceptsPlatformCredentialId)
         put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
+        put("mobile-unit-credential-routes", ::testMobileUnitCredentialRoutes)
         put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)
         put("security-lifecycle-receipt-domain-and-control-char-guards") {
             val secret = ByteArray(32) { (it + 13).toByte() }
@@ -3510,7 +3608,7 @@ fun main(args: Array<String>) {
             check(repo.saveUnitSessionChallenge(challenge("unit-a", "c1", now), now))
             check(repo.saveUnitSessionChallenge(challenge("unit-a", "c2", now), now))
             refusedWith("WUA_RATE_LIMITED") { repo.saveUnitSessionChallenge(challenge("unit-a", "c3", now), now) }
-            check(repo.saveUnitSessionChallenge(challenge("unit-b", "c4", now), now))
+            check(repo.saveUnitSessionChallenge(challenge("unit-a", "c4", now).copy(sourcePrefix = "other-prefix"), now))
             refusedWith("WUA_RATE_LIMITED") { repo.saveUnitSessionChallenge(challenge("unit-c", "c5", now), now) }
             val later = now.plusSeconds(300)
             check(repo.saveUnitSessionChallenge(challenge("unit-c", "c5", later), later))

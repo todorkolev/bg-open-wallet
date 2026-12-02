@@ -102,6 +102,7 @@ global:
     # Independent witness HSM cluster (terraform outputs witness_hsm_*). Narrow clusterCidrs to
     # the witness ENI /32s in production so witness-service cannot reach the main cluster.
     witness:
+      podSecurityGroupId: ""
       clusterCaSecretName: bgow-hsm-witness-cluster-ca
       endpoints:
         - 10.40.31.20
@@ -280,6 +281,7 @@ services:
     env:
       SERVER_PORT: '8080'
     requiredEnv:
+    - BGOW_PID_IDENTITY_MODE
     - BGOW_RUN_ID
     - BGOW_PLANNED_TEARDOWN
     - BGOW_WALLET_VERSION
@@ -384,6 +386,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_ATTEST_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: attest.staging.wallet.egov.bg
@@ -458,6 +461,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_TRUST_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: trust.staging.wallet.egov.bg
@@ -527,6 +531,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_STATUS_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: status.staging.wallet.egov.bg
@@ -613,6 +618,7 @@ services:
       maxReplicas: 6
       targetCPUUtilizationPercentage: 70
       targetMemoryUtilizationPercentage: 80
+    trustedProxyCidrsEnv: BGOW_RPREG_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: rp-registry.staging.wallet.egov.bg
@@ -632,7 +638,7 @@ services:
   validation-service:
     enabled: false
     productionReady: false
-    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    pendingReason: The HTTP launcher needs an authenticated TLS edge, provisioned issuer trust and a pinned container image.
     signer: n/a.
     statefulSet: false
     replicaCount: 2
@@ -646,7 +652,8 @@ services:
     hsmCluster: main
     databaseAccess: false
     env: {}
-    requiredEnv: []
+    requiredEnv:
+    - BGOW_VAL_EHIC_SIGNER_SPKI_FILES
     extraEnv: []
     envFrom: []
     extraEgress: []
@@ -687,7 +694,7 @@ services:
   verifier:
     enabled: false
     productionReady: false
-    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    pendingReason: The loopback-only launcher needs a co-located TLS edge, mounted RP access credentials and issuer trust, and a pinned image.
     signer: n/a.
     statefulSet: false
     replicaCount: 2
@@ -723,6 +730,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_VERIFIER_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: verifier.staging.wallet.egov.bg
@@ -880,7 +888,7 @@ services:
   catalogue:
     enabled: false
     productionReady: false
-    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    pendingReason: The HTTP launcher needs an authenticated TLS edge, a mounted signed catalogue and verification keys, and a pinned image.
     signer: n/a.
     statefulSet: false
     replicaCount: 2
@@ -893,7 +901,8 @@ services:
     hsmSlots: []
     hsmCluster: main
     databaseAccess: true
-    env: {}
+    env:
+      BGOW_CATALOGUE_ALLOW_NON_LOOPBACK: 'false'
     requiredEnv: []
     extraEnv: []
     envFrom: []
@@ -916,6 +925,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_CATALOGUE_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: catalogue.staging.wallet.egov.bg
@@ -930,7 +940,7 @@ services:
   provider-registry:
     enabled: false
     productionReady: false
-    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    pendingReason: The HTTP launcher needs an authenticated TLS edge, catalogue connector credentials and trust material, and a pinned image.
     signer: n/a.
     statefulSet: false
     replicaCount: 2
@@ -943,7 +953,8 @@ services:
     hsmSlots: []
     hsmCluster: main
     databaseAccess: true
-    env: {}
+    env:
+      BGOW_PREG_ALLOW_NON_LOOPBACK: 'false'
     requiredEnv: []
     extraEnv: []
     envFrom: []
@@ -1022,6 +1033,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: OPERATOR_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: ops.staging.wallet.egov.bg
@@ -1182,7 +1194,7 @@ services:
   incident-orchestration:
     enabled: false
     productionReady: false
-    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    pendingReason: The HTTP launcher needs an authenticated TLS edge, mounted durable incident state, workload credentials, and a pinned image.
     signer: n/a.
     statefulSet: false
     replicaCount: 2
@@ -1195,7 +1207,8 @@ services:
     hsmSlots: []
     hsmCluster: main
     databaseAccess: true
-    env: {}
+    env:
+      BGOW_INCIDENT_ALLOW_NON_LOOPBACK: 'false'
     requiredEnv: []
     extraEnv: []
     envFrom: []
@@ -1272,6 +1285,7 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    trustedProxyCidrsEnv: BGOW_SELFCARE_TRUSTED_PROXY_CIDRS
     ingress:
       exposed: true
       host: selfcare.staging.wallet.egov.bg

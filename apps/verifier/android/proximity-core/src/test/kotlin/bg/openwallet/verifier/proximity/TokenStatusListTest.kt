@@ -47,22 +47,22 @@ class TokenStatusListTest {
         val token = token()
         val fetches = AtomicInteger()
         val checker = checker { _, _, _ -> fetches.incrementAndGet(); token }
-        assertEquals(CredentialStatus.VALID, checker.status(MsoStatusReference(0, uri), now))
-        assertEquals(CredentialStatus.REVOKED, checker.status(MsoStatusReference(1, uri), now))
-        assertEquals(CredentialStatus.SUSPENDED, checker.status(MsoStatusReference(2, uri), now))
-        assertEquals(CredentialStatus.VALID, checker.status(MsoStatusReference(3, uri), now))
+        assertEquals(CredentialStatus.VALID, checker.status(MsoStatusReference(0, uri), now, pki.iaca))
+        assertEquals(CredentialStatus.REVOKED, checker.status(MsoStatusReference(1, uri), now, pki.iaca))
+        assertEquals(CredentialStatus.SUSPENDED, checker.status(MsoStatusReference(2, uri), now, pki.iaca))
+        assertEquals(CredentialStatus.VALID, checker.status(MsoStatusReference(3, uri), now, pki.iaca))
         assertEquals("verified list is cached until min(exp, iat+ttl)", 1, fetches.get())
         assertEquals(1, checker.cachedListCount())
         // ttl = 600 s: after it lapses the list is fetched again.
-        checker.status(MsoStatusReference(0, uri), now.plusSeconds(601))
+        checker.status(MsoStatusReference(0, uri), now.plusSeconds(601), pki.iaca)
         assertEquals(2, fetches.get())
     }
 
     @Test
     fun expiredBadSignatureWrongSubjectAndUntrustedListsAreUnknown() {
-        fun statusWith(token: ByteArray, roots: List<X509Certificate> = listOf(pki.iaca)) =
-            HttpTokenStatusListChecker(TokenStatusListVerifier({ roots }), fetcher = { _, _, _ -> token })
-                .status(MsoStatusReference(0, uri), now)
+        fun statusWith(token: ByteArray, root: X509Certificate = pki.iaca) =
+            HttpTokenStatusListChecker(TokenStatusListVerifier(), fetcher = { _, _, _ -> token })
+                .status(MsoStatusReference(0, uri), now, root)
 
         assertEquals(CredentialStatus.VALID, statusWith(token()))
         assertEquals("expired list", CredentialStatus.UNKNOWN, statusWith(token(iat = now.minusSeconds(7_200), exp = now.minusSeconds(1))))
@@ -71,23 +71,39 @@ class TokenStatusListTest {
         assertEquals("wrong sub", CredentialStatus.UNKNOWN, statusWith(token(sub = "https://status.example.test/lists/2")))
         assertEquals("wrong typ", CredentialStatus.UNKNOWN, statusWith(token(typ = "JWT")))
         assertEquals("bits=3", CredentialStatus.UNKNOWN, statusWith(token(bits = 3)))
-        assertEquals("untrusted chain", CredentialStatus.UNKNOWN, statusWith(token(), roots = listOf(MdocTestPki.create(now).iaca)))
-        assertEquals("trust unconfigured", CredentialStatus.UNKNOWN, statusWith(token(), roots = emptyList()))
+        assertEquals("untrusted chain", CredentialStatus.UNKNOWN, statusWith(token(), root = MdocTestPki.create(now).iaca))
         val otherKey = TestX509.p256()
         assertEquals("signed by a key other than x5c", CredentialStatus.UNKNOWN, statusWith(token(signingKey = otherKey.private)))
         assertEquals("not a JWS", CredentialStatus.UNKNOWN, statusWith("not-a-token".toByteArray()))
 
-        val verifier = TokenStatusListVerifier({ listOf(pki.iaca) })
-        assertThrows(StatusListRejected::class.java) { verifier.verify(token(tamper = true), uri, now) }
+        val verifier = TokenStatusListVerifier()
+        assertThrows(StatusListRejected::class.java) { verifier.verify(token(tamper = true), uri, now, pki.iaca) }
+    }
+
+    @Test
+    fun offlineSnapshotsRequireTheCredentialsOwnIacaAndRemainFresh() {
+        val bundle = VerifierStatusListBundle.parse(token().toString(Charsets.US_ASCII))
+        val otherIaca = MdocTestPki.create(now, name = "Other trusted IACA").iaca
+        bundle.authenticate(listOf(otherIaca, pki.iaca), now)
+        val checker = OfflineTokenStatusListChecker { bundle }
+        val reference = MsoStatusReference(0, uri)
+        assertEquals(CredentialStatus.VALID, checker.status(reference, now, pki.iaca))
+        assertEquals(CredentialStatus.REVOKED, checker.status(reference.copy(index = 1), now, pki.iaca))
+        assertEquals(CredentialStatus.SUSPENDED, checker.status(reference.copy(index = 2), now, pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference.copy(index = Long.MAX_VALUE), now, pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now, otherIaca))
+        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now.plusSeconds(540), pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now.plusSeconds(3_600), pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, OfflineTokenStatusListChecker { null }.status(reference, now, pki.iaca))
     }
 
     @Test
     fun transportFailuresAndNonHttpsReferencesAreUnknown() {
         val failing = checker { _, _, _ -> throw StatusListRejected("down") }
-        assertEquals(CredentialStatus.UNKNOWN, failing.status(MsoStatusReference(0, uri), now))
+        assertEquals(CredentialStatus.UNKNOWN, failing.status(MsoStatusReference(0, uri), now, pki.iaca))
         val neverCalled = checker { _, _, _ -> error("must not fetch non-HTTPS references") }
-        assertEquals(CredentialStatus.UNKNOWN, neverCalled.status(MsoStatusReference(0, "http://status.example.test/lists/1"), now))
-        assertEquals(CredentialStatus.UNKNOWN, neverCalled.status(MsoStatusReference(0, "https://status.example.test/l#frag"), now))
+        assertEquals(CredentialStatus.UNKNOWN, neverCalled.status(MsoStatusReference(0, "http://status.example.test/lists/1"), now, pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, neverCalled.status(MsoStatusReference(0, "https://status.example.test/l#frag"), now, pki.iaca))
         assertEquals(0, failing.cachedListCount())
     }
 
@@ -139,16 +155,16 @@ class TokenStatusListTest {
             val started = System.nanoTime()
             assertThrows(StatusListRejected::class.java) { fetcher.fetch(URI("$base/drip"), 1 shl 20, Duration.ofMillis(800)) }
             assertTrue("slow-drip responses are cut at the total deadline", Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(5))
-            val viaChecker = HttpTokenStatusListChecker(TokenStatusListVerifier({ listOf(pki.iaca) }), fetcher)
+            val viaChecker = HttpTokenStatusListChecker(TokenStatusListVerifier(), fetcher)
             val okUri = "$base/ok"
-            assertEquals(CredentialStatus.UNKNOWN, viaChecker.status(MsoStatusReference(0, okUri), now)) // sub mismatch
+            assertEquals(CredentialStatus.UNKNOWN, viaChecker.status(MsoStatusReference(0, okUri), now, pki.iaca)) // sub mismatch
         } finally {
             server.stop(0)
         }
     }
 
     private fun checker(fetcher: StatusListFetcher) =
-        HttpTokenStatusListChecker(TokenStatusListVerifier({ listOf(pki.iaca) }), fetcher = fetcher)
+        HttpTokenStatusListChecker(TokenStatusListVerifier(), fetcher = fetcher)
 
     private fun token(
         sub: String = uri,

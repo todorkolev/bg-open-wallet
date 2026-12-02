@@ -35,6 +35,10 @@ val WALLET_OPERATOR_ANCHORS = "wallet-lote-operator-anchors.base64"
 val trustAnchorsDir = providers.gradleProperty("bgowTrustAnchorsDir")
     .orElse(providers.environmentVariable("BGOW_TRUST_ANCHORS_DIR"))
     .map { layout.projectDirectory.file(it).asFile.absolutePath }
+val syntheticTrustAnchorsDir = providers.gradleProperty("bgowSyntheticTrustAnchorsDir")
+    .orElse(providers.environmentVariable("BGOW_SYNTHETIC_TRUST_ANCHORS_DIR"))
+    .map { layout.projectDirectory.file(it).asFile.absolutePath }
+    .orElse(trustAnchorsDir)
 val allowMissingTrustAnchors = providers.gradleProperty("bgowAllowMissingTrustAnchors")
     .orElse(providers.environmentVariable("BGOW_ALLOW_MISSING_TRUST_ANCHORS"))
     .map { it.equals("true", ignoreCase = true) || it == "1" }
@@ -59,6 +63,25 @@ val selfCareTlsSpkiSha256 = providers.gradleProperty("bgowSelfCareTlsSpkiSha256"
     value
 }.orElse("")
 
+fun productionDomain(property: String, environment: String, default: String) =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orElse(default).map { domain ->
+        require(domain.matches(Regex("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:[.][a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")) &&
+            domain.length <= 253 && domain.split('.').all { it.length <= 63 } &&
+            domain.substringAfterLast('.').any { it in 'a'..'z' } &&
+            domain.substringAfterLast('.') !in setOf("test", "example", "invalid", "localhost", "local") &&
+            domain !in setOf("example.com", "example.net", "example.org") &&
+            setOf("example.com", "example.net", "example.org").none { domain.endsWith(".$it") }
+        ) { "$property must be a public DNS domain." }
+        domain
+    }
+
+val productionServiceDomain = productionDomain("bgowServiceDomain", "BGOW_SERVICE_DOMAIN", "bg-open-wallet.bg")
+val productionWalletDomain = productionDomain("bgowWalletDomain", "BGOW_WALLET_DOMAIN", "wallet.${productionServiceDomain.get()}")
+val productionSelfCareDomain = productionDomain("bgowSelfCareDomain", "BGOW_SELFCARE_DOMAIN", "selfcare.${productionServiceDomain.get()}")
+val productionRunId = providers.gradleProperty("bgowLiveRunId").orElse(providers.environmentVariable("BGOW_LIVE_RUN_ID")).orElse("")
+val productionReleaseSpki = providers.gradleProperty("bgowLiveReleaseKeySpki")
+    .orElse(providers.environmentVariable("BGOW_LIVE_RELEASE_KEY_SPKI")).orElse("")
+
 android {
     namespace = "bg.openwallet.wallet"
     compileSdk = 37
@@ -77,10 +100,25 @@ android {
             dimension = "environment"
             applicationId = walletApplicationId.get()
             versionNameSuffix = "-synthetic"
+            manifestPlaceholders["bgowWalletDomain"] = "wallet.bg-open-wallet.test"
+            buildConfigField("String", "WALLET_DOMAIN", "\"wallet.bg-open-wallet.test\"")
         }
         create("production") {
             dimension = "environment"
             applicationId = "bg.openwallet.wallet"
+            val walletDomain = productionWalletDomain.get()
+            val selfCareDomain = productionSelfCareDomain.get()
+            val runId = productionRunId.get()
+            val releaseSpki = productionReleaseSpki.get()
+            require(runId.isEmpty() == releaseSpki.isEmpty() && runId.matches(Regex("[A-Za-z0-9_-]{0,96}")) &&
+                releaseSpki.matches(Regex("[A-Za-z0-9+/_-]{0,510}={0,2}"))
+            ) { "Provision a valid production run ID and release SPKI together." }
+            manifestPlaceholders["bgowWalletDomain"] = walletDomain
+            buildConfigField("String", "WALLET_DOMAIN", "\"$walletDomain\"")
+            buildConfigField("String", "SERVICE_DOMAIN", "\"${productionServiceDomain.get()}\"")
+            buildConfigField("String", "SELF_CARE_DOMAIN", "\"$selfCareDomain\"")
+            buildConfigField("String", "LIVE_RUN_ID", "\"$runId\"")
+            buildConfigField("String", "LIVE_RELEASE_SPKI", "\"$releaseSpki\"")
             buildConfigField("boolean", "LIVE_FULL_SELF_CARE", liveFullSelfCare.get().toString())
             buildConfigField("String", "SELF_CARE_TLS_SPKI_SHA256", "\"${selfCareTlsSpkiSha256.get()}\"")
             proguardFile("production-rules.pro")
@@ -93,6 +131,7 @@ android {
 
     buildFeatures {
         buildConfig = true
+        resValues = true
         compose = true
     }
 
@@ -120,9 +159,14 @@ androidComponents {
         it.hostTests.getValue("UnitTest").enable = true
     }
 
-    onVariants(selector().withFlavor("environment" to "production")) { variant ->
+    onVariants { variant ->
+        val production = variant.productFlavors.any { it.second == "production" }
+        if (production) {
+            val include = """[{\"include\": \"https://${productionSelfCareDomain.get()}/.well-known/assetlinks.json\"}]"""
+            variant.resValues.put(variant.makeResValueKey("string", "self_care_asset_statements"), com.android.build.api.variant.ResValue(include))
+        }
         val provision = tasks.register<ProvisionTrustAssets>("provision${variant.name.replaceFirstChar(Char::uppercase)}TrustAssets") {
-            sourcePath.set(trustAnchorsDir)
+            sourcePath.set(if (production) trustAnchorsDir else syntheticTrustAnchorsDir)
             packagePath.set("bg/openwallet/wallet/trust")
             fileNames.set(listOf(WALLET_OPERATOR_ANCHORS, "wallet-trust-list.jws"))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
@@ -180,6 +224,7 @@ dependencies {
 tasks.withType<Test>().configureEach {
     inputs.dir(layout.projectDirectory.dir("src/main"))
     systemProperty("wallet.mainSources", layout.projectDirectory.dir("src/main").asFile.absolutePath)
+    if (name.contains("Production")) inputs.dir(layout.projectDirectory.dir("src/production"))
 }
 
 abstract class VerifyProductionBinaryBoundary @Inject constructor(

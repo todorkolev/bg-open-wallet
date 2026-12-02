@@ -11,15 +11,17 @@ final class PlatformRecoveryRegistrar: NSObject, LiveRecoveryRegistrar,
         case assertion(id: Data, clientData: Data, authenticatorData: Data, signature: Data)
     }
 
-    private static let relyingParty = "selfcare.bg-open-wallet.test"
+    private let relyingParty: String
     private let transport: any WalletHTTPTransport
-    private let passkeys = ASAuthorizationPlatformPublicKeyCredentialProvider(
-        relyingPartyIdentifier: PlatformRecoveryRegistrar.relyingParty
-    )
+    private let passkeys: ASAuthorizationPlatformPublicKeyCredentialProvider
     private var authorization: (id: UUID, controller: ASAuthorizationController, window: UIWindow,
                                 completion: CheckedContinuation<Credential, any Error>)?
 
-    init(transport: any WalletHTTPTransport) { self.transport = transport }
+    init(transport: any WalletHTTPTransport, relyingParty: String) {
+        self.transport = transport
+        self.relyingParty = relyingParty
+        passkeys = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingParty)
+    }
 
     func enroll(attemptID: String, unitHandle: String, webauthnChallenge: String) async throws -> LiveWebAuthnRegistration {
         let (_, registration) = try await register(user: unitHandle, challenge: webauthnChallenge)
@@ -63,7 +65,7 @@ final class PlatformRecoveryRegistrar: NSObject, LiveRecoveryRegistrar,
 
     private func selfCare<Reply: Decodable>(_ action: String, fields: [String: String],
                                              csrfToken: String? = nil) async throws -> Reply {
-        let origin = "https://" + Self.relyingParty
+        let origin = "https://" + relyingParty
         guard let url = URL(string: origin + "/api/selfcare/enrollment/" + action)
         else { throw LiveWalletError.unexpectedResponse }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)

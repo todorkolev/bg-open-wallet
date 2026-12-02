@@ -1,5 +1,9 @@
 package bg.openwallet.wallet
 
+import android.content.Intent
+import android.net.Uri
+import bg.openwallet.wallet.net.isAuthorizationCallback
+import java.net.URI
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -57,11 +61,18 @@ class MainActivity : ComponentActivity() {
     private fun startHolderRadio(engagement: WalletOwnedMdocEngagement, hasBle: Boolean) {
         if (engagement.isConsumed) return
         session.peer.refusal = null
+        val readerRoots = try {
+            session.admittedReaderTrustRoots()
+        } catch (_: bg.openwallet.wallet.proximity.ReaderTrustAnchors.TooManyRoots) {
+            session.peer.refusal = MdocRefusalReason.READER_TRUST_UNCONFIGURED
+            clearPeerPresentationState()
+            return
+        }
         proximityController.startPresentation(
             engagement = engagement,
             hasBlePermissions = hasBle,
             // Real reader trust anchors from the wallet's authenticated trust store; empty fails closed.
-            trustedReaderRoots = session.admittedReaderTrustRoots(),
+            trustedReaderRoots = readerRoots,
             engagementMode = session.peer.engagementMode,
             requestGate = { request -> session.requireProximityRequestSatisfiable(request) },
             onRequestRefused = { reason ->
@@ -238,8 +249,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openCredentialAuthorization(uri: URI) {
+        require(uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null && uri.rawFragment == null)
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    private fun handleCredentialAuthorization(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val callback = intent.dataString?.takeIf { it.length <= 8_192 }
+            ?.let { runCatching { URI(it) }.getOrNull() } ?: return
+        if (isAuthorizationCallback(callback)) session.completeCredentialAuthorization(callback)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleCredentialAuthorization(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleCredentialAuthorization(intent)
         WalletWindowProtection(this).enforce()
         val captureStatus = windowProtectionStatus()
         enableEdgeToEdge()
@@ -293,6 +322,7 @@ class MainActivity : ComponentActivity() {
                             theme = selected
                         },
                         proximityHost = proximityHost,
+                        openCredentialAuthorization = ::openCredentialAuthorization,
                     )
                 }
             }

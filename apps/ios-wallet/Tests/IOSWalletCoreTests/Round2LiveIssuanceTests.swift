@@ -581,19 +581,18 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
 
     for kind in [CredentialKind.pid, .mdl, .ehic] {
         let callback = try await services.authorize(await gateway.beginCredentialAuthorization(kind))
-        _ = try await gateway.completeCredentialAuthorization(callback: callback)
+        let configuration = try await gateway.completeCredentialAuthorization(callback: callback)
+        try await gateway.issueAuthorizedCredential(configurationID: configuration)
         // A redirect is single-use.
         await #expect(throws: LiveWalletError.unexpectedResponse) {
             try await gateway.completeCredentialAuthorization(callback: callback)
         }
     }
     #expect(await services.tokenKeys.count == 1)
-    #expect(try await gateway.issuePIDBatch(count: 3) == 3)
-    #expect(try await gateway.issueMDL().kind == .mdl)
-    #expect(try await gateway.issueEHIC().kind == .ehic)
-    #expect(pool.remainingCount == 3)
-    #expect(await services.providerPaths == ["instance", "instance", "instance", "key", "key", "key"])
-    #expect(keys.liveAliases.count == 3 + 2 + 2)
+    #expect(Set(await gateway.snapshot().documents.map(\.kind)) == [.pid, .mdl, .ehic])
+    #expect(pool.remainingCount == LiveWalletHTTPGateway.defaultPIDBatch)
+    #expect(await services.providerPaths == ["instance", "key", "instance", "key", "instance", "key"])
+    #expect(keys.liveAliases.count == LiveWalletHTTPGateway.defaultPIDBatch + 2 + 2)
 }
 
 @Test func round3H2ProductionAuthorizerRefusesForgedRedirectsAndExpiredTokens() async throws {
@@ -604,7 +603,10 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
     let genuine = try await services.authorize(await gateway.beginCredentialAuthorization(.mdl)).absoluteString
     for forged in [genuine.replacingOccurrences(of: "/oauth2/ios/", with: "/oauth2/android/"),
                    genuine.replacingOccurrences(of: "wallet.bg", with: "attacker.bg"),
-                   genuine.replacingOccurrences(of: "state=", with: "state=x"), genuine + "&iss=twice"] {
+                   genuine.replacingOccurrences(of: "/callback", with: "/%63allback"),
+                   genuine.replacingOccurrences(of: "https://", with: "https://user@"),
+                   genuine.replacingOccurrences(of: "state=", with: "state=x"),
+                   genuine + "&iss=twice", genuine + "#fragment"] {
         let url = try #require(URL(string: forged))
         await #expect(throws: LiveWalletError.unexpectedResponse) {
             try await gateway.completeCredentialAuthorization(callback: url)

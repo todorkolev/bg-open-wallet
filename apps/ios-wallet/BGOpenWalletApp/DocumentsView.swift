@@ -296,6 +296,7 @@ struct DocumentCard: View {
 
 struct IssuanceView: View {
     let model: WalletViewModel
+    let beginCredentialAuthorization: @MainActor (CredentialKind) -> Void
     @Environment(\.walletLanguage) private var language
     @State private var step: PIDTransactionState?
 
@@ -407,7 +408,8 @@ struct IssuanceView: View {
         } else {
             WalletAction(key: "issuance.mdl", icon: "car.fill",
                          disabled: model.state.isRunning(.issuance)) {
-                Task { _ = await model.perform(.issuance) { try await $0.issueMDL() } }
+                if model.state.mode == .live { beginCredentialAuthorization(.mdl) }
+                else { Task { _ = await model.perform(.issuance) { try await $0.issueMDL() } } }
             }
         }
     }
@@ -419,7 +421,8 @@ struct IssuanceView: View {
         } else {
             WalletAction(key: "issuance.ehic", icon: "cross.case.fill",
                          disabled: model.state.isRunning(.issuance)) {
-                Task { _ = await model.perform(.issuance) { try await $0.issueEHIC() } }
+                if model.state.mode == .live { beginCredentialAuthorization(.ehic) }
+                else { Task { _ = await model.perform(.issuance) { try await $0.issueEHIC() } } }
             }
         }
     }
@@ -443,7 +446,11 @@ struct IssuanceView: View {
     }
 
     private func begin(_ scenario: PIDScenario) {
-        Task { step = await model.perform(.issuance) { try await $0.beginPID(scenario) } }
+        if model.state.mode == .live {
+            beginCredentialAuthorization(.pid)
+        } else {
+            Task { step = await model.perform(.issuance) { try await $0.beginPID(scenario) } }
+        }
     }
 
     private func stepKey(_ state: PIDTransactionState) -> String {

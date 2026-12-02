@@ -21,6 +21,8 @@ interface KeyOperations {
     fun ready(): Boolean
 }
 
+internal const val MAX_MOBILE_TRUST_LIST_BYTES = 1_000_000
+
 class WalletProviderConfig(
     val profileId: String,
     val clientId: String,
@@ -45,6 +47,8 @@ class WalletProviderConfig(
     val evaluatedAssurance: EvaluatedKeyAssurance? = null,
     val remoteHsmWscdPolicy: RemoteHsmWscdPolicy? = null,
     val minOsPatchLevel: Int = KeyAssuranceEvaluator.DEFAULT_MIN_OS_PATCH_LEVEL,
+    val mobileTrustList: String? = null,
+    internal val terminalizationBearer: String? = null,
     internal val strictAssuranceRequired: Boolean = (profileId != SYNTHETIC_ONBOARDING_PROFILE_ID),
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
@@ -52,6 +56,10 @@ class WalletProviderConfig(
     val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
 
     init {
+        require(mobileTrustList == null || (mobileTrustList.length <= MAX_MOBILE_TRUST_LIST_BYTES &&
+            mobileTrustList.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))) {
+            "Wallet trust list must be a compact signed JWS"
+        }
         require(!wiaSigner.leafPublicKey.encoded.contentEquals(kaSigner.leafPublicKey.encoded)) {
             "WIA and KA signers must be distinct"
         }
@@ -341,11 +349,12 @@ class WalletProviderService(
         )
     }
 
-    internal fun issueUnitSessionChallenge(unitHandle: String): UnitSessionChallenge {
+    internal fun issueUnitSessionChallenge(unitHandle: String, source: String): UnitSessionChallenge {
         val now = clock.instant()
         requireUnitForSessionRecovery(unitHandle, now)
         val challenge = UnitSessionChallenge(
             unitHandle, secureValues.id128(), secureValues.challenge256(), now.plus(Duration.ofMinutes(5)),
+            Encoding.sha256Hex(normalizedClientPrefix(source).toByteArray(StandardCharsets.UTF_8)),
         )
         if (!repository.saveUnitSessionChallenge(challenge, now)) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         return challenge
@@ -441,6 +450,69 @@ class WalletProviderService(
 
     private fun requireHardwareDeviceEvidenceVerifier(): HardwareDeviceEvidenceVerifier =
         hardwareDeviceEvidenceVerifier ?: throw WalletProviderException("WUA_NON_SYNTHETIC_ADMISSION_REJECTED")
+
+    private val mobileRequestCounters = mutableMapOf<String, Pair<Long, Int>>()
+
+    @Synchronized
+    private fun mobileCredentialUnit(authorization: String?, now: Instant): UnitRecord {
+        val unit = requireActiveSession(authorization, now)
+        val minute = now.epochSecond / 60
+        mobileRequestCounters.entries.removeIf { it.value.first != minute }
+        val count = mobileRequestCounters[unit.unitHandle]?.second ?: 0
+        if (count >= 16 || (count == 0 && mobileRequestCounters.size >= 16_384)) {
+            throw WalletProviderException("WUA_RATE_LIMITED")
+        }
+        mobileRequestCounters[unit.unitHandle] = minute to (count + 1)
+        return unit
+    }
+
+    internal fun mobileWalletInstanceAttestation(authorization: String?, requestedKey: P256PublicJwk): String {
+        val now = clock.instant()
+        val unit = mobileCredentialUnit(authorization, now)
+        val pop = unit.deviceKeys[WIA_POP_HANDLE] ?: unit.deviceKeys.values.singleOrNull()
+        if (pop?.publicKey != requestedKey) throw WalletProviderException("WUA_BINDING_FAILED")
+        val statusExpiry = mobileStatusExpiry(now)
+        return repository.commitMobileAttestation(unit, null, now) { reservations ->
+            val wia = issueWia(unit, now, statusExpiry, reservations)
+            MobileAttestation(wia.compactJwt, StatusIndexKind.WIA_CLIENT_STATUS, wia.status)
+        }
+    }
+
+    internal fun mobileKeyAttestation(authorization: String?, nonceValue: String, requested: List<P256PublicJwk>): String {
+        val now = clock.instant()
+        val unit = mobileCredentialUnit(authorization, now)
+        if (requested.isEmpty() || requested.size > 30 || requested.distinct().size != requested.size ||
+            requested.any { key ->
+                key == unit.webAuthn.publicKey || unit.deviceKeys.values.none { it.handle != WIA_POP_HANDLE && it.publicKey == key }
+            }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        val statusExpiry = mobileStatusExpiry(now)
+        val nonce = config.expectedIssuers.values.distinct().mapNotNull { repository.findNonceByValue(it, nonceValue) }
+            .singleOrNull()?.takeIf {
+                it.accountHandle == unit.accountHandle && it.unitHandle == unit.unitHandle &&
+                    it.sessionHandle == unit.sessionHandle && !it.consumed && now.isBefore(it.expiresAt) &&
+                    statusExpiry.isAfter(it.maximumCredentialValidUntil)
+            } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        val assurance = resolveKeyAssurance(config.evaluatedAssurance)
+        val targetKeys = requested.mapIndexed { index, key -> DeviceKey("target-$index", key) }
+        return repository.commitMobileAttestation(unit, nonce, now) { reservations ->
+            val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
+            val ka = issueKa(targetKeys, nonce, now, status, assurance)
+            MobileAttestation(ka.compactJwt, StatusIndexKind.KA_KEY_STORAGE_STATUS, status)
+        }
+    }
+
+    internal fun mobileTrustList(authorization: String?): String {
+        mobileCredentialUnit(authorization, clock.instant())
+        return config.mobileTrustList ?: throw WalletProviderException("WUA_TRUST_LIST_UNAVAILABLE")
+    }
+
+    private fun mobileStatusExpiry(now: Instant): Instant {
+        val expiry = config.plannedTeardown.plus(Duration.ofDays(31))
+        if (expiry.isAfter(config.statusRootNotAfter) || !now.isBefore(config.plannedTeardown)) {
+            throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+        }
+        return expiry
+    }
 
     private fun requireActiveSession(authorization: String?, now: Instant): UnitRecord {
         val token = authorization?.removePrefix("Bearer ")
@@ -951,7 +1023,45 @@ class WalletProviderService(
         if (Encoding.sha256Hex(command.canonicalBody(includeDigest = false)) != command.commandDigest) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
+        return commitCleanup(command, clock.instant())
+    }
+
+    internal fun requireTerminalizationBearer(authorization: String?) {
+        val expected = config.terminalizationBearer ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        if (authorization == null || !Encoding.constantTimeEqual("Bearer $expected".toByteArray(Charsets.US_ASCII),
+                authorization.toByteArray(Charsets.UTF_8))) throw WalletProviderException("WUA_BINDING_FAILED")
+    }
+
+    internal fun terminalizeEpoch(command: JsonValue.Object): String {
         val now = clock.instant()
+        requireRun(command.string("run_id"))
+        if (command.string("profile_id") != "synthetic-proof-of-age-mdoc-v1" || !now.isBefore(config.plannedTeardown) ||
+            !command.string("epoch_id").matches(Regex("[1-9][0-9]{0,18}"))) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
+        requireId(command.string("access_token_jti"), "WUA_BINDING_FAILED")
+        requireId(command.string("grant_jti"), "WUA_BINDING_FAILED")
+        val wia = command.string("wia_sha256")
+        val ka = command.string("ka_sha256")
+        val hex = Regex("[0-9a-f]{64}")
+        if (!hex.matches(wia) || !hex.matches(ka)) throw WalletProviderException("WUA_BINDING_FAILED")
+        val process = repository.findIssuanceIdByDigests(wia, ka) ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val cleanup = CleanupCommand("", config.runId, process, wia, ka)
+        val cleanupDigest = Encoding.sha256Hex(cleanup.canonicalBody(includeDigest = false))
+        val digest = Encoding.sha256Hex(Json.canonical(command).toByteArray(Charsets.UTF_8))
+        val signingInput = digest.toByteArray(Charsets.US_ASCII)
+        val signature = keys.signEs256(config.cleanupSigner.logicalKeyId, signingInput.copyOf())
+        config.cleanupSigner.verifyLowSEs256(signingInput, signature, "WUA_BINDING_FAILED")
+        val committed = commitCleanup(cleanup.copy(commandDigest = cleanupDigest), now)
+        val receipt = Json.parse(String(Encoding.decodeBase64Url(committed.compactReceipt.split('.')[1]), Charsets.UTF_8))
+            as? JsonValue.Object ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val committedAt = (receipt.fields["iat"] as? JsonValue.NumberValue)?.value
+            ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        return Json.objectOf("command_digest" to Json.quote(digest), "committed_at" to committedAt,
+            "signature" to Json.quote(Encoding.base64Url(signature)))
+    }
+
+    private fun commitCleanup(command: CleanupCommand, now: Instant): CleanupCommit {
         val payload = Json.objectOf(
             "command_sha256" to Json.quote(command.commandDigest),
             "committed" to "true",
