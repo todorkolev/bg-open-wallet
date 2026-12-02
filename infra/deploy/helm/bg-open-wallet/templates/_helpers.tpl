@@ -219,24 +219,27 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- define "bg-open-wallet.disabledServiceHosts" -}}
 {{- $root := . -}}
 {{- $hosts := dict -}}
+{{- $headless := dict -}}
 {{- range $name, $target := $root.Values.services -}}
 {{- if not $target.enabled -}}
 {{- $service := include "bg-open-wallet.serviceName" (dict "root" $root "serviceName" $name) -}}
 {{- $names := list $service (printf "%s-%s" $root.Release.Name $name) -}}
 {{- range $dns := $names -}}
 {{- if $target.statefulSet -}}
-{{- $names = append $names (include "bg-open-wallet.headlessServiceName" $dns) -}}
+{{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $dns -}}
+{{- $pattern := printf "(^|[.])%s([.]%s|[.][a-z0-9-]+[.]svc([.].+)?)?$" (regexQuoteMeta (lower $headlessDNS)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
+{{- $_ := set $headless $pattern $name -}}
 {{- end -}}
 {{- end -}}
 {{- range $dns := $names -}}
 {{- $qualified := printf "%s.%s" $dns $root.Release.Namespace -}}
 {{- range $host := list $dns $qualified (printf "%s.svc" $qualified) (printf "%s.svc.cluster.local" $qualified) -}}
-{{- $_ := set $hosts $host $name -}}
+{{- $_ := set $hosts (lower $host) $name -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- toJson $hosts -}}
+{{- toJson (dict "services" $hosts "headless" $headless) -}}
 {{- end -}}
 
 {{- define "bg-open-wallet.validateUpstream" -}}
@@ -246,8 +249,13 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- fail (printf "Service %s has an HTTP upstream with forbidden userinfo" .serviceName) -}}
 {{- end -}}
 {{- $host := regexReplaceAll ":[0-9]*$" $authority "" | trimSuffix "." -}}
-{{- with $target := get .disabledHosts $host -}}
+{{- with $target := get .disabledHosts.services $host -}}
 {{- fail (printf "Service %s has an HTTP upstream %s pointing to disabled Service %s" $.serviceName $host $target) -}}
+{{- end -}}
+{{- range $pattern, $target := .disabledHosts.headless -}}
+{{- if regexMatch $pattern $host -}}
+{{- fail (printf "Service %s has an HTTP upstream %s pointing to disabled Service %s" $.serviceName $host $target) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

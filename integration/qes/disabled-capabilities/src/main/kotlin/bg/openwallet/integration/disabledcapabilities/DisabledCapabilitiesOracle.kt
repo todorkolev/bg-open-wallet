@@ -1138,8 +1138,8 @@ internal object DisabledCapabilitiesOracle {
     }
 
     private val qtspJvmArguments = Regex("""\s*"--enable-native-access=ALL-UNNAMED"\s*,\s*"-Djansi\.tmpdir=/work"\s*,?\s*""")
-    private val qtspCompilerArguments = listOf(
-        """
+    private val qtspCompilerArguments = mapOf(
+        "mainSources" to """
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
@@ -1148,7 +1148,7 @@ internal object DisabledCapabilitiesOracle {
             "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         """,
-        """
+        "testSources" to """
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
@@ -1158,7 +1158,7 @@ internal object DisabledCapabilitiesOracle {
             "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         """,
-    ).map { it.replace(Regex("""\s+"""), "") }.toSet()
+    ).mapValues { (_, arguments) -> arguments.replace(Regex("""\s+"""), "") }
 
     /** Declared names that would read as Kotlin property accessors and so resolve to getters/setters. */
     private val qtspAccessorName = Regex("^(get|set|is).*")
@@ -1238,9 +1238,9 @@ internal object DisabledCapabilitiesOracle {
         """val componentRuntime by configurations.creating""",
     )
 
-    private fun inspectQtspJavaExec(masked: String, stripped: String, mainClassTokens: Int): List<IntRange> {
+    private fun inspectQtspJavaExec(masked: String, stripped: String, mainClassTokens: Int): Map<IntRange, String> {
         val registrations = Regex(
-            """\btasks\s*\.\s*(?:registering\(\s*JavaExec::class\s*\)|register\(\s*"[^"\n]*"\s*,\s*JavaExec::class\s*\))""",
+            """\b(?:val\s+(\w+)\s+by\s+)?tasks\s*\.\s*(?:registering\(\s*JavaExec::class\s*\)|register\(\s*("[^"\n]*")\s*,\s*JavaExec::class\s*\))""",
         ).findAll(masked).toList()
         val javaExecTokens = Regex("""\bJavaExec\b""").findAll(masked).count()
         val classpathTokens = Regex("""\bclasspath\b""").findAll(masked).count()
@@ -1249,7 +1249,7 @@ internal object DisabledCapabilitiesOracle {
             "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED",
         )
         prove(registrations.size == classpathTokens, "QTSP_BUILD_JAVAEXEC_CLASSPATH_REFUSED")
-        if (registrations.isEmpty()) return emptyList()
+        if (registrations.isEmpty()) return emptyMap()
         val declarationNames = qtspClasspathDeclarations.map { it.substringAfter("val ").substringBefore(' ') }.toSet()
         val declarations = Regex("""^\s*val\s+([A-Za-z_][A-Za-z0-9_]*)[^\n]*""", RegexOption.MULTILINE)
             .findAll(stripped).filter { it.groupValues[1] in declarationNames }.map { it.value.trim() }.toList()
@@ -1258,7 +1258,7 @@ internal object DisabledCapabilitiesOracle {
             "QTSP_BUILD_JAVAEXEC_CLASSPATH_DECLARATIONS_REFUSED",
         )
         val mainPattern = Regex("""mainClass\.set\(\s*"($qtspAllowedMainClass)"\s*\)""")
-        val compilerBodies = mutableListOf<IntRange>()
+        val compilerBodies = mutableMapOf<IntRange, String>()
         for (registration in registrations) {
             val body = qtspBlockBody(masked, registration.range.last + 1)
             prove(body != null, "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED")
@@ -1276,7 +1276,17 @@ internal object DisabledCapabilitiesOracle {
             prove(mainClass != null, "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED")
             val expected = if (mainClass == qtspCompilerMain) qtspCompilerClasspath else qtspTestClasspath
             prove(expected in statements, "QTSP_BUILD_JAVAEXEC_CLASSPATH_REFUSED")
-            if (mainClass == qtspCompilerMain) compilerBodies += body
+            if (mainClass == qtspCompilerMain) {
+                val taskName = registration.groups[2]?.let { stripped.substring(it.range).removeSurrounding("\"") }
+                    ?: registration.groupValues[1]
+                val expectedSources = when (taskName) {
+                    "compileKotlin" -> "mainSources"
+                    "compileTestKotlin" -> "testSources"
+                    else -> null
+                }
+                prove(expectedSources != null, "QTSP_BUILD_COMPILER_SOURCE_INPUTS_REFUSED $taskName")
+                compilerBodies[body] = expectedSources!!
+            }
         }
         return compilerBodies
     }
@@ -1323,20 +1333,33 @@ internal object DisabledCapabilitiesOracle {
             "QTSP_BUILD_RUNTIME_MAINCLASS_PRESENT actual=${forbiddenMainClassLines.map(String::trim)}",
         )
         val compilerBodies = inspectQtspJavaExec(masked, stripped, mainClassTokens)
-        val sourceUseSites = qtspSourceInputs.findAll(masked)
-            .filter { call -> compilerBodies.any { call.range.first in it } }
-            .map { it.groups[1]!!.range.first }
-            .toMutableSet()
+        prove(
+            compilerBodies.size == qtspSourceTrees.size && compilerBodies.values.toSet() == qtspSourceTrees,
+            "QTSP_BUILD_COMPILER_SOURCE_INPUTS_REFUSED missing compiler task",
+        )
+        val sourceUseSites = mutableSetOf<Int>()
+        for ((body, expectedSources) in compilerBodies) {
+            val task = masked.substring(body)
+            val inputs = qtspSourceInputs.findAll(task).singleOrNull()
+            prove(
+                inputs != null && inputs.groupValues[1] == expectedSources && atTopLevel(task, inputs.range.first),
+                "QTSP_BUILD_COMPILER_SOURCE_INPUTS_REFUSED $expectedSources",
+            )
+            sourceUseSites += body.first + inputs!!.groups[1]!!.range.first
+        }
 
+        val compilerArgumentBodies = mutableSetOf<IntRange>()
         for (call in Regex("""\b(jvmArgs|args)\b""").findAll(masked)) {
             val arguments = parenthesizedArguments(masked, stripped, call.range.last + 1)
+            val compilerBody = compilerBodies.keys.singleOrNull { call.range.first in it }
             val admitted = arguments != null && if (call.value == "jvmArgs") {
                 qtspJvmArguments.matches(arguments)
             } else {
-                arguments.replace(Regex("""\s+"""), "") in qtspCompilerArguments
+                compilerBody != null && compilerArgumentBodies.add(compilerBody) &&
+                    arguments.replace(Regex("""\s+"""), "") == qtspCompilerArguments[compilerBodies[compilerBody]]
             }
             prove(admitted, "QTSP_BUILD_JAVAEXEC_ARGUMENTS_REFUSED ${call.value}")
-            if (call.value == "args" && compilerBodies.any { call.range.first in it }) {
+            if (call.value == "args") {
                 val start = masked.indexOf('(', call.range.last + 1) + 1
                 val end = start + arguments!!.length
                 identifierToken.findAll(masked, start).takeWhile { it.range.first < end }
@@ -1344,6 +1367,7 @@ internal object DisabledCapabilitiesOracle {
                     .forEach { sourceUseSites += it.range.first }
             }
         }
+        prove(compilerArgumentBodies == compilerBodies.keys, "QTSP_BUILD_JAVAEXEC_ARGUMENTS_REFUSED missing compiler args")
 
         val pluginBlocks = Regex("""\bplugins\s*\{([^{}]*)\}""").findAll(masked).toList()
         val pluginTokens = Regex("""\bplugins\b""").findAll(masked).count()

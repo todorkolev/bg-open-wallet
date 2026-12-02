@@ -40,9 +40,11 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import java.math.BigInteger
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.net.URI
+import java.net.URL
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -141,7 +143,7 @@ class LiveCredentialIssuanceTest {
 
     private enum class Tamper { NONE, FOREIGN_ISSUER, SHORT_BATCH, WRONG_DEVICE_KEY, EDITED_DISCLOSURE, ISSUER_MISMATCH }
 
-    private class Services : AutoCloseable {
+    private class Services(private val explicitPidPort: Boolean = false) : AutoCloseable {
         private val server = HttpsServer.create(InetSocketAddress("localhost", 0), 0)
         val port: Int get() = server.address.port
         val pki = MdocTestPki.create(NOW)
@@ -150,16 +152,27 @@ class LiveCredentialIssuanceTest {
         val proofNonces = mutableListOf<String>()
         val requests = mutableListOf<Map<String, String?>>()
         private val origin get() = "https://localhost:$port"
-        val pidIssuer get() = "$origin/pid"
+        private val pidPrefix = if (explicitPidPort) "" else "/pid"
+        val pidIssuer get() = if (explicitPidPort) PID_ORIGIN else "$origin$pidPrefix"
+        private val pidBase get() = if (explicitPidPort) "$PID_ORIGIN:443" else pidIssuer
         val extendedIssuer get() = "$origin/attest"
+        val outgoingPidUrls = mutableListOf<String>()
         val transport = object : LiveTransportPolicy by SyntheticTransport(true) {
-            override fun admits(uri: URI, host: String) = uri.scheme == "https" && host == "localhost" && uri.port == port
+            override fun admits(uri: URI, host: String) = uri.scheme == "https" &&
+                ((host == "localhost" && uri.port == port) ||
+                    (explicitPidPort && host == PID_HOST && uri.port in listOf(-1, 443)))
+
+            override fun openConnection(url: URL): HttpURLConnection {
+                if (url.host == PID_HOST) outgoingPidUrls += url.toExternalForm()
+                return super<LiveTransportPolicy>.openConnection(loopbackUrl(url))
+            }
         }
         val pidNonceRequests = mutableListOf<String>()
         var advertiseMobileNonce = true
         var pidNonceEndpoint: String? = null
         var pidNonce = "pid-nonce"
         var advertisedPidBatchSize: Int? = null
+        var pidDiscoveryOverride: String? = null
         var rejectKeyAssurance = false
         private val tlsRoot: X509Certificate
 
@@ -199,13 +212,13 @@ class LiveCredentialIssuanceTest {
             val manager = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
             server.httpsConfigurator = HttpsConfigurator(SSLContext.getInstance("TLS").apply { init(manager.keyManagers, null, null) })
             // Mirrors services/pid-provider: one authorization server (the PID host) for every scope.
-            for ((prefix, issuer) in listOf("/pid" to { pidIssuer })) {
+            for ((prefix, issuer) in listOf(pidPrefix to { pidIssuer })) {
                 route("$prefix/.well-known/oauth-authorization-server") {
                     respond(it, mapOf(
                         "issuer" to issuer(),
-                        "pushed_authorization_request_endpoint" to "${issuer()}/par",
-                        "authorization_endpoint" to "${issuer()}/authorize",
-                        "token_endpoint" to "${issuer()}/token",
+                        "pushed_authorization_request_endpoint" to "$pidBase/par",
+                        "authorization_endpoint" to "$pidBase/authorize",
+                        "token_endpoint" to "$pidBase/token",
                         "code_challenge_methods_supported" to listOf("S256"),
                         "token_endpoint_auth_methods_supported" to listOf("attest_jwt_client_auth"),
                         "dpop_signing_alg_values_supported" to listOf("ES256"),
@@ -314,18 +327,22 @@ class LiveCredentialIssuanceTest {
                 attestedHolders += holderKeys
                 respond(exchange, mapOf("key_attestation" to "ka.${body["nonce"]}.${holderKeys.size}"))
             }
-            route("/pid/.well-known/openid-credential-issuer") {
+            route("$pidPrefix/.well-known/openid-credential-issuer") {
+                pidDiscoveryOverride?.let { body ->
+                    respondRaw(it, body)
+                    return@route
+                }
                 val metadata = mutableMapOf<String, Any>(
                     "credential_issuer" to pidIssuer,
-                    "nonce_endpoint" to "$pidIssuer/advertised/nonce",
+                    "nonce_endpoint" to "$pidBase/advertised/nonce",
                 )
                 if (advertiseMobileNonce) {
-                    metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?: "$pidIssuer/advertised/mobile-nonce"
+                    metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?: "$pidBase/advertised/mobile-nonce"
                 }
                 advertisedPidBatchSize?.let { size -> metadata["batch_credential_issuance"] = mapOf("batch_size" to size) }
                 respond(it, metadata)
             }
-            for (path in listOf("/pid/advertised/nonce", "/pid/advertised/mobile-nonce")) {
+            for (path in listOf("$pidPrefix/advertised/nonce", "$pidPrefix/advertised/mobile-nonce")) {
                 route(path) {
                     assertEquals("POST", it.requestMethod)
                     assertTrue(it.requestBody.readBytes().isEmpty())
@@ -333,7 +350,7 @@ class LiveCredentialIssuanceTest {
                     respond(it, mapOf("c_nonce" to pidNonce))
                 }
             }
-            route("/pid/openid4vci/$RUN/pid-batch-credential") { exchange ->
+            route("$pidPrefix/openid4vci/$RUN/pid-batch-credential") { exchange ->
                 val keys = admitRequest(exchange, "bgow_pid_mdoc", pidIssuer, pidNonce)
                 if (rejectKeyAssurance) {
                     respond(exchange, mapOf("error" to "INSUFFICIENT_KEY_ASSURANCE"), status = 400)
@@ -409,7 +426,8 @@ class LiveCredentialIssuanceTest {
             )
             assertEquals("DPoP token-$configuration", exchange.requestHeaders.getFirst("Authorization"))
             tokenBindings["token-$configuration"]?.let { bound ->
-                val requestUrl = "$origin${exchange.requestURI.rawPath}"
+                val requestOrigin = if (explicitPidPort && audience == pidIssuer) PID_ORIGIN else origin
+                val requestUrl = "$requestOrigin${exchange.requestURI.rawPath}"
                 assertEquals("credential DPoP proof must use the token-bound key", bound, verifyDpop(exchange, requestUrl, "token-$configuration"))
                 assertEquals("the credential request repeats the grant's WIA", tokenWias["token-$configuration"], verifyClientAttestation(exchange, audience))
             }
@@ -542,14 +560,14 @@ class LiveCredentialIssuanceTest {
         }
 
         fun settings() = LiveSettings(
-            bases = LiveService.entries.associateWith { if (it == LiveService.PID) pidIssuer else origin },
+            bases = LiveService.entries.associateWith { if (it == LiveService.PID) pidBase else origin },
             runId = RUN, releaseSpki = b64(TestX509.p256().public.encoded),
             tlsRoot = b64(tlsRoot.encoded),
         )
 
         /** Simulates the browser leg and returns the redirect without following it. */
         fun browse(authorize: URI): URI {
-            val connection = authorize.toURL().openConnection() as HttpsURLConnection
+            val connection = loopbackUrl(authorize.toURL()).openConnection() as HttpsURLConnection
             connection.sslSocketFactory = requireNotNull(settings().pinnedSocketFactory())
             connection.instanceFollowRedirects = false
             try {
@@ -559,6 +577,8 @@ class LiveCredentialIssuanceTest {
                 connection.disconnect()
             }
         }
+
+        private fun loopbackUrl(url: URL): URL = if (url.host == PID_HOST) URI("$origin${url.file}").toURL() else url
 
         override fun close() = server.stop(0)
     }
@@ -665,6 +685,63 @@ class LiveCredentialIssuanceTest {
             services.advertisedPidBatchSize = 2
             assertEquals(2, Wallet(services).gateway.issuePidBatch(12))
             assertEquals(listOf("/pid/advertised/mobile-nonce"), services.pidNonceRequests)
+        }
+    }
+
+    @Test
+    fun pidBatchUsesTheImplicitHttpsPortForRequestsAndSignedDpop() = runBlocking {
+        Services(explicitPidPort = true).use { services ->
+            val wallet = Wallet(services, productionAuthorizer = true)
+            assertEquals("$PID_ORIGIN:443", wallet.settings.bases[LiveService.PID])
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            val browserUri = wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)
+            assertEquals("$PID_ORIGIN/authorize", browserUri.toASCIIString().substringBefore('?'))
+            wallet.gateway.completeCredentialAuthorization(services.browse(browserUri))
+            assertEquals(1, wallet.gateway.issuePidBatch(1))
+
+            val batchUrl = "$PID_ORIGIN/openid4vci/$RUN/pid-batch-credential"
+            assertEquals(listOf(
+                "$PID_ORIGIN/.well-known/oauth-authorization-server", "$PID_ORIGIN/par", "$PID_ORIGIN/token",
+                "$PID_ORIGIN/.well-known/openid-credential-issuer", "$PID_ORIGIN/advertised/mobile-nonce", batchUrl,
+            ), services.outgoingPidUrls)
+            val dpop = requireNotNull(services.requests.single()["dpop"])
+            val claims = objectOf(Base64.getUrlDecoder().decode(dpop.split('.')[1]))
+            assertEquals(batchUrl, claims["htu"])
+        }
+    }
+
+    @Test
+    fun pidDiscoveryRejectsExplicitNullBatchMetadataBeforeGeneratingKeys() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            services.pidDiscoveryOverride = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_issuance":null}"""
+            val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, refusal.issue)
+            assertTrue(services.pidNonceRequests.isEmpty())
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
+
+            services.pidDiscoveryOverride = null
+            assertEquals(1, wallet.gateway.issuePidBatch(1))
+        }
+    }
+
+    @Test
+    fun pidDiscoveryRejectsNonAsciiHexDigitsInJsonUnicodeEscapes() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            val metadata = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","description":"ESCAPE"}"""
+            for (invalidDigit in listOf('٤', 'Ｆ')) {
+                services.pidDiscoveryOverride = metadata.replace("ESCAPE", "\\u00${invalidDigit}1")
+                val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
+                assertEquals(LiveIssue.MALFORMED_RESPONSE, refusal.issue)
+            }
+            assertTrue(services.pidNonceRequests.isEmpty())
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
+
+            services.pidDiscoveryOverride = metadata.replace("ESCAPE", "\\u0041\\u00aF")
+            assertEquals(1, wallet.gateway.issuePidBatch(1))
         }
     }
 
@@ -1021,6 +1098,8 @@ class LiveCredentialIssuanceTest {
     }
 
     private companion object {
+        const val PID_HOST = "pid.bg-open-wallet.test"
+        const val PID_ORIGIN = "https://$PID_HOST"
         const val SESSION_HANDLE = "session-1"
         const val WALLET_CLIENT_ID = "wallet-instance-client-1"
         val NOW: Instant = Instant.parse("2026-11-27T00:00:00Z")

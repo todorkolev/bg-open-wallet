@@ -296,8 +296,12 @@ internal object CanonicalJson {
             require(position + 4 <= text.length) { "short unicode escape" }
             var code = 0
             repeat(4) {
-                val digit = text[position++].digitToIntOrNull(16)
-                require(digit != null) { "invalid Unicode escape" }
+                val digit = when (val character = text[position++]) {
+                    in '0'..'9' -> character - '0'
+                    in 'A'..'F' -> character - 'A' + 10
+                    in 'a'..'f' -> character - 'a' + 10
+                    else -> throw IllegalArgumentException("invalid Unicode escape")
+                }
                 code = (code shl 4) or digit
             }
             return code.toChar()

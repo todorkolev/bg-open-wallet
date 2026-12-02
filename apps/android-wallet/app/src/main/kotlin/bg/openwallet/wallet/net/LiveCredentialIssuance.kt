@@ -175,7 +175,7 @@ internal object LiveCredentialWire {
     private const val MAX_CREDENTIAL_CHARS = 512 * 1024
 
     /** `{batch_id, format, single_use, issued_count, credentials:[{instance_id, max_uses, credential, status_index, status_uri}]}`. */
-    fun pidBatch(body: Map<String, Any>, keyAliases: List<String>, now: Instant): List<SingleUsePidInstance> {
+    fun pidBatch(body: Map<String, Any?>, keyAliases: List<String>, now: Instant): List<SingleUsePidInstance> {
         refuseUnless(body.keys == setOf("batch_id", "format", "single_use", "issued_count", "credentials"))
         refuseUnless(body["format"] == "mso_mdoc" && body["single_use"] == true)
         val credentials = (body["credentials"] as? List<*>) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
@@ -200,7 +200,7 @@ internal object LiveCredentialWire {
     }
 
     /** mDL: `{format: mso_mdoc, doctype, credential, status:{idx, uri}}`, verified against [roots] and [deviceKey]. */
-    fun mdl(body: Map<String, Any>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
+    fun mdl(body: Map<String, Any?>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
         refuseUnless(body.keys == setOf("format", "doctype", "credential", "status"))
         refuseUnless(body["format"] == "mso_mdoc" && body["doctype"] == MDL_CONFIGURATION)
         val (index, uri) = status(body["status"])
@@ -220,7 +220,7 @@ internal object LiveCredentialWire {
     }
 
     /** EHIC: `{format: dc+sd-jwt, vct, credential, status:{idx, uri}}`, verified as an issuer-signed SD-JWT VC. */
-    fun ehic(body: Map<String, Any>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
+    fun ehic(body: Map<String, Any?>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
         refuseUnless(body.keys == setOf("format", "vct", "credential", "status"))
         refuseUnless(body["format"] == EHIC_FORMAT && body["vct"] == EHIC_CONFIGURATION)
         val (index, uri) = status(body["status"])

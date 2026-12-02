@@ -14,7 +14,6 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.Proxy
 import java.net.URI
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -284,7 +283,7 @@ internal class LiveWalletHttpGateway(
 
     private fun nextPoll(interval: Long) = clock.millis() + interval * 1_000
 
-    private fun Map<String, Any>.pollInterval() = (this["interval"] as? Long)?.takeIf { it in 1..86_400 }
+    private fun Map<String, Any?>.pollInterval() = (this["interval"] as? Long)?.takeIf { it in 1..86_400 }
         ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
     private data class MembershipRoutes(val issuer: URI, val offer: URI, val nonce: URI, val credential: URI, val deferred: URI)
@@ -575,7 +574,7 @@ internal class LiveWalletHttpGateway(
     ): WireResponse = withContext(Dispatchers.IO) {
         try {
             val factory = if (origin.scheme == "https") pinnedTls else null
-            val connection = origin.toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            val connection = transport.openConnection(origin.withoutDefaultHttpsPort().toURL())
             try {
                 if (connection is HttpsURLConnection && factory != null) connection.sslSocketFactory = factory
                 connection.instanceFollowRedirects = false
@@ -679,7 +678,7 @@ internal class LiveWalletHttpGateway(
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
-    private fun parseResponseObject(bytes: ByteArray): Map<String, Any> = try {
+    private fun parseResponseObject(bytes: ByteArray): Map<String, Any?> = try {
         WalletWireJson.decodeResponseObject(bytes)
     } catch (_: Exception) {
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
@@ -687,10 +686,10 @@ internal class LiveWalletHttpGateway(
         bytes.fill(0)
     }
 
-    private fun Map<String, Any>.string(name: String) = (this[name] as? String)?.takeIf(String::isNotBlank)
+    private fun Map<String, Any?>.string(name: String) = (this[name] as? String)?.takeIf(String::isNotBlank)
         ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
-    private fun Map<String, Any>.credentials(): List<String> =
+    private fun Map<String, Any?>.credentials(): List<String> =
         (this["credentials"] as? List<*>)?.takeIf { it.size in 1..2 }?.map {
             val row = it as? Map<*, *> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             (row["credential"] as? String)?.takeIf { value -> value.isNotBlank() }
@@ -925,7 +924,7 @@ internal class LiveWalletHttpGateway(
     }
 
     /** Authenticated JSON requests are sent only to the configured Wallet Provider. */
-    internal suspend fun authenticatedWalletProviderRequest(path: String, request: Map<String, Any>): Map<String, Any> =
+    internal suspend fun authenticatedWalletProviderRequest(path: String, request: Map<String, Any>): Map<String, Any?> =
         activationLock.withLock {
             providerSession.requireOpen()
             val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
@@ -935,7 +934,7 @@ internal class LiveWalletHttpGateway(
 
     private suspend fun sendWalletProviderRequest(
         session: OperationalLiveUnit, path: String, request: suspend (CharArray) -> Map<String, Any>,
-    ): Map<String, Any> {
+    ): Map<String, Any?> {
         val bearer = providerSession.copyBearer(session.sessionHandle) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val response = try {
             walletProvider.exchange(path, json(request(bearer)), bearer)
@@ -986,7 +985,7 @@ internal class LiveWalletHttpGateway(
         return renewed
     }
 
-    private fun retainProviderSession(body: Map<String, Any>, unit: OperationalLiveUnit) {
+    private fun retainProviderSession(body: Map<String, Any?>, unit: OperationalLiveUnit) {
         if (body["session_token"] != null) {
             val token = body.wireSessionToken()
             val expiry = unit.sessionExpiresAt ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
@@ -998,7 +997,7 @@ internal class LiveWalletHttpGateway(
     private fun hasCurrentProviderSession(unit: OperationalLiveUnit) =
         unit.sessionExpiresAt?.let { clock.instant().isBefore(it) } == true && providerSession.hasBearer(unit.sessionHandle)
 
-    private fun Map<String, Any>.wireSessionToken(): String =
+    private fun Map<String, Any?>.wireSessionToken(): String =
         wireAscii("session_token", 1..16_384).takeIf { it.matches(Regex("[A-Za-z0-9._~+/-]+=*")) }
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
@@ -1006,17 +1005,17 @@ internal class LiveWalletHttpGateway(
 
     override fun close() = providerSession.close()
 
-    private fun providerResponse(response: WalletProviderTransport.Response): Map<String, Any> {
+    private fun providerResponse(response: WalletProviderTransport.Response): Map<String, Any?> {
         if (response.status != HttpURLConnection.HTTP_OK) response.body.fill(0)
         response.requireSuccess()
         return parseResponseObject(response.body)
     }
 
-    private fun Map<String, Any>.wireAscii(name: String, length: IntRange) = string(name)
+    private fun Map<String, Any?>.wireAscii(name: String, length: IntRange) = string(name)
         .takeIf { value -> value.length in length && value.all { it in '!'..'~' } }
         ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
-    private fun Map<String, Any>.wireInstant(name: String): Instant = try {
+    private fun Map<String, Any?>.wireInstant(name: String): Instant = try {
         Instant.parse(wireAscii(name, 1..64))
     } catch (_: DateTimeParseException) {
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
@@ -1167,7 +1166,7 @@ internal class LiveWalletHttpGateway(
         return parseResponseObject(exchangeAt(endpoint, "POST", null).body).credentialNonce()
     }
 
-    private fun Map<String, Any>.credentialNonce() = wireAscii("c_nonce", 1..LiveCredentialWire.MAX_NONCE_BYTES)
+    private fun Map<String, Any?>.credentialNonce() = wireAscii("c_nonce", 1..LiveCredentialWire.MAX_NONCE_BYTES)
 
     private suspend fun clientAttestationHeaders(authorizer: LiveCredentialAuthorization, scope: String, audience: String) = mapOf(
         "OAuth-Client-Attestation" to authorizer.clientAttestation(scope),
@@ -1237,10 +1236,10 @@ internal class LiveWalletHttpGateway(
     }
 
     private val authorizationChannel = object : LiveCredentialAuthorizationChannel {
-        override suspend fun getJson(destination: URI): Map<String, Any> =
+        override suspend fun getJson(destination: URI): Map<String, Any?> =
             parseResponseObject(exchangeAt(destination, "GET", null).body)
 
-        override suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any> =
+        override suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any?> =
             parseResponseObject(
                 exchangeAt(
                     destination, "POST", LiveWalletCredentialAuthorization.form(form).toByteArray(Charsets.US_ASCII),
@@ -1248,7 +1247,7 @@ internal class LiveWalletHttpGateway(
                 ).body,
             )
 
-        override suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any>> = activationLock.withLock {
+        override suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any?>> = activationLock.withLock {
             providerSession.requireOpen()
             val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
             val publicKey = withContext(Dispatchers.IO) {
@@ -1273,7 +1272,7 @@ internal class LiveWalletHttpGateway(
             signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, payload)
         }
 
-        override suspend fun holderKeyAttestation(request: suspend (String) -> Map<String, Any>): Map<String, Any> =
+        override suspend fun holderKeyAttestation(request: suspend (String) -> Map<String, Any>): Map<String, Any?> =
             activationLock.withLock {
                 providerSession.requireOpen()
                 val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
@@ -1301,7 +1300,7 @@ internal class LiveWalletHttpGateway(
 
     private fun pidRoute(path: String): URI {
         val base = endpoints[LiveService.PID] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
-        return URI(base.scheme, null, base.host, base.port, base.path + path, null, null)
+        return URI(base.scheme, null, base.host, base.port, base.path + path, null, null).withoutDefaultHttpsPort()
     }
 
     private fun sameOrigin(issuer: URI, path: String): URI =
@@ -1315,7 +1314,7 @@ internal class LiveWalletHttpGateway(
         }
         requireRefusal(uri.hasSameOrigin(issuer))
         requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
-        return uri
+        return uri.withoutDefaultHttpsPort()
     }
     override suspend fun issueProofOfAge(): ProofOfAgeResult = unavailable()
     override suspend fun removeCredential(kind: CredentialKind, id: String?) = unavailable()

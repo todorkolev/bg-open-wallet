@@ -699,7 +699,12 @@ private fun testMobileUnitCredentialRoutes() {
     val start = context.service.startBootstrap(StartBootstrapCommand())
     val pop = ecKeyPair().public.toJwk()
     val key = ecKeyPair().public.toJwk()
-    val registered = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, pop), DeviceKey("secondary-key", key))
+    val canonicalKey = ecKeyPair().public.toJwk()
+    val registered = listOf(
+        DeviceKey("secondary-mobile-key", key),
+        DeviceKey("secondary-canonical-key", canonicalKey),
+        DeviceKey(WalletProviderService.WIA_POP_HANDLE, pop),
+    )
     val evidence = context.deviceEvidence(start, registered)
     val (command, _) = context.activationCommand(start.attemptId, start, keyCount = 0)
     val activation = context.service.activate(command.copy(deviceEvidence = evidence,
@@ -730,6 +735,22 @@ private fun testMobileUnitCredentialRoutes() {
         check(claim.string("nonce") == nonce.nonce)
         check(Json.canonical((claim.fields["attested_keys"] as JsonValue.Array).values.single()) == key.canonicalJson())
         check(context.repository.findNonce(nonce.receiptId)?.consumed == true)
+        val canonicalReuseNonce = context.nonce(activation = activated)
+        val failure = runCatching { context.service.issue(context.issueCommand(activated, canonicalReuseNonce)) }.exceptionOrNull()
+        check(failure is WalletProviderException && failure.code == "WUA_KEY_BINDING_MISMATCH")
+        check(context.repository.findNonce(canonicalReuseNonce.receiptId)?.consumed == false)
+
+        val canonicalCommand = context.issueCommand(activated, canonicalReuseNonce, targetIndexes = listOf(1))
+        val canonical = context.service.issue(canonicalCommand)
+        check(canonical.ka.targetKeys.single().publicKey == canonicalKey)
+        check(context.service.issue(canonicalCommand) == canonical)
+        val mobileReuseNonce = context.nonce(activation = activated)
+        val canonicalReuse = Json.objectOf(
+            "keys" to "[${canonicalKey.canonicalJson()}]", "nonce" to Json.quote(mobileReuseNonce.nonce),
+        )
+        routes.post(keyPath, canonicalReuse, headers = headers).requireStatus(409)
+        check(context.repository.findNonce(mobileReuseNonce.receiptId)?.consumed == false)
+
         check(routes.post(keyPath, keyBody, headers = headers).status != 200)
         val freshNonce = context.nonce(activation = activated)
         val reuse = Json.objectOf("keys" to "[${key.canonicalJson()}]", "nonce" to Json.quote(freshNonce.nonce))

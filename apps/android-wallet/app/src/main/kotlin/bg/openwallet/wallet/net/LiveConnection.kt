@@ -2,7 +2,10 @@ package bg.openwallet.wallet.net
 
 import bg.openwallet.androidwallet.CatalogueMembershipTrust
 import bg.openwallet.wallet.publicKey
+import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
+import java.net.URL
 import java.security.interfaces.ECPublicKey
 import java.util.Base64
 import java.util.Locale
@@ -57,6 +60,7 @@ internal interface LiveTransportPolicy {
 
     fun admitsIssuerDevelopmentProxy(base: URI): Boolean = false
     fun socketFactory(settings: LiveSettings): SSLSocketFactory?
+    fun openConnection(url: URL): HttpURLConnection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
 }
 
 internal enum class LiveIssue {
@@ -74,5 +78,14 @@ internal fun URI.hasSameOrigin(other: URI): Boolean =
 internal fun URI.hasSameIssuer(other: URI): Boolean =
     hasSameOrigin(other) && rawUserInfo == null && rawQuery == null && rawFragment == null &&
         rawPath.trimEnd('/') == other.rawPath.trimEnd('/')
+
+internal fun URI.withoutDefaultHttpsPort(): URI {
+    if (!scheme.equals("https", ignoreCase = true) || port != 443) return this
+    // Replace only the port so already escaped URI components stay byte-for-byte identical.
+    val authorityStart = scheme.length + 3
+    return URI(toString().replaceRange(
+        authorityStart, authorityStart + rawAuthority.length, rawAuthority.substringBeforeLast(':'),
+    ))
+}
 
 private fun URI.effectivePort(): Int = if (scheme == "https" && port == -1) 443 else port

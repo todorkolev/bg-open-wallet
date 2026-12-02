@@ -425,8 +425,8 @@ private class Fixture(
     runtimeCleanup: ((KeyPair, Clock) -> WalletCleanupCounterpart)? = null,
     private val extendedScopes: Set<ExtendedCredentialScope> = emptySet(),
     pidSourceOverride: ((Clock) -> CanonicalPidSource)? = null,
-    epochTerminalizationKey: KeyPair? = null,
-    issuerNonceTokens: IssuerNonceTokens? = null,
+    private val epochTerminalizationKey: KeyPair? = null,
+    private val issuerNonceTokens: IssuerNonceTokens? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -520,12 +520,12 @@ private class Fixture(
                 (deployedCleanup !== cleanupCounterpart || runtimeEnvironment.isNotEmpty()) },
         )
 
-    val service = if (deployedComposition) configuredService() else {
+    fun newService(environment: Map<String, String>, store: PidStateStore = stateStore) =
         PidIssuanceService(
             runId, walletAuthority.public,
             issuanceSource,
             MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
-                sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
+                sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, store,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
                 canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), attestationExpiry),
@@ -535,13 +535,14 @@ private class Fixture(
             unitInvalidationAuthority = invalidationAuthority,
             poaReleaseDelay = poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
-            extendedScopes = extendedScopes, redirectUris = pidRedirectUris(runtimeEnvironment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
+            extendedScopes = extendedScopes, redirectUris = pidRedirectUris(environment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
             epochTerminalizationKey = epochTerminalizationKey,
             issuerNonceTokens = issuerNonceTokens,
-            publicOrigin = configuredPidPublicOrigin(runtimeEnvironment),
-            standaloneMobileEnabled = standaloneMobilePidEnabled(runtimeEnvironment, extendedScopes, issuerNonceTokens),
+            publicOrigin = configuredPidPublicOrigin(environment),
+            standaloneMobileEnabled = standaloneMobilePidEnabled(environment, extendedScopes, issuerNonceTokens),
         )
-    }
+
+    val service = if (deployedComposition) configuredService() else newService(runtimeEnvironment)
     val http = HttpContractHarness(service)
     private val sequence = AtomicInteger()
     private val issuedCredentials = mutableMapOf<String, MutableMap<PidConfiguration, IssuedCredential>>()
@@ -2474,6 +2475,47 @@ private fun testPostgresBatchThenReserveStatus() {
     }
 }
 
+private fun testPostgresStandalonePidBatchRefusedAfterDisable() {
+    val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
+    val database = DatabaseClient.create(connections)
+    val clock = Clock.systemUTC()
+    fun persistence() = R2dbcPidPersistence(
+        database, TransactionalOperator.create(R2dbcTransactionManager(connections)), clock, testSagaCipher,
+    )
+    val store = PidStateStore(persistence())
+    val flag = "BGOW_PID_MOBILE_ISSUANCE_ENABLED"
+    val fixture = Fixture(
+        stateStore = store, runtimeEnvironment = mapOf(flag to "true"), issuerNonceTokens = IssuerNonceTokens(ecKey()),
+    )
+    val flow = fixture.beginExtended(PID_MDOC_BATCH_SCOPE)
+    val nonce = fixture.service.signedNonce(fixture.runId).nonce
+    val endpoint = fixture.service.batchCredentialEndpoint(fixture.runId)
+    val proof = fixture.credentialProof(ecKey(), nonce)
+    val body = JSON.createObjectNode().put("credential_configuration_id", PID_MDOC_BATCH_SCOPE)
+        .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proof)))
+    val headers = mapOf(
+        "Content-Type" to "application/json",
+        "Authorization" to "DPoP ${flow.accessToken}",
+        "DPoP" to fixture.dpop(flow.ordinaryDpop, endpoint, flow.accessToken),
+        "OAuth-Client-Attestation" to flow.wia,
+    )
+    fun redeem(http: HttpContractHarness) = http.exchange(
+        "POST", URI(endpoint).rawPath, Jcs.encode(body), headers, endpoint, returnErrors = true,
+    )
+
+    val reopened = PidStateStore(persistence())
+    check(reopened.findByAccessToken(flow.accessToken)?.grantedScope == PID_MDOC_BATCH_SCOPE)
+    val disabled = fixture.newService(mapOf(flag to "false"), reopened)
+    HttpContractHarness(disabled).use { disabledHttp ->
+        val refused = redeem(disabledHttp)
+        check(refused.statusCode() == 401 && JSON.readTree(refused.body())["error"].asString() == "invalid_token")
+        check(reopened.load(flow.issuanceId)?.state == PairState.READY_TO_ISSUE)
+        check(reopened.loadNonce(nonce)?.used == false)
+        val issued = redeem(fixture.http)
+        check(issued.statusCode() == 200 && JSON.readTree(issued.body())["issued_count"].asInt() == 1)
+    }
+}
+
 private fun testUpgradeWithSealedPidStatusList() {
     val first = upgradeSealedPidStatusList("pid_sealed_list_upgrade")
     val second = upgradeSealedPidStatusList("pid_sealed_list_upgrade_repeat")
@@ -4183,6 +4225,7 @@ private fun testObligationMap() {
         "postgres-status-list-rollover",
         "postgres-sealed-status-list-upgrade",
         "postgres-attestation-status-rollback-after-restart",
+        "postgres-standalone-pid-batch-refused-after-disable",
     )) { "database-backed declared-gate tests or their required order changed: ${SPECIAL_TESTS.keys}" }
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
@@ -4950,6 +4993,7 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "postgres-status-list-rollover" to ::testPostgresStatusListRollover,
     "postgres-sealed-status-list-upgrade" to ::testUpgradeWithSealedPidStatusList,
     "postgres-attestation-status-rollback-after-restart" to ::testPostgresAttestationStatusRollbackAfterRestart,
+    "postgres-standalone-pid-batch-refused-after-disable" to ::testPostgresStandalonePidBatchRefusedAfterDisable,
 )
 
 private fun runDatabaseChild(database: EmbeddedPostgres, name: String, marker: Path, scratch: Path): Pair<Int, String> {

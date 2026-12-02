@@ -1062,7 +1062,7 @@ class PidIssuanceService(
         }
         val now = clock.instant()
         val transaction = store.findByAccessToken(command.accessToken)?.takeIf {
-            it.grantedScope == null || it.grantedScope == PID_MDOC_BATCH_SCOPE
+            it.grantedScope == null || (it.grantedScope == PID_MDOC_BATCH_SCOPE && standaloneMobileEnabled)
         } ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
         if (!now.isBefore(transaction.accessTokenExpiresAt)) {
             throw ProtocolFailure(FailureReason.WRONG_ATH)

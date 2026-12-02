@@ -356,9 +356,10 @@ selected synthetic controller's inbox before returning its `202` receipt.
 a read seam for their own inbox. Entries expire after 24 hours and carry no
 account reference or client address.
 
-Include `portal-nginx.conf` in the TLS virtual host for
-`selfcare.bg-open-wallet.test` and mount `apps/selfcare-portal/static` at
-`/srv/bgow/selfcare` read-only. The JVM serves the browser API in FULL under
+Include `portal-nginx.conf` in the TLS virtual host for the hostname configured
+by `BGOW_SELFCARE_HOST` and mount `apps/selfcare-portal/static` at
+`/srv/bgow/selfcare` read-only. The hostname `selfcare.bg-open-wallet.test` is
+the non-production default only. The JVM serves the browser API in FULL under
 `/auth/selfcare/` and `/api/selfcare/`. Sign-in returns a CSRF token and sets
 a 15-minute Secure, HttpOnly, SameSite=Strict cookie. Enrollment completion has
 its own challenge CSRF token. Revocation requires a new assertion bound to the

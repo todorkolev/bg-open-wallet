@@ -40,7 +40,7 @@ internal class SelfCareEnrollmentTransport(spkiSha256: String) {
         SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(pinnedTrust), null) }.socketFactory
     }
 
-    suspend fun post(path: String, fields: Map<String, String>, headers: Map<String, String>): Map<String, Any> =
+    suspend fun post(path: String, fields: Map<String, String>, headers: Map<String, String>): Map<String, Any?> =
         withContext(Dispatchers.IO) {
             require(path == "/api/selfcare/enrollment/start" || path == "/api/selfcare/enrollment/complete")
             val connection = URI(SELF_CARE_ORIGIN + path).toURL().openConnection(Proxy.NO_PROXY) as HttpsURLConnection

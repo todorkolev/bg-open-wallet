@@ -121,6 +121,17 @@ class TokenStatusListTest {
     }
 
     @Test
+    fun offlineBundleRejectsTheSameUtf8BomPayloadAsProvisioning() {
+        val fixture = requireNotNull(javaClass.getResource("/bom-status-list-payload.jws")).readText(Charsets.US_ASCII)
+        val refusal = assertThrows(IllegalArgumentException::class.java) { VerifierStatusListBundle.parse(fixture) }
+        assertEquals("unsupported JSON value", refusal.message)
+
+        val valid = token().toString(Charsets.US_ASCII)
+        val fileRefusal = assertThrows(IllegalArgumentException::class.java) { VerifierStatusListBundle.parse("\uFEFF$valid") }
+        assertEquals("Expected one compact JWS per line", fileRefusal.message)
+    }
+
+    @Test
     fun transportFailuresAndNonHttpsReferencesAreUnknown() {
         val failing = checker { _, _, _ -> throw StatusListRejected("down") }
         assertEquals(CredentialStatus.UNKNOWN, failing.status(MsoStatusReference(0, uri), now, pki.iaca))

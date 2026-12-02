@@ -51,6 +51,7 @@ fun walletProviderPostgresTest(args: Array<String>) {
     val scratch = Path.of(requireNotNull(System.getProperty("bgow.wallet-provider.postgres-scratch")))
     EmbeddedPostgres.withStarted(scratch) { database ->
         testFlywayUpgradeFromV7(database)
+        testFlywayUpgradeRetiresLegacySecondaryKeys(database)
         migrate(database)
         testRightsIntakeSurvivesServiceRestart(database)
         testIdleRightsIntakeSweep(database)
@@ -72,8 +73,56 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testJdbcCommitIssuanceRejectsHeldUnitBeforeBuild(database)
         reset(database)
+        testCrossPathHolderKeyReuse(database)
+        reset(database)
         testMobileHolderQuotaRetainsReuseHistory(database)
     }
+}
+
+private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgres) {
+    val migrations = Path.of("src/main/resources/db/migration").toAbsolutePath()
+    val schema = "wallet_holder_key_upgrade"
+    fun flyway(target: String) = Flyway.configure()
+        .dataSource(database.jdbcUrl, database.user, database.password)
+        .locations("filesystem:$migrations")
+        .defaultSchema(schema)
+        .target(target)
+        .load()
+
+    check(flyway("13").migrate().targetSchemaVersion == "13")
+    val jdbcUrl = "${database.jdbcUrl}?currentSchema=$schema"
+    val secondary = DeviceKey("legacy-secondary", p256Jwk())
+    val fixture = seedFixture(database, listOf(secondary), jdbcUrl)
+    seedFixture(database, jdbcUrl = jdbcUrl, popHandle = "legacy-single-pop")
+    fun history(): Set<String> = DriverManager.getConnection(jdbcUrl, database.user, database.password).use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("SELECT fingerprint FROM wp_mobile_holder_key_history").use { rows ->
+                buildSet { while (rows.next()) add(rows.getString(1)) }
+            }
+        }
+    }
+
+    check(history().isEmpty())
+    val upgraded = flyway("14")
+    val result = upgraded.migrate()
+    check(result.targetSchemaVersion == "14" && result.migrationsExecuted == 1)
+    upgraded.validate()
+    check(history() == setOf(Encoding.sha256Hex(secondary.publicKey.canonicalJson().toByteArray(Charsets.UTF_8))))
+
+    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+    val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
+    check(unit.deviceKeys[secondary.handle] == secondary)
+    val nonce = nonce(unit, fixture.clock, "legacy-secondary-reuse")
+    check(fixture.repository.saveNonce(nonce))
+    val mobileFailure = runCatching { wallet.mobileKeyAttestation(unit, nonce.nonce, listOf(secondary.publicKey)) }.exceptionOrNull()
+    check(mobileFailure is WalletProviderException && mobileFailure.code == "UNIT_KEY_CLONING_FORBIDDEN")
+    val canonicalFailure = runCatching {
+        wallet.issue(issueCommand(fixture.token, SecureValues().id128(), nonce, secondary.publicKey))
+    }.exceptionOrNull()
+    check(canonicalFailure is WalletProviderException && canonicalFailure.code == "WUA_KEY_BINDING_MISMATCH")
+    check(fixture.repository.findNonce(nonce.receiptId)?.consumed == false)
+    check(wallet.issue(issueCommand(fixture.token, SecureValues().id128(), nonce, p256Jwk())).ka.compactJwt.isNotBlank())
+    println("PROOF flyway-v14 legacy-secondary=retired canonical-and-mobile=reuse-refused fresh-key=accepted")
 }
 
 private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
@@ -772,6 +821,41 @@ private fun issuanceProcessProbe(args: List<String>) {
     }
 }
 
+private fun testCrossPathHolderKeyReuse(database: EmbeddedPostgres) {
+    val canonicalKey = DeviceKey("secondary-canonical-key", p256Jwk())
+    val mobileKey = DeviceKey("secondary-mobile-key", p256Jwk())
+    val fixture = seedFixture(database, listOf(canonicalKey, mobileKey))
+    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+    val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
+    val canonicalNonce = nonce(unit, fixture.clock, "canonical-first")
+    val mobileNonce = nonce(unit, fixture.clock, "mobile-first")
+    check(fixture.repository.saveNonce(canonicalNonce) && fixture.repository.saveNonce(mobileNonce))
+
+    val canonicalCommand = issueCommand(fixture.token, SecureValues().id128(), canonicalNonce, canonicalKey.publicKey)
+    val canonical = wallet.issue(canonicalCommand)
+    check(canonical.ka.targetKeys.single().publicKey == canonicalKey.publicKey)
+    val mobileFailure = runCatching {
+        wallet.mobileKeyAttestation(unit, mobileNonce.nonce, listOf(canonicalKey.publicKey))
+    }.exceptionOrNull()
+    check(mobileFailure is WalletProviderException && mobileFailure.code == "UNIT_KEY_CLONING_FORBIDDEN")
+    check(fixture.repository.findNonce(mobileNonce.receiptId)?.consumed == false)
+
+    val mobile = wallet.mobileKeyAttestation(unit, mobileNonce.nonce, listOf(mobileKey.publicKey))
+    val attestedKeys = jwtPartForPostgres(mobile, 1).fields["attested_keys"] as JsonValue.Array
+    check(Json.canonical(attestedKeys.values.single()) == mobileKey.publicKey.canonicalJson())
+    val reuseNonce = nonce(unit, fixture.clock, "canonical-reuse")
+    check(fixture.repository.saveNonce(reuseNonce))
+    val canonicalFailure = runCatching {
+        wallet.issue(issueCommand(fixture.token, SecureValues().id128(), reuseNonce, mobileKey.publicKey))
+    }.exceptionOrNull()
+    check(canonicalFailure is WalletProviderException && canonicalFailure.code == "WUA_KEY_BINDING_MISMATCH")
+    check(fixture.repository.findNonce(reuseNonce.receiptId)?.consumed == false)
+    check(wallet.issue(canonicalCommand) == canonical)
+    check(count(database, "wp_target_key") == 2L)
+    check(count(database, "wp_mobile_holder_key_history") == 2L)
+    println("PROOF postgres-holder-key-reuse canonical-to-mobile=refused mobile-to-canonical=refused")
+}
+
 private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres) {
     val fixture = seedFixture(database)
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
@@ -814,14 +898,21 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
     check(count(database, "wp_mobile_holder_key_history") == 260L)
 }
 
-private fun seedFixture(database: EmbeddedPostgres): PostgresFixture {
+private fun seedFixture(
+    database: EmbeddedPostgres,
+    secondaryKeys: List<DeviceKey> = emptyList(),
+    jdbcUrl: String = database.jdbcUrl,
+    popHandle: String = WalletProviderService.WIA_POP_HANDLE,
+): PostgresFixture {
     val clock = PostgresClock()
-    val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
-    val repository = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = lifecycleStore)
+    val lifecycleStore = JdbcLifecycleStore(jdbcUrl, database.user, database.password, clock)
+    val repository = JdbcWalletRepository(jdbcUrl, database.user, database.password, lifecycleStore = lifecycleStore)
     val bootstrap = bootstrap(clock)
     check(repository.insertBootstrap(bootstrap))
     val token = SecureValues().sessionToken()
-    val unit = unit(bootstrap, token, clock)
+    val unit = unit(bootstrap, token, clock, popHandle).let {
+        it.copy(deviceKeys = it.deviceKeys + secondaryKeys.associateBy(DeviceKey::handle))
+    }
     check(repository.commitActivation(bootstrap.attemptId, "b".repeat(64), unit).newlyCommitted)
     return PostgresFixture(database, clock, lifecycleStore, repository, unit, token)
 }
@@ -852,7 +943,7 @@ private fun bootstrap(clock: Clock) = Bootstrap(
     SecureValues().challenge256(), SecureValues().challenge256(), clock.instant(), clock.instant().plusSeconds(300),
 )
 
-private fun unit(bootstrap: Bootstrap, token: String, clock: Clock): UnitRecord {
+private fun unit(bootstrap: Bootstrap, token: String, clock: Clock, popHandle: String = WalletProviderService.WIA_POP_HANDLE): UnitRecord {
     val recovery = p256Jwk()
     val pop = p256Jwk()
     return UnitRecord(
@@ -860,7 +951,7 @@ private fun unit(bootstrap: Bootstrap, token: String, clock: Clock): UnitRecord 
         bootstrap.unitHandle,
         UnitState.OPERATIONAL,
         WebAuthnCredential(SecureValues().id128(), recovery, 0),
-        mapOf(WalletProviderService.WIA_POP_HANDLE to DeviceKey(WalletProviderService.WIA_POP_HANDLE, pop)),
+        mapOf(popHandle to DeviceKey(popHandle, pop)),
         SecureValues().id128(),
         Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)),
         clock.instant(),

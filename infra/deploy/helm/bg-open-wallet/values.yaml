@@ -770,7 +770,7 @@ services:
     env:
       BGOW_TRANSPARENCY_ROOT: /var/lib/bgow/transparency-service/log
       BGOW_TRANSPARENCY_LISTEN: 0.0.0.0:8080
-      BGOW_WITNESS_ENDPOINT: https://{{ include "bg-open-wallet.fullname" . }}-witness-service:8080
+      BGOW_WITNESS_ENDPOINT: https://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "witness-service") }}:8080
       BGOW_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
       BGOW_TLS_KEY_FILE: /etc/bgow/tls/tls.key
       BGOW_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
@@ -1265,7 +1265,7 @@ services:
     hsmCluster: main
     databaseAccess: false
     env:
-      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://{{ include "bg-open-wallet.fullname" . }}-wallet-provider:8080
+      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "wallet-provider") }}:8080
     requiredEnv: []
     extraEnv: []
     envFrom: []

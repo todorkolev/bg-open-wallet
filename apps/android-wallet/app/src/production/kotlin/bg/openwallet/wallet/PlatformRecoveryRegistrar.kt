@@ -32,7 +32,7 @@ internal const val SELF_CARE_ORIGIN = "https://$SELF_CARE_RP_ID"
 
 internal class PlatformRecoveryRegistrar(
     private val passkeys: RecoveryPasskeys,
-    private val post: suspend (String, Map<String, String>, Map<String, String>) -> Map<String, Any>,
+    private val post: suspend (String, Map<String, String>, Map<String, String>) -> Map<String, Any?>,
     private val clock: Clock = Clock.systemUTC(),
 ) : LiveRecoveryRegistrar {
     constructor(prompt: PlatformSigningPrompt) : this(

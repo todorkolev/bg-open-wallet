@@ -5,9 +5,9 @@ object WalletWireJson {
     fun json(value: Any): ByteArray = CanonicalJson.encode(encode(value))
     fun decode(bytes: ByteArray): Any = decode(CanonicalJson.parseCanonical(bytes, "wallet wire object"))
 
-    fun decodeResponseObject(bytes: ByteArray): Map<String, Any> =
+    fun decodeResponseObject(bytes: ByteArray): Map<String, Any?> =
         (CanonicalJson.parse(bytes, "wallet response") as JsonObject).values
-            .filterValues { it != JsonNull }.mapValues { decode(it.value) }
+            .mapValues { (_, value) -> if (value == JsonNull) null else decode(value) }
 
     fun decodePasskeyResponse(bytes: ByteArray): Pair<String, Map<String, String>> {
         val credential = CanonicalJson.parse(bytes, "passkey response") as JsonObject

@@ -7,7 +7,6 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- $serviceName := .serviceName -}}
 {{- $svc := .svc -}}
 {{- $g := $root.Values.global -}}
-{{- $disabledHosts := include "bg-open-wallet.disabledServiceHosts" $root | fromJson -}}
 {{- $probeType := ($svc.probes.type | default "httpGet") -}}
 {{- $probeScheme := ($svc.probes.scheme | default "HTTP") -}}
 {{- $cluster := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) -}}
@@ -124,127 +123,15 @@ spec:
           containerPort: {{ $svc.metricsPort }}
           protocol: TCP
       env:
-        - name: BGOW_ENVIRONMENT
-          value: {{ $g.environment | quote }}
-        - name: BGOW_SERVICE_NAME
-          value: {{ $serviceName | quote }}
-        - name: TZ
-          value: {{ $g.timezone | quote }}
-        {{- if $g.spire.enabled }}
-        - name: SPIFFE_ENDPOINT_SOCKET
-          value: {{ printf "unix://%s" $g.spire.socketPath | quote }}
-        - name: SPIFFE_TRUST_DOMAIN
-          value: {{ $g.spire.trustDomain | quote }}
+        {{- $env := include "bg-open-wallet.podEnv" . }}
+        {{- $names := dict }}
+        {{- range $entry := fromYamlArray $env }}
+        {{- if hasKey $names $entry.name }}
+        {{- fail (printf "Service %s has duplicate environment variable %s" $serviceName $entry.name) }}
         {{- end }}
-        {{- if $svc.databaseAccess }}
-        {{- $db := $svc.database | default dict }}
-        {{- if not (or $db.jdbcUrlEnv $db.r2dbcUrlEnv) }}
-        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.jdbcUrlEnv/r2dbcUrlEnv (the service's own variable names)" $serviceName) }}
+        {{- $_ := set $names $entry.name true }}
         {{- end }}
-        {{- if not (and $db.userEnv $db.passwordEnv) }}
-        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.userEnv/passwordEnv" $serviceName) }}
-        {{- end }}
-        {{- $pgHost := include "bg-open-wallet.postgresHost" $root }}
-        {{- $dbName := printf "%s%s" $g.postgres.databasePrefix ($serviceName | replace "-" "_") }}
-        {{- if $db.jdbcUrlEnv }}
-        - name: {{ $db.jdbcUrlEnv }}
-          value: {{ printf "jdbc:postgresql://%s:%v/%s?sslmode=%s&sslrootcert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
-        {{- end }}
-        {{- if $db.r2dbcUrlEnv }}
-        - name: {{ $db.r2dbcUrlEnv }}
-          value: {{ printf "r2dbc:postgresql://%s:%v/%s?sslMode=%s&sslRootCert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
-        {{- end }}
-        - name: {{ $db.userEnv }}
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
-              key: username
-        - name: {{ $db.passwordEnv }}
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
-              key: password
-        {{- end }}
-        {{- if $svc.hsmAccess }}
-        - name: BGOW_HSM_MODE
-          value: "pkcs11"
-        - name: BGOW_HSM_PROVIDER
-          value: {{ $g.hsm.provider | quote }}
-        - name: BGOW_HSM_CLUSTER
-          value: {{ $cluster | quote }}
-        # Read by the OPS-KEYS broker (SoftHsmToken.ModuleSelection): "true" refuses an absent or
-        # SoftHSM PKCS#11 library even outside production (defense in depth next to BGOW_ENVIRONMENT).
-        - name: BGOW_HSM_FORBID_SOFTHSM
-          value: "true"
-        - name: BGOW_HSM_PKCS11_CONFIG_DIR
-          value: /etc/bgow/hsm
-        {{- $firstSlot := first $svc.hsmSlots }}
-        - name: BGOW_HSM_PKCS11_CONFIG
-          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $firstSlot.name | quote }}
-        {{- range $slot := $svc.hsmSlots }}
-        - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") }}
-          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $slot.name | quote }}
-        {{- end }}
-        - name: BGOW_HSM_PKCS11_LIBRARY
-          value: {{ $g.hsm.libraryPath | quote }}
-        - name: BGOW_HSM_MTLS_CERT_DIR
-          value: /etc/bgow/hsm-certs
-        - name: BGOW_HSM_PIN_FILE
-          value: /run/secrets/hsm/pin
-        {{- end }}
-        {{- $selfcare := index $root.Values.services "selfcare-portal" | default dict }}
-        {{- $selfcareHost := ($selfcare.ingress | default dict).host }}
-        {{- if and $selfcareHost (has $serviceName (list "selfcare-portal" "wallet-provider")) }}
-        - name: BGOW_SELFCARE_HOST
-          value: {{ $selfcareHost | quote }}
-        {{- end }}
-        {{- if and (eq $serviceName "selfcare-portal") (ne ($svc.trustedProxyCidrsEnv | default "") "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR") }}
-        {{- fail "Service selfcare-portal trustedProxyCidrsEnv must be BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" }}
-        {{- end }}
-        {{- if $svc.trustedProxyCidrsEnv }}
-        {{- $proxyCidrs := ($g.ingress | default dict).trustedProxyCidrs | default list }}
-        {{- if and $g.ingress.enabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) }}
-        {{- fail (printf "Service %s is exposed through the ingress; global.ingress.trustedProxyCidrs must not be empty" $serviceName) }}
-        {{- end }}
-        # Publish the direct ingress peers for launchers that validate forwarded client addresses.
-        - name: {{ $svc.trustedProxyCidrsEnv }}
-          {{- if eq $serviceName "selfcare-portal" }}
-          {{- $cidr := $g.ingress.selfcareTrustedProxyCidr | default "" }}
-          {{- if and $g.ingress.enabled $svc.ingress.exposed }}
-          {{- if or (not $cidr) (hasSuffix "/0" $cidr) }}
-          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
-          {{- end }}
-          {{- $network := include "bg-open-wallet.ipv4Network" $cidr | splitList "," }}
-          {{- $start := int64 (first $network) }}
-          {{- $end := add $start (int64 (last $network)) }}
-          {{- range $peer := $proxyCidrs }}
-          {{- $peerNetwork := include "bg-open-wallet.ipv4Network" $peer | splitList "," }}
-          {{- $peerStart := int64 (first $peerNetwork) }}
-          {{- $peerEnd := add $peerStart (int64 (last $peerNetwork)) }}
-          {{- if or (lt $peerStart $start) (gt $peerEnd $end) }}
-          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
-          {{- end }}
-          {{- end }}
-          {{- end }}
-          value: {{ $cidr | quote }}
-          {{- else }}
-          value: {{ join "," $proxyCidrs | quote }}
-          {{- end }}
-        {{- end }}
-        {{- range $name, $value := ($svc.env | default dict) }}
-        {{- $resolved := tpl (toString $value) $root }}
-        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
-        - name: {{ $name }}
-          value: {{ $resolved | quote }}
-        {{- end }}
-        {{- with $svc.extraEnv }}
-        {{- range . }}
-        {{- if hasKey . "value" }}
-        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" (toString .value)) }}
-        {{- end }}
-        {{- end }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- $env }}
       {{- if or $svc.requiredEnv $svc.envFrom }}
       envFrom:
         {{- if $svc.requiredEnv }}
@@ -400,4 +287,145 @@ spec:
         secretName: {{ include "bg-open-wallet.hsmPinSecretName" (dict "root" $root "serviceName" $serviceName) }}
         defaultMode: 288 # 0440
     {{- end }}
+{{- end -}}
+
+{{- define "bg-open-wallet.podEnv" -}}
+{{- $root := .root -}}
+{{- $serviceName := .serviceName -}}
+{{- $svc := .svc -}}
+{{- $g := $root.Values.global -}}
+{{- $cluster := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) -}}
+{{- $disabledHosts := include "bg-open-wallet.disabledServiceHosts" $root | fromJson }}
+        - name: BGOW_ENVIRONMENT
+          value: {{ $g.environment | quote }}
+        - name: BGOW_SERVICE_NAME
+          value: {{ $serviceName | quote }}
+        - name: TZ
+          value: {{ $g.timezone | quote }}
+        {{- if $g.spire.enabled }}
+        - name: SPIFFE_ENDPOINT_SOCKET
+          value: {{ printf "unix://%s" $g.spire.socketPath | quote }}
+        - name: SPIFFE_TRUST_DOMAIN
+          value: {{ $g.spire.trustDomain | quote }}
+        {{- end }}
+        {{- if $svc.databaseAccess }}
+        {{- $db := $svc.database | default dict }}
+        {{- if not (or $db.jdbcUrlEnv $db.r2dbcUrlEnv) }}
+        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.jdbcUrlEnv/r2dbcUrlEnv (the service's own variable names)" $serviceName) }}
+        {{- end }}
+        {{- if not (and $db.userEnv $db.passwordEnv) }}
+        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.userEnv/passwordEnv" $serviceName) }}
+        {{- end }}
+        {{- $pgHost := include "bg-open-wallet.postgresHost" $root }}
+        {{- $dbName := printf "%s%s" $g.postgres.databasePrefix ($serviceName | replace "-" "_") }}
+        {{- if $db.jdbcUrlEnv }}
+        - name: {{ $db.jdbcUrlEnv | quote }}
+          value: {{ printf "jdbc:postgresql://%s:%v/%s?sslmode=%s&sslrootcert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
+        {{- end }}
+        {{- if $db.r2dbcUrlEnv }}
+        - name: {{ $db.r2dbcUrlEnv | quote }}
+          value: {{ printf "r2dbc:postgresql://%s:%v/%s?sslMode=%s&sslRootCert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
+        {{- end }}
+        - name: {{ $db.userEnv | quote }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              key: username
+        - name: {{ $db.passwordEnv | quote }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              key: password
+        {{- end }}
+        {{- if $svc.hsmAccess }}
+        - name: BGOW_HSM_MODE
+          value: "pkcs11"
+        - name: BGOW_HSM_PROVIDER
+          value: {{ $g.hsm.provider | quote }}
+        - name: BGOW_HSM_CLUSTER
+          value: {{ $cluster | quote }}
+        # Read by the OPS-KEYS broker (SoftHsmToken.ModuleSelection): "true" refuses an absent or
+        # SoftHSM PKCS#11 library even outside production (defense in depth next to BGOW_ENVIRONMENT).
+        - name: BGOW_HSM_FORBID_SOFTHSM
+          value: "true"
+        - name: BGOW_HSM_PKCS11_CONFIG_DIR
+          value: /etc/bgow/hsm
+        {{- $firstSlot := first $svc.hsmSlots }}
+        - name: BGOW_HSM_PKCS11_CONFIG
+          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $firstSlot.name | quote }}
+        {{- range $slot := $svc.hsmSlots }}
+        - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") }}
+          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $slot.name | quote }}
+        {{- end }}
+        - name: BGOW_HSM_PKCS11_LIBRARY
+          value: {{ $g.hsm.libraryPath | quote }}
+        - name: BGOW_HSM_MTLS_CERT_DIR
+          value: /etc/bgow/hsm-certs
+        - name: BGOW_HSM_PIN_FILE
+          value: /run/secrets/hsm/pin
+        {{- end }}
+        {{- $selfcare := index $root.Values.services "selfcare-portal" | default dict }}
+        {{- $selfcareHost := ($selfcare.ingress | default dict).host }}
+        {{- if eq $serviceName "wallet-provider" }}
+        {{- if ne ($svc.trustedProxyCidrsEnv | default "") "BGOW_WP_TRUSTED_PROXY_CIDRS" }}
+        {{- fail "Service wallet-provider trustedProxyCidrsEnv must be BGOW_WP_TRUSTED_PROXY_CIDRS" }}
+        {{- end }}
+        {{- if eq $g.environment "production" }}
+        {{- $label := "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" }}
+        {{- if not (and (kindIs "string" $selfcareHost) (le (len $selfcareHost) 253) (regexMatch (printf "^(%s[.])+%s$" $label $label) $selfcareHost) (regexMatch "[a-z]" (last (splitList "." $selfcareHost))) (not (hasSuffix ".test" $selfcareHost))) }}
+        {{- fail "Service wallet-provider requires BGOW_SELFCARE_HOST to be a valid non-.test DNS hostname in production (services.selfcare-portal.ingress.host)" }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if and $selfcareHost (has $serviceName (list "selfcare-portal" "wallet-provider")) }}
+        - name: BGOW_SELFCARE_HOST
+          value: {{ $selfcareHost | quote }}
+        {{- end }}
+        {{- if and (eq $serviceName "selfcare-portal") (ne ($svc.trustedProxyCidrsEnv | default "") "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR") }}
+        {{- fail "Service selfcare-portal trustedProxyCidrsEnv must be BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" }}
+        {{- end }}
+        {{- if $svc.trustedProxyCidrsEnv }}
+        {{- $proxyCidrs := ($g.ingress | default dict).trustedProxyCidrs | default list }}
+        {{- if and $g.ingress.enabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) }}
+        {{- fail (printf "Service %s is exposed through the ingress; global.ingress.trustedProxyCidrs must not be empty" $serviceName) }}
+        {{- end }}
+        # Publish the direct ingress peers for launchers that validate forwarded client addresses.
+        - name: {{ $svc.trustedProxyCidrsEnv | quote }}
+          {{- if eq $serviceName "selfcare-portal" }}
+          {{- $cidr := $g.ingress.selfcareTrustedProxyCidr | default "" }}
+          {{- if and $g.ingress.enabled $svc.ingress.exposed }}
+          {{- if or (not $cidr) (hasSuffix "/0" $cidr) }}
+          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
+          {{- end }}
+          {{- $network := include "bg-open-wallet.ipv4Network" $cidr | splitList "," }}
+          {{- $start := int64 (first $network) }}
+          {{- $end := add $start (int64 (last $network)) }}
+          {{- range $peer := $proxyCidrs }}
+          {{- $peerNetwork := include "bg-open-wallet.ipv4Network" $peer | splitList "," }}
+          {{- $peerStart := int64 (first $peerNetwork) }}
+          {{- $peerEnd := add $peerStart (int64 (last $peerNetwork)) }}
+          {{- if or (lt $peerStart $start) (gt $peerEnd $end) }}
+          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+          value: {{ $cidr | quote }}
+          {{- else }}
+          value: {{ join "," $proxyCidrs | quote }}
+          {{- end }}
+        {{- end }}
+        {{- range $name, $value := ($svc.env | default dict) }}
+        {{- $resolved := tpl (toString $value) $root }}
+        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
+        - name: {{ $name | quote }}
+          value: {{ $resolved | quote }}
+        {{- end }}
+        {{- with $svc.extraEnv }}
+        {{- range . }}
+        {{- if hasKey . "value" }}
+        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" (toString .value)) }}
+        {{- end }}
+        {{- end }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
 {{- end -}}

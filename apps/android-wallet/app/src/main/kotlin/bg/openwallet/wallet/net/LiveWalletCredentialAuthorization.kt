@@ -21,11 +21,11 @@ import kotlinx.coroutines.runInterruptible
  * exchanges with admitted origins, and session-authenticated Wallet Provider requests.
  */
 internal interface LiveCredentialAuthorizationChannel {
-    suspend fun getJson(destination: URI): Map<String, Any>
-    suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any>
-    suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any>>
+    suspend fun getJson(destination: URI): Map<String, Any?>
+    suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any?>
+    suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any?>>
     suspend fun signUnitPop(key: LiveUnitPopKey, payload: ByteArray): ByteArray
-    suspend fun holderKeyAttestation(request: suspend (sessionHash: String) -> Map<String, Any>): Map<String, Any>
+    suspend fun holderKeyAttestation(request: suspend (sessionHash: String) -> Map<String, Any>): Map<String, Any?>
     fun admits(destination: URI): Boolean
 }
 
@@ -296,7 +296,7 @@ internal class LiveWalletCredentialAuthorization(
         val claims = linkedMapOf<String, Any>(
             "jti" to nonce(),
             "htm" to method,
-            "htu" to destination.toASCIIString(),
+            "htu" to destination.withoutDefaultHttpsPort().toASCIIString(),
             "iat" to clock.instant().epochSecond,
         )
         accessToken?.let { claims["ath"] = b64url(sha256(it.toByteArray(Charsets.US_ASCII))) }
@@ -325,31 +325,32 @@ internal class LiveWalletCredentialAuthorization(
     private fun hardwareKey(alias: String): ECPublicKey =
         (keys.publicKey(alias) ?: keys.generate(alias)) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
 
-    private suspend fun authorizationServer(transport: LiveCredentialAuthorizationChannel, issuer: URI): Map<String, Any> {
+    private suspend fun authorizationServer(transport: LiveCredentialAuthorizationChannel, issuer: URI): Map<String, Any?> {
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
         requireRefusal(transport.admits(issuer))
         val metadata = transport.getJson(
-            URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + "/.well-known/oauth-authorization-server", null, null),
+            URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + "/.well-known/oauth-authorization-server", null, null)
+                .withoutDefaultHttpsPort(),
         )
         requireRefusal(metadata.uri("issuer").hasSameIssuer(issuer))
         requireRefusal((metadata["code_challenge_methods_supported"] as? List<*>)?.contains("S256") != false)
         return metadata
     }
 
-    private fun Map<String, Any>.endpoint(transport: LiveCredentialAuthorizationChannel, issuer: URI, name: String): URI {
+    private fun Map<String, Any?>.endpoint(transport: LiveCredentialAuthorizationChannel, issuer: URI, name: String): URI {
         val uri = uri(name)
         requireRefusal(uri.hasSameOrigin(issuer))
         requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && transport.admits(uri))
-        return uri
+        return uri.withoutDefaultHttpsPort()
     }
 
-    private fun Map<String, Any>.uri(name: String): URI = try {
+    private fun Map<String, Any?>.uri(name: String): URI = try {
         URI(text(name))
     } catch (_: java.net.URISyntaxException) {
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
-    private fun Map<String, Any>.text(name: String): String =
+    private fun Map<String, Any?>.text(name: String): String =
         (this[name] as? String)?.takeIf { it.isNotBlank() && it.length <= 2_048 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
     private fun requireChannel() = channel ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)

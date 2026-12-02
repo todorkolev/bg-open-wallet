@@ -700,6 +700,17 @@ private fun mutationLoadBearing() {
         }
     }
     for ((label, from, to) in listOf(
+        Triple("MAIN_INPUTS_SWAPPED", "inputs.files(mainSources, componentRuntime)", "inputs.files(testSources, componentRuntime)"),
+        Triple("MAIN_INPUTS_UNDECLARED", "inputs.files(mainSources, componentRuntime)", "inputs.files(testSources)"),
+        Triple("TEST_INPUTS_SWAPPED", "inputs.files(testSources, componentRuntime)", "inputs.files(mainSources, componentRuntime)"),
+    )) {
+        val mutation = qtspBuildSource.replaceFirst(from, to)
+        checkThat(mutation != qtspBuildSource, "JavaExec mutation did not change $label")
+        expectRedWith("AC2_QTSP_BUILD_${label}_RED", "QTSP_BUILD_COMPILER_SOURCE_INPUTS_REFUSED") {
+            DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
+        }
+    }
+    for ((label, from, to) in listOf(
         Triple("JVM_CLASSPATH", """jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")""",
             """jvmArgs("-cp", "fixture", "HelloKt")"""),
         Triple("UNREVIEWED_TEST_MAIN", "CscV2QtspClientTestKt", "SigningServerTestKt"),

@@ -108,6 +108,7 @@ val verifyStatusBundleProvisioning = tasks.register<VerifyStatusBundleProvisioni
     group = "verification"
     description = "Checks trust asset validation for multi-snapshot offline status bundles."
     duplicateMemberBundle.set(layout.projectDirectory.file("proximity-core/src/test/resources/duplicate-status-list-member.jws"))
+    bomPayloadBundle.set(layout.projectDirectory.file("proximity-core/src/test/resources/bom-status-list-payload.jws"))
 }
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(verifyStatusBundleProvisioning) }
 
@@ -151,8 +152,12 @@ abstract class ProvisionTrustAssets : DefaultTask() {
 
     companion object {
         private val compactJws = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
-        private fun statusSubject(payload: ByteArray): String =
-            JsonReader(InputStreamReader(payload.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
+        private fun ByteArray.hasUtf8Bom() =
+            size >= 3 && this[0] == 0xEF.toByte() && this[1] == 0xBB.toByte() && this[2] == 0xBF.toByte()
+
+        private fun statusSubject(payload: ByteArray): String {
+            require(!payload.hasUtf8Bom()) { "Status snapshot payload must not start with a UTF-8 BOM" }
+            return JsonReader(InputStreamReader(payload.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
                 json.strictness = Strictness.STRICT
                 json.beginObject()
                 val fields = mutableSetOf<String>()
@@ -171,6 +176,7 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                 require(json.peek() == JsonToken.END_DOCUMENT) { "Unexpected data after status snapshot payload" }
                 requireNotNull(subject) { "Status snapshot has no subject" }
             }
+        }
 
         private fun validateStatusValue(json: JsonReader, depth: Int) {
             require(depth <= 32) { "Status snapshot JSON nesting limit exceeded" }
@@ -200,7 +206,9 @@ abstract class ProvisionTrustAssets : DefaultTask() {
         fun validate(name: String, file: File) {
             val maxBytes = if (name == "status-lists.jws") 4L * 1024 * 1024 else 2_000_000L
             require(file.length() <= maxBytes) { "$name exceeds the trust asset size limit" }
-            val text = file.readText(Charsets.US_ASCII)
+            val bytes = file.readBytes()
+            require(name != "status-lists.jws" || !bytes.hasUtf8Bom()) { "$name must not start with a UTF-8 BOM" }
+            val text = bytes.toString(Charsets.US_ASCII)
             if (name.endsWith(".base64")) {
                 val factory = CertificateFactory.getInstance("X.509")
                 val certificates = text.lineSequence().map { line -> line.filterNot(Char::isWhitespace) }
@@ -234,6 +242,7 @@ abstract class ProvisionTrustAssets : DefaultTask() {
 
 abstract class VerifyStatusBundleProvisioning : DefaultTask() {
     @get:InputFile abstract val duplicateMemberBundle: RegularFileProperty
+    @get:InputFile abstract val bomPayloadBundle: RegularFileProperty
 
     @TaskAction
     fun verify() {
@@ -250,6 +259,12 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
         check(runCatching {
             ProvisionTrustAssets.validate(statusBundle.name, duplicateMemberBundle.get().asFile)
         }.exceptionOrNull()?.message == "Duplicate status snapshot payload field")
+        check(runCatching {
+            ProvisionTrustAssets.validate(statusBundle.name, bomPayloadBundle.get().asFile)
+        }.exceptionOrNull()?.message == "Status snapshot payload must not start with a UTF-8 BOM")
+        statusBundle.writeText("${0xFEFF.toChar()}$snapshots")
+        check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
+            .exceptionOrNull()?.message == "status-lists.jws must not start with a UTF-8 BOM")
         val invalid = mapOf(
             "empty bundle" to " ",
             "trailing non-JWS" to snapshots + "bad",
