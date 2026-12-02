@@ -39,6 +39,9 @@ internal fun poaLifecycleHttpProof(
     val wiaDigest = "ab".repeat(32)
     database.sql("""CREATE TABLE wp_issuance_process(wia_digest text, wia_status_uri text,
         wia_status_index integer, wia_status_expires_at text)""").fetch().rowsUpdated().block()
+    database.sql("CREATE TABLE wp_unit(unit_handle text PRIMARY KEY, state text NOT NULL)").fetch().rowsUpdated().block()
+    database.sql("""CREATE TABLE wp_mobile_wia_status(wia_digest text, unit_handle text, wia_status_uri text,
+        wia_status_index integer, wia_status_expires_at text)""").fetch().rowsUpdated().block()
     database.sql("INSERT INTO wp_issuance_process VALUES(:digest,:uri,1,:expiry)")
         .bind("digest", wiaDigest).bind("uri", wiaUri).bind("expiry", validUntil.toString()).fetch().rowsUpdated().block()
     val seal = PrivateOperationSeal.inMemoryForTest()

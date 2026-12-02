@@ -27,6 +27,8 @@ class IssuerNonceTokens(
     private val secret = callbackSecret?.copyOf()
 
     init {
+        require(PublicJwk.fromKey(signer.public).crv == "P-256") { "Issuer nonce signer must use P-256" }
+        requireBoundSigningKey(signer, signer.public, FailureReason.SIGNER_UNAVAILABLE)
         require(callback == null || (secret != null && secret.size >= 32)) {
             "Wallet Provider nonce callback requires a deployment HMAC key"
         }

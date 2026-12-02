@@ -1,4 +1,9 @@
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.File
+import java.io.InputStreamReader
+import java.net.URI
 import java.security.cert.CertificateFactory
 import java.util.Base64
 
@@ -147,6 +152,26 @@ abstract class ProvisionTrustAssets : DefaultTask() {
 
     companion object {
         private val compactJws = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+        private fun statusSubject(payload: ByteArray): String =
+            JsonReader(InputStreamReader(payload.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
+                json.strictness = Strictness.STRICT
+                json.beginObject()
+                val fields = mutableSetOf<String>()
+                var subject: String? = null
+                while (json.hasNext()) {
+                    val field = json.nextName()
+                    require(fields.add(field)) { "Duplicate status snapshot payload field" }
+                    if (field == "sub") {
+                        require(json.peek() == JsonToken.STRING) { "Status snapshot subject must be a string" }
+                        subject = json.nextString()
+                    } else {
+                        json.skipValue()
+                    }
+                }
+                json.endObject()
+                require(json.peek() == JsonToken.END_DOCUMENT) { "Unexpected data after status snapshot payload" }
+                requireNotNull(subject) { "Status snapshot has no subject" }
+            }
 
         fun validate(name: String, text: String) {
             if (name.endsWith(".base64")) {
@@ -157,9 +182,21 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                     .toList()
                 require(certificates.isNotEmpty()) { "$name contains no certificates" }
             } else if (name == "status-lists.jws") {
-                val snapshots = text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
-                require(snapshots.isNotEmpty() && snapshots.all(compactJws::matches)) {
-                    "$name must contain one compact JWS per non-blank line"
+                val snapshots = text.trim().lineSequence().map(String::trim).toList()
+                require(snapshots.size in 1..32) { "$name must contain at most 32 snapshots" }
+                val subjects = mutableSetOf<String>()
+                val decoder = Base64.getUrlDecoder()
+                for (line in snapshots) {
+                    require(line.length <= 1_048_576 && compactJws.matches(line)) {
+                        "$name must contain one compact JWS per line"
+                    }
+                    val parts = line.split('.').map(decoder::decode)
+                    val subject = statusSubject(parts[1])
+                    val uri = URI.create(subject)
+                    require(uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.fragment == null) {
+                        "$name snapshot subject must be an HTTPS URI"
+                    }
+                    require(subjects.add(subject)) { "$name contains a duplicate snapshot URI" }
                 }
             } else if (name.endsWith(".jws")) {
                 require(compactJws.matches(text.trim())) { "$name is not a compact JWS" }
@@ -171,10 +208,30 @@ abstract class ProvisionTrustAssets : DefaultTask() {
 abstract class VerifyStatusBundleProvisioning : DefaultTask() {
     @TaskAction
     fun verify() {
-        val snapshots = "e30.YQ.c2ln\n\n e30.Yg.c2ln\n"
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        fun encoded(value: String) = encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
+        fun snapshot(subject: String) = "${encoded("""{"alg":"ES256","typ":"statuslist+jwt"}""")}." +
+            "${encoded("""{"exp":1800000000,"iat":1799999000,"status_list":{"bits":1,"lst":"eJxjAAAAAQAB"},"sub":"$subject"}""")}.c2ln"
+        val first = snapshot("https://status.example.test/pid")
+        val second = snapshot("https://status.example.test/mdl")
+        val snapshots = "$first\n$second\n"
         ProvisionTrustAssets.validate("status-lists.jws", snapshots)
-        for (invalid in listOf(" ", snapshots + "bad", snapshots + "# comment", "e30..c2ln")) {
-            check(runCatching { ProvisionTrustAssets.validate("status-lists.jws", invalid) }.isFailure)
+        val invalid = mapOf(
+            "empty bundle" to " ",
+            "trailing non-JWS" to snapshots + "bad",
+            "comment" to snapshots + "# comment",
+            "empty payload" to "e30..c2ln",
+            "interior blank line" to "$first\n \n$second\n",
+            "duplicate subject" to "$first\n$first\n",
+            "non-JSON payload" to "e30.YQ.c2ln",
+            "insecure subject" to snapshot("http://status.example.test/pid"),
+            "undecodable header" to "a.${first.substringAfter('.')}",
+            "undecodable signature" to "${first.substringBeforeLast('.')}.a",
+        )
+        for ((reason, bundle) in invalid) {
+            check(runCatching { ProvisionTrustAssets.validate("status-lists.jws", bundle) }.isFailure) {
+                "Status bundle provisioning accepted $reason"
+            }
         }
         check(runCatching { ProvisionTrustAssets.validate("verifier-iaca-trust-list.jws", snapshots) }.isFailure)
     }

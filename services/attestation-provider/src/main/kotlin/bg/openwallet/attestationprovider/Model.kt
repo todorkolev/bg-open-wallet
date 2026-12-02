@@ -9,7 +9,10 @@ enum class FailureReason {
     SIGNER_UNAVAILABLE, TERMINAL_GONE,
 }
 
-class ProtocolFailure(val reason: FailureReason) : RuntimeException(reason.name)
+open class ProtocolFailure(val reason: FailureReason) : RuntimeException(reason.name)
+
+internal class InsufficientKeyAssurance : ProtocolFailure(FailureReason.WRONG_BODY)
+internal class RevokedWia : ProtocolFailure(FailureReason.WRONG_KEY)
 
 class ExactBytes(bytes: ByteArray) {
     private val value = bytes.copyOf()

@@ -55,6 +55,11 @@ internal fun attestationConfigurationFromEnvironment(
             nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
         )
     } else null
+    val extendedEnabled = environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true ||
+        mdlSigner != null || ehicSigner != null
+    require(!isProductionEnvironment(environment) || !extendedEnabled || nonceTokens != null) {
+        "Production extended issuance requires BGOW_ATTEST_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}"
+    }
     return AttestationConfiguration(
         runId = runId,
         clock = clock,
@@ -85,12 +90,20 @@ internal fun attestationConfigurationFromEnvironment(
             Path.of(value)
         },
         issuerNonceTokens = nonceTokens,
-        extendedMinimumKeyAssurance = environment["BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE"]?.let {
-            AttestationKeyAssurance.parseOrNull(it.trim()) ?: error("Invalid BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE")
-        } ?: AttestationKeyAssurance.HIGH,
+        extendedMinimumKeyAssurance = configuredExtendedMinimumAssurance(environment),
+        pidIssuer = environment["BGOW_PID_PUBLIC_ORIGIN"]?.trim()?.trimEnd('/')?.lowercase()
+            ?: CanonicalAttestationProfile.pidIssuer,
+        extendedAuthority = environment["BGOW_ATTEST_EXTENDED_AUTHORITY"]?.trim()?.let(::requireAuthority),
         nonceSources = NonceSourcePolicy.fromEnvironment(environment["BGOW_ATTEST_TRUSTED_PROXY_CIDRS"]),
         maxNoncesPerSource = maxNoncesPerSourceFromEnvironment(environment["BGOW_ATTEST_MAX_NONCES_PER_SOURCE"]),
     )
+}
+
+internal fun configuredExtendedMinimumAssurance(environment: Map<String, String>): AttestationKeyAssurance {
+    val value = (environment["BGOW_ATTEST_EXTENDED_MIN_KEY_ASSURANCE"]
+        ?: environment["BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE"])?.trim() ?: return AttestationKeyAssurance.HIGH
+    return AttestationKeyAssurance.entries.firstOrNull { it.wireValue == value || it.name == value.uppercase() }
+        ?: error("Invalid BGOW_ATTEST_EXTENDED_MIN_KEY_ASSURANCE")
 }
 
 private val EXTENDED_SIGNER_SUFFIXES = listOf("SIGNER_PUBLIC_KEY_X509", "SIGNER_PRIVATE_KEY_PKCS8", "SIGNER_CERTIFICATE_DER", "IACA_CERTIFICATE_DER", "SIGNER_CRL_DER")
@@ -203,7 +216,15 @@ fun main() {
         decoded("BGOW_TRANSPORT_TLS_EDGE_CERTIFICATE_DER"), decoded("BGOW_TRANSPORT_TLS_ROOT_CERTIFICATE_DER")))
     val configuration = attestationConfigurationFromEnvironment(environment)
     val listener = attestationListenerFromEnvironment(environment)
-    AttestationApplication.start(configuration, tlsMaterial, bindAddress = listener.bindAddress, port = listener.port).use {
+    val extendedPort = environment["BGOW_ATTEST_EXTENDED_PORT"]?.let { value ->
+        requireNotNull(value.trim().toIntOrNull()?.takeIf { it in 1..65535 }) {
+            "BGOW_ATTEST_EXTENDED_PORT must be an integer within 1..65535"
+        }
+    } ?: if (configuration.mdlSigner != null || configuration.ehicSigner != null ||
+        environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true) 8444 else null
+    require(extendedPort != listener.port) { "Extended and PoA ingress require distinct ports" }
+    AttestationApplication.start(configuration, tlsMaterial, bindAddress = listener.bindAddress, port = listener.port,
+        extendedPort = extendedPort).use {
         CountDownLatch(1).await()
     }
 }

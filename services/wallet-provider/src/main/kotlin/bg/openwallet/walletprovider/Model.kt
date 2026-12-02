@@ -39,7 +39,7 @@ data class WebAuthnCredential(
     }
 }
 
-data class DeviceKey(val handle: String, val publicKey: P256PublicJwk)
+data class DeviceKey(val handle: String, val publicKey: P256PublicJwk, val expiresAt: Instant? = null)
 
 data class UnitRecord(
     val accountHandle: String,

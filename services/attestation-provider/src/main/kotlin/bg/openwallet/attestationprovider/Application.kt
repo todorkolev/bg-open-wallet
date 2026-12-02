@@ -1,5 +1,11 @@
 package bg.openwallet.attestationprovider
 
+import io.netty.handler.ssl.SslProvider
+import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
+import reactor.netty.http.HttpProtocol
+import reactor.netty.http.Http2SslContextSpec
+import reactor.netty.http.server.HttpServer
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -66,6 +72,8 @@ internal data class AttestationConfiguration(
     val maxNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
     val issuerNonceTokens: IssuerNonceTokens? = null,
     val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
+    val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
+    val extendedAuthority: String? = null,
 )
 
 private val AUTHORITY_PATTERN = Regex(
@@ -87,23 +95,41 @@ internal fun requireAuthority(value: String): String {
 internal class AttestationApplication private constructor(
     val service: AttestationService,
     private val extended: ExtendedIssuanceRuntime,
+    poaAuthority: String,
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
     onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
     nonceSources: NonceSourcePolicy,
+    extendedPort: Int?,
 ) : AutoCloseable {
     private val ingress = AttestationH2Ingress(
         service = service,
         extended = extended,
+        poaAuthority = poaAuthority,
         tlsMaterial = tlsMaterial,
         bindAddress = bindAddress,
         port = port,
         onResponseRelease = onResponseRelease,
         nonceSources = nonceSources,
     )
+    private val extendedIngress = try {
+        extendedPort?.let { ingress.startExtendedIngress(tlsMaterial, bindAddress, it) }
+    } catch (failure: Exception) {
+        ingress.close()
+        throw failure
+    }
+
     val localPort: Int get() = ingress.localPort
-    override fun close() = ingress.close()
+    val extendedLocalPort: Int? get() = extendedIngress?.port()
+
+    override fun close() {
+        try {
+            extendedIngress?.disposeNow()
+        } finally {
+            ingress.close()
+        }
+    }
 
     /** The issuer identifier used for extended endpoints, EHIC `iss` and the proof audience. */
     val extendedIssuerIdentifier: String get() = extended.issuerIdentifier
@@ -120,6 +146,7 @@ internal class AttestationApplication private constructor(
             tlsMaterial: TlsServerMaterial,
             bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
             port: Int = 0,
+            extendedPort: Int? = null,
             onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
         ): AttestationApplication {
             val poaPub = configuration.documentSigner.keyPair.public.encoded
@@ -141,7 +168,8 @@ internal class AttestationApplication private constructor(
                 }
             }
             val runId = CanonicalAttestationProfile.requireRunId(configuration.runId)
-            val authority = requireAuthority(configuration.authority)
+            val poaAuthority = requireAuthority(configuration.authority)
+            val authority = configuration.extendedAuthority?.let(::requireAuthority) ?: poaAuthority
             val issuerIdentifier = "https://$authority"
             val statusBaseUri = requireStatusBaseUri(configuration.statusBaseUri ?: issuerIdentifier)
             configuration.extendedStatusSigner?.let { statusSigner ->
@@ -187,15 +215,18 @@ internal class AttestationApplication private constructor(
                 minimumKeyAssurance = configuration.minimumKeyAssurance,
                 issuerNonceTokens = configuration.issuerNonceTokens,
                 extendedMinimumKeyAssurance = configuration.extendedMinimumKeyAssurance,
+                pidIssuer = configuration.pidIssuer,
             )
             return AttestationApplication(
                 service = service,
                 extended = extended,
+                poaAuthority = poaAuthority,
                 tlsMaterial = tlsMaterial,
                 bindAddress = bindAddress,
                 port = port,
                 onResponseRelease = onResponseRelease,
                 nonceSources = configuration.nonceSources,
+                extendedPort = extendedPort,
             )
         }
     }
@@ -209,6 +240,7 @@ private const val APP_MAX_H2_WINDOW_UPDATE_FRAMES = 256
 private const val MAX_EXTENDED_REQUEST_BYTES = 65_536
 private const val MAX_EXTENDED_DATA_FRAMES = 16
 
+private val EXTENDED_CREDENTIAL_PATH = Regex("^/openid4vci/([^/?#]+)/extended/credential$")
 private val EXTENDED_NONCE_PATH = Regex("^/openid4vci/([^/?#]+)/extended/nonce$")
 private val EXTENDED_CONFIG_PATH = Regex("^/openid4vci/([^/?#]+)/extended-credential-configurations$")
 private val EXTENDED_MDL_PATH = Regex("^/openid4vci/([^/?#]+)/mdl-credential$")
@@ -226,9 +258,7 @@ private class ExtendedIssuanceRuntime(
     val publisher: ExtendedStatusListPublisher,
     val clock: Clock,
     val teardown: Instant,
-) {
-    val sniHosts: Set<String> = setOf(authority.substringBefore(':'), statusAuthority.substringBefore(':'))
-}
+)
 
 /** Everything an extended issuance needs, resolved before any single-use request material is consumed. */
 private class PreparedExtendedIssuance<R>(
@@ -258,6 +288,7 @@ private class AppRequestWireFailure(
 private class AttestationH2Ingress(
     private val service: AttestationService,
     private val extended: ExtendedIssuanceRuntime,
+    private val poaAuthority: String,
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
@@ -268,6 +299,8 @@ private class AttestationH2Ingress(
     private val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
 ) : AutoCloseable {
     private val authority = extended.authority
+    private val strictSniHosts = setOf(poaAuthority.substringBefore(':'), authority.substringBefore(':'),
+        extended.statusAuthority.substringBefore(':'))
     private val tlsSockets = appTlsContext(tlsMaterial).socketFactory
     private val server = ServerSocket(port, 50, bindAddress)
     private val running = AtomicBoolean(true)
@@ -334,7 +367,7 @@ private class AttestationH2Ingress(
             tls.soTimeout = 5_000
             tls.startHandshake()
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
-            if (tls.applicationProtocol != "h2" || sni?.asciiName !in extended.sniHosts || tls.session.protocol != "TLSv1.3") return
+            if (tls.applicationProtocol != "h2" || sni?.asciiName !in strictSniHosts || tls.session.protocol != "TLSv1.3") return
             tls.soTimeout = 0
             tls.tcpNoDelay = true
             val input = BufferedInputStream(tls.getInputStream())
@@ -465,7 +498,7 @@ private class AttestationH2Ingress(
         val path = request.value(":path") ?: return generic(404)
         if (path == "/.well-known/openid-credential-issuer") {
             if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-                request.value(":authority") != authority || request.body.isNotEmpty()
+                request.value(":authority") != poaAuthority || request.body.isNotEmpty()
             ) {
                 return generic(404)
             }
@@ -482,6 +515,18 @@ private class AttestationH2Ingress(
         if (path == URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true, nonceSource = nonceSource)
         if (path == URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
 
+        return routeExtended(request, path, nonceSource)
+    }
+
+    private fun routeExtended(request: AppRawRequest, path: String, nonceSource: String?, standard: Boolean = false): AppWireResponse {
+        if (standard) {
+            if (path == "/.well-known/openid-credential-issuer") {
+                return handleExtendedConfigurations(request, service.runId(), standard = true)
+            }
+            EXTENDED_CREDENTIAL_PATH.matchEntire(path)?.let { match ->
+                return handleExtendedIssuance(request, match.groupValues[1])
+            }
+        }
         EXTENDED_NONCE_PATH.matchEntire(path)?.let { match ->
             return handleExtendedNonce(request, match.groupValues[1], nonceSource)
         }
@@ -498,6 +543,37 @@ private class AttestationH2Ingress(
             return handleExtendedStatusList(request, match.groupValues[1], match.groupValues[2], match.groupValues[3])
         }
         return generic(404)
+    }
+
+    fun startExtendedIngress(tlsMaterial: TlsServerMaterial, bindAddress: InetAddress, port: Int): reactor.netty.DisposableServer {
+        val tls = Http2SslContextSpec.forServer(appTlsKeyManagers(tlsMaterial))
+            .configure { it.sslProvider(SslProvider.JDK).protocols("TLSv1.3") }
+        return HttpServer.create().host(bindAddress.hostAddress).port(port)
+            .protocol(HttpProtocol.HTTP11, HttpProtocol.H2).secure { it.sslContext(tls.sslContext()) }
+            .httpRequestDecoder { it.maxHeaderSize(MAX_EXTENDED_REQUEST_BYTES) }
+            .requestTimeout(exchangeTimeout)
+            .handle { request, response ->
+                val headers = listOf(AppHeader(":method", request.method().name()), AppHeader(":scheme", "https"),
+                    AppHeader(":authority", request.requestHeaders().get("host").orEmpty()), AppHeader(":path", request.uri())) +
+                    request.requestHeaders().map { AppHeader(it.key.lowercase(java.util.Locale.ROOT), it.value) }
+                val singletonNames = setOf("authorization", "dpop", "content-type", "content-length", "content-encoding", "host")
+                val duplicates = headers.filter { it.name in singletonNames }.groupingBy(AppHeader::name).eachCount().values.any { it > 1 }
+                val source = nonceSources.source(request.remoteAddress()?.address)
+                val result = if (duplicates) Mono.just(jsonError(400, "wrong_header")) else request.receive()
+                    .asByteArray().reduceWith(::ByteArrayOutputStream) { body, bytes ->
+                        if (bytes.size > MAX_EXTENDED_REQUEST_BYTES - body.size()) {
+                            throw ProtocolFailure(FailureReason.WRONG_BODY)
+                        }
+                        body.apply { write(bytes) }
+                    }.publishOn(Schedulers.boundedElastic()).map { body ->
+                        routeExtended(AppRawRequest(headers, body.toByteArray(), System.nanoTime()), request.uri(), source, standard = true)
+                    }.onErrorResume(ProtocolFailure::class.java) { Mono.just(extendedProtocolError(it)) }
+                result.flatMap { wire ->
+                    response.status(wire.status)
+                    wire.headers.forEach { response.header(it.name, it.value) }
+                    response.sendByteArray(Mono.just(wire.body)).then()
+                }
+            }.bindNow()
     }
 
     /** `GET /status/{runId}/extended/{credentialType}/{listId}`: a signed `statuslist+jwt` for an mDL / EHIC list. */
@@ -562,11 +638,11 @@ private class AttestationH2Ingress(
             jsonOk(JSON.createObjectNode().put("c_nonce", service.extendedNonce(extended.issuerIdentifier, nonceSource)))
         } catch (failure: ProtocolFailure) {
             if (failure.reason == FailureReason.NONCE_CAPACITY) jsonError(429, "nonce_capacity")
-            else extendedProtocolError(failure.reason)
+            else extendedProtocolError(failure)
         }
     }
 
-    private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String): AppWireResponse {
+    private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String, standard: Boolean = false): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
             request.value(":authority") != authority || request.body.isNotEmpty()
         ) {
@@ -580,7 +656,12 @@ private class AttestationH2Ingress(
                 runId = service.runId(),
                 issuerIdentifier = extended.issuerIdentifier,
                 acceptedAssurances = service.extendedMinimumKeyAssurance().acceptedWireValues(),
-            ),
+            ).also { metadata ->
+                if (standard) {
+                    metadata.put("credential_endpoint", "${extended.issuerIdentifier}/openid4vci/$pathRunId/extended/credential")
+                    metadata.set("authorization_servers", JSON.createArrayNode().add(service.authorizationServerIssuer()))
+                }
+            },
         )
         return AppWireResponse(
             200,
@@ -603,10 +684,20 @@ private class AttestationH2Ingress(
         minOf(extended.teardown, signer.teardown, subject.kaStatus.expiresAt),
     )
 
+    private fun handleExtendedIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse {
+        validateExtendedPostRequest(request, pathRunId)
+        val configuration = MdlAndEhicIssuer.extendedConfigurationId(request.body)
+        return when (configuration) {
+            MDL_DOC_TYPE -> handleMdlIssuance(request, pathRunId)
+            EHIC_VCT -> handleEhicIssuance(request, pathRunId)
+            else -> jsonError(400, "wrong_body")
+        }
+    }
+
     private fun handleMdlIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
         val (accessToken, dpop) = validateExtendedPostRequest(request, pathRunId)
         val proofCompact = MdlAndEhicIssuer.parseExtendedCredentialProofRequest(request.body, MDL_DOC_TYPE)
-        val endpoint = "${extended.issuerIdentifier}/openid4vci/$pathRunId/mdl-credential"
+        val endpoint = extended.issuerIdentifier + request.value(":path")
         val (auth, prepared, statusRef) = service.authenticateExtendedCredentialRequest(
             requestRunId = pathRunId,
             endpoint = endpoint,
@@ -644,7 +735,7 @@ private class AttestationH2Ingress(
             jsonOk(responseNode)
         }
     } catch (failure: ProtocolFailure) {
-        extendedProtocolError(failure.reason)
+        extendedProtocolError(failure)
     } catch (refusal: ExtendedIssuanceRefusal) {
         jsonError(refusal.status, refusal.error)
     }
@@ -652,7 +743,7 @@ private class AttestationH2Ingress(
     private fun handleEhicIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
         val (accessToken, dpop) = validateExtendedPostRequest(request, pathRunId)
         val proofCompact = MdlAndEhicIssuer.parseExtendedCredentialProofRequest(request.body, EHIC_VCT)
-        val endpoint = "${extended.issuerIdentifier}/openid4vci/$pathRunId/ehic-credential"
+        val endpoint = extended.issuerIdentifier + request.value(":path")
         val (auth, prepared, statusRef) = service.authenticateExtendedCredentialRequest(
             requestRunId = pathRunId,
             endpoint = endpoint,
@@ -691,7 +782,7 @@ private class AttestationH2Ingress(
             jsonOk(responseNode)
         }
     } catch (failure: ProtocolFailure) {
-        extendedProtocolError(failure.reason)
+        extendedProtocolError(failure)
     } catch (refusal: ExtendedIssuanceRefusal) {
         jsonError(refusal.status, refusal.error)
     }
@@ -736,13 +827,15 @@ private class AttestationH2Ingress(
         return accessToken to dpop
     }
 
-    private fun extendedProtocolError(reason: FailureReason): AppWireResponse {
-        val status = when (reason) {
+    private fun extendedProtocolError(failure: ProtocolFailure): AppWireResponse {
+        if (failure is InsufficientKeyAssurance) return jsonError(400, "INSUFFICIENT_KEY_ASSURANCE")
+        if (failure is RevokedWia) return jsonError(403, "wia_revoked")
+        val status = when (failure.reason) {
             FailureReason.WRONG_ATH, FailureReason.REPLAY -> 401
-            FailureReason.SIGNER_UNAVAILABLE -> 503
+            FailureReason.SIGNER_UNAVAILABLE, FailureReason.STATUS_UNAVAILABLE -> 503
             else -> 400
         }
-        return jsonError(status, reason.name.lowercase())
+        return jsonError(status, failure.reason.name.lowercase())
     }
 
     private fun jsonOk(node: tools.jackson.databind.node.ObjectNode): AppWireResponse {
@@ -792,7 +885,7 @@ private class AttestationH2Ingress(
 
     private fun requireHeaders(request: AppRawRequest, expected: List<String>, bytes: Int) {
         if (request.headers.map(AppHeader::name) != expected || request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority") != authority || request.value("content-encoding") != "bgow-pad-v1" ||
+            request.value(":authority") != poaAuthority || request.value("content-encoding") != "bgow-pad-v1" ||
             request.value("accept-encoding") != "bgow-pad-v1" || request.value("cache-control") != "no-store" ||
             request.value("content-length") != bytes.toString() || request.body.size != bytes ||
             (bytes == CanonicalAttestationProfile.credentialRequestBytes && request.value("content-type") != "application/json")
@@ -1094,7 +1187,10 @@ private class AttestationH2Ingress(
     }
 }
 
-private fun appTlsContext(material: TlsServerMaterial): SSLContext {
+private fun appTlsContext(material: TlsServerMaterial): SSLContext =
+    SSLContext.getInstance("TLSv1.3").apply { init(appTlsKeyManagers(material).keyManagers, null, SecureRandom()) }
+
+private fun appTlsKeyManagers(material: TlsServerMaterial): KeyManagerFactory {
     val certificates = material.certificateChainDer().map { der ->
         CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream())
     }.toTypedArray()
@@ -1114,6 +1210,5 @@ private fun appTlsContext(material: TlsServerMaterial): SSLContext {
         load(null, null)
         setKeyEntry("transport", material.keyPair.private, password, certificates)
     }
-    val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
-    return SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, null, SecureRandom()) }
+    return KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
 }

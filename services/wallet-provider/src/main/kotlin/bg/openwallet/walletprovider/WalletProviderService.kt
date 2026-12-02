@@ -500,17 +500,18 @@ class WalletProviderService(
         mobileCredentialUnit(authorization, clock.instant())
 
     internal fun mobileWalletInstanceAttestation(
-        unit: UnitRecord, requestedKey: P256PublicJwk, proof: String? = null,
+        unit: UnitRecord, requestedKey: P256PublicJwk, proof: String? = null, unitAuthorizationProof: String? = null,
     ): String {
         val now = clock.instant()
         val primary = enrolledWalletPop(unit)
         val enrolled = unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == requestedKey }
         if (proof != null) verifyMobileKeyProof(proof, requestedKey, unit, nonce = null, now)
         val added = if (primary?.publicKey == requestedKey || enrolled) emptyMap() else {
-            if (proof == null || requestedKey == unit.webAuthn.publicKey ||
+            if (proof == null || unitAuthorizationProof == null || primary == null || requestedKey == unit.webAuthn.publicKey ||
                 unit.deviceKeys.values.any { it.publicKey == requestedKey } ||
                 unit.deviceKeys.keys.count { it.startsWith(MOBILE_WIA_PREFIX) } >= MAX_MOBILE_INSTANCE_KEYS
             ) throw WalletProviderException("WUA_BINDING_FAILED")
+            verifyMobileKeyAuthorization(unitAuthorizationProof, primary.publicKey, requestedKey, unit, now)
             val key = mobileDeviceKey(MOBILE_WIA_PREFIX, requestedKey)
             mapOf(key.handle to key)
         }
@@ -530,7 +531,7 @@ class WalletProviderService(
     ): String {
         val now = clock.instant()
         val pop = enrolledWalletPop(unit)
-        if (requested.isEmpty() || requested.size > 30 || requested.distinct().size != requested.size ||
+        if (requested.isEmpty() || requested.size > MAX_MOBILE_HOLDER_KEYS_PER_REQUEST || requested.distinct().size != requested.size ||
             requested.any { key ->
                 key == unit.webAuthn.publicKey || key == pop?.publicKey ||
                     unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == key }
@@ -545,8 +546,14 @@ class WalletProviderService(
                         statusExpiry.isAfter(it.maximumCredentialValidUntil)
                 } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         } else null
+        if (requested.any { key ->
+                unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_TARGET_PREFIX) && it.publicKey == key }
+            }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         val newKeys = requested.filter { key -> unit.deviceKeys.values.none { it.publicKey == key } }
-        if (unit.deviceKeys.keys.count { it.startsWith(MOBILE_TARGET_PREFIX) } + newKeys.size > MAX_MOBILE_TARGET_KEYS) {
+        val activeTargets = unit.deviceKeys.values.count { key ->
+            key.handle.startsWith(MOBILE_TARGET_PREFIX) && (key.expiresAt?.isAfter(now) != false)
+        }
+        if (activeTargets + newKeys.size > MAX_MOBILE_TARGET_KEYS) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
         if (proofs != null) {
@@ -560,17 +567,20 @@ class WalletProviderService(
             // Possession establishes control of the key, without a platform storage or biometric claim.
             EvaluatedKeyAssurance(KeyAssuranceLevel.BASIC, KeyAssuranceLevel.BASIC, wscdCertified = false)
         } else {
-            if (newKeys.isNotEmpty() || requested.any { key ->
-                    unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_TARGET_PREFIX) && it.publicKey == key }
-                }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            if (newKeys.isNotEmpty()) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             config.evaluatedAssurance
         }
         val assurance = resolveKeyAssurance(evaluated)
-        val enrolledKeys = newKeys.map { mobileDeviceKey(MOBILE_TARGET_PREFIX, it) }.associateBy(DeviceKey::handle)
+        val expiresAt = now.plusSeconds(KEY_ATTESTATION_TTL_SECONDS).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val enrolledKeys = newKeys.map { mobileDeviceKey(MOBILE_TARGET_PREFIX, it).copy(expiresAt = expiresAt) }
+            .associateBy(DeviceKey::handle)
         val targetKeys = requested.mapIndexed { index, key -> DeviceKey("target-$index", key) }
         return repository.commitMobileAttestation(unit, registered, clock.instant(), signed, enrolledKeys) { reservations ->
             val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
-            val ka = issueKa(targetKeys, nonceValue, now, status, assurance)
+            val nonceBinding = if (signed == null) nonceValue else {
+                "sha256:" + Encoding.base64Url(Encoding.sha256(nonceValue.toByteArray(Charsets.US_ASCII)))
+            }
+            val ka = issueKa(targetKeys, nonceBinding, now, status, assurance)
             MobileAttestation(ka.compactJwt, StatusIndexKind.KA_KEY_STORAGE_STATUS, status)
         }
     }
@@ -1293,7 +1303,7 @@ class WalletProviderService(
         if (evaluatedAssurance != null) {
             if ((evaluatedAssurance.keyStorage == KeyAssuranceLevel.HIGH ||
                     evaluatedAssurance.userAuthentication == KeyAssuranceLevel.HIGH) &&
-                !evaluatedAssurance.wscdCertified
+                !evaluatedAssurance.wscdCertified && !evaluatedAssurance.verifiedStrongBox
             ) {
                 throw WalletProviderException("WUA_UNVERIFIED_HIGH_ASSURANCE_REJECTED")
             }
@@ -1320,7 +1330,7 @@ class WalletProviderService(
         val payload = Json.objectOf(
             "attested_keys" to targetKeys.joinToString(prefix = "[", postfix = "]") { it.publicKey.canonicalJson() },
             "certification" to Json.quote(config.certificationUri),
-            "exp" to now.plus(Duration.ofMinutes(15)).epochSecond.toString(),
+            "exp" to now.plusSeconds(KEY_ATTESTATION_TTL_SECONDS).epochSecond.toString(),
             "iat" to now.epochSecond.toString(),
             "key_storage" to "[${Json.quote(keyStorageWire)}]",
             "key_storage_status" to Json.objectOf(
@@ -1380,7 +1390,7 @@ class WalletProviderService(
     companion object {
         const val WIA_POP_HANDLE = "wallet-instance-pop"
         private const val MOBILE_WIA_PREFIX = "$WIA_POP_HANDLE-"
-        private const val MOBILE_TARGET_PREFIX = "mobile-credential-target-"
+        private const val KEY_ATTESTATION_TTL_SECONDS = 900L
         private const val MAX_MOBILE_INSTANCE_KEYS = 4
         private const val MAX_MOBILE_TARGET_KEYS = 256
         internal const val READINESS_TOTAL_TIMEOUT_MILLIS = 2_500L

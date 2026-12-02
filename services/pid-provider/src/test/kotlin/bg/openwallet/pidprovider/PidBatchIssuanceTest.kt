@@ -1211,6 +1211,17 @@ private fun testBatchPidHttpEndpointLoopback() {
         check(readyFailure.reason == FailureReason.PENDING) { "expected PENDING for READY_TO_ISSUE batch, got ${readyFailure.reason}" }
         activatePair(accessToken)
 
+        val basicNonce = fetchNonce()
+        val basicHolder = generateP256KeyPair()
+        val basicKa = Jose.decode(buildKeyAttestation(basicNonce, listOf(PublicJwk.fromKey(basicHolder.public))))
+        basicKa.payload.set("key_storage", JSON.createArrayNode().add(PidKeyAssurance.BASIC.wireValue))
+        basicKa.payload.set("user_authentication", JSON.createArrayNode().add(PidKeyAssurance.BASIC.wireValue))
+        val basicProof = buildProofJwt(basicHolder, basicNonce, Jose.sign(basicKa.header, basicKa.payload, kaSignerKey))
+        val basicBody = Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", "bgow_pid_mdoc")
+            .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(basicProof))))
+        val insufficient = postBatch(body = basicBody)
+        check(insufficient.statusCode() == 400 && JSON.readTree(insufficient.body())["error"].asString() == "INSUFFICIENT_KEY_ASSURANCE")
+
         // 2. Issue batch of 10 single-use mDoc PIDs over HTTP POST with signed proofs.jwt + key_attestation
         val mdocNonce = fetchNonce()
         val mdocKeyPairs = List(10) { generateP256KeyPair() }

@@ -132,6 +132,7 @@ internal interface PidPersistence {
         invalidNoncePremise: InvalidNoncePremise? = null,
     ): PersistenceOutcome
     fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff? = null): PersistenceOutcome
+    fun releaseUnusedNonce(value: String)
     fun loadNonce(value: String): NonceState?
     fun artifactUsed(digest: String): Boolean
     fun replaySeen(reservation: ReplayReservation): Boolean
@@ -206,6 +207,7 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
         invalidNoncePremise: InvalidNoncePremise? = null,
     ) = requireApplied(persistence.save(transaction, guards, premises, invalidNoncePremise))
     fun createNonce(nonce: NonceState) = requireApplied(persistence.createNonce(nonce))
+    internal fun releaseUnusedNonce(value: String) = persistence.releaseUnusedNonce(value)
     internal fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff) =
         requireApplied(persistence.createNonce(nonce, cutoff))
     fun loadNonce(value: String): NonceState? = persistence.loadNonce(value)
@@ -446,6 +448,10 @@ internal class MemoryPidPersistence(
         }
         nonces[nonce.value] = nonce.copy()
         return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun releaseUnusedNonce(value: String) {
+        if (nonces[value]?.used == false) nonces.remove(value)
     }
 
     @Synchronized override fun loadNonce(value: String): NonceState? = nonces[value]?.copy()
@@ -863,6 +869,11 @@ internal class R2dbcPidPersistence(
                     }.one()
             }
         })
+    }
+
+    override fun releaseUnusedNonce(value: String) {
+        database.sql("DELETE FROM pid_issuer_nonce WHERE nonce=:nonce AND NOT used")
+            .bind("nonce", value).fetch().rowsUpdated().block()
     }
 
     override fun loadNonce(value: String): NonceState? = database.sql("SELECT expires_at,used,source_ip FROM pid_issuer_nonce WHERE nonce=:nonce")

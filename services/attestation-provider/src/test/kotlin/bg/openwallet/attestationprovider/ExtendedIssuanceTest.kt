@@ -238,7 +238,9 @@ private class ExtendedHarness(
             documentSigner = poa,
             statePath = statePath,
             admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaPki.leafCert.publicKey.encoded)),
+            statusLifecycle = fixtureExtendedWiaStatus(runId, kaStatusExpiry),
             upstreamStatusResolver = UpstreamStatusResolver { _, _, _, _ -> kaStatusExpiry },
+            issuerNonceTokens = IssuerNonceTokens(generateEcP256()),
             minimumKeyAssurance = AttestationKeyAssurance.MODERATE,
             mdlSigner = ExtendedDocumentSignerMaterial(ExtendedSignerPurpose.MDL, mdlPki.leafKey, mdlPki.leafCert.encoded,
                 mdlPki.rootCert.encoded, mdlPki.crl.encoded, poa.teardown),
@@ -292,10 +294,7 @@ private class ExtendedHarness(
         return Dpop(compact, jti)
     }
 
-    fun nonce(): String {
-        val padded = app.service.nonce(BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, random))
-        return JSON.readTree(BgowPad.decode(padded, CanonicalAttestationProfile.nonceResponseBytes))["c_nonce"].asString()
-    }
+    fun nonce(): String = app.service.extendedNonce(app.extendedIssuerIdentifier, null)
 
     fun proofBody(kind: ExtendedCredentialKind, holder: KeyPair, nonce: String): ByteArray {
         val holderJwk = PublicJwk.fromKey(holder.public)
@@ -353,8 +352,14 @@ private fun testStatusReservationFailureLeavesProofUsable() {
     try {
         ExtendedHarness(directory, records, withEhicSigner = false).use { h ->
             val token = h.pidMintedAccessToken(MDL_DOC_TYPE, "bg-citizen-1")
-            val nonce = h.nonce()
             val dpop = h.dpop(ExtendedCredentialKind.MDL, token)
+            val poa = h.app.service.nonce(BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()))
+            val poaNonce = JSON.readTree(BgowPad.decode(poa, CanonicalAttestationProfile.nonceResponseBytes))["c_nonce"].asString()
+            val wrongPurpose = h.request(ExtendedCredentialKind.MDL, token, dpop,
+                h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), poaNonce))
+            check(wrongPurpose.status == 400 && JSON.readTree(wrongPurpose.body)["error"].asString() == "invalid_nonce")
+            check(h.app.service.nonceState(poaNonce)?.requestDigest == null)
+            val nonce = h.nonce()
             val body = h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), nonce)
             // A non-empty directory where the status file belongs makes its atomic replacement fail.
             val blocker = directory.resolve("state.jcs.extended-status")

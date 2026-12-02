@@ -8,15 +8,17 @@ import java.util.UUID
 
 typealias EcPublicKey = ECPublicKey
 
+internal const val MAX_BATCH_SIZE = 12
+
 data class PidBatchPolicy(
     val defaultBatchSize: Int = 10,
     val minBatchSize: Int = 1,
-    val maxBatchSize: Int = 30,
+    val maxBatchSize: Int = MAX_BATCH_SIZE,
     val singleUseEnforced: Boolean = true,
 ) {
     init {
         require(minBatchSize >= 1) { "minBatchSize must be at least 1" }
-        require(maxBatchSize >= minBatchSize) { "maxBatchSize must be >= minBatchSize" }
+        require(maxBatchSize in minBatchSize..MAX_BATCH_SIZE) { "maxBatchSize must be between minBatchSize and $MAX_BATCH_SIZE" }
         require(defaultBatchSize in minBatchSize..maxBatchSize) {
             "defaultBatchSize must be within minBatchSize..maxBatchSize"
         }

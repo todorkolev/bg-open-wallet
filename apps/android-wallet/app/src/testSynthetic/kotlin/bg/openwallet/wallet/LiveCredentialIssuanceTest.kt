@@ -26,22 +26,25 @@ import bg.openwallet.wallet.net.LiveMembershipHeaders
 import bg.openwallet.wallet.net.LiveRefusal
 import bg.openwallet.wallet.net.LiveService
 import bg.openwallet.wallet.net.LiveSettings
+import bg.openwallet.wallet.net.LiveTransportPolicy
 import bg.openwallet.wallet.net.LiveWalletHttpGateway
 import bg.openwallet.wallet.net.SyntheticTransport
+import bg.openwallet.wallet.net.pinnedSocketFactory
 import bg.openwallet.wallet.storage.AesGcmWalletCipher
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
 import bg.openwallet.wallet.trust.TrustListVault
 import bg.openwallet.wallet.trust.WalletTrustStore
 import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
 import java.math.BigInteger
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.net.URI
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
@@ -57,12 +60,16 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -133,15 +140,26 @@ class LiveCredentialIssuanceTest {
     private enum class Tamper { NONE, FOREIGN_ISSUER, SHORT_BATCH, WRONG_DEVICE_KEY, EDITED_DISCLOSURE, ISSUER_MISMATCH }
 
     private class Services : AutoCloseable {
-        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        private val server = HttpsServer.create(InetSocketAddress("localhost", 0), 0)
         val port: Int get() = server.address.port
         val pki = MdocTestPki.create(NOW)
         private val foreign = MdocTestPki.create(NOW, name = "Foreign IACA")
         var tamper = Tamper.NONE
         val proofNonces = mutableListOf<String>()
         val requests = mutableListOf<Map<String, String?>>()
-        val pidIssuer get() = "http://127.0.0.1:$port/pid"
-        val extendedIssuer get() = "http://127.0.0.1:$port/attest"
+        private val origin get() = "https://localhost:$port"
+        val pidIssuer get() = "$origin/pid"
+        val extendedIssuer get() = "$origin/attest"
+        val transport = object : LiveTransportPolicy by SyntheticTransport(true) {
+            override fun admits(uri: URI, host: String) = uri.scheme == "https" && host == "localhost" && uri.port == port
+        }
+        val pidNonceRequests = mutableListOf<String>()
+        var advertiseMobileNonce = true
+        var pidNonceEndpoint: String? = null
+        var pidNonce = "pid-nonce"
+        var advertisedPidBatchSize: Int? = null
+        var rejectKeyAssurance = false
+        private val tlsRoot: X509Certificate
 
         /** Real OAuth state: PAR requests, issued codes and DPoP key bindings of access tokens. */
         private class Par(val form: Map<String, String>, val issuer: String, val wia: String)
@@ -162,6 +180,22 @@ class LiveCredentialIssuanceTest {
         var trustList: Any = ""
 
         init {
+            val rootKey = TestX509.p256()
+            val serverKey = TestX509.p256()
+            val rootName = TestX509.name("Issuance test TLS root")
+            val validFrom = Instant.parse("2020-01-01T00:00:00Z")
+            val validUntil = Instant.parse("2049-01-01T00:00:00Z")
+            tlsRoot = TestX509.issue(rootName, rootName, rootKey.public, rootKey.private, 1, validFrom, validUntil, ca = true)
+            val certificate = TestX509.issue(
+                TestX509.name("localhost"), rootName, serverKey.public, rootKey.private, 2, validFrom, validUntil, ca = false,
+            )
+            val password = "test".toCharArray()
+            val store = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setKeyEntry("issuer", serverKey.private, password, arrayOf(certificate, tlsRoot))
+            }
+            val manager = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
+            server.httpsConfigurator = HttpsConfigurator(SSLContext.getInstance("TLS").apply { init(manager.keyManagers, null, null) })
             // Mirrors services/pid-provider: one authorization server (the PID host) for every scope.
             for ((prefix, issuer) in listOf("/pid" to { pidIssuer })) {
                 route("$prefix/.well-known/oauth-authorization-server") {
@@ -277,13 +311,33 @@ class LiveCredentialIssuanceTest {
                 attestedHolders += holderKeys
                 respond(exchange, mapOf("key_attestation" to "ka.${body["nonce"]}.${holderKeys.size}"))
             }
-            route("/pid/.well-known/openid-credential-issuer") { respond(it, mapOf("credential_issuer" to pidIssuer)) }
-            route("/pid/openid4vci/$RUN/nonce") {
-                assertEquals("POST", it.requestMethod)
-                respond(it, mapOf("c_nonce" to "pid-nonce"))
+            route("/pid/.well-known/openid-credential-issuer") {
+                val metadata = mutableMapOf<String, Any>(
+                    "credential_issuer" to pidIssuer,
+                    "nonce_endpoint" to "$pidIssuer/advertised/nonce",
+                )
+                if (advertiseMobileNonce) {
+                    metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?: "$pidIssuer/advertised/mobile-nonce"
+                } else {
+                    pidNonceEndpoint?.let { endpoint -> metadata["nonce_endpoint"] = endpoint }
+                }
+                advertisedPidBatchSize?.let { size -> metadata["batch_credential_issuance"] = mapOf("batch_size" to size) }
+                respond(it, metadata)
+            }
+            for (path in listOf("/pid/advertised/nonce", "/pid/advertised/mobile-nonce")) {
+                route(path) {
+                    assertEquals("POST", it.requestMethod)
+                    assertTrue(it.requestBody.readBytes().isEmpty())
+                    pidNonceRequests += it.requestURI.path
+                    respond(it, mapOf("c_nonce" to pidNonce))
+                }
             }
             route("/pid/openid4vci/$RUN/pid-batch-credential") { exchange ->
-                val keys = admitRequest(exchange, "bgow_pid_mdoc", pidIssuer, "pid-nonce")
+                val keys = admitRequest(exchange, "bgow_pid_mdoc", pidIssuer, pidNonce)
+                if (rejectKeyAssurance) {
+                    respond(exchange, mapOf("error" to "INSUFFICIENT_KEY_ASSURANCE"), status = 400)
+                    return@route
+                }
                 val issued = keys.mapIndexed { index, key ->
                     val issuer = if (tamper == Tamper.FOREIGN_ISSUER && index == 3) foreign else pki
                     mapOf(
@@ -301,7 +355,7 @@ class LiveCredentialIssuanceTest {
             }
             route("/attest/openid4vci/$RUN/extended-credential-configurations") {
                 respond(it, mapOf(
-                    "credential_issuer" to if (tamper == Tamper.ISSUER_MISMATCH) "http://127.0.0.1:$port/other" else extendedIssuer,
+                    "credential_issuer" to if (tamper == Tamper.ISSUER_MISMATCH) "$origin/other" else extendedIssuer,
                     "mdl_credential_endpoint" to "$extendedIssuer/openid4vci/$RUN/mdl-credential",
                     "ehic_credential_endpoint" to "$extendedIssuer/openid4vci/$RUN/ehic-credential",
                     "credential_configurations_supported" to mapOf(
@@ -360,7 +414,7 @@ class LiveCredentialIssuanceTest {
             )
             assertEquals("DPoP token-$configuration", exchange.requestHeaders.getFirst("Authorization"))
             tokenBindings["token-$configuration"]?.let { bound ->
-                val requestUrl = "http://127.0.0.1:$port${exchange.requestURI.rawPath}"
+                val requestUrl = "$origin${exchange.requestURI.rawPath}"
                 assertEquals("credential DPoP proof must use the token-bound key", bound, verifyDpop(exchange, requestUrl, "token-$configuration"))
                 assertEquals("the credential request repeats the grant's WIA", tokenWias["token-$configuration"], verifyClientAttestation(exchange, audience))
             }
@@ -488,9 +542,23 @@ class LiveCredentialIssuanceTest {
         }
 
         fun settings() = LiveSettings(
-            bases = LiveService.entries.associateWith { if (it == LiveService.PID) pidIssuer else "http://127.0.0.1:$port" },
+            bases = LiveService.entries.associateWith { if (it == LiveService.PID) pidIssuer else origin },
             runId = RUN, releaseSpki = b64(TestX509.p256().public.encoded),
+            tlsRoot = b64(tlsRoot.encoded),
         )
+
+        /** Simulates the browser leg and returns the redirect without following it. */
+        fun browse(authorize: URI): URI {
+            val connection = authorize.toURL().openConnection() as HttpsURLConnection
+            connection.sslSocketFactory = requireNotNull(settings().pinnedSocketFactory())
+            connection.instanceFollowRedirects = false
+            try {
+                assertEquals(302, connection.responseCode)
+                return URI(connection.getHeaderField("Location"))
+            } finally {
+                connection.disconnect()
+            }
+        }
 
         override fun close() = server.stop(0)
     }
@@ -508,7 +576,7 @@ class LiveCredentialIssuanceTest {
 
         /** The production authorizer exactly as both WalletGatewayFactory flavours build it. */
         val liveAuthorization: LiveWalletCredentialAuthorization? = if (productionAuthorizer) {
-            LiveCredentialWiring.authorization(keys, settings, SyntheticTransport(true), FixedClock(NOW))
+            LiveCredentialWiring.authorization(keys, settings, services.transport, FixedClock(NOW))
         } else {
             null
         }
@@ -539,7 +607,7 @@ class LiveCredentialIssuanceTest {
             roots = { roots },
         )
         val gateway = LiveWalletHttpGateway(
-            settings, SyntheticTransport(true), MemoryCatalogueCheckpoint(), clock = FixedClock(NOW),
+            settings, services.transport, MemoryCatalogueCheckpoint(), clock = FixedClock(NOW),
             credentialAuthorization = liveAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
             activationStore = activation,
             physicalWalletKeys = AndroidHardwareKeyStore(EnrolledUnitKey(services.enrolledUnitKey), { true }, {}),
@@ -555,6 +623,128 @@ class LiveCredentialIssuanceTest {
             MessageDigest.getInstance("SHA-256").digest(compact.toByteArray(Charsets.US_ASCII)),
             AndroidKeystoreCredentialKeys.attestationChallenge(compact),
         )
+    }
+
+    @Test
+    fun es256ConvertsKnownHighSToVerifiableLowSAndRejectsOutOfRangeScalars() {
+        val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+        val params = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
+            .getParameterSpec(ECParameterSpec::class.java)
+        // Fixed test vector with private scalar and signing nonce both equal to one.
+        val key = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(params.generator, params))
+        val payload = "low-S verification 0".toByteArray(Charsets.US_ASCII)
+        val r = params.generator.affineX
+        val highS = BigInteger("ADA07FE4245DA83E7AD0388DC16DA1D54557405761D2C16D780DA7084C28E721", 16)
+        val der = TestX509.seq(TestX509.int(r), TestX509.int(highS))
+        fun verifies(signature: ByteArray) = Signature.getInstance("SHA256withECDSA").run {
+            initVerify(key)
+            update(payload)
+            verify(signature)
+        }
+        assertTrue(highS > order.shiftRight(1))
+        assertTrue(verifies(der))
+        val raw = LiveCredentialProofs.derToP1363(der)
+        assertEquals(64, raw.size)
+        assertEquals(r, BigInteger(1, raw.copyOfRange(0, 32)))
+        val lowS = BigInteger(1, raw.copyOfRange(32, 64))
+        assertEquals(order - highS, lowS)
+        assertTrue(lowS <= order.shiftRight(1))
+        assertTrue(verifies(LiveCredentialProofs.p1363ToDer(raw)))
+        for (invalid in listOf(BigInteger.ZERO, BigInteger.ONE.negate(), order, order + BigInteger.ONE)) {
+            for ((first, second) in listOf(invalid to r, r to invalid)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    LiveCredentialProofs.derToP1363(TestX509.seq(TestX509.int(first), TestX509.int(second)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun pidBatchPostsToAdvertisedMobileOrFallbackNonceAndHonorsIssuerBatchLimit() = runBlocking {
+        Services().use { services ->
+            services.advertisedPidBatchSize = 2
+            assertEquals(2, Wallet(services).gateway.issuePidBatch(12))
+            services.advertiseMobileNonce = false
+            assertEquals(1, Wallet(services).gateway.issuePidBatch(1))
+            assertEquals(listOf("/pid/advertised/mobile-nonce", "/pid/advertised/nonce"), services.pidNonceRequests)
+        }
+    }
+
+    @Test
+    fun pidBatchRejectsCrossOriginOrInsecureNonceBeforeGeneratingKeys() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            for ((mobile, endpoint) in listOf(
+                true to "https://foreign.example/nonce",
+                false to "https://localhost:${if (services.port == 1) 2 else 1}/nonce",
+                false to services.pidIssuer.replace("https:", "http:") + "/advertised/nonce",
+            )) {
+                services.advertiseMobileNonce = mobile
+                services.pidNonceEndpoint = endpoint
+                val issue = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
+                assertEquals(LiveIssue.REQUEST_REFUSED, issue.issue)
+            }
+            assertTrue(services.pidNonceRequests.isEmpty())
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
+        }
+    }
+
+    @Test
+    fun pidBatchRejectsInvalidCountsBeforeAnyNonceRequestOrKeyGeneration() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            for (count in listOf(-1, 0, 13, Int.MAX_VALUE)) {
+                assertTrue(runCatching { wallet.gateway.issuePidBatch(count) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            assertTrue(services.pidNonceRequests.isEmpty())
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
+        }
+    }
+
+    @Test
+    fun pidBatchAcceptsLongSignedNonceAndRejectsNonceAboveOneKilobyteBeforeGeneratingKeys() = runBlocking {
+        Services().use { services ->
+            fun nonce(padding: Int): String {
+                val input = url(json(mapOf("alg" to "ES256"))) + "." + url(json(mapOf("jti" to "a".repeat(padding))))
+                val der = Signature.getInstance("SHA256withECDSA").run {
+                    initSign(services.pki.iacaKey.private)
+                    update(input.toByteArray(Charsets.US_ASCII))
+                    sign()
+                }
+                return input + "." + url(LiveCredentialProofs.derToP1363(der))
+            }
+            for ((padding, length) in listOf(360 to 602, 677 to 1_024)) {
+                services.pidNonce = nonce(padding)
+                assertEquals(length, services.pidNonce.length)
+                assertEquals(32, AndroidKeystoreCredentialKeys.attestationChallenge(services.pidNonce).size)
+                assertEquals(1, Wallet(services).gateway.issuePidBatch(1))
+            }
+            services.pidNonce = nonce(690)
+            assertTrue(services.pidNonce.length > 1_024)
+            val wallet = Wallet(services)
+            val issue = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, issue.issue)
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(wallet.keys.destroyed.isEmpty())
+        }
+    }
+
+    @Test
+    fun issuerKeyAssuranceRefusalIsShownAndDestroysOnlyFreshKeysWithoutRetry() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            wallet.keys.generate("existing")
+            services.rejectKeyAssurance = true
+            val issue = runCatching { wallet.gateway.issuePidBatch(2) }.exceptionOrNull() as LiveRefusal
+            assertEquals(LiveIssue.INSUFFICIENT_KEY_ASSURANCE, issue.issue)
+            assertEquals(R.string.connection_insufficient_key_assurance, issue.issue.label())
+            assertEquals(setOf("existing"), wallet.keys.keys.keys)
+            assertEquals(2, wallet.keys.destroyed.size)
+            assertEquals(1, services.requests.size)
+            assertTrue(wallet.admitted.isEmpty())
+        }
     }
 
     @Test
@@ -718,18 +908,6 @@ class LiveCredentialIssuanceTest {
         }
     }
 
-    /** Simulates the browser leg: follows nothing, returns the authorization server's redirect. */
-    private fun browse(authorize: URI): URI {
-        val connection = authorize.toURL().openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = false
-        try {
-            assertEquals(302, connection.responseCode)
-            return URI(connection.getHeaderField("Location"))
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     @Test
     fun productionAuthorizerRunsPkceParDpopAndAttestationThenIssuesPidMdlAndEhic() = runBlocking {
         Services().use { services ->
@@ -744,7 +922,7 @@ class LiveCredentialIssuanceTest {
             wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
 
             for (kind in listOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
-                val callback = browse(wallet.gateway.beginCredentialAuthorization(kind))
+                val callback = services.browse(wallet.gateway.beginCredentialAuthorization(kind))
                 assertEquals("wallet.bg-open-wallet.test", callback.host)
                 assertTrue(bg.openwallet.wallet.net.isAuthorizationCallback(callback))
                 val granted = wallet.gateway.completeCredentialAuthorization(callback)
@@ -786,7 +964,7 @@ class LiveCredentialIssuanceTest {
             wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
             val authorizer = requireNotNull(wallet.liveAuthorization)
 
-            val callback = browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+            val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
             for (candidate in listOf(
                 callback.toString().replace("/callback", "/%63allback"),
                 callback.toString().replace("https://", "https://user@"),
@@ -798,12 +976,12 @@ class LiveCredentialIssuanceTest {
             val forgedState = URI(callback.toString().replace(Regex("state=[^&]+"), "state=forged"))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(forgedState) }.exceptionOrNull() as LiveRefusal).issue)
 
-            services.callbackIssuerOverride = "http://127.0.0.1:${services.port}/evil"
-            val mixUp = browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+            services.callbackIssuerOverride = "${services.pidIssuer}/evil"
+            val mixUp = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(mixUp) }.exceptionOrNull() as LiveRefusal).issue)
             services.callbackIssuerOverride = null
 
-            val foreignRedirect = URI(browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)).toString().replace(LiveCredentialWiring.REDIRECT_URI.host, "attacker.example"))
+            val foreignRedirect = URI(services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)).toString().replace(LiveCredentialWiring.REDIRECT_URI.host, "attacker.example"))
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { wallet.gateway.completeCredentialAuthorization(foreignRedirect) }.exceptionOrNull() as LiveRefusal).issue)
             assertTrue(services.tokenBindings.isEmpty())
 

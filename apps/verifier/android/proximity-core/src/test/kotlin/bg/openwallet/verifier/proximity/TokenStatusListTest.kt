@@ -98,6 +98,22 @@ class TokenStatusListTest {
     }
 
     @Test
+    fun offlineBundleRejectsInvalidSnapshotStructureBeforeAuthentication() {
+        val first = token().toString(Charsets.US_ASCII)
+        val secondUri = "https://status.example.test/lists/2"
+        val second = token(sub = secondUri).toString(Charsets.US_ASCII)
+        val bundle = VerifierStatusListBundle.parse("$first\r\n$second\r\n")
+        requireNotNull(bundle.snapshot(uri))
+        requireNotNull(bundle.snapshot(secondUri))
+        for (invalid in listOf(
+            "$first\n \n$second", "$first\n$first", "e30.YQ.c2ln",
+            "a.${first.substringAfter('.')}", "${first.substringBeforeLast('.')}.a",
+        )) {
+            assertThrows(RuntimeException::class.java) { VerifierStatusListBundle.parse(invalid) }
+        }
+    }
+
+    @Test
     fun transportFailuresAndNonHttpsReferencesAreUnknown() {
         val failing = checker { _, _, _ -> throw StatusListRejected("down") }
         assertEquals(CredentialStatus.UNKNOWN, failing.status(MsoStatusReference(0, uri), now, pki.iaca))

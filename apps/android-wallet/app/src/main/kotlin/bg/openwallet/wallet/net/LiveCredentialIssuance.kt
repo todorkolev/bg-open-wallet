@@ -96,6 +96,8 @@ internal data class StoredLiveCredential(
 /** `openid4vci-proof+jwt` key proofs signed by the hardware key they present. */
 internal object LiveCredentialProofs {
     const val PROOF_TYP = "openid4vci-proof+jwt"
+    private val P256_N = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val P256_HALF_N = P256_N.shiftRight(1)
     private val url = Base64.getUrlEncoder().withoutPadding()
 
     fun proof(keys: LiveCredentialKeys, alias: String, keyAttestation: String, audience: String, nonce: String, issuedAt: Instant): String {
@@ -132,17 +134,24 @@ internal object LiveCredentialProofs {
     }
 
     internal fun derToP1363(der: ByteArray): ByteArray {
-        require(der.size >= 8 && der[0].toInt() == 0x30) { "ECDSA signature is not DER" }
+        require(der.size in 8..72 && der[0].toInt() == 0x30 && der[1].toInt() == der.size - 2) {
+            "ECDSA signature is not P-256 DER"
+        }
         var pos = 2
-        if (der[1].toInt() and 0x80 != 0) pos += der[1].toInt() and 0x7f
         fun next(): BigInteger {
-            require(der[pos].toInt() == 0x02) { "ECDSA signature is not DER" }
-            val length = der[pos + 1].toInt()
-            val value = BigInteger(1, der.copyOfRange(pos + 2, pos + 2 + length))
-            pos += 2 + length
+            require(pos + 2 <= der.size && der[pos++].toInt() == 0x02)
+            val length = der[pos++].toInt()
+            require(length in 1..33 && pos + length <= der.size)
+            require(length == 1 || der[pos].toInt() != 0 || der[pos + 1] < 0)
+            val value = BigInteger(der.copyOfRange(pos, pos + length))
+            pos += length
+            require(value.signum() > 0 && value < P256_N) { "ECDSA signature scalar is out of range" }
             return value
         }
-        return fixed32(next()) + fixed32(next())
+        val r = next()
+        val s = next()
+        require(pos == der.size)
+        return fixed32(r) + fixed32(if (s > P256_HALF_N) P256_N.subtract(s) else s)
     }
 
     internal fun p1363ToDer(signature: ByteArray): ByteArray {
@@ -159,6 +168,7 @@ internal object LiveCredentialProofs {
 /** Parses and verifies OpenID4VCI credential responses before anything is stored. */
 internal object LiveCredentialWire {
     const val PID_MDOC_CONFIGURATION = "bgow_pid_mdoc"
+    const val MAX_NONCE_BYTES = 1_024
     const val MDL_CONFIGURATION = MdocIssuerSignedVerifier.MDL_DOC_TYPE
     const val EHIC_CONFIGURATION = "eu.europa.ec.eudi.ehic.1"
     const val EHIC_FORMAT = "dc+sd-jwt"
@@ -505,7 +515,7 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
         fun isAttestedHolder(alias: String): Boolean = holderPrefixes.any(alias::startsWith)
 
         fun attestationChallenge(nonce: String): ByteArray {
-            require(nonce.length in 1..1024 && nonce.matches(Regex("[A-Za-z0-9_.-]+")))
+            require(nonce.length in 1..LiveCredentialWire.MAX_NONCE_BYTES && nonce.matches(Regex("[A-Za-z0-9_.-]+")))
             return if ('.' in nonce) MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.US_ASCII))
                 else Base64.getUrlDecoder().decode(nonce).also { require(it.size == 32) }
         }

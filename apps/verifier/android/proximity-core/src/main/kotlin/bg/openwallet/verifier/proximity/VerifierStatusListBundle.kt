@@ -28,16 +28,17 @@ class VerifierStatusListBundle private constructor(
         const val MAX_BYTES = 4 * 1024 * 1024
         private const val MAX_SNAPSHOTS = 32
         private const val MAX_TOKEN_BYTES = 1024 * 1024
+        private val compactJws = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
 
         fun parse(text: String): VerifierStatusListBundle {
             require(text.length in 1..MAX_BYTES) { "Status bundle size out of bounds" }
             val snapshots = linkedMapOf<String, ByteArray>()
-            for (line in text.lineSequence().map(String::trim).filter(String::isNotEmpty)) {
+            val decoder = Base64.getUrlDecoder()
+            for (line in text.trim().lineSequence().map(String::trim)) {
                 require(snapshots.size < MAX_SNAPSHOTS && line.length <= MAX_TOKEN_BYTES)
-                require(line.all { it in '!'..'~' })
-                val parts = line.split('.', limit = 4)
-                require(parts.size == 3)
-                val payload = CanonicalJson.parse(Base64.getUrlDecoder().decode(parts[1]), "status list payload")
+                require(compactJws.matches(line)) { "Expected one compact JWS per line" }
+                val parts = line.split('.').map(decoder::decode)
+                val payload = CanonicalJson.parse(parts[1], "status list payload")
                     as? JsonObject ?: throw StatusListRejected("Expected a status list payload object")
                 val subject = (payload.values["sub"] as? JsonString)?.value
                     ?: throw StatusListRejected("Status list has no subject")

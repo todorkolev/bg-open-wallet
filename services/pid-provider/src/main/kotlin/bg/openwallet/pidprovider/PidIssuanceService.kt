@@ -13,7 +13,7 @@ private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 8
 private const val EXTENDED_ACCESS_TOKEN_TTL_SECONDS = 900L
 private const val EXTENDED_ACCESS_TOKEN_EPOCH = "1"
 internal val EXTENDED_ACCESS_TOKEN_CLAIMS =
-    setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id", "scope", "sub")
+    setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id", "scope", "sub", "wia_sha256")
 internal const val OAUTH_ARTIFACT_TTL_SECONDS = 300L
 
 data class ParCommand(
@@ -126,6 +126,8 @@ class PidIssuanceService(
     private val epochTerminalizationKey: KeyPair? = null,
     private val issuerNonceTokens: IssuerNonceTokens? = null,
     private val standaloneMinimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
+    val publicOrigin: String = CanonicalPidProfile.credentialIssuer,
+    private val minimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
 
 ) {
     internal val eAuthBrowser = nationalBrowserSource?.let { source ->
@@ -136,7 +138,7 @@ class PidIssuanceService(
         ?: attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS)
     private val admissionCutoff = RunAdmissionCutoff(clock, teardownAt)
     private val certificateVerifier = PidCertificateVerifier(
-        attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
+        attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen, publicOrigin, minimumKeyAssurance,
     )
     private val batchEngine: PidBatchIssuanceEngine by lazy {
         PidBatchIssuanceEngine(mdocIssuer, sdJwtIssuer, activeRunId, clock)
@@ -424,16 +426,17 @@ class PidIssuanceService(
         val transaction = admission.transaction
         val scope = requireExtendedScope(transaction)
         val now = clock.instant()
-        val expiresAt = minOf(now.plusSeconds(EXTENDED_ACCESS_TOKEN_TTL_SECONDS), teardownAt).truncatedTo(ChronoUnit.SECONDS)
+        val expiresAt = minOf(now.plusSeconds(EXTENDED_ACCESS_TOKEN_TTL_SECONDS), teardownAt, admission.wiaValidUntil)
+            .truncatedTo(ChronoUnit.SECONDS)
         if (!now.isBefore(expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
         val subject = sourceDecision.record.sourceId
         if (subject.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val payload = JSON.createObjectNode().set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
             .set("cnf", JSON.createObjectNode().put("jkt", transaction.dpopJkt))
             .put("epoch_id", EXTENDED_ACCESS_TOKEN_EPOCH).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
-            .put("iss", CanonicalPidProfile.authorizationServerIssuer).put("jti", randomB64(16))
+            .put("iss", publicOrigin).put("jti", randomB64(16))
             .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", transaction.runId)
-            .put("scope", scope.wire).put("sub", subject)
+            .put("scope", scope.wire).put("sub", subject).put("wia_sha256", transaction.wiaDigest)
         if (payload.propertyNames().toSet() != EXTENDED_ACCESS_TOKEN_CLAIMS) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val header = JSON.createObjectNode().put("alg", "ES256")
             .put("kid", deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, poaTokenKey.public))
@@ -464,19 +467,34 @@ class PidIssuanceService(
     private fun requireExtendedScope(transaction: Transaction): ExtendedCredentialScope =
         transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
 
-    fun nonce(runId: String, sourceIp: String? = null): NonceResult {
-        val result = allocateNonce(runId, sourceIp)
-        issuerNonceTokens?.register(result.nonce, clock.instant())
+    fun nonce(runId: String, sourceIp: String? = null): NonceResult = allocateNonce(runId, sourceIp)
+
+    fun signedNonce(runId: String, sourceIp: String? = null): NonceResult {
+        val signer = issuerNonceTokens ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val result = allocateNonce(runId, sourceIp, signer)
+        try {
+            signer.register(result.nonce, clock.instant())
+        } catch (failure: Exception) {
+            val interrupted = Thread.interrupted()
+            try {
+                store.releaseUnusedNonce(result.nonce)
+            } catch (secondary: Exception) {
+                failure.addSuppressed(secondary)
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+            throw failure
+        }
         return result
     }
 
-    @Synchronized private fun allocateNonce(runId: String, sourceIp: String?): NonceResult {
+    @Synchronized private fun allocateNonce(runId: String, sourceIp: String?, signer: IssuerNonceTokens? = null): NonceResult {
         requireRun(runId)
         requireAdmissionOpen()
         val now = clock.instant()
         val expiry = now.plusSeconds(300)
-        val id = randomB64(32)
-        val nonce = issuerNonceTokens?.issue(CanonicalPidProfile.credentialIssuer, id, now, expiry) ?: id
+        val id = randomB64(if (signer == null) 32 else 16)
+        val nonce = signer?.issue(publicOrigin, id, now, expiry) ?: id
         store.createNonce(NonceState(nonce, expiry, sourceIp = normalizedNonceSource(sourceIp)), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
         return NonceResult(nonce, expiry)
@@ -564,7 +582,7 @@ class PidIssuanceService(
         val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
             .set("cnf", JSON.createObjectNode().put("jkt", transaction.poaDpopJkt))
             .put("epoch_id", epoch.toString()).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
-            .put("iss", CanonicalPidProfile.authorizationServerIssuer).put("jti", randomB64(16))
+            .put("iss", publicOrigin).put("jti", randomB64(16))
             .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId)
             .put("scope", CanonicalPidProfile.proofOfAgeScope)
         if (accessPayload.propertyNames().toSet() != CanonicalPidProfile.poaAccessTokenClaims) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -697,7 +715,7 @@ class PidIssuanceService(
                     requestId, reference, jti, "GRANTED")
                 val payload = JSON.createObjectNode().put("aud", "SVC-ATTEST").put("derivation_reference", reference)
                     .put("domain", CanonicalPidProfile.poaGrantDomain).put("exp", now.plusSeconds(300).epochSecond)
-                    .put("iat", now.epochSecond).put("iss", CanonicalPidProfile.authorizationServerIssuer)
+                    .put("iat", now.epochSecond).put("iss", publicOrigin)
                     .put("issuance_request_id", requestId).put("jti", jti)
                     .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
                     .put("predicate", "age_over_18").put("profile_id", CanonicalPidProfile.poaProfileId)
@@ -1088,7 +1106,7 @@ class PidIssuanceService(
         // C-2: Stateless verification of all N holder PoP JWTs and fresh Wallet Provider Key Attestation
         // covering all N attested_keys (including live KA status-list validation).
         val verified = certificateVerifier.verifyBatchCredentialProofs(
-            command.proofs, command.runId, if (standalone) standaloneMinimumKeyAssurance else PidKeyAssurance.HIGH,
+            command.proofs, command.runId, if (standalone) standaloneMinimumKeyAssurance else minimumKeyAssurance,
         )
         val thumbprints = verified.keys.map { it.thumbprint() }
         val wiaThumbprint = wia.key.thumbprint()
@@ -1236,20 +1254,26 @@ class PidIssuanceService(
         Jose.decodeProjectWire(grant).payload["ka_sha256"].requireText(FailureReason.WRONG_BODY)
     }
 
-    fun activationEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-pair-activation"
-    fun batchCredentialEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-batch-credential"
+    fun activationEndpoint(runId: String): String = "$publicOrigin/openid4vci/$runId/pid-pair-activation"
+    fun batchCredentialEndpoint(runId: String): String = "$publicOrigin/openid4vci/$runId/pid-batch-credential"
+    internal fun acceptedKeyAssurances(): List<String> = minimumKeyAssurance.acceptedWireValues()
     fun batchMaxSize(): Int = batchEngine.policy.maxBatchSize
-    fun credentialEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.credentialEndpointTemplate, runId)
-    fun nonceEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.nonceEndpointTemplate, runId)
+    internal fun signedNonceEndpoint(runId: String): String? =
+        issuerNonceTokens?.let { "${nonceEndpoint(runId).substringBeforeLast('/')}/signed-nonce" }
+
+    private fun publicEndpoint(template: String, runId: String): String =
+        publicOrigin + CanonicalPidProfile.endpoint(template, runId).removePrefix(CanonicalPidProfile.credentialIssuer)
+    fun credentialEndpoint(runId: String): String = publicEndpoint(CanonicalPidProfile.credentialEndpointTemplate, runId)
+    fun nonceEndpoint(runId: String): String = publicEndpoint(CanonicalPidProfile.nonceEndpointTemplate, runId)
     fun oauthEndpoint(runId: String, leaf: String): String = when (leaf) {
-        "par" -> CanonicalPidProfile.endpoint(CanonicalPidProfile.parEndpointTemplate, runId)
-        "authorize" -> CanonicalPidProfile.endpoint(CanonicalPidProfile.authorizationEndpointTemplate, runId)
-        "token" -> CanonicalPidProfile.endpoint(CanonicalPidProfile.tokenEndpointTemplate, runId)
-        "jwks.json" -> CanonicalPidProfile.endpoint(CanonicalPidProfile.parEndpointTemplate, runId).substringBeforeLast('/') + "/jwks.json"
+        "par" -> publicEndpoint(CanonicalPidProfile.parEndpointTemplate, runId)
+        "authorize" -> publicEndpoint(CanonicalPidProfile.authorizationEndpointTemplate, runId)
+        "token" -> publicEndpoint(CanonicalPidProfile.tokenEndpointTemplate, runId)
+        "jwks.json" -> publicEndpoint(CanonicalPidProfile.parEndpointTemplate, runId).substringBeforeLast('/') + "/jwks.json"
         else -> throw IllegalArgumentException("unsupported canonical OAuth endpoint: $leaf")
     }
-    fun poaGrantEndpoint(runId: String): String = "https://pid.bg-open-wallet.test" +
-        CanonicalPidProfile.endpoint(CanonicalPidProfile.poaGrantEndpointTemplate, runId)
+    fun poaGrantEndpoint(runId: String): String =
+        publicEndpoint(CanonicalPidProfile.poaGrantEndpointTemplate, runId)
     fun poaReleaseDelay(): java.time.Duration = poaReleaseDelay
     fun runId(): String = activeRunId
     fun newTransactionId(): String = randomB64(16)

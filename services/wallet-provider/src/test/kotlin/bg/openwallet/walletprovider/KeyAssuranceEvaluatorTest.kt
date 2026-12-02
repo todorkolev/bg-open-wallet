@@ -286,11 +286,11 @@ private fun testAndroidAsymmetricKeymasterSecurityLevelDowngrade() {
     check(reverseVerified.securityLevel == AndroidAttestationSecurityLevel.TRUSTED_ENVIRONMENT)
     check(reverseAssurance.keyStorage == KeyAssuranceLevel.ENHANCED_BASIC)
 
-    // Symmetric StrongBox (2, 2) -> STRONGBOX / MODERATE
+    // Symmetric StrongBox (2, 2) -> STRONGBOX / HIGH
     val (strongBoxVerified, strongBoxAssurance) = verifyAndEvaluate(attestationSecLevel = 2, keymasterSecLevel = 2)
     check(strongBoxVerified.securityLevel == AndroidAttestationSecurityLevel.STRONGBOX)
-    check(strongBoxAssurance.keyStorage == KeyAssuranceLevel.MODERATE)
-    check(strongBoxAssurance.keyStorage.wireValue == "iso_18045_moderate")
+    check(strongBoxAssurance.keyStorage == KeyAssuranceLevel.HIGH && strongBoxAssurance.verifiedStrongBox)
+    check(strongBoxAssurance.keyStorage.wireValue == "iso_18045_high" && !strongBoxAssurance.wscdCertified)
 }
 
 private fun testOsPatchLevelValidation() {
@@ -1018,8 +1018,8 @@ private fun testEndToEndWalletProviderKaAssuranceLevels() {
         HardwareKeyEvidence.VerifiedAndroidKeyEvidence(verifiedAndroid),
     )
     val strongBoxPayload = decodeKaPayload(strongBoxResult.ka.compactJwt)
-    check(strongBoxPayload.fields["key_storage"] == JsonValue.Array(listOf(JsonValue.StringValue("iso_18045_moderate"))))
-    check(strongBoxPayload.fields["user_authentication"] == JsonValue.Array(listOf(JsonValue.StringValue("iso_18045_moderate"))))
+    check(strongBoxPayload.fields["key_storage"] == JsonValue.Array(listOf(JsonValue.StringValue("iso_18045_high"))))
+    check(strongBoxPayload.fields["user_authentication"] == JsonValue.Array(listOf(JsonValue.StringValue("iso_18045_high"))))
 
     // M-2: Replaying the exact same processId with a DIFFERENT assurance level must be rejected with WUA_ATTESTATION_REPLAY!
     expectWpError("WUA_ATTESTATION_REPLAY") {

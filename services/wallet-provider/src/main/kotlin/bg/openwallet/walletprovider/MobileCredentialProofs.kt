@@ -4,10 +4,12 @@ import java.security.PublicKey
 import java.security.Signature
 import java.time.Instant
 
+private const val MOBILE_AUTHORIZATION_TYPE = "bgow-wallet-key-authorization+jwt"
 private const val MOBILE_PROOF_TYPE = "bgow-wallet-key-proof+jwt"
 private const val ISSUER_NONCE_TYPE = "bgow-issuer-nonce+jwt"
 private const val MAX_NONCE_LIFETIME_SECONDS = 300L
 internal const val MAX_MOBILE_NONCE_BYTES = 1024
+internal const val MAX_MOBILE_HOLDER_KEYS_PER_REQUEST = 12
 private const val MAX_KEY_PROOF_BYTES = 3072
 
 private class Es256Jws(compact: String, type: String, maxBytes: Int) {
@@ -42,20 +44,25 @@ private fun JsonValue.Object.epoch(name: String): Instant =
     Instant.ofEpochSecond((fields[name] as JsonValue.NumberValue).value.toLong())
 
 internal fun verifyMobileKeyProof(
-    compact: String,
-    key: P256PublicJwk,
-    unit: UnitRecord,
-    nonce: String?,
-    now: Instant,
+    compact: String, key: P256PublicJwk, unit: UnitRecord, nonce: String?, now: Instant,
+) = verifyMobileBindingProof(compact, MOBILE_PROOF_TYPE, key, unit, now, nonce?.let { mapOf("nonce" to it) }.orEmpty())
+
+internal fun verifyMobileKeyAuthorization(
+    compact: String, enrolledKey: P256PublicJwk, newKey: P256PublicJwk, unit: UnitRecord, now: Instant,
+) = verifyMobileBindingProof(compact, MOBILE_AUTHORIZATION_TYPE, enrolledKey, unit, now,
+    mapOf("jkt" to Encoding.base64Url(java.security.MessageDigest.getInstance("SHA-256")
+        .digest(newKey.canonicalJson().toByteArray(Charsets.UTF_8)))))
+
+private fun verifyMobileBindingProof(
+    compact: String, type: String, key: P256PublicJwk, unit: UnitRecord, now: Instant, bindings: Map<String, String>,
 ) {
     try {
-        val jws = Es256Jws(compact, MOBILE_PROOF_TYPE, MAX_KEY_PROOF_BYTES)
+        val jws = Es256Jws(compact, type, MAX_KEY_PROOF_BYTES)
         val claims = jws.claims
-        val required = if (nonce == null) setOf("ath", "iat", "exp") else setOf("ath", "iat", "exp", "nonce")
-        require(claims.fields.keys == required)
+        require(claims.fields.keys == setOf("ath", "iat", "exp") + bindings.keys)
         val tokenHash = java.util.HexFormat.of().parseHex(unit.sessionTokenHash)
         require(claims.string("ath") == Encoding.base64Url(tokenHash))
-        if (nonce != null) require(claims.string("nonce") == nonce)
+        bindings.forEach { (name, value) -> require(claims.string(name) == value) }
         val issued = claims.epoch("iat")
         val expires = claims.epoch("exp")
         require(issued >= now.minusSeconds(60) && issued <= now.plusSeconds(5) &&

@@ -204,15 +204,16 @@ data class EvaluatedKeyAssurance(
     val keyStorage: KeyAssuranceLevel,
     val userAuthentication: KeyAssuranceLevel,
     val wscdCertified: Boolean,
+    val verifiedStrongBox: Boolean = false,
 )
 
 /**
  * Evaluates verified device or remote HSM hardware evidence into ISO/IEC 18045
  * key-attestation assurance levels (`key_storage` and `user_authentication`).
  *
- * Local consumer hardware (Android TEE / StrongBox, Apple Secure Enclave) never
- * over-claims `iso_18045_high`: only a cryptographically verified certified remote
- * HSM WSCD validated against server-side [RemoteHsmWscdPolicy] yields `KeyAssuranceLevel.HIGH`.
+ * Verified StrongBox supports HIGH key storage and HIGH user authentication when
+ * hardware enforces strong biometric authentication. Remote HSM certification
+ * remains a separate property governed by [RemoteHsmWscdPolicy].
  */
 object KeyAssuranceEvaluator {
     const val DEFAULT_MIN_OS_PATCH_LEVEL: Int = 202401
@@ -324,7 +325,7 @@ object KeyAssuranceEvaluator {
         }
         val patchLevel = verified.osPatchLevel
             ?: throw WalletProviderException("WUA_OS_PATCH_LEVEL_INVALID")
-        return evaluateAndroid(
+        val assurance = evaluateAndroid(
             HardwareKeyEvidence.AndroidKeyAttestationEvidence(
                 securityLevel = mappedLevel,
                 verifiedBootLocked = verified.deviceLocked && verified.verifiedBootState == AndroidVerifiedBootState.VERIFIED,
@@ -334,6 +335,11 @@ object KeyAssuranceEvaluator {
             now,
             minOsPatchLevel,
         )
+        return if (mappedLevel == AndroidSecurityLevel.STRONGBOX) assurance.copy(
+            keyStorage = KeyAssuranceLevel.HIGH,
+            userAuthentication = if (verified.biometricStrongEnforced) KeyAssuranceLevel.HIGH else assurance.userAuthentication,
+            verifiedStrongBox = true,
+        ) else assurance
     }
 
     private fun evaluateVerifiedAndroidBatch(
@@ -389,6 +395,7 @@ object KeyAssuranceEvaluator {
         keyStorage = results.minBy { it.keyStorage.ordinal }.keyStorage,
         userAuthentication = results.minBy { it.userAuthentication.ordinal }.userAuthentication,
         wscdCertified = results.all { it.wscdCertified },
+        verifiedStrongBox = results.all { it.verifiedStrongBox },
     )
 
     private fun evaluateAndroid(

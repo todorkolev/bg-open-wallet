@@ -213,9 +213,11 @@ fun main() {
     val runId = required("BGOW_RUN_ID")
     val syntheticWireHighCompat = environment["BGOW_WP_SYNTHETIC_WIRE_HIGH_COMPAT"] == "true"
     val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
+    val pidOrigin = environment["BGOW_PID_PUBLIC_ORIGIN"]?.trim()?.trimEnd('/')?.lowercase()
+        ?: "https://pid.bg-open-wallet.test"
     val nonceVerificationKeys = buildMap {
         for ((issuer, variable) in listOf(
-            "https://pid.bg-open-wallet.test" to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
+            pidOrigin to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
             (environment["BGOW_WP_ATTEST_NONCE_ISSUER"] ?: "https://attest.bg-open-wallet.test") to
                 "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509",
         )) {
@@ -250,8 +252,8 @@ fun main() {
             required("BGOW_WP_WIA_SIGNING_TRUST_ROOT"),
         ),
         expectedIssuers = mapOf(
-            IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test",
-            IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
+            IssuanceKind.PID_MDOC to pidOrigin,
+            IssuanceKind.PID_SD_JWT_VC to pidOrigin,
             IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test",
         ),
         issuerCallbackSecret = Encoding.decodeBase64Url(required("BGOW_WP_ISSUER_CALLBACK_SECRET")),

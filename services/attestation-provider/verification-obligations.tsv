@@ -15,6 +15,7 @@ CTR026_DISTINCT_ACCESS_TOKEN_AND_GRANT	grant-access-token-and-dpop
 FAULT_EXACT_ACCEPTED_URI_BINDINGS	accepted-uri-bindings
 AC3_BINDING_RELEASE_MAXIMUM	release-maximum-is-binding
 FAULT_DURABLE_PRE_ALLOCATION_INTENT	durable-allocation-intent
+FAULT_EXTENDED_NONCE_SEPARATION	extended-nonce-refused-by-poa
 CTR010_COUNTERPART_ABSENT_FAILS_CLOSED	status-counterpart-fail-closed
 FAULT_DEFECT_CLASS_AUDIT	defect-class-guards
 FAULT_INGRESS_PREALLOCATION_BOUNDS	ingress-bounds-before-body-read

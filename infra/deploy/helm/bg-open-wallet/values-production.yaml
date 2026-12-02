@@ -343,6 +343,7 @@ services:
       minAvailable: 1
 
   selfcare-portal:
+    enabled: false
     replicaCount: 3
     image:
       repository: selfcare-portal

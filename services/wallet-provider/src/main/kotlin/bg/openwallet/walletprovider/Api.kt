@@ -173,13 +173,13 @@ fun Application.walletProviderApi(
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
                 val unit = service.authenticateMobileCredentialAttestation(call.mobileAuthorization())
-                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 4096)),
-                    setOf("jwk", "proof_jwt", "key_proof"), setOf("jwk"))
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 8192)),
+                    setOf("jwk", "proof_jwt", "key_proof", "unit_authorization_proof"), setOf("jwk"))
                 val proofJwt = request.optionalString("proof_jwt")
                 val keyProof = request.optionalString("key_proof")
                 if (proofJwt != null && keyProof != null) throw WalletProviderException("WUA_REQUEST_INVALID")
                 val compact = service.mobileWalletInstanceAttestation(
-                    unit, mobilePublicKey(request.fields["jwk"]), proofJwt ?: keyProof,
+                    unit, mobilePublicKey(request.fields["jwk"]), proofJwt ?: keyProof, request.optionalString("unit_authorization_proof"),
                 )
                 Json.objectOf("wallet_instance_attestation" to Json.quote(compact))
             }
@@ -193,7 +193,7 @@ fun Application.walletProviderApi(
                 val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 6 * 1024 * 1024)),
                     fields + setOf("key_proofs", "hardware_attestation"), fields)
                 val keys = (request.fields["keys"] as? JsonValue.Array)?.values
-                    ?.takeIf { it.size in 1..30 } ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                    ?.takeIf { it.size in 1..MAX_MOBILE_HOLDER_KEYS_PER_REQUEST } ?: throw WalletProviderException("WUA_REQUEST_INVALID")
                 val nonce = request.string("nonce").takeIf {
                     it.length in 1..MAX_MOBILE_NONCE_BYTES && it.matches(Regex("[A-Za-z0-9_.-]+"))
                 } ?: throw WalletProviderException("WUA_REQUEST_INVALID")

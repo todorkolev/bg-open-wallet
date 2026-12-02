@@ -7,6 +7,7 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- $serviceName := .serviceName -}}
 {{- $svc := .svc -}}
 {{- $g := $root.Values.global -}}
+{{- $disabledHosts := include "bg-open-wallet.disabledServiceHosts" $root | fromJson -}}
 {{- $probeType := ($svc.probes.type | default "httpGet") -}}
 {{- $probeScheme := ($svc.probes.scheme | default "HTTP") -}}
 {{- $cluster := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) -}}
@@ -191,6 +192,10 @@ spec:
         - name: BGOW_HSM_PIN_FILE
           value: /run/secrets/hsm/pin
         {{- end }}
+        {{- if and (eq $serviceName "selfcare-portal") $svc.ingress $svc.ingress.host }}
+        - name: BGOW_SELFCARE_HOST
+          value: {{ $svc.ingress.host | quote }}
+        {{- end }}
         {{- if $svc.trustedProxyCidrsEnv }}
         {{- $proxyCidrs := ($g.ingress | default dict).trustedProxyCidrs | default list }}
         {{- if and $g.ingress.enabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) }}
@@ -200,8 +205,21 @@ spec:
         - name: {{ $svc.trustedProxyCidrsEnv }}
           {{- if eq $serviceName "selfcare-portal" }}
           {{- $cidr := $g.ingress.selfcareTrustedProxyCidr | default "" }}
-          {{- if and $g.ingress.enabled $svc.ingress.exposed (or (not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$" $cidr)) (hasSuffix "/0" $cidr)) }}
-          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR for the selfcare nginx launcher" }}
+          {{- if and $g.ingress.enabled $svc.ingress.exposed }}
+          {{- if or (not $cidr) (hasSuffix "/0" $cidr) }}
+          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
+          {{- end }}
+          {{- $network := include "bg-open-wallet.ipv4Network" $cidr | splitList "," }}
+          {{- $start := int64 (first $network) }}
+          {{- $end := add $start (int64 (last $network)) }}
+          {{- range $peer := $proxyCidrs }}
+          {{- $peerNetwork := include "bg-open-wallet.ipv4Network" $peer | splitList "," }}
+          {{- $peerStart := int64 (first $peerNetwork) }}
+          {{- $peerEnd := add $peerStart (int64 (last $peerNetwork)) }}
+          {{- if or (lt $peerStart $start) (gt $peerEnd $end) }}
+          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers" }}
+          {{- end }}
+          {{- end }}
           {{- end }}
           value: {{ $cidr | quote }}
           {{- else }}
@@ -209,10 +227,17 @@ spec:
           {{- end }}
         {{- end }}
         {{- range $name, $value := ($svc.env | default dict) }}
+        {{- $resolved := tpl (toString $value) $root }}
+        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
         - name: {{ $name }}
-          value: {{ tpl (toString $value) $root | quote }}
+          value: {{ $resolved | quote }}
         {{- end }}
         {{- with $svc.extraEnv }}
+        {{- range . }}
+        {{- if hasKey . "value" }}
+        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" (toString .value)) }}
+        {{- end }}
+        {{- end }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- if or $svc.requiredEnv $svc.envFrom }}

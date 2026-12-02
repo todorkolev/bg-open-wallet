@@ -947,6 +947,9 @@ object MdlAndEhicIssuer {
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
     }
 
+    internal fun extendedConfigurationId(body: ByteArray): String? =
+        (parseStrictJsonObject(body)["credential_configuration_id"] as? StringNode)?.asString()
+
     private fun parseStrictJsonObject(body: ByteArray): ObjectNode {
         if (body.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         try {

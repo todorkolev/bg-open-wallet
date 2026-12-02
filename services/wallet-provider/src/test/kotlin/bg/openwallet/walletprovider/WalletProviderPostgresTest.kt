@@ -71,6 +71,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testLifecycleSnapshotBudgetAndLegacyRecovery(database)
         reset(database)
         testJdbcCommitIssuanceRejectsHeldUnitBeforeBuild(database)
+        reset(database)
+        testMobileHolderQuotaRetainsReuseHistory(database)
     }
 }
 
@@ -770,6 +772,48 @@ private fun issuanceProcessProbe(args: List<String>) {
     }
 }
 
+private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres) {
+    val fixture = seedFixture(database)
+    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+    val authorization = "Bearer ${fixture.token}"
+    val header = Encoding.base64Url("""{"alg":"ES256","typ":"bgow-wallet-key-proof+jwt"}""".toByteArray())
+    val retiredKey = postgresKeyPair()
+
+    fun attest(label: String, keys: List<java.security.KeyPair>): String {
+        val unit = wallet.authenticateMobileCredentialAttestation(authorization)
+        val nonce = nonce(unit, fixture.clock, label)
+        check(fixture.repository.saveNonce(nonce))
+        val now = fixture.clock.instant().epochSecond
+        val claims = Json.objectOf(
+            "ath" to Json.quote(Encoding.base64Url(Encoding.sha256(fixture.token.toByteArray(Charsets.US_ASCII)))),
+            "iat" to now.toString(), "exp" to (now + 60).toString(), "nonce" to Json.quote(nonce.nonce),
+        )
+        val input = "$header.${Encoding.base64Url(claims.toByteArray())}"
+        val proofs = keys.map { key ->
+            val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                initSign(key.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                sign()
+            }
+            "$input.${Encoding.base64Url(signature)}"
+        }
+        return wallet.mobileKeyAttestation(unit, nonce.nonce, keys.map { it.public.toPostgresJwk() }, proofs)
+    }
+
+    repeat(25) { batch ->
+        val keys = List(10) { index -> if (batch == 0 && index == 0) retiredKey else postgresKeyPair() }
+        check(attest("mobile-holder-$batch", keys).isNotBlank())
+        if (batch % 10 == 9) fixture.clock.advance(Duration.ofMinutes(16))
+    }
+    check(attest("mobile-holder-25", List(10) { postgresKeyPair() }).isNotBlank())
+    check(count(database, "wp_mobile_holder_key_history") == 260L)
+    val current = checkNotNull(fixture.repository.findUnit(fixture.unit.unitHandle))
+    check(current.deviceKeys.keys.count { it.startsWith(MOBILE_TARGET_PREFIX) } == 60)
+    val duplicate = runCatching { attest("retired-holder-reuse", listOf(retiredKey)) }.exceptionOrNull()
+    check(duplicate is WalletProviderException && duplicate.code == "UNIT_KEY_CLONING_FORBIDDEN")
+    check(count(database, "wp_mobile_holder_key_history") == 260L)
+}
+
 private fun seedFixture(database: EmbeddedPostgres): PostgresFixture {
     val clock = PostgresClock()
     val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
@@ -923,7 +967,8 @@ private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = t
             val hardwareTables = if (includeHardwareTables) {
                 ",wallet_app_attest_challenges,wallet_app_attest_credentials,wp_unit_session_challenge"
             } else ""
-            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables")
+            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status" else ""
+            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables$mobileTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }

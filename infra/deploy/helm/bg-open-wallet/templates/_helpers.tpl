@@ -212,6 +212,55 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- . -}}
 {{- end -}}
 
+{{- define "bg-open-wallet.disabledServiceHosts" -}}
+{{- $root := . -}}
+{{- $hosts := dict -}}
+{{- range $name, $target := $root.Values.services -}}
+{{- if not $target.enabled -}}
+{{- $service := include "bg-open-wallet.serviceName" (dict "root" $root "serviceName" $name) -}}
+{{- range $dns := list $service (printf "%s-%s" $root.Release.Name $name) -}}
+{{- $qualified := printf "%s.%s" $dns $root.Release.Namespace -}}
+{{- range $host := list $dns $qualified (printf "%s.svc" $qualified) (printf "%s.svc.cluster.local" $qualified) -}}
+{{- $_ := set $hosts $host $name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $hosts -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.validateUpstream" -}}
+{{- $url := regexFind "^https?://[a-z0-9.-]+" (lower (trim .value)) -}}
+{{- $host := regexReplaceAll "^https?://" $url "" | trimSuffix "." -}}
+{{- with $target := get .disabledHosts $host -}}
+{{- fail (printf "Service %s has an HTTP upstream %s pointing to disabled Service %s" $.serviceName $host $target) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Parse a canonical IPv4 CIDR into its network address and block size. */}}
+{{- define "bg-open-wallet.ipv4Network" -}}
+{{- $cidr := toString . -}}
+{{- if not (regexMatch "^((0|[1-9][0-9]{0,2})\\.){3}(0|[1-9][0-9]{0,2})/([0-9]|[12][0-9]|3[0-2])$" $cidr) -}}
+{{- fail (printf "Invalid IPv4 CIDR %q" $cidr) -}}
+{{- end -}}
+{{- $parts := splitList "/" $cidr -}}
+{{- $address := 0 -}}
+{{- range $octet := splitList "." (first $parts) -}}
+{{- if gt (int $octet) 255 -}}
+{{- fail (printf "Invalid IPv4 CIDR %q" $cidr) -}}
+{{- end -}}
+{{- $address = add (mul $address 256) (int $octet) -}}
+{{- end -}}
+{{- $size := 1 -}}
+{{- range until (int (sub 32 (int (last $parts)))) -}}
+{{- $size = mul $size 2 -}}
+{{- end -}}
+{{- if ne (int64 (mod $address $size)) (int64 0) -}}
+{{- fail (printf "Invalid IPv4 CIDR %q: host bits are set" $cidr) -}}
+{{- end -}}
+{{- printf "%d,%d" $address $size -}}
+{{- end -}}
+
 {{- define "bg-open-wallet.validateGlobal" -}}
 {{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" -}}
 {{- $psa := .Values.global.podSecurity | default dict -}}
@@ -247,6 +296,17 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- if $svc.enabled -}}
+{{- if eq $name "selfcare-portal" -}}
+{{- $envNames := keys ($svc.env | default dict) -}}
+{{- range $entry := ($svc.extraEnv | default list) -}}
+{{- $envNames = append $envNames $entry.name -}}
+{{- end -}}
+{{- range $managed := list "BGOW_SELFCARE_HOST" "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" -}}
+{{- if has $managed $envNames -}}
+{{- fail (printf "Service selfcare-portal cannot override chart-managed %s in env or extraEnv" $managed) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and $proxyEnv $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
 {{- fail (printf "Service %s is exposed through the ingress and resolves client addresses from X-Forwarded-For (%s); global.ingress.trustedProxyCidrs must list the ingress data-plane CIDRs" $name $svc.trustedProxyCidrsEnv) -}}
 {{- end -}}

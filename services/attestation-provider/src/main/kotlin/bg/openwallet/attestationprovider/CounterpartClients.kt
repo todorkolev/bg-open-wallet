@@ -182,6 +182,7 @@ internal class HttpStatusLifecycleCounterpart(
             .put("run_id", runId)
             .put("wia_sha256", wiaDigest)
         val response = postJson(client, resolveSubpath(baseUri, "wia-status"), bearerToken, body)
+        if (response["status"]?.asString() == "REVOKED") throw RevokedWia()
         return try {
             UpstreamStatus(
                 uri = response["uri"].requireText(FailureReason.STATUS_UNAVAILABLE),

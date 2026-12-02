@@ -58,6 +58,3 @@ services:
   operator-portal:
     image:
       digest: sha256:c5bd55d3c249fdb1820750be4e00e0158a6809c6373568d2c1ea8489a432a1d0
-  selfcare-portal:
-    image:
-      digest: sha256:0fba129d446cb519b0259a7007fff0f9d3b5a55b3b988b32fe7fb0777ac16e44

@@ -4489,6 +4489,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "extended-scope-token-contract" to ::testExtendedScopeTokenContract,
     "extended-scope-allowlist" to ::testExtendedScopeAllowlist,
     "issuer-metadata-batch-advertisement" to ::testIssuerMetadataBatchAdvertisement,
+    "public-origin-and-mobile-signer-configuration" to ::testPublicOriginAndMobileSignerConfiguration,
     "poa-epoch-terminalization-wire" to ::testEpochTerminalizationWire,
     "eauth-browser-mobile-pid-batch" to ::testEAuthBrowserMobilePidBatch,
     "eauth-regix-configuration-fail-fast" to ::testEAuthRegiXConfigurationFailFast,
@@ -5058,12 +5059,13 @@ private fun testExtendedScopeTokenContract() {
         check(header["kid"].asString() == deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, f.poaTokenKey.public))
         Jose.verify(Jose.decode(flow.accessToken), f.poaTokenKey.public)
         check(payload.propertyNames().toSet() == setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id",
-            "run_id", "scope", "sub")) { "extended claims=${payload.propertyNames().toSet()}" }
+            "run_id", "scope", "sub", "wia_sha256")) { "extended claims=${payload.propertyNames().toSet()}" }
         check((0 until payload["aud"].size()).map { payload["aud"][it].asString() } == listOf("SVC-ATTEST", "SVC-PID"))
         val cnf = payload["cnf"] as tools.jackson.databind.node.ObjectNode
         check(cnf.propertyNames().toSet() == setOf("jkt") && cnf["jkt"].asString() == jwk(flow.ordinaryDpop).thumbprint())
         check(payload["scope"].asString() == scope.wire && payload["run_id"].asString() == f.runId)
         check(payload["iss"].asString() == CanonicalPidProfile.authorizationServerIssuer)
+        check(payload["wia_sha256"].asString() == sha256Hex(flow.wia.toByteArray(Charsets.US_ASCII)))
         check(payload["profile_id"].asString() == CanonicalPidProfile.poaProfileId)
         check(payload["epoch_id"].isString && payload["epoch_id"].asString().isNotBlank())
         check(isB64(payload["jti"].asString(), 16) && payload["sub"].asString().isNotBlank())
@@ -5147,6 +5149,29 @@ private fun testExtendedScopeAllowlist() {
 }
 
 /** B-M1: batch issuance metadata is advertised only when explicitly configured; the CORE bytes are unchanged. */
+private fun testPublicOriginAndMobileSignerConfiguration() {
+    check(configuredPidPublicOrigin(emptyMap()) == CanonicalPidProfile.credentialIssuer)
+    val prod = mapOf("BGOW_ENVIRONMENT" to "production")
+    check(runCatching { configuredPidPublicOrigin(prod) }.isFailure)
+    for (host in listOf("pid.bg-open-wallet.test", "foo.example", "foo.invalid", "foo.localhost", "foo.example.org", "foo.test.")) {
+        check(runCatching { configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://$host")) }.isFailure)
+    }
+    check(configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg/")) ==
+        "https://pid.bg-open-wallet.bg")
+    check(runCatching { requireMobileNonceSigner(prod, setOf(ExtendedCredentialScope.MDL), null) }.isFailure)
+    check(runCatching { requireMobileNonceSigner(mapOf("BGOW_ENVIRONMENT" to "prod",
+        "BGOW_PID_MOBILE_ISSUANCE_ENABLED" to "true"), emptySet(), null) }.isFailure)
+    requireMobileNonceSigner(prod, setOf(ExtendedCredentialScope.MDL), IssuerNonceTokens(ecKey()))
+    check(PidKeyAssurance.configured(null) == PidKeyAssurance.HIGH)
+    check(PidKeyAssurance.configured("ENHANCED_BASIC") == PidKeyAssurance.ENHANCED_BASIC)
+    val fixture = Fixture()
+    val endpoint = fixture.service.nonceEndpoint(fixture.runId).replace("/nonce", "/signed-nonce")
+    val refused = fixture.http.exchange("POST", java.net.URI(endpoint).rawPath, null,
+        effectiveEndpoint = endpoint, returnErrors = true)
+    check(refused.statusCode() == 503 && JSON.readTree(refused.body())["error"].asString() == "SIGNER_UNAVAILABLE")
+    check(decodeBase64UrlNoPadding(fixture.http.nonce(fixture.runId).nonce).size == 32)
+}
+
 private fun testIssuerMetadataBatchAdvertisement() {
     val f = Fixture()
     val core = f.http.issuerMetadata()
@@ -5156,11 +5181,11 @@ private fun testIssuerMetadataBatchAdvertisement() {
     check(advertised["batch_credential_endpoint"].asString() == f.service.batchCredentialEndpoint(f.runId))
     check(advertised["batch_credential_endpoint"].asString() == "https://pid.bg-open-wallet.test/openid4vci/${f.runId}/pid-batch-credential")
     val batch = advertised["batch_credential_issuance"]
-    check(batch.propertyNames().toSet() == setOf("batch_size") && batch["batch_size"].asInt() == 30)
+    check(batch.propertyNames().toSet() == setOf("batch_size") && batch["batch_size"].asInt() == 12)
     core.propertyNames().forEach { name -> check(advertised[name] == core[name]) { "metadata member $name changed" } }
     val refused = try { PidController(f.service, emptyMap(), "", "", "yes"); false } catch (_: IllegalArgumentException) { true }
     check(refused)
-    println("PROOF issuer-metadata-batch default=absent opt_in=batch_size_30+endpoint")
+    println("PROOF issuer-metadata-batch default=absent opt_in=batch_size_12+endpoint")
 }
 
 private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {

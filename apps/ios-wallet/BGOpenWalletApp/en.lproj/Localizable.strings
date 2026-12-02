@@ -134,6 +134,7 @@
 "error.LIVE_AUTHORIZATION_REQUIRED" = "The test service requires authorization for this action.";
 "error.LIVE_OPERATION_UNAVAILABLE" = "This action is unavailable with connected test services.";
 "error.LIVE_TRUST_REQUIRED" = "The wallet could not verify the test service.";
+"error.LIVE_INSUFFICIENT_KEY_ASSURANCE" = "This device does not meet the issuer’s hardware key security requirements.";
 "error.LIVE_UNEXPECTED_RESPONSE" = "The service returned a response the wallet could not read.";
 "error.MALFORMED" = "The input could not be read in the required format.";
 "error.MAX_UNITS_EXCEEDED" = "The account already has two wallet units.";

@@ -118,7 +118,7 @@ class PidController @Autowired constructor(
             "code_challenge_methods_supported" to listOf("S256"),
             "dpop_signing_alg_values_supported" to listOf("ES256"),
             "grant_types_supported" to listOf("authorization_code", "refresh_token"),
-            "issuer" to CanonicalPidProfile.authorizationServerIssuer,
+            "issuer" to service.publicOrigin,
             "jwks_uri" to service.oauthEndpoint(run, "jwks.json"),
             "pushed_authorization_request_endpoint" to service.oauthEndpoint(run, "par"),
             "require_pushed_authorization_requests" to true,
@@ -132,8 +132,8 @@ class PidController @Autowired constructor(
     fun issuerMetadata(): ResponseEntity<ByteArray> {
         val run = service.runId()
         val commonProof = mapOf("proof_signing_alg_values_supported" to listOf("ES256"), "key_attestations_required" to mapOf(
-            "key_storage" to listOf(CanonicalPidProfile.keyStorage), "preferred_key_storage_status_period" to CanonicalPidProfile.preferredStatusPeriod,
-            "user_authentication" to listOf(CanonicalPidProfile.userAuthentication)))
+            "key_storage" to service.acceptedKeyAssurances(), "preferred_key_storage_status_period" to CanonicalPidProfile.preferredStatusPeriod,
+            "user_authentication" to service.acceptedKeyAssurances()))
         fun row(format: String, scope: String, typeName: String, typeValue: String, signing: Any): Map<String, Any> = linkedMapOf(
             "cryptographic_binding_methods_supported" to listOf("jwk"),
             "credential_signing_alg_values_supported" to listOf(signing), "format" to format,
@@ -141,7 +141,7 @@ class PidController @Autowired constructor(
             typeName to typeValue, "scope" to scope,
         )
         val metadata = linkedMapOf<String, Any>(
-            "authorization_servers" to listOf(CanonicalPidProfile.authorizationServerIssuer),
+            "authorization_servers" to listOf(service.publicOrigin),
             "credential_configurations_supported" to linkedMapOf(
                 CanonicalPidProfile.mdoc.configurationId to row(CanonicalPidProfile.mdoc.format, CanonicalPidProfile.mdoc.scope,
                     "doctype", CanonicalPidProfile.mdoc.typeIdentifier, -7),
@@ -149,10 +149,14 @@ class PidController @Autowired constructor(
                     "vct", CanonicalPidProfile.sdJwt.typeIdentifier, "ES256"),
             ),
             "credential_endpoint" to service.credentialEndpoint(run),
-            "credential_issuer" to CanonicalPidProfile.credentialIssuer,
+            "credential_issuer" to service.publicOrigin,
             "nonce_endpoint" to service.nonceEndpoint(run),
             "preferred_client_status_period" to CanonicalPidProfile.preferredStatusPeriod,
         )
+        service.signedNonceEndpoint(run)?.let { endpoint ->
+            metadata["mobile_nonce_endpoint"] = endpoint
+            metadata["signed_nonce_endpoint"] = endpoint
+        }
         if (advertiseBatch) {
             metadata["batch_credential_endpoint"] = service.batchCredentialEndpoint(run)
             metadata["batch_credential_issuance"] = linkedMapOf("batch_size" to service.batchMaxSize())
@@ -221,7 +225,7 @@ class PidController @Autowired constructor(
 
     private fun redirectAuthorization(transaction: Transaction, clearSamlCookie: Boolean = false): ResponseEntity<ByteArray> {
         val separator = if (transaction.redirectUri.contains('?')) '&' else '?'
-        val encodedIssuer = java.net.URLEncoder.encode(CanonicalPidProfile.authorizationServerIssuer, Charsets.UTF_8)
+        val encodedIssuer = java.net.URLEncoder.encode(service.publicOrigin, Charsets.UTF_8)
         val location = transaction.redirectUri + separator + "code=${transaction.authorizationCode}&iss=$encodedIssuer&state=${transaction.stateValue}"
         val response = ResponseEntity.status(HttpStatus.FOUND).location(URI.create(location)).cacheControl(CacheControl.noStore())
         if (clearSamlCookie) response.header(HttpHeaders.SET_COOKIE, samlCookie("", 0))
@@ -332,10 +336,19 @@ class PidController @Autowired constructor(
     @PostMapping("/openid4vci/{runId}/nonce")
     fun nonce(
         @PathVariable runId: String, exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::nonce)
+
+    @PostMapping("/openid4vci/{runId}/signed-nonce")
+    fun signedNonce(
+        @PathVariable runId: String, exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::signedNonce)
+
+    private fun nonceResponse(
+        runId: String, exchange: ServerWebExchange, issue: (String, String?) -> NonceResult,
     ): Mono<ResponseEntity<Map<String, String>>> = exactBodyBytes(exchange, 0).flatMap { body ->
         blocking {
             if (body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            noStore(mapOf("c_nonce" to service.nonce(runId, nonceSourceIp(exchange)).nonce))
+            noStore(mapOf("c_nonce" to issue(runId, nonceSourceIp(exchange)).nonce))
         }
     }
 
@@ -537,7 +550,7 @@ class PidController @Autowired constructor(
                 }
             }
         }.onErrorResume(ProtocolFailure::class.java) { failure ->
-            Mono.just(batchError(failure.reason))
+            Mono.just(batchError(failure))
         }
     }
 
@@ -558,8 +571,8 @@ class PidController @Autowired constructor(
         }
     }
 
-    private fun batchError(reason: FailureReason): ResponseEntity<Map<String, Any>> {
-        val (status, code) = when (reason) {
+    private fun batchError(failure: ProtocolFailure): ResponseEntity<Map<String, Any>> {
+        val (status, code) = when (failure.reason) {
             FailureReason.WRONG_ATH -> HttpStatus.UNAUTHORIZED to "invalid_token"
             FailureReason.WRONG_JKT -> HttpStatus.UNAUTHORIZED to "invalid_dpop_proof"
             FailureReason.WRONG_KEY,
@@ -573,7 +586,7 @@ class PidController @Autowired constructor(
             .contentType(MediaType.APPLICATION_JSON)
             .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.PRAGMA, "no-cache")
-            .body(mapOf("error" to code))
+            .body(mapOf("error" to (failure.errorCode ?: code)))
     }
 
     @PostMapping("/{*unsupported}")
@@ -739,8 +752,12 @@ class PidController @Autowired constructor(
 class PidFailureAdvice {
     @ExceptionHandler(ProtocolFailure::class)
     fun protocolFailure(failure: ProtocolFailure): ResponseEntity<ErrorHttpResponse> =
-        ResponseEntity.status(if (failure.reason == FailureReason.NONCE_CAPACITY) HttpStatus.TOO_MANY_REQUESTS else HttpStatus.BAD_REQUEST)
-            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.reason.name))
+        ResponseEntity.status(when (failure.reason) {
+            FailureReason.NONCE_CAPACITY -> HttpStatus.TOO_MANY_REQUESTS
+            FailureReason.SIGNER_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
+            else -> HttpStatus.BAD_REQUEST
+        })
+            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.errorCode ?: failure.reason.name))
 
     @ExceptionHandler(ServerWebInputException::class)
     fun inputFailure(@Suppress("UNUSED_PARAMETER") failure: ServerWebInputException): ResponseEntity<ErrorHttpResponse> =

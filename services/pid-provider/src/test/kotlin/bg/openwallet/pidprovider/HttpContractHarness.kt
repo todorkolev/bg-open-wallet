@@ -435,6 +435,7 @@ internal class HttpContractHarness(
         headers: Map<String, String> = emptyMap(),
         effectiveEndpoint: String? = null,
         chunked: Boolean = false,
+        returnErrors: Boolean = false,
     ): HttpResponse<ByteArray> {
         val builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(10))
         val effectiveHeaders = linkedMapOf<String, String>()
@@ -471,7 +472,7 @@ internal class HttpContractHarness(
             else -> runCatching { JSON.readTree(response.body()).propertyNames().toList().sorted().joinToString(",", "json[", "]") }.getOrDefault("bytes[${response.body().size}]")
         }
         println("HTTP $method ${URI(path).rawPath} headers=${effectiveHeaders.keys.sorted()} request=$requestShape -> ${response.statusCode()} response=$responseShape")
-        if (response.statusCode() >= 400) failure(response)
+        if (response.statusCode() >= 400 && !returnErrors) failure(response)
         return response
     }
     private fun failure(response: HttpResponse<ByteArray>): Nothing {

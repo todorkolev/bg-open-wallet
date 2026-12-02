@@ -430,7 +430,6 @@ services:
       SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /etc/bgow/tls/tls.key
       SERVER_SSL_ENABLED: 'true'
       SERVER_SSL_ENABLED_PROTOCOLS: TLSv1.3
-      BGOW_TRUST_READONLY: 'true'
       SERVER_FORWARD_HEADERS_STRATEGY: none
     requiredEnv:
     - BGOW_TRUST_RUN_ID
@@ -1251,7 +1250,8 @@ services:
 
   selfcare-portal:
     enabled: true
-    productionReady: true
+    productionReady: false
+    pendingReason: Requires wallet-provider to become production-ready and provide the selfcare nginx upstream.
     signer: none.
     statefulSet: false
     replicaCount: 2

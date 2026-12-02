@@ -61,8 +61,13 @@ val pidProviderTestClasses = pidProvider.layout.buildDirectory.dir("classes/test
 val walletProvider = project(":svc-wp")
 val walletProviderClasses = walletProvider.layout.buildDirectory.dir("classes/main")
 val walletProviderTestClasses = walletProvider.layout.buildDirectory.dir("classes/test")
+val statusService = evaluationDependsOn(":svc-status")
+val statusServiceJar = statusService.tasks.named<Jar>("membershipStatusJar").flatMap { it.archiveFile }
 val mobileTestRuntime by configurations.creating
-dependencies { mobileTestRuntime(project(path = ":svc-wp", configuration = "componentRuntime")) }
+dependencies {
+    mobileTestRuntime(project(path = ":svc-wp", configuration = "componentRuntime"))
+    mobileTestRuntime(project(path = ":svc-wp", configuration = "databaseTestRuntime"))
+}
 val matchingClasses = project(":adp-match").layout.buildDirectory.dir("classes/main")
 val crossServiceTestClasspath = files(
     validationServiceClasses,
@@ -98,7 +103,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     doFirst {
         args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, catalogueFixtures, crossServiceTestClasspath).asPath,
             "-d", testClasses.get().asFile.absolutePath,
-            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${pidProviderClasses.get().asFile.absolutePath},${pidProviderTestClasses.get().asFile.absolutePath},${walletProviderClasses.get().asFile.absolutePath},${walletProviderTestClasses.get().asFile.absolutePath}",
+            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${pidProviderClasses.get().asFile.absolutePath},${pidProviderTestClasses.get().asFile.absolutePath},${walletProviderClasses.get().asFile.absolutePath},${walletProviderTestClasses.get().asFile.absolutePath},${statusServiceJar.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
 }

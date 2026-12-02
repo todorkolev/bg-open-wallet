@@ -20,6 +20,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.math.BigInteger
 import java.io.EOFException
 import java.io.IOException
@@ -331,7 +332,10 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
         if (allocationDelayMillis > 0) Thread.sleep(allocationDelayMillis)
         allocationSawDurableIntent = allocationIntentProbe?.invoke() == true
-        allocated[associationId]?.let { return it.map { row -> row.copy() } }
+        allocated[associationId]?.let {
+            if (it.first().validUntil != validUntil) throw ProtocolFailure(FailureReason.CONFLICT)
+            return it.map { row -> row.copy() }
+        }
         allocations++
         val cardinality = if (partialAllocation) count - 1 else count
         val canonicalUri = "https://status.bg-open-wallet.test/poa/v1/$runId/list-${allocations}"
@@ -440,9 +444,15 @@ private class Fixture(
             signedStatusListJwt(role, statusCerts, runId, uri, issuedAt, invalid)
         }
     }
-    private val root = Path.of("services/attestation-provider/build/test-state/$label")
+    private val root = testStateRoot(label)
     val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
-    init { status.allocationIntentProbe = { Files.exists(statePath) && "\"association_id\"" in Files.readString(statePath) } }
+    init {
+        status.allocationIntentProbe = {
+            val persisted = JSON.readTree(Files.readAllBytes(statePath))
+            val intent = persisted["allocation_intents"].first()
+            persisted["allocation_intent_validity"]?.get(intent["grant_jti"].asString())?.isIntegralNumber == true
+        }
+    }
     private var application = newApplication()
     val service: AttestationService get() = application.service
     private val sequence = AtomicInteger()
@@ -663,6 +673,9 @@ private fun testExactBatchOverHttp2() {
     println("PROOF status-uri-template-binding canon=baseline:4819-4827 extra-segment=rejected wrong-list=rejected wrong-run=rejected persisted=0 embedded=0")
 }
 
+private fun testStateRoot(label: String): Path =
+    Path.of(System.getProperty("java.io.tmpdir")).resolve("bgow-attest-test-state").resolve(label)
+
 private fun testRunIdStartupShape() = Fixture("run-id-shape").use { fixture ->
     check(CanonicalAttestationProfile.runIdPathSegment ==
         "BASE64URL_NO_PADDING_EXACTLY_22_ASCII_CHARACTERS_DECODING_TO_16_OCTETS")
@@ -676,7 +689,7 @@ private fun testRunIdStartupShape() = Fixture("run-id-shape").use { fixture ->
         val failure = fixture.invalidRunStartup(candidate) as? ProtocolFailure
         check(failure?.reason == FailureReason.WRONG_RUN) { "invalid run ID reached startup: $label" }
     }
-    check(!Files.exists(Path.of("services/attestation-provider/build/test-state/run-id-shape/invalid-run-state.jcs")))
+    check(!Files.exists(testStateRoot("run-id-shape").resolve("invalid-run-state.jcs")))
     println("PROOF run-id-startup-shape canon=baseline:1051 valid=accepted short=rejected long=rejected non_base64url_alphabet=rejected valid_alphabet_wrong_length_decode=rejected served=0 issued=0")
 }
 
@@ -687,7 +700,7 @@ private fun testDurableAssociationAndCrashRecovery() {
         check(committed.phase == BatchPhase.COMMITTED && committed.association.wia.uri.contains("/wia/v1/") &&
             committed.association.ka.uri.contains("/ka/v1/") &&
             committed.association.references.size == 30 && committed.statusEvidenceDigest != null)
-        val persistedText = Files.readString(Path.of("services/attestation-provider/build/test-state/durable-crash/state.jcs"))
+        val persistedText = Files.readString(testStateRoot("durable-crash").resolve("state.jcs"))
         listOf("person", "pid_credential", "derivation_reference", "birth_date", "exact_age").forEach { check(it !in persistedText) }
         val associationNode = JSON.readTree(persistedText)["batches"][0]["association"]
         check(associationNode.propertyNames().toSet() == setOf("association_id", "created_at", "expires_at", "profile_id", "run_id",
@@ -1132,14 +1145,32 @@ private fun testReleaseMaximumIsBinding() = Fixture("release-maximum").use { fix
     println("PROOF release-maximum-is-binding processing_ms=${fixture.status.allocationDelayMillis} success_response=0 connection_closed=true")
 }
 
-private fun testDurableAllocationIntent() = Fixture("allocation-intent").use { fixture ->
+private fun testDurableAllocationIntent() = Fixture("allocation-intent", teardownDays = 40).use { fixture ->
     val request = fixture.prepare(); fixture.status.crashAfterAllocation = true
     expectHttpReason("status_unavailable", fixture.issue(request))
     check(fixture.status.allocationSawDurableIntent && fixture.status.allocations == 1 && fixture.service.state().isEmpty())
     fixture.restart()
+    fixture.clock.advance(Duration.ofSeconds(5))
     val recovered = fixture.issue(request, freshDpop = true)
     check(recovered.status == 200 && fixture.status.allocations == 1)
     println("PROOF durable-allocation-intent local_intent_before_external_allocation=true post-effect-crash_recovered=true duplicate_allocation=0")
+}
+
+private fun testExtendedNonceRefusedByPoa() = Fixture("extended-nonce-refused-by-poa").use { fixture ->
+    val now = fixture.clock.instant()
+    val value = randomB64(32, SecureRandom())
+    val ambiguousLegacy = randomB64(32, SecureRandom())
+    val store = AttestationStateStore(fixture.statePath, fixture.clock)
+    store.createNonce(NonceState(value, now, now.plusSeconds(60), purpose = NoncePurpose.EXTENDED))
+    store.createNonce(NonceState(ambiguousLegacy, now, now.plusSeconds(60)))
+    val persisted = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+    val legacy = persisted["nonces"].single { it["value"].asString() == ambiguousLegacy } as ObjectNode
+    legacy.remove("purpose")
+    Files.write(fixture.statePath, Jcs.encode(persisted))
+    fixture.restart()
+    expectHttpReason("invalid_nonce", fixture.issue(fixture.prepare(nonce = value)))
+    check(fixture.service.nonceState(value)?.requestDigest == null)
+    check(fixture.service.nonceState(ambiguousLegacy) == null)
 }
 
 private fun testStatusCounterpartFailClosed() = Fixture("status-unavailable", statusConfigured = false).use { fixture ->
@@ -1238,21 +1269,21 @@ private fun testConsumedNoncesExcludedFromCapacity() {
         val clock = MutableClock(now)
         val path = directory.resolve("state.jcs")
         val store = AttestationStateStore(path, clock, maxLiveNonces = 2, maxLiveNoncesPerSource = 2)
-        store.createNonce(NonceState("first", now, now.plusSeconds(300), source = "192.0.2.1"))
+        store.createNonce(NonceState("first", now, now.plusSeconds(300), source = "192.0.2.1", purpose = NoncePurpose.EXTENDED))
         store.createNonce(NonceState("second", now, now.plusSeconds(300), source = "192.0.2.1"))
         val full = runCatching { store.createNonce(NonceState("third", now, now.plusSeconds(300), source = "192.0.2.1")) }
             .exceptionOrNull() as? ProtocolFailure
         check(full?.reason == FailureReason.NONCE_CAPACITY && store.outstandingNonceCount(now) == 2)
         // Consuming (extended issuance) and binding (PoA) a nonce releases both its global and per-source slots ...
-        store.consumeSingleUseNonce("first", now)
+        store.consumeSingleUseNonce("first", now, NoncePurpose.EXTENDED)
         store.bindNonce("second", "a".repeat(64))
         check(store.outstandingNonceCount(now) == 0)
         store.createNonce(NonceState("third", now, now.plusSeconds(300), source = "192.0.2.1"))
         store.createNonce(NonceState("fourth", now, now.plusSeconds(300), source = "192.0.2.1"))
         // ... while the consumed rows stay retained until expiry so a replay is still refused.
         check(store.nonce("first")?.requestDigest != null && store.nonceCount() == 4)
-        check((runCatching { store.consumeSingleUseNonce("first", now) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
-        check((runCatching { store.requireConsumableNonce("first", now) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
+        check((runCatching { store.consumeSingleUseNonce("first", now, NoncePurpose.EXTENDED) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
+        check((runCatching { store.requireConsumableNonce("first", now, NoncePurpose.EXTENDED) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
         // Unconsumed live nonces still enforce both caps, also after a restart.
         val reopened = AttestationStateStore(path, clock, maxLiveNonces = 2, maxLiveNoncesPerSource = 2)
         check(reopened.outstandingNonceCount(now) == 2)
@@ -1381,6 +1412,7 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "accepted-uri-bindings" to ::testAcceptedUriBindings,
     "release-maximum-is-binding" to ::testReleaseMaximumIsBinding,
     "durable-allocation-intent" to ::testDurableAllocationIntent,
+    "extended-nonce-refused-by-poa" to ::testExtendedNonceRefusedByPoa,
     "status-counterpart-fail-closed" to ::testStatusCounterpartFailClosed,
     "defect-class-guards" to ::testDefectClassGuards,
     "nonce-expiry-on-insertion" to ::testNonceExpiryOnInsertion,
@@ -1868,12 +1900,21 @@ private fun testEnvironmentCounterpartWiring() = Fixture("env-counterpart-wiring
             ex.close()
         }
         server.createContext("/records/mdl-record") { ex -> ex.requestBody.readAllBytes(); ex.sendResponseHeaders(502, -1); ex.close() }
-        val production = attestationConfigurationFromEnvironment(extendedEnv + mapOf(
+        val productionEnv = extendedEnv + mapOf(
             "BGOW_ENVIRONMENT" to "production",
             "BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP",
             "BGOW_ATTEST_EXTENDED_RECORD_URL" to "https://127.0.0.1:${server.address.port}/records",
             "BGOW_ATTEST_EXTENDED_RECORD_BEARER_TOKEN" to "record-token",
+        )
+        check(refused(productionEnv)) { "production extended issuance requires nonce signing keys" }
+        val nonceKey = ecKey()
+        val production = attestationConfigurationFromEnvironment(productionEnv + mapOf(
+            "BGOW_ATTEST_NONCE_SIGNER_PUBLIC_KEY_X509" to b64(nonceKey.public.encoded),
+            "BGOW_ATTEST_NONCE_SIGNER_PRIVATE_KEY_PKCS8" to b64(nonceKey.private.encoded),
         ), fixture.clock, client)
+        check(production.extendedMinimumKeyAssurance == AttestationKeyAssurance.HIGH)
+        check(configuredExtendedMinimumAssurance(mapOf("BGOW_ATTEST_EXTENDED_MIN_KEY_ASSURANCE" to "MODERATE")) ==
+            AttestationKeyAssurance.MODERATE)
         val httpSource = production.extendedRecordProvider
         check(httpSource is HttpAuthoritativeExtendedRecordProvider)
         check(httpSource.resolveEhicRecord("known", "jti-1", fixture.runId) == sourceRecord)
@@ -1922,7 +1963,7 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         check(Files.getLastModifiedTime(path) == marker) { "an identical nonce binding performed a durable rewrite" }
 
         // 2. beginAllocation
-        val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId)
+        val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId, template.association.expiresAt)
         obstruct { store.beginAllocation(intent) }
         check(store.allocationIntent(template.grantJti) == null)
         store.beginAllocation(intent)

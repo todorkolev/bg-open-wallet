@@ -401,6 +401,7 @@
     <string name="connection_tls_rejected">TLS връзката не премина проверката. Проверете името на хоста и кореновия сертификат.</string>
     <string name="connection_service_unavailable">Услугата временно е недостъпна. Опитайте отново по-късно.</string>
     <string name="connection_trust_required">Настройте ключа за подпис на изданието и кореновия TLS сертификат за HTTPS.</string>
+    <string name="connection_insufficient_key_assurance">Това устройство не отговаря на изискванията на издателя за сигурност на хардуерните ключове.</string>
     <string name="connection_authorization_required">За тази операция е необходима активна сесия за упълномощаване.</string>
     <string name="connection_flow_unavailable">Действието е недостъпно с текущите настройки на връзката.</string>
     <string name="connection_service_refused">Услугата отказа заявката или върна невалиден отговор.</string>

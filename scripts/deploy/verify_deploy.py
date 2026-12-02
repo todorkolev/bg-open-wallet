@@ -245,8 +245,8 @@ HCL_IDENT = r"(?:[^\W\d]|_)[\w\u0300-\u036f-]*"
 HCL_LABEL = rf'"[^"\n]*"|{HCL_IDENT}'
 BLOCK_HEADER = re.compile(rf'(?<![\w.-])({HCL_IDENT})((?:[ \t]+(?:{HCL_LABEL}))*)[ \t]*\{{')
 HCL_META_ARGUMENTS = {"source", "version", "providers", "depends_on", "count", "for_each"}
-HCL_BUILTIN_ROOTS = {"each", "count", "self", "path", "terraform"}
-HCL_RESERVED_ROOTS = HCL_BUILTIN_ROOTS | {"var", "local", "module", "data"}
+HCL_BUILTIN_ROOTS = {"self", "path", "terraform"}
+HCL_RESERVED_ROOTS = HCL_BUILTIN_ROOTS | {"var", "local", "module", "data", "each", "count"}
 HCL_KEYWORDS = {"for", "in", "if", "else", "endif", "endfor", "true", "false", "null",
                 "any", "bool", "number", "string"}
 
@@ -287,9 +287,8 @@ def hcl_blocks(code: str, blank: str) -> list[tuple[str, list[str], str]]:
             for header, start, end in hcl_block_spans(blank)]
 
 
-def hcl_attributes(body: str) -> list[tuple[str, str]]:
-    """Immediate HCL attributes with their complete expressions, including nested groups."""
-    code, blank = blank_hcl(body)
+def hcl_attribute_spans(blank: str) -> list[tuple[str, int, int]]:
+    """Immediate HCL attributes and their expression offsets, including nested groups."""
     pairs = hcl_delimiters(blank)
     attributes = []
     offset = 0
@@ -300,9 +299,14 @@ def hcl_attributes(body: str) -> list[tuple[str, str]]:
         while end < len(blank) and blank[end] != "\n":
             end = pairs.get(end, end) + 1
         if match:
-            attributes.append((match.group(1), code[start:end].strip()))
+            attributes.append((match.group(1), start, end))
         offset = end + 1
     return attributes
+
+
+def hcl_attributes(body: str) -> list[tuple[str, str]]:
+    code, blank = blank_hcl(body)
+    return [(name, code[start:end].strip()) for name, start, end in hcl_attribute_spans(blank)]
 
 
 def named_block(blocks: list[tuple[str, list[str], str]], kind: str, *labels: str) -> str:
@@ -396,10 +400,13 @@ def default_of(variables_tf: str, name: str) -> str | None:
     return match[1] if match else None
 
 
-def hcl_iterators(code: str, expressions: str, pairs: dict[int, int]) -> tuple[list[tuple[int, int, set[str]]], set[int]]:
-    """The iterator is visible in a for expression's result or a dynamic block's content."""
+def hcl_iterators(
+    code: str, blank: str, expressions: str, pairs: dict[int, int],
+) -> tuple[list[tuple[int, int, set[str]]], set[int], set[int]]:
+    """Dynamic iterators are visible in labels and content, as well as for-expression iterators in results."""
     scopes = []
     declarations = set()
+    dynamic_each_scopes = set()
     for pattern in (
         rf"[{{\[]\s*for\s+({HCL_IDENT})(?:\s*,\s*({HCL_IDENT}))?\s+in\b",
         rf'\bdynamic\s+(?:"[^"\n]*"|{HCL_IDENT})\s*\{{',
@@ -412,18 +419,26 @@ def hcl_iterators(code: str, expressions: str, pairs: dict[int, int]) -> tuple[l
                 continue
             if is_dynamic:
                 body_start = start + 1
-                body_blank = expressions[body_start:end]
+                body_blank = blank[body_start:end]
                 label = code[match.start():start].removeprefix("dynamic").strip().strip('"')
                 iterator = label
-                body_pairs = hcl_delimiters(body_blank)
-                iterator_attribute = re.compile(rf'(?m)^\s*iterator\s*=\s*({HCL_IDENT})[ \t]*(?=\n|$)')
-                for setting in iterator_attribute.finditer(body_blank):
-                    if not any(lo < setting.start(1) < hi for lo, hi in body_pairs.items()):
+                attributes = {key: (lo, hi) for key, lo, hi in hcl_attribute_spans(body_blank)}
+                if "iterator" in attributes:
+                    lo, hi = attributes["iterator"]
+                    setting = re.fullmatch(rf"\s*({HCL_IDENT})\s*", body_blank[lo:hi])
+                    if setting:
                         iterator = setting[1]
-                        declarations.add(body_start + setting.start(1))
+                        declarations.add(body_start + lo + setting.start(1))
+                if "for_each" not in attributes:
+                    continue
+                ranges = [attributes["labels"]] if "labels" in attributes else []
                 for header, start_content, end_content in hcl_block_spans(body_blank):
                     if header[1] == "content" and not header[2]:
-                        scopes.append((body_start + start_content, body_start + end_content, {iterator}))
+                        ranges.append((start_content, end_content))
+                for lo, hi in ranges:
+                    scopes.append((body_start + lo, body_start + hi, {iterator}))
+                    if iterator == "each":
+                        dynamic_each_scopes.add(body_start + lo)
                 continue
             declarations.update(match.start(group) for group in (1, 2) if match[group] is not None)
             offset = match.end()
@@ -453,7 +468,7 @@ def hcl_iterators(code: str, expressions: str, pairs: dict[int, int]) -> tuple[l
             template_scopes.append((pairs[directive.start() + 1] + 1, set(filter(None, directive.groups()))))
     if template_scopes:
         raise ValueError("unclosed HCL template for")
-    return scopes, declarations
+    return scopes, declarations, dynamic_each_scopes
 
 
 def hcl_colon_keys(expr: str, pairs: dict[int, int]) -> set[int]:
@@ -569,13 +584,24 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     failures.append(f"terraform: module.{name} omits required variable {variable!r} of {source}")
         for path, code, blank, expr in module.scanned:
             expression_pairs = hcl_delimiters(expr)
-            scopes, iterator_declarations = hcl_iterators(code, expr, expression_pairs)
+            scopes, iterator_declarations, dynamic_each_scopes = hcl_iterators(code, blank, expr, expression_pairs)
             literal_keys = hcl_colon_keys(expr, expression_pairs)
             resource_types = {item.split(".", 1)[0] for item in module.resources}
             reserved = HCL_RESERVED_ROOTS | resource_types | providers
             for lo, _, names in scopes:
-                for name in sorted(names & reserved):
+                shadowed = names & reserved
+                if lo in dynamic_each_scopes:
+                    shadowed.discard("each")
+                for name in sorted(shadowed):
                     failures.append(f"terraform: {where(path, expr, lo)} iterator shadows reserved root {name}")
+            # The repetition object belongs to a resource or module instance.
+            # Its own repetition expression is evaluated before instances exist.
+            for header, start_body, end_body in hcl_block_spans(blank):
+                if header[1] in {"resource", "data", "module"}:
+                    for key, lo, hi in hcl_attribute_spans(blank[start_body:end_body]):
+                        if key in {"count", "for_each"}:
+                            names = {"count" if key == "count" else "each"}
+                            scopes.extend(((start_body, start_body + lo, names), (start_body + hi, end_body, names)))
             headers = [(match.start(), match.end()) for match in BLOCK_HEADER.finditer(blank)]
             for match in re.finditer(rf"{HCL_IDENT}|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", expr):
                 start, end = match.span()
@@ -625,6 +651,8 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     data_name = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[suffix:])
                     if data_name and f"{name}.{data_name[1]}" not in module.data:
                         failures.append(f"terraform: {location} references undeclared data.{name}.{data_name[1]}")
+                elif kind in {"count", "each"}:
+                    failures.append(f"terraform: {location} references {kind}.{name} outside its repetition scope")
                 elif kind in providers:
                     continue
                 elif f"{kind}.{name}" not in module.resources:
@@ -784,7 +812,9 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
 
     network = blocks("modules/network/main.tf")
     kubernetes = blocks("modules/kubernetes/main.tf")
-    hsm = blocks("modules/hsm-pkcs11/main.tf")
+    hsm = [block for path, source in sorted(files.items())
+           if path.parent == root / "modules/hsm-pkcs11" and path.suffix == ".tf"
+           for block in hcl_blocks(*blank_hcl(source))]
     main = blocks("main.tf")
     cluster = hcl_blocks(*blank_hcl(named_block(kubernetes, "resource", "aws_eks_cluster", "this")))
     network_config = dict(hcl_attributes(named_block(cluster, "kubernetes_network_config")))
@@ -858,13 +888,38 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
             "var.witness_hsm_subnet_ids", "terraform: the witness HSM must use its dedicated subnets and client SG")
     witness = "aws_cloudhsm_v2_cluster.witness.security_group_id"
     client = "var.witness_pod_security_group_id"
-    rules = [dict(hcl_attributes(body)) for kind, labels, body in hsm
-             if kind == "resource" and labels[0] == "aws_security_group_rule"]
-    boundary = [(rule.get("type"), rule.get("security_group_id"), rule.get("source_security_group_id"))
-                for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}
-                and rule.get("protocol") == '"tcp"' and rule.get("from_port") == "2223" and rule.get("to_port") == "2225"]
-    require(set(boundary) == {('"egress"', client, witness), ('"ingress"', witness, client)} and
-            sum(1 for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}) == 2,
+    rules = []
+    for kind, labels, body in hsm:
+        if kind != "resource" or len(labels) != 2:
+            continue
+        resource_type, resource_name = labels
+        attributes = {key: compact_hcl(value) for key, value in hcl_attributes(body)}
+        if resource_type == "aws_security_group_rule":
+            rules.append((attributes.get("type", "").strip('"'), attributes.get("security_group_id"),
+                          attributes.get("source_security_group_id"), attributes.get("protocol"), attributes))
+        elif resource_type in {"aws_vpc_security_group_ingress_rule", "aws_vpc_security_group_egress_rule"}:
+            direction = resource_type.removeprefix("aws_vpc_security_group_").removesuffix("_rule")
+            rules.append((direction, attributes.get("security_group_id"), attributes.get("referenced_security_group_id"),
+                          attributes.get("ip_protocol"), attributes))
+        elif resource_type == "aws_security_group":
+            group = f"aws_security_group.{resource_name}.id"
+            for direction, labels, rule in hcl_blocks(*blank_hcl(body)):
+                if direction == "dynamic" and len(labels) == 1 and labels[0] in {"ingress", "egress"}:
+                    # Check both the collection and the generated rule for SG references.
+                    rules.append((labels[0], group, None, None, {"dynamic": re.sub(r"\s*\.\s*", ".", rule)}))
+                if direction in {"ingress", "egress"}:
+                    rules.append((direction, group, None, None,
+                                  {key: compact_hcl(value) for key, value in hcl_attributes(rule)}))
+            for direction in {"ingress", "egress"} & attributes.keys():
+                rules.append((direction, group, None, None, {direction: attributes[direction]}))
+    witness_ref = re.compile(rf"(?<![\w.-])(?:{re.escape(witness)}|{re.escape(client)})(?![\w.-])")
+    related = [rule for rule in rules if any(witness_ref.search(value) for value in rule[4].values())]
+    boundary = {(direction, group, peer) for direction, group, peer, protocol, attributes in related
+                if protocol == '"tcp"' and attributes.get("from_port") == "2223" and attributes.get("to_port") == "2225"
+                and all(attributes.get(key, "[]") in {"[]", "null"} for key in
+                        ("cidr_blocks", "ipv6_cidr_blocks", "prefix_list_ids", "cidr_ipv4", "cidr_ipv6", "prefix_list_id"))
+                and attributes.get("self", "false") in {"false", "null"}}
+    require(boundary == {("egress", client, witness), ("ingress", witness, client)} and len(related) == 2,
             "terraform: witness PKCS#11 rules must connect only the witness pod SG and the witness cluster SG")
     return failures
 
@@ -939,11 +994,18 @@ def check_terraform_references(findings: Findings) -> None:
             f"terraform reference mutation '{label}' was not reported",
         )
     for label, source, expected in [
+        ("count in a top-level output", 'output "invalid" { value = count.index }\n', "count.index"),
+        ("count in a non-counted resource", 'resource "aws_vpc" "invalid" { value = count.index }\n', "count.index"),
+        ("each in a resource without for_each", 'resource "aws_vpc" "invalid" { value = each.key }\n', "each.key"),
+        ("each in its own for_each", 'resource "aws_vpc" "invalid" { for_each = each.value }\n', "each.value"),
         ("iterator outside its for", 'locals { valid = [for item in [] : item.value] }\n'
          'output "escaped" { value = item.value }\n', "unresolved root or resource item.value"),
         ("wrong dynamic iterator", 'resource "aws_vpc" "fixture" {\n  dynamic "item" {\n'
          '    for_each = []\n    iterator = current\n    content { value = item.value }\n  }\n}\n',
          "unresolved root or resource item.value"),
+        ("dynamic labels iterator outside its block", 'resource "aws_vpc" "fixture" {\n  dynamic "item" {\n'
+         '    for_each = {}\n    labels = [item.key]\n    content {}\n  }\n  value = item.key\n}\n',
+         "unresolved root or resource item.key"),
         ("unknown hyphenated root", 'output "invalid" { value = a-var.vpc_cidr }\n', "a-var.vpc_cidr"),
         ("iterator shadowing var", 'locals { invalid = [for var in [] : var.vpc_cidr] }\n',
          "iterator shadows reserved root var"),
@@ -960,11 +1022,23 @@ locals {
   text = "%{for item in local.items}${replace("a.b", ".", item.value)}%{endfor}"
 }
 resource "aws_vpc" "fixture" {
+  for_each = {}
+  fixture = each.value
   dynamic "item" {
     for_each = local.items
     iterator = current
+    labels = [current.key]
     content { value = current.value }
   }
+  dynamic "other" {
+    for_each = local.items
+    iterator = each
+    content { value = each.value }
+  }
+}
+resource "terraform_data" "counted" {
+  count = 1
+  input = count.index
 }
 """
     failures = terraform_reference_failures(inject(network, "", valid_scopes), TERRAFORM.parent)
@@ -1039,6 +1113,35 @@ resource "aws_security_group_rule" "forbidden_witness_ingress" {
   cidr_blocks       = ["0.0.0.0/0"]
 }
 """
+    modern_rule = """
+resource "aws_vpc_security_group_ingress_rule" "forbidden_witness_ingress" {
+  from_port         = 2223
+  to_port           = 2225
+  ip_protocol       = "tcp"
+  security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id
+  cidr_ipv4         = "0.0.0.0/0"
+}
+"""
+    inline_rule = """
+resource "aws_security_group" "unreviewed" {
+  ingress {
+    from_port       = 2223
+    to_port         = 2225
+    protocol        = "tcp"
+    security_groups = [var.witness_pod_security_group_id]
+  }
+}
+"""
+    for label, source in (
+        ("legacy ingress", witness_ingress),
+        ("VPC ingress", modern_rule),
+        ("VPC egress", modern_rule.replace("ingress", "egress")),
+        ("inline ingress", inline_rule),
+        ("inline egress", inline_rule.replace("ingress", "egress")),
+    ):
+        variant = {**files, hsm.parent / "extra.tf": source}
+        findings.check(any("witness PKCS#11 rules" in error for error in infrastructure_failures(variant, TERRAFORM)),
+                       f"terraform extra.tf concealed forbidden witness {label}")
     for marker in ("END-OF", "КРАЙ"):
         heredoc = f'locals {{\n  fixture = <<{marker}\n/*\n{marker}\n}}\n'
         variant = inject(hsm, "", heredoc + witness_ingress)
@@ -1690,8 +1793,10 @@ RUNTIME_ENV_CONTRACT = (
 )
 ENV_READER = (
     r"(?:\b(?:env|environment)\s*\[|\b(?:env|environment)\.(?:get|getValue)\s*\(|"
-    r"\b(?:getenv|Getenv|LookupEnv|required|keyPair|decoded|publicKey)\s*\(|\bspkiPins\(\s*env\s*,)\s*"
+    r"\b(?:getenv|Getenv|LookupEnv|required|optional|keyPair|decoded|publicKey)\s*\(|"
+    r"\bspkiPins\(\s*env\s*,|\benv\.bindAddress\([^,\n]+,[^,\n]+,)\s*"
 )
+FRAMEWORK_ENV = re.compile(r"(?:SERVER_SSL_.*|SPRING_.*|JAVA_TOOL_OPTIONS)")
 
 
 def launcher_reads_env(name: str, source: str) -> bool:
@@ -1702,7 +1807,7 @@ def launcher_reads_env(name: str, source: str) -> bool:
         return True
     # Kotlin launchers also name configuration keys through local or class constants.
     for alias in re.findall(rf"\bval\s+(\w+)\s*=\s*{literal}", source):
-        if re.search(rf"{ENV_READER}{re.escape(alias)}\b", source):
+        if re.search(rf"{ENV_READER}{re.escape(alias)}\b|\b{re.escape(alias)}\s+!?in\s+environment\b", source):
             return True
     return False
 
@@ -1714,6 +1819,13 @@ def launcher_env_failures(values: dict) -> list[str]:
         names = set(config.get("requiredEnv") or [])
         if config.get("trustedProxyCidrsEnv"):
             names.add(config["trustedProxyCidrsEnv"])
+        # env and extraEnv also carry framework configuration (e.g. SERVER_SSL_*,
+        # SPRING_* and JAVA_TOOL_OPTIONS). The runtime-source contract covers BGOW keys.
+        names.update(name for name in (config.get("env") or {}) if name.startswith("BGOW_"))
+        names.update(entry["name"] for entry in (config.get("extraEnv") or [])
+                     if entry["name"].startswith("BGOW_"))
+        if service == "selfcare-portal" and (config.get("ingress") or {}).get("host"):
+            names.add("BGOW_SELFCARE_HOST")
         if not names:
             continue
         location = {
@@ -1734,6 +1846,8 @@ def launcher_env_failures(values: dict) -> list[str]:
             source = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
             source_texts.append(re.sub(r"(?m)^[ \t]*(?://|#)[^\n]*", "", source))
         for name in sorted(names):
+            if FRAMEWORK_ENV.fullmatch(name):
+                continue
             if any(launcher_reads_env(name, source) for source in source_texts):
                 continue
             # The read-only trust loader looks up a fixed prefix plus a literal key.
@@ -1771,12 +1885,16 @@ def check_readiness(findings: Findings, base: dict, production_only: dict, overr
     module_selection = OPS_KEYS_MODULE_SELECTION.read_text(encoding="utf-8")
     runtime_failures = runtime_env_failures(base, readme)
     findings.check(not runtime_failures, f"{runtime_failures}")
-    for values in (base, deep_merge(deep_merge(base, production_only), overrides)):
+    production = deep_merge(base, production_only)
+    for values in (base, production, deep_merge(production, overrides)):
         source_failures = launcher_env_failures(values)
         findings.check(not source_failures, f"{source_failures}")
-    for location, variable in (("trustedProxyCidrsEnv", "BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"),
-                               ("requiredEnv", "BGOW_INVENTED_LAUNCHER_SETTING")):
-        value = [variable] if location == "requiredEnv" else variable
+    for location, variable, value in (
+        ("trustedProxyCidrsEnv", "BGOW_SELFCARE_TRUSTED_PROXY_CIDRS", "BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"),
+        ("requiredEnv", "BGOW_INVENTED_LAUNCHER_SETTING", ["BGOW_INVENTED_LAUNCHER_SETTING"]),
+        ("env", "BGOW_SELFCARE_FAKE_UNUSED", {"BGOW_SELFCARE_FAKE_UNUSED": "fake"}),
+        ("extraEnv", "BGOW_SELFCARE_FAKE_EXTRA", [{"name": "BGOW_SELFCARE_FAKE_EXTRA", "value": "fake"}]),
+    ):
         variant = deep_merge(base, {"services": {"selfcare-portal": {location: value}}})
         findings.check(any(variable in failure for failure in launcher_env_failures(variant)),
                        f"invented selfcare {location} variable was not reported")
@@ -1816,11 +1934,97 @@ def check_readiness(findings: Findings, base: dict, production_only: dict, overr
         findings.check(bool(readiness_failures(*arguments)), f"readiness mutation '{label}' was not reported")
 
 
+def check_selfcare_entrypoint(findings: Findings) -> None:
+    """Run the launcher with a temporary nginx configuration and a stub executable."""
+    app = ROOT / "apps/selfcare-portal"
+    with tempfile.TemporaryDirectory(prefix="bgow-selfcare-") as scratch:
+        work = Path(scratch)
+        shutil.copyfile(app / "nginx.conf", work / "nginx.conf")
+        shutil.copyfile(ROOT / "services/wallet-provider/portal-nginx.conf", work / "selfcare.conf")
+        entrypoint = work / "entrypoint.sh"
+        entrypoint.write_text((app / "entrypoint.sh").read_text(encoding="utf-8")
+                              .replace("/etc/nginx/", f"{work}/").replace("/tmp/selfcare", f"{work}/run-selfcare"),
+                              encoding="utf-8")
+        fake_nginx = work / "nginx"
+        fake_nginx.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$BGOW_SELFCARE_TEST_ARGS"\n', encoding="utf-8")
+        fake_nginx.chmod(0o700)
+        args = work / "nginx-args"
+        config = work / "run-selfcare-nginx.conf"
+        env = {
+            "PATH": f"{work}:{os.defpath}", "BGOW_SELFCARE_TEST_ARGS": str(args),
+            "BGOW_SELFCARE_WALLET_PROVIDER_URL": "http://127.0.0.1:8080",
+        }
+        cases = (
+            (None, "selfcare.bg-open-wallet.test"),
+            ("selfcare.wallet.egov.bg", "selfcare.wallet.egov.bg"),
+            ("Selfcare.Wallet.Egov.Bg", "selfcare.wallet.egov.bg"),
+            ("", None), ("*.wallet.egov.bg", None), ("selfcare..wallet.egov.bg", None),
+            ("-selfcare.wallet.egov.bg", None), ("selfcare-.wallet.egov.bg", None),
+            ("selfcare.wallet.egov.bg:8080", None), ("selfcare.wallet.egov.bg\nother", None),
+            ("selfcare;return", None), ("a" * 64 + ".wallet.egov.bg", None),
+            (".".join(["a" * 63] * 4), None),
+        )
+        for configured, expected in cases:
+            args.unlink(missing_ok=True)
+            host_env = {} if configured is None else {"BGOW_SELFCARE_HOST": configured}
+            result = subprocess.run(["sh", str(entrypoint)], env={**env, **host_env}, text=True,
+                                    capture_output=True, check=False)
+            if expected is None:
+                findings.check(result.returncode != 0 and not args.exists() and "Invalid selfcare hostname" in result.stderr,
+                               f"selfcare launcher accepted malformed hostname {configured!r}")
+                continue
+            rendered = config.read_text(encoding="utf-8") if config.exists() else ""
+            pattern = expected.replace(".", "[.]")
+            findings.check(
+                result.returncode == 0 and args.exists()
+                and args.read_text(encoding="utf-8").splitlines() == ["-c", str(config), "-g", "daemon off;"]
+                and f"server_name {expected};" in rendered
+                and f'if ($http_host !~* "^{pattern}(:[0-9]+)?$") {{ return 421; }}' in rendered
+                and f"if ($host != {expected}) {{ return 421; }}" in rendered
+                and "__SELFCARE_HOST" not in rendered,
+                f"selfcare launcher did not render the nginx host allowlist for {configured!r}: {result.stderr}",
+            )
+
+
 # ----------------------------------------------------------- Helm guard mirror
 
 
 HELM_ENVIRONMENTS = ("production", "staging", "development", "synthetic", "test")
 PROXY_EXEMPT_SERVICES = ("trust-publication", "status-service", "rp-registry", "catalogue")
+HELM_RELEASE = "bgow"
+HELM_FULLNAME = re.compile(r'\{\{-?\s*include\s+"bg-open-wallet\.fullname"\s+\.\s*-?\}\}')
+HELM_RELEASE_NAME = re.compile(r"\{\{-?\s*\.Release\.Name\s*-?\}\}")
+HTTP_UPSTREAM = re.compile(r"https?://([a-z0-9.-]+)", re.IGNORECASE | re.ASCII)
+
+
+def upstream_guard_failures(values: dict, release: str, namespace: str) -> list[str]:
+    services = values.get("services") or {}
+    chart_name = values.get("nameOverride") or "bg-open-wallet"
+    fullname = values.get("fullnameOverride") or (release if chart_name in release else f"{release}-{chart_name}")
+    fullname = fullname[:63].removesuffix("-")
+    disabled_hosts = {}
+    for service, config in services.items():
+        if not config.get("enabled"):
+            for dns in (f"{fullname}-{service}"[:63].removesuffix("-"), f"{release}-{service}"):
+                qualified = f"{dns}.{namespace}"
+                for host in (dns, qualified, f"{qualified}.svc", f"{qualified}.svc.cluster.local"):
+                    disabled_hosts[host] = service
+    failures = []
+    for service, config in services.items():
+        if not config.get("enabled"):
+            continue
+        # The offline evaluator recognizes the chart's fullname interpolation.
+        # Helm evaluates all env templates before applying the same DNS test.
+        env = [HELM_RELEASE_NAME.sub(release, HELM_FULLNAME.sub(fullname, str(value)))
+               for value in (config.get("env") or {}).values()]
+        env.extend(str(entry["value"]) for entry in (config.get("extraEnv") or []) if "value" in entry)
+        for value in env:
+            upstream = HTTP_UPSTREAM.match(value.strip())
+            if upstream:
+                host = upstream[1].lower().removesuffix(".")
+                if host in disabled_hosts:
+                    failures.append(f"{service}: HTTP upstream {host} pointing to disabled Service {disabled_hosts[host]}")
+    return failures
 
 
 def is_placeholder_digest(digest: str) -> bool:
@@ -1852,7 +2056,7 @@ def image_failures(name: str, image: dict | None, production: bool) -> list[str]
 def render_guard_failures(values: dict) -> list[str]:
     """Python mirror of the chart's fail-closed guards (validateGlobal, validateHsmPolicy,
     imageRef, postgresHost, hsm-configmap, networkpolicy and storageclass)."""
-    failures: list[str] = []
+    failures = upstream_guard_failures(values, HELM_RELEASE, NAMESPACE)
     g = values.get("global") or {}
     environment = g.get("environment")
     if environment not in HELM_ENVIRONMENTS:
@@ -1868,7 +2072,7 @@ def render_guard_failures(values: dict) -> list[str]:
     ingress = g.get("ingress") or {}
     proxy_cidrs = ingress.get("trustedProxyCidrs") or []
     for cidr in proxy_cidrs:
-        if not IPV4_CIDR.match(str(cidr)):
+        if not IPV4_CIDR.fullmatch(str(cidr)):
             failures.append(f"trustedProxyCidrs entry {cidr!r} is not an IPv4 CIDR")
         if production and str(cidr).endswith("/0"):
             failures.append("trustedProxyCidrs trusts every address (/0)")
@@ -1887,10 +2091,17 @@ def render_guard_failures(values: dict) -> list[str]:
         svc_ingress = svc.get("ingress") or {}
         if svc.get("trustedProxyCidrsEnv") and ingress.get("enabled") and svc_ingress and svc_ingress.get("exposed") and not proxy_cidrs:
             failures.append(f"{name}: exposed with X-Forwarded-For resolution but trustedProxyCidrs is empty")
+        if name == "selfcare-portal":
+            env_names = set(svc.get("env") or {})
+            env_names.update(entry.get("name") for entry in (svc.get("extraEnv") or []))
+            for setting in ("BGOW_SELFCARE_HOST", "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR"):
+                if setting in env_names:
+                    failures.append(f"{name}: cannot override chart-managed {setting} in env or extraEnv")
         if name == "selfcare-portal" and ingress.get("enabled") and svc_ingress.get("exposed"):
             try:
-                selfcare_cidr = ipaddress.IPv4Network(ingress.get("selfcareTrustedProxyCidr") or "")
-                covers_ingress = selfcare_cidr.prefixlen > 0 and all(
+                configured_cidr = str(ingress.get("selfcareTrustedProxyCidr") or "")
+                selfcare_cidr = ipaddress.IPv4Network(configured_cidr)
+                covers_ingress = IPV4_CIDR.fullmatch(configured_cidr) and selfcare_cidr.prefixlen > 0 and all(
                     ipaddress.IPv4Network(cidr).subnet_of(selfcare_cidr) for cidr in proxy_cidrs
                 )
             except ValueError:
@@ -1980,7 +2191,7 @@ def render_guard_failures(values: dict) -> list[str]:
 
 
 def helm_template(helm: str, value_files: list[Path]) -> tuple[bool, str]:
-    command = [helm, "template", "bgow", str(CHART), "--namespace", NAMESPACE]
+    command = [helm, "template", HELM_RELEASE, str(CHART), "--namespace", NAMESPACE]
     for value_file in value_files:
         command += ["-f", str(value_file)]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -2033,6 +2244,9 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     group_body = helm_block(group_gate, "if $group")
     selector = helm_block(helpers, 'define "bg-open-wallet.selectorLabels"')
     pod_proxy = helm_block(pod, "if $svc.trustedProxyCidrsEnv")
+    selfcare_proxy = helm_block(pod_proxy, 'if eq $serviceName "selfcare-portal"')
+    inline_env = helm_block(pod, "range $name, $value := ($svc.env | default dict)")
+    extra_env = helm_block(pod, "with $svc.extraEnv")
     hsm_pod = helm_block(pod, "if $svc.hsmAccess", containing="- name: BGOW_HSM_MODE")
     hsm_egress = helm_block(network, "if $svc.hsmAccess")
     checks = {
@@ -2063,8 +2277,19 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             "        - name: {{ $svc.trustedProxyCidrsEnv }}\n" in pod_proxy
             and '          value: {{ join "," $proxyCidrs | quote }}' in pod_proxy
             and "($g.ingress | default dict).trustedProxyCidrs | default list" in pod_proxy
-            and "          value: {{ $cidr | quote }}" in helm_block(pod_proxy, 'if eq $serviceName "selfcare-portal"')
+            and "          value: {{ $cidr | quote }}" in selfcare_proxy
             and "$g.ingress.selfcareTrustedProxyCidr" in pod_proxy
+        ),
+        "selfcare ingress CIDR coverage": (
+            'include "bg-open-wallet.ipv4Network" $cidr' in selfcare_proxy
+            and 'include "bg-open-wallet.ipv4Network" $peer' in selfcare_proxy
+            and "covering the ingress peers" in helm_block(selfcare_proxy, "if or (lt $peerStart $start) (gt $peerEnd $end)")
+        ),
+        "disabled upstream guard": (
+            'define "bg-open-wallet.disabledServiceHosts"' in helpers
+            and 'pointing to disabled Service' in helm_block(helpers, 'define "bg-open-wallet.validateUpstream"')
+            and 'include "bg-open-wallet.validateUpstream"' in inline_env
+            and 'include "bg-open-wallet.validateUpstream"' in extra_env
         ),
         "pod SoftHSM denial": (
             re.search(
@@ -2093,6 +2318,10 @@ def check_helm_template_sources(findings: Findings) -> None:
         ("witness-security-group-policy.yaml", '      {{- include "bg-open-wallet.selectorLabels"',
          '      {{- include "bg-open-wallet.labels"', "witness SecurityGroupPolicy gate and nonempty selector"),
         ("_podtemplate.tpl", '        - name: {{ $svc.trustedProxyCidrsEnv }}', "        - name: NOT_READ", "proxy environment emission"),
+        ("_podtemplate.tpl", "(lt $peerStart $start) (gt $peerEnd $end)", "(lt $peerStart 0) (gt $peerEnd 0)",
+         "selfcare ingress CIDR coverage"),
+        ("_podtemplate.tpl", 'include "bg-open-wallet.validateUpstream"', 'include "bg-open-wallet.uncheckedUpstream"',
+         "disabled upstream guard"),
         ("_podtemplate.tpl", 'name: BGOW_HSM_FORBID_SOFTHSM\n          value: "true"',
          'name: BGOW_HSM_FORBID_SOFTHSM\n          value: "false"', "pod SoftHSM denial"),
         ("networkpolicy.yaml", ".Values.global.hsm.witness.clusterCidrs", ".Values.global.hsm.clusterCidrs", "witness HSM egress CIDRs"),
@@ -2132,13 +2361,32 @@ def check_render_guards(
     }}})
     db_ready_failures = render_guard_failures(db_ready)
     findings.check(not db_ready_failures, f"render: ready-wallet-provider baseline fails: {db_ready_failures}")
+    selfcare_ready = deep_merge(db_ready, {"services": {"selfcare-portal": {
+        "enabled": True, "productionReady": True,
+        "image": {"digest": "sha256:0fba129d446cb519b0259a7007fff0f9d3b5a55b3b988b32fe7fb0777ac16e44"},
+    }}})
+    selfcare_ready_failures = render_guard_failures(selfcare_ready)
+    findings.check(not selfcare_ready_failures, f"render: ready-selfcare baseline fails: {selfcare_ready_failures}")
+    selfcare_mutations = [
+        ("selfcare targets disabled wallet-provider",
+         mutated(["services", "wallet-provider", "enabled"], False, selfcare_ready), "pointing to disabled Service wallet-provider"),
+        ("literal extraEnv targets disabled wallet-provider", deep_merge(
+            production, {"services": {"operator-portal": {"extraEnv": [
+                {"name": "UPSTREAM", "value": "https://bgow-wallet-provider:8080"},
+            ]}}}), "pointing to disabled Service wallet-provider"),
+        ("selfcare disjoint CIDR", mutated(
+            ["global", "ingress", "selfcareTrustedProxyCidr"], "192.0.2.0/24", selfcare_ready), "covering the ingress peers"),
+        ("duplicated selfcare CIDR", deep_merge(selfcare_ready, {"services": {"selfcare-portal": {
+            "extraEnv": [{"name": "BGOW_SELFCARE_TRUSTED_INGRESS_CIDR", "value": "192.0.2.0/24"}],
+        }}}), "cannot override chart-managed BGOW_SELFCARE_TRUSTED_INGRESS_CIDR"),
+    ]
 
     mutations: list[tuple[str, dict]] = [
         ("empty service digest", mutated(["services", "transparency-service", "image", "digest"], "")),
         ("periodic placeholder digest", mutated(["services", "witness-service", "image", "digest"], "sha256:" + "ab" * 32)),
         ("filler placeholder digest", mutated(["services", "rp-registry", "image", "digest"], "sha256:deadbeef" + "1f2e3d4c" * 7)),
         ("run placeholder digest", mutated(["services", "trust-publication", "image", "digest"], "sha256:" + "7a91" + "0" * 12 + "c3d2" * 12)),
-        ("tagged repository", mutated(["services", "selfcare-portal", "image", "repository"], "selfcare-portal:latest")),
+        ("tagged repository", mutated(["services", "operator-portal", "image", "repository"], "operator-portal:latest")),
         ("empty HSM client digest", mutated(["global", "hsm", "client", "image", "digest"], "")),
         ("SoftHSM library", mutated(["global", "hsm", "libraryPath"], "/usr/lib/softhsm/libsofthsm2.so")),
         ("SoftHSM enabled", mutated(["global", "hsm", "softHsmEnabled"], True)),
@@ -2154,7 +2402,7 @@ def check_render_guards(
         ("mixed-case production environment", mutated(["global", "environment"], "Production")),
         ("unknown environment", mutated(["global", "environment"], "prod")),
         ("empty environment", mutated(["global", "environment"], "")),
-        ("selfcare comma-separated CIDRs", mutated(["global", "ingress", "selfcareTrustedProxyCidr"], "10.50.10.0/24,10.50.11.0/24")),
+        ("selfcare comma-separated CIDRs", mutated(["global", "ingress", "selfcareTrustedProxyCidr"], "10.50.10.0/24,10.50.11.0/24", selfcare_ready)),
         ("empty witness CIDRs", mutated(["global", "hsm", "witness", "clusterCidrs"], [])),
         ("empty HSM endpoints", mutated(["global", "hsm", "endpoints"], [])),
         ("empty trusted proxies", mutated(["global", "ingress", "trustedProxyCidrs"], [], db_ready)),
@@ -2164,18 +2412,22 @@ def check_render_guards(
         ("pending service enabled", mutated(["services", "pid-provider", "enabled"], True)),
         ("pending ops-keys enabled", mutated(["services", "ops-keys", "enabled"], True)),
         ("pending wallet-provider enabled", mutated(["services", "wallet-provider", "enabled"], True)),
+        ("pending selfcare enabled", mutated(["services", "selfcare-portal", "productionReady"], False, selfcare_ready)),
         ("second StatefulSet writer", mutated(["services", "transparency-service", "replicaCount"], 2)),
         ("witness on main cluster", mutated(["services", "witness-service", "hsmCluster"], "main")),
         ("PSA baseline", mutated(["global", "podSecurity", "enforce"], "baseline")),
     ]
     for label, variant in mutations:
         findings.check(bool(render_guard_failures(variant)), f"render mutation '{label}' did not fail closed")
+    for label, variant, expected in selfcare_mutations:
+        failures = render_guard_failures(variant)
+        findings.check(any(expected in failure for failure in failures), f"render mutation '{label}' produced {failures}")
     for digest in ("sha256:" + "0" * 64, "sha256:" + "deadbeef" * 8, "sha256:0123456789" + "a1b2" * 13 + "c3"):
         findings.check(is_placeholder_digest(digest), f"is_placeholder_digest missed {digest}")
 
-    if shutil.which("helm"):
+    if helm:
         for label, value_files in (("defaults", []), ("values-production + CI fixture", [PRODUCTION_VALUES, CI_FIXTURE])):
-            command = [shutil.which("helm") or "helm", "lint", str(CHART), "--namespace", NAMESPACE]
+            command = [helm, "lint", str(CHART), "--namespace", NAMESPACE]
             for value_file in value_files:
                 command += ["-f", str(value_file)]
             lint = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -2203,7 +2455,7 @@ def check_render_guards(
                 proxy = service.get("trustedProxyCidrsEnv")
                 if proxy:
                     ingress = production["global"]["ingress"]
-                    expected = ingress["selfcareTrustedProxyCidr"] if component == "selfcare-portal" else ",".join(ingress["trustedProxyCidrs"])
+                    expected = ",".join(ingress["trustedProxyCidrs"])
                     findings.check([item.get("value") for item in env if item.get("name") == proxy] == [expected],
                                    f"helm template: {component} does not emit exactly the launcher proxy variable")
                 if service.get("hsmAccess"):
@@ -2213,7 +2465,9 @@ def check_render_guards(
         findings.check(not ok, "helm template values-production without inputs rendered instead of failing closed")
         with tempfile.TemporaryDirectory() as scratch:
             preinstall = Path(scratch) / "witness-preinstall.yaml"
-            preinstall.write_text(yaml.safe_dump({"services": {"witness-service": {"enabled": False}}}), encoding="utf-8")
+            preinstall.write_text(yaml.safe_dump({"services": {
+                name: {"enabled": False} for name in ("witness-service", "transparency-service")
+            }}), encoding="utf-8")
             ok, output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE, preinstall])
             preinstall_docs = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc] if ok else []
             findings.check(
@@ -2226,11 +2480,29 @@ def check_render_guards(
             baseline_file.write_text(yaml.safe_dump(db_ready), encoding="utf-8")
             ok, error = helm_template(helm, [baseline_file])
             findings.check(ok, f"helm template ready-wallet-provider baseline failed: {error}")
+            baseline_file.write_text(yaml.safe_dump(selfcare_ready), encoding="utf-8")
+            ok, output = helm_template(helm, [baseline_file])
+            findings.check(ok, f"helm template ready-selfcare baseline failed: {output if not ok else ''}")
+            if ok:
+                selfcare = next(doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader)
+                                if doc and doc["kind"] == "Deployment"
+                                and doc["metadata"]["labels"]["app.kubernetes.io/component"] == "selfcare-portal")
+                env = selfcare["spec"]["template"]["spec"]["containers"][0]["env"]
+                for name, value in (
+                    ("BGOW_SELFCARE_HOST", "selfcare.wallet.egov.bg"),
+                    ("BGOW_SELFCARE_TRUSTED_INGRESS_CIDR", selfcare_ready["global"]["ingress"]["selfcareTrustedProxyCidr"]),
+                ):
+                    findings.check([item.get("value") for item in env if item.get("name") == name] == [value],
+                                   f"helm template: selfcare must emit {name}={value} exactly once")
             for label, variant in mutations:
                 variant_file = Path(scratch) / "variant.yaml"
                 variant_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
                 ok, _ = helm_template(helm, [variant_file])
                 findings.check(not ok, f"helm template mutation '{label}' rendered instead of failing closed")
+            for label, variant, expected in selfcare_mutations:
+                variant_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
+                ok, error = helm_template(helm, [variant_file])
+                findings.check(not ok and expected in error, f"helm template mutation '{label}' produced {error if not ok else 'a render'}")
         print("helm: lint, template render and negative mutations ran")
 
 
@@ -2336,6 +2608,7 @@ def main(argv: list[str] | None = None) -> int:
         ("platform-network-policies", lambda: check_platform_policies(findings, production)),
         ("production-fixture-network", lambda: check_fixture_network(findings, overrides)),
         ("readiness", lambda: check_readiness(findings, base, production_only, overrides)),
+        ("selfcare-entrypoint", lambda: check_selfcare_entrypoint(findings)),
         ("spring-tls", lambda: check_spring_tls(findings, production)),
         ("render-guards", lambda: check_render_guards(findings, base, production_only, overrides, helm)),
         ("android-demo", lambda: check_android_demo(findings)),

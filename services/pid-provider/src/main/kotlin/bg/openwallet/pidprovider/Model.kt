@@ -12,7 +12,13 @@ enum class FailureReason {
     MATCHING_SOURCE_NOT_ALLOWLISTED, MATCHING_REPLAY_MARKER_CONFLICT, MATCHING_STALE, MATCHING_SOURCE_UNAVAILABLE,
 }
 
-class ProtocolFailure(val reason: FailureReason) : RuntimeException(reason.name)
+open class ProtocolFailure(val reason: FailureReason) : RuntimeException(reason.name) {
+    internal open val errorCode: String? get() = null
+}
+
+internal class InsufficientKeyAssurance : ProtocolFailure(FailureReason.WRONG_BODY) {
+    override val errorCode = "INSUFFICIENT_KEY_ASSURANCE"
+}
 
 enum class PairState {
     CREATED, PROOFING_PENDING, SOURCE_PENDING, READY_TO_ISSUE, ISSUED_PENDING_ACTIVATION,

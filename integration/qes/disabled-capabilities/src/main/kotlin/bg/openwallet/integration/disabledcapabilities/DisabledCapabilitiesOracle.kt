@@ -1217,6 +1217,12 @@ internal object DisabledCapabilitiesOracle {
     private val qtspCompilerMain = "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
     private val qtspCompilerClasspath = "classpath = compilerClasspath"
     private val qtspTestClasspath = "classpath = files(testClasses, mainClasses, kotlinRuntime, componentRuntime)"
+    private val qtspSourceDeclarations = mapOf(
+        "componentRoot" to "val componentRoot = projectDir",
+        "mainSources" to """val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") }""",
+        "testSources" to """val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("**/*.kt") }""",
+    )
+
     private val qtspClasspathDeclarations = setOf(
         """val kotlinVersion = "2.3.20"""",
         """val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")""",
@@ -1332,6 +1338,19 @@ internal object DisabledCapabilitiesOracle {
         )
 
         val declarations = Regex("""\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)""").findAll(masked).toList()
+        for ((name, expected) in qtspSourceDeclarations) {
+            val declaration = declarations.singleOrNull { it.groupValues[1] == name }
+            prove(declaration != null, "QTSP_BUILD_SOURCE_DECLARATIONS_REFUSED $name")
+            val start = declaration!!.range.first
+            val end = stripped.indexOf('\n', start).let { if (it == -1) stripped.length else it }
+            // These declarations are top-level and end before the next val.
+            // A continuation on the next line could otherwise redirect the source roots.
+            prove(
+                stripped.substring(start, end).trimEnd() == expected &&
+                    masked.drop(end).trimStart().startsWith("val ") && atTopLevel(masked, start),
+                "QTSP_BUILD_SOURCE_DECLARATIONS_REFUSED $name",
+            )
+        }
         val declared = declarations.map { it.groupValues[1] }.toSet()
         val shadowing = declared.filter { it in qtspBuildReservedNames || it in qtspBuildVocabulary || qtspAccessorName.matches(it) }
         prove(shadowing.isEmpty(), "QTSP_BUILD_RESERVED_NAME_DECLARED actual=${shadowing.sorted()}")
@@ -1379,11 +1398,33 @@ internal object DisabledCapabilitiesOracle {
             """\bClass\s*\.\s*forName\b|(?:::|\.\&)\s*(?:project|evaluationDependsOn)\b""",
         RegexOption.IGNORE_CASE,
     )
+    private val qtspTaskDiscovery = Regex("""\bgetTasksByName\b""", RegexOption.IGNORE_CASE)
+    private val opsKeysTaskDiscoveryStart = Regex("""^val registeredCompiles = provider \{""", RegexOption.MULTILINE)
+
+    private fun atTopLevel(masked: String, offset: Int): Boolean {
+        val prefix = masked.substring(0, offset)
+        return prefix.count { it == '{' } == prefix.count { it == '}' }
+    }
+
+    private fun hasUnreviewedTaskDiscovery(relative: String, stripped: String, masked: String): Boolean {
+        val mentions = qtspTaskDiscovery.findAll(stripped).toList()
+        if (mentions.isEmpty()) return false
+        if (relative != "infra/key-management/build.gradle.kts" || mentions.size != 1) return true
+        val declaration = opsKeysTaskDiscoveryStart.findAll(masked).singleOrNull() ?: return true
+        val start = declaration.range.first
+        val body = qtspBlockBody(masked, declaration.range.last) ?: return true
+        if (!atTopLevel(masked, start) || mentions.single().range.first !in body) return true
+        // Pin the reviewed top-level provider, including the project-boundary filtering around the recursive call.
+        val reviewedBlock = stripped.substring(start, body.last + 2)
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(reviewedBlock.toByteArray())) !=
+            "6a6bc3c7a39cdb58676d1993b863f972b593bfe7bdd48eb73834726a6e692f38"
+    }
+
     private val qtspGradlePlainString = Regex("""(?:"[^"\\$\n]*"|'[^'\\$\n]*')""")
     private val reviewedNamedProjectCalls = setOf(
         """:svc-catalog|catalogueRuntime""", """:svc-catalog|catalogueTestFixtures""",
         """:svc-preg|providerRegistryRuntime""", """:svc-preg|providerRegistryTestFixtures""",
-        """:svc-status|membershipStatusRuntime""", """:svc-wp|componentRuntime""",
+        """:svc-status|membershipStatusRuntime""", """:svc-wp|componentRuntime""", """:svc-wp|databaseTestRuntime""",
     )
     private val namedProjectCall = Regex("""path\s*=\s*"([^"]+)"\s*,\s*configuration\s*=\s*"([^"]+)"""")
 
@@ -1392,7 +1433,9 @@ internal object DisabledCapabilitiesOracle {
         val stripped = code(raw, language)
         val masked = code(raw, language, maskStrings = true)
         val calls = mutableListOf<String>()
-        if (qtspGradleReflection.containsMatchIn(stripped.replace("`", ""))) calls += "project-enumeration-or-reflection"
+        if (qtspGradleReflection.containsMatchIn(stripped.replace("`", "")) ||
+            hasUnreviewedTaskDiscovery(relative, stripped, masked)
+        ) calls += "project-enumeration-or-reflection"
         // The out-of-scope demo init script performs one computed lookup over a fixed list.
         // Pin the reviewed script so neither the list nor the lookup can silently widen.
         val reviewedDemo = relative == "infra/demo-stack/build.init.gradle" &&
@@ -1490,8 +1533,7 @@ internal object DisabledCapabilitiesOracle {
         val dependencyViolations = mutableListOf<String>()
         val sourceViolations = mutableListOf<String>()
         val packageViolations = mutableListOf<String>()
-        val qtspPackage = Regex("""bg\.openwallet\.adapters\.qtsp(?:\.[\p{L}_][\p{L}\p{N}_]*)*""")
-        val declaredPackage = Regex("""\bpackage\s+([^\s;]+)""")
+        val declaredPackage = Regex("""\bpackage\s+([^\s;.]+(?:\s*\.\s*[^\s;.]+)*)""")
 
         Files.walkFileTree(repositoryRoot, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -1504,13 +1546,18 @@ internal object DisabledCapabilitiesOracle {
                 val fileName = file.fileName.toString()
                 val relative = relativeOf(file)
                 val segments = relative.split('/')
+                val isGradleFile = fileName.endsWith(".gradle.kts") || fileName.endsWith(".gradle")
                 if (relative.startsWith("adapters/qtsp/")) {
+                    if (isGradleFile && attrs.isSymbolicLink) dependencyViolations += "$relative:symlink"
+                    if (isGradleFile && attrs.isRegularFile) {
+                        dependencyViolations += qtspGradleCallViolations(relative, Files.readString(file), script = true)
+                    }
                     if (relative == "adapters/qtsp/src" || relative.startsWith("adapters/qtsp/src/")) {
                         if (attrs.isSymbolicLink) packageViolations += "$relative:symlink"
                         if (attrs.isRegularFile && (fileName.endsWith(".kt") || fileName.endsWith(".java"))) {
                             val masked = code(Files.readString(file), languageOf(fileName), maskStrings = true)
                             val packages = declaredPackage.findAll(normalizeQualifiedNames(masked)).map { it.groupValues[1] }.toList()
-                            if (packages.size != 1 || !qtspPackage.matches(packages.single())) packageViolations += relative
+                            if (packages.singleOrNull() != "bg.openwallet.adapters.qtsp") packageViolations += relative
                         }
                     }
                     return FileVisitResult.CONTINUE
@@ -1519,13 +1566,10 @@ internal object DisabledCapabilitiesOracle {
                     segments.contains("build-logic") || segments.contains("buildSrc")
                 if (attrs.isSymbolicLink) {
                     if (segments.contains("src") || buildLogic || relative == "adapters/qtsp") sourceViolations += "$relative:symlink"
-                    if (fileName.endsWith(".gradle.kts") || fileName.endsWith(".gradle")) {
-                        dependencyViolations += "$relative:symlink"
-                    }
+                    if (isGradleFile) dependencyViolations += "$relative:symlink"
                     return FileVisitResult.CONTINUE
                 }
                 if (!attrs.isRegularFile) return FileVisitResult.CONTINUE
-                val isGradleFile = fileName.endsWith(".gradle.kts") || fileName.endsWith(".gradle")
                 val isVersionsToml = fileName.endsWith(".versions.toml")
                 val isBuildLogicSource = buildLogic && sourceSuffixes.any(fileName::endsWith)
                 if (relative == "settings.gradle.kts") {

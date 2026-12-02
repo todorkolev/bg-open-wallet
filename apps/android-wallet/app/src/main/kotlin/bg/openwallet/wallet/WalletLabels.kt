@@ -97,6 +97,7 @@ internal fun FullIssue.label(): Int = when (this) {
     LiveIssue.SERVICE_UNAVAILABLE -> R.string.connection_service_unavailable
     LiveIssue.TRUST_REQUIRED -> R.string.connection_trust_required
     LiveIssue.AUTHORIZATION_REQUIRED -> R.string.connection_authorization_required
+    LiveIssue.INSUFFICIENT_KEY_ASSURANCE -> R.string.connection_insufficient_key_assurance
     LiveIssue.FLOW_UNAVAILABLE -> R.string.connection_flow_unavailable
     LiveIssue.REQUEST_REFUSED, LiveIssue.MALFORMED_RESPONSE -> R.string.connection_service_refused
 }

@@ -18,10 +18,12 @@ enum class PidKeyAssurance(val wireValue: String) {
         node != null && node.isArray && node.size() == 1 && node[0] is StringNode &&
             entries.any { it.ordinal >= ordinal && it.wireValue == node[0].asString() }
 
+    internal fun acceptedWireValues(): List<String> = entries.drop(ordinal).map { it.wireValue }
+
     companion object {
         internal fun configured(value: String?): PidKeyAssurance =
-            if (value == null) HIGH else entries.singleOrNull { it.wireValue == value.trim() }
-                ?: error("Invalid BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE")
+            if (value == null) HIGH else entries.singleOrNull { it.wireValue == value.trim() || it.name == value.trim().uppercase() }
+                ?: error("Invalid PID minimum key assurance")
     }
 }
 
@@ -32,6 +34,8 @@ internal class PidCertificateVerifier(
     private val clock: Clock,
     private val attestationProfile: AttestationProfile,
     private val replaySeen: (ReplayReservation) -> Boolean,
+    private val publicOrigin: String = CanonicalPidProfile.credentialIssuer,
+    private val minimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
 ) {
     data class VerifiedWia(val key: PublicJwk, val artifactExpiresAt: Instant, val validUntil: Instant)
     data class AttestationValidity(val artifactExpiresAt: Instant, val validUntil: Instant)
@@ -57,7 +61,7 @@ internal class PidCertificateVerifier(
         if (key.crv != "P-256" || key.thumbprint() != dedicatedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         Jose.verify(jws, key.publicKey())
         Jose.exact(jws.payload, CanonicalPidProfile.poaDpopPayloadFields, FailureReason.WRONG_BODY)
-        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.authorizationServerIssuer ||
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != publicOrigin ||
             jws.payload["htm"].requireText(FailureReason.WRONG_ENDPOINT) != "POST" ||
             jws.payload["htu"].requireText(FailureReason.WRONG_ENDPOINT) != endpoint) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
@@ -151,10 +155,13 @@ internal class PidCertificateVerifier(
         signerDeadline: Instant,
         minimumAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
     ): AttestationValidity {
+        val claims = listOf(payload["key_storage"], payload["user_authentication"])
         if (payload["certification"].requireText(FailureReason.WRONG_BODY) != attestationProfile.keyCertificationUri ||
-            !minimumAssurance.accepts(payload["key_storage"]) ||
-            !minimumAssurance.accepts(payload["user_authentication"])) {
+            claims.any { !PidKeyAssurance.BASIC.accepts(it) }) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (claims.any { !minimumAssurance.accepts(it) }) {
+            throw InsufficientKeyAssurance()
         }
         val issued = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val expires = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
@@ -171,7 +178,7 @@ internal class PidCertificateVerifier(
         Jose.exact(jws.payload, setOf("aud", "iat", "iss", "jti"), FailureReason.WRONG_BODY)
         if (jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.wiaPopType ||
             jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256") throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.authorizationServerIssuer ||
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != publicOrigin ||
             jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
@@ -225,7 +232,7 @@ internal class PidCertificateVerifier(
         Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
         if (jws.header["alg"].requireText(FailureReason.WRONG_HEADER) != "ES256" ||
             jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.credentialProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != publicOrigin) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val proofJwk = try {
             PublicJwk.from(jws.header["jwk"])
         } catch (_: IllegalArgumentException) {
@@ -245,7 +252,7 @@ internal class PidCertificateVerifier(
         if (ka.header["alg"].requireText(FailureReason.WRONG_HEADER) !in setOf("ES256", "ES384", "ES512") ||
             ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
-        val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
+        val validity = verifyKaProfile(ka.payload, runId, signerDeadline, minimumKeyAssurance)
         val attestedKey = if (ka.payload["attested_keys"].isArray && ka.payload["attested_keys"].size() == 1) {
             try {
                 PublicJwk.from(ka.payload["attested_keys"][0])
@@ -295,7 +302,7 @@ internal class PidCertificateVerifier(
                 jws.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalPidProfile.credentialProofType) {
                 throw ProtocolFailure(FailureReason.WRONG_HEADER)
             }
-            if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalPidProfile.credentialIssuer) {
+            if (jws.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != publicOrigin) {
                 throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
             }
             val proofJwk = try {
@@ -366,7 +373,9 @@ internal class PidCertificateVerifier(
         if (attestedJwks != parsedKeys) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        if (ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) != batchNonce) {
+        val nonce = checkNotNull(batchNonce)
+        val binding = ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
+        if (binding != nonce && ('.' !in nonce || binding != "sha256:${sha256B64(nonce)}")) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
         return VerifiedBatchCredentialProofs(
@@ -415,7 +424,7 @@ internal class PidCertificateVerifier(
         val cnf = token.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(cnf, setOf("jkt"), FailureReason.WRONG_BODY)
         if (!audience.isArray || (0 until audience.size()).map { audience[it].requireText(FailureReason.WRONG_BODY) } != listOf("SVC-ATTEST", "SVC-PID") ||
-            token.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.authorizationServerIssuer ||
+            token.payload["iss"].requireText(FailureReason.WRONG_BODY) != publicOrigin ||
             token.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.poaProfileId ||
             token.payload["run_id"].requireText(FailureReason.WRONG_BODY) != transaction.runId ||
             token.payload["epoch_id"].requireText(FailureReason.WRONG_BODY) != transaction.poaEpoch.toString() ||

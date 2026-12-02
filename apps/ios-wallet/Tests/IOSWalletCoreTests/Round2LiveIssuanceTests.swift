@@ -60,6 +60,11 @@ private actor IssuerFixture: WalletHTTPTransport {
     private(set) var paths: [String] = []
     private(set) var proofCount = 0
     private var batches = 0
+    private var advertiseMobileNonce = true
+    private var pidNonceEndpoint: String?
+    private var pidNonce: String?
+    private var advertisedPIDBatchSize: Int?
+    private var rejectKeyAssurance = false
 
     init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false) throws {
         self.domains = domains
@@ -73,6 +78,22 @@ private actor IssuerFixture: WalletHTTPTransport {
 
     func set(_ tamper: Tamper) { self.tamper = tamper }
 
+    func configurePIDNonce(mobile: Bool, endpoint: String? = nil, batchSize: Int? = nil) {
+        advertiseMobileNonce = mobile
+        pidNonceEndpoint = endpoint
+        advertisedPIDBatchSize = batchSize
+    }
+
+    func signPIDNonce(padding: Int) throws -> Int {
+        let token = try jwt(["alg": "ES256"], ["jti": String(repeating: "a", count: padding)]) {
+            try WalletECDSA.signRaw($0, with: mdoc.key)
+        }
+        pidNonce = token
+        return token.utf8.count
+    }
+
+    func requireHigherKeyAssurance() { rejectKeyAssurance = true }
+
     func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
         guard let url = request.url, let host = url.host else { throw WalletIssue.liveUnavailable }
         let path = url.path
@@ -80,9 +101,20 @@ private actor IssuerFixture: WalletHTTPTransport {
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, path) {
         case (pidHost, "/.well-known/openid-credential-issuer"):
-            return ok(["credential_issuer": pidIssuer])
-        case (pidHost, "/openid4vci/\(fixtureRunID)/nonce"):
-            return ok(["c_nonce": "nonce-\(paths.count)"])
+            var metadata: [String: Any] = ["credential_issuer": pidIssuer,
+                                            "nonce_endpoint": pidIssuer + "/advertised/nonce"]
+            if advertiseMobileNonce {
+                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidIssuer + "/advertised/mobile-nonce"
+            } else if let pidNonceEndpoint {
+                metadata["nonce_endpoint"] = pidNonceEndpoint
+            }
+            if let advertisedPIDBatchSize {
+                metadata["batch_credential_issuance"] = ["batch_size": advertisedPIDBatchSize]
+            }
+            return ok(metadata)
+        case (pidHost, "/advertised/mobile-nonce"), (pidHost, "/advertised/nonce"):
+            guard request.httpMethod == "POST", request.httpBody?.isEmpty == true else { throw WalletIssue.invalidSignature }
+            return ok(["c_nonce": pidNonce ?? "nonce-\(paths.count)"])
         case (attestHost, extendedNoncePath):
             guard request.httpMethod == "POST", request.httpBody?.isEmpty == true,
                   request.value(forHTTPHeaderField: "Content-Type") == nil,
@@ -90,7 +122,11 @@ private actor IssuerFixture: WalletHTTPTransport {
             else { throw WalletIssue.invalidSignature }
             return ok(["c_nonce": "nonce-\(paths.count)"])
         case (pidHost, "/openid4vci/\(fixtureRunID)/pid-batch-credential"):
-            return ok(try pidBatch(request, nonce: lastNonce()))
+            if rejectKeyAssurance {
+                return WalletHTTPResponse(status: 403, contentType: "application/json",
+                                          body: json(["error": "INSUFFICIENT_KEY_ASSURANCE"]))
+            }
+            return ok(try pidBatch(request, nonce: pidNonce ?? lastNonce()))
         case (attestHost, "/openid4vci/\(fixtureRunID)/extended-credential-configurations"):
             var metadata: [String: Any] = [
                 "credential_issuer": attestIssuer,
@@ -244,6 +280,86 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
         #expect(keys.deletedAliases.count == 3)
         #expect(await gateway.snapshot().documents.isEmpty)
     }
+}
+
+@Test func pidBatchPostsToAdvertisedMobileOrFallbackNonceAndHonorsIssuerBatchLimit() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let pool = PidBatchPool(lowWaterMark: 0)
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+    await fixture.configurePIDNonce(mobile: true, batchSize: 2)
+    #expect(try await gateway.issuePIDBatch(count: 12) == 2)
+    await fixture.configurePIDNonce(mobile: false)
+    #expect(try await gateway.issuePIDBatch(count: 1) == 1)
+    #expect(await fixture.paths.filter { $0.contains("/advertised/") } == [
+        "pid.bg-open-wallet.test/advertised/mobile-nonce", "pid.bg-open-wallet.test/advertised/nonce",
+    ])
+    #expect(keys.liveAliases.count == 3)
+}
+
+@Test func pidBatchRejectsCrossOriginOrInsecureNonceBeforeGeneratingKeys() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
+                              storage: MemoryWalletStorage(), roots: await fixture.roots)
+    for (mobile, endpoint) in [
+        (true, "https://foreign.example/nonce"), (false, "https://pid.bg-open-wallet.test:444/nonce"),
+        (false, "http://pid.bg-open-wallet.test/advertised/nonce"),
+    ] {
+        await fixture.configurePIDNonce(mobile: mobile, endpoint: endpoint)
+        await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.issuePIDBatch(count: 1) }
+    }
+    #expect(await fixture.paths == Array(repeating: "pid.bg-open-wallet.test/.well-known/openid-credential-issuer", count: 3))
+    #expect(keys.liveAliases.isEmpty)
+    #expect(keys.deletedAliases.isEmpty)
+}
+
+@Test func pidBatchRejectsInvalidCountsBeforeAnyRequestOrKeyGeneration() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
+                              storage: MemoryWalletStorage(), roots: await fixture.roots)
+    for count in [-1, 0, 13, Int.max] {
+        await #expect(throws: WalletIssue.invalidTransition) { try await gateway.issuePIDBatch(count: count) }
+    }
+    #expect(await fixture.paths.isEmpty)
+    #expect(keys.liveAliases.isEmpty)
+    #expect(keys.deletedAliases.isEmpty)
+}
+
+@Test func pidBatchAcceptsLongSignedNonceAndRejectsNonceAboveOneKilobyteBeforeGeneratingKeys() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
+                              storage: MemoryWalletStorage(), roots: await fixture.roots)
+    #expect(try await fixture.signPIDNonce(padding: 360) == 602)
+    #expect(try await gateway.issuePIDBatch(count: 1) == 1)
+    #expect(try await fixture.signPIDNonce(padding: 677) == 1_024)
+    #expect(try await gateway.issuePIDBatch(count: 1) == 1)
+    let aliases = keys.liveAliases
+    #expect(try await fixture.signPIDNonce(padding: 690) > 1_024)
+    await #expect(throws: WalletContractError.rejected("c_nonce length is out of range")) {
+        try await gateway.issuePIDBatch(count: 1)
+    }
+    #expect(keys.liveAliases == aliases)
+    #expect(keys.deletedAliases.isEmpty)
+    #expect(await fixture.proofCount == 2)
+}
+
+@Test func issuerKeyAssuranceRefusalIsShownAndDestroysOnlyFreshKeysWithoutRetry() async throws {
+    let fixture = try IssuerFixture()
+    await fixture.requireHigherKeyAssurance()
+    let keys = MemoryCredentialKeys()
+    _ = try keys.generate(alias: "existing")
+    let pool = PidBatchPool(lowWaterMark: 0)
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+    await #expect(throws: LiveWalletError.insufficientKeyAssurance) { try await gateway.beginPID(.standard) }
+    let code = WalletIssuePresentation.code(for: LiveWalletError.insufficientKeyAssurance)
+    #expect(WalletIssuePresentation.localizationKey(for: code) == "error.LIVE_INSUFFICIENT_KEY_ASSURANCE")
+    #expect(keys.liveAliases == ["existing"])
+    #expect(keys.deletedAliases.count == LiveWalletHTTPGateway.defaultPIDBatch)
+    #expect(await fixture.paths.filter { $0.hasSuffix("/pid-batch-credential") }.count == 1)
+    #expect(pool.remainingCount == 0)
 }
 
 @Test func round2MdlAndEhicAreVerifiedStoredEncryptedAndReportedBySnapshot() async throws {

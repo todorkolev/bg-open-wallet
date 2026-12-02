@@ -12,10 +12,13 @@ import java.time.Instant
 
 internal enum class BatchPhase { PREPARED, ASSOCIATED, COMMITTED, TERMINAL }
 
+internal enum class NoncePurpose { POA, EXTENDED }
+
 internal data class NonceState(
     val value: String, val issuedAt: Instant, val expiresAt: Instant, var requestDigest: String? = null,
     /** Normalized admission bucket (exact IPv4 or IPv6 /64) that requested this nonce, if known. */
     val source: String? = null,
+    val purpose: NoncePurpose = NoncePurpose.POA,
 )
 
 /**
@@ -108,7 +111,9 @@ internal fun maxNoncesPerSourceFromEnvironment(value: String?): Int {
     }
 }
 
-internal data class AllocationIntent(val grantJti: String, val requestDigest: String, val associationId: String)
+internal data class AllocationIntent(
+    val grantJti: String, val requestDigest: String, val associationId: String, val batchValidUntil: Instant?,
+)
 
 internal data class BatchRecord(
     val bindingDigest: String,
@@ -188,10 +193,19 @@ internal class AttestationStateStore(
 
     @Synchronized fun nonce(value: String): NonceState? = nonces[value]?.copy()
 
-    /** Read-only precondition: the nonce exists, is unexpired and has not been consumed or bound. */
-    @Synchronized fun requireConsumableNonce(value: String, now: Instant) {
+    @Synchronized fun releaseUnusedNonce(value: String) {
+        if (nonces[value]?.let { it.requestDigest == null } != true) return
+        val staged = LinkedHashMap(nonces).apply { remove(value) }
+        persist(nonceRows = staged.values)
+        nonces.remove(value)
+    }
+
+    /** Read-only precondition: the nonce is available and belongs to the requested issuance flow. */
+    @Synchronized fun requireConsumableNonce(value: String, now: Instant, purpose: NoncePurpose) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (state.requestDigest != null || !now.isBefore(state.expiresAt)) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.purpose != purpose || state.requestDigest != null || !now.isBefore(state.expiresAt)) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
     }
 
     /** Read-only precondition: the DPoP proof identifier has not been reserved by a live entry. */
@@ -208,6 +222,7 @@ internal class AttestationStateStore(
 
     @Synchronized fun bindNonce(value: String, requestDigest: String) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.purpose != NoncePurpose.POA) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         if (state.requestDigest == requestDigest) return
         if (state.requestDigest != null) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         val updated = state.copy(requestDigest = requestDigest)
@@ -216,12 +231,9 @@ internal class AttestationStateStore(
         nonces[value] = updated
     }
 
-    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant) {
-        val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (state.requestDigest != null || !now.isBefore(state.expiresAt)) {
-            throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        }
-        val consumed = state.copy(requestDigest = "CONSUMED")
+    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant, purpose: NoncePurpose) {
+        requireConsumableNonce(value, now, purpose)
+        val consumed = nonces.getValue(value).copy(requestDigest = "CONSUMED")
         val staged = LinkedHashMap(nonces).apply { put(value, consumed) }
         persist(nonceRows = staged.values)
         nonces[value] = consumed
@@ -247,7 +259,7 @@ internal class AttestationStateStore(
         nonceValue: String, now: Instant,
     ) {
         requireUnreservedDpop(dpopJkt, dpopJti, now)
-        requireConsumableNonce(nonceValue, now)
+        requireConsumableNonce(nonceValue, now, NoncePurpose.EXTENDED)
         requireUnusedExtendedToken(tokenJti, now)
         if (!now.isBefore(tokenExpiresAt) || !now.isBefore(dpopExpiresAt)) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val tokens = extendedTokenUses.filterTo(linkedMapOf()) { now.isBefore(it.value) }
@@ -269,8 +281,9 @@ internal class AttestationStateStore(
 
     @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent {
         val existing = allocationIntents[intent.grantJti]
-        if (existing != null && existing != intent) throw ProtocolFailure(FailureReason.CONFLICT)
+        if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         if (existing == null) {
+            checkNotNull(intent.batchValidUntil)
             val copied = intent.copy()
             val staged = LinkedHashMap(allocationIntents).apply { put(copied.grantJti, copied) }
             persist(allocationIntentRows = staged.values)
@@ -407,16 +420,26 @@ internal class AttestationStateStore(
         val root = JSON.readTree(bytes.copyOf()) as? ObjectNode ?: error("invalid attestation state")
         Jcs.requireExact(bytes, root)
         root["nonces"].forEach { row ->
-            val nonce = NonceState(row["value"].asString(), instant(row["issued_at"]), instant(row["expires_at"]),
-                row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString(),
-                row["source"]?.takeUnless(JsonNodeNull::isNull)?.asString())
+            val value = row["value"].asString()
+            val requestDigest = row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString()
+            val purpose = row["purpose"]?.asString()?.let(NoncePurpose::valueOf) ?: when {
+                '.' in value || requestDigest == "CONSUMED" -> NoncePurpose.EXTENDED
+                requestDigest != null -> NoncePurpose.POA
+                // An outstanding opaque nonce from an earlier version could belong to either route.
+                else -> return@forEach
+            }
+            val nonce = NonceState(value, instant(row["issued_at"]), instant(row["expires_at"]), requestDigest,
+                row["source"]?.takeUnless(JsonNodeNull::isNull)?.asString(), purpose)
             nonces[nonce.value] = nonce
         }
         root["dpop_replay"].forEach { row -> dpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
         root["extended_token_uses"]?.forEach { row -> extendedTokenUses[row["jti"].asString()] = instant(row["expires_at"]) }
+        val allocationValidity = root["allocation_intent_validity"]
         root["allocation_intents"].forEach { row ->
-            val value = AllocationIntent(row["grant_jti"].asString(), row["request_digest"].asString(), row["association_id"].asString())
-            allocationIntents[value.grantJti] = value
+            val grantJti = row["grant_jti"].asString()
+            val value = AllocationIntent(grantJti, row["request_digest"].asString(),
+                row["association_id"].asString(), allocationValidity?.get(grantJti)?.let(::instant))
+            allocationIntents[grantJti] = value
         }
         root["invalid_nonce_epochs"].forEach { row -> invalidNonceEpochs[row["epoch_id"].asString()] = row["count"].asInt() }
         root["batches"].forEach { rawRow ->
@@ -464,7 +487,7 @@ internal class AttestationStateStore(
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         storedNonces.forEach { nonce ->
             val row = JSON.createObjectNode().put("expires_at", nonce.expiresAt.epochSecond).put("issued_at", nonce.issuedAt.epochSecond)
-                .put("request_digest", nonce.requestDigest)
+                .put("request_digest", nonce.requestDigest).put("purpose", nonce.purpose.name)
             nonce.source?.let { row.put("source", it) }
             nonceRows.add(row.put("value", nonce.value))
         }
@@ -476,10 +499,16 @@ internal class AttestationStateStore(
                 rows.add(JSON.createObjectNode().put("jti", jti).put("expires_at", expiry.epochSecond))
             }
         })
-        root.set("allocation_intents", JSON.createArrayNode().also { rows -> storedAllocationIntents.forEach { value ->
-            rows.add(JSON.createObjectNode().put("association_id", value.associationId).put("grant_jti", value.grantJti)
-                .put("request_digest", value.requestDigest))
-        } })
+        val allocationValidity = JSON.createObjectNode()
+        root.set("allocation_intents", JSON.createArrayNode().also { rows ->
+            storedAllocationIntents.forEach { intent ->
+                rows.add(JSON.createObjectNode().put("association_id", intent.associationId).put("grant_jti", intent.grantJti)
+                    .put("request_digest", intent.requestDigest))
+                intent.batchValidUntil?.let { allocationValidity.put(intent.grantJti, it.epochSecond) }
+            }
+        })
+        // Keep the canonical intent row shape and persist its expiry in the same atomic write.
+        root.set("allocation_intent_validity", allocationValidity)
         root.set("invalid_nonce_epochs", JSON.createArrayNode().also { rows -> storedInvalidNonceEpochs.forEach { (epochId, count) ->
             rows.add(JSON.createObjectNode().put("count", count).put("epoch_id", epochId))
         } })

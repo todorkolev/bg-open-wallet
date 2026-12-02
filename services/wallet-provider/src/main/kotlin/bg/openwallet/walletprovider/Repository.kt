@@ -10,6 +10,7 @@ import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.Executor
 
+internal const val MOBILE_TARGET_PREFIX = "mobile-credential-target-"
 internal const val FULL_MAX_ACTIVE_UNITS = 2
 internal const val DEFAULT_MAX_ACTIVE_BOOTSTRAPS = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES = 4096
@@ -107,6 +108,7 @@ class InMemoryWalletRepository internal constructor(
     private val processes = linkedMapOf<String, IssuanceProcess>()
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
     private val targetKeys = mutableSetOf<String>()
+    private val mobileHolderFingerprints = mutableSetOf<String>()
     private val cleanups = linkedMapOf<String, Pair<CleanupCommand, String>>()
     private val verifierProvisioning = mutableMapOf<Pair<String, String>, List<Instant>>()
     private val verifierFixtures = mutableMapOf<String, String>()
@@ -149,7 +151,7 @@ class InMemoryWalletRepository internal constructor(
                 attemptId in enrollments || enrollments.values.any {
                     it.credentialId == credential.credentialId || it.publicKey == credential.publicKey
                 } || units.values.any { unit -> unit.deviceKeys.values.any { it.publicKey == credential.publicKey } } ||
-                credential.publicKey.canonicalJson() in targetKeys
+                credential.publicKey.canonicalJson() in targetKeys || holderFingerprint(credential.publicKey) in mobileHolderFingerprints
             ) return@synchronized false
             enrollments[attemptId] = credential
             true
@@ -233,7 +235,7 @@ class InMemoryWalletRepository internal constructor(
         if (maximumActiveUnits == FULL_MAX_ACTIVE_UNITS) {
             val proposed = unit.deviceKeys.values.map { it.publicKey.canonicalJson() }
             val previous = units.values.flatMap { it.deviceKeys.values }.map { it.publicKey.canonicalJson() }
-            if (proposed.toSet().size != proposed.size || proposed.any { it in previous || it in targetKeys }) {
+            if (proposed.toSet().size != proposed.size || proposed.any { it in previous || it in targetKeys || fingerprint(it) in mobileHolderFingerprints }) {
                 throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
             }
         }
@@ -363,7 +365,7 @@ class InMemoryWalletRepository internal constructor(
                 .flatMap { it.deviceKeys.values }.map { it.publicKey.canonicalJson() }.toSet()
             if (canonicalKeys.any { it in otherUnitKeys }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         }
-        if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        if (canonicalKeys.any { it in targetKeys || fingerprint(it) in mobileHolderFingerprints }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         val stagedStatus = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
         val commit = build(processes[preparation.processId], object : WalletStatusReservations {
             override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int {
@@ -414,6 +416,7 @@ class InMemoryWalletRepository internal constructor(
         }
         if (enrolledKeys.values.any { newKey ->
                 newKey.publicKey.canonicalJson() in targetKeys ||
+                    holderFingerprint(newKey.publicKey) in mobileHolderFingerprints ||
                     enrollments.values.any { it.publicKey == newKey.publicKey } ||
                     units.values.any { other ->
                         other.unitHandle != unit.unitHandle && other.deviceKeys.values.any { it.publicKey == newKey.publicKey }
@@ -430,7 +433,10 @@ class InMemoryWalletRepository internal constructor(
         lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
         if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
         if (signedNonce != null) signedNonces[signedNonce.replayId] = signedNonce.expiresAt to true
-        if (enrolledKeys.isNotEmpty()) units[unit.unitHandle] = unit.copy(deviceKeys = unit.deviceKeys + enrolledKeys)
+        val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
+        if (activeKeys != unit.deviceKeys) units[unit.unitHandle] = unit.copy(deviceKeys = activeKeys)
+        mobileHolderFingerprints += enrolledKeys.values.filter { it.handle.startsWith(MOBILE_TARGET_PREFIX) }
+            .map { holderFingerprint(it.publicKey) }
         staged.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
         attestation.compact
     }
@@ -583,7 +589,7 @@ class JdbcWalletRepository internal constructor(
                 statement.setString(2, key.y)
                 statement.executeQuery().use { it.next() }
             }
-            if (isTargetKey || isDeviceKey) return@use false
+            if (isTargetKey || isDeviceKey || mobileHolderKeyUsed(connection, key)) return@use false
             val inserted = connection.prepareStatement(
                 """INSERT INTO wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count,origin)
                     VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
@@ -981,10 +987,13 @@ class JdbcWalletRepository internal constructor(
     ): IssuanceResult = connection().use { connection ->
         connection.autoCommit = false
         try {
+            lockRecoveryKeys(connection)
             if (fullSelfCareEnabled || preparation.enforceUnitKeyIsolation) {
-                lockRecoveryKeys(connection)
                 requireSeparateWalletKeys(connection, preparation.targetKeys)
                 requireKeysNotUsedByOtherUnits(connection, preparation.targetKeys, preparation.unit.unitHandle)
+            }
+            if (preparation.targetKeys.any { mobileHolderKeyUsed(connection, it.publicKey) }) {
+                throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             }
             val claimed = connection.prepareStatement(
                 """INSERT INTO wp_issuance_leg(process_id,issuance_kind,request_digest,state,invalidated)
@@ -1080,6 +1089,7 @@ class JdbcWalletRepository internal constructor(
         connection.autoCommit = false
         try {
             if (enrolledKeys.isNotEmpty()) lockRecoveryKeys(connection)
+            lifecycleStore?.lock(connection)
             val current = queryOne(connection, "SELECT * FROM wp_unit WHERE unit_handle=? FOR UPDATE", unit.unitHandle,
                 mapper = ::unit)
             if (current != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
@@ -1100,14 +1110,30 @@ class JdbcWalletRepository internal constructor(
             if (enrolledKeys.isNotEmpty()) {
                 requireSeparateWalletKeys(connection, enrolledKeys.values)
                 requireFreshUnitKeys(connection, enrolledKeys.values)
+                rememberMobileHolderKeys(connection, enrolledKeys.values.filter { it.handle.startsWith(MOBILE_TARGET_PREFIX) })
+            }
+            val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
+            if (activeKeys != unit.deviceKeys) {
                 connection.prepareStatement("UPDATE wp_unit SET device_keys=? WHERE unit_handle=?").use {
-                    it.setString(1, encodeKeys((unit.deviceKeys + enrolledKeys).values.toList()))
+                    it.setString(1, encodeKeys(activeKeys.values.toList()))
                     it.setString(2, unit.unitHandle)
                     check(it.executeUpdate() == 1)
                 }
             }
             val attestation = build(JdbcWalletStatusReservations(connection))
             lifecycleStore?.registerMobileAttestation(connection, unit.unitHandle, attestation)
+            if (attestation.kind == StatusIndexKind.WIA_CLIENT_STATUS) {
+                connection.prepareStatement(
+                    "INSERT INTO wp_mobile_wia_status(wia_digest,unit_handle,wia_status_uri,wia_status_index,wia_status_expires_at) VALUES (?,?,?,?,?)",
+                ).use {
+                    it.setString(1, fingerprint(attestation.compact))
+                    it.setString(2, unit.unitHandle)
+                    it.setString(3, attestation.status.uri)
+                    it.setInt(4, attestation.status.index)
+                    it.setString(5, attestation.status.expiresAt.toString())
+                    check(it.executeUpdate() == 1)
+                }
+            }
             connection.commit()
             attestation.compact
         } catch (failure: Exception) {
@@ -1329,7 +1355,8 @@ class JdbcWalletRepository internal constructor(
         if (keys.map { it.publicKey }.toSet().size != keys.size) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         requireKeysNotUsedByOtherUnits(connection, keys)
         for ((_, key) in keys) {
-            if (queryOne(connection, "SELECT 1 FROM wp_target_key WHERE public_jwk=?", key.canonicalJson()) { true } == true) {
+            if (queryOne(connection, "SELECT 1 FROM wp_target_key WHERE public_jwk=?", key.canonicalJson()) { true } == true ||
+                mobileHolderKeyUsed(connection, key)) {
                 throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
             }
         }
@@ -1349,11 +1376,27 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
-    private fun encodeKeys(keys: List<DeviceKey>): String = keys.joinToString(";") {
-        listOf(it.handle, it.publicKey.x, it.publicKey.y).joinToString(",")
+    private fun mobileHolderKeyUsed(connection: Connection, key: P256PublicJwk): Boolean =
+        queryOne(connection, "SELECT 1 FROM wp_mobile_holder_key_history WHERE fingerprint=?", holderFingerprint(key)) { true } == true
+
+    private fun rememberMobileHolderKeys(connection: Connection, keys: List<DeviceKey>) {
+        connection.prepareStatement("INSERT INTO wp_mobile_holder_key_history(fingerprint) VALUES (?) ON CONFLICT DO NOTHING").use {
+            for (key in keys) {
+                it.setString(1, holderFingerprint(key.publicKey))
+                if (it.executeUpdate() != 1) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+            }
+        }
     }
+
+    private fun encodeKeys(keys: List<DeviceKey>): String = keys.joinToString(";") {
+        val coordinates = listOf(it.handle, it.publicKey.x, it.publicKey.y)
+        (coordinates + listOfNotNull(it.expiresAt?.epochSecond?.toString())).joinToString(",")
+    }
+
     private fun decodeKeys(encoded: String): List<DeviceKey> = encoded.split(';').filter(String::isNotEmpty).map {
-        val fields = it.split(','); check(fields.size == 3); DeviceKey(fields[0], P256PublicJwk(fields[1], fields[2]))
+        val fields = it.split(',')
+        check(fields.size in 3..4)
+        DeviceKey(fields[0], P256PublicJwk(fields[1], fields[2]), fields.getOrNull(3)?.toLong()?.let(Instant::ofEpochSecond))
     }
     private fun <T> queryOne(
         connection: Connection,
@@ -1373,7 +1416,7 @@ class JdbcWalletRepository internal constructor(
         val requiredTables = setOf(
             "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_signed_issuer_nonce", "wp_status_index", "wp_issuance_process",
             "wp_issuance_leg", "wp_target_key", "wp_cleanup", "wp_lifecycle_state", "wp_lifecycle_outbox",
-            "wp_unit_session_challenge",
+            "wp_unit_session_challenge", "wp_mobile_holder_key_history", "wp_mobile_wia_status",
         )
     }
 
@@ -1385,3 +1428,10 @@ class JdbcWalletRepository internal constructor(
         val compactReceipt: String,
     )
 }
+
+private fun UnitRecord.activeDeviceKeys(now: Instant): Map<String, DeviceKey> =
+    deviceKeys.filterValues { it.expiresAt?.isAfter(now) != false }
+
+private fun fingerprint(value: String): String = Encoding.sha256Hex(value.toByteArray(Charsets.UTF_8))
+
+private fun holderFingerprint(key: P256PublicJwk): String = fingerprint(key.canonicalJson())

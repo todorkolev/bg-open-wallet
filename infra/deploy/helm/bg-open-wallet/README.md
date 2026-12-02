@@ -84,7 +84,8 @@ Platform variables are always set:
 | wallet-provider | **pending** | Deployment + HPA | OPS-KEYS (`BGOW_WP_OPS_KEYS_URL` -> the `ops-keys` Service, egress allowed on 8443); no HSM access. Pending: the current main calls an HTTP `/v1/sign` API, while `ops-keys` serves only the `BrokerMain` mutual-TLS binary RPC; and `ops-keys` itself is pending |
 | ops-keys | **pending** | **StatefulSet (1)** | the `BrokerMain` PKCS#11 broker; the only crypto user of the WUA/KA signer key domain (`hsm-slots.yaml` slot 2); mutual-TLS broker RPC on 8443, ingress only from wallet-provider, status-service and attestation-provider. Pending: see the prerequisites below |
 | trust-publication | ready | Deployment + HPA | none at runtime (verified read-only archive); publication signing is offline |
-| operator-portal, selfcare-portal | ready | Deployment + HPA | none |
+| operator-portal | ready | Deployment + HPA | none |
+| selfcare-portal | **pending** | Deployment + HPA | Requires a production-ready wallet-provider Service as its nginx upstream |
 | rp-registry | ready | **StatefulSet (1)** | remote HTTPS projection signer (`BGOW_RPREG_PROJECTION_SIGN_URI`) |
 | transparency-service | ready | **StatefulSet (1)** | none in the current main (forwards releases to the witness over mTLS); not exposed through the shared ingress (see below) |
 | witness-service | ready | **StatefulSet (1)** | none in the current main; bound to the **independent witness HSM cluster** |
@@ -149,6 +150,8 @@ scoped to its pods.
 
 Pending services are `enabled: false` in production, and `productionReady: false` makes
 rendering fail if one is enabled there. Staging may enable them for integration work.
+The chart rejects HTTP(S) upstreams that point to a disabled in-release Service.
+Selfcare sets its nginx host allowlist from `services.selfcare-portal.ingress.host`.
 
 ## Single-writer StatefulSets
 
@@ -179,9 +182,9 @@ these services horizontally: a second writer would fork the log.
   - `witness-service` uses `hsmCluster: witness`. Set `global.hsm.witness.clusterCidrs` to
     the witness ENI `/32`s from Terraform and `global.hsm.witness.podSecurityGroupId` to
     `witness_pod_security_group_id`. The chart's EKS SecurityGroupPolicy binds the dedicated
-    group to the witness pods. On a new release, install with `services.witness-service.enabled=false`
-    and the group ID populated so the policy exists before the first witness pod is admitted.
-    Enable the witness in the next Helm upgrade.
+    group to the witness pods. On a new release, install with `services.witness-service.enabled=false`,
+    `services.transparency-service.enabled=false` and the group ID populated so the policy exists
+    before the first witness pod is admitted. Enable both services in the next Helm upgrade.
     The node SG permits transport to the dedicated witness subnet CIDRs. CloudHSM ingress
     and witness pod egress require the paired witness security groups. [EKS Security Groups per Pod](https://docs.aws.amazon.com/eks/latest/best-practices/sgpp.html)
 - **`partitioned`** (Luna/Utimaco/Entrust). `slotListIndex = hsmSlots[].slotIndex`, which

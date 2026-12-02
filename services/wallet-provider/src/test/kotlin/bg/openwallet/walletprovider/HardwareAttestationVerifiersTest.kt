@@ -570,10 +570,11 @@ internal class PhysicalActivationFixture(now: Instant = verificationTime) {
         ))
     }
 
-    fun androidHolderAttestation(keys: List<KeyPair>, challenge: ByteArray): String = Json.objectOf(
+    fun androidHolderAttestation(keys: List<KeyPair>, challenge: ByteArray, strongBox: Boolean = false): String = Json.objectOf(
         "type" to Json.quote("android_key_attestation"),
         "certificate_chains" to keys.joinToString(",", "[", "]") { key ->
-            val description = androidDescription(expectedChallenge = challenge, hardwareAuth = explicit(504, integer(2)))
+            val level = if (strongBox) 2 else 1
+            val description = androidDescription(level = level, expectedChallenge = challenge, hardwareAuth = explicit(504, integer(2)))
             ca.android(description, attestedKey = key).joinToString(",", "[", "]") { Json.quote(it.base64()) }
         },
     )

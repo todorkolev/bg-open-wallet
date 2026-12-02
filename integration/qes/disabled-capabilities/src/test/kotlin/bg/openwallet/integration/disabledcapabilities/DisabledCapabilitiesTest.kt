@@ -662,6 +662,18 @@ private fun mutationLoadBearing() {
     val qtspBuildSource = Files.readString(ROOT.resolve("adapters/qtsp/build.gradle.kts"))
     DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource)
     for ((label, from, to) in listOf(
+        Triple("MAIN_SOURCES", "src/main/kotlin", "extra-src"),
+        Triple("TEST_SOURCES", "src/test/kotlin", "extra-test-src"),
+        Triple("COMPONENT_ROOT", "val componentRoot = projectDir", """val componentRoot = projectDir.resolve("../")"""),
+        Triple("COMPONENT_ROOT_CONTINUED", "val componentRoot = projectDir", "val componentRoot = projectDir\n    .resolve(\"../\")"),
+    )) {
+        val mutation = qtspBuildSource.replaceFirst(from, to)
+        checkThat(mutation != qtspBuildSource, "QTSP source directory mutation did not change $label")
+        expectRedWith("AC2_QTSP_BUILD_SOURCE_${label}_RED", "QTSP_BUILD_SOURCE_DECLARATIONS_REFUSED") {
+            DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
+        }
+    }
+    for ((label, from, to) in listOf(
         Triple("MISSING_MAINCLASS", """mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")""", ""),
         Triple("ARBITRARY_JAR", "classpath = compilerClasspath", """classpath = files("unreviewed.jar")"""),
         Triple("ARBITRARY_COMPILER_CLASSPATH", """files(fileTree(gradleLib) { include("*.jar") })""",
@@ -1018,7 +1030,7 @@ private fun mutationLoadBearing() {
         }
         DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
         DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
-        Files.writeString(adapters.resolve("qtsp/build.gradle.kts"), "plugins { base }\n")
+        Files.writeString(adapters.resolve("qtsp/build.gradle.kts"), qtspBuildSource)
         DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
         DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
         expectRed("AC2_QTSP_BUILD_ADDITION_RED") {
@@ -1086,6 +1098,8 @@ private fun mutationLoadBearing() {
         for ((filename, source) in listOf(
             "Spoofed.kt" to "package bg.openwallet.adapters.signing\nclass Spoofed\n",
             "Spoofed.java" to "package bg.openwallet.adapters./**/signing;\nclass Spoofed {}\n",
+            "ChildPackage.kt" to "package bg.openwallet.adapters.qtsp.hidden\nclass ChildPackage\n",
+            "QuotedChildPackage.kt" to "package bg.openwallet.adapters.qtsp . `hidden namespace`\nclass QuotedChildPackage\n",
             "DefaultPackage.kt" to "class DefaultPackage\n",
         )) {
             val spoofed = depRoot.resolve("adapters/qtsp/src/main/kotlin/$filename")
@@ -1100,6 +1114,7 @@ private fun mutationLoadBearing() {
             "VARIABLE_PROJECT" to """val path = ":svc-status"; project(path)""",
             "COMPUTED_RESOLVE" to """rootProject.file("adapters").resolve("q_tsp".replace("_", ""))""",
             "ENUMERATION" to """rootProject.childProjects""",
+            "RECURSIVE_TASK_DISCOVERY" to """rootProject.getTasksByName("compileKotlin", true)""",
             "FIND_PROJECT" to """rootProject.findProject(":svc-status")""",
             "REFLECTION" to """Class.forName("some.ClassName")""",
             "FILES" to """files("adapters/qtsp/build/classes/main")""",
@@ -1110,6 +1125,27 @@ private fun mutationLoadBearing() {
                 DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
             }
         }
+        val opsKeysBuild = depRoot.resolve("infra/key-management/build.gradle.kts")
+        Files.createDirectories(opsKeysBuild.parent)
+        val opsKeysBuildSource = Files.readString(ROOT.resolve("infra/key-management/build.gradle.kts"))
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+        Files.writeString(opsKeysBuild, opsKeysBuildSource)
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        for ((label, from, to) in listOf(
+            Triple("OUTSIDE_REVIEWED_BLOCK", "val registeredCompiles", "val movedCompiles"),
+            Triple("UNREVIEWED_QUERY", """getTasksByName("compileKotlin", true)""", """getTasksByName("check", true)"""),
+        )) {
+            val mutation = opsKeysBuildSource.replaceFirst(from, to)
+            checkThat(mutation != opsKeysBuildSource, "task discovery mutation did not change $label")
+            Files.writeString(opsKeysBuild, mutation)
+            expectRedWith(
+                "AC2_QTSP_TASK_DISCOVERY_${label}_RED",
+                "QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER actual=[infra/key-management/build.gradle.kts:project-enumeration-or-reflection]",
+            ) {
+                DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+            }
+        }
+        Files.delete(opsKeysBuild)
 
         Files.writeString(wpBuild, "dependencies { implementation(project(\":adp-qtsp\")) }\n")
         expectRed("AC2_QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER_RED") {

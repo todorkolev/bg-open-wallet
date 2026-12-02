@@ -110,14 +110,22 @@ internal class PoaInternalLifecycle(
         val digest = request.text("wia_sha256")
         require(digest.matches(Regex("[a-f0-9]{64}")))
         val row = walletDatabase.sql(
-            """SELECT wia_status_uri,wia_status_index,wia_status_expires_at FROM wp_issuance_process
-               WHERE wia_digest=:digest LIMIT 2""",
+            """SELECT wia_status_uri,wia_status_index,wia_status_expires_at,false AS revoked
+               FROM wp_issuance_process WHERE wia_digest=:digest
+               UNION ALL
+               SELECT m.wia_status_uri,m.wia_status_index,m.wia_status_expires_at,u.state='REVOKED' AS revoked
+               FROM wp_mobile_wia_status m JOIN wp_unit u ON u.unit_handle=m.unit_handle
+               WHERE m.wia_digest=:digest LIMIT 2""",
         ).bind("digest", digest).map { row, _ ->
             val uri = row.get("wia_status_uri", String::class.java)!!
             val idx = row.get("wia_status_index", Int::class.javaObjectType)!!
             val expiry = Instant.parse(row.get("wia_status_expires_at", String::class.java)!!)
             require(validUri(uri, "wia") && idx in 0 until STATUS_ENTRY_COUNT && now.isBefore(expiry))
-            JSON.createObjectNode().put("uri", uri).put("index", idx).put("expires_at", expiry.epochSecond)
+            if (row.get("revoked", Boolean::class.javaObjectType) == true) {
+                JSON.createObjectNode().put("status", "REVOKED")
+            } else {
+                JSON.createObjectNode().put("uri", uri).put("index", idx).put("expires_at", expiry.epochSecond)
+            }
         }.all().collectList().block().orEmpty().singleOrNull() ?: throw StatusRefusal(RefusalCode.AUTHORITY_UNAVAILABLE)
         return row
     }

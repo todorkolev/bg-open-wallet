@@ -255,3 +255,12 @@ internal fun ValidationReport.requireRevoked(label: String) = check(result == Va
     findings.any { it.code == FindingCode.REVOKED && it.observation == ValidationObservation.REVOKED }) {
     "$label must be reported REVOKED: $result $findings"
 }
+
+internal fun fixtureExtendedWiaStatus(run: String, expiresAt: Instant): StatusLifecycleCounterpart =
+    object : StatusLifecycleCounterpart by UnavailableStatusLifecycle {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus {
+            check(runId == run && wiaDigest.matches(Regex("[0-9a-f]{64}")))
+            return UpstreamStatus(CanonicalAttestationProfile.wiaStatusUriTemplate
+                .replace("{run_id}", runId).replace("{list_id}", "list-1"), 7, expiresAt)
+        }
+    }

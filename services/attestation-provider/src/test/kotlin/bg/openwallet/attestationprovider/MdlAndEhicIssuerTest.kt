@@ -694,7 +694,7 @@ internal fun buildAppDocumentSignerMaterial(now: Instant, runId: String): Pair<D
     ) to iaca
 }
 
-internal fun buildAppTlsMaterial(now: Instant): Pair<TlsServerMaterial, X509Certificate> {
+internal fun buildAppTlsMaterial(now: Instant, hostname: String = "attest.bg-open-wallet.test"): Pair<TlsServerMaterial, X509Certificate> {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = generateEcP256()
     val edgeKey = generateEcP256()
@@ -718,7 +718,7 @@ internal fun buildAppTlsMaterial(now: Instant): Pair<TlsServerMaterial, X509Cert
             addExtension(Extension.basicConstraints, true, BasicConstraints(false))
             addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
             addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth))
-            addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.dNSName, "attest.bg-open-wallet.test")))
+            addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.dNSName, hostname)))
             addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(edgeKey.public))
             addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(root))
         }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)),
@@ -840,7 +840,9 @@ private fun testMdlAndEhicHttp2EndpointsLoopback() {
         documentSigner = poaDocSigner,
         statePath = statePath,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaCerts.leafCert.publicKey.encoded)),
+        statusLifecycle = fixtureExtendedWiaStatus(runId, kaStatusExpiry),
         upstreamStatusResolver = UpstreamStatusResolver { _, _, _, _ -> kaStatusExpiry },
+        issuerNonceTokens = IssuerNonceTokens(generateEcP256()),
         minimumKeyAssurance = AttestationKeyAssurance.MODERATE,
         mdlSigner = mdlSignerMaterial,
         ehicSigner = ehicSignerMaterial,
@@ -881,7 +883,8 @@ private fun testMdlAndEhicHttp2EndpointsLoopback() {
                     .put("profile_id", CanonicalAttestationProfile.profileId)
                     .put("run_id", runId)
                     .put("scope", scope)
-                    .put("sub", subject),
+                    .put("sub", subject)
+                    .put("wia_sha256", "a".repeat(64)),
                 accessTokenSignerKey,
             )
 
@@ -899,13 +902,7 @@ private fun testMdlAndEhicHttp2EndpointsLoopback() {
                 key,
             )
 
-            val testRandom = SecureRandom()
-            fun fetchNonce(): String {
-                val paddedNonceReq = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, testRandom)
-                val paddedRes = app.service.nonce(paddedNonceReq)
-                val inner = BgowPad.decode(paddedRes, CanonicalAttestationProfile.nonceResponseBytes)
-                return JSON.readTree(inner)["c_nonce"].asString()
-            }
+            fun fetchNonce(): String = app.service.extendedNonce(app.extendedIssuerIdentifier, null)
 
             fun mintProofJwt(
                 holderKeyPair: KeyPair,

@@ -61,11 +61,13 @@ internal class AttestationService(
     private val minimumKeyAssurance: AttestationKeyAssurance = AttestationKeyAssurance.HIGH,
     private val issuerNonceTokens: IssuerNonceTokens? = null,
     private val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
+    private val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
 
     fun runId(): String = runId
+    fun authorizationServerIssuer(): String = pidIssuer
     fun extendedMinimumKeyAssurance(): AttestationKeyAssurance = extendedMinimumKeyAssurance
     fun nonceEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.nonceEndpointTemplate, runId)
     fun credentialEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.credentialEndpointTemplate, runId)
@@ -80,7 +82,7 @@ internal class AttestationService(
             "credential_signing_alg_values_supported" to listOf(-7), "doctype" to CanonicalAttestationProfile.docType,
             "format" to "mso_mdoc", "proof_types_supported" to linkedMapOf("attestation" to proof, "jwt" to proof),
             "scope" to CanonicalAttestationProfile.scope)
-        val body = linkedMapOf("authorization_servers" to listOf(CanonicalAttestationProfile.pidIssuer),
+        val body = linkedMapOf("authorization_servers" to listOf(pidIssuer),
             "batch_credential_issuance" to linkedMapOf("batch_size" to CanonicalAttestationProfile.metadataBatchSize),
             "credential_configurations_supported" to linkedMapOf(CanonicalAttestationProfile.configurationId to row),
             "credential_endpoint" to credentialEndpoint(), "credential_issuer" to CanonicalAttestationProfile.issuer,
@@ -97,17 +99,31 @@ internal class AttestationService(
 
     internal fun extendedNonce(issuer: String, source: String?): String {
         requireLive()
-        val nonce = createNonce(source, issuer)
-        issuerNonceTokens?.register(nonce, clock.instant())
+        val signer = issuerNonceTokens ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val nonce = createNonce(source, issuer to signer)
+        try {
+            signer.register(nonce, clock.instant())
+        } catch (failure: Exception) {
+            val interrupted = Thread.interrupted()
+            try {
+                store.releaseUnusedNonce(nonce)
+            } catch (secondary: Exception) {
+                failure.addSuppressed(secondary)
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+            throw failure
+        }
         return nonce
     }
 
-    private fun createNonce(source: String?, issuer: String? = null): String {
+    private fun createNonce(source: String?, signing: Pair<String, IssuerNonceTokens>? = null): String {
         val now = clock.instant()
         val expiry = now.plusSeconds(300)
         val id = randomB64(32, random)
-        val nonce = issuer?.let { issuerNonceTokens?.issue(it, id, now, expiry) } ?: id
-        store.createNonce(NonceState(nonce, now, expiry, source = source))
+        val nonce = signing?.let { (issuer, signer) -> signer.issue(issuer, id, now, expiry) } ?: id
+        val purpose = if (signing == null) NoncePurpose.POA else NoncePurpose.EXTENDED
+        store.createNonce(NonceState(nonce, now, expiry, source = source, purpose = purpose))
         return nonce
     }
 
@@ -153,7 +169,7 @@ internal class AttestationService(
         val existing = store.findByGrant(grant.jti)
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
         val nonceState = store.nonce(verified.nonce)
-        if (nonceState == null || !now.isBefore(nonceState.expiresAt)) {
+        if (nonceState == null || nonceState.purpose != NoncePurpose.POA || !now.isBefore(nonceState.expiresAt)) {
             terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
@@ -162,10 +178,11 @@ internal class AttestationService(
         store.bindNonce(verified.nonce, requestDigest)
 
         val generationId = (store.snapshot().maxOfOrNull(BatchRecord::generationId) ?: 0L) + 1L
-        val proposedAssociationId = store.allocationIntent(grant.jti)?.associationId ?: randomB64(16, random)
-        val associationId = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, proposedAssociationId)).associationId
-        val batchValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
+        val proposedValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
+        val intent = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil))
+        val associationId = intent.associationId
+        val batchValidUntil = intent.batchValidUntil ?: throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
@@ -292,15 +309,12 @@ internal class AttestationService(
         }
         store.requireUnreservedDpop(dpop.jkt, dpop.jti, now)
         val verifiedProof = verifySingleKeyProof(proofCompact, now, proofAudience)
-        store.requireConsumableNonce(verifiedProof.nonce, now)
+        store.requireConsumableNonce(verifiedProof.nonce, now, NoncePurpose.EXTENDED)
         store.requireUnusedExtendedToken(token.jti, now)
-        // Verify live KA status (and WIA status when bound on the access token) before consuming nonce / signing.
+        val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
+        validateUpstreamStatus(wiaStatus, "wia", now)
+        upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
-        if (token.wiaDigest != null) {
-            val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
-            validateUpstreamStatus(wiaStatus, "wia", now)
-            upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
-        }
         val authenticated = AuthenticatedExtendedCredential(
             subject = token.subject,
             accessTokenJti = token.jti,
@@ -316,7 +330,7 @@ internal class AttestationService(
             val commitAt = clock.instant()
             // Re-check first so a concurrent replay that raced the read-only checks never allocates anything.
             store.requireUnreservedDpop(dpop.jkt, dpop.jti, commitAt)
-            store.requireConsumableNonce(verifiedProof.nonce, commitAt)
+            store.requireConsumableNonce(verifiedProof.nonce, commitAt, NoncePurpose.EXTENDED)
             store.requireUnusedExtendedToken(token.jti, commitAt)
             reserved = reserve(subject, prepared)
             try {
@@ -346,7 +360,7 @@ internal class AttestationService(
         val epochId: String,
         val dpopJkt: String,
         val expiresAt: Instant,
-        val wiaDigest: String?,
+        val wiaDigest: String,
     )
     private data class VerifiedSingleKeyProof(
         val key: PublicJwk,
@@ -367,13 +381,8 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
         Jose.exact(jws.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_ATH)
-        val requiredClaims = setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id", "scope", "sub")
-        val presentedClaims = jws.payload.propertyNames().toSet()
-        if (!presentedClaims.containsAll(requiredClaims) ||
-            !presentedClaims.all { it in requiredClaims || it == "wia_sha256" }
-        ) {
-            throw ProtocolFailure(FailureReason.WRONG_ATH)
-        }
+        Jose.exact(jws.payload, setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id",
+            "scope", "sub", "wia_sha256"), FailureReason.WRONG_ATH)
         if (jws.header["typ"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.accessTokenType ||
             jws.header["kid"].requireText(FailureReason.WRONG_ATH) != deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenSigner)
         ) {
@@ -397,7 +406,7 @@ internal class AttestationService(
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_ATH)
         val epochId = jws.payload["epoch_id"].requireText(FailureReason.WRONG_ATH)
         if (!audienceAccepted ||
-            jws.payload["iss"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.pidIssuer ||
+            jws.payload["iss"].requireText(FailureReason.WRONG_ATH) != pidIssuer ||
             jws.payload["scope"].requireText(FailureReason.WRONG_ATH) != expectedScope ||
             jws.payload["profile_id"].requireText(FailureReason.WRONG_ATH) != CanonicalAttestationProfile.profileId ||
             jws.payload["run_id"].requireText(FailureReason.WRONG_ATH) != runId ||
@@ -405,7 +414,7 @@ internal class AttestationService(
         ) {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
-        val wiaDigest = jws.payload["wia_sha256"]?.requireText(FailureReason.WRONG_ATH)?.also {
+        val wiaDigest = jws.payload["wia_sha256"].requireText(FailureReason.WRONG_ATH).also {
             if (!it.matches(Regex("[0-9a-f]{64}"))) throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
         return VerifiedExtendedAccessToken(jti, subject, epochId, jkt, expiresAt, wiaDigest)
@@ -439,7 +448,8 @@ internal class AttestationService(
         val attestedKey = PublicJwk.from(keysNode[0]).also { it.publicKey() }
         if (attestedKey != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
-        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)) {
+        val binding = ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
+        if (binding != nonce && ('.' !in nonce || binding != "sha256:${sha256B64(nonce)}")) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
         val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
@@ -450,13 +460,13 @@ internal class AttestationService(
         ) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        if (!satisfiesKeyAssurance(ka.payload["key_storage"], extendedMinimumKeyAssurance) ||
-            !satisfiesKeyAssurance(ka.payload["user_authentication"], extendedMinimumKeyAssurance)
-        ) {
+        val assurances = listOf(ka.payload["key_storage"], ka.payload["user_authentication"])
+        if (ka.payload["certification"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.kaCertificationUri ||
+            assurances.any { !satisfiesKeyAssurance(it, AttestationKeyAssurance.BASIC) }) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        if (ka.payload["certification"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.kaCertificationUri) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (assurances.any { !satisfiesKeyAssurance(it, extendedMinimumKeyAssurance) }) {
+            throw InsufficientKeyAssurance()
         }
         val status = parseStatus(ka.payload["key_storage_status"], runId)
         if (!status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
@@ -492,7 +502,7 @@ internal class AttestationService(
         val cnf = jws.payload["cnf"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         Jose.exact(cnf, setOf("jkt"), FailureReason.WRONG_BODY)
         val jkt = cnf["jkt"].requireText(FailureReason.WRONG_BODY)
-        if (!audienceAccepted || jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.pidIssuer ||
+        if (!audienceAccepted || jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != pidIssuer ||
             jws.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.accessTokenScope ||
             jws.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.profileId ||
             jws.payload["run_id"].requireText(FailureReason.WRONG_BODY) != runId || jkt.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -516,7 +526,7 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
-        if (jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.pidIssuer ||
+        if (jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != pidIssuer ||
             jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != "SVC-ATTEST" ||
             jws.payload["domain"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.grantDomain ||
             jws.payload["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.profileId ||

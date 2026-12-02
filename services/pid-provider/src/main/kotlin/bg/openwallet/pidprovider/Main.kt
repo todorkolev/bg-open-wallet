@@ -134,6 +134,9 @@ class PidProviderApplication {
     ): PidIssuanceService {
         // B-C1: BGOW_PID_IDENTITY_MODE is validated on every composition, so EAUTH_REGIX with a missing
         // or malformed eAuth/RegiX configuration refuses to start before any request is admitted.
+        val publicOrigin = configuredPidPublicOrigin(environment)
+        val extendedScopes = ExtendedCredentialScope.parseEnabled(environment["BGOW_PID_EXTENDED_SCOPES"])
+        requireMobileNonceSigner(environment, extendedScopes, issuerNonceTokens)
         val identityMode = PidIdentityMode.fromEnvironment(environment)
         if (canonicalSource != null && identityMode != PidIdentityMode.SYNTHETIC) {
             error("an injected canonical PID source requires ${PidIdentityMode.ENVIRONMENT}=SYNTHETIC")
@@ -146,8 +149,7 @@ class PidProviderApplication {
                     lineage.lostUnitInvalidationProof)
             }
         }
-        // B-C2: optional SYNTHETIC_FULL_V1 extended scopes; unknown values refuse startup.
-        val extendedScopes = ExtendedCredentialScope.parseEnabled(environment["BGOW_PID_EXTENDED_SCOPES"])
+        val minimumAssurance = PidKeyAssurance.configured(environment["BGOW_PID_MIN_KEY_ASSURANCE"])
         val source = configuredPidSource(environment, runId, clock, nationalSource)
         return PidIssuanceService(runId, walletRoot, source, mdocIssuer, sdJwtIssuer, receiptKey, clock, store,
             attestationProfile, poaGrantKey = poaGrantKey, poaTokenKey = poaAccessTokenKey,
@@ -158,8 +160,9 @@ class PidProviderApplication {
             attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown,
             extendedScopes = extendedScopes, redirectUris = pidRedirectUris(environment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
             nationalBrowserSource = nationalSource as? EAuthRegiXPidSource, epochTerminalizationKey = epochTerminalizationKey,
-            issuerNonceTokens = issuerNonceTokens,
-            standaloneMinimumKeyAssurance = PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]))
+            issuerNonceTokens = issuerNonceTokens, publicOrigin = publicOrigin, minimumKeyAssurance = minimumAssurance,
+            standaloneMinimumKeyAssurance = environment["BGOW_PID_MIN_KEY_ASSURANCE"]?.let { minimumAssurance }
+                ?: PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]))
     }
 
     @Bean
@@ -310,4 +313,16 @@ internal fun syntheticCanonicalRecord(
 fun main(args: Array<String>) {
     PidIdentityMode.fromEnvironment(System.getenv())
     runApplication<PidProviderApplication>(*args)
+}
+
+internal fun requireMobileNonceSigner(
+    environment: Map<String, String>, scopes: Set<ExtendedCredentialScope>, signer: IssuerNonceTokens?,
+) {
+    val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
+    val mobileEnabled = environment["BGOW_PID_MOBILE_ISSUANCE_ENABLED"]?.trim()?.lowercase()?.let {
+        it.toBooleanStrictOrNull() ?: error("BGOW_PID_MOBILE_ISSUANCE_ENABLED must be true or false")
+    } ?: false
+    require(!production || (scopes.isEmpty() && !mobileEnabled) || signer != null) {
+        "Production mobile issuance requires BGOW_PID_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}"
+    }
 }

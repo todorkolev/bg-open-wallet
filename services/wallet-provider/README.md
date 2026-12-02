@@ -355,3 +355,31 @@ HTTP proxy peers. The default trusts no forwarding headers. A trusted proxy
 must overwrite the forwarded address, host and scheme with single values.
 Validate SNI and Host at the TLS edge and restrict access to the upstream
 listener.
+
+## Mobile credential attestations
+
+Pin the PID nonce signer with `BGOW_WP_PID_NONCE_PUBLIC_KEY_X509` and use the
+same `BGOW_PID_PUBLIC_ORIGIN` configured on PID Provider. Use
+`BGOW_WP_ATTEST_NONCE_ISSUER` and `BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509` for
+extended Attestation Provider nonces.
+
+A wallet unit can request a WIA for its enrolled unit PoP key. Enrolling a
+fresh WIA key requires its possession proof and `unit_authorization_proof`,
+an ES256 JWS signed by the enrolled unit key. The authorization JWS uses
+`typ=bgow-wallet-key-authorization+jwt` with `ath` (base64url SHA-256 of the
+current session bearer), `iat`, `exp`, and `jkt` (the RFC 7638 thumbprint of
+the new key). Its lifetime is at most 60 seconds.
+
+Mobile key-attestation requests accept up to 12 holder keys. The 256-key active
+quota counts holder keys until their key attestation expires after 15 minutes.
+Wallet Provider keeps each JWK fingerprint in the lifetime reuse history.
+Verified Android StrongBox evidence supports `HIGH` key storage, and hardware
+enforcement of strong biometric authentication supports `HIGH` user
+authentication. Android verification uses the configured Google trust roots,
+verified locked boot, package and signing pins, and the bound nonce. Android
+TEE can reach `ENHANCED_BASIC`. Apple possession-only proof is `BASIC`.
+
+For signed issuer nonces, the mobile KA `nonce` claim contains
+`sha256:<base64url SHA-256 of the compact nonce JWS>`. Each holder proof
+carries the full compact nonce. This preserves the nonce binding and keeps
+a 12-proof PID batch within the HTTP request limit.
