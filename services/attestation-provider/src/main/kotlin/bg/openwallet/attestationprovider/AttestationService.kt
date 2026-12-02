@@ -59,12 +59,14 @@ internal class AttestationService(
     admittedKaSignerSpkiSha256: Set<String> = emptySet(),
     private val upstreamStatusResolver: UpstreamStatusResolver = UnavailableUpstreamStatusResolver,
     private val minimumKeyAssurance: AttestationKeyAssurance = AttestationKeyAssurance.HIGH,
+    private val issuerNonceTokens: IssuerNonceTokens? = null,
+    private val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
 
     fun runId(): String = runId
-    fun minimumKeyAssurance(): AttestationKeyAssurance = minimumKeyAssurance
+    fun extendedMinimumKeyAssurance(): AttestationKeyAssurance = extendedMinimumKeyAssurance
     fun nonceEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.nonceEndpointTemplate, runId)
     fun credentialEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.credentialEndpointTemplate, runId)
 
@@ -89,10 +91,24 @@ internal class AttestationService(
     fun nonce(padded: ExactBytes, source: String? = null): ExactBytes {
         requireLive()
         if (BgowPad.decode(padded, CanonicalAttestationProfile.nonceRequestBytes).isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val now = clock.instant()
-        val nonce = randomB64(32, random)
-        store.createNonce(NonceState(nonce, now, now.plusSeconds(300), source = source))
+        val nonce = createNonce(source)
         return BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce)), CanonicalAttestationProfile.nonceResponseBytes, random)
+    }
+
+    internal fun extendedNonce(issuer: String, source: String?): String {
+        requireLive()
+        val nonce = createNonce(source, issuer)
+        issuerNonceTokens?.register(nonce, clock.instant())
+        return nonce
+    }
+
+    private fun createNonce(source: String?, issuer: String? = null): String {
+        val now = clock.instant()
+        val expiry = now.plusSeconds(300)
+        val id = randomB64(32, random)
+        val nonce = issuer?.let { issuerNonceTokens?.issue(it, id, now, expiry) } ?: id
+        store.createNonce(NonceState(nonce, now, expiry, source = source))
+        return nonce
     }
 
     fun credential(command: CredentialRequest, deadline: Long? = null): IssuanceResult {
@@ -149,7 +165,7 @@ internal class AttestationService(
         val proposedAssociationId = store.allocationIntent(grant.jti)?.associationId ?: randomB64(16, random)
         val associationId = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, proposedAssociationId)).associationId
         val batchValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
-            verified.kaStatus.expiresAt)
+            verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
@@ -423,7 +439,7 @@ internal class AttestationService(
         val attestedKey = PublicJwk.from(keysNode[0]).also { it.publicKey() }
         if (attestedKey != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
-        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) || decodeBase64Url(nonce).size != 32) {
+        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
         val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
@@ -434,8 +450,8 @@ internal class AttestationService(
         ) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        if (!satisfiesKeyAssurance(ka.payload["key_storage"], minimumKeyAssurance) ||
-            !satisfiesKeyAssurance(ka.payload["user_authentication"], minimumKeyAssurance)
+        if (!satisfiesKeyAssurance(ka.payload["key_storage"], extendedMinimumKeyAssurance) ||
+            !satisfiesKeyAssurance(ka.payload["user_authentication"], extendedMinimumKeyAssurance)
         ) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }

@@ -50,17 +50,17 @@ public enum FullIssuer: String, CaseIterable, Codable, Sendable {
     case membershipB = "synthetic-membership-b"
     case crossBorder = "synthetic-foreign-issuer"
 
-    public var authority: String {
-        LiveServiceDomains.current.authority(self == .crossBorder ? "matching.source" : LiveWalletService.membership.rawValue)
+    public func authority(in domains: LiveServiceDomains) -> String {
+        domains.authority(self == .crossBorder ? "matching.source" : LiveWalletService.membership.rawValue)
     }
 
     public var country: String { self == .crossBorder ? "EU" : "BG" }
     public var localizationKey: String { "issuer." + rawValue }
 
-    public static func admitted(by catalogue: AdmittedCatalogueSnapshot) -> [Self] {
+    public static func admitted(by catalogue: AdmittedCatalogueSnapshot, domains: LiveServiceDomains) -> [Self] {
         allCases.filter {
             $0 == .crossBorder ? catalogue.sourceProfiles.contains("MATCHING_SOURCE") :
-                catalogue.membershipIssuer == "https://\($0.authority)"
+                catalogue.membershipIssuer == "https://\($0.authority(in: domains))"
         }
     }
 }

@@ -1,0 +1,94 @@
+package bg.openwallet.walletprovider
+
+import java.security.PublicKey
+import java.security.Signature
+import java.time.Instant
+
+private const val MOBILE_PROOF_TYPE = "bgow-wallet-key-proof+jwt"
+private const val ISSUER_NONCE_TYPE = "bgow-issuer-nonce+jwt"
+private const val MAX_NONCE_LIFETIME_SECONDS = 300L
+internal const val MAX_MOBILE_NONCE_BYTES = 1024
+private const val MAX_KEY_PROOF_BYTES = 3072
+
+private class Es256Jws(compact: String, type: String, maxBytes: Int) {
+    private val parts = compact.also { require(it.length <= maxBytes) }.split('.', limit = 4).also {
+        require(it.size == 3)
+    }
+
+    init {
+        val header = decodeObject(parts[0])
+        require(header.fields.keys == setOf("alg", "typ"))
+        require(header.string("alg") == "ES256" && header.string("typ") == type)
+    }
+
+    val claims = decodeObject(parts[1])
+
+    fun verify(key: PublicKey) {
+        val signature = Encoding.decodeBase64Url(parts[2])
+        require(signature.size == 64)
+        require(Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initVerify(key)
+            update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+            verify(signature)
+        })
+    }
+
+    private fun decodeObject(value: String): JsonValue.Object =
+        Json.parse(Encoding.decodeBase64Url(value).toString(Charsets.UTF_8)) as? JsonValue.Object
+            ?: error("Expected a JWS object")
+}
+
+private fun JsonValue.Object.epoch(name: String): Instant =
+    Instant.ofEpochSecond((fields[name] as JsonValue.NumberValue).value.toLong())
+
+internal fun verifyMobileKeyProof(
+    compact: String,
+    key: P256PublicJwk,
+    unit: UnitRecord,
+    nonce: String?,
+    now: Instant,
+) {
+    try {
+        val jws = Es256Jws(compact, MOBILE_PROOF_TYPE, MAX_KEY_PROOF_BYTES)
+        val claims = jws.claims
+        val required = if (nonce == null) setOf("ath", "iat", "exp") else setOf("ath", "iat", "exp", "nonce")
+        require(claims.fields.keys == required)
+        val tokenHash = java.util.HexFormat.of().parseHex(unit.sessionTokenHash)
+        require(claims.string("ath") == Encoding.base64Url(tokenHash))
+        if (nonce != null) require(claims.string("nonce") == nonce)
+        val issued = claims.epoch("iat")
+        val expires = claims.epoch("exp")
+        require(issued >= now.minusSeconds(60) && issued <= now.plusSeconds(5) &&
+            expires > now && expires > issued && expires <= issued.plusSeconds(60))
+        jws.verify(key.toPublicKey())
+    } catch (_: Exception) {
+        throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+    }
+}
+
+class VerifiedIssuerNonce internal constructor(val issuer: String, val id: String, val issuedAt: Instant, val expiresAt: Instant) {
+    val replayId: String = Encoding.sha256Hex("$issuer\n$id".toByteArray(Charsets.UTF_8))
+}
+
+internal fun verifySignedIssuerNonce(
+    compact: String,
+    pinnedKeys: Map<String, PublicKey>,
+    now: Instant,
+): VerifiedIssuerNonce {
+    try {
+        val jws = Es256Jws(compact, ISSUER_NONCE_TYPE, MAX_MOBILE_NONCE_BYTES)
+        val claims = jws.claims
+        require(claims.fields.keys == setOf("iss", "jti", "iat", "exp"))
+        val issuer = claims.string("iss")
+        val id = claims.string("jti")
+        require(id.matches(Regex("[A-Za-z0-9_-]{22,64}")))
+        val issued = claims.epoch("iat")
+        val expires = claims.epoch("exp")
+        require(issued <= now.plusSeconds(5) && expires > now && expires > issued &&
+            expires <= issued.plusSeconds(MAX_NONCE_LIFETIME_SECONDS))
+        jws.verify(pinnedKeys.getValue(issuer))
+        return VerifiedIssuerNonce(issuer, id, issued, expires)
+    } catch (_: Exception) {
+        throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+    }
+}

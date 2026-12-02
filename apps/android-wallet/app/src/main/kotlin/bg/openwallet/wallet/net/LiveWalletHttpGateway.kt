@@ -16,6 +16,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.interfaces.ECPublicKey
+import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -30,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /** Verified request/credential sessions are supplied by the wallet's live authorization flow. */
@@ -906,12 +911,21 @@ internal class LiveWalletHttpGateway(
             providerSession.requireOpen()
             val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
             val session = ensureProviderSession(unit)
-            val payload = json(request)
-            val bearer = providerSession.copyBearer(session.sessionHandle) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-            val response = walletProvider.exchange(path, payload, bearer)
-            if (response.status == HttpURLConnection.HTTP_UNAUTHORIZED) providerSession.clear()
-            providerResponse(response)
+            sendWalletProviderRequest(session, path) { request }
         }
+
+    private suspend fun sendWalletProviderRequest(
+        session: OperationalLiveUnit, path: String, request: suspend (CharArray) -> Map<String, Any>,
+    ): Map<String, Any> {
+        val bearer = providerSession.copyBearer(session.sessionHandle) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val response = try {
+            walletProvider.exchange(path, json(request(bearer)), bearer)
+        } finally {
+            bearer.fill('\u0000')
+        }
+        if (response.status == HttpURLConnection.HTTP_UNAUTHORIZED) providerSession.clear()
+        return providerResponse(response)
+    }
 
     private suspend fun ensureProviderSession(unit: OperationalLiveUnit): OperationalLiveUnit {
         if (hasCurrentProviderSession(unit)) return unit
@@ -1036,13 +1050,15 @@ internal class LiveWalletHttpGateway(
         val nonce = responseObject(exchange(LiveService.PID, "/openid4vci/${runId.opaqueId()}/nonce", "POST", byteArrayOf()).body)
             .string("c_nonce")
         val destination = pidRoute("/openid4vci/${runId.opaqueId()}/pid-batch-credential")
-        val aliases = List(count) { AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "pid." + reference() }
+        val aliases = List(count) { AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "pid.attested." + reference() }
         var admitted = false
         try {
-            val publicKeys = aliases.map(keys::generate)
-            val attestation = authorizer.keyAttestation(publicKeys, nonce)
+            val holders = withContext(Dispatchers.IO) { aliases.map { keys.generateHolder(it, nonce) } }
+            val attestation = authorizer.keyAttestation(holders, nonce)
             val now = clock.instant()
-            val proofs = aliases.map { LiveCredentialProofs.proof(keys, it, attestation, issuer, nonce, now) }
+            val proofs = runInterruptible(Dispatchers.IO) {
+                aliases.map { LiveCredentialProofs.proof(keys, it, attestation, issuer, nonce, now) }
+            }
             val response = exchangeAt(
                 destination, "POST",
                 json(mapOf("credential_configuration_id" to LiveCredentialWire.PID_MDOC_CONFIGURATION, "proofs" to mapOf("jwt" to proofs))),
@@ -1078,16 +1094,23 @@ internal class LiveWalletHttpGateway(
         requireRefusal(metadata.string("credential_issuer") == issuerId)
         requireRefusal((metadata["credential_configurations_supported"] as? Map<*, *>)?.containsKey(configurationId) == true)
         val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"))
-        val issuerMetadata = responseObject(exchangeAt(sameOrigin(issuer, "/.well-known/openid-credential-issuer"), "GET", null).body)
-        val nonceEndpoint = admittedSameOrigin(issuer, issuerMetadata.string("nonce_endpoint"))
-        val nonce = responseObject(exchangeAt(nonceEndpoint, "POST", byteArrayOf()).body).string("c_nonce")
-        val alias = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + kind.name.lowercase(java.util.Locale.ROOT) + "." + reference()
+        // The extended profile may advertise a different nonce endpoint from the issuer's default profile.
+        val nonceMetadata = if ("nonce_endpoint" in metadata) metadata else responseObject(
+            exchangeAt(sameOrigin(issuer, "/.well-known/openid-credential-issuer"), "GET", null).body,
+        )
+        requireRefusal(nonceMetadata.string("credential_issuer") == issuerId)
+        val nonceEndpoint = admittedSameOrigin(issuer, nonceMetadata.string("nonce_endpoint"))
+        val nonce = responseObject(exchangeAt(nonceEndpoint, "POST", null).body).string("c_nonce")
+        val alias = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + kind.name.lowercase(java.util.Locale.ROOT) + ".attested." + reference()
         var stored = false
         try {
-            val publicKey = keys.generate(alias)
-            val attestation = authorizer.keyAttestation(listOf(publicKey), nonce)
+            val holder = withContext(Dispatchers.IO) { keys.generateHolder(alias, nonce) }
+            val publicKey = holder.publicKey
+            val attestation = authorizer.keyAttestation(listOf(holder), nonce)
             val now = clock.instant()
-            val proof = LiveCredentialProofs.proof(keys, alias, attestation, issuerId, nonce, now)
+            val proof = runInterruptible(Dispatchers.IO) {
+                LiveCredentialProofs.proof(keys, alias, attestation, issuerId, nonce, now)
+            }
             val response = exchangeAt(
                 endpoint, "POST",
                 json(mapOf("credential_configuration_id" to configurationId, "proofs" to mapOf("jwt" to listOf(proof)))),
@@ -1191,8 +1214,46 @@ internal class LiveWalletHttpGateway(
                 ).body,
             )
 
-        override suspend fun walletProvider(path: String, request: Map<String, Any>): Map<String, Any> =
-            authenticatedWalletProviderRequest(path, request)
+        override suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any>> = activationLock.withLock {
+            providerSession.requireOpen()
+            val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            val publicKey = withContext(Dispatchers.IO) {
+                try {
+                    val spki = requirePhysicalWalletKeys().unitPublicKey(unit.unitHandle, unit.keyId)
+                    KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki)) as ECPublicKey
+                } catch (_: Exception) {
+                    throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                }
+            }
+            val session = ensureProviderSession(unit)
+            val reply = sendWalletProviderRequest(
+                session, LiveWalletCredentialAuthorization.WALLET_INSTANCE_ATTESTATION_PATH,
+            ) { mapOf("jwk" to LiveCredentialProofs.jwk(publicKey)) }
+            LiveUnitPopKey(unit.unitHandle, unit.keyId, publicKey) to reply
+        }
+
+        override suspend fun signUnitPop(key: LiveUnitPopKey, payload: ByteArray): ByteArray = activationLock.withLock {
+            providerSession.requireOpen()
+            val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            if (unit.unitHandle != key.unitHandle || unit.keyId != key.keyId) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, payload)
+        }
+
+        override suspend fun holderKeyAttestation(request: suspend (String) -> Map<String, Any>): Map<String, Any> =
+            activationLock.withLock {
+                providerSession.requireOpen()
+                val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                val session = ensureProviderSession(unit)
+                sendWalletProviderRequest(session, LiveWalletCredentialAuthorization.KEY_ATTESTATION_PATH) { bearer ->
+                    val tokenBytes = ByteArray(bearer.size) { bearer[it].code.toByte() }
+                    val hash = try {
+                        Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(tokenBytes))
+                    } finally {
+                        tokenBytes.fill(0)
+                    }
+                    request(hash)
+                }
+            }
 
         override fun admits(destination: URI): Boolean {
             val host = destination.host?.lowercase(java.util.Locale.ROOT) ?: return false

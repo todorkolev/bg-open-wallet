@@ -530,8 +530,8 @@ private fun hardwareEvidenceSeparation() {
     check(!pinnedClient.verifyWebAuthnOrigin(SELFCARE_ORIGIN, emptySet(), emptySet()))
 }
 
-internal class PhysicalActivationFixture {
-    private val ca = AttestationTestChain()
+internal class PhysicalActivationFixture(now: Instant = verificationTime) {
+    private val ca = AttestationTestChain(now = now)
     private val unitKey = attestationKeyPair()
     val verifier = HardwareDeviceEvidenceVerifier(androidVerifier(ca), AppleAppAttestVerifier(listOf(ca.root.certificate), APP_ID))
     val appleKeyId: String get() = ca.appleKeyId
@@ -568,6 +568,23 @@ internal class PhysicalActivationFixture {
             "public_key_spki_der" to JsonValue.StringValue(replacement.public.encoded.base64()),
             "proof_signature" to JsonValue.StringValue(sign(replacement.private, transcript.toByteArray()).base64()),
         ))
+    }
+
+    fun androidHolderAttestation(keys: List<KeyPair>, challenge: ByteArray): String = Json.objectOf(
+        "type" to Json.quote("android_key_attestation"),
+        "certificate_chains" to keys.joinToString(",", "[", "]") { key ->
+            val description = androidDescription(expectedChallenge = challenge, hardwareAuth = explicit(504, integer(2)))
+            ca.android(description, attestedKey = key).joinToString(",", "[", "]") { Json.quote(it.base64()) }
+        },
+    )
+
+    fun appleHolderKey(): KeyPair = ca.leafKey
+
+    fun appleHolderAttestation(clientDataHash: ByteArray): String {
+        val authData = ca.appleAuthData()
+        val attestation = ca.apple(authData, nonce = sha256(authData + clientDataHash))
+        return Json.objectOf("type" to Json.quote("apple_app_attest"), "key_id" to Json.quote(ca.appleKeyId),
+            "attestation_object" to Json.quote(attestation.base64()))
     }
 
     fun sessionProof(unitHandle: String, challengeId: String, challenge: String): String =
@@ -611,9 +628,11 @@ private class AttestationTestChain(
     val leafKey: KeyPair = attestationKeyPair(),
     rootPathLength: Int = 1,
     intermediateAttestation: Pair<String, ByteArray>? = null,
+    private val now: Instant = verificationTime,
 ) {
-    val root = issue("Attestation Root", attestationKeyPair(), pathLength = rootPathLength)
-    val intermediate = issue("Attestation Intermediate", attestationKeyPair(), root, pathLength = 0, evidence = intermediateAttestation)
+    val root = issue("Attestation Root", attestationKeyPair(), pathLength = rootPathLength, now = now)
+    val intermediate = issue("Attestation Intermediate", attestationKeyPair(), root, pathLength = 0,
+        evidence = intermediateAttestation, now = now)
     val spki: ByteArray get() = leafKey.public.encoded
     private val point = (leafKey.public as ECPublicKey).w
     private val coordinateX = point.affineX.coordinate()
@@ -623,9 +642,10 @@ private class AttestationTestChain(
 
     fun android(
         description: ByteArray = androidDescription(),
-        leafNotAfter: Instant = verificationTime.plusSeconds(3600),
+        leafNotAfter: Instant = now.plusSeconds(3600),
         leafUsage: Int = 0x80,
-    ): List<ByteArray> = chain(androidExtension, description, leafNotAfter, leafUsage)
+        attestedKey: KeyPair = leafKey,
+    ): List<ByteArray> = chain(androidExtension, description, leafNotAfter, leafUsage, attestedKey)
 
     fun appleAuthData(
         aaguid: ByteArray = productionAaguid,
@@ -666,10 +686,11 @@ private class AttestationTestChain(
     private fun chain(
         oid: String,
         extension: ByteArray,
-        notAfter: Instant = verificationTime.plusSeconds(3600),
+        notAfter: Instant = now.plusSeconds(3600),
         leafUsage: Int = 0x80,
+        attestedKey: KeyPair = leafKey,
     ): List<ByteArray> = listOf(
-        issue("Attested Key", leafKey, intermediate, evidence = oid to extension, notAfter = notAfter, usage = leafUsage)
+        issue("Attested Key", attestedKey, intermediate, evidence = oid to extension, notAfter = notAfter, usage = leafUsage, now = now)
             .certificate.encoded,
         intermediate.certificate.encoded,
     )
@@ -740,7 +761,8 @@ private fun issue(
     issuer: TestCertificate? = null,
     pathLength: Int? = null,
     evidence: Pair<String, ByteArray>? = null,
-    notAfter: Instant = verificationTime.plusSeconds(7200),
+    now: Instant = verificationTime,
+    notAfter: Instant = now.plusSeconds(7200),
     usage: Int = if (pathLength == null) 0x80 else 0x06,
 ): TestCertificate {
     val subject = X500Principal("CN=$name").encoded
@@ -756,7 +778,7 @@ private fun issue(
         der(2, BigInteger.valueOf(certificateSerial.getAndIncrement()).toByteArray()),
         algorithm,
         issuer?.certificate?.subjectX500Principal?.encoded ?: subject,
-        sequence(time(verificationTime.minusSeconds(7200)), time(notAfter)),
+        sequence(time(now.minusSeconds(7200)), time(notAfter)),
         subject,
         key.public.encoded,
         explicit(3, extensions),

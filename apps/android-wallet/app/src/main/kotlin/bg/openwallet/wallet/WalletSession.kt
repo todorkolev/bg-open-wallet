@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
 import bg.openwallet.wallet.gateway.*
+import bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys
 import bg.openwallet.wallet.net.*
 import bg.openwallet.wallet.proximity.ReaderTrustAnchors
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
@@ -96,6 +97,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             val privateKey = ks.getKey(keyAlias, null) as? java.security.PrivateKey ?: return@runCatching null
             val der = Signature.getInstance("SHA256withECDSA").run {
                 initSign(privateKey)
+                if (AndroidKeystoreCredentialKeys.isAttestedHolder(keyAlias)) signingPrompt.authenticate(this)
                 update(deviceAuthenticationBytes)
                 sign()
             }

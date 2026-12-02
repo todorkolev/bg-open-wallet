@@ -114,7 +114,7 @@ interface PreReadOperationAuthorizer {
 /**
  * The SPIFFE trust domain of every workload identity the broker and its clients compare against.
  * `BGOW_SPIFFE_TRUST_DOMAIN` selects it; the `bg-open-wallet.test` run domain is the default only
- * outside production (`BGOW_ENVIRONMENT != "production"`), where an absent value refuses the start.
+ * in a non-production environment. Production requires an explicit domain.
  */
 internal object SpiffeTrustDomain {
     const val DEFAULT: String = "bg-open-wallet.test"
@@ -123,9 +123,10 @@ internal object SpiffeTrustDomain {
     val name: String by lazy { resolve(System.getenv()) }
 
     fun resolve(environment: Map<String, String>): String {
+        val production = BrokerEnvironment.isProduction(environment)
         val configured = environment["BGOW_SPIFFE_TRUST_DOMAIN"]?.takeIf(String::isNotBlank)
         if (configured == null) {
-            require(environment["BGOW_ENVIRONMENT"] != "production") {
+            require(!production) {
                 "BGOW_SPIFFE_TRUST_DOMAIN is required in production"
             }
             return DEFAULT

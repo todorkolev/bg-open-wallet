@@ -51,6 +51,10 @@ evidence against later repository drift; they inspect code/topology after
 comments are stripped, never prose. The module does not simulate a disabled
 service.
 
+The build scan admits reviewed Gradle project names and adapter roots. QTSP Java
+and Kotlin sources must stay in the QTSP package, and its JavaExec tasks must
+declare the reviewed compiler or test entry point and matching classpath.
+
 Run `:disabled-capabilities-e2e:disabledCapabilitiesTest` for the driven and
 absence suite. `:disabled-capabilities-e2e:disabledCapabilitiesMutationTest`
 attacks the allowlists by adding a disabled verifier route, a capability mapped

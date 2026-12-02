@@ -76,6 +76,11 @@ private fun launcherConfigFailsClosed() {
         check(ValidationLauncherConfig.fromEnvironment(ehicOnly, fixedClock).trust.mdl == null)
 
         configRejected(base + ("BGOW_ENVIRONMENT" to "PrOdUcTiOn"), ValidationLauncherConfig.WORKLOAD_TOKEN)
+        val prod = base + ("BGOW_ENVIRONMENT" to " pRoD ")
+        configRejected(prod, ValidationLauncherConfig.WORKLOAD_TOKEN)
+        check(ValidationLauncherConfig.fromEnvironment(prod + (ValidationLauncherConfig.WORKLOAD_TOKEN to "fixture-token"), fixedClock)
+            .admits(listOf("Bearer fixture-token")))
+        configRejected(base + ("BGOW_ENVIRONMENT" to "produciton"), "BGOW_ENVIRONMENT")
         configRejected(base + (ValidationLauncherConfig.WORKLOAD_TOKEN to "bad token"), ValidationLauncherConfig.WORKLOAD_TOKEN)
         configRejected(mapOf("PATH" to "/usr/bin"), "no credential trust configured")
         configRejected(base + ("BGOW_VAL_TRUST_ANCHOR_URL" to "https://evil.example/root.der"), "unknown configuration keys")

@@ -3879,9 +3879,16 @@ private fun testPoaReleaseTimingAndExactHeaders() {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             removedHeaders = setOf("Content-Type"))
     }
-    rejected("refresh_missing_content_encoding") {
+    expectReason(FailureReason.WRONG_BODY) {
+        timedRefreshHttp.exchange("POST", URI(preparedRefresh.command.endpoint).rawPath, preparedRefresh.exactPaddedBody,
+            mapOf("Content-Type" to "application/x-www-form-urlencoded", "Accept-Encoding" to "bgow-pad-v1",
+                "Cache-Control" to "no-store", "OAuth-Client-Attestation" to preparedRefresh.command.wia,
+                "OAuth-Client-Attestation-PoP" to preparedRefresh.command.wiaPop, "DPoP" to preparedRefresh.command.dpop),
+            preparedRefresh.command.endpoint)
+    }
+    rejected("refresh_mobile_accept_encoding") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
-            removedHeaders = setOf("Content-Encoding"))
+            mapOf("Accept-Encoding" to "gzip"))
     }
     rejected("refresh_wrong_method") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody, method = "PUT")
@@ -5453,7 +5460,7 @@ private fun testEAuthBrowserMobilePidBatch() {
                 "code_verifier" to verifier, "redirect_uri" to callback, "client_id" to BaselineOracle.clientId))
             val tokenReply = http.exchange("POST", URI(tokenEndpoint).path, tokenBody, formHeader + mapOf(
                 "OAuth-Client-Attestation" to wia, "OAuth-Client-Attestation-PoP" to fixture.wiaPop(wiaKey, tokenEndpoint),
-                "DPoP" to fixture.dpop(dpopKey, tokenEndpoint),
+                "DPoP" to fixture.dpop(dpopKey, tokenEndpoint), "Cache-Control" to "no-store", "Accept-Encoding" to "gzip",
             ), tokenEndpoint)
             val token = JSON.readTree(tokenReply.body())
             check(lookups.get() == 1 && token["scope"].asString() == PID_MDOC_BATCH_SCOPE && token["token_type"].asString() == "DPoP")
@@ -5472,6 +5479,9 @@ private fun testEAuthBrowserMobilePidBatch() {
             val result = JSON.readTree(issuance.body())
             check(result["issued_count"].asInt() == 1 && result["credentials"][0]["credential"].asString().isNotEmpty())
             check(fixture.service.storeView(par.issuanceId).record?.claims?.containsKey("portrait") == false)
+            check(fixture.service.view(par.issuanceId).state == PairState.ACTIVE)
+            check(fixture.service.decideStatus(par.issuanceId, PairStatus.SUSPENDED, "standalone-hold").status == PairStatus.SUSPENDED)
+            check(fixture.service.decideStatus(par.issuanceId, PairStatus.INVALID, "standalone-revoke").state == PairState.REVOKED)
         }
     }
 }
@@ -5485,6 +5495,12 @@ private fun testEAuthRegiXConfigurationFailFast() {
     check(PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX")) == PidIdentityMode.EAUTH_REGIX)
     expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "eauth_regix")) }
     val production = mapOf("BGOW_ENVIRONMENT" to "PrOdUcTiOn")
+    val prod = mapOf("BGOW_ENVIRONMENT" to " pRoD ")
+    expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(prod) }
+    check(PidIdentityMode.fromEnvironment(prod + (PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX")) == PidIdentityMode.EAUTH_REGIX)
+    expectStartupRefusal("BGOW_ENVIRONMENT") {
+        PidIdentityMode.fromEnvironment(mapOf("BGOW_ENVIRONMENT" to "produciton"))
+    }
     expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(production) }
     expectStartupRefusal(PidIdentityMode.ENVIRONMENT) {
         PidIdentityMode.fromEnvironment(production + (PidIdentityMode.ENVIRONMENT to "SYNTHETIC"))

@@ -326,7 +326,11 @@ class HttpAuthoritativeExtendedRecordProvider(
 }
 
 internal fun isProductionEnvironment(environment: Map<String, String>): Boolean =
-    environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("production", "prod")
+    when (environment["BGOW_ENVIRONMENT"].orEmpty().trim().lowercase()) {
+        "production", "prod" -> true
+        "", "staging", "development", "dev", "synthetic", "test", "local" -> false
+        else -> throw IllegalArgumentException("Unrecognized BGOW_ENVIRONMENT")
+    }
 
 /**
  * Selects the authoritative mDL/EHIC record provider from `BGOW_ATTEST_EXTENDED_RECORD_MODE`:
@@ -341,6 +345,7 @@ internal fun extendedRecordProviderFromEnvironment(
     clock: Clock,
     httpClient: HttpClient? = null,
 ): AuthoritativeExtendedRecordProvider {
+    val production = isProductionEnvironment(environment)
     val rawMode = environment["BGOW_ATTEST_EXTENDED_RECORD_MODE"] ?: return UnavailableAuthoritativeExtendedRecordProvider
     val mode = ExtendedRecordMode.entries.firstOrNull { it.name == rawMode.trim().uppercase() }
         ?: throw IllegalArgumentException("BGOW_ATTEST_EXTENDED_RECORD_MODE must be one of ${ExtendedRecordMode.entries}")
@@ -348,7 +353,7 @@ internal fun extendedRecordProviderFromEnvironment(
         ?: throw IllegalArgumentException("required extended record environment variable is missing: $name")
     return when (mode) {
         ExtendedRecordMode.FIXTURE -> {
-            require(!isProductionEnvironment(environment)) {
+            require(!production) {
                 "BGOW_ATTEST_EXTENDED_RECORD_MODE=FIXTURE is refused in the production environment"
             }
             FixtureAuthoritativeExtendedRecordProvider(clock)

@@ -72,7 +72,7 @@ private fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
     initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
 }.generateKeyPair()
 
-private data class WalletCerts(
+internal data class WalletCerts(
     val root: KeyPair,
     val rootCert: X509Certificate,
     val leaf: KeyPair,
@@ -97,7 +97,7 @@ private data class MdocCerts(
 )
 private data class TlsCerts(val material: TlsServerMaterial, val root: X509Certificate)
 
-private fun walletCerts(now: Instant): WalletCerts {
+internal fun walletCerts(now: Instant): WalletCerts {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val root = ecKey(); val leaf = ecKey(); val wiaLeaf = ecKey(); val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
     val rootCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
@@ -184,20 +184,21 @@ private fun mdocCerts(
     runId: String,
     trustProjectionKey: KeyPair,
     corruptProjectionSignature: Boolean = false,
+    teardownDays: Long = 10,
 ): MdocCerts {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
-    val activation = now.minusSeconds(5 * 3600 + 37); val teardown = now.plusSeconds(10L * 86400)
+    val activation = now.minusSeconds(5 * 3600 + 37); val teardown = now.plus(teardownDays, ChronoUnit.DAYS)
     val iacaKey = ecKey(); val signerKey = ecKey(); val iacaName = X500Name("CN=BGOW Synthetic PoA IACA")
     val signerName = X500Name("CN=BGOW Synthetic PoA Document Signer"); val extensions = JcaX509ExtensionUtils()
     val iacaBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.ONE, Date.from(activation.minusSeconds(3600)),
-        Date.from(activation.plusSeconds(31L * 86400)), iacaName, iacaKey.public)
+        Date.from(activation.plus(maxOf(31, teardownDays + 7), ChronoUnit.DAYS)), iacaName, iacaKey.public)
     iacaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(0))
     iacaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
     iacaBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(iacaKey.public))
     val iaca = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         iacaBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)))
     val signerBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.TWO, Date.from(activation.minusSeconds(1800)),
-        Date.from(activation.plusSeconds(20L * 86400)), signerName, signerKey.public)
+        Date.from(activation.plus(maxOf(20, teardownDays + 7), ChronoUnit.DAYS)), signerName, signerKey.public)
     signerBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
     signerBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
     signerBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(signerKey.public))
@@ -410,12 +411,18 @@ private class Fixture(
     private val label: String,
     initial: Instant = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(5),
     private val statusConfigured: Boolean = true,
+    private val statusCounterpart: StatusLifecycleCounterpart? = null,
+    private val externalWiaDigest: String? = null,
+    fixtureRunId: String? = null,
+    teardownDays: Long = 10,
+    statusEvidenceSigner: KeyPair? = null,
 ) : AutoCloseable {
-    val clock = MutableClock(initial); val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
-    val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = ecKey(); val pidTerminalKey = ecKey(); val walletTerminalKey = ecKey()
+    val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
+    val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
+    val pidTerminalKey = ecKey(); val walletTerminalKey = ecKey()
     private val trustProjectionKey = ecKey()
     val wallet = walletCerts(initial); val statusCerts = statusSignerCerts(initial)
-    val mdoc = mdocCerts(initial, runId, trustProjectionKey); val tls = tlsCerts(initial)
+    val mdoc = mdocCerts(initial, runId, trustProjectionKey, teardownDays = teardownDays); val tls = tlsCerts(initial)
     val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
     var wiaInvalidIndices: Set<Int> = emptySet()
     var kaInvalidIndices: Set<Int> = emptySet()
@@ -445,7 +452,7 @@ private class Fixture(
     private fun newApplication() = AttestationApplication.start(AttestationConfiguration(runId, clock, mdoc.teardown,
         grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
         walletTerminalKey.public, mdoc.material, statePath,
-        if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
+        statusCounterpart ?: if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
         upstreamStatusResolver = upstreamStatusResolver), tls.material)
     fun restart() { application.close(); application = newApplication() }
@@ -473,7 +480,7 @@ private class Fixture(
         proofAudience: String = CanonicalAttestationProfile.issuer,
     ): PreparedRequest {
         val ka = ka(attestedKeys, nonce); val proof = proof(keys.first(), attestedKeys.first(), ka, nonce, proofAudience)
-        val wiaDigest = sha256Hex("synthetic-process-wia-${sequence.incrementAndGet()}".toByteArray())
+        val wiaDigest = externalWiaDigest ?: sha256Hex("synthetic-process-wia-${sequence.incrementAndGet()}".toByteArray())
         val keySetDigest = oracleTargetKeySetDigest(attestedKeys)
         val now = clock.instant(); val grantPayload = JSON.createObjectNode().put("aud", "SVC-ATTEST")
             .put("derivation_reference", randomB64(16, SecureRandom())).put("domain", CanonicalAttestationProfile.grantDomain)
@@ -588,6 +595,24 @@ private class Fixture(
         .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", if (wrongKaIndex) 16_384 else 11)
             .put("uri", statusUri("ka", runId, kaStatusUriFault))))
     override fun close() { application.close(); deleteTree(root) }
+}
+
+/** Called by the status service's PostgreSQL HTTP test with its real PoA routes. */
+fun issueProofOfAgeWithHttpStatusAtSubsecond(
+    initial: Instant,
+    runId: String,
+    counterpart: StatusLifecycleCounterpart,
+    wiaDigest: String,
+    statusSigner: KeyPair,
+): List<StatusReference> = Fixture(
+    "http-status-subsecond", initial, statusCounterpart = counterpart, externalWiaDigest = wiaDigest,
+    fixtureRunId = runId, teardownDays = 35, statusEvidenceSigner = statusSigner,
+).use { fixture ->
+    val nonceWire = fixture.service.nonce(BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()))
+    val nonceJson = JSON.readTree(BgowPad.decode(nonceWire, CanonicalAttestationProfile.nonceResponseBytes))
+    val request = fixture.prepare(nonce = nonceJson["c_nonce"].asString())
+    fixture.service.credential(fixture.command(request))
+    fixture.service.state().single().association.references
 }
 
 private fun testExactBatchOverHttp2() {
@@ -2015,9 +2040,13 @@ fun main(args: Array<String>) {
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
                 runKeyAssurancePolicyTests(); println("PASS key-assurance-policy")
                 runExtendedIssuanceTests(); println("PASS extended-issuance-status-e2e")
+                testMobileIssuanceHttp(); println("PASS mobile-wallet-issuance-http")
             }
             "extended-issuance-status-e2e" -> {
                 runExtendedIssuanceTests(); println("PASS extended-issuance-status-e2e")
+            }
+            "mobile-wallet-issuance-http" -> {
+                testMobileIssuanceHttp(); println("PASS mobile-wallet-issuance-http")
             }
             "mdl-and-ehic-backend-issuance" -> {
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")

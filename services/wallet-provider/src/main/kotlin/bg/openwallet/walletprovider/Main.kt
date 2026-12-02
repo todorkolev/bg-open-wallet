@@ -212,6 +212,19 @@ fun main() {
     val adapterKey = publicKeyFromX509(Base64.getDecoder().decode(required("BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509")))
     val runId = required("BGOW_RUN_ID")
     val syntheticWireHighCompat = environment["BGOW_WP_SYNTHETIC_WIRE_HIGH_COMPAT"] == "true"
+    val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
+    val nonceVerificationKeys = buildMap {
+        for ((issuer, variable) in listOf(
+            "https://pid.bg-open-wallet.test" to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
+            (environment["BGOW_WP_ATTEST_NONCE_ISSUER"] ?: "https://attest.bg-open-wallet.test") to
+                "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509",
+        )) {
+            environment[variable]?.takeIf(String::isNotBlank)?.let {
+                require(issuer !in this) { "Issuer nonce pins must use distinct origins" }
+                put(issuer, publicKeyFromX509(Base64.getDecoder().decode(it)))
+            }
+        }
+    }
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
@@ -257,8 +270,8 @@ fun main() {
         },
         syntheticWireHighCompat = syntheticWireHighCompat,
         strictAssuranceRequired = !syntheticWireHighCompat,
+        issuerNonceVerificationKeys = nonceVerificationKeys,
     )
-    val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
     val lifecycle = walletLifecycleServiceForEnvironment(
         clock = clock,
         lifecycleStore = lifecycleStore,

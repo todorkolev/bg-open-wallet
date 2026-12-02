@@ -198,7 +198,15 @@ spec:
         {{- end }}
         # Publish the direct ingress peers for launchers that validate forwarded client addresses.
         - name: {{ $svc.trustedProxyCidrsEnv }}
+          {{- if eq $serviceName "selfcare-portal" }}
+          {{- $cidr := $g.ingress.selfcareTrustedProxyCidr | default "" }}
+          {{- if and $g.ingress.enabled $svc.ingress.exposed (or (not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$" $cidr)) (hasSuffix "/0" $cidr)) }}
+          {{- fail "global.ingress.selfcareTrustedProxyCidr must be one IPv4 CIDR for the selfcare nginx launcher" }}
+          {{- end }}
+          value: {{ $cidr | quote }}
+          {{- else }}
           value: {{ join "," $proxyCidrs | quote }}
+          {{- end }}
         {{- end }}
         {{- range $name, $value := ($svc.env | default dict) }}
         - name: {{ $name }}

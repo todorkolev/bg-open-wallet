@@ -106,6 +106,40 @@ sequence, WIA, used keys and completed kinds. WIA/KA records additionally bind
 wire bytes, issue/expiry, status class/index/horizon; KA binds the exact nonce
 and ordered target public keys.
 
+### Mobile credential attestations
+
+The authenticated `/v1/unit/credential-attestations/wallet-instance` route accepts
+the enrolled unit PoP key. A fresh instance key needs a `proof_jwt` or
+`key_proof` signed by that key. The unit retains up to four additional instance
+keys and uses the enrolled unit key for session recovery.
+
+The authenticated `/v1/unit/credential-attestations/key` route takes an issuer
+`nonce` and an ordered array of up to 30 `keys`. Fresh holder keys need matching
+`key_proofs`, verified `hardware_attestation`, or both. The ES256 proof type is
+`bgow-wallet-key-proof+jwt`. Its claims are `ath` (base64url SHA-256 of the live
+bearer token), `iat`, and `exp` within 60 seconds of `iat`. Holder proofs also
+include the exact `nonce`. Android Key Attestation binds to SHA-256 of a compact
+nonce or to the decoded bytes of an opaque nonce. Apple App Attest uses the
+active session handle in the canonical client-data transcript. The Wallet
+Provider evaluates verified platform evidence and issues BASIC for possession
+proofs alone. It records at most 256 additional holder keys per unit.
+
+Deployments can configure the PID and extended issuers to sign `c_nonce`s using
+`BGOW_PID_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}` and
+`BGOW_ATTEST_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}`. The Wallet
+Provider pins the corresponding P-256 keys through
+`BGOW_WP_PID_NONCE_PUBLIC_KEY_X509` and `BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509`.
+Set `BGOW_WP_ATTEST_NONCE_ISSUER` when the extended issuer uses a different HTTPS origin.
+It verifies the issuer and expiry and consumes each issuer's `jti` once when
+committing the Key Attestation. Setting `BGOW_WP_INTERNAL_BASE_URL` on an issuer
+enables HMAC-authenticated preregistration using `BGOW_WP_ISSUER_CALLBACK_SECRET`.
+The session-bound HMAC registration format remains supported.
+
+Standalone PID and extended mDL/EHIC issuance use the configured minimum
+assurance from `BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE` and
+`BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE`. A deployment must explicitly
+admit the assurance level it intends to accept. Both settings default to HIGH.
+
 The exact WebAuthn RP is `selfcare.bg-open-wallet.test` with sole origin
 `https://selfcare.bg-open-wallet.test`, as fixed by
 `docs/governance/decisions/DEC-029.md:69-79`. Activation validates a WebAuthn
@@ -246,7 +280,7 @@ claim. Ktor `3.5.1` is canonically pinned at
 
 `/readyz` is ready only when both PostgreSQL and `OPS-KEYS` answer their probes.
 PostgreSQL availability means a bounded connection completes, configured
-credentials authenticate, all seven `wp_*` tables resolve in the active schema,
+credentials authenticate, the required `wp_*` tables resolve in the active schema,
 and bounded validation/schema queries respond. `OPS-KEYS` availability means a
 bounded authenticated request to its `/readyz` endpoint returns HTTP 200. Both
 probes run concurrently under one 2.5-second total readiness-evaluation

@@ -14,6 +14,7 @@ internal const val FULL_MAX_ACTIVE_UNITS = 2
 internal const val DEFAULT_MAX_ACTIVE_BOOTSTRAPS = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES_PER_UNIT = 16
+internal const val MAX_ACTIVE_UNIT_SESSION_CHALLENGES_ACROSS_PREFIXES = 32
 internal const val DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES = 4096
 internal const val DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES_PER_UNIT = 16
 
@@ -62,6 +63,8 @@ interface WalletRepository {
     fun advanceAppleAppAttestCounter(unitHandle: String, keyId: String, count: Long, now: Instant): Boolean =
         throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
     fun saveNonce(nonce: IssuerNonce): Boolean
+    fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit =
+        throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
     fun findNonce(receiptId: String): IssuerNonce?
     fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
     fun consumeNonce(receiptId: String): Boolean
@@ -72,7 +75,10 @@ interface WalletRepository {
         build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult
     fun commitMobileAttestation(
-        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant,
+        signedNonce: VerifiedIssuerNonce? = null,
+        enrolledKeys: Map<String, DeviceKey> = emptyMap(),
+        build: (WalletStatusReservations) -> MobileAttestation,
     ): String = throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
     fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = null
     fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit
@@ -249,10 +255,10 @@ class InMemoryWalletRepository internal constructor(
 
     override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = synchronized(this) {
         unitSessionChallenges.values.removeIf { !now.isBefore(it.expiresAt) }
+        val unitChallenges = unitSessionChallenges.values.filter { it.unitHandle == challenge.unitHandle }
         if (unitSessionChallenges.size >= maxActiveUnitSessionChallenges ||
-            unitSessionChallenges.values.count {
-                it.unitHandle == challenge.unitHandle && it.sourcePrefix == challenge.sourcePrefix
-            } >= maxActiveUnitSessionChallengesPerUnit
+            unitChallenges.size >= MAX_ACTIVE_UNIT_SESSION_CHALLENGES_ACROSS_PREFIXES ||
+            unitChallenges.count { it.sourcePrefix == challenge.sourcePrefix } >= maxActiveUnitSessionChallengesPerUnit
         ) {
             throw WalletProviderException("WUA_RATE_LIMITED")
         }
@@ -383,8 +389,18 @@ class InMemoryWalletRepository internal constructor(
         commit.result
     }
 
+    private val signedNonces = mutableMapOf<String, Pair<Instant, Boolean>>()
+
+    override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit = synchronized(this) {
+        signedNonces.values.removeIf { it.first <= now }
+        signedNonces.putIfAbsent(nonce.replayId, nonce.expiresAt to false)
+    }
+
     override fun commitMobileAttestation(
-        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant,
+        signedNonce: VerifiedIssuerNonce?,
+        enrolledKeys: Map<String, DeviceKey>,
+        build: (WalletStatusReservations) -> MobileAttestation,
     ): String = synchronized(this) {
         if (units[unit.unitHandle] != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
             throw WalletProviderException("WUA_BINDING_FAILED")
@@ -392,6 +408,17 @@ class InMemoryWalletRepository internal constructor(
         if (nonce != null && (nonces[nonce.receiptId] != nonce || nonce.consumed || !now.isBefore(nonce.expiresAt))) {
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
+        signedNonces.values.removeIf { it.first <= now }
+        if (signedNonce != null && (signedNonce.expiresAt <= now || signedNonces[signedNonce.replayId]?.second == true)) {
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+        if (enrolledKeys.values.any { newKey ->
+                newKey.publicKey.canonicalJson() in targetKeys ||
+                    enrollments.values.any { it.publicKey == newKey.publicKey } ||
+                    units.values.any { other ->
+                        other.unitHandle != unit.unitHandle && other.deviceKeys.values.any { it.publicKey == newKey.publicKey }
+                    }
+            }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         val staged = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
         val attestation = build(object : WalletStatusReservations {
             override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
@@ -402,6 +429,8 @@ class InMemoryWalletRepository internal constructor(
         })
         lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
         if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
+        if (signedNonce != null) signedNonces[signedNonce.replayId] = signedNonce.expiresAt to true
+        if (enrolledKeys.isNotEmpty()) units[unit.unitHandle] = unit.copy(deviceKeys = unit.deviceKeys + enrolledKeys)
         staged.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
         attestation.compact
     }
@@ -758,14 +787,17 @@ class JdbcWalletRepository internal constructor(
                     statement.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
                 },
             )
-            val unitCount = connection.prepareStatement(
-                "SELECT count(*) FROM wp_unit_session_challenge WHERE unit_handle = ? AND source_prefix = ?",
+            val (unitCount, prefixCount) = connection.prepareStatement(
+                "SELECT count(*), count(*) FILTER (WHERE source_prefix = ?) FROM wp_unit_session_challenge WHERE unit_handle = ?",
             ).use { statement ->
-                statement.setString(1, challenge.unitHandle)
-                statement.setString(2, challenge.sourcePrefix)
-                statement.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) }
+                statement.setString(1, challenge.sourcePrefix)
+                statement.setString(2, challenge.unitHandle)
+                statement.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) to rows.getInt(2) }
             }
-            if (globalCount >= maxActiveUnitSessionChallenges || unitCount >= maxActiveUnitSessionChallengesPerUnit) {
+            if (globalCount >= maxActiveUnitSessionChallenges ||
+                unitCount >= MAX_ACTIVE_UNIT_SESSION_CHALLENGES_ACROSS_PREFIXES ||
+                prefixCount >= maxActiveUnitSessionChallengesPerUnit
+            ) {
                 throw WalletProviderException("WUA_RATE_LIMITED")
             }
             val inserted = connection.prepareStatement(
@@ -1014,11 +1046,40 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
+    override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant) {
+        connection().use { connection -> writeSignedNonce(connection, nonce, now, consume = false) }
+    }
+
+    private fun writeSignedNonce(connection: Connection, nonce: VerifiedIssuerNonce, now: Instant, consume: Boolean) {
+        if (nonce.expiresAt <= now) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        connection.prepareStatement("DELETE FROM wp_signed_issuer_nonce WHERE expires_at <= ?").use {
+            it.setTimestamp(1, Timestamp.from(now))
+            it.executeUpdate()
+        }
+        val onConflict = if (consume) {
+            """DO UPDATE SET consumed = true, expires_at = GREATEST(wp_signed_issuer_nonce.expires_at, excluded.expires_at)
+               WHERE NOT wp_signed_issuer_nonce.consumed"""
+        } else "DO NOTHING"
+        connection.prepareStatement(
+            """INSERT INTO wp_signed_issuer_nonce (replay_id, expires_at, consumed) VALUES (?,?,?)
+               ON CONFLICT (replay_id) $onConflict""",
+        ).use {
+            it.setString(1, nonce.replayId)
+            it.setTimestamp(2, Timestamp.from(nonce.expiresAt))
+            it.setBoolean(3, consume)
+            if (it.executeUpdate() != 1 && consume) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+    }
+
     override fun commitMobileAttestation(
-        unit: UnitRecord, nonce: IssuerNonce?, now: Instant, build: (WalletStatusReservations) -> MobileAttestation,
+        unit: UnitRecord, nonce: IssuerNonce?, now: Instant,
+        signedNonce: VerifiedIssuerNonce?,
+        enrolledKeys: Map<String, DeviceKey>,
+        build: (WalletStatusReservations) -> MobileAttestation,
     ): String = connection().use { connection ->
         connection.autoCommit = false
         try {
+            if (enrolledKeys.isNotEmpty()) lockRecoveryKeys(connection)
             val current = queryOne(connection, "SELECT * FROM wp_unit WHERE unit_handle=? FOR UPDATE", unit.unitHandle,
                 mapper = ::unit)
             if (current != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
@@ -1032,6 +1093,16 @@ class JdbcWalletRepository internal constructor(
                 }
                 connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=?").use {
                     it.setString(1, nonce.receiptId)
+                    check(it.executeUpdate() == 1)
+                }
+            }
+            if (signedNonce != null) writeSignedNonce(connection, signedNonce, now, consume = true)
+            if (enrolledKeys.isNotEmpty()) {
+                requireSeparateWalletKeys(connection, enrolledKeys.values)
+                requireFreshUnitKeys(connection, enrolledKeys.values)
+                connection.prepareStatement("UPDATE wp_unit SET device_keys=? WHERE unit_handle=?").use {
+                    it.setString(1, encodeKeys((unit.deviceKeys + enrolledKeys).values.toList()))
+                    it.setString(2, unit.unitHandle)
                     check(it.executeUpdate() == 1)
                 }
             }
@@ -1300,7 +1371,7 @@ class JdbcWalletRepository internal constructor(
         const val READINESS_TIMEOUT_MILLIS = 2_000
         val DIRECT_EXECUTOR = Executor { command -> command.run() }
         val requiredTables = setOf(
-            "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_status_index", "wp_issuance_process",
+            "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_signed_issuer_nonce", "wp_status_index", "wp_issuance_process",
             "wp_issuance_leg", "wp_target_key", "wp_cleanup", "wp_lifecycle_state", "wp_lifecycle_outbox",
             "wp_unit_session_challenge",
         )

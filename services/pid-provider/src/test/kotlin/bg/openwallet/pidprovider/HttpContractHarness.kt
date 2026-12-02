@@ -236,12 +236,12 @@ internal class HttpContractHarness(
     }
 
     /** Returns the exact extended token response object: access_token, expires_in, scope and token_type. */
-    fun tokenExtended(command: TokenCommand): tools.jackson.databind.node.ObjectNode {
+    fun tokenExtended(command: TokenCommand, mobileHeaders: Map<String, String> = emptyMap()): tools.jackson.databind.node.ObjectNode {
         val response = exchange("POST", requestTarget(URI(command.endpoint)), form(linkedMapOf(
             "client_id" to command.clientId, "code" to command.code, "code_verifier" to command.codeVerifier,
             "grant_type" to command.grantType, "redirect_uri" to command.redirectUri,
         )), mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
-            "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
+            "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop) + mobileHeaders, command.endpoint)
         val body = JSON.readTree(response.body()) as tools.jackson.databind.node.ObjectNode
         check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "scope", "token_type"))
         check(response.headers().firstValue("Cache-Control").orElse(null) == "no-store")
@@ -267,8 +267,12 @@ internal class HttpContractHarness(
             "DPoP" to command.dpop,
         ).also { headers -> headers.putAll(headerOverrides); removedHeaders.forEach(headers::remove) }
         val response = exchange(method, path, exactPaddedBody.copyOf(), headers, command.endpoint, chunked)
-        check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
-        check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaRefreshResponseBytes)
+        if (headers["Content-Encoding"] == "bgow-pad-v1") {
+            check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
+            check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaRefreshResponseBytes)
+        } else {
+            check(response.headers().firstValue("Content-Encoding").isEmpty)
+        }
         return response.body().copyOf()
     }
 
@@ -447,7 +451,7 @@ internal class HttpContractHarness(
         }
         val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
         val paddedRoute = URI(path).rawPath.let { it.endsWith("/token") || it.contains("/derivation-grants") }
-        if (paddedRoute && headers.containsKey("Content-Encoding")) {
+        if (paddedRoute && headers["Content-Encoding"] == "bgow-pad-v1") {
             val expected = if (URI(path).rawPath.contains("/derivation-grants"))
                 BaselineOracle.poaGrantResponseBytes else BaselineOracle.poaRefreshResponseBytes
             check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")

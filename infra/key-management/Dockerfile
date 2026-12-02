@@ -22,7 +22,7 @@ COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/NormalCaServe
 RUN mkdir -p /out/java /out/kotlin && \
     javac --add-modules jdk.crypto.cryptoki \
       --add-exports jdk.crypto.cryptoki/sun.security.pkcs11.wrapper=ALL-UNNAMED \
-      -d /out/java java/bg/openwallet/infra/keys/SoftHsmToken.java && \
+      -d /out/java java/bg/openwallet/infra/keys/BrokerEnvironment.java java/bg/openwallet/infra/keys/SoftHsmToken.java && \
     java -cp '/opt/gradle/lib/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
       -Werror -no-stdlib -no-reflect \
       -classpath /opt/gradle/lib/kotlin-stdlib-2.3.20.jar:/out/java \

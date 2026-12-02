@@ -172,8 +172,15 @@ fun Application.walletProviderApi(
             publicResponse(explicitInvalidRequest = true) {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
-                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 1024)), setOf("jwk"))
-                val compact = service.mobileWalletInstanceAttestation(call.mobileAuthorization(), mobilePublicKey(request.fields["jwk"]))
+                val unit = service.authenticateMobileCredentialAttestation(call.mobileAuthorization())
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 4096)),
+                    setOf("jwk", "proof_jwt", "key_proof"), setOf("jwk"))
+                val proofJwt = request.optionalString("proof_jwt")
+                val keyProof = request.optionalString("key_proof")
+                if (proofJwt != null && keyProof != null) throw WalletProviderException("WUA_REQUEST_INVALID")
+                val compact = service.mobileWalletInstanceAttestation(
+                    unit, mobilePublicKey(request.fields["jwk"]), proofJwt ?: keyProof,
+                )
                 Json.objectOf("wallet_instance_attestation" to Json.quote(compact))
             }
         }
@@ -181,12 +188,24 @@ fun Application.walletProviderApi(
             publicResponse(explicitInvalidRequest = true) {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(MOBILE_CREDENTIAL_HEADERS)
-                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 8192)), setOf("nonce", "keys"))
+                val unit = service.authenticateMobileCredentialAttestation(call.mobileAuthorization())
+                val fields = setOf("nonce", "keys")
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 6 * 1024 * 1024)),
+                    fields + setOf("key_proofs", "hardware_attestation"), fields)
                 val keys = (request.fields["keys"] as? JsonValue.Array)?.values
                     ?.takeIf { it.size in 1..30 } ?: throw WalletProviderException("WUA_REQUEST_INVALID")
-                val nonce = request.string("nonce").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,256}")) }
-                    ?: throw WalletProviderException("WUA_REQUEST_INVALID")
-                val compact = service.mobileKeyAttestation(call.mobileAuthorization(), nonce, keys.map(::mobilePublicKey))
+                val nonce = request.string("nonce").takeIf {
+                    it.length in 1..MAX_MOBILE_NONCE_BYTES && it.matches(Regex("[A-Za-z0-9_.-]+"))
+                } ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                val proofs = request.fields["key_proofs"]?.let { field ->
+                    val values = (field as? JsonValue.Array)?.values?.takeIf { it.size == keys.size }
+                        ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                    values.map { (it as? JsonValue.StringValue)?.value ?: throw WalletProviderException("WUA_REQUEST_INVALID") }
+                }
+                val hardware = request.fields["hardware_attestation"]?.let {
+                    it as? JsonValue.Object ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                }
+                val compact = service.mobileKeyAttestation(unit, nonce, keys.map(::mobilePublicKey), proofs, hardware)
                 Json.objectOf("key_attestation" to Json.quote(compact))
             }
         }
@@ -291,10 +310,10 @@ fun Application.walletProviderApi(
                 val signature = call.request.headers["X-BGOW-Issuer-Signature"]?.let(Encoding::decodeBase64Url)
                     ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
                 val body = call.receiveBoundedBody(error = "WUA_ISSUER_NONCE_INVALID")
-                val nonce = service.registerIssuerNonce(body, timestamp, signature)
+                val (receiptId, expiresAt) = service.handleIssuerNonceCallback(body, timestamp, signature)
                 Json.objectOf(
-                    "expires_at" to Json.quote(nonce.expiresAt.toString()),
-                    "receipt_id" to Json.quote(nonce.receiptId),
+                    "expires_at" to Json.quote(expiresAt.toString()),
+                    "receipt_id" to Json.quote(receiptId),
                 )
             }
         }

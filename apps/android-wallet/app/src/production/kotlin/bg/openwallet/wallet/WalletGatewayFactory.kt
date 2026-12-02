@@ -36,7 +36,7 @@ internal const val BUILD_QUALIFICATION = "NOT CERTIFIED"
 
 internal class WalletGatewayFactory(
     private val application: Application,
-    prompt: PlatformSigningPrompt,
+    private val prompt: PlatformSigningPrompt,
 ) {
     private val recovery = PlatformRecoveryRegistrar(prompt)
     private val deferredMembership by lazy {
@@ -88,7 +88,7 @@ internal class WalletGatewayFactory(
         val resolvedCheckpoints = checkpointStore ?: checkpoints.scope(settings.runId, releasePin)
         val resolvedWalletKeys = physicalWalletKeys ?: scope?.let(walletKeys::scoped) ?: walletKeys
         val resolvedActivationStore = activationStore ?: activationStoreForScope(scope)
-        val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys()
+        val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys(application, prompt)
         return LiveWalletHttpGateway(
             settings, ProductionTransport, resolvedCheckpoints,
             physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,

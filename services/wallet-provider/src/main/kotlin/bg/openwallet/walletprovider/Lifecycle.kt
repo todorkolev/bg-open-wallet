@@ -457,7 +457,7 @@ internal data class LifecycleSnapshot(
     val accountLockedUntil: Map<String, Instant> = emptyMap(),
 ) : Serializable
 
-private val sourceBucketPattern = Regex("^(challenge|unknown|prechallenge)(/(56|48))?:[0-9a-f]{32}$")
+private val sourceBucketPattern = Regex("^(challenge|session-challenge|unknown|prechallenge)(/(56|48))?:[0-9a-f]{32}$")
 
 /**
  * Coarser IPv6 aggregate tiers keyed alongside the /64 bucket: one site holding a /56 or /48 can rotate
@@ -755,17 +755,17 @@ class WalletLifecycleService internal constructor(
         snapshot = charged
         val unit = snapshot.units[unitHandle]
         if (unit != null && unit.accountHandle == accountHandle) {
-            // Per-unit live-challenge cap: one unit never holds more than MAX_LIVE_CHALLENGES_PER_UNIT live
-            // challenges, so no actor can fill the global capacity through one (known) unit handle. At the cap
-            // the oldest already-used challenge is retired first, then the oldest one issued to the same client
-            // prefix. If neither is available, return an unusable decoy to keep the response uniform
-            // with challenges requested for an unknown unit.
+            val prefix = normalizedClientPrefix(sourceHandle)
+            val foreignEvictionCutoff = now.minus(FOREIGN_CHALLENGE_MIN_AGE).plus(CHALLENGE_LIFETIME)
             val unitLive = snapshot.challenges.values.filter { it.unitHandle == unitHandle && now.isBefore(it.expiresAt) }
-            val retired = if (unitLive.size >= MAX_LIVE_CHALLENGES_PER_UNIT) {
-                val prefix = normalizedClientPrefix(sourceHandle)
-                val order = compareBy<LifecycleChallenge>({ it.expiresAt }, { it.challengeId })
-                (unitLive.filter { it.used }.minWithOrNull(order)
-                    ?: unitLive.filter { normalizedClientPrefix(it.sourceHandle) == prefix }.minWithOrNull(order))
+            val prefixLive = unitLive.filter { normalizedClientPrefix(it.sourceHandle) == prefix }
+            val prefixFull = prefixLive.size >= MAX_LIVE_CHALLENGES_PER_UNIT_PREFIX
+            val order = compareBy<LifecycleChallenge>({ it.expiresAt }, { it.challengeId })
+            val retired = if (prefixFull || unitLive.size >= MAX_LIVE_CHALLENGES_PER_UNIT) {
+                val eligible = if (prefixFull) prefixLive else unitLive
+                (eligible.filter { it.used }.minWithOrNull(order)
+                    ?: eligible.filter { it.expiresAt <= foreignEvictionCutoff }.minWithOrNull(order)
+                    ?: prefixLive.minWithOrNull(order))
                     ?.challengeId ?: run {
                         saveSnapshot(snapshot)
                         return LifecycleChallengeResult(id, challenge, expires)
@@ -776,6 +776,11 @@ class WalletLifecycleService internal constructor(
         }
         saveSnapshot(snapshot)
         return LifecycleChallengeResult(id, challenge, expires)
+    }
+
+    @Synchronized
+    internal fun chargeSessionChallengeSource(source: String, now: Instant) {
+        saveSnapshot(loadSnapshot().chargeSource("session-challenge", source, now, rateLimitedSources))
     }
 
     @Synchronized
@@ -1337,6 +1342,8 @@ class WalletLifecycleService internal constructor(
         const val MAX_LIVE_CHALLENGES = 256 * SOURCE_ATTEMPT_LIMIT
         /** Live challenges retained per unit; at the cap the unit's own oldest challenge is retired. */
         const val MAX_LIVE_CHALLENGES_PER_UNIT = 8
+        const val MAX_LIVE_CHALLENGES_PER_UNIT_PREFIX = 2
+        val FOREIGN_CHALLENGE_MIN_AGE: Duration = Duration.ofSeconds(45)
         val ACCOUNT_FAILURE_WINDOW: Duration = Duration.ofMinutes(15)
         const val ACCOUNT_FAILURE_LIMIT = 5
         val ACCOUNT_LOCKOUT: Duration = Duration.ofMinutes(30)

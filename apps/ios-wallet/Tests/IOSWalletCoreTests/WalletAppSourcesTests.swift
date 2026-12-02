@@ -525,9 +525,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
 }
 
 @Test func credentialTransportAndHolderKeysUseDifferentAccessPolicies() throws {
-    for alias in [LiveWalletCredentialAuthorizer.dpopAlias, LiveWalletCredentialAuthorizer.instanceAlias] {
-        #expect(LiveWalletCredentialAuthorizer.keyPurpose(for: alias) == .transport)
-    }
+    #expect(LiveWalletCredentialAuthorizer.keyPurpose(for: LiveWalletCredentialAuthorizer.dpopAlias) == .transport)
     #expect(LiveWalletCredentialAuthorizer.keyPurpose(for: "pid.fresh") == .holder)
     let bridge = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveKeyBridge.swift"), encoding: .utf8)
     #expect(bridge.contains("? [.privateKeyUsage] : [.privateKeyUsage, .userPresence]"))

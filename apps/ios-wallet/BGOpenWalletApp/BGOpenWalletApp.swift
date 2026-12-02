@@ -160,7 +160,7 @@ struct BGOpenWalletApp: App {
                 throw StartupFailure.trustAnchorsMissing
             }
             let live = LiveWalletHTTPGateway(
-                transport: transport, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
+                transport: transport, domains: domains, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
                 recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport, relyingParty: domains.authority("selfcare")),
                 fullSelfCareEnabled: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveFullSelfCare") as? String == "YES",

@@ -8,6 +8,23 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
 
+enum class PidKeyAssurance(val wireValue: String) {
+    BASIC("iso_18045_basic"),
+    ENHANCED_BASIC("iso_18045_enhanced-basic"),
+    MODERATE("iso_18045_moderate"),
+    HIGH("iso_18045_high");
+
+    internal fun accepts(node: tools.jackson.databind.JsonNode?): Boolean =
+        node != null && node.isArray && node.size() == 1 && node[0] is StringNode &&
+            entries.any { it.ordinal >= ordinal && it.wireValue == node[0].asString() }
+
+    companion object {
+        internal fun configured(value: String?): PidKeyAssurance =
+            if (value == null) HIGH else entries.singleOrNull { it.wireValue == value.trim() }
+                ?: error("Invalid BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE")
+    }
+}
+
 internal class PidCertificateVerifier(
     private val signerTrust: AttestationSignerTrust?,
     private val statusResolver: AttestationStatusResolver,
@@ -128,14 +145,15 @@ internal class PidCertificateVerifier(
         return minOf(validUntil, attestationProfile.statusExpiresAt)
     }
 
-    private fun verifyKaProfile(payload: ObjectNode, runId: String, signerDeadline: Instant): AttestationValidity {
-        val keyStorage = payload["key_storage"]
-        val userAuthentication = payload["user_authentication"]
+    private fun verifyKaProfile(
+        payload: ObjectNode,
+        runId: String,
+        signerDeadline: Instant,
+        minimumAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
+    ): AttestationValidity {
         if (payload["certification"].requireText(FailureReason.WRONG_BODY) != attestationProfile.keyCertificationUri ||
-            !keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
-            keyStorage[0].asString() != CanonicalPidProfile.keyStorage ||
-            !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
-            userAuthentication[0].asString() != CanonicalPidProfile.userAuthentication) {
+            !minimumAssurance.accepts(payload["key_storage"]) ||
+            !minimumAssurance.accepts(payload["user_authentication"])) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val issued = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
@@ -256,7 +274,11 @@ internal class PidCertificateVerifier(
         val validUntil: Instant,
     )
 
-    fun verifyBatchCredentialProofs(proofs: List<String>, runId: String): VerifiedBatchCredentialProofs {
+    fun verifyBatchCredentialProofs(
+        proofs: List<String>,
+        runId: String,
+        minimumAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
+    ): VerifiedBatchCredentialProofs {
         if (proofs.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val now = clock.instant()
         val parsedKeys = mutableListOf<PublicJwk>()
@@ -321,7 +343,7 @@ internal class PidCertificateVerifier(
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
-        val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
+        val validity = verifyKaProfile(ka.payload, runId, signerDeadline, minimumAssurance)
         val attested = ka.payload["attested_keys"]
         if (!attested.isArray || attested.size() != parsedKeys.size) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)

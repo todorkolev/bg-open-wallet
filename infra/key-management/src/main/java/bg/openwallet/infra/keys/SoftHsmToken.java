@@ -112,7 +112,7 @@ public class SoftHsmToken implements AutoCloseable {
      */
     record ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel) {
         static ModuleSelection resolve(Map<String, String> env, String expectedTokenLabel) {
-            boolean production = "production".equalsIgnoreCase(env.get("BGOW_ENVIRONMENT"));
+            boolean production = BrokerEnvironment.isProduction(env);
             String forbidFlag = env.get("BGOW_HSM_FORBID_SOFTHSM");
             if (forbidFlag != null && !forbidFlag.equals("true") && !forbidFlag.equals("false")) {
                 throw new SecurityException("BGOW_HSM_FORBID_SOFTHSM must be exactly true or false");

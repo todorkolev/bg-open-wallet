@@ -256,19 +256,27 @@ public final class WalletViewModel {
                 pidDeviceKey: @escaping @Sendable (String) -> WalletECPublicKey? = { _ in nil },
                 allowsDemoMode: Bool = WalletAppState.defaultMode == .demo) {
         #if PRODUCTION_BUILD
-        let demoAllowed = false
+        self.allowsDemoMode = false
+        self.demo = live
+        self.state = WalletAppState(locale: locale, mode: .live)
         #else
-        let demoAllowed = allowsDemoMode
+        self.allowsDemoMode = allowsDemoMode
+        self.demo = allowsDemoMode ? demo : live
+        self.state = WalletAppState(locale: locale, mode: allowsDemoMode ? WalletAppState.defaultMode : .live)
         #endif
-        self.allowsDemoMode = demoAllowed
-        self.demo = demoAllowed ? demo : live
         self.live = live
         self.clock = clock
         self.pidBatchPool = pidBatchPool
         self.readerTrustRoots = readerTrustRoots.filter { !$0.isEmpty }
         self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
         self.pidDeviceKey = pidDeviceKey
-        self.state = WalletAppState(locale: locale, mode: demoAllowed ? WalletAppState.defaultMode : .live)
+    }
+
+    public func issuerAuthority(_ issuer: FullIssuer) -> String? {
+        #if !PRODUCTION_BUILD
+        if allowsDemoMode && state.mode == .demo { return issuer.authority(in: .synthetic) }
+        #endif
+        return (live as? LiveWalletHTTPGateway).map { issuer.authority(in: $0.domains) }
     }
 
     public func withSingleUsePidForPresentation<T>(

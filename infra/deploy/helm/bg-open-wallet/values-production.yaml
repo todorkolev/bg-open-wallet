@@ -30,6 +30,7 @@
 #   global.ingress.trustedProxyCidrs        <- CIDRs of the ingress data plane that sets X-Forwarded-For
 #                                              (left empty here: rendering fails closed while an exposed
 #                                              service resolves client addresses, and /0 is refused)
+#   global.ingress.selfcareTrustedProxyCidr <- one CIDR covering the ingress controller pods for nginx
 
 fullnameOverride: bgow
 
@@ -115,6 +116,7 @@ global:
     hstsMaxAge: 63072000
     clusterIssuer: bgow-prod-qca
     trustedProxyCidrs: []
+    selfcareTrustedProxyCidr: ''
     gatewayApi:
       enabled: false
 

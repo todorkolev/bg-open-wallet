@@ -16,14 +16,19 @@ public protocol LiveCredentialAuthorizer: Sendable {
     func clientAttestation(configurationID: String) async throws -> String
     /// `OAuth-Client-Attestation-PoP` by the attested instance key for `audience`; nil when unavailable.
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String?
-    /// Wallet-Provider key attestation JWT covering exactly `publicKeys` (hardware keys), bound to `nonce`.
-    func keyAttestation(publicKeys: [WalletECPublicKey], nonce: String) async throws -> String
+    /// Wallet-Provider key attestation JWT covering exactly the holder keys, bound to the nonce.
+    func keyAttestation(holders: [LiveHolderKey], nonce: String) async throws -> String
 }
 
 public extension LiveCredentialAuthorizer {
     func bind(channel: any LiveCredentialAuthorizationChannel) async {}
     func requireAuthorized(configurationID: String) async throws {}
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? { nil }
+}
+
+public struct LiveHolderKey: Sendable {
+    public let alias: String
+    public let publicKey: WalletECPublicKey
 }
 
 /// Non-exportable holder keys: one fresh key per issued credential instance.

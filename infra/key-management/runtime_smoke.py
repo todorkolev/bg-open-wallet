@@ -1465,10 +1465,11 @@ class ConnectedRun:
             "--mount", f"type=bind,src={source},dst=/source,readonly",
             "--mount", f"type=bind,src={output},dst=/out",
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=67108864,uid=1000,gid=1000",
-            "--entrypoint", "/opt/java/openjdk/bin/java", GRADLE_IMAGE,
-            "-cp", "/opt/gradle/lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+            "--entrypoint", "/bin/sh", GRADLE_IMAGE,
+            "-ec", 'javac -d /out /source/src/main/java/bg/openwallet/infra/keys/BrokerEnvironment.java; exec java "$@"',
+            "compile-client", "-cp", "/opt/gradle/lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
             "-Werror", "-no-stdlib", "-no-reflect",
-            "-classpath", "/opt/gradle/lib/kotlin-stdlib-2.3.20.jar",
+            "-classpath", "/out:/opt/gradle/lib/kotlin-stdlib-2.3.20.jar",
             "-d", "/out", "-jvm-target", "25", *sources,
         )
         if list(output.rglob("TypedKeyBroker.class")) or list(output.rglob("SoftHsmToken.class")):

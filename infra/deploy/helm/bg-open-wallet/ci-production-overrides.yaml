@@ -8,8 +8,7 @@
 # - The digests are sha256("bgow-ci-fixture/<image>"): well-formed and non-placeholder, but they
 #   name no published image, so a cluster could never pull them.
 # - The addresses follow the default Terraform layout (vpc_cidr 10.50.0.0/16): HSM ENIs sit in
-#   the hsm subnets (10.50.30-32.0/24), and the trusted proxies are the ingress_lb subnets
-#   (10.50.60-62.0/24).
+#   the hsm subnets (10.50.30-32.0/24), and the ingress-nginx pods sit in 10.50.10-12.0/24.
 # - The KMS key ARN uses the AWS documentation account 111122223333.
 # - Only the services values-production.yaml enables get a digest: wallet-provider and ops-keys are
 #   productionReady: false (see their pendingReason) and stay disabled, like every pending service.
@@ -41,6 +40,7 @@ global:
       - 10.50.10.0/24
       - 10.50.11.0/24
       - 10.50.12.0/24
+    selfcareTrustedProxyCidr: 10.50.8.0/21
 
 services:
   trust-publication:

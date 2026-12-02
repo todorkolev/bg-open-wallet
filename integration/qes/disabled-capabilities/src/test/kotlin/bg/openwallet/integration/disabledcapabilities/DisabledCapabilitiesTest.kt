@@ -226,18 +226,15 @@ private fun ac2BuildRuntimeTopology() {
 }
 
 /**
- * AC6: every absence assertion above states only the forbidden set, so adding
- * one new module or one new active route cannot break an oracle this task does
- * not own. The demonstration adds exactly those two things to a disposable
- * copy of the inputs and shows every absence oracle still passes, then shows
- * that a genuinely forbidden addition is still refused.
+ * AC6: runtime absence checks admit new active routes, evidence files and components.
+ * The settings check admits an addition from the reviewed build inventory.
  */
 private fun ac6AbsenceOraclesAreForbiddenSetOnly() {
     val settings = Files.readString(ROOT.resolve("settings.gradle.kts"))
-    val withNewModule = settings + "\ninclude(\":svc-new-run2-module\")\n" +
-        "project(\":svc-new-run2-module\").projectDir = file(\"services/new-run2-module\")\n"
+    val withNewModule = settings + "\ninclude(\":probe-library\")\n" +
+        "project(\":probe-library\").projectDir = file(\"scripts/build/android-probes/probe-library\")\n"
     DisabledCapabilitiesOracle.inspectSettings(withNewModule)
-    checkThat(true, "a new registered module does not break the settings absence oracle")
+    checkThat(true, "a newly included reviewed project passes the settings check")
 
     val verifierSource = Files.readString(
         ROOT.resolve("services/verifier/src/main/kotlin/bg/openwallet/verifier/VerifierFacade.kt"),
@@ -292,7 +289,7 @@ private fun ac6AbsenceOraclesAreForbiddenSetOnly() {
             ),
         )
     }
-    println("PROOF AC6 absence=forbidden-set-only new_module+new_route+new_evidence_file+new_component=admitted forbidden=refused")
+    println("PROOF AC6 reviewed_new_module+new_route+new_evidence_file+new_component=admitted forbidden=refused")
 }
 
 private fun ac3TransparencyPreservation() {
@@ -650,12 +647,12 @@ private fun mutationLoadBearing() {
     }
     expectRedWith("AC2_SETTINGS_LITERAL_RENAME_TO_DISABLED_ROUTE_RED", "DISABLED_SETTINGS_PROJECT_RENAME_PRESENT") {
         DisabledCapabilitiesOracle.inspectSettings(
-            settings + "\ninclude(\":x\")\nproject(\":x\").name = \"qseal-runtime\"\n",
+            settings + "\ninclude(\":svc-wp\")\nproject(\":svc-wp\").name = \"qseal-runtime\"\n",
         )
     }
     // The two admitted rename forms stay admitted with a harmless literal.
     DisabledCapabilitiesOracle.inspectSettings(
-        settings + "\ninclude(\":svc-helper\")\nproject(\":svc-helper\").name = \"svc-helper-renamed\"\n",
+        settings + "\ninclude(\":svc-wp\")\nproject(\":svc-wp\").name = \"svc-status\"\n",
     )
     checkThat(
         DisabledCapabilitiesOracle.settingsIncludes(settings + "\ninclude(\":svc-helper\")\n").contains(":svc-helper"),
@@ -664,6 +661,23 @@ private fun mutationLoadBearing() {
 
     val qtspBuildSource = Files.readString(ROOT.resolve("adapters/qtsp/build.gradle.kts"))
     DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource)
+    for ((label, from, to) in listOf(
+        Triple("MISSING_MAINCLASS", """mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")""", ""),
+        Triple("ARBITRARY_JAR", "classpath = compilerClasspath", """classpath = files("unreviewed.jar")"""),
+        Triple("ARBITRARY_COMPILER_CLASSPATH", """files(fileTree(gradleLib) { include("*.jar") })""",
+            """files("unreviewed.jar")"""),
+    )) {
+        val mutation = qtspBuildSource.replaceFirst(from, to)
+        checkThat(mutation != qtspBuildSource, "JavaExec mutation did not change $label")
+        val error = when (label) {
+            "MISSING_MAINCLASS" -> "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED"
+            "ARBITRARY_COMPILER_CLASSPATH" -> "QTSP_BUILD_JAVAEXEC_CLASSPATH_DECLARATIONS_REFUSED"
+            else -> "QTSP_BUILD_JAVAEXEC_CLASSPATH_REFUSED"
+        }
+        expectRedWith("AC2_QTSP_BUILD_${label}_RED", error) {
+            DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
+        }
+    }
     for ((label, from, to) in listOf(
         Triple("JVM_CLASSPATH", """jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")""",
             """jvmArgs("-cp", "fixture", "HelloKt")"""),
@@ -955,9 +969,9 @@ private fun mutationLoadBearing() {
             Files.writeString(path, source)
             return path
         }
-        val checkedRoot = settingsFixture("settings.gradle.kts", "include(\":fixture\")\n")
+        val checkedRoot = settingsFixture("settings.gradle.kts", "include(\":svc-wp\")\n")
         DisabledCapabilitiesOracle.standaloneSettingsPaths.forEach {
-            settingsFixture(it, "include(\":fixture\")\n")
+            settingsFixture(it, "include(\":wallet-core\")\n")
         }
         settingsFixture("upstream/settings.gradle", "include ':fixture'")
         DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
@@ -974,13 +988,13 @@ private fun mutationLoadBearing() {
         expectRedWith("AC2_QTSP_UNPINNED_PROJECT_RED", "SETTINGS_QTSP_PROJECT_DIR_PIN_REQUIRED") {
             DisabledCapabilitiesOracle.inspectSettings("include(\":adp-qtsp\")")
         }
-        for (name in listOf(":qesRuntime", ":cscClient", ":remote-qseals")) {
+        for (name in listOf(":qesRuntime", ":cscClient", ":remote-qseals", ":adp-qes2", ":adp-cscv2")) {
             expectRedWith("AC2_DISABLED_PROJECT_${name}_RED", "DISABLED_SETTINGS_PROJECT_PRESENT") {
                 DisabledCapabilitiesOracle.inspectSettings("include(\"$name\")")
             }
         }
         Files.writeString(checkedRoot, "includeBuild(\"fixtures/build\")\n")
-        val included = settingsFixture("fixtures/build/settings.gradle.kts", "include(\":fixture\")\n")
+        val included = settingsFixture("fixtures/build/settings.gradle.kts", "include(\":svc-wp\")\n")
         DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
         Files.writeString(included, "include(\":qes-runtime\")\n")
         expectRedWith("AC2_NESTED_BUILD_SETTINGS_RED", "DISABLED_SETTINGS_PROJECT_PRESENT") {
@@ -989,7 +1003,7 @@ private fun mutationLoadBearing() {
         Files.delete(included)
         Files.createDirectories(settingsRoot.resolve("adapters/qtsp"))
         Files.createSymbolicLink(settingsRoot.resolve("adapters/q"), Path.of("qtsp"))
-        Files.writeString(checkedRoot, "include(\":fixture\")\nproject(\":fixture\").projectDir = file(\"adapters/q\")\n")
+        Files.writeString(checkedRoot, "include(\":svc-wp\")\nproject(\":svc-wp\").projectDir = file(\"adapters/q\")\n")
         expectRedWith("AC2_QTSP_PROJECT_DIR_SYMLINK_RED", "DISABLED_SETTINGS_PROJECT_DIR_PRESENT") {
             DisabledCapabilitiesOracle.inspectAllSettings(settingsRoot)
         }
@@ -1046,6 +1060,13 @@ private fun mutationLoadBearing() {
         val futureRoot = scratch.resolve("repository")
         copyDirectorySkeleton(ROOT, futureRoot)
         DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot)
+        for (name in listOf("qes2", "cscv2")) {
+            val directory = Files.createDirectories(futureRoot.resolve("adapters/$name"))
+            expectRedWith("AC2_DISABLED_ADAPTER_${name}_RED", "DISABLED_ADAPTER_DIRECTORY_PRESENT") {
+                DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot)
+            }
+            Files.delete(directory)
+        }
         Files.createDirectories(futureRoot.resolve("integration/qes/qtsp-adapter"))
         expectRed("AC4_FUTURE_ADAPTER_DIRECTORY_RED") { DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot) }
 
@@ -1061,6 +1082,34 @@ private fun mutationLoadBearing() {
         Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
         Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
         DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+
+        for ((filename, source) in listOf(
+            "Spoofed.kt" to "package bg.openwallet.adapters.signing\nclass Spoofed\n",
+            "Spoofed.java" to "package bg.openwallet.adapters./**/signing;\nclass Spoofed {}\n",
+            "DefaultPackage.kt" to "class DefaultPackage\n",
+        )) {
+            val spoofed = depRoot.resolve("adapters/qtsp/src/main/kotlin/$filename")
+            Files.writeString(spoofed, source)
+            expectRedWith("AC2_QTSP_PACKAGE_${filename}_RED", "QTSP_ADAPTER_PACKAGE_REFUSED") {
+                DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+            }
+            Files.delete(spoofed)
+        }
+        for ((label, source) in listOf(
+            "COMPUTED_EVALUATION" to """evaluationDependsOn(":adp-" + "q_tsp".replace("_", ""))""",
+            "VARIABLE_PROJECT" to """val path = ":svc-status"; project(path)""",
+            "COMPUTED_RESOLVE" to """rootProject.file("adapters").resolve("q_tsp".replace("_", ""))""",
+            "ENUMERATION" to """rootProject.childProjects""",
+            "FIND_PROJECT" to """rootProject.findProject(":svc-status")""",
+            "REFLECTION" to """Class.forName("some.ClassName")""",
+            "FILES" to """files("adapters/qtsp/build/classes/main")""",
+            "FILE_TREE" to """fileTree("classes/bg/openwallet/adapters/qtsp")""",
+        )) {
+            Files.writeString(wpBuild, "$source\n")
+            expectRedWith("AC2_QTSP_${label}_RED", "QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER") {
+                DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+            }
+        }
 
         Files.writeString(wpBuild, "dependencies { implementation(project(\":adp-qtsp\")) }\n")
         expectRed("AC2_QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER_RED") {

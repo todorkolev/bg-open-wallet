@@ -101,7 +101,7 @@ public struct LiveTrustStore: Sendable {
         #else
         guard allowsBundledSyntheticRoot else { throw LiveWalletError.trustRequired }
         root = try SyntheticTransportTrust.bundledRootDER()
-        let admitted = try domains ?? LiveServiceDomains(base: LiveServiceDomains.syntheticBase, allowsSyntheticDomains: true)
+        let admitted = domains ?? .synthetic
         guard admitted.isSynthetic else { throw LiveWalletError.trustRequired }
         self.domains = admitted
         #endif
@@ -111,7 +111,7 @@ public struct LiveTrustStore: Sendable {
         try self.init(allowsBundledSyntheticRoot: true)
     }
 
-    public init(pinnedRootPEM: String, domains: LiveServiceDomains = .current) throws {
+    public init(pinnedRootPEM: String, domains: LiveServiceDomains) throws {
         let normalized = pinnedRootPEM.replacingOccurrences(of: "\r\n", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = normalized.components(separatedBy: "\n")
@@ -125,7 +125,7 @@ public struct LiveTrustStore: Sendable {
         try self.init(pinnedRootDER: der, domains: domains)
     }
 
-    public init(pinnedRootDER: Data, domains: LiveServiceDomains = .current) throws {
+    public init(pinnedRootDER: Data, domains: LiveServiceDomains) throws {
         let der = Data(pinnedRootDER)
         guard (1...65_536).contains(der.count) else { throw LiveWalletError.trustRequired }
         var reader = DERReader(der)

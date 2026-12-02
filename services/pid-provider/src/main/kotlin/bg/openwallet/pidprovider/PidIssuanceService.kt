@@ -124,6 +124,8 @@ class PidIssuanceService(
     private val redirectUris: Set<String> = pidRedirectUris(null),
     nationalBrowserSource: EAuthRegiXPidSource? = pidSource as? EAuthRegiXPidSource,
     private val epochTerminalizationKey: KeyPair? = null,
+    private val issuerNonceTokens: IssuerNonceTokens? = null,
+    private val standaloneMinimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
 
 ) {
     internal val eAuthBrowser = nationalBrowserSource?.let { source ->
@@ -334,6 +336,7 @@ class PidIssuanceService(
         var lostUnitEvidence: UnitInvalidationEvidence? = null
         val predecessorGuard = sourceDecision.predecessorPairReference?.let { predecessor ->
             val snapshot = store.load(predecessor) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            if (snapshot.grantedScope != null) throw ProtocolFailure(FailureReason.WRONG_BODY)
             when (sourceDecision.reissuanceKind) {
                 ReissuanceKind.ORDINARY_REISSUANCE -> if (snapshot.state != PairState.ACTIVE || snapshot.pairStatus != PairStatus.VALID) {
                     throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -461,11 +464,19 @@ class PidIssuanceService(
     private fun requireExtendedScope(transaction: Transaction): ExtendedCredentialScope =
         transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
 
-    @Synchronized fun nonce(runId: String, sourceIp: String? = null): NonceResult {
+    fun nonce(runId: String, sourceIp: String? = null): NonceResult {
+        val result = allocateNonce(runId, sourceIp)
+        issuerNonceTokens?.register(result.nonce, clock.instant())
+        return result
+    }
+
+    @Synchronized private fun allocateNonce(runId: String, sourceIp: String?): NonceResult {
         requireRun(runId)
         requireAdmissionOpen()
-        val nonce = randomB64(32)
-        val expiry = clock.instant().plusSeconds(300)
+        val now = clock.instant()
+        val expiry = now.plusSeconds(300)
+        val id = randomB64(32)
+        val nonce = issuerNonceTokens?.issue(CanonicalPidProfile.credentialIssuer, id, now, expiry) ?: id
         store.createNonce(NonceState(nonce, expiry, sourceIp = normalizedNonceSource(sourceIp)), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
         return NonceResult(nonce, expiry)
@@ -977,14 +988,22 @@ class PidIssuanceService(
 
     @Synchronized fun view(issuanceId: String): PairView {
         val transaction = get(issuanceId)
-        return PairView(transaction.issuanceId, transaction.state, transaction.issued.keys.toSet(),
+        val formats = if (transaction.grantedScope == PID_MDOC_BATCH_SCOPE) transaction.batchIssuedFormats.toSet()
+            else transaction.issued.keys.toSet()
+        return PairView(transaction.issuanceId, transaction.state, formats,
             transaction.state == PairState.ACTIVE && transaction.pairStatus == PairStatus.VALID,
             transaction.predecessorDisposition, transaction.statusOutboxCommit, transaction.pairStatus, transaction.reissuanceKind)
     }
 
     @Synchronized fun decideStatus(issuanceId: String, target: PairStatus, commitReference: String): PairView {
         val transaction = get(issuanceId)
-        if (transaction.state !in setOf(PairState.ACTIVE, PairState.REVOKED)) throw ProtocolFailure(FailureReason.PENDING)
+        // Completed standalone batches created before activation was part of the batch commit.
+        val legacyStandalone = transaction.state == PairState.READY_TO_ISSUE &&
+            transaction.grantedScope == PID_MDOC_BATCH_SCOPE && PidConfiguration.MDOC in transaction.batchIssuedFormats
+        if (!legacyStandalone && transaction.state !in setOf(PairState.ACTIVE, PairState.REVOKED)) {
+            throw ProtocolFailure(FailureReason.PENDING)
+        }
+        if (legacyStandalone) transaction.state = PairState.ACTIVE
         if (transaction.pairStatus == PairStatus.INVALID && target != PairStatus.INVALID) throw ProtocolFailure(FailureReason.CONFLICT)
         if (transaction.statusDecisionCommit == commitReference) {
             if (transaction.pairStatus != target) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -1068,7 +1087,9 @@ class PidIssuanceService(
 
         // C-2: Stateless verification of all N holder PoP JWTs and fresh Wallet Provider Key Attestation
         // covering all N attested_keys (including live KA status-list validation).
-        val verified = certificateVerifier.verifyBatchCredentialProofs(command.proofs, command.runId)
+        val verified = certificateVerifier.verifyBatchCredentialProofs(
+            command.proofs, command.runId, if (standalone) standaloneMinimumKeyAssurance else PidKeyAssurance.HIGH,
+        )
         val thumbprints = verified.keys.map { it.thumbprint() }
         val wiaThumbprint = wia.key.thumbprint()
         for (jkt in thumbprints) {
@@ -1138,6 +1159,10 @@ class PidIssuanceService(
                     usedTargetKeys.addAll(thumbprints)
                     credentialKaDigests.add(verified.kaDigest)
                     batchIssuedFormats.add(command.configuration)
+                    if (standalone) {
+                        state = PairState.ACTIVE
+                        pairStatus = PairStatus.VALID
+                    }
                 }
                 val committed = store.commitBatchCredentials(
                     nextTx,

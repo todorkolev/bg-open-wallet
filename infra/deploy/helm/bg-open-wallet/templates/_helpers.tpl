@@ -116,7 +116,7 @@ Usage: include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageR
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
 {{- fail (printf "Service %s must pin an immutable lowercase sha256 image digest matching ^sha256:[0-9a-f]{64}$ (got '%s')" .serviceName $digest) -}}
 {{- end -}}
-{{- if eq (.environment | default "") "production" -}}
+{{- if eq (include "bg-open-wallet.environment" .environment) "production" -}}
 {{- $hex := trimPrefix "sha256:" $digest -}}
 {{- $placeholder := false -}}
 {{- range $period := list 1 2 4 8 16 32 -}}
@@ -205,8 +205,15 @@ Usage: include "bg-open-wallet.hsmSlotListIndex" (dict "root" $ "slot" $slot "se
 {{/*
 Global fail-closed guards: PodSecurity Admission, production readiness, StatefulSet invariants.
 */}}
+{{- define "bg-open-wallet.environment" -}}
+{{- if not (and (kindIs "string" .) (has . (list "production" "staging" "development" "synthetic" "test"))) -}}
+{{- fail "global.environment must be one of production, staging, development, synthetic, test" -}}
+{{- end -}}
+{{- . -}}
+{{- end -}}
+
 {{- define "bg-open-wallet.validateGlobal" -}}
-{{- $prod := eq (.Values.global.environment | default "") "production" -}}
+{{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" -}}
 {{- $psa := .Values.global.podSecurity | default dict -}}
 {{- if $prod -}}
 {{- range $mode := list "enforce" "audit" "warn" -}}
@@ -229,11 +236,18 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- range $name, $svc := .Values.services -}}
-{{- if and $svc.ingress $svc.ingress.exposed (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString ($svc.trustedProxyCidrsEnv | default "")))) -}}
+{{- $proxyEnv := $svc.trustedProxyCidrsEnv | default "" -}}
+{{- $proxyExempt := trim (toString ($svc.trustedProxyCidrsExemptReason | default "")) -}}
+{{- if and $svc.ingress $svc.ingress.exposed -}}
+{{- if and $proxyExempt (or $proxyEnv (not (has $name (list "trust-publication" "status-service" "rp-registry" "catalogue")))) -}}
+{{- fail (printf "Service %s has an invalid trustedProxyCidrsExemptReason" $name) -}}
+{{- end -}}
+{{- if and (not $proxyExempt) (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $proxyEnv)) -}}
 {{- fail (printf "Service %s declares ingress.exposed but has no valid trustedProxyCidrsEnv" $name) -}}
 {{- end -}}
+{{- end -}}
 {{- if $svc.enabled -}}
-{{- if and $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
+{{- if and $proxyEnv $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
 {{- fail (printf "Service %s is exposed through the ingress and resolves client addresses from X-Forwarded-For (%s); global.ingress.trustedProxyCidrs must list the ingress data-plane CIDRs" $name $svc.trustedProxyCidrsEnv) -}}
 {{- end -}}
 {{- if and $prod (not $svc.productionReady) -}}

@@ -7,12 +7,14 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.time.Clock
 import java.time.Instant
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Transport the live gateway lends to [LiveWalletCredentialAuthorization]: pinned-TLS JSON/form
@@ -21,7 +23,9 @@ import java.util.Base64
 internal interface LiveCredentialAuthorizationChannel {
     suspend fun getJson(destination: URI): Map<String, Any>
     suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any>
-    suspend fun walletProvider(path: String, request: Map<String, Any>): Map<String, Any>
+    suspend fun walletInstanceAttestation(): Pair<LiveUnitPopKey, Map<String, Any>>
+    suspend fun signUnitPop(key: LiveUnitPopKey, payload: ByteArray): ByteArray
+    suspend fun holderKeyAttestation(request: suspend (sessionHash: String) -> Map<String, Any>): Map<String, Any>
     fun admits(destination: URI): Boolean
 }
 
@@ -34,7 +38,14 @@ internal class LiveCredentialToken(
     val attestation: LiveClientAttestation? = null,
 )
 
-internal class LiveClientAttestation(val jwt: String, val clientId: String, val expiresAt: Instant)
+internal class LiveUnitPopKey(val unitHandle: String, val keyId: String, val publicKey: ECPublicKey)
+
+internal class LiveClientAttestation(
+    val jwt: String,
+    val clientId: String,
+    val expiresAt: Instant,
+    val key: LiveUnitPopKey,
+)
 
 internal interface LiveCredentialTokenStore {
     fun load(scope: String): LiveCredentialToken?
@@ -65,7 +76,7 @@ internal class InMemoryLiveCredentialTokenStore : LiveCredentialTokenStore {
  * - **DPoP**: every credential request carries a fresh `dpop+jwt` (`htm`, `htu`, `iat`, `jti`,
  *   `ath`) signed by a non-exportable hardware key.
  * - **Client attestation**: the Wallet Instance Attestation is obtained from the Wallet Provider
- *   for a hardware instance key and accompanied by an `OAuth-Client-Attestation-PoP` per request.
+ *   for the enrolled unit key and accompanied by an `OAuth-Client-Attestation-PoP` per request.
  * - **Key attestation**: fetched from the Wallet Provider for the fresh credential keys and nonce.
  *
  * Without a valid token for the requested scope, [headers] fails closed with
@@ -112,17 +123,35 @@ internal class LiveWalletCredentialAuthorization(
     private suspend fun attestationFor(scope: String): LiveClientAttestation =
         tokens.load(scope)?.attestation ?: currentAttestation()
 
-    private fun pop(attestation: LiveClientAttestation, audience: String): String = sign(
-        INSTANCE_ALIAS,
+    private suspend fun pop(attestation: LiveClientAttestation, audience: String): String = sign(
         mapOf("alg" to "ES256", "typ" to CLIENT_ATTESTATION_POP_TYP),
         // Exactly these claims: the authorization server refuses any additional member.
         mapOf("iss" to attestation.clientId, "aud" to audience, "jti" to nonce(), "iat" to clock.instant().epochSecond),
-    )
+    ) { requireChannel().signUnitPop(attestation.key, it) }
 
-    override suspend fun keyAttestation(publicKeys: List<PublicKey>, nonce: String): String {
-        require(publicKeys.isNotEmpty() && nonce.isNotBlank())
-        val jwks = publicKeys.map { LiveCredentialProofs.jwk(it as? ECPublicKey ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)) }
-        val body = requireChannel().walletProvider(KEY_ATTESTATION_PATH, mapOf("nonce" to nonce, "keys" to jwks))
+    override suspend fun keyAttestation(holders: List<LiveHolderKey>, nonce: String): String {
+        require(holders.isNotEmpty() && nonce.isNotBlank())
+        val jwks = holders.map { LiveCredentialProofs.jwk(it.publicKey as? ECPublicKey ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)) }
+        val body = requireChannel().holderKeyAttestation { sessionHash ->
+            val proofs = runInterruptible(Dispatchers.IO) {
+                holders.map { holder ->
+                    val now = clock.instant().epochSecond
+                    sign(
+                        mapOf("alg" to "ES256", "typ" to "bgow-wallet-key-proof+jwt"),
+                        mapOf("ath" to sessionHash, "iat" to now, "exp" to now + 60, "nonce" to nonce),
+                    ) { keys.signDer(holder.alias, it) }
+                }
+            }
+            val base64 = Base64.getEncoder()
+            require(holders.all { it.certificateChain.isNotEmpty() })
+            mapOf(
+                "nonce" to nonce, "keys" to jwks, "key_proofs" to proofs,
+                "hardware_attestation" to mapOf(
+                    "type" to "android_key_attestation",
+                    "certificate_chains" to holders.map { holder -> holder.certificateChain.map(base64::encodeToString) },
+                ),
+            )
+        }
         return (body["key_attestation"] as? String)?.takeIf(::isCompactJws) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
@@ -239,10 +268,7 @@ internal class LiveWalletCredentialAuthorization(
             ?: fetchAttestation().also { synchronized(this) { attestation = it } }
 
     private suspend fun fetchAttestation(): LiveClientAttestation {
-        val instance = instanceKey()
-        val body = requireChannel().walletProvider(
-            WALLET_INSTANCE_ATTESTATION_PATH, mapOf("jwk" to LiveCredentialProofs.jwk(instance)),
-        )
+        val (key, body) = requireChannel().walletInstanceAttestation()
         val jwt = (body["wallet_instance_attestation"] as? String)?.takeIf(::isCompactJws)
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val claims = try {
@@ -256,14 +282,14 @@ internal class LiveWalletCredentialAuthorization(
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         // The attestation must confirm exactly this wallet's hardware instance key.
         requireRefusal(((claims["cnf"] as? Map<*, *>)?.get("jwk") as? Map<*, *>)?.let { cnf ->
-            val expected = LiveCredentialProofs.jwk(instance)
+            val expected = LiveCredentialProofs.jwk(key.publicKey)
             expected.all { (name, value) -> cnf[name] == value }
         } == true)
         if (!clock.instant().isBefore(expiresAt)) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        return LiveClientAttestation(jwt, clientId, expiresAt)
+        return LiveClientAttestation(jwt, clientId, expiresAt, key)
     }
 
-    private fun clientAuthentication(attestation: LiveClientAttestation, audience: String): Map<String, String> =
+    private suspend fun clientAuthentication(attestation: LiveClientAttestation, audience: String): Map<String, String> =
         mapOf("OAuth-Client-Attestation" to attestation.jwt, "OAuth-Client-Attestation-PoP" to pop(attestation, audience))
 
     private fun dpopProof(method: String, destination: URI, accessToken: String?): String {
@@ -274,15 +300,19 @@ internal class LiveWalletCredentialAuthorization(
             "iat" to clock.instant().epochSecond,
         )
         accessToken?.let { claims["ath"] = b64url(sha256(it.toByteArray(Charsets.US_ASCII))) }
-        return sign(DPOP_ALIAS, mapOf("typ" to DPOP_TYP, "alg" to "ES256", "jwk" to LiveCredentialProofs.jwk(dpopKey())), claims)
+        return sign(mapOf("typ" to DPOP_TYP, "alg" to "ES256", "jwk" to LiveCredentialProofs.jwk(dpopKey())), claims) {
+            keys.signDer(DPOP_ALIAS, it)
+        }
     }
 
-    private fun sign(alias: String, header: Map<String, Any>, claims: Map<String, Any>): String {
+    private inline fun sign(header: Map<String, Any>, claims: Map<String, Any>, signDer: (ByteArray) -> ByteArray): String {
         val input = b64url(json(header)) + "." + b64url(json(claims))
         val signature = try {
-            LiveCredentialProofs.derToP1363(keys.signDer(alias, input.toByteArray(Charsets.US_ASCII)))
+            LiveCredentialProofs.derToP1363(signDer(input.toByteArray(Charsets.US_ASCII)))
         } catch (refusal: LiveRefusal) {
             throw refusal
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         }
@@ -290,8 +320,6 @@ internal class LiveWalletCredentialAuthorization(
     }
 
     private fun dpopKey(): ECPublicKey = hardwareKey(DPOP_ALIAS)
-
-    private fun instanceKey(): ECPublicKey = hardwareKey(INSTANCE_ALIAS)
 
     @Synchronized
     private fun hardwareKey(alias: String): ECPublicKey =
@@ -336,7 +364,6 @@ internal class LiveWalletCredentialAuthorization(
         const val WALLET_INSTANCE_ATTESTATION_PATH = "/v1/unit/credential-attestations/wallet-instance"
         const val KEY_ATTESTATION_PATH = "/v1/unit/credential-attestations/key"
         val DPOP_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "dpop"
-        val INSTANCE_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "instance"
         private val SCOPE = Regex("[A-Za-z0-9._:-]{1,128}")
         private val url = Base64.getUrlEncoder().withoutPadding()
 

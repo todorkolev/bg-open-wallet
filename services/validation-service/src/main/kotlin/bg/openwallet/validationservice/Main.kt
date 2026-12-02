@@ -88,8 +88,11 @@ class ValidationLauncherConfig internal constructor(
             val unknown = env.keys - knownKeys
             if (unknown.isNotEmpty()) fail("unknown configuration keys: ${unknown.sorted()}")
             env.forEach { (key, value) -> if (value.isBlank() || value != value.trim()) fail("$key is blank or padded") }
-            if (environment["BGOW_ENVIRONMENT"].orEmpty().trim().equals("production", ignoreCase = true) &&
-                WORKLOAD_TOKEN !in env) fail("$WORKLOAD_TOKEN is required in production")
+            when (environment["BGOW_ENVIRONMENT"].orEmpty().trim().lowercase()) {
+                "production", "prod" -> if (WORKLOAD_TOKEN !in env) fail("$WORKLOAD_TOKEN is required in production")
+                "", "staging", "development", "dev", "synthetic", "test", "local" -> Unit
+                else -> fail("Unrecognized BGOW_ENVIRONMENT")
+            }
             if (env[WORKLOAD_TOKEN]?.matches(Regex("[A-Za-z0-9._~+/-]{1,2048}={0,2}")) == false) {
                 fail("$WORKLOAD_TOKEN is invalid")
             }

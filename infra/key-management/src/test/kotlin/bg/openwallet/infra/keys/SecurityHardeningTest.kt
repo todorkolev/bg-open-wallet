@@ -532,6 +532,18 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
         )) {
             check(runCatching { SpiffeTrustDomain.resolve(refused) }.isFailure) { "trust domain accepted $refused" }
         }
+        for (environment in listOf("Production", "PROD", "pRoD")) {
+            val env = mapOf("BGOW_ENVIRONMENT" to environment)
+            check(runCatching { SpiffeTrustDomain.resolve(env) }.exceptionOrNull()?.message ==
+                "BGOW_SPIFFE_TRUST_DOMAIN is required in production")
+            check(runCatching { SoftHsmToken.ModuleSelection.resolve(env, "run-domain") }.exceptionOrNull()?.message ==
+                "BGOW_PKCS11_LIBRARY is required in production")
+        }
+        for (environment in listOf("", "prodution")) {
+            val env = mapOf("BGOW_ENVIRONMENT" to environment, "BGOW_SPIFFE_TRUST_DOMAIN" to "valid.example")
+            check(runCatching { SpiffeTrustDomain.resolve(env) }.exceptionOrNull() is SecurityException)
+            check(runCatching { SoftHsmToken.ModuleSelection.resolve(env, "run-domain") }.exceptionOrNull() is SecurityException)
+        }
 
         fun writeKeys(name: String, body: String): Path = tempDir.resolve(name).also {
             Files.writeString(it, body)

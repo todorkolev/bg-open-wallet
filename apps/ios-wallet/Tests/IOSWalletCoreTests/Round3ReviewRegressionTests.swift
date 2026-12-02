@@ -51,16 +51,9 @@ private func round3Source(_ path: String) throws -> String {
     #expect(LiveWalletService.attestation.authority(in: production) == "attest.bg-open-wallet.bg")
     #expect(LiveWalletService.allCases.allSatisfy { !$0.authority(in: production).hasSuffix(".test") })
 
-    // The default (unconfigured) domain is the build's: synthetic in tests, production under PRODUCTION_BUILD.
-    #expect(try LiveServiceDomains(base: nil).base == LiveServiceDomains.defaultBase)
-    #expect(try LiveServiceDomains(base: "").base == LiveServiceDomains.defaultBase)
-    #expect(try LiveServiceDomains(base: "$(BGOW_SERVICE_DOMAIN)").base == LiveServiceDomains.defaultBase)
-    #if PRODUCTION_BUILD
-    #expect(LiveServiceDomains.defaultBase == LiveServiceDomains.productionBase)
-    #else
-    #expect(LiveServiceDomains.current.base == LiveServiceDomains.syntheticBase)
-    #expect(LiveWalletService.pid.authority == "pid.bg-open-wallet.test")
-    #endif
+    for unconfigured in [nil, "", "$(BGOW_SERVICE_DOMAIN)"] {
+        #expect(throws: LiveWalletError.trustRequired) { try LiveServiceDomains(base: unconfigured) }
+    }
 
     // Production refuses reserved test domains; malformed domains are always refused.
     for reserved in ["bg-open-wallet.test", "wallet.localhost", "example.invalid", "x.example"] {

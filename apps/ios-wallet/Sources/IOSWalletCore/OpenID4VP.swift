@@ -507,7 +507,7 @@ enum OpenID4VPX509 {
       }
       let leaf = certificates[0]
       guard oid4vpX509CheckCA(leaf) == 0, oid4vpX509KeyUsage(leaf) == 0x80,
-        try leafEKU.map { try hasExactEKU(leaf, purpose: $0) } ?? true
+        try leafEKU.map({ try hasExactEKU(leaf, purpose: $0) }) ?? true
       else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
       for issuer in certificates.dropFirst() {
         guard oid4vpX509CheckCA(issuer) > 0, oid4vpX509KeyUsage(issuer) & 0x04 != 0 else {

@@ -60,20 +60,24 @@ val compileKotlin by tasks.registering(JavaExec::class) {
 
 val attestationCounterpartClasses = files(project(":svc-attest").layout.buildDirectory.dir("classes/main"))
     .builtBy(":svc-attest:compileKotlin")
+val attestationHttpFixtures = files(
+    project(":svc-attest").layout.buildDirectory.dir("classes/test"),
+    project(":svc-attest").layout.buildDirectory.dir("resources/main"),
+).builtBy(":svc-attest:compileTestKotlin", ":svc-attest:processResources")
 
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles status publication and PostgreSQL regressions"
-    dependsOn(compileKotlin, attestationCounterpartClasses)
+    dependsOn(compileKotlin, attestationCounterpartClasses, attestationHttpFixtures)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources, attestationCounterpartClasses)
+    inputs.files(testSources, attestationCounterpartClasses, attestationHttpFixtures)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror", "-java-parameters", "-no-stdlib", "-no-reflect",
-            "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses).asPath,
+            "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${attestationCounterpartClasses.asPath}", "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -99,7 +103,7 @@ val statusServicePostgresTest by tasks.registering(JavaExec::class) {
     description = "Runs PostgreSQL allocation, association, cascade and outbox atomicity proofs"
     dependsOn(compileTestKotlin, processResources)
     mainClass.set("bg.openwallet.statusservice.StatusServicePostgresTestKt")
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures)
     workingDir(repositoryRoot)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("bgow.status-service.postgres-scratch", layout.buildDirectory.dir("embedded-postgres").get().asFile.absolutePath)

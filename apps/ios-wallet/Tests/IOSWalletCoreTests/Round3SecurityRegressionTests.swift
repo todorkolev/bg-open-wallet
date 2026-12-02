@@ -267,7 +267,7 @@ private final class ContentTypeTransportFixture: WalletHTTPTransport, @unchecked
 
 @Test func mob11LiveGatewayTrimsContentTypeWhitespaceAroundSemicolon() async throws {
     let transport = ContentTypeTransportFixture("application/json ; charset=utf-8")
-    let gateway = LiveWalletHTTPGateway(transport: transport)
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic)
     _ = try await gateway.issuerMetadata(.pid)
 
     transport.setContentType("  APPLICATION/JSON ;charset=utf-8 ")

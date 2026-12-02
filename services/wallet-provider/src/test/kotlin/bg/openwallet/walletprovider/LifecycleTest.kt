@@ -545,9 +545,10 @@ private fun testAuthenticationPrecedesIdempotencyAndFabricationFails() {
             )
         }
         for (index in 1 until WalletLifecycleService.MAX_LIVE_CHALLENGES) {
+            val prefix = (index / perUnit / 10) * (perUnit / 2) + (index % perUnit) / 2
             full.service.issueChallenge(
                 "cap-account-${index / perUnit}", "cap-unit-${index / perUnit}",
-                "198.19.${index / 20 / 256}.${(index / 20) % 256}",
+                "198.19.${prefix / 256}.${prefix % 256}",
             )
         }
         check(lifecycleRefusedReason {
@@ -1346,6 +1347,27 @@ private fun testPerUnitChallengeCapAndIpv6AggregateTiers() {
     // Challenges requested for an unknown unit are never stored at all.
     repeat(5) { fixture.service.issueChallenge(fixture.account, "unknown-unit-$it", "192.0.2.240") }
     check(store.load().challenges.values.none { it.unitHandle.startsWith("unknown-unit-") })
+
+    val pinnedStore = InMemoryLifecycleStore()
+    val pinned = lifecycleFixture(store = pinnedStore, registerInitialObligations = false)
+    repeat(perUnit) { index -> pinned.service.issueChallenge(pinned.account, pinned.unit, "203.0.113.${index + 1}") }
+    val tooEarly = pinned.service.issueChallenge(pinned.account, pinned.unit, "192.0.2.90")
+    check(tooEarly.challengeId !in pinnedStore.load().challenges)
+    pinned.clock.advance(WalletLifecycleService.FOREIGN_CHALLENGE_MIN_AGE)
+    val recovered = pinned.service.issueChallenge(pinned.account, pinned.unit, "192.0.2.90")
+    check(recovered.challengeId in pinnedStore.load().challenges)
+    val second = pinned.service.issueChallenge(pinned.account, pinned.unit, "192.0.2.91")
+    check(second.challengeId in pinnedStore.load().challenges)
+    pinned.service.applyUserRequestedHold(
+        UserHoldCommand("holder-recovers", pinned.assertionForChallenge("holder-recovers", recovered, source = "192.0.2.90")),
+    )
+    val renewed = pinned.service.issueChallenge(pinned.account, pinned.unit, "192.0.2.90")
+    check(renewed.challengeId in pinnedStore.load().challenges && recovered.challengeId !in pinnedStore.load().challenges)
+    // An attacker arriving from another prefix cannot claim a third live slot within its own prefix.
+    repeat(5) { pinned.service.issueChallenge(pinned.account, pinned.unit, "192.0.2.92") }
+    val live = pinnedStore.load().challenges
+    check(live.size == perUnit && live.values.count { it.sourceHandle == "192.0.2.92" } == 2)
+    check(renewed.challengeId in live && second.challengeId in live)
 
     // IPv6 aggregates: rotating /64 prefixes inside one /56 exhausts the /56 tier, and inside one /48 the /48 tier.
     check(ipv6AggregatePrefix("2001:db8:1:2ff:aaaa::1", 56) == ipv6AggregatePrefix("2001:db8:1:200::9", 56))

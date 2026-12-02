@@ -101,6 +101,7 @@ class PidProviderApplication {
             epochTerminalizationKey = System.getenv("BGOW_PID_TERMINALIZATION_BEARER_TOKEN")?.takeIf(String::isNotBlank)?.let {
                 keyPair("BGOW_PID_TERMINALIZATION")
             },
+            issuerNonceTokens = configuredIssuerNonceTokens(System.getenv()),
         )
     }
 
@@ -129,6 +130,7 @@ class PidProviderApplication {
         canonicalSource: CanonicalPidSource? = null,
         identityBridges: EAuthRegiXBridges? = null,
         epochTerminalizationKey: KeyPair? = null,
+        issuerNonceTokens: IssuerNonceTokens? = null,
     ): PidIssuanceService {
         // B-C1: BGOW_PID_IDENTITY_MODE is validated on every composition, so EAUTH_REGIX with a missing
         // or malformed eAuth/RegiX configuration refuses to start before any request is admitted.
@@ -155,7 +157,9 @@ class PidProviderApplication {
             poaReleaseDelay = poaReleaseDelay, attestationSignerTrust = attestationSignerTrust,
             attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown,
             extendedScopes = extendedScopes, redirectUris = pidRedirectUris(environment["BGOW_PID_ALLOWED_REDIRECT_URIS"]),
-            nationalBrowserSource = nationalSource as? EAuthRegiXPidSource, epochTerminalizationKey = epochTerminalizationKey)
+            nationalBrowserSource = nationalSource as? EAuthRegiXPidSource, epochTerminalizationKey = epochTerminalizationKey,
+            issuerNonceTokens = issuerNonceTokens,
+            standaloneMinimumKeyAssurance = PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]))
     }
 
     @Bean
@@ -194,6 +198,16 @@ class PidProviderApplication {
     fun migrations(): Flyway = Flyway.configure().dataSource(required("BGOW_PID_JDBC_URL"), required("BGOW_PID_DATABASE_USER"),
         required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration")
         .javaMigrations(V6__Encrypt_pid_sagas(sagaCipher())).load()
+
+    private fun configuredIssuerNonceTokens(environment: Map<String, String>): IssuerNonceTokens? {
+        val prefix = "BGOW_PID_NONCE_SIGNER"
+        val callback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
+        if (callback == null && environment.keys.none { it.startsWith(prefix) }) return null
+        return IssuerNonceTokens(
+            keyPair(prefix), callback,
+            callback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
+        )
+    }
 
     private fun sagaCipher() = PidSagaCipher(decode(required("BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64")))
 

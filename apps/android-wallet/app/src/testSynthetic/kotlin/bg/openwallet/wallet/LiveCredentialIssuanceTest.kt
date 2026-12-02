@@ -9,6 +9,7 @@ import bg.openwallet.androidwallet.testing.TestX509
 import bg.openwallet.wallet.demo.MemoryCatalogueCheckpoint
 import bg.openwallet.wallet.gateway.CredentialKind
 import bg.openwallet.wallet.gateway.PidScenario
+import bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys
 import bg.openwallet.wallet.net.EncryptedLiveCredentialVault
 import bg.openwallet.wallet.net.InMemoryLiveActivationStateStore
 import bg.openwallet.wallet.net.InMemoryLiveCredentialTokenStore
@@ -19,6 +20,7 @@ import bg.openwallet.wallet.net.OperationalLiveUnit
 import bg.openwallet.wallet.net.LiveCredentialAuthorization
 import bg.openwallet.wallet.net.LiveCredentialKeys
 import bg.openwallet.wallet.net.LiveCredentialProofs
+import bg.openwallet.wallet.net.LiveHolderKey
 import bg.openwallet.wallet.net.LiveIssue
 import bg.openwallet.wallet.net.LiveMembershipHeaders
 import bg.openwallet.wallet.net.LiveRefusal
@@ -56,6 +58,7 @@ import java.time.ZoneOffset
 import java.util.Base64
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -71,12 +74,20 @@ class LiveCredentialIssuanceTest {
         override fun instant() = now
     }
 
-    private class MemoryKeys : LiveCredentialKeys {
+    private class MemoryKeys(private val pki: MdocTestPki) : LiveCredentialKeys {
         val keys = LinkedHashMap<String, KeyPair>()
         val destroyed = mutableListOf<String>()
         override fun generate(alias: String): PublicKey {
             check(alias !in keys) { "alias reused" }
             return TestX509.p256().also { keys[alias] = it }.public
+        }
+        override fun generateHolder(alias: String, nonce: String): LiveHolderKey {
+            val publicKey = generate(alias)
+            val leaf = TestX509.issue(
+                TestX509.name("Holder"), pki.iaca.subjectX500Principal.encoded, publicKey, pki.iacaKey.private,
+                keys.size.toLong() + 10, NOW.minusSeconds(60), NOW.plusSeconds(600), ca = false,
+            )
+            return LiveHolderKey(alias, publicKey, listOf(leaf.encoded, pki.iaca.encoded))
         }
         override fun publicKey(alias: String): PublicKey? = keys[alias]?.public
         override fun signDer(alias: String, payload: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
@@ -90,6 +101,20 @@ class LiveCredentialIssuanceTest {
         }
     }
 
+    private class EnrolledUnitKey(private val key: KeyPair) : HardwareKeyBackend {
+        override val hasStrongBox = false
+        override fun aliases() = emptyList<String>()
+        override fun contains(alias: String) = alias.startsWith(WalletKeyPurpose.UNIT_POP.aliasPrefix)
+        override fun generate(alias: String, biometric: Boolean, strongBox: Boolean, challenge: ByteArray?) =
+            error("The active unit key was already enrolled")
+        override fun isHardware(alias: String, biometric: Boolean, expected: HardwareSecurityLevel?) =
+            !biometric && contains(alias)
+        override fun certificateChain(alias: String) = emptyList<ByteArray>()
+        override fun publicKey(alias: String) = key.public.encoded
+        override fun signer(alias: String) = Signature.getInstance("SHA256withECDSA").apply { initSign(key.private) }
+        override fun destroy(alias: String) = error("The active unit key must survive credential issuance")
+    }
+
     private class Authorization(private val extended: URI) : LiveCredentialAuthorization {
         val attestedKeyCounts = mutableListOf<Int>()
         override suspend fun extendedIssuer() = extended
@@ -99,9 +124,9 @@ class LiveCredentialIssuanceTest {
         }
         override suspend fun clientAttestation(scope: String) = "wia.header.signature"
         override suspend fun clientAttestationPop(scope: String, audience: String) = "pop.$audience.signature"
-        override suspend fun keyAttestation(publicKeys: List<PublicKey>, nonce: String): String {
-            attestedKeyCounts += publicKeys.size
-            return "ka.$nonce.${publicKeys.size}"
+        override suspend fun keyAttestation(holders: List<LiveHolderKey>, nonce: String): String {
+            attestedKeyCounts += holders.size
+            return "ka.$nonce.${holders.size}"
         }
     }
 
@@ -125,7 +150,11 @@ class LiveCredentialIssuanceTest {
         private val pars = LinkedHashMap<String, Par>()
         private val codes = LinkedHashMap<String, Par>()
         val tokenBindings = LinkedHashMap<String, String>()
+        val enrolledUnitKey = TestX509.p256()
         var instanceJwk: Map<*, *>? = null
+        var extendedNonceInProfile = false
+        val extendedNonceRequests = mutableListOf<String>()
+        val attestedHolders = mutableListOf<List<ECPublicKey>>()
         var providerBearer = "provider-session-token"
         val providerCalls = mutableListOf<String>()
         val popAudiences = mutableListOf<String>()
@@ -197,8 +226,11 @@ class LiveCredentialIssuanceTest {
             }
             route("/v1/unit/credential-attestations/wallet-instance") { exchange ->
                 requireProviderSession(exchange, "wallet-instance")
-                val jwk = objectOf(exchange.requestBody.readBytes())["jwk"] as Map<*, *>
-                instanceJwk = jwk
+                val body = objectOf(exchange.requestBody.readBytes())
+                val expected = LiveCredentialProofs.jwk(enrolledUnitKey.public as ECPublicKey)
+                assertEquals(mapOf("jwk" to expected), body)
+                instanceJwk = expected
+                val jwk = expected
                 val claims = json(mapOf(
                     "iss" to "https://wallet-provider.example", "sub" to WALLET_CLIENT_ID,
                     "iat" to NOW.epochSecond, "exp" to NOW.epochSecond + 900, "jti" to "wia-${providerCalls.size}", "cnf" to mapOf("jwk" to jwk),
@@ -212,7 +244,38 @@ class LiveCredentialIssuanceTest {
             route("/v1/unit/credential-attestations/key") { exchange ->
                 requireProviderSession(exchange, "key")
                 val body = objectOf(exchange.requestBody.readBytes())
-                respond(exchange, mapOf("key_attestation" to "ka.${body["nonce"]}.${(body["keys"] as List<*>).size}"))
+                assertEquals(setOf("nonce", "keys", "key_proofs", "hardware_attestation"), body.keys)
+                val jwks = body["keys"] as List<*>
+                val proofs = body["key_proofs"] as List<*>
+                val hardware = body["hardware_attestation"] as Map<*, *>
+                assertEquals("android_key_attestation", hardware["type"])
+                val chains = hardware["certificate_chains"] as List<*>
+                assertEquals(jwks.size, proofs.size)
+                assertEquals(jwks.size, chains.size)
+                val ath = url(MessageDigest.getInstance("SHA-256").digest(providerBearer.toByteArray(Charsets.US_ASCII)))
+                val holderKeys = jwks.mapIndexed { index, jwk ->
+                    val holder = ecKey(jwk as Map<*, *>)
+                    val proof = proofs[index] as String
+                    val claims = objectOf(Base64.getUrlDecoder().decode(proof.split('.')[1]))
+                    val header = objectOf(Base64.getUrlDecoder().decode(proof.substringBefore('.')))
+                    assertEquals(mapOf("alg" to "ES256", "typ" to "bgow-wallet-key-proof+jwt"), header)
+                    assertEquals(setOf("ath", "iat", "exp", "nonce"), claims.keys)
+                    assertEquals(body["nonce"], claims["nonce"])
+                    assertEquals(ath, claims["ath"])
+                    assertEquals(NOW.epochSecond, (claims["iat"] as Number).toLong())
+                    assertEquals(NOW.epochSecond + 60, (claims["exp"] as Number).toLong())
+                    assertTrue(es256(holder, proof.split('.')))
+                    val chain = (chains[index] as List<*>).map { TestX509.parse(Base64.getDecoder().decode(it as String)) }
+                    assertEquals(2, chain.size)
+                    assertArrayEquals(holder.encoded, chain.first().publicKey.encoded)
+                    assertEquals(pki.iaca, chain.last())
+                    chain.first().verify(chain.last().publicKey)
+                    holder
+                }
+                assertEquals(holderKeys.size, holderKeys.toSet().size)
+                assertFalse(holderKeys.contains(enrolledUnitKey.public))
+                attestedHolders += holderKeys
+                respond(exchange, mapOf("key_attestation" to "ka.${body["nonce"]}.${holderKeys.size}"))
             }
             route("/pid/.well-known/openid-credential-issuer") { respond(it, mapOf("credential_issuer" to pidIssuer)) }
             route("/pid/openid4vci/$RUN/nonce") {
@@ -245,12 +308,24 @@ class LiveCredentialIssuanceTest {
                         MdocIssuerSignedVerifier.MDL_DOC_TYPE to mapOf("format" to "mso_mdoc"),
                         EHIC to mapOf("format" to "dc+sd-jwt"),
                     ),
-                ))
+                ) + if (extendedNonceInProfile) {
+                    mapOf("nonce_endpoint" to "$extendedIssuer/openid4vci/$RUN/extended/nonce")
+                } else {
+                    emptyMap()
+                })
             }
             route("/attest/.well-known/openid-credential-issuer") {
-                respond(it, mapOf("credential_issuer" to extendedIssuer, "nonce_endpoint" to "$extendedIssuer/nonce"))
+                respond(it, mapOf("credential_issuer" to extendedIssuer, "nonce_endpoint" to "$extendedIssuer/advertised/extended/nonce"))
             }
-            route("/attest/nonce") { respond(it, mapOf("c_nonce" to "attest-nonce")) }
+            for (path in listOf("/attest/advertised/extended/nonce", "/attest/openid4vci/$RUN/extended/nonce")) {
+                route(path) {
+                    assertEquals("POST", it.requestMethod)
+                    assertTrue(it.requestBody.readBytes().isEmpty())
+                    assertNull(it.requestHeaders.getFirst("Content-Type"))
+                    extendedNonceRequests += it.requestURI.path
+                    respond(it, mapOf("c_nonce" to "attest-nonce"))
+                }
+            }
             route("/attest/openid4vci/$RUN/mdl-credential") { exchange ->
                 val key = admitRequest(exchange, MdocIssuerSignedVerifier.MDL_DOC_TYPE, extendedIssuer, "attest-nonce").single()
                 val bound = if (tamper == Tamper.WRONG_DEVICE_KEY) TestX509.p256().public as ECPublicKey else key
@@ -427,7 +502,7 @@ class LiveCredentialIssuanceTest {
         productionAuthorizer: Boolean = false,
         failingSummaryStorage: Boolean = false,
     ) {
-        val keys = MemoryKeys()
+        val keys = MemoryKeys(services.pki)
         val authorization = Authorization(URI(services.extendedIssuer))
         val settings = services.settings()
 
@@ -467,6 +542,18 @@ class LiveCredentialIssuanceTest {
             settings, SyntheticTransport(true), MemoryCatalogueCheckpoint(), clock = FixedClock(NOW),
             credentialAuthorization = liveAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
             activationStore = activation,
+            physicalWalletKeys = AndroidHardwareKeyStore(EnrolledUnitKey(services.enrolledUnitKey), { true }, {}),
+        )
+    }
+
+    @Test
+    fun hardwareChallengeMatchesProviderForRawAndSignedIssuerNonces() {
+        val raw = ByteArray(32) { it.toByte() }
+        val compact = "eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJub25jZSJ9.c2ln"
+        assertArrayEquals(raw, AndroidKeystoreCredentialKeys.attestationChallenge(url(raw)))
+        assertArrayEquals(
+            MessageDigest.getInstance("SHA-256").digest(compact.toByteArray(Charsets.US_ASCII)),
+            AndroidKeystoreCredentialKeys.attestationChallenge(compact),
         )
     }
 
@@ -669,8 +756,10 @@ class LiveCredentialIssuanceTest {
 
             wallet.gateway.beginPid(PidScenario.STANDARD)
             val mdl = wallet.gateway.issueDrivingLicence()
+            services.extendedNonceInProfile = true
             val ehic = wallet.gateway.issueHealthCard()
 
+            assertEquals(listOf("/attest/advertised/extended/nonce", "/attest/openid4vci/$RUN/extended/nonce"), services.extendedNonceRequests)
             assertEquals(PID_BATCH, wallet.admitted.size)
             assertEquals(CredentialKind.MDL, mdl.kind)
             assertEquals(CredentialKind.EHIC, ehic.kind)
@@ -679,9 +768,14 @@ class LiveCredentialIssuanceTest {
             assertTrue(services.requests.all { it["client_attestation"]?.startsWith("eyJhbGciOiJFUzI1NiJ9.") == true })
             assertTrue(services.popAudiences.containsAll(listOf(services.pidIssuer, services.extendedIssuer)))
             assertEquals(listOf("wallet-instance", "wallet-instance", "wallet-instance", "key", "key", "key"), services.providerCalls)
-            // Hardware DPoP + instance keys are separate from the 12 fresh credential keys.
-            assertTrue(LiveWalletCredentialAuthorization.DPOP_ALIAS in wallet.keys.keys && LiveWalletCredentialAuthorization.INSTANCE_ALIAS in wallet.keys.keys)
-            assertEquals(PID_BATCH + 2 + 2, wallet.keys.keys.size)
+            // The credential store only creates one transport key in addition to the fresh holders.
+            assertTrue(LiveWalletCredentialAuthorization.DPOP_ALIAS in wallet.keys.keys)
+            assertEquals(PID_BATCH + 2 + 1, wallet.keys.keys.size)
+            assertEquals(listOf(PID_BATCH, 1, 1), services.attestedHolders.map { it.size })
+            val allHolders = services.attestedHolders.flatten()
+            assertEquals(PID_BATCH + 2, allHolders.toSet().size)
+            assertEquals(wallet.keys.keys.filterKeys { it != LiveWalletCredentialAuthorization.DPOP_ALIAS }.values.map { it.public }.toSet(),
+                allHolders.toSet())
         }
     }
 

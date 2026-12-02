@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -38,11 +39,16 @@ import bg.openwallet.wallet.proximity.ProximityRadioController
 import bg.openwallet.wallet.proximity.ProximityRadioState
 import bg.openwallet.wallet.proximity.ProximityUiHost
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 class MainActivity : ComponentActivity() {
     private val session by viewModels<WalletSession>()
     private val proximityController by lazy { ProximityRadioController(applicationContext) }
+    private var presentationApproval: Job? = null
     private val permissionQueue = ArrayDeque<Pair<Array<String>, (Boolean) -> Unit>>()
     private var permissionRequestInFlight = false
     private var activePermissionRequest: Pair<Array<String>, (Boolean) -> Unit>? = null
@@ -115,24 +121,28 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onApproveIncomingRequest(onComplete: (Boolean) -> Unit) {
-            val sent = proximityController.approvePendingPresentation { sessionTranscript, request ->
-                // Fail closed: an empty pool or failed signing throws, so the controller sends
-                // status 20 termination and never emits a document-less DeviceResponse.
-                session.withSingleUsePidForPresentation(docType = request.docType) { singleUsePid ->
-                    buildSignedPidDeviceResponse(
-                        sessionTranscript = sessionTranscript,
-                        request = request,
-                        singleUsePid = singleUsePid,
-                        signDeviceAuthentication = session::signDeviceAuthenticationWithAlias,
-                    )
-                } ?: throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "No single-use PID is available")
+            if (presentationApproval?.isActive == true) return
+            presentationApproval = lifecycleScope.launch {
+                val sent = runInterruptible(Dispatchers.IO) {
+                    proximityController.approvePendingPresentation { sessionTranscript, request ->
+                        // An empty pool or failed signing sends termination instead of a document-less response.
+                        session.withSingleUsePidForPresentation(docType = request.docType) { singleUsePid ->
+                            buildSignedPidDeviceResponse(
+                                sessionTranscript = sessionTranscript,
+                                request = request,
+                                singleUsePid = singleUsePid,
+                                signDeviceAuthentication = session::signDeviceAuthenticationWithAlias,
+                            )
+                        } ?: throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "No single-use PID is available")
+                    }
+                }
+                if (!sent) {
+                    session.peer.refusal = proximityController.state.value.refusalReason ?: MdocRefusalReason.SIGNING_FAILED
+                    session.reportError(R.string.operation_failed)
+                }
+                clearPeerPresentationState()
+                onComplete(sent)
             }
-            if (!sent) {
-                session.peer.refusal = proximityController.state.value.refusalReason ?: MdocRefusalReason.SIGNING_FAILED
-                session.reportError(R.string.operation_failed)
-            }
-            clearPeerPresentationState()
-            onComplete(sent)
         }
 
         override fun onRefuseIncomingRequest(reason: MdocRefusalReason) {
@@ -155,6 +165,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onStopPresentation() {
+            presentationApproval?.cancel()
             proximityController.stopPresentation()
             session.peer.pendingIncomingRequest = null
         }
@@ -202,6 +213,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        presentationApproval?.cancel()
         proximityController.stopAll()
         session.signingPrompt.detach(this)
         super.onStop()

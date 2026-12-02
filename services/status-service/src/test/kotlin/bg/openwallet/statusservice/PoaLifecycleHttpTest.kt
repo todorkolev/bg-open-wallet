@@ -4,6 +4,7 @@ import bg.openwallet.attestationprovider.HttpStatusLifecycleCounterpart
 import bg.openwallet.attestationprovider.RetirementCommand
 import bg.openwallet.attestationprovider.StatusAssociation
 import bg.openwallet.attestationprovider.UpstreamStatus
+import bg.openwallet.attestationprovider.issueProofOfAgeWithHttpStatusAtSubsecond
 
 import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter
 import org.springframework.r2dbc.core.DatabaseClient
@@ -17,21 +18,22 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.security.Signature
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 internal fun poaLifecycleHttpProof(
     database: DatabaseClient,
     transactions: TransactionalOperator,
     repository: R2dbcStatusRepository,
 ) {
-    val clock = MutableClock(Instant.parse("2026-08-31T12:00:00Z"))
+    val clock = MutableClock(Instant.parse("2026-08-31T12:00:00Z").plusNanos(123_456_789))
     val now = clock.instant()
-    val runId = "test-poa-workload-route"
+    val runId = newAssociationId()
     val issuer = "https://status.bg-open-wallet.test"
     val uri = "$issuer/poa/v1/$runId/list-1"
     val wiaUri = "$issuer/wia/v1/$runId/list-1"
     val kaUri = "$issuer/ka/v1/$runId/list-1"
     val signer = TestSigner("poa-status-signer")
-    val validUntil = now.plusSeconds(3600)
+    val validUntil = now.truncatedTo(ChronoUnit.SECONDS).plus(41, ChronoUnit.DAYS)
     val profile = "synthetic-proof-of-age-mdoc-v1"
     val bearer = "test-status-workload-token"
     val wiaDigest = "ab".repeat(32)
@@ -106,6 +108,8 @@ internal fun poaLifecycleHttpProof(
             check(!highS(retired.signature.bytes()))
             requireEvidence(post("retire", retire), "command_digest")
             check(repository.poaInvalidCount(id) == 30L && repository.outboxCount(id, "POA_CASCADE_INVALID") == 1L)
+            val issuedRefs = issueProofOfAgeWithHttpStatusAtSubsecond(now, runId, actualClient, wiaDigest, signer.keyPair)
+            check(issuedRefs.size == 30 && issuedRefs.all { it.validUntil == now.plus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS) })
         }
     } finally {
         server.disposeNow()

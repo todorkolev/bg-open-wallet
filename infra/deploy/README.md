@@ -7,11 +7,11 @@
 | `helm/bg-open-wallet/` | The workload chart (its own default-deny and per-service NetworkPolicies); see its `README.md` |
 | `hsm/` | HSM slot manifest and PKCS#11 configuration templates |
 
-`make verify-deploy` runs offline checks and warns when Terraform, Helm or the Terraform
-provider mirror is missing. Run `python3 -B scripts/deploy/verify_deploy.py --require-tools`
-to require both binaries and a local provider mirror. Set `BGOW_TERRAFORM_PLUGIN_DIR`
-to the mirror location. Terraform validation runs in a temporary directory with
-`terraform init -backend=false`.
+`make verify-deploy` runs offline checks of the Terraform and Helm sources, including
+negative tests, and warns when Terraform, Helm or the Terraform provider mirror is missing.
+`make verify-deploy-strict` also requires both binaries and a local provider mirror. Set
+`BGOW_TERRAFORM_PLUGIN_DIR` to the mirror location. Terraform validation runs in a
+temporary directory with `terraform init -backend=false`.
 
 For deployment, initialize the S3 backend with the environment's bucket, state key, region,
 encryption and lock settings. The private EKS control plane uses API authentication. Use

@@ -61,6 +61,8 @@ private fun testListenerAuthorityAndStatusOriginValidation() {
 private fun testExtendedRecordProviderFactory() {
     val now = Instant.parse("2026-06-01T10:00:00Z")
     val clock = Clock.fixed(now, ZoneOffset.UTC)
+    check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ENVIRONMENT" to "produciton"), clock) }
+        is IllegalArgumentException)
     val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
 
     // Unconfigured: the fail-closed provider refuses every lookup as an unavailable source (never "not found").

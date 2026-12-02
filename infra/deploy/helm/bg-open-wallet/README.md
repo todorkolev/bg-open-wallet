@@ -54,15 +54,15 @@ The chart uses the following sources for runtime configuration.
 | `services.<svc>.tls.enabled` | Secret `<fullname>-<svc>-tls` (`tls.crt`, `tls.key`, `ca.crt`) mounted at `/etc/bgow/tls` |
 | `services.<svc>.secretMounts` | additional read-only Secret mounts (e.g. the transparency to witness mTLS client) |
 | `services.<svc>.extraEgress` | extra NetworkPolicy egress rules (e.g. the signer endpoints below) |
-| `services.<svc>.trustedProxyCidrsEnv` | Required on every `ingress.exposed` service. The named variable receives the comma-separated CIDRs of the direct ingress peers from `global.ingress.trustedProxyCidrs`. An enabled exposure requires a nonempty list. Production refuses `/0`. |
+| `services.<svc>.trustedProxyCidrsEnv` | An exposed service that resolves forwarded client addresses names the launcher variable that receives the ingress peer CIDRs. An enabled exposure requires a nonempty list. Production refuses `/0`. Selfcare's nginx launcher takes one CIDR in `BGOW_SELFCARE_TRUSTED_INGRESS_CIDR` from `global.ingress.selfcareTrustedProxyCidr`. Use the narrowest CIDR covering the controller pod subnets. The selfcare NetworkPolicy selects the ingress controller pods. |
+| `services.<svc>.trustedProxyCidrsExemptReason` | Required instead of a proxy variable for the reviewed exemptions in trust-publication, status-service, rp-registry and catalogue. Trust publication uses the socket peer with the chart's refresh proxy setting unset. |
 
 Wallet Provider, PID Provider, Attestation Provider, Verifier and Operator Portal read
 `BGOW_WP_TRUSTED_PROXY_CIDRS`, `BGOW_PID_TRUSTED_PROXY_CIDRS`,
 `BGOW_ATTEST_TRUSTED_PROXY_CIDRS`, `BGOW_VERIFIER_TRUSTED_PROXY_CIDRS` and
-`OPERATOR_TRUSTED_PROXY_CIDRS`, respectively. The other exposed entries declare the same
-chart contract. Catalogue, Status Service and RP Registry currently do not consume the list.
-Trust Publication's optional refresh proxy and Selfcare's optional ingress CIDR have separate,
-single-peer runtime configuration.
+`OPERATOR_TRUSTED_PROXY_CIDRS`, respectively. Selfcare receives the separately configured
+single CIDR. Catalogue, Status Service and RP Registry declare explicit exemptions. Trust
+Publication uses the socket peer when its optional refresh proxy IP is unset.
 
 The PID Provider environment Secret includes `BGOW_PID_IDENTITY_MODE`.
 The Validation Service environment Secret includes `BGOW_VAL_EHIC_SIGNER_SPKI_FILES`,
@@ -121,11 +121,13 @@ run manager. Its deployment configuration:
 
 - `BGOW_PKCS11_LIBRARY` (the certified `global.hsm.libraryPath`), `BGOW_PKCS11_LIBRARY_SHA256`,
   `BGOW_PKCS11_SLOT` and `BGOW_PKCS11_TOKEN_LABEL` select the module and token. The pinned
-  SoftHSM module is the default only when `BGOW_ENVIRONMENT != production` and
+  SoftHSM module is the default only in a recognized non-production environment (or when
+  `BGOW_ENVIRONMENT` is unset on a standalone broker) and
   `BGOW_HSM_FORBID_SOFTHSM` is not `true`. Production, or `BGOW_HSM_FORBID_SOFTHSM=true` (which
   the chart renders on every HSM pod), refuses an absent library and any SoftHSM module; a
   value other than `true`/`false` refuses the start.
 - `BGOW_SPIFFE_TRUST_DOMAIN` (`global.spire.trustDomain`) is required in production.
+  The broker recognizes `production` and `prod` case-insensitively and rejects unknown environment names.
 - Mounted secrets (`<fullname>-ops-keys-broker`, the HSM PIN) may be mode `0400`, `0440` or
   `0600`, including the Kubernetes atomic-writer symlink layout.
 - Every broker RPC has a 30 s total deadline (in addition to the per-read timeout).

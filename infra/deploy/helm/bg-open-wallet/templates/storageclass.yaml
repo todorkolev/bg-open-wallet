@@ -6,7 +6,7 @@ add-on provisioned by Terraform). Production requires the customer-managed KMS k
 {{- $p := .Values.global.persistence | default dict }}
 {{- $sc := $p.storageClass | default dict }}
 {{- if $sc.create }}
-{{- $prod := eq (.Values.global.environment | default "") "production" }}
+{{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" }}
 {{- $kms := $sc.kmsKeyId | default "" }}
 {{- if and $prod (not (regexMatch "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$" $kms)) }}
 {{- fail (printf "global.persistence.storageClass.kmsKeyId must be a customer-managed KMS key ARN in production (terraform output kubernetes_pv_kms_key_arn); got '%s'" $kms) }}

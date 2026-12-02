@@ -34,8 +34,8 @@ private struct GrantedAuthorizer: LiveCredentialAuthorizer {
         return ("access-token", dpop)
     }
     func clientAttestation(configurationID: String) async throws -> String { "wia.header.sig" }
-    func keyAttestation(publicKeys: [WalletECPublicKey], nonce: String) async throws -> String {
-        "key-attestation-\(publicKeys.count)-\(nonce)"
+    func keyAttestation(holders: [LiveHolderKey], nonce: String) async throws -> String {
+        "key-attestation-\(holders.count)-\(nonce)"
     }
 }
 
@@ -44,7 +44,16 @@ private enum Tamper { case none, foreignIssuer, shortBatch, wrongDeviceKey, edit
 /// In-process PID issuer + attestation provider. It verifies every `openid4vci-proof+jwt` and
 /// issues real signed credentials bound to the presented keys (unless told to tamper).
 private actor IssuerFixture: WalletHTTPTransport {
+    nonisolated let domains: LiveServiceDomains
     let mdoc: TestMdocIssuer
+    private let nonceInProfile: Bool
+    private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
+    private var attestHost: String { LiveWalletService.attestation.authority(in: domains) }
+    private var pidIssuer: String { "https://" + pidHost }
+    private var attestIssuer: String { "https://" + attestHost }
+    private var extendedNoncePath: String {
+        nonceInProfile ? "/openid4vci/\(fixtureRunID)/extended/nonce" : "/advertised/extended/nonce"
+    }
     let ehicSigner: TestMdocIssuer
     let foreign: TestMdocIssuer
     var tamper: Tamper = .none
@@ -52,7 +61,9 @@ private actor IssuerFixture: WalletHTTPTransport {
     private(set) var proofCount = 0
     private var batches = 0
 
-    init() throws {
+    init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false) throws {
+        self.domains = domains
+        self.nonceInProfile = nonceInProfile
         mdoc = try TestMdocIssuer()
         ehicSigner = try TestMdocIssuer(documentSignerEKU: false)
         foreign = try TestMdocIssuer()
@@ -68,15 +79,20 @@ private actor IssuerFixture: WalletHTTPTransport {
         paths.append(host + path)
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, path) {
-        case ("pid.bg-open-wallet.test", "/.well-known/openid-credential-issuer"):
+        case (pidHost, "/.well-known/openid-credential-issuer"):
             return ok(["credential_issuer": pidIssuer])
-        case ("pid.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/nonce"),
-             ("attest.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/nonce"):
+        case (pidHost, "/openid4vci/\(fixtureRunID)/nonce"):
             return ok(["c_nonce": "nonce-\(paths.count)"])
-        case ("pid.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/pid-batch-credential"):
+        case (attestHost, extendedNoncePath):
+            guard request.httpMethod == "POST", request.httpBody?.isEmpty == true,
+                  request.value(forHTTPHeaderField: "Content-Type") == nil,
+                  request.value(forHTTPHeaderField: "Authorization") == nil
+            else { throw WalletIssue.invalidSignature }
+            return ok(["c_nonce": "nonce-\(paths.count)"])
+        case (pidHost, "/openid4vci/\(fixtureRunID)/pid-batch-credential"):
             return ok(try pidBatch(request, nonce: lastNonce()))
-        case ("attest.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/extended-credential-configurations"):
-            return ok([
+        case (attestHost, "/openid4vci/\(fixtureRunID)/extended-credential-configurations"):
+            var metadata: [String: Any] = [
                 "credential_issuer": attestIssuer,
                 "mdl_credential_endpoint": "\(attestIssuer)/openid4vci/\(fixtureRunID)/mdl-credential",
                 "ehic_credential_endpoint": "\(attestIssuer)/openid4vci/\(fixtureRunID)/ehic-credential",
@@ -84,12 +100,14 @@ private actor IssuerFixture: WalletHTTPTransport {
                     MdocIssuerSignedVerifier.mdlDocType: ["format": "mso_mdoc"],
                     "eu.europa.ec.eudi.ehic.1": ["format": "dc+sd-jwt"],
                 ],
-            ])
-        case ("attest.bg-open-wallet.test", "/.well-known/openid-credential-issuer"):
-            return ok(["credential_issuer": attestIssuer, "nonce_endpoint": "\(attestIssuer)/openid4vci/\(fixtureRunID)/nonce"])
-        case ("attest.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/mdl-credential"):
+            ]
+            if nonceInProfile { metadata["nonce_endpoint"] = attestIssuer + extendedNoncePath }
+            return ok(metadata)
+        case (attestHost, "/.well-known/openid-credential-issuer"):
+            return ok(["credential_issuer": attestIssuer, "nonce_endpoint": attestIssuer + extendedNoncePath])
+        case (attestHost, "/openid4vci/\(fixtureRunID)/mdl-credential"):
             return ok(try mdl(request, nonce: lastNonce()))
-        case ("attest.bg-open-wallet.test", "/openid4vci/\(fixtureRunID)/ehic-credential"):
+        case (attestHost, "/openid4vci/\(fixtureRunID)/ehic-credential"):
             return ok(try ehic(request, nonce: lastNonce()))
         default:
             return WalletHTTPResponse(status: 404, contentType: "application/json", body: json(["error": "not_found"]))
@@ -188,7 +206,7 @@ private actor IssuerFixture: WalletHTTPTransport {
 private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, pool: PidBatchPool,
                          storage: MemoryWalletStorage, roots: [Data],
                          authorizer: (any LiveCredentialAuthorizer)? = GrantedAuthorizer()) -> LiveWalletHTTPGateway {
-    LiveWalletHTTPGateway(transport: fixture, storage: storage, credentialAuthorizer: authorizer,
+    LiveWalletHTTPGateway(transport: fixture, domains: .synthetic, storage: storage, credentialAuthorizer: authorizer,
                           credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots)
 }
 
@@ -248,7 +266,7 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
     let documents = await reopened.snapshot().documents
     #expect(documents.map(\.kind) == [.mdl, .ehic])
     #expect(documents.map(\.id) == [mdl.id, ehic.id])
-    #expect(await fixture.paths.contains("attest.bg-open-wallet.test/openid4vci/\(fixtureRunID)/nonce"))
+    #expect(await fixture.paths.contains("attest.bg-open-wallet.test/advertised/extended/nonce"))
 }
 
 @Test func round2ExtendedIssuanceRefusesUnboundForgedOrMisattributedCredentials() async throws {
@@ -315,7 +333,7 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
 }
 
 @Test func round2LiveStartPeerReturnsAWalletOwnedBleEngagement() async throws {
-    let gateway = LiveWalletHTTPGateway(transport: IssuerFixtureRefusing())
+    let gateway = LiveWalletHTTPGateway(transport: IssuerFixtureRefusing(), domains: .synthetic)
     let engagement = try await gateway.startPeer()
     let owned = try #require(engagement.mdocEngagement)
     #expect(engagement.qrURI == owned.qrURI && engagement.qrURI.hasPrefix("mdoc:"))
@@ -358,7 +376,7 @@ private struct IssuerFixtureRefusing: WalletHTTPTransport {
 
 @Test @MainActor func round2ProductionModelNeverSelectsTheDemoGateway() async throws {
     let demo = try SyntheticDemoGateway()
-    let live = LiveWalletHTTPGateway(transport: IssuerFixtureRefusing())
+    let live = LiveWalletHTTPGateway(transport: IssuerFixtureRefusing(), domains: .synthetic)
     let model = WalletViewModel(demo: demo, live: live, locale: .en, allowsDemoMode: false)
     #expect(!model.allowsDemoMode)
     #expect(model.state.mode == .live)
@@ -396,34 +414,48 @@ private final class UnitKeyOperations: SecureEnclaveKeyOperations, @unchecked Se
 private actor OAuthServices: WalletHTTPTransport {
     private struct Par { let form: [String: String]; let wia: String }
 
-    let issuer: IssuerFixture
+    nonisolated let issuer: IssuerFixture
+    nonisolated let unitKeys: PhysicalSecureKeyAdapter
+    nonisolated let enrolledKey: WalletECPublicKey
+    private var domains: LiveServiceDomains { issuer.domains }
+    private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
+    private var providerHost: String { LiveWalletService.walletProvider.authority(in: domains) }
+    private var pidIssuer: String { "https://" + pidHost }
     private var pars: [String: Par] = [:]
     private var codes: [String: Par] = [:]
     private var usedWIAs: Set<String> = []
     private var grants: [String: (jkt: String, wia: String)] = [:]
-    private var instanceKey: WalletECPublicKey?
     private(set) var providerPaths: [String] = []
     private(set) var tokenKeys: Set<String> = []
+    private(set) var attestedHolderKeys: [[WalletECPublicKey]] = []
+    private(set) var requestedHosts: Set<String> = []
 
-    init(issuer: IssuerFixture) { self.issuer = issuer }
+    init(issuer: IssuerFixture) throws {
+        self.issuer = issuer
+        let unitKeys = PhysicalSecureKeyAdapter(operations: UnitKeyOperations())
+        let handle = try unitKeys.createKey(id: "unit", purpose: .unit)
+        self.unitKeys = unitKeys
+        enrolledKey = try WalletECDSA.publicKey(fromSPKI: unitKeys.publicKey(for: handle))
+    }
 
     func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
         guard let url = request.url, let host = url.host else { throw WalletIssue.liveUnavailable }
+        requestedHosts.insert(host)
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, url.path) {
-        case ("pid.bg-open-wallet.test", "/.well-known/oauth-authorization-server"):
+        case (pidHost, "/.well-known/oauth-authorization-server"):
             return ok(["issuer": pidIssuer, "authorization_endpoint": "\(pidIssuer)/oauth/\(fixtureRunID)/authorize",
                        "pushed_authorization_request_endpoint": "\(pidIssuer)/oauth/\(fixtureRunID)/par",
                        "token_endpoint": "\(pidIssuer)/oauth/\(fixtureRunID)/token",
                        "code_challenge_methods_supported": ["S256"]])
-        case ("pid.bg-open-wallet.test", "/oauth/\(fixtureRunID)/par"):
+        case (pidHost, "/oauth/\(fixtureRunID)/par"):
             let (names, form) = try parse(request)
             let wia = try verifyWIA(request, audience: pidIssuer)
             guard names == ["client_id", "code_challenge", "code_challenge_method", "dpop_jkt", "redirect_uri",
                             "response_type", "scope", "state"],
                   form["client_id"] == walletClientID, form["code_challenge_method"] == "S256",
                   form["response_type"] == "code",
-                  form["redirect_uri"] == "https://wallet.bg-open-wallet.test/oauth2/ios/callback",
+                  form["redirect_uri"] == "https://" + domains.authority("wallet") + "/oauth2/ios/callback",
                   try WalletEncoding.decodeBase64URL(form["state"] ?? "", field: "state").count == 32,
                   usedWIAs.insert(wia).inserted
             else { throw WalletIssue.invalidSignature }
@@ -431,7 +463,7 @@ private actor OAuthServices: WalletHTTPTransport {
             pars[uri] = Par(form: form, wia: wia)
             return WalletHTTPResponse(status: 201, contentType: "application/json",
                                       body: json(["request_uri": uri, "expires_in": 60]))
-        case ("pid.bg-open-wallet.test", "/oauth/\(fixtureRunID)/token"):
+        case (pidHost, "/oauth/\(fixtureRunID)/token"):
             let (names, form) = try parse(request)
             guard names == ["client_id", "code", "code_verifier", "grant_type", "redirect_uri"],
                   form["grant_type"] == "authorization_code", let code = form["code"],
@@ -445,22 +477,47 @@ private actor OAuthServices: WalletHTTPTransport {
             grants["token-" + scope] = (jkt, par.wia)
             tokenKeys.insert(jkt)
             return ok(["access_token": "token-" + scope, "token_type": "DPoP", "expires_in": 600, "scope": scope])
-        case ("wallet-provider.bg-open-wallet.test", "/v1/unit/session/challenge"):
+        case (providerHost, "/v1/unit/session/challenge"):
             return ok(["challenge_id": "c", "challenge": "challenge", "expires_at": "2099-01-01T00:00:00Z"])
-        case ("wallet-provider.bg-open-wallet.test", "/v1/unit/session/reauthenticate"):
+        case (providerHost, "/v1/unit/session/reauthenticate"):
+            let body = object(request.httpBody ?? Data())
+            guard body["key_id"] as? String == "unit",
+                  let signature = Data(base64Encoded: body["proof_signature"] as? String ?? ""),
+                  WalletECDSA.verifyDER(signature, data: Data("bgow-unit-session-v1\nunit\nc\nchallenge".utf8),
+                                        publicKey: enrolledKey)
+            else { throw WalletIssue.invalidSignature }
             return ok(["session_token": "unit-session", "session_handle": "handle",
                        "session_expires_at": "2099-01-01T00:00:00Z"])
-        case ("wallet-provider.bg-open-wallet.test", LiveWalletCredentialAuthorizer.instanceAttestationPath):
+        case (providerHost, LiveWalletCredentialAuthorizer.instanceAttestationPath):
             try requireSession(request)
             providerPaths.append("instance")
-            let jwk = object(request.httpBody ?? Data())["jwk"] as? [String: String] ?? [:]
-            instanceKey = try key(jwk)
+            let body = object(request.httpBody ?? Data())
+            let jwk = body["jwk"] as? [String: String] ?? [:]
+            guard Set(body.keys) == ["jwk"], try key(jwk) == enrolledKey else { throw WalletIssue.invalidSignature }
             let claims: [String: Any] = ["sub": walletClientID, "exp": Int(Date().timeIntervalSince1970) + 900,
                                          "cnf": ["jwk": jwk], "n": providerPaths.count]
             return ok(["wallet_instance_attestation": "e30." + WalletEncoding.base64URL(json(claims)) + ".c2ln"])
-        case ("wallet-provider.bg-open-wallet.test", LiveWalletCredentialAuthorizer.keyAttestationPath):
+        case (providerHost, LiveWalletCredentialAuthorizer.keyAttestationPath):
             try requireSession(request)
             providerPaths.append("key")
+            let body = object(request.httpBody ?? Data())
+            guard Set(body.keys) == ["nonce", "keys", "key_proofs"], let nonce = body["nonce"] as? String,
+                  let jwks = body["keys"] as? [[String: String]], let proofs = body["key_proofs"] as? [String],
+                  !jwks.isEmpty, jwks.count == proofs.count
+            else { throw WalletIssue.invalidSignature }
+            let ath = WalletEncoding.base64URL(try WalletCrypto.sha256(Data("unit-session".utf8)))
+            let holders = try zip(jwks, proofs).map { jwk, proof in
+                let holder = try key(jwk)
+                let (header, claims) = try verified(proof) { _ in holder }
+                guard holder != enrolledKey, Set(header.keys) == ["alg", "typ"],
+                      header["alg"] as? String == "ES256", header["typ"] as? String == "bgow-wallet-key-proof+jwt",
+                      Set(claims.keys) == ["ath", "iat", "exp", "nonce"], claims["nonce"] as? String == nonce,
+                      claims["ath"] as? String == ath, let issued = claims["iat"] as? Int,
+                      claims["exp"] as? Int == issued + 60
+                else { throw WalletIssue.invalidSignature }
+                return holder
+            }
+            attestedHolderKeys.append(holders)
             return ok(["key_attestation": "e30.e30.c2ln"])
         default:
             return try await issuer.exchange(try verifiedCredentialRequest(request, url: url), limit: limit)
@@ -525,10 +582,10 @@ private actor OAuthServices: WalletHTTPTransport {
     }
 
     private func verifyWIA(_ request: URLRequest, audience: String) throws -> String {
-        guard let wia = request.value(forHTTPHeaderField: "OAuth-Client-Attestation"), let instanceKey,
+        guard let wia = request.value(forHTTPHeaderField: "OAuth-Client-Attestation"),
               let pop = request.value(forHTTPHeaderField: "OAuth-Client-Attestation-PoP")
         else { throw WalletIssue.invalidSignature }
-        let (header, claims) = try verified(pop) { _ in instanceKey }
+        let (header, claims) = try verified(pop) { _ in enrolledKey }
         guard header["typ"] as? String == "oauth-client-attestation-pop+jwt",
               Set(claims.keys) == ["aud", "iat", "iss", "jti"], claims["aud"] as? String == audience,
               claims["iss"] as? String == walletClientID
@@ -555,21 +612,22 @@ private actor OAuthServices: WalletHTTPTransport {
 
 private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredentialKeys, pool: PidBatchPool,
                                roots: [Data]) throws -> LiveWalletHTTPGateway {
-    let unitKeys = PhysicalSecureKeyAdapter(operations: UnitKeyOperations())
-    let handle = try unitKeys.createKey(id: "unit", purpose: .unit)
     let store = MemoryLiveActivationStateStore()
     try store.save(JSONEncoder().encode(LiveActivationState(unit: .init(
         unitHandle: "unit", accountHandle: "account", keyReference: "unit",
-        keyDigest: WalletEncoding.sha256Hex(unitKeys.publicKey(for: handle))))))
+        keyDigest: WalletEncoding.sha256Hex(services.enrolledKey.spkiDER)))))
     return LiveWalletHTTPGateway(
-        transport: services, storage: MemoryWalletStorage(), activationStore: store, sessionKeys: unitKeys,
-        credentialAuthorizer: LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID),
+        transport: services, domains: services.issuer.domains, storage: MemoryWalletStorage(),
+        activationStore: store, sessionKeys: services.unitKeys,
+        credentialAuthorizer: LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: services.issuer.domains),
         credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots)
 }
 
-@Test func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd() async throws {
-    let issuer = try IssuerFixture()
-    let services = OAuthServices(issuer: issuer)
+@Test(arguments: [false, true])
+func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd(production: Bool) async throws {
+    let domains = production ? try LiveServiceDomains(base: "bg-open-wallet.bg", allowsSyntheticDomains: false) : .synthetic
+    let issuer = try IssuerFixture(domains: domains, nonceInProfile: production)
+    let services = try OAuthServices(issuer: issuer)
     let keys = MemoryCredentialKeys()
     let pool = PidBatchPool(lowWaterMark: 0)
     let gateway = try authorizedGateway(services, keys: keys, pool: pool, roots: await issuer.roots)
@@ -592,12 +650,23 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
     #expect(Set(await gateway.snapshot().documents.map(\.kind)) == [.pid, .mdl, .ehic])
     #expect(pool.remainingCount == LiveWalletHTTPGateway.defaultPIDBatch)
     #expect(await services.providerPaths == ["instance", "key", "instance", "key", "instance", "key"])
-    #expect(keys.liveAliases.count == LiveWalletHTTPGateway.defaultPIDBatch + 2 + 2)
+    #expect(keys.liveAliases.count == LiveWalletHTTPGateway.defaultPIDBatch + 2 + 1)
+    let holderKeys = await services.attestedHolderKeys
+    #expect(holderKeys.map(\.count) == [LiveWalletHTTPGateway.defaultPIDBatch, 1, 1])
+    #expect(Set(holderKeys.flatMap { $0.map(\.spkiDER) }).count == LiveWalletHTTPGateway.defaultPIDBatch + 2)
+    let paths = await issuer.paths
+    let attest = LiveWalletService.attestation.authority(in: domains)
+    let noncePath = production ? "/openid4vci/\(fixtureRunID)/extended/nonce" : "/advertised/extended/nonce"
+    #expect(paths.filter { $0 == attest + noncePath }.count == 2)
+    #expect(paths.contains(attest + "/.well-known/openid-credential-issuer") == !production)
+    let hosts = await services.requestedHosts
+    #expect(hosts == Set([LiveWalletService.pid, .attestation, .walletProvider].map { $0.authority(in: domains) }))
+    if production { #expect(hosts.allSatisfy { !$0.hasSuffix(".test") }) }
 }
 
 @Test func round3H2ProductionAuthorizerRefusesForgedRedirectsAndExpiredTokens() async throws {
     let issuer = try IssuerFixture()
-    let services = OAuthServices(issuer: issuer)
+    let services = try OAuthServices(issuer: issuer)
     let keys = MemoryCredentialKeys()
     let gateway = try authorizedGateway(services, keys: keys, pool: PidBatchPool(lowWaterMark: 0), roots: await issuer.roots)
     let genuine = try await services.authorize(await gateway.beginCredentialAuthorization(.mdl)).absoluteString
@@ -619,10 +688,10 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
 
     let tokens = MemoryLiveCredentialTokenStore()
     let start = Date()
-    let now = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, tokens: tokens, clock: { start })
+    let now = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: .synthetic, tokens: tokens, clock: { start })
     try await now.accept(accessToken: "handed-off", expiresIn: 5, configurationID: "bgow_pid_mdoc")
     #expect(await now.isAuthorized(configurationID: "bgow_pid_mdoc"))
-    let later = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, tokens: tokens,
+    let later = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: .synthetic, tokens: tokens,
                                                clock: { start.addingTimeInterval(6) })
     await #expect(throws: LiveWalletError.authorizationRequired) {
         _ = try await later.headers(configurationID: "bgow_pid_mdoc", destination: pidIssuer)

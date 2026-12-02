@@ -37,7 +37,9 @@ struct IssuerPickerView: View {
                     }
                     .disabled(pending != nil || model.state.isRunning(.membership))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    Text(issuer.authority).font(.caption).foregroundStyle(.secondary)
+                    if let authority = model.issuerAuthority(issuer) {
+                        Text(authority).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             if pending == nil, let selected, selected != .crossBorder {

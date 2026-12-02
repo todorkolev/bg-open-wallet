@@ -64,6 +64,8 @@ internal data class AttestationConfiguration(
     val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
     /** Live nonces one direct client may hold. */
     val maxNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
+    val issuerNonceTokens: IssuerNonceTokens? = null,
+    val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
 )
 
 private val AUTHORITY_PATTERN = Regex(
@@ -183,6 +185,8 @@ internal class AttestationApplication private constructor(
                 admittedKaSignerSpkiSha256 = configuration.admittedKaSignerSpkiSha256,
                 upstreamStatusResolver = configuration.upstreamStatusResolver,
                 minimumKeyAssurance = configuration.minimumKeyAssurance,
+                issuerNonceTokens = configuration.issuerNonceTokens,
+                extendedMinimumKeyAssurance = configuration.extendedMinimumKeyAssurance,
             )
             return AttestationApplication(
                 service = service,
@@ -205,6 +209,7 @@ private const val APP_MAX_H2_WINDOW_UPDATE_FRAMES = 256
 private const val MAX_EXTENDED_REQUEST_BYTES = 65_536
 private const val MAX_EXTENDED_DATA_FRAMES = 16
 
+private val EXTENDED_NONCE_PATH = Regex("^/openid4vci/([^/?#]+)/extended/nonce$")
 private val EXTENDED_CONFIG_PATH = Regex("^/openid4vci/([^/?#]+)/extended-credential-configurations$")
 private val EXTENDED_MDL_PATH = Regex("^/openid4vci/([^/?#]+)/mdl-credential$")
 private val EXTENDED_EHIC_PATH = Regex("^/openid4vci/([^/?#]+)/ehic-credential$")
@@ -361,7 +366,7 @@ private class AttestationH2Ingress(
     }
 
     private fun isExtendedPostPath(path: String?): Boolean =
-        path != null && (EXTENDED_MDL_PATH.matches(path) || EXTENDED_EHIC_PATH.matches(path))
+        path != null && (EXTENDED_MDL_PATH.matches(path) || EXTENDED_EHIC_PATH.matches(path) || EXTENDED_NONCE_PATH.matches(path))
 
     private fun readRequest(flow: FlowControl): AppRawRequest {
         flow.start()
@@ -477,6 +482,9 @@ private class AttestationH2Ingress(
         if (path == URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true, nonceSource = nonceSource)
         if (path == URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
 
+        EXTENDED_NONCE_PATH.matchEntire(path)?.let { match ->
+            return handleExtendedNonce(request, match.groupValues[1], nonceSource)
+        }
         EXTENDED_CONFIG_PATH.matchEntire(path)?.let { match ->
             return handleExtendedConfigurations(request, match.groupValues[1])
         }
@@ -544,6 +552,20 @@ private class AttestationH2Ingress(
         return PreparedExtendedIssuance(signer, certificate, record, now)
     }
 
+    private fun handleExtendedNonce(request: AppRawRequest, pathRunId: String, nonceSource: String?): AppWireResponse {
+        if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
+            request.value(":authority") != authority || request.body.isNotEmpty() ||
+            request.value("content-encoding") != null || request.value("content-length")?.let { it != "0" } == true
+        ) return jsonError(400, "wrong_header")
+        if (pathRunId != service.runId()) return jsonError(400, "wrong_run")
+        return try {
+            jsonOk(JSON.createObjectNode().put("c_nonce", service.extendedNonce(extended.issuerIdentifier, nonceSource)))
+        } catch (failure: ProtocolFailure) {
+            if (failure.reason == FailureReason.NONCE_CAPACITY) jsonError(429, "nonce_capacity")
+            else extendedProtocolError(failure.reason)
+        }
+    }
+
     private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
             request.value(":authority") != authority || request.body.isNotEmpty()
@@ -557,7 +579,7 @@ private class AttestationH2Ingress(
             MdlAndEhicIssuer.extendedCredentialConfigurationsMetadata(
                 runId = service.runId(),
                 issuerIdentifier = extended.issuerIdentifier,
-                acceptedAssurances = service.minimumKeyAssurance().acceptedWireValues(),
+                acceptedAssurances = service.extendedMinimumKeyAssurance().acceptedWireValues(),
             ),
         )
         return AppWireResponse(

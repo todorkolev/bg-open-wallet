@@ -10,7 +10,10 @@ val moduleRoot = projectDir
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
 val mainSources = fileTree(moduleRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
-val rawJavaSources = fileTree(moduleRoot.resolve("src/main/java")) { include("**/*.java") }
+val rawJavaSources = fileTree(moduleRoot.resolve("src/main/java")) {
+    include("**/*.java")
+    exclude("**/BrokerEnvironment.java")
+}
 val rawClasses = layout.buildDirectory.dir("classes/raw-java")
 val testSources = fileTree(moduleRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
 val clientSources = files(
@@ -19,6 +22,8 @@ val clientSources = files(
     "src/main/kotlin/bg/openwallet/infra/keys/BrokerRpc.kt",
 )
 val clientClasses = layout.buildDirectory.dir("classes/client")
+val clientEnvironmentSource = file("src/main/java/bg/openwallet/infra/keys/BrokerEnvironment.java")
+val clientEnvironmentClasses = layout.buildDirectory.dir("classes/client-environment")
 
 val testRuntime by configurations.creating
 
@@ -26,15 +31,23 @@ dependencies {
     testRuntime("org.yaml:snakeyaml:2.6")
 }
 
+val compileClientEnvironment by tasks.registering(Exec::class) {
+    inputs.file(clientEnvironmentSource)
+    outputs.dir(clientEnvironmentClasses)
+    commandLine("javac", "-d", clientEnvironmentClasses.get().asFile, clientEnvironmentSource)
+}
+
 val compileRawJava by tasks.registering(Exec::class) {
+    dependsOn(compileClientEnvironment)
     group = "build"
     description = "Compiles the pinned-JDK raw PKCS#11 adapter"
-    inputs.files(rawJavaSources)
+    inputs.files(rawJavaSources, clientEnvironmentClasses)
     outputs.dir(rawClasses)
     doFirst {
         commandLine(
             "javac", "--add-modules", "jdk.crypto.cryptoki",
             "--add-exports", "jdk.crypto.cryptoki/sun.security.pkcs11.wrapper=ALL-UNNAMED",
+            "-classpath", clientEnvironmentClasses.get().asFile.absolutePath,
             "-d", rawClasses.get().asFile.absolutePath,
             *rawJavaSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         )
@@ -49,33 +62,41 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, rawClasses, clientEnvironmentClasses)
     outputs.dir(mainClasses)
     doFirst {
         args(
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(kotlinRuntime, rawClasses).asPath,
+            "-classpath", files(kotlinRuntime, rawClasses, clientEnvironmentClasses).asPath,
             "-d", mainClasses.get().asFile.absolutePath,
             "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         )
     }
+    doLast {
+        // Other first-party modules consume the main output as a class directory.
+        copy {
+            from(clientEnvironmentClasses)
+            into(mainClasses)
+        }
+    }
 }
 
 val compileClientKotlin by tasks.registering(JavaExec::class) {
+    dependsOn(compileClientEnvironment)
     group = "build"
     description = "Compiles the deployable opaque mTLS client without a key-material implementation"
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(clientSources)
+    inputs.files(clientSources, clientEnvironmentClasses)
     outputs.dir(clientClasses)
     doFirst {
         args(
             "-Werror", "-no-stdlib", "-no-reflect",
-            "-classpath", kotlinRuntime.asPath,
+            "-classpath", files(kotlinRuntime, clientEnvironmentClasses).asPath,
             "-d", clientClasses.get().asFile.absolutePath,
             "-jvm-target", "25",
             *clientSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -89,6 +110,7 @@ val clientJar by tasks.registering(Jar::class) {
     archiveVersion.set("")
     destinationDirectory.set(layout.buildDirectory.dir("libs"))
     from(clientClasses)
+    from(clientEnvironmentClasses)
 }
 
 val compileTestKotlin by tasks.registering(JavaExec::class) {
@@ -130,14 +152,14 @@ val opsKeysTest by tasks.registering(JavaExec::class) {
 // Every project with a compileKotlin task is exactly one of: registered or nested below a registered component (scanned), or a non-deployable
 // integration harness (AC #2 allows it); any other location fails the build instead of being skipped.
 val registeredCompiles = provider {
-    rootProject.subprojects.flatMap { sub ->
+    rootProject.getTasksByName("compileKotlin", true).mapNotNull { task ->
+        val sub = task.project
         val real = sub.projectDir.resolve("build.gradle.kts").canonicalFile.parentFile
-        val tasks = sub.tasks.matching { it.name == "compileKotlin" }.toList()
         when {
-            sub == project || tasks.isEmpty() -> emptyList()
-            generateSequence(real) { it.parentFile }.any { it.resolve("COMPONENT.yaml").isFile } -> tasks.map { it to real }
+            sub == project -> null
+            generateSequence(real) { it.parentFile }.any { it.resolve("COMPONENT.yaml").isFile } -> task to real
             // The harness exception is by the directory the settings declare (in the sealed lane the root build file is a copy, not a link).
-            sub.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath.startsWith("integration/") -> emptyList()
+            sub.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath.startsWith("integration/") -> null
             else -> throw GradleException("Gradle project ${sub.path} (${real}) is neither below a registered component nor an integration harness")
         }
     }

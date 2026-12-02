@@ -47,6 +47,14 @@ internal fun attestationConfigurationFromEnvironment(
     }
     val admittedKaSpkis = environment["BGOW_ADMITTED_KA_SIGNER_SPKI_SHA256"].orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
+    val nonceSignerPrefix = "BGOW_ATTEST_NONCE_SIGNER"
+    val nonceCallback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
+    val nonceTokens = if (nonceCallback != null || environment.keys.any { it.startsWith(nonceSignerPrefix) }) {
+        IssuerNonceTokens(
+            keyPair(nonceSignerPrefix), nonceCallback,
+            nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
+        )
+    } else null
     return AttestationConfiguration(
         runId = runId,
         clock = clock,
@@ -76,6 +84,10 @@ internal fun attestationConfigurationFromEnvironment(
             require(value.isNotBlank()) { "BGOW_ATTEST_EXTENDED_STATUS_PATH must not be blank" }
             Path.of(value)
         },
+        issuerNonceTokens = nonceTokens,
+        extendedMinimumKeyAssurance = environment["BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE"]?.let {
+            AttestationKeyAssurance.parseOrNull(it.trim()) ?: error("Invalid BGOW_ATTEST_EXTENDED_MINIMUM_KEY_ASSURANCE")
+        } ?: AttestationKeyAssurance.HIGH,
         nonceSources = NonceSourcePolicy.fromEnvironment(environment["BGOW_ATTEST_TRUSTED_PROXY_CIDRS"]),
         maxNoncesPerSource = maxNoncesPerSourceFromEnvironment(environment["BGOW_ATTEST_MAX_NONCES_PER_SOURCE"]),
     )

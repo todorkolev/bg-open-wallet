@@ -67,6 +67,7 @@ private class TestContext(
     private val hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
     mobileTrustList: String? = null,
     terminalizationBearer: String? = null,
+    syntheticWireHighCompat: Boolean = true,
 ) {
     val testClock = MutableClock(now)
     val clock = clockOverride ?: testClock
@@ -108,7 +109,8 @@ private class TestContext(
         executionOverlay = executionOverlay,
         verifierWalletProvisioning = verifierWalletProvisioning,
         pidCleanupWorkloadKey = pidCleanupKeyPair.public,
-        syntheticWireHighCompat = true,
+        syntheticWireHighCompat = syntheticWireHighCompat,
+        strictAssuranceRequired = !syntheticWireHighCompat,
         mobileTrustList = mobileTrustList,
         terminalizationBearer = terminalizationBearer,
     )
@@ -744,6 +746,62 @@ private fun testMobileUnitCredentialRoutes() {
         routes.post(instancePath, instanceBody, headers = headers).requireStatus(401)
         routes.post(keyPath, keyBody, headers = headers).requireStatus(401)
         routes.get(trustPath, headers = headers).requireStatus(401)
+    }
+}
+
+private fun testMobileHolderHardwareAttestation() {
+    val hardware = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = hardware.verifier, syntheticWireHighCompat = false)
+    val activated = context.activate()
+    val session = checkNotNull(activated.activation.sessionToken)
+    val unit = checkNotNull(context.repository.findUnit(activated.activation.unitHandle))
+    val androidNonce = context.nonce()
+    val appleNonce = context.nonce()
+    val keys = List(10) { ecKeyPair() }
+    val sessionHash = Encoding.base64Url(Encoding.sha256(session.toByteArray(Charsets.US_ASCII)))
+    val header = Encoding.base64Url("""{"alg":"ES256","typ":"bgow-wallet-key-proof+jwt"}""".toByteArray())
+    fun keyProof(key: KeyPair, nonce: String): String {
+        val now = context.clock.instant().epochSecond
+        val claims = Json.objectOf("ath" to Json.quote(sessionHash), "iat" to now.toString(), "exp" to (now + 60).toString(),
+            "nonce" to Json.quote(nonce))
+        val input = "$header.${Encoding.base64Url(claims.toByteArray())}"
+        val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initSign(key.private)
+            update(input.toByteArray(Charsets.US_ASCII))
+            sign()
+        }
+        return "$input.${Encoding.base64Url(signature)}"
+    }
+    fun body(keys: List<KeyPair>, nonce: String, evidence: String): String = Json.objectOf(
+        "nonce" to Json.quote(nonce),
+        "keys" to keys.joinToString(",", "[", "]") { it.public.toJwk().canonicalJson() },
+        "key_proofs" to keys.joinToString(",", "[", "]") { Json.quote(keyProof(it, nonce)) },
+        "hardware_attestation" to evidence,
+    )
+    val headers = mapOf("Authorization" to "Bearer $session", "Accept-Encoding" to "gzip", "Cache-Control" to "no-store")
+    RunningRoutes(context.service).use { routes ->
+        val path = "/v1/unit/credential-attestations/key"
+        val invalid = body(keys, androidNonce.nonce, hardware.androidHolderAttestation(keys, ByteArray(32)))
+        check(routes.post(path, invalid, headers = headers).status != 200)
+        check(context.repository.findNonce(androidNonce.receiptId)?.consumed == false)
+        val android = body(keys, androidNonce.nonce,
+            hardware.androidHolderAttestation(keys, Encoding.decodeBase64Url(androidNonce.nonce)))
+        val androidKa = routes.post(path, android, headers = headers).requireStatus(200).json().string("key_attestation")
+        val androidClaims = Json.parse(String(Encoding.decodeBase64Url(androidKa.split('.')[1]))) as JsonValue.Object
+        check(Json.canonical(androidClaims.fields.getValue("key_storage")) == """["iso_18045_enhanced-basic"]""")
+        check((androidClaims.fields.getValue("attested_keys") as JsonValue.Array).values.size == 10)
+        check(context.repository.findNonce(androidNonce.receiptId)?.consumed == true)
+
+        val apple = hardware.appleHolderKey()
+        val clientDataHash = KeyAssuranceEvaluator.canonicalAppleAppAttestClientDataHash(
+            context.config.runId, unit.unitHandle, unit.sessionHandle, appleNonce.nonce, listOf(apple.public.toJwk()),
+        )
+        val appleBody = body(listOf(apple), appleNonce.nonce, hardware.appleHolderAttestation(clientDataHash))
+        val appleKa = routes.post(path, appleBody, headers = headers).requireStatus(200).json().string("key_attestation")
+        val appleClaims = Json.parse(String(Encoding.decodeBase64Url(appleKa.split('.')[1]))) as JsonValue.Object
+        check(Json.canonical(appleClaims.fields.getValue("key_storage")) == """["iso_18045_moderate"]""")
+        check(Json.canonical(appleClaims.fields.getValue("user_authentication")) == """["iso_18045_basic"]""")
+        check(context.repository.findUnit(unit.unitHandle)?.deviceKeys?.size == 12)
     }
 }
 
@@ -3512,6 +3570,7 @@ fun main(args: Array<String>) {
         put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
         put("mobile-unit-credential-routes", ::testMobileUnitCredentialRoutes)
+        put("mobile-holder-hardware-attestation", ::testMobileHolderHardwareAttestation)
         put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)
         put("security-lifecycle-receipt-domain-and-control-char-guards") {
             val secret = ByteArray(32) { (it + 13).toByte() }
@@ -3612,6 +3671,32 @@ fun main(args: Array<String>) {
             refusedWith("WUA_RATE_LIMITED") { repo.saveUnitSessionChallenge(challenge("unit-c", "c5", now), now) }
             val later = now.plusSeconds(300)
             check(repo.saveUnitSessionChallenge(challenge("unit-c", "c5", later), later))
+        }
+        put("security-session-challenge-multiprefix-bounds") {
+            val context = TestContext()
+            val active = context.activate()
+            val unit = active.activation.unitHandle
+            val admitted = (0 until 256).count { source ->
+                val result = runCatching { context.service.issueUnitSessionChallenge(unit, "2001:db8:1:${source.toString(16)}::1") }
+                if (result.isFailure) check((result.exceptionOrNull() as WalletProviderException).code == "WUA_RATE_LIMITED")
+                result.isSuccess
+            }
+            check(admitted == MAX_ACTIVE_UNIT_SESSION_CHALLENGES_ACROSS_PREFIXES)
+            val another = TestContext()
+            val otherUnit = another.activate().activation.unitHandle
+            repeat(LifecycleSourceTier.SITE_56.attemptLimit) { source ->
+                runCatching { another.service.issueUnitSessionChallenge(otherUnit, "2001:db8:2:${source.toString(16)}::1") }
+            }
+            // A fresh unit still hits the exhausted source tier.
+            val freshUnit = another.activate().activation.unitHandle
+            refusedWith("WUA_RATE_LIMITED") {
+                another.service.issueUnitSessionChallenge(freshUnit, "2001:db8:2:ff::1")
+            }
+            another.service.issueUnitSessionChallenge(freshUnit, "2001:db8:2:100::1")
+            check(context.repository.saveUnitSessionChallenge(
+                UnitSessionChallenge("another-unit", "free-global-slot", "challenge", context.clock.instant().plusSeconds(300)),
+                context.clock.instant(),
+            ))
         }
         put("security-apple-app-attest-challenge-bounds") {
             check(DEFAULT_MAX_ACTIVE_APP_ATTEST_CHALLENGES == 4096)

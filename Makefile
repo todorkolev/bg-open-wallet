@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 BUILD_RUNNER := ./scripts/build/run-target.sh
 
-.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-go-dependencies provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-deploy verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
+.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-go-dependencies provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-deploy verify-deploy-strict verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
 
 install-dev:
 	python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --requirement scripts/build/requirements.lock
@@ -68,6 +68,9 @@ verify-docs:
 
 verify-deploy:
 	python3 -B scripts/deploy/verify_deploy.py
+
+verify-deploy-strict:
+	python3 -B scripts/deploy/verify_deploy.py --require-tools
 
 verify-automation:
 	test "$$(automation/bin/backlog --version)" = "1.48.0"

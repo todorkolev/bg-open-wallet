@@ -3,14 +3,14 @@ import Foundation
 extension SyntheticDemoGateway {
     public func issuers() async throws -> [FullIssuer] {
         let admitted = try await admittedCatalogue()
-        return FullIssuer.admitted(by: admitted).filter { $0 == .crossBorder || admitted.membershipKeyID == membershipIssuer.keyID }
+        return FullIssuer.admitted(by: admitted, domains: .synthetic).filter { $0 == .crossBorder || admitted.membershipKeyID == membershipIssuer.keyID }
     }
 
     public func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress {
         guard issuer.country == "BG" else { throw WalletIssue.crossBorderBlocked }
         let admitted = try await admittedCatalogue()
         try requireActive()
-        guard FullIssuer.admitted(by: admitted).contains(issuer), admitted.membershipKeyID == membershipIssuer.keyID,
+        guard FullIssuer.admitted(by: admitted, domains: .synthetic).contains(issuer), admitted.membershipKeyID == membershipIssuer.keyID,
               admitted.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         let existing = vault.documents.contains { $0.kind == .membership && $0.issuer == issuer.rawValue }
         guard existing == (mode == .reissue) else { throw WalletIssue.invalidIssuanceMode }
@@ -49,7 +49,7 @@ extension SyntheticDemoGateway {
         let admitted = try await admittedCatalogue()
         if let installed = installedMembership(reference: reference) { return installed }
         guard let deferred = try currentDeferredMembership(), deferred.reference == reference,
-              FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID,
+              FullIssuer.admitted(by: admitted, domains: .synthetic).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID,
               admitted.membershipModes.contains(MembershipMode.deferred.rawValue)
         else { throw WalletIssue.requestExpired }
         return try installMembership(issuer: deferred.issuer, count: 1, reference: reference)

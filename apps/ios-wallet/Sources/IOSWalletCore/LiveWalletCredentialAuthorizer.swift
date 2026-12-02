@@ -5,14 +5,30 @@ import Foundation
 public protocol LiveCredentialAuthorizationChannel: AnyObject, Sendable {
     func authorizationServerGet(path: String) async throws -> Data
     func authorizationServerPost(path: String, form: Data, headers: [String: String]) async throws -> Data
-    func walletProviderPost(path: String, body: Data) async throws -> Data
+    func walletInstanceAttestation() async throws -> (key: LiveUnitPopKey, response: Data)
+    func signUnitPop(key: LiveUnitPopKey, payload: Data) async throws -> Data
+    func holderKeyAttestation(request: @Sendable (String) throws -> Data) async throws -> Data
 }
 
-/// Wallet Instance Attestation bound to this wallet's hardware instance key.
+/// The enrolled key used to request the attestation and sign its OAuth proofs.
+public struct LiveUnitPopKey: Sendable, Equatable {
+    public let unitHandle: String
+    public let keyID: String
+    public let publicKey: WalletECPublicKey
+
+    public init(unitHandle: String, keyID: String, publicKey: WalletECPublicKey) {
+        self.unitHandle = unitHandle
+        self.keyID = keyID
+        self.publicKey = publicKey
+    }
+}
+
+/// Wallet Instance Attestation bound to the active unit's hardware key.
 public struct LiveClientAttestation: Sendable, Equatable {
     public let jwt: String
     public let clientID: String
     public let expiresAt: Date
+    let key: LiveUnitPopKey
 }
 
 /// DPoP-bound access token of one credential configuration, with the WIA its grant was pushed with.
@@ -47,13 +63,12 @@ public final class MemoryLiveCredentialTokenStore: LiveCredentialTokenStore, @un
 /// every credential request fails closed with `authorizationRequired`.
 public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     static let dpopAlias = "credential.dpop"
-    static let instanceAlias = "credential.instance"
     static let instanceAttestationPath = "/v1/unit/credential-attestations/wallet-instance"
     static let keyAttestationPath = "/v1/unit/credential-attestations/key"
     static let metadataPath = "/.well-known/oauth-authorization-server"
 
     public nonisolated static func keyPurpose(for alias: String) -> WalletKeyPurpose {
-        alias == dpopAlias || alias == instanceAlias ? .transport : .holder
+        alias == dpopAlias ? .transport : .holder
     }
 
     private struct Pending {
@@ -75,7 +90,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     private var pending: [String: Pending] = [:]
     private var attestation: LiveClientAttestation?
 
-    public init(keys: any LiveCredentialKeys, runID: String, domains: LiveServiceDomains = .current,
+    public init(keys: any LiveCredentialKeys, runID: String, domains: LiveServiceDomains,
                 tokens: any LiveCredentialTokenStore = MemoryLiveCredentialTokenStore(),
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.keys = keys
@@ -108,15 +123,27 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     public func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? {
-        try proofOfPossession(await attestation(for: configurationID), audience: audience)
+        let bound = try await attestation(for: configurationID)
+        return try await proofOfPossession(bound, audience: audience)
     }
 
-    public func keyAttestation(publicKeys: [WalletECPublicKey], nonce: String) async throws -> String {
-        guard !publicKeys.isEmpty, !nonce.isEmpty else { throw LiveWalletError.unexpectedResponse }
-        let body = try CanonicalJSON.encode(
-            ["nonce": nonce, "keys": publicKeys.map(LiveCredentialWire.jwk)] as [String: Any])
-        let reply = try object(await requireChannel().walletProviderPost(path: Self.keyAttestationPath, body: body))
-        return try compactJWS(reply["key_attestation"])
+    public func keyAttestation(holders: [LiveHolderKey], nonce: String) async throws -> String {
+        guard !holders.isEmpty, !nonce.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        let response = try await requireChannel().holderKeyAttestation { [keys, clock] sessionHash in
+            let proofs = try holders.map { holder in
+                try Task.checkCancellation()
+                let now = Int(clock().timeIntervalSince1970)
+                let input = try Self.signingInput(header: ["alg": "ES256", "typ": "bgow-wallet-key-proof+jwt"], claims: [
+                    "ath": sessionHash, "iat": now, "exp": now + 60, "nonce": nonce,
+                ])
+                let signature = try keys.sign(alias: holder.alias, payload: Data(input.utf8))
+                return try Self.compactProof(input, signature: signature, publicKey: holder.publicKey)
+            }
+            return try CanonicalJSON.encode([
+                "nonce": nonce, "keys": holders.map { LiveCredentialWire.jwk($0.publicKey) }, "key_proofs": proofs,
+            ] as [String: Any])
+        }
+        return try compactJWS(object(response)["key_attestation"])
     }
 
     /// Pushes the authorization request for one configuration and returns the URL to open in the browser.
@@ -172,7 +199,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         guard clock() < request.expiresAt, query["error"] == nil else { throw LiveWalletError.authorizationRequired }
         guard query["iss"] == request.issuer, let code = query["code"], (1...512).contains(code.utf8.count)
         else { throw LiveWalletError.unexpectedResponse }
-        var headers = try clientAuthentication(request.attestation, audience: request.issuer)
+        var headers = try await clientAuthentication(request.attestation, audience: request.issuer)
         headers["DPoP"] = try dpopProof(destination: "https://\(authorizationServer)\(request.tokenPath)", accessToken: nil)
         let reply = try object(await requireChannel().authorizationServerPost(
             path: request.tokenPath,
@@ -225,9 +252,9 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     private func fetchAttestation() async throws -> LiveClientAttestation {
-        let expected = LiveCredentialWire.jwk(try key(Self.instanceAlias))
-        let reply = try object(await requireChannel().walletProviderPost(
-            path: Self.instanceAttestationPath, body: CanonicalJSON.encode(["jwk": expected] as [String: Any])))
+        let (key, response) = try await requireChannel().walletInstanceAttestation()
+        let expected = LiveCredentialWire.jwk(key.publicKey)
+        let reply = try object(response)
         let jwt = try compactJWS(reply["wallet_instance_attestation"])
         let claims = try object(WalletEncoding.decodeBase64URL(String(jwt.split(separator: ".")[1]), field: "attestation"))
         let clientID = try text(claims["sub"], limit: 256)
@@ -237,35 +264,41 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
               expected.allSatisfy({ confirmed[$0.key] as? String == $0.value }),
               clock().timeIntervalSince1970 < expiry
         else { throw LiveWalletError.unexpectedResponse }
-        return LiveClientAttestation(jwt: jwt, clientID: clientID, expiresAt: Date(timeIntervalSince1970: expiry))
+        return LiveClientAttestation(jwt: jwt, clientID: clientID, expiresAt: Date(timeIntervalSince1970: expiry), key: key)
     }
 
-    private func clientAuthentication(_ attestation: LiveClientAttestation, audience: String) throws -> [String: String] {
+    private func clientAuthentication(_ attestation: LiveClientAttestation, audience: String) async throws -> [String: String] {
         ["OAuth-Client-Attestation": attestation.jwt,
-         "OAuth-Client-Attestation-PoP": try proofOfPossession(attestation, audience: audience)]
+         "OAuth-Client-Attestation-PoP": try await proofOfPossession(attestation, audience: audience)]
     }
 
-    private func proofOfPossession(_ attestation: LiveClientAttestation, audience: String) throws -> String {
+    private func proofOfPossession(_ attestation: LiveClientAttestation, audience: String) async throws -> String {
         // Exactly these claims: the authorization server refuses any additional member.
-        try sign(Self.instanceAlias, header: ["alg": "ES256", "typ": "oauth-client-attestation-pop+jwt"], claims: [
+        let input = try Self.signingInput(header: ["alg": "ES256", "typ": "oauth-client-attestation-pop+jwt"], claims: [
             "aud": audience, "iat": Int(clock().timeIntervalSince1970), "iss": attestation.clientID, "jti": Self.random(16),
         ])
+        let signature = try await requireChannel().signUnitPop(key: attestation.key, payload: Data(input.utf8))
+        return try Self.compactProof(input, signature: signature, publicKey: attestation.key.publicKey)
     }
 
     private func dpopProof(destination: String, accessToken: String?) throws -> String {
         var claims: [String: Any] = ["htm": "POST", "htu": destination, "iat": Int(clock().timeIntervalSince1970),
                                      "jti": Self.random(16)]
         if let accessToken { claims["ath"] = try Self.digest(accessToken) }
-        return try sign(Self.dpopAlias, header: [
-            "alg": "ES256", "jwk": LiveCredentialWire.jwk(try key(Self.dpopAlias)), "typ": "dpop+jwt",
+        let publicKey = try key(Self.dpopAlias)
+        let input = try Self.signingInput(header: [
+            "alg": "ES256", "jwk": LiveCredentialWire.jwk(publicKey), "typ": "dpop+jwt",
         ], claims: claims)
+        let signature = try keys.sign(alias: Self.dpopAlias, payload: Data(input.utf8))
+        return try Self.compactProof(input, signature: signature, publicKey: publicKey)
     }
 
-    private func sign(_ alias: String, header: [String: Any], claims: [String: Any]) throws -> String {
-        let publicKey = try key(alias)
-        let input = WalletEncoding.base64URL(try CanonicalJSON.encode(header)) + "."
-            + WalletEncoding.base64URL(try CanonicalJSON.encode(claims))
-        let signature = try keys.sign(alias: alias, payload: Data(input.utf8))
+    private static func signingInput(header: [String: Any], claims: [String: Any]) throws -> String {
+        try WalletEncoding.base64URL(CanonicalJSON.encode(header)) + "."
+            + WalletEncoding.base64URL(CanonicalJSON.encode(claims))
+    }
+
+    private static func compactProof(_ input: String, signature: Data, publicKey: WalletECPublicKey) throws -> String {
         guard signature.count == 64, WalletECDSA.verifyRaw(signature, data: Data(input.utf8), publicKey: publicKey)
         else { throw LiveWalletError.authorizationRequired }
         return input + "." + WalletEncoding.base64URL(signature)

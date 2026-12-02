@@ -1,11 +1,15 @@
 package bg.openwallet.wallet.net
 
+import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.MdocIssuerSignedVerifier
+import bg.openwallet.wallet.AndroidHardwareKeyBackend
+import bg.openwallet.wallet.PlatformSigningPrompt
 import bg.openwallet.wallet.SingleUsePidInstance
+import bg.openwallet.wallet.generateHardwareKey
 import bg.openwallet.wallet.gateway.CredentialKind
 import bg.openwallet.wallet.gateway.WalletCredential
 import bg.openwallet.wallet.json
@@ -43,8 +47,8 @@ internal interface LiveCredentialAuthorization {
     /** `OAuth-Client-Attestation-PoP` JWT for [audience], signed by the attested instance key. */
     suspend fun clientAttestationPop(scope: String, audience: String): String
 
-    /** Wallet-Provider key attestation JWT covering exactly [publicKeys] (secure-hardware keys), bound to [nonce]. */
-    suspend fun keyAttestation(publicKeys: List<PublicKey>, nonce: String): String
+    /** Wallet-Provider key attestation JWT covering exactly [holders], bound to [nonce]. */
+    suspend fun keyAttestation(holders: List<LiveHolderKey>, nonce: String): String
 
     /**
      * Fails with `AUTHORIZATION_REQUIRED` before any key is generated or attested when no current
@@ -53,9 +57,12 @@ internal interface LiveCredentialAuthorization {
     fun requireAuthorized(scope: String) = Unit
 }
 
+internal class LiveHolderKey(val alias: String, val publicKey: PublicKey, val certificateChain: List<ByteArray>)
+
 /** Non-exportable holder keys: one fresh key per issued credential instance. */
 internal interface LiveCredentialKeys {
     fun generate(alias: String): PublicKey
+    fun generateHolder(alias: String, nonce: String): LiveHolderKey
     fun publicKey(alias: String): PublicKey?
     fun signDer(alias: String, payload: ByteArray): ByteArray
     fun destroy(alias: String)
@@ -447,7 +454,8 @@ internal class EncryptedLiveCredentialVault(
 }
 
 /** Android Keystore credential keys: P-256, StrongBox when available, otherwise TEE. */
-internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
+internal class AndroidKeystoreCredentialKeys(context: Context, private val prompt: PlatformSigningPrompt) : LiveCredentialKeys {
+    private val hardware by lazy { AndroidHardwareKeyBackend(context) }
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun generate(alias: String): PublicKey {
@@ -462,12 +470,24 @@ internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
         }
     }
 
+    override fun generateHolder(alias: String, nonce: String): LiveHolderKey {
+        require(isAttestedHolder(alias))
+        check(!hardware.contains(alias)) { "Duplicate credential holder key" }
+        val challenge = attestationChallenge(nonce)
+        return generateHardwareKey(hardware, alias, biometric = true, challenge) { _, _ ->
+            val chain = hardware.certificateChain(alias)
+            check(chain.size >= 2) { "Android holder key attestation chain unavailable" }
+            LiveHolderKey(alias, checkNotNull(publicKey(alias)), chain)
+        }
+    }
+
     override fun publicKey(alias: String): PublicKey? = keyStore().getCertificate(alias)?.publicKey
 
     override fun signDer(alias: String, payload: ByteArray): ByteArray {
         val key = keyStore().getKey(alias, null) as? PrivateKey ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         return Signature.getInstance("SHA256withECDSA").run {
             initSign(key)
+            if (isAttestedHolder(alias)) prompt.authenticate(this)
             update(payload)
             sign()
         }
@@ -480,6 +500,15 @@ internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
     companion object {
         const val ALIAS_PREFIX = "bgow.wallet.credential."
         private const val PID_AUTH_WINDOW_SECONDS = 60
+        private val holderPrefixes = listOf("pid", "mdl", "ehic").map { ALIAS_PREFIX + it + ".attested." }
+
+        fun isAttestedHolder(alias: String): Boolean = holderPrefixes.any(alias::startsWith)
+
+        fun attestationChallenge(nonce: String): ByteArray {
+            require(nonce.length in 1..1024 && nonce.matches(Regex("[A-Za-z0-9_.-]+")))
+            return if ('.' in nonce) MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.US_ASCII))
+                else Base64.getUrlDecoder().decode(nonce).also { require(it.size == 32) }
+        }
 
         internal data class KeyPolicy(val unlockedDeviceRequired: Boolean, val authWindowSeconds: Int)
 

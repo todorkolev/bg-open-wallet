@@ -738,7 +738,7 @@ func livePhysicalActivationAndAssertionSendWalletProviderContracts(fullSelfCareE
     ])
     let fixture = LiveHardwareFixture()
     let recovery = RecoveryRegistrarFixture()
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging,
                                            recoveryRegistrar: recovery, fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
     await #expect(throws: LiveWalletError.authorizationRequired) {
         try await gateway.submitAppAttestAssertion(using: fixture.enrollment)
@@ -771,7 +771,7 @@ func livePhysicalActivationAndAssertionSendWalletProviderContracts(fullSelfCareE
     try #require(requests.count == 4)
     #expect(requests.map { $0.url?.path } == ["/v1/bootstrap", "/v1/bootstrap/activate", assertionPath + "/challenge", assertionPath])
     #expect(requests.allSatisfy {
-        $0.url?.scheme == "https" && $0.url?.host == LiveWalletService.walletProvider.authority &&
+        $0.url?.scheme == "https" && $0.url?.host == LiveWalletService.walletProvider.authority(in: .synthetic) &&
         $0.method == "POST" && $0.type == "application/json"
     })
     #expect(requests.map(\.bearer) == [nil, nil, "Bearer token", "Bearer token"])
@@ -820,7 +820,7 @@ func livePhysicalActivationAndAssertionSendWalletProviderContracts(fullSelfCareE
 func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     let fixture = LiveHardwareFixture()
     let transport = try ProviderTransportFixture([bootstrapReply(), bootstrapReply()])
-    let unavailable = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+    let unavailable = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging,
                                                fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
     try await unavailable.submitDeviceEvidence(fixture.enrollDevice(using: unavailable))
     await #expect(throws: LiveWalletError.authorizationRequired) { try await unavailable.confirmRecovery() }
@@ -829,7 +829,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
 
     let recovery = RecoveryRegistrarFixture()
     await recovery.configure(refuse: fullSelfCareEnabled, wrongChallenge: !fullSelfCareEnabled)
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging,
                                            recoveryRegistrar: recovery, fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
     try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
     await #expect(throws: WalletIssue.reauthentication) { try await gateway.confirmRecovery() }
@@ -843,7 +843,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
                                                   providerResponse(["error": "WUA_BINDING_FAILED"], status: 409)])
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging,
                                            activationStore: store, recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
     let first = try await gateway.beginActivation()
     await gateway.discardActivation(challenge: "unrelated")
@@ -883,7 +883,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     ])
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
                                            recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
     try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
     try await gateway.confirmRecovery()
@@ -905,7 +905,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
 
     // MOB-09: Restarting after REVOKED preserves .reenrollmentRequired until explicitly cleared.
     let restartedAfterRevoked = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     #expect(await restartedAfterRevoked.snapshot().activation == .reenrollmentRequired)
@@ -914,7 +914,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     let clearedAfterCancel = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
     #expect(clearedAfterCancel.revoked == nil)
     let restartedAfterCancel = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     #expect(await restartedAfterCancel.snapshot().activation == .device)
@@ -942,7 +942,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
     let recovery = RecoveryRegistrarFixture(selfCareTransport: transport)
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
                                            recoveryRegistrar: recovery, fullSelfCareEnabled: true, clock: { liveNow })
     try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
     await #expect(throws: URLError(.timedOut)) { try await gateway.confirmRecovery() }
@@ -959,7 +959,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
         return
     }
 
-    let restored = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+    let restored = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
                                             fullSelfCareEnabled: true, clock: { liveNow })
     #expect(await restored.snapshot().activation == .ready)
     try await restored.finishActivation(failBootstrap: false)
@@ -993,7 +993,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     ])
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
-    let gateway = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
                                            recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
     let evidence = try await fixture.enrollDevice(using: gateway)
     try await gateway.submitDeviceEvidence(evidence)
@@ -1017,7 +1017,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     // Relaunch with fresh gateway and adapter instances after the bootstrap's original expiry.
     let reopenedKeys = PhysicalSecureKeyAdapter(operations: fixture.ops)
     let staged = makeStaging(storage: fixture.storage, hardware: reopenedKeys, appKeys: fixture.appKeys)
-    let restored = LiveWalletHTTPGateway(transport: transport, enrollmentKeys: staged, activationStore: store,
+    let restored = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, enrollmentKeys: staged, activationStore: store,
                                             sessionKeys: reopenedKeys, clock: { afterBootstrapExpiry })
     #expect(await restored.snapshot().activation == .ready)
     try await restored.finishActivation(failBootstrap: false)
@@ -1079,12 +1079,12 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     let provisioned = try X509SyntheticIssuer.issue(publicKey: key.publicKey, options: .init(purpose: .readerAuth)).rootDER
     let encoded = provisioned.base64EncodedString(options: .lineLength64Characters)
     let pem = "-----BEGIN CERTIFICATE-----\n" + encoded + "\n-----END CERTIFICATE-----\n"
-    let authority = LiveWalletService.walletProvider.authority
-    let provisionedStore = try LiveTrustStore(pinnedRootPEM: pem)
+    let authority = LiveWalletService.walletProvider.authority(in: .synthetic)
+    let provisionedStore = try LiveTrustStore(pinnedRootPEM: pem, domains: .synthetic)
     let defaultPlan = try SyntheticTransportTrust.plan(for: authority)
     let plan = try provisionedStore.plan(for: authority)
     #expect(plan.anchorDERs == [provisioned])
-    #expect(try LiveTrustStore(pinnedRootDER: provisioned).plan(for: authority).anchorDERs == plan.anchorDERs)
+    #expect(try LiveTrustStore(pinnedRootDER: provisioned, domains: .synthetic).plan(for: authority).anchorDERs == plan.anchorDERs)
     try provisionedStore.admit(plan, evaluationSucceeded: true)
     #expect(throws: WalletContractError.self) { try provisionedStore.admit(defaultPlan, evaluationSucceeded: true) }
     #expect(throws: WalletContractError.self) { try SyntheticTransportTrust.admit(plan, evaluationSucceeded: true) }
@@ -1092,10 +1092,10 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     #expect(throws: WalletContractError.self) { try provisionedStore.plan(for: "example.com") }
     for malformed in ["", encoded, pem + pem, "-----BEGIN CERTIFICATE-----\nMÄ==\n-----END CERTIFICATE-----",
                       "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----"] {
-        #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootPEM: malformed) }
+        #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootPEM: malformed, domains: .synthetic) }
     }
-    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: Data()) }
-    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: provisioned + Data([0])) }
+    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: Data(), domains: .synthetic) }
+    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: provisioned + Data([0]), domains: .synthetic) }
 }
 
 @Test func mob07SignUnitFreshEnforcesRemovalCancellationDigestAndDERVerification() async throws {
@@ -1196,7 +1196,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
     let gateway = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
@@ -1206,7 +1206,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
 
     // Restart: persisted revoked flag still reports .reenrollmentRequired.
     let restarted = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     #expect(await restarted.snapshot().activation == .reenrollmentRequired)
@@ -1285,7 +1285,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     let fixture = LiveHardwareFixture()
     let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
     let gateway = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
@@ -1300,7 +1300,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     #expect(afterTimeout.revoked == true && afterTimeout.pending == nil)
 
     let restartedAfterTimeout = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     #expect(await restartedAfterTimeout.snapshot().activation == .reenrollmentRequired)
@@ -1309,7 +1309,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await restartedAfterTimeout.beginActivation() }
     #expect(await restartedAfterTimeout.snapshot().activation == .reenrollmentRequired)
     let restartedAfter503 = LiveWalletHTTPGateway(
-        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
     )
     #expect(await restartedAfter503.snapshot().activation == .reenrollmentRequired)

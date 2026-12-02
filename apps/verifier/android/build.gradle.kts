@@ -56,13 +56,14 @@ android {
 }
 
 val VERIFIER_OPERATOR_ANCHORS = "lote-operator-anchors.base64"
+val VERIFIER_STATUS_BUNDLE = "status-lists.jws"
 
 androidComponents {
     onVariants { variant ->
         val provision = tasks.register<ProvisionTrustAssets>("provision${variant.name.replaceFirstChar(Char::uppercase)}TrustAssets") {
             sourcePath.set(trustAnchorsDir)
             packagePath.set("bg/openwallet/verifier/proximity")
-            fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", "status-lists.jws"))
+            fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", VERIFIER_STATUS_BUNDLE))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
         }
         variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)
@@ -98,6 +99,12 @@ dependencies {
     }
 }
 
+val verifyStatusBundleProvisioning = tasks.register<VerifyStatusBundleProvisioning>("verifyStatusBundleProvisioning") {
+    group = "verification"
+    description = "Checks trust asset validation for multi-snapshot offline status bundles."
+}
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(verifyStatusBundleProvisioning) }
+
 tasks.withType<Test>().configureEach {
     inputs.dir(layout.projectDirectory.dir("src/main"))
     inputs.dir(layout.projectDirectory.dir("proximity-core/src/main"))
@@ -108,7 +115,8 @@ tasks.withType<Test>().configureEach {
  * Copies the production trust anchors (operator anchors, signed trust list) from
  * `-PbgowTrustAnchorsDir` / `BGOW_TRUST_ANCHORS_DIR` into a generated Java-resources directory
  * under the package path the runtime reads them from. Every file is validated before packaging:
- * `.base64` files must contain only base64 DER X.509 certificates, `.jws` files a compact JWS.
+ * `.base64` files contain DER X.509 certificates. The status bundle contains one compact JWS per line;
+ * other `.jws` files contain a single compact JWS.
  */
 abstract class ProvisionTrustAssets : DefaultTask() {
     @get:Input @get:Optional abstract val sourcePath: Property<String>
@@ -138,6 +146,8 @@ abstract class ProvisionTrustAssets : DefaultTask() {
     }
 
     companion object {
+        private val compactJws = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+
         fun validate(name: String, text: String) {
             if (name.endsWith(".base64")) {
                 val factory = CertificateFactory.getInstance("X.509")
@@ -146,11 +156,27 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                     .map { factory.generateCertificate(Base64.getDecoder().decode(it).inputStream()) }
                     .toList()
                 require(certificates.isNotEmpty()) { "$name contains no certificates" }
+            } else if (name == "status-lists.jws") {
+                val snapshots = text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+                require(snapshots.isNotEmpty() && snapshots.all(compactJws::matches)) {
+                    "$name must contain one compact JWS per non-blank line"
+                }
             } else if (name.endsWith(".jws")) {
-                val parts = text.trim().split('.')
-                require(parts.size == 3 && parts.all { it.matches(Regex("[A-Za-z0-9_-]+")) }) { "$name is not a compact JWS" }
+                require(compactJws.matches(text.trim())) { "$name is not a compact JWS" }
             }
         }
+    }
+}
+
+abstract class VerifyStatusBundleProvisioning : DefaultTask() {
+    @TaskAction
+    fun verify() {
+        val snapshots = "e30.YQ.c2ln\n\n e30.Yg.c2ln\n"
+        ProvisionTrustAssets.validate("status-lists.jws", snapshots)
+        for (invalid in listOf(" ", snapshots + "bad", snapshots + "# comment", "e30..c2ln")) {
+            check(runCatching { ProvisionTrustAssets.validate("status-lists.jws", invalid) }.isFailure)
+        }
+        check(runCatching { ProvisionTrustAssets.validate("verifier-iaca-trust-list.jws", snapshots) }.isFailure)
     }
 }
 

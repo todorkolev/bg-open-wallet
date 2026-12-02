@@ -294,7 +294,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "a.b.c"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.unexpectedResponse) {
@@ -311,7 +311,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "not-a-jwt"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.authorizationRequired) {
@@ -323,7 +323,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
     do {
         let dpopHeader = WalletEncoding.base64URL(try CanonicalJSON.encode(["alg": "ES256", "typ": "dpop+jwt"]))
         let dpopPayload = WalletEncoding.base64URL(try CanonicalJSON.encode([
-            "htm": "POST", "htu": "https://\(LiveWalletService.membership.authority)/credential",
+            "htm": "POST", "htu": "https://\(LiveWalletService.membership.authority(in: .synthetic))/credential",
         ]))
         let salt = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
         let disclosure = try WalletEncoding.base64URL(CanonicalJSON.encode([salt, "member", true] as [Any]))
@@ -341,7 +341,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
-        let gw = LiveWalletHTTPGateway(transport: transport, catalogue: cat,
+        let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
                                           membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "\(dpopHeader).\(dpopPayload).sig"),
                                           clock: { r1BaseDate })
         await #expect(throws: WalletIssue.invalidSignature) {

@@ -574,9 +574,9 @@ private fun exactReviewGate() {
         (review.attributes.getValue("portrait") as ByteArray).isNotEmpty(),
         "baseline SYN-prefix/portrait-presence markers were not satisfied")
     val sourceValidFrom = fixture.clock.instant().minusSeconds(5 * 3600 + 37)
-    checkThat(review.formatExpiries == mapOf(
+    checkThat(review.formatExpiries == decodeIssuedReview(flow).formatExpiries && review.formatExpiries == mapOf(
         Canon.mdocType to Canon.plannedTeardown,
-        Canon.sdJwtType to sourceValidFrom.plus(Duration.ofDays(30)),
+        Canon.sdJwtType to sourceValidFrom.plus(Duration.ofDays(30)).truncatedTo(java.time.temporal.ChronoUnit.DAYS),
     ) && review.expiresAt == review.formatExpiries.values.min(),
         "displayed format expiries are not the exact values decoded from issued bytes")
     fixture.activate(flow, review)

@@ -36,7 +36,8 @@ internal class WalletProviderTransport(
         withContext(Dispatchers.IO) {
             require(path.matches(Regex("(/[a-zA-Z0-9_-]+){1,8}")))
             require(userAgent.isNotEmpty() && userAgent.all { it in ' '..'~' })
-            require(payload == null || payload.size <= MAX_BODY_BYTES)
+            val maxRequestBytes = if (path == LiveWalletCredentialAuthorization.KEY_ATTESTATION_PATH) MAX_HOLDER_EVIDENCE_BYTES else MAX_BODY_BYTES
+            require(payload == null || payload.size <= maxRequestBytes)
             val secure = base.scheme == "https"
             val port = if (base.port != -1) base.port else if (secure) 443 else 80
             Socket(Proxy.NO_PROXY).use { connection ->
@@ -218,6 +219,7 @@ internal class WalletProviderTransport(
 
     private companion object {
         const val MAX_BODY_BYTES = 65_536
+        const val MAX_HOLDER_EVIDENCE_BYTES = 6 * 1024 * 1024
         val CRLF = byteArrayOf(13, 10)
         val BEARER_PREFIX = "Authorization: Bearer ".toByteArray(Charsets.US_ASCII)
         val STATUS = Regex("HTTP/1\\.[01] ([1-5][0-9]{2})(?: [^\\r\\n]*)?")

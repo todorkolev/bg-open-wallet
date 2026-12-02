@@ -236,7 +236,7 @@ class PidController @Autowired constructor(
         val routeStarted = System.nanoTime()
         val headerCandidate = isPoaTransportCandidate(exchange)
         return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
-            if (headerCandidate || body.size == CanonicalPidProfile.poaRefreshRequestBytes) {
+            if (headerCandidate) {
                 val bodyCompleted = System.nanoTime()
                 blocking {
                     requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
@@ -264,7 +264,8 @@ class PidController @Autowired constructor(
             } else {
                 blocking {
                     if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null ||
-                        exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != MediaType.APPLICATION_FORM_URLENCODED_VALUE) {
+                        exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != MediaType.APPLICATION_FORM_URLENCODED_VALUE ||
+                        exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null) {
                         throw ProtocolFailure(FailureReason.WRONG_HEADER)
                     }
                     val wia = exactHeader(exchange, "OAuth-Client-Attestation")
@@ -663,9 +664,7 @@ class PidController @Autowired constructor(
         }
     }
     private fun isPoaTransportCandidate(exchange: ServerWebExchange): Boolean =
-        listOf(HttpHeaders.CONTENT_ENCODING, HttpHeaders.ACCEPT_ENCODING, HttpHeaders.CACHE_CONTROL)
-            .any { exchange.request.headers[it] != null } ||
-            exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() == CanonicalPidProfile.poaRefreshRequestBytes
+        exchange.request.headers[HttpHeaders.CONTENT_ENCODING].orEmpty().any { it == "bgow-pad-v1" }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>

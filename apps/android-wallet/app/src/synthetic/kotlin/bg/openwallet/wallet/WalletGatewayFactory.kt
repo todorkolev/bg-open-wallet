@@ -49,7 +49,7 @@ import bg.openwallet.wallet.zkp.LongfellowAndroidProver
 internal const val SYNTHETIC_UI = true
 internal const val BUILD_QUALIFICATION = "SYNTHETIC TEST / NOT CERTIFIED"
 
-internal class WalletGatewayFactory(private val application: Application, @Suppress("UNUSED_PARAMETER") prompt: PlatformSigningPrompt) {
+internal class WalletGatewayFactory(private val application: Application, private val prompt: PlatformSigningPrompt) {
     private val deferredMembership by lazy {
         LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
     }
@@ -73,7 +73,7 @@ internal class WalletGatewayFactory(private val application: Application, @Suppr
         }
 
     private fun liveGateway(settings: LiveSettings, preferences: LivePreferences): LiveWalletHttpGateway {
-        val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys()
+        val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys(application, prompt)
         return LiveWalletHttpGateway(
             settings, transport, configuration { preferences.checkpoints(settings) },
             deferredMembership = deferredMembership,

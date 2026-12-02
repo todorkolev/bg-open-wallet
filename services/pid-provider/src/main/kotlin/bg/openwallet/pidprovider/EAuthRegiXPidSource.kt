@@ -37,8 +37,11 @@ enum class PidIdentityMode {
 
         fun fromEnvironment(environment: Map<String, String>): PidIdentityMode {
             val raw = environment[ENVIRONMENT]?.trim()
-            check(!environment["BGOW_ENVIRONMENT"].orEmpty().trim().equals("production", ignoreCase = true) ||
-                raw == EAUTH_REGIX.name) { "Production requires $ENVIRONMENT=EAUTH_REGIX" }
+            when (environment["BGOW_ENVIRONMENT"].orEmpty().trim().lowercase()) {
+                "production", "prod" -> check(raw == EAUTH_REGIX.name) { "Production requires $ENVIRONMENT=EAUTH_REGIX" }
+                "", "staging", "development", "dev", "synthetic", "test", "local" -> Unit
+                else -> error("Unrecognized BGOW_ENVIRONMENT")
+            }
             if (raw.isNullOrEmpty()) return SYNTHETIC
             return entries.singleOrNull { it.name == raw }
                 ?: throw IllegalStateException("$ENVIRONMENT must be SYNTHETIC or EAUTH_REGIX")

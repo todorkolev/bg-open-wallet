@@ -470,7 +470,7 @@ struct DemoMembershipIssuer: MigrationTrustView {
         FullIssuer.allCases.first { $0.country == "BG" && self.url(for: $0) == url }
     }
 
-    private func url(for issuer: FullIssuer) -> String { "https://" + issuer.authority + "/" + issuer.rawValue }
+    private func url(for issuer: FullIssuer) -> String { "https://" + issuer.authority(in: .synthetic) + "/" + issuer.rawValue }
 
     func issuer(_ issuer: String, keyID: String) -> MigrationIssuerTrust {
         guard let provider = self.issuer(for: issuer), keyID == self.keyID else { return .unauthorized }

@@ -92,6 +92,12 @@ internal class AndroidHardwareKeyStore(
         throw checkNotNull(lastError) { "Staged hardware wallet key unavailable" }
     }
 
+    fun unitPublicKey(unitId: String, keyId: String): ByteArray = synchronized(lock) {
+        val alias = resolveSigningAlias(unitId, WalletKeyPurpose.UNIT_POP, keyId)
+        check(backend.isHardware(alias, WalletKeyPurpose.UNIT_POP.requiresBiometric)) { "Hardware wallet key unavailable" }
+        backend.publicKey(alias)
+    }
+
     fun sign(unitId: String, purpose: WalletKeyPurpose, keyId: String, payload: ByteArray): ByteArray {
         if (!purpose.requiresBiometric) return synchronized(lock) {
             checkedSigner(resolveSigningAlias(unitId, purpose, keyId), purpose).signPayload(payload)

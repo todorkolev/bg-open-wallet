@@ -57,12 +57,22 @@ val opsEvidenceClasses = project(":ops-evidence").layout.buildDirectory.dir("cla
 val pidProvider = evaluationDependsOn(":svc-pid")
 val pidProviderClasses = pidProvider.layout.buildDirectory.dir("classes/main")
 val pidProviderResources = pidProvider.layout.buildDirectory.dir("resources/main")
+val pidProviderTestClasses = pidProvider.layout.buildDirectory.dir("classes/test")
+val walletProvider = project(":svc-wp")
+val walletProviderClasses = walletProvider.layout.buildDirectory.dir("classes/main")
+val walletProviderTestClasses = walletProvider.layout.buildDirectory.dir("classes/test")
+val mobileTestRuntime by configurations.creating
+dependencies { mobileTestRuntime(project(path = ":svc-wp", configuration = "componentRuntime")) }
 val matchingClasses = project(":adp-match").layout.buildDirectory.dir("classes/main")
 val crossServiceTestClasspath = files(
     validationServiceClasses,
     opsEvidenceClasses,
     pidProviderClasses,
     pidProviderResources,
+    pidProviderTestClasses,
+    walletProviderClasses,
+    walletProviderTestClasses,
+    mobileTestRuntime,
     matchingClasses,
 )
 
@@ -75,6 +85,9 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
         ":ops-evidence:compileKotlin",
         pidProvider.tasks.named("compileKotlin"),
         pidProvider.tasks.named("processResources"),
+        pidProvider.tasks.named("compileTestKotlin"),
+        ":svc-wp:compileTestKotlin",
+        mobileTestRuntime,
         ":adp-match:compileKotlin",
     )
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
@@ -85,7 +98,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     doFirst {
         args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, catalogueFixtures, crossServiceTestClasspath).asPath,
             "-d", testClasses.get().asFile.absolutePath,
-            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${pidProviderClasses.get().asFile.absolutePath}",
+            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${pidProviderClasses.get().asFile.absolutePath},${pidProviderTestClasses.get().asFile.absolutePath},${walletProviderClasses.get().asFile.absolutePath},${walletProviderTestClasses.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
 }

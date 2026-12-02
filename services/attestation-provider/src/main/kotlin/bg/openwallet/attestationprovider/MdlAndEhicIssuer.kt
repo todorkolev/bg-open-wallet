@@ -914,6 +914,7 @@ object MdlAndEhicIssuer {
         acceptedAssurances: List<String> = AttestationKeyAssurance.HIGH.acceptedWireValues(),
     ): ObjectNode = JSON.createObjectNode()
         .put("credential_issuer", issuerIdentifier)
+        .put("nonce_endpoint", "$issuerIdentifier/openid4vci/$runId/extended/nonce")
         .put("mdl_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/mdl-credential")
         .put("ehic_credential_endpoint", "$issuerIdentifier/openid4vci/$runId/ehic-credential")
         .also { root ->

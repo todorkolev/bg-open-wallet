@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
@@ -120,6 +121,22 @@ def deep_merge(base: Any, override: Any) -> Any:
 # ---------------------------------------------------------------------- Terraform
 
 
+def hcl_identifier(value: str) -> bool:
+    """HCL identifiers use Unicode ID_Start/ID_Continue plus underscore and hyphen."""
+    def start(ch: str) -> bool:
+        return (unicodedata.category(ch) in {"Lu", "Ll", "Lt", "Lm", "Lo", "Nl"}
+                or ch in "_\u1885\u1886\u2118\u212e\u309b\u309c")
+
+    return bool(value) and start(value[0]) and all(
+        start(ch) or unicodedata.category(ch) in {"Mn", "Mc", "Nd", "Pc"}
+        or ch in "-\u00b7\u0387\u1369\u136a\u136b\u136c\u136d\u136e\u136f\u1370\u1371\u19da"
+        for ch in value[1:]
+    )
+
+
+HCL_HEREDOC = re.compile(r"<<(-?)([^\s]+)\r?\n")
+
+
 def scan_hcl(text: str) -> tuple[str, str, str]:
     """Returns (code, blanked, expressions), all offset-preserving: comments are removed in every
     view; string and heredoc contents are blanked in the second; the third blanks only literal
@@ -128,92 +145,92 @@ def scan_hcl(text: str) -> tuple[str, str, str]:
     code: list[str] = []
     blank: list[str] = []
     expr: list[str] = []
-    i = 0
-    n = len(text)
-
-    def emit(ch: str, keep_in_blank: bool, keep_in_expr: bool | None = None) -> None:
+    def emit(ch: str, keep_in_blank: bool, keep_in_expr: bool | str) -> None:
         code.append(ch)
         blank.append(ch if keep_in_blank or ch == "\n" else " ")
-        keep = keep_in_blank if keep_in_expr is None else keep_in_expr
-        expr.append(ch if keep or ch == "\n" else " ")
+        if isinstance(keep_in_expr, str):
+            expr.append(keep_in_expr)
+        else:
+            expr.append(ch if keep_in_expr or ch == "\n" else " ")
 
-    def template(start: int, end: int, terminator: str | None) -> int:
-        """Emits template text from start; returns the index of the terminator (or end)."""
-        k = start
+    def template(start: int, end: int, *, quoted: bool) -> int:
+        """Scan literal text, delegating each template expression to the HCL scanner."""
+        offset = start
+        while offset < end:
+            ch = text[offset]
+            if quoted and ch == '"':
+                return offset
+            if (quoted and ch == "\\" and offset + 1 < end) or text.startswith(("$${", "%%{"), offset):
+                width = 2 if ch == "\\" else 3
+                for escaped in text[offset:offset + width]:
+                    emit(escaped, False, False)
+                offset += width
+            elif text.startswith(("${", "%{"), offset):
+                emit(ch, False, ch == "%")
+                emit("{", False, "(")
+                offset = scan_code(offset + 2, end, interpolation=True)
+                emit("}", False, ")")
+                offset += 1
+            else:
+                emit(ch, False, False)
+                offset += 1
+        if quoted:
+            raise ValueError(f"unclosed HCL string at offset {start - 1}")
+        return offset
+
+    def scan_code(start: int, end: int, *, interpolation: bool = False) -> int:
+        offset = start
         depth = 0
-        while k < end:
-            ch = text[k]
-            if depth == 0 and terminator is not None and ch == terminator:
-                return k
-            if ch == "\\" and terminator is not None and k + 1 < end:
-                emit(ch, False, depth > 0)
-                emit(text[k + 1], False, depth > 0)
-                k += 2
+        while offset < end:
+            ch = text[offset]
+            if ch == "#" or text.startswith("//", offset):
+                newline = text.find("\n", offset, end)
+                comment_end = end if newline < 0 else newline
+            elif text.startswith("/*", offset):
+                closing = text.find("*/", offset + 2, end)
+                if closing < 0:
+                    raise ValueError(f"unclosed HCL block comment at offset {offset}")
+                comment_end = closing + 2
+            else:
+                comment_end = offset
+            if comment_end != offset:
+                for comment in text[offset:comment_end]:
+                    emit("\n" if comment == "\n" else " ", False, False)
+                offset = comment_end
                 continue
-            if depth == 0 and (text.startswith("$${", k) or text.startswith("%%{", k)):
-                for _ in range(3):
-                    emit(text[k], False, False)
-                    k += 1
+            if text.startswith("<<", offset):
+                heredoc = HCL_HEREDOC.match(text, offset, end)
+                if not heredoc or not hcl_identifier(heredoc[2]):
+                    raise ValueError(f"invalid HCL heredoc opener at offset {offset}")
+                closing = re.compile(rf"^[ \t]*{re.escape(heredoc[2])}[ \t]*\r?$", re.MULTILINE)
+                match = closing.search(text, heredoc.end(), end)
+                if match is None:
+                    raise ValueError(f"unclosed HCL heredoc {heredoc[2]!r} at offset {offset}")
+                for literal in text[offset:heredoc.end()]:
+                    emit(literal, False, False)
+                template(heredoc.end(), match.start(), quoted=False)
+                for literal in text[match.start():match.end()]:
+                    emit(literal, False, False)
+                offset = match.end()
                 continue
-            if text.startswith("${", k) or text.startswith("%{", k):
-                depth += 1
-                emit(text[k], False, depth > 1)
-                emit("{", False, depth > 1)
-                k += 2
-                continue
-            if depth and ch == "{":
-                depth += 1
-            elif depth and ch == "}":
-                depth -= 1
-                emit(ch, False, depth > 0)
-                k += 1
-                continue
-            emit(ch, False, depth > 0)
-            k += 1
-        return k
+            if ch == '"':
+                emit(ch, not interpolation, True)
+                offset = template(offset + 1, end, quoted=True)
+                emit(text[offset], not interpolation, True)
+            elif interpolation and ch == "}" and depth == 0:
+                return offset
+            else:
+                emit(ch, not interpolation, True)
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            offset += 1
+        if interpolation:
+            raise ValueError(f"unclosed HCL template expression at offset {start - 2}")
+        return offset
 
-    while i < n:
-        c = text[i]
-        if c == "#" or text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                code.append(" ")
-                blank.append(" ")
-                expr.append(" ")
-                i += 1
-            continue
-        if text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            for ch in text[i:end]:
-                code.append("\n" if ch == "\n" else " ")
-                blank.append("\n" if ch == "\n" else " ")
-                expr.append("\n" if ch == "\n" else " ")
-            i = end
-            continue
-        heredoc = re.match(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n", text[i:])
-        if heredoc:
-            marker = heredoc.group(1)
-            closing = re.compile(rf"^\s*{re.escape(marker)}\s*$", re.MULTILINE)
-            body_start = i + heredoc.end()
-            match = closing.search(text, body_start)
-            body_end = n if match is None else match.start()
-            end = n if match is None else match.end()
-            for k in range(i, body_start):
-                emit(text[k], True)
-            template(body_start, body_end, None)
-            for k in range(body_end, end):
-                emit(text[k], True)
-            i = end
-            continue
-        if c == '"':
-            emit(c, True)
-            i = template(i + 1, n, '"')
-            if i < n:
-                emit(text[i], True)
-                i += 1
-            continue
-        emit(c, True)
-        i += 1
+    scan_code(0, len(text))
     return "".join(code), "".join(blank), "".join(expr)
 
 
@@ -224,11 +241,14 @@ def blank_hcl(text: str) -> tuple[str, str]:
     return code, blank
 
 
-HCL_IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
+HCL_IDENT = r"(?:[^\W\d]|_)[\w\u0300-\u036f-]*"
 HCL_LABEL = rf'"[^"\n]*"|{HCL_IDENT}'
 BLOCK_HEADER = re.compile(rf'(?<![\w.-])({HCL_IDENT})((?:[ \t]+(?:{HCL_LABEL}))*)[ \t]*\{{')
 HCL_META_ARGUMENTS = {"source", "version", "providers", "depends_on", "count", "for_each"}
 HCL_BUILTIN_ROOTS = {"each", "count", "self", "path", "terraform"}
+HCL_RESERVED_ROOTS = HCL_BUILTIN_ROOTS | {"var", "local", "module", "data"}
+HCL_KEYWORDS = {"for", "in", "if", "else", "endif", "endfor", "true", "false", "null",
+                "any", "bool", "number", "string"}
 
 
 def hcl_delimiters(blank: str) -> dict[int, int]:
@@ -309,8 +329,10 @@ def hcl_object(expression: str) -> dict[str, str] | None:
         key = re.match(rf'({HCL_IDENT}|"[^"]*")\s*[:=]', blank[i:])
         if not key:
             return None
-        name = code[i:i + key.end(1)].removeprefix('"').removesuffix('"')
-        if not re.fullmatch(HCL_IDENT, name) or name in entries:
+        spelling = code[i:i + key.end(1)]
+        name = spelling.removeprefix('"').removesuffix('"')
+        literal_key = rf"{HCL_IDENT}(?:\.{HCL_IDENT})*" if spelling.startswith('"') else HCL_IDENT
+        if not re.fullmatch(literal_key, name) or name in entries:
             return None
         start = i + key.end()
         i = start
@@ -374,15 +396,15 @@ def default_of(variables_tf: str, name: str) -> str | None:
     return match[1] if match else None
 
 
-def hcl_iterators(code: str, blank: str) -> list[tuple[int, int, set[str]]]:
+def hcl_iterators(code: str, expressions: str, pairs: dict[int, int]) -> tuple[list[tuple[int, int, set[str]]], set[int]]:
     """The iterator is visible in a for expression's result or a dynamic block's content."""
-    pairs = hcl_delimiters(blank)
     scopes = []
+    declarations = set()
     for pattern in (
         rf"[{{\[]\s*for\s+({HCL_IDENT})(?:\s*,\s*({HCL_IDENT}))?\s+in\b",
-        rf'\bdynamic\s+"\s+"\s*\{{',
+        rf'\bdynamic\s+(?:"[^"\n]*"|{HCL_IDENT})\s*\{{',
     ):
-        for match in re.finditer(pattern, blank):
+        for match in re.finditer(pattern, expressions):
             is_dynamic = match[0].startswith("dynamic")
             start = match.end() - 1 if is_dynamic else match.start()
             end = pairs.get(start)
@@ -390,19 +412,24 @@ def hcl_iterators(code: str, blank: str) -> list[tuple[int, int, set[str]]]:
                 continue
             if is_dynamic:
                 body_start = start + 1
-                body = code[body_start:end]
-                body_blank = blank[body_start:end]
-                iterator = dict(hcl_attributes(body)).get("iterator")
-                if iterator is None:
-                    iterator = code[match.start():start].split('"')[1]
+                body_blank = expressions[body_start:end]
+                label = code[match.start():start].removeprefix("dynamic").strip().strip('"')
+                iterator = label
+                body_pairs = hcl_delimiters(body_blank)
+                iterator_attribute = re.compile(rf'(?m)^\s*iterator\s*=\s*({HCL_IDENT})[ \t]*(?=\n|$)')
+                for setting in iterator_attribute.finditer(body_blank):
+                    if not any(lo < setting.start(1) < hi for lo, hi in body_pairs.items()):
+                        iterator = setting[1]
+                        declarations.add(body_start + setting.start(1))
                 for header, start_content, end_content in hcl_block_spans(body_blank):
                     if header[1] == "content" and not header[2]:
                         scopes.append((body_start + start_content, body_start + end_content, {iterator}))
                 continue
+            declarations.update(match.start(group) for group in (1, 2) if match[group] is not None)
             offset = match.end()
             conditional = 0
             while offset < end:
-                ch = blank[offset]
+                ch = expressions[offset]
                 if ch == ":" and conditional == 0:
                     scopes.append((offset + 1, end, set(filter(None, match.groups()))))
                     break
@@ -411,7 +438,46 @@ def hcl_iterators(code: str, blank: str) -> list[tuple[int, int, set[str]]]:
                 elif ch == ":":
                     conditional -= 1
                 offset = pairs.get(offset, offset) + 1
-    return scopes
+    template_scopes = []
+    for directive in re.finditer(
+        rf"%\(\s*~?\s*(?:for\s+({HCL_IDENT})(?:\s*,\s*({HCL_IDENT}))?\s+in\b|(endfor)\b)",
+        expressions,
+    ):
+        if directive[3]:
+            if not template_scopes:
+                raise ValueError(f"HCL template endfor without for at offset {directive.start()}")
+            start, names = template_scopes.pop()
+            scopes.append((start, directive.start(), names))
+        else:
+            declarations.update(directive.start(group) for group in (1, 2) if directive[group] is not None)
+            template_scopes.append((pairs[directive.start() + 1] + 1, set(filter(None, directive.groups()))))
+    if template_scopes:
+        raise ValueError("unclosed HCL template for")
+    return scopes, declarations
+
+
+def hcl_colon_keys(expr: str, pairs: dict[int, int]) -> set[int]:
+    """Positions of literal object keys written with ':' rather than '='."""
+    keys = set()
+    colon_key = re.compile(rf"\s*({HCL_IDENT})\s*:")
+    for start, end in pairs.items():
+        if expr[start] != "{" or re.match(r"\s*for\b", expr[start + 1:end]):
+            continue
+        offset = start + 1
+        conditional = 0
+        while offset < end:
+            if conditional == 0 and (offset == start + 1 or expr[offset - 1] in ",\n"):
+                key = colon_key.match(expr, offset, end)
+                if key:
+                    keys.add(key.start(1))
+                    offset = key.end()
+                    continue
+            if expr[offset] == "?":
+                conditional += 1
+            elif expr[offset] == ":" and conditional:
+                conditional -= 1
+            offset = pairs.get(offset, offset) + 1
+    return keys
 
 
 class TerraformModule:
@@ -502,10 +568,21 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                 if not has_default and variable not in arguments:
                     failures.append(f"terraform: module.{name} omits required variable {variable!r} of {source}")
         for path, code, blank, expr in module.scanned:
-            scopes = hcl_iterators(code, blank)
-            for match in re.finditer(rf"{HCL_IDENT}", expr):
+            expression_pairs = hcl_delimiters(expr)
+            scopes, iterator_declarations = hcl_iterators(code, expr, expression_pairs)
+            literal_keys = hcl_colon_keys(expr, expression_pairs)
+            resource_types = {item.split(".", 1)[0] for item in module.resources}
+            reserved = HCL_RESERVED_ROOTS | resource_types | providers
+            for lo, _, names in scopes:
+                for name in sorted(names & reserved):
+                    failures.append(f"terraform: {where(path, expr, lo)} iterator shadows reserved root {name}")
+            headers = [(match.start(), match.end()) for match in BLOCK_HEADER.finditer(blank)]
+            for match in re.finditer(rf"{HCL_IDENT}|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", expr):
                 start, end = match.span()
                 kind = match[0]
+                if (kind[0].isdigit() or start in iterator_declarations or start in literal_keys or
+                        any(lo <= start < hi for lo, hi in headers)):
+                    continue
                 previous = start - 1
                 while previous >= 0 and expr[previous].isspace():
                     previous -= 1
@@ -514,11 +591,15 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                 if kind in HCL_BUILTIN_ROOTS or any(lo <= start < hi and kind in names for lo, hi, names in scopes):
                     continue
                 attribute = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[end:])
+                location = where(path, expr, start)
                 if attribute is None:
+                    following = expr[end:].lstrip()
+                    if (kind not in HCL_KEYWORDS and not following.startswith("(") and
+                            not re.match(r"=(?!=|>)", following)):
+                        failures.append(f"terraform: {location} references unresolved root {kind}")
                     continue
                 name = attribute[1]
                 suffix = end + attribute.end()
-                location = where(path, expr, start)
                 if kind in {"var", "local"}:
                     if name not in (module.variables if kind == "var" else module.locals):
                         failures.append(f"terraform: {location} references undeclared {kind}.{name}")
@@ -532,7 +613,7 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     if {"count", "for_each"} & set(module.modules[name][1]):
                         opening = suffix + len(expr[suffix:]) - len(expr[suffix:].lstrip())
                         if expr[opening:opening + 1] == "[":
-                            suffix = hcl_delimiters(blank).get(opening, opening) + 1
+                            suffix = expression_pairs.get(opening, opening) + 1
                     output = re.match(rf'\s*(?:\.\s*({HCL_IDENT})|\[\s*"(?:[^"\\]|\\.)*"\s*\])', code[suffix:])
                     if output:
                         key = output[1]
@@ -544,8 +625,10 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     data_name = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[suffix:])
                     if data_name and f"{name}.{data_name[1]}" not in module.data:
                         failures.append(f"terraform: {location} references undeclared data.{name}.{data_name[1]}")
-                elif "_" in kind and kind.split("_", 1)[0] in providers and f"{kind}.{name}" not in module.resources:
-                    failures.append(f"terraform: {location} references undeclared resource {kind}.{name}")
+                elif kind in providers:
+                    continue
+                elif f"{kind}.{name}" not in module.resources:
+                    failures.append(f"terraform: {location} references unresolved root or resource {kind}.{name}")
     return failures
 
 
@@ -625,6 +708,75 @@ def terraform_validate(findings: Findings, terraform: str, plugin_dir: Path) -> 
         print(f"terraform: validate ran against {plugin_dir} (exit {validate.returncode})")
 
 
+def interface_endpoint_policy_is_scoped(locals_attributes: list[tuple[str, str]], endpoint: dict[str, str]) -> bool:
+    region = "${data.aws_region.current.name}"
+    account = "${data.aws_caller_identity.current.account_id}"
+
+    def statement(actions: str, resource: str, *, trailing_comma: bool = False) -> str:
+        action_list = ",".join(f'"{action}"' for action in actions.split())
+        if trailing_comma:
+            action_list += ","
+        return f'{{Action=[{action_list}],Resource="{resource}"}}'
+
+    def statements(*items: str) -> str:
+        return "[" + ",".join(items) + ",]"
+
+    expected = {
+        "ecr.api": "local.ecr_pull",
+        "ecr.dkr": "local.ecr_pull",
+        "sts": statements(
+            statement("sts:AssumeRole sts:AssumeRoleWithWebIdentity sts:TagSession", f"arn:aws:iam::{account}:role/*"),
+            statement("sts:GetCallerIdentity", "*"),
+        ),
+        "ec2": statements(statement(
+            "ec2:DescribeAvailabilityZones ec2:DescribeInstances ec2:DescribeInstanceTypes "
+            "ec2:DescribeNetworkInterfaces ec2:DescribeSubnets ec2:DescribeTags "
+            "ec2:DescribeVolumes ec2:DescribeVolumesModifications ec2:DescribeSnapshots "
+            "ec2:AssignPrivateIpAddresses ec2:UnassignPrivateIpAddresses "
+            "ec2:CreateNetworkInterface ec2:AttachNetworkInterface ec2:DetachNetworkInterface "
+            "ec2:DeleteNetworkInterface ec2:ModifyNetworkInterfaceAttribute "
+            "ec2:CreateTags ec2:DeleteTags ec2:CreateVolume ec2:DeleteVolume "
+            "ec2:AttachVolume ec2:DetachVolume ec2:ModifyVolume ec2:EnableFastSnapshotRestores "
+            "ec2:CreateSnapshot ec2:DeleteSnapshot ec2:LockSnapshot", "*", trailing_comma=True,
+        )),
+        "logs": statements(
+            statement("logs:DescribeLogGroups", "*"),
+            statement("logs:CreateLogStream logs:DescribeLogStreams logs:PutLogEvents",
+                      f"arn:aws:logs:{region}:{account}:log-group:*"),
+        ),
+        "secretsmanager": statements(statement(
+            "secretsmanager:DescribeSecret secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:{region}:{account}:secret:*",
+        )),
+        "eks-auth": statements(statement(
+            "eks-auth:AssumeRoleForPodIdentity", f"arn:aws:eks:{region}:{account}:cluster/${{var.name_prefix}}-cluster",
+        )),
+    }
+    pins: dict[str, list[str]] = {
+        "interface_vpc_endpoint_permissions": [], "ecr_pull": [], "ecr_repository_arn": [],
+    }
+    for key, value in locals_attributes:
+        if key in pins:
+            pins[key].append(value)
+    if any(len(values) != 1 for values in pins.values()):
+        return False
+    permissions = hcl_object(pins["interface_vpc_endpoint_permissions"][0])
+    return (
+        permissions is not None
+        and {key: compact_hcl(value) for key, value in permissions.items()} == expected
+        and compact_hcl(pins["ecr_pull"][0]) == (
+            '[{Action=["ecr:GetAuthorizationToken"],Resource="*"},'
+            '{Action=["ecr:BatchCheckLayerAvailability","ecr:BatchGetImage","ecr:GetDownloadUrlForLayer"],'
+            'Resource=local.ecr_repository_arn},]'
+        )
+        and pins["ecr_repository_arn"][0] == f'"arn:aws:ecr:{region}:*:repository/*"'
+        and endpoint.get("for_each") == "local.interface_vpc_endpoint_permissions"
+        and compact_hcl(endpoint.get("policy", "")) == (
+            'jsonencode({Version="2012-10-17"Statement=[forpermissionineach.value:merge(permission,'
+            '{Effect="Allow"Principal="*"})]})'
+        )
+    )
+
+
 def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     """Cross-check the infrastructure controls that the deployment policies depend on."""
     def blocks(path: str) -> list[tuple[str, list[str], str]]:
@@ -637,7 +789,8 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     cluster = hcl_blocks(*blank_hcl(named_block(kubernetes, "resource", "aws_eks_cluster", "this")))
     network_config = dict(hcl_attributes(named_block(cluster, "kubernetes_network_config")))
     access = dict(hcl_attributes(named_block(cluster, "access_config")))
-    eks_vpc = dict(hcl_attributes(named_block(cluster, "vpc_config")))
+    eks_vpc_attributes = hcl_attributes(named_block(cluster, "vpc_config"))
+    eks_vpc = dict(eks_vpc_attributes)
     nodes = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_eks_node_group", "core")))
     service_cidr = dict(hcl_attributes(named_block(kubernetes, "variable", "service_ipv4_cidr")))
     kubernetes_call = dict(hcl_attributes(named_block(main, "module", "kubernetes")))
@@ -659,6 +812,8 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
             and kubernetes_call.get("control_plane_subnet_ids") == "module.network.control_plane_subnet_ids",
             "terraform: EKS control-plane ENIs and workers must use dedicated subnets")
     require(access.get("authentication_mode") == '"API"', "terraform: EKS must use API access configuration")
+    require([value for key, value in eks_vpc_attributes if key == "endpoint_public_access"] == ["false"],
+            "terraform: EKS public endpoint must be disabled")
     default_sg = dict(hcl_attributes(named_block(network, "resource", "aws_default_security_group", "locked")))
     require(default_sg == {"vpc_id": "aws_vpc.this.id", "ingress": "[]", "egress": "[]"},
             "terraform: default VPC security group must deny ingress and egress")
@@ -673,9 +828,10 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     require(compact_hcl(s3.get("policy", "")) == (
         'jsonencode({Version="2012-10-17"Statement=[{Effect="Allow"Principal="*"Action="s3:GetObject"'
         'Resource="arn:aws:s3:::prod-${data.aws_region.current.name}-starport-layer-bucket/*"}]})'
-    ) and interface.get("for_each") == "local.interface_vpc_endpoint_permissions"
-        and "merge(permission," in interface.get("policy", ""),
-        "terraform: private endpoints must apply scoped S3 and interface policies")
+    ), "terraform: S3 endpoint must apply the scoped layer-bucket policy")
+    network_locals = [attr for kind, _, body in network if kind == "locals" for attr in hcl_attributes(body)]
+    require(interface_endpoint_policy_is_scoped(network_locals, interface),
+            "terraform: interface endpoints must apply the exact scoped service permissions")
     kms = compact_hcl(named_block(kubernetes, "resource", "aws_kms_key", "node_ebs"))
     role = 'arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling'
     require(kms.count(f'ArnEquals={{"aws:PrincipalArn"="{role}"}}') == 2 and f'AWS="{role}"' not in kms,
@@ -707,7 +863,7 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     boundary = [(rule.get("type"), rule.get("security_group_id"), rule.get("source_security_group_id"))
                 for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}
                 and rule.get("protocol") == '"tcp"' and rule.get("from_port") == "2223" and rule.get("to_port") == "2225"]
-    require(sorted(boundary) == [('"egress"', client, witness), ('"ingress"', witness, client)] and
+    require(set(boundary) == {('"egress"', client, witness), ('"ingress"', witness, client)} and
             sum(1 for rule in rules if {witness, client} & {rule.get("security_group_id"), rule.get("source_security_group_id")}) == 2,
             "terraform: witness PKCS#11 rules must connect only the witness pod SG and the witness cluster SG")
     return failures
@@ -782,6 +938,37 @@ def check_terraform_references(findings: Findings) -> None:
             variant != files and bool(terraform_reference_failures(variant, TERRAFORM.parent)),
             f"terraform reference mutation '{label}' was not reported",
         )
+    for label, source, expected in [
+        ("iterator outside its for", 'locals { valid = [for item in [] : item.value] }\n'
+         'output "escaped" { value = item.value }\n', "unresolved root or resource item.value"),
+        ("wrong dynamic iterator", 'resource "aws_vpc" "fixture" {\n  dynamic "item" {\n'
+         '    for_each = []\n    iterator = current\n    content { value = item.value }\n  }\n}\n',
+         "unresolved root or resource item.value"),
+        ("unknown hyphenated root", 'output "invalid" { value = a-var.vpc_cidr }\n', "a-var.vpc_cidr"),
+        ("iterator shadowing var", 'locals { invalid = [for var in [] : var.vpc_cidr] }\n',
+         "iterator shadows reserved root var"),
+        ("bare root in conditional", 'output "invalid" { value = true ? unknown : false }\n',
+         "references unresolved root unknown"),
+    ]:
+        failures = terraform_reference_failures(inject(network, "", source), TERRAFORM.parent)
+        findings.check(any(expected in failure for failure in failures),
+                       f"terraform reference mutation '{label}' was not reported")
+    valid_scopes = """
+locals {
+  items = [for item in true ? [] : [] : [for child in item.items : child.value]]
+  object = { key: replace("a.b", ".", "") }
+  text = "%{for item in local.items}${replace("a.b", ".", item.value)}%{endfor}"
+}
+resource "aws_vpc" "fixture" {
+  dynamic "item" {
+    for_each = local.items
+    iterator = current
+    content { value = current.value }
+  }
+}
+"""
+    failures = terraform_reference_failures(inject(network, "", valid_scopes), TERRAFORM.parent)
+    findings.check(not failures, f"terraform reference fixture with valid iterator scopes failed: {failures}")
     mode_setting = r"NETWORK_POLICY_ENFORCING_MODE\s*=\s*local\.network_policy_enforcing_mode"
     conditional_mode = 'var.platform_network_policies_installed ? "strict" : "standard"'
     kube_source = files[kubernetes]
@@ -826,12 +1013,44 @@ def check_terraform_references(findings: Findings) -> None:
         ("firewall logs without alerts", network, '["FLOW", "ALERT"]', '["FLOW"]'),
         ("unrestricted S3 endpoint", network, 'Action    = "s3:GetObject"', 'Action    = "s3:*"'),
         ("unrestricted interface endpoint", network, "merge(permission,", "merge({},"),
+        ("all interface actions", network, '["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]', '["*"]'),
+        ("unrestricted Secrets Manager resources", network,
+         '"arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:*"', '"*"'),
+        ("ECR action wildcard", network, '"ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"', '"ecr:*"'),
+        ("wildcard interface policy merge override", network, 'merge(permission, {\n      Effect',
+         'merge(permission, {\n      Action = "*"\n      Effect'),
+        ("wildcard interface policy merge resource", network, 'merge(permission, {\n      Effect',
+         'merge(permission, {\n      Resource = "*"\n      Effect'),
+        ("public EKS endpoint", kubernetes, "endpoint_public_access  = false", "endpoint_public_access  = true"),
         ("legacy node KMS principal", kubernetes, '"aws:PrincipalArn"', '"aws:SourceArn"'),
         ("missing S3 backend", TERRAFORM / "versions.tf", 'backend "s3" {}', ''),
     ]:
         variant = {**files, path: files[path].replace(old, new, 1)}
         findings.check(variant != files and bool(infrastructure_failures(variant, TERRAFORM)),
                        f"terraform infrastructure mutation '{label}' was not reported")
+
+    witness_ingress = """
+resource "aws_security_group_rule" "forbidden_witness_ingress" {
+  type              = "ingress"
+  from_port         = 2223
+  to_port           = 2225
+  protocol          = "tcp"
+  security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id
+  cidr_blocks       = ["0.0.0.0/0"]
+}
+"""
+    for marker in ("END-OF", "КРАЙ"):
+        heredoc = f'locals {{\n  fixture = <<{marker}\n/*\n{marker}\n}}\n'
+        variant = inject(hsm, "", heredoc + witness_ingress)
+        findings.check(any("witness PKCS#11 rules" in error for error in infrastructure_failures(variant, TERRAFORM)),
+                       f"terraform heredoc {marker!r} concealed forbidden witness ingress")
+    for invalid in ("<<BAD!\nbody\nBAD!\n", "<<VALID\nbody\n"):
+        try:
+            scan_hcl(invalid)
+        except ValueError as error:
+            findings.check("HCL heredoc" in str(error), f"unexpected heredoc error: {error}")
+        else:
+            findings.check(False, f"terraform accepted invalid or unclosed heredoc {invalid!r}")
 
 
 def check_terraform(
@@ -1469,6 +1688,62 @@ RUNTIME_ENV_CONTRACT = (
     ("provider-registry", "env", "BGOW_PREG_ALLOW_NON_LOOPBACK"),
     ("incident-orchestration", "env", "BGOW_INCIDENT_ALLOW_NON_LOOPBACK"),
 )
+ENV_READER = (
+    r"(?:\b(?:env|environment)\s*\[|\b(?:env|environment)\.(?:get|getValue)\s*\(|"
+    r"\b(?:getenv|Getenv|LookupEnv|required|keyPair|decoded|publicKey)\s*\(|\bspkiPins\(\s*env\s*,)\s*"
+)
+
+
+def launcher_reads_env(name: str, source: str) -> bool:
+    literal = rf'''["']{re.escape(name)}["']'''
+    if re.search(rf"{ENV_READER}{literal}", source):
+        return True
+    if re.search(rf"\$\{{?{re.escape(name)}\b", source):
+        return True
+    # Kotlin launchers also name configuration keys through local or class constants.
+    for alias in re.findall(rf"\bval\s+(\w+)\s*=\s*{literal}", source):
+        if re.search(rf"{ENV_READER}{re.escape(alias)}\b", source):
+            return True
+    return False
+
+
+def launcher_env_failures(values: dict) -> list[str]:
+    """Resolve chart launcher variables against first-party runtime source, excluding tests and docs."""
+    failures = []
+    for service, config in values["services"].items():
+        names = set(config.get("requiredEnv") or [])
+        if config.get("trustedProxyCidrsEnv"):
+            names.add(config["trustedProxyCidrsEnv"])
+        if not names:
+            continue
+        location = {
+            "ops-keys": "infra/key-management",
+            "operator-portal": "apps/operator-portal",
+            "selfcare-portal": "apps/selfcare-portal",
+        }.get(service, f"services/{service}")
+        component = ROOT / location
+        if service == "selfcare-portal":
+            sources = [component / "entrypoint.sh"]
+        elif service in {"transparency-service", "witness-service"}:
+            sources = [path for path in component.rglob("*.go") if not path.name.endswith("_test.go")
+                       and not set(path.relative_to(component).parts) & {"build", "vendor", "testdata"}]
+        else:
+            sources = [path for path in (component / "src/main").rglob("*") if path.suffix in {".kt", ".java"}]
+        source_texts = []
+        for path in sources:
+            source = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+            source_texts.append(re.sub(r"(?m)^[ \t]*(?://|#)[^\n]*", "", source))
+        for name in sorted(names):
+            if any(launcher_reads_env(name, source) for source in source_texts):
+                continue
+            # The read-only trust loader looks up a fixed prefix plus a literal key.
+            if service == "trust-publication" and name.startswith("BGOW_TRUST_") and any(
+                'environment["BGOW_TRUST_$key"]' in text and f'configured("{name.removeprefix("BGOW_TRUST_")}")' in text
+                for text in source_texts
+            ):
+                continue
+            failures.append(f"readiness: {service} launcher source does not read {name}")
+    return failures
 
 
 def runtime_env_failures(base: dict, readme: str) -> list[str]:
@@ -1496,6 +1771,15 @@ def check_readiness(findings: Findings, base: dict, production_only: dict, overr
     module_selection = OPS_KEYS_MODULE_SELECTION.read_text(encoding="utf-8")
     runtime_failures = runtime_env_failures(base, readme)
     findings.check(not runtime_failures, f"{runtime_failures}")
+    for values in (base, deep_merge(deep_merge(base, production_only), overrides)):
+        source_failures = launcher_env_failures(values)
+        findings.check(not source_failures, f"{source_failures}")
+    for location, variable in (("trustedProxyCidrsEnv", "BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"),
+                               ("requiredEnv", "BGOW_INVENTED_LAUNCHER_SETTING")):
+        value = [variable] if location == "requiredEnv" else variable
+        variant = deep_merge(base, {"services": {"selfcare-portal": {location: value}}})
+        findings.check(any(variable in failure for failure in launcher_env_failures(variant)),
+                       f"invented selfcare {location} variable was not reported")
     for name in PENDING_LAUNCHERS:
         variant = deep_merge(base, {"services": {name: {"pendingReason": "No deployable service main"}}})
         findings.check(bool(runtime_env_failures(variant, readme)), f"stale {name} pendingReason was not reported")
@@ -1535,6 +1819,10 @@ def check_readiness(findings: Findings, base: dict, production_only: dict, overr
 # ----------------------------------------------------------- Helm guard mirror
 
 
+HELM_ENVIRONMENTS = ("production", "staging", "development", "synthetic", "test")
+PROXY_EXEMPT_SERVICES = ("trust-publication", "status-service", "rp-registry", "catalogue")
+
+
 def is_placeholder_digest(digest: str) -> bool:
     """Mirror of the bg-open-wallet.imageRef placeholder test in _helpers.tpl."""
     hexdigits = digest.removeprefix("sha256:")
@@ -1566,7 +1854,10 @@ def render_guard_failures(values: dict) -> list[str]:
     imageRef, postgresHost, hsm-configmap, networkpolicy and storageclass)."""
     failures: list[str] = []
     g = values.get("global") or {}
-    production = (g.get("environment") or "") == "production"
+    environment = g.get("environment")
+    if environment not in HELM_ENVIRONMENTS:
+        failures.append("global.environment must be lowercase production, staging, development, synthetic or test")
+    production = environment == "production"
     if production:
         psa = g.get("podSecurity") or {}
         for mode in ("enforce", "audit", "warn"):
@@ -1584,15 +1875,28 @@ def render_guard_failures(values: dict) -> list[str]:
     hsm = g.get("hsm") or {}
     services = values.get("services") or {}
     for name, svc in services.items():
-        if (svc.get("ingress") or {}).get("exposed") and not re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_]*", str(svc.get("trustedProxyCidrsEnv") or ""),
-        ):
-            failures.append(f"{name}: ingress.exposed without a valid trustedProxyCidrsEnv")
+        if (svc.get("ingress") or {}).get("exposed"):
+            proxy_env = svc.get("trustedProxyCidrsEnv") or ""
+            exemption = str(svc.get("trustedProxyCidrsExemptReason") or "").strip()
+            if exemption and (proxy_env or name not in PROXY_EXEMPT_SERVICES):
+                failures.append(f"{name}: invalid trustedProxyCidrsExemptReason")
+            if not exemption and (not isinstance(proxy_env, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", proxy_env)):
+                failures.append(f"{name}: ingress.exposed without a valid trustedProxyCidrsEnv")
     enabled = {name: svc for name, svc in services.items() if svc.get("enabled")}
     for name, svc in enabled.items():
         svc_ingress = svc.get("ingress") or {}
         if svc.get("trustedProxyCidrsEnv") and ingress.get("enabled") and svc_ingress and svc_ingress.get("exposed") and not proxy_cidrs:
             failures.append(f"{name}: exposed with X-Forwarded-For resolution but trustedProxyCidrs is empty")
+        if name == "selfcare-portal" and ingress.get("enabled") and svc_ingress.get("exposed"):
+            try:
+                selfcare_cidr = ipaddress.IPv4Network(ingress.get("selfcareTrustedProxyCidr") or "")
+                covers_ingress = selfcare_cidr.prefixlen > 0 and all(
+                    ipaddress.IPv4Network(cidr).subnet_of(selfcare_cidr) for cidr in proxy_cidrs
+                )
+            except ValueError:
+                covers_ingress = False
+            if not covers_ingress:
+                failures.append("selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers")
         if production and not svc.get("productionReady"):
             failures.append(f"{name}: not production-ready but enabled in production")
         if svc.get("statefulSet"):
@@ -1683,9 +1987,127 @@ def helm_template(helm: str, value_files: list[Path]) -> tuple[bool, str]:
     return (True, result.stdout) if result.returncode == 0 else (False, result.stderr.strip()[-400:])
 
 
+HELM_ACTION = re.compile(r'\{\{-?\s*((?:"(?:\\.|[^"\\])*"|`[^`]*`|(?!-?\}\}).)*?)\s*-?\}\}', re.DOTALL)
+HELM_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.DOTALL)
+
+
+def helm_block(source: str, header: str, *, containing: str = "") -> str:
+    """Return one uniquely identified Go-template block up to its matching end."""
+    actions = list(HELM_ACTION.finditer(source))
+    openings = [index for index, match in enumerate(actions) if match[1] == header]
+    bodies = []
+    for index in openings:
+        depth = 1
+        for action in actions[index + 1:]:
+            command = action[1].split(maxsplit=1)[0]
+            if command in {"define", "block", "if", "range", "with"}:
+                depth += 1
+            elif command == "end":
+                depth -= 1
+                if depth == 0:
+                    body = source[actions[index].start():action.end()]
+                    if containing in body:
+                        bodies.append(body)
+                    break
+    return bodies[0] if len(bodies) == 1 else ""
+
+
+def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
+    """Verify that the security-sensitive template branches actually implement the values guards."""
+    source = {name: HELM_COMMENT.sub("", text) for name, text in templates.items()}
+    helpers = source["_helpers.tpl"]
+    pod = source["_podtemplate.tpl"]
+    witness = source["witness-security-group-policy.yaml"]
+    network = source["networkpolicy.yaml"]
+    global_guard = helm_block(helpers, 'define "bg-open-wallet.validateGlobal"')
+    service_loop = helm_block(global_guard, "range $name, $svc := .Values.services")
+    exposed = helm_block(service_loop, "if and $svc.ingress $svc.ingress.exposed")
+    proxy_guard = helm_block(exposed, 'if and (not $proxyExempt) (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $proxyEnv))')
+    proxy_exemption = helm_block(exposed, 'if and $proxyExempt (or $proxyEnv (not (has $name (list ' +
+                                 " ".join(f'"{name}"' for name in PROXY_EXEMPT_SERVICES) + "))))")
+    proxy_cidrs_guard = helm_block(service_loop, "if and $proxyEnv $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs)")
+    environment = helm_block(helpers, 'define "bg-open-wallet.environment"')
+    environment_guard = 'if not (and (kindIs "string" .) (has . (list ' + " ".join(f'"{name}"' for name in HELM_ENVIRONMENTS) + ")))"
+    production = 'eq (include "bg-open-wallet.environment" .Values.global.environment) "production"'
+    group_gate = helm_block(witness, f'if and ({production}) $witness.hsmAccess (eq .Values.global.hsm.provider "cloudhsm")')
+    group_body = helm_block(group_gate, "if $group")
+    selector = helm_block(helpers, 'define "bg-open-wallet.selectorLabels"')
+    pod_proxy = helm_block(pod, "if $svc.trustedProxyCidrsEnv")
+    hsm_pod = helm_block(pod, "if $svc.hsmAccess", containing="- name: BGOW_HSM_MODE")
+    hsm_egress = helm_block(network, "if $svc.hsmAccess")
+    checks = {
+        "lowercase environment enum": (
+            '{{- include "bg-open-wallet.validateGlobal" . -}}' in source["deployment.yaml"]
+            and "{{- $prod := " + production + " -}}" in global_guard
+            and 'fail "global.environment must be one of' in helm_block(environment, environment_guard)
+        ),
+        "trustedProxyCidrsEnv guard": (
+            'fail (printf "Service %s declares ingress.exposed but has no valid trustedProxyCidrsEnv"' in proxy_guard
+            and 'fail (printf "Service %s has an invalid trustedProxyCidrsExemptReason"' in proxy_exemption
+            and "global.ingress.trustedProxyCidrs must list the ingress data-plane CIDRs" in proxy_cidrs_guard
+            and '$proxyEnv := $svc.trustedProxyCidrsEnv | default ""' in service_loop
+        ),
+        "witness SecurityGroupPolicy gate and nonempty selector": (
+            'index .Values.services "witness-service"' in witness
+            and '$group := .Values.global.hsm.witness.podSecurityGroupId | default ""' in group_gate
+            and 'fail "global.hsm.witness.podSecurityGroupId' in helm_block(
+                group_gate, 'if and (or $witness.enabled $group) (not (regexMatch "^sg-([0-9a-f]{8}|[0-9a-f]{17})$" $group))',
+            )
+            and 'kind: SecurityGroupPolicy' in group_body
+            and '  podSelector:\n    matchLabels:\n      {{- include "bg-open-wallet.selectorLabels" '
+                '(dict "root" . "serviceName" "witness-service") | nindent 6 }}\n' in group_body
+            and 'app.kubernetes.io/component: {{ .serviceName }}' in selector
+            and "      - {{ $group | quote }}" in group_body
+        ),
+        "proxy environment emission": (
+            "        - name: {{ $svc.trustedProxyCidrsEnv }}\n" in pod_proxy
+            and '          value: {{ join "," $proxyCidrs | quote }}' in pod_proxy
+            and "($g.ingress | default dict).trustedProxyCidrs | default list" in pod_proxy
+            and "          value: {{ $cidr | quote }}" in helm_block(pod_proxy, 'if eq $serviceName "selfcare-portal"')
+            and "$g.ingress.selfcareTrustedProxyCidr" in pod_proxy
+        ),
+        "pod SoftHSM denial": (
+            re.search(
+                r'(?m)^        - name: BGOW_HSM_FORBID_SOFTHSM\n          value: "true"$',
+                hsm_pod,
+            ) is not None
+        ),
+        "witness HSM egress CIDRs": (
+            'ternary ($.Values.global.hsm.witness.clusterCidrs | default list) '
+            '($.Values.global.hsm.clusterCidrs | default list) (eq $hsmClusterName "witness")' in hsm_egress
+            and 'fail (printf "Service %s has hsmAccess=true' in helm_block(hsm_egress, "if not $hsmCidrs")
+            and "        - ipBlock:\n            cidr: {{ $hsmCidr }}" in helm_block(hsm_egress, "range $hsmCidr := $hsmCidrs")
+        ),
+    }
+    return [f"Helm source: {name}" for name, valid in checks.items() if not valid]
+
+
+def check_helm_template_sources(findings: Findings) -> None:
+    names = ("_helpers.tpl", "_podtemplate.tpl", "deployment.yaml", "networkpolicy.yaml", "witness-security-group-policy.yaml")
+    templates = {name: (CHART / "templates" / name).read_text(encoding="utf-8") for name in names}
+    failures = helm_template_source_failures(templates)
+    findings.check(not failures, f"{failures}")
+    for name, old, new, expected in (
+        ("_helpers.tpl", '(not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $proxyEnv))', "false", "trustedProxyCidrsEnv guard"),
+        ("witness-security-group-policy.yaml", ' $witness.hsmAccess ', " ", "witness SecurityGroupPolicy gate and nonempty selector"),
+        ("witness-security-group-policy.yaml", '      {{- include "bg-open-wallet.selectorLabels"',
+         '      {{- include "bg-open-wallet.labels"', "witness SecurityGroupPolicy gate and nonempty selector"),
+        ("_podtemplate.tpl", '        - name: {{ $svc.trustedProxyCidrsEnv }}', "        - name: NOT_READ", "proxy environment emission"),
+        ("_podtemplate.tpl", 'name: BGOW_HSM_FORBID_SOFTHSM\n          value: "true"',
+         'name: BGOW_HSM_FORBID_SOFTHSM\n          value: "false"', "pod SoftHSM denial"),
+        ("networkpolicy.yaml", ".Values.global.hsm.witness.clusterCidrs", ".Values.global.hsm.clusterCidrs", "witness HSM egress CIDRs"),
+        ("_helpers.tpl", '(kindIs "string" .)', "true", "lowercase environment enum"),
+    ):
+        modified = templates[name].replace(old, new, 1)
+        failures = helm_template_source_failures({**templates, name: modified})
+        findings.check(modified != templates[name] and f"Helm source: {expected}" in failures,
+                       f"Helm source mutation '{expected}' in {name} was not reported")
+
+
 def check_render_guards(
     findings: Findings, base: dict, production_only: dict, overrides: dict, helm: str | None,
 ) -> None:
+    check_helm_template_sources(findings)
     production = deep_merge(deep_merge(base, production_only), overrides)
     unready = render_guard_failures(deep_merge(base, production_only))
     findings.check(bool(unready), "render: values-production.yaml without release/Terraform inputs rendered instead of failing closed")
@@ -1726,6 +2148,13 @@ def check_render_guards(
         ("absent witness pod SG", mutated(["global", "hsm", "witness", "podSecurityGroupId"], "")),
         ("exposed service without trusted proxy variable", mutated(["services", "verifier", "trustedProxyCidrsEnv"], "")),
         ("invalid trusted proxy variable name", mutated(["services", "rp-registry", "trustedProxyCidrsEnv"], "bad name")),
+        ("unreviewed trusted proxy exemption", deep_merge(production, {"services": {"verifier": {
+            "trustedProxyCidrsEnv": "", "trustedProxyCidrsExemptReason": "requests bypass peer checks",
+        }}})),
+        ("mixed-case production environment", mutated(["global", "environment"], "Production")),
+        ("unknown environment", mutated(["global", "environment"], "prod")),
+        ("empty environment", mutated(["global", "environment"], "")),
+        ("selfcare comma-separated CIDRs", mutated(["global", "ingress", "selfcareTrustedProxyCidr"], "10.50.10.0/24,10.50.11.0/24")),
         ("empty witness CIDRs", mutated(["global", "hsm", "witness", "clusterCidrs"], [])),
         ("empty HSM endpoints", mutated(["global", "hsm", "endpoints"], [])),
         ("empty trusted proxies", mutated(["global", "ingress", "trustedProxyCidrs"], [], db_ready)),
@@ -1764,6 +2193,22 @@ def check_render_guards(
                 and groups[0]["spec"]["securityGroups"]["groupIds"] == [production["global"]["hsm"]["witness"]["podSecurityGroupId"]],
                 "helm template: witness StatefulSet must select exactly the pods of the dedicated SecurityGroupPolicy",
             )
+            for doc in documents:
+                if doc["kind"] not in {"Deployment", "StatefulSet"}:
+                    continue
+                pod = doc["spec"]["template"]
+                component = pod["metadata"]["labels"]["app.kubernetes.io/component"]
+                service = production["services"][component]
+                env = pod["spec"]["containers"][0].get("env", [])
+                proxy = service.get("trustedProxyCidrsEnv")
+                if proxy:
+                    ingress = production["global"]["ingress"]
+                    expected = ingress["selfcareTrustedProxyCidr"] if component == "selfcare-portal" else ",".join(ingress["trustedProxyCidrs"])
+                    findings.check([item.get("value") for item in env if item.get("name") == proxy] == [expected],
+                                   f"helm template: {component} does not emit exactly the launcher proxy variable")
+                if service.get("hsmAccess"):
+                    denied = [item.get("value") for item in env if item.get("name") == "BGOW_HSM_FORBID_SOFTHSM"]
+                    findings.check(denied == ["true"], f"helm template: {component} does not deny SoftHSM")
         ok, _ = helm_template(helm, [PRODUCTION_VALUES])
         findings.check(not ok, "helm template values-production without inputs rendered instead of failing closed")
         with tempfile.TemporaryDirectory() as scratch:

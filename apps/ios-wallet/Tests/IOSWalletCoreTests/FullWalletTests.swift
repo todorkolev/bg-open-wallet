@@ -371,7 +371,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let gateway = try demo()
     try await activate(gateway)
     try await issuePID(gateway)
-    let model = WalletViewModel(demo: gateway, live: LiveWalletHTTPGateway(transport: RefusingTransport()))
+    let model = WalletViewModel(demo: gateway, live: LiveWalletHTTPGateway(transport: RefusingTransport(), domains: .synthetic))
     model.open(.disclosure)
     await model.beginDisclosure(.browser)
     let request = try #require(model.state.disclosure)
@@ -595,7 +595,7 @@ private struct RefusingTransport: WalletHTTPTransport {
 }
 
 @Test func liveModeRefusesMissingTrustAndNeverFallsBackToDemo() async throws {
-    let gateway: any WalletFlowGateway = LiveWalletHTTPGateway(transport: RefusingTransport())
+    let gateway: any WalletFlowGateway = LiveWalletHTTPGateway(transport: RefusingTransport(), domains: .synthetic)
     #expect(await gateway.snapshot() == .empty)
     await #expect(throws: WalletIssue.liveUnavailable) { try await gateway.beginActivation() }
     await #expect(throws: LiveWalletError.trustRequired) { try await gateway.issuers() }
@@ -663,13 +663,13 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         let step = try #require(steps.first)
         steps.removeFirst()
         #expect(request.url?.scheme == "https")
-        #expect(request.url?.host == step.service.authority)
+        #expect(request.url?.host == step.service.authority(in: .synthetic))
         #expect(request.url?.path == step.path)
         #expect(request.httpMethod == step.method)
         #expect(step.body.count <= limit)
         if ["/credential", "/deferred_credential"].contains(step.path) {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
-            let expectedDPoP = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)\(step.path)")
+            let expectedDPoP = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority(in: .synthetic))\(step.path)")
             #expect(request.value(forHTTPHeaderField: "DPoP") == expectedDPoP)
         }
         step.beforeResponse?()
@@ -705,7 +705,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
         #expect(nonce == "synthetic-nonce")
         #expect(offer == Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8))
-        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)/credential")
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority(in: .synthetic))/credential")
         return LiveMembershipProofs(accessToken: "synthetic-access", dpop: dpop,
                                     attestation: "synthetic-wia", credentialProofs: ["synthetic-proof"],
                                     expiresIn: expiresIn, tokenReceivedAt: now,
@@ -717,7 +717,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
         #expect(reference == "transaction-reference")
         #expect(authorizationReference == "authorization-reference")
         try await onDeferredAuthorization?()
-        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)/deferred_credential")
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority(in: .synthetic))/deferred_credential")
         return ("synthetic-access", dpop)
     }
 
@@ -753,9 +753,9 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
 
     func admit(reference: String, requestObject: Data) throws -> WalletConsent {
         #expect(reference == Self.reference && requestObject == Data("verified-request".utf8))
-        return try WalletConsent(id: walletReference(), relyingParty: LiveWalletService.verifier.authority,
-                                 purpose: "synthetic_egov_login", controller: LiveWalletService.verifier.authority,
-                                 recipients: [LiveWalletService.verifier.authority], retentionSeconds: 300,
+        return try WalletConsent(id: walletReference(), relyingParty: LiveWalletService.verifier.authority(in: .synthetic),
+                                 purpose: "synthetic_egov_login", controller: LiveWalletService.verifier.authority(in: .synthetic),
+                                 recipients: [LiveWalletService.verifier.authority(in: .synthetic)], retentionSeconds: 300,
                                  claims: ["given_name": .text("Elena")], intermediary: nil,
                                  expires: now.addingTimeInterval(120), credentialExpiresAt: now.addingTimeInterval(300))
     }
@@ -840,7 +840,7 @@ private func livePoll(status: Int, body: String, beforeResponse: (@Sendable () -
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
     let presenter = ScriptedPresentation()
     let clock = AuditClock()
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           authorizer: presenter, membership: authorizer, clock: clock.read)
     #expect(try await gateway.issuers() == [.membershipA, .crossBorder])
     await #expect(throws: WalletIssue.crossBorderBlocked) {
@@ -916,7 +916,7 @@ func liveDeferredAuthorizationExpiresAndAllowsFreshIssuance(inFlightAtExpiry: Bo
         steps += [snapshot, livePoll(status: 401, body: expired) { clock.set(now.addingTimeInterval(12)) }]
     }
     let transport = ScriptedLiveTransport(steps)
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     #expect(pending.authorizationExpiresAt == now.addingTimeInterval(12))
@@ -933,7 +933,7 @@ func liveDeferredAuthorizationExpiresAndAllowsFreshIssuance(inFlightAtExpiry: Bo
     #expect(await transport.isEmpty)
 
     let freshTransport = ScriptedLiveTransport(liveDeferredStart(snapshot, reference: "fresh-reference"))
-    let reopened = LiveWalletHTTPGateway(transport: freshTransport, catalogue: catalogue(key, issuer: issuer),
+    let reopened = LiveWalletHTTPGateway(transport: freshTransport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                            membership: ScriptedMembership(keys: keys), storage: storage, clock: clock.read)
     let fresh = try await reopened.startMembership(issuer: .membershipA, mode: .deferred)
     #expect(fresh.reference == "fresh-reference")
@@ -963,7 +963,7 @@ func liveMembershipRetryRefusesChangedCatalogueAuthority(withdrawn: Bool) async 
     let storage = MemoryWalletStorage()
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey, replacementID: replacement.publicKey],
                                         failure: .beforeCommit)
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     clock.set(now.addingTimeInterval(5))
@@ -1003,7 +1003,7 @@ func liveDeferredPollRetiresWithdrawnMode(duringAuthorization: Bool) async throw
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey]) {
         if duringAuthorization { _ = try await admission.refresh(successor) }
     }
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     clock.set(now.addingTimeInterval(5))
@@ -1012,7 +1012,7 @@ func liveDeferredPollRetiresWithdrawnMode(duringAuthorization: Bool) async throw
     #expect(await transport.deferredPolls == 0)
     #expect(await transport.isEmpty)
     #expect(await gateway.pendingMembership() == nil)
-    let reopened = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let reopened = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                            membership: authorizer, storage: storage, clock: clock.read)
     #expect(await reopened.pendingMembership() == nil)
     await #expect(throws: WalletIssue.requestExpired) { try await reopened.finishMembership(reference: pending.reference) }
@@ -1040,13 +1040,13 @@ func liveMembershipRetryRechecksPersistedMode(removedMode: MembershipMode) async
     let clock = AuditClock()
     let storage = MemoryWalletStorage()
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     clock.set(now.addingTimeInterval(5))
     await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: pending.reference) }
 
-    let reopened = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let reopened = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                            membership: authorizer, storage: storage, clock: clock.read)
     let stagedProgress = try #require(await reopened.pendingMembership())
     #expect(stagedProgress.reference == pending.reference)
@@ -1063,7 +1063,7 @@ func liveMembershipRetryRechecksPersistedMode(removedMode: MembershipMode) async
         let cleared = try #require(try storage.load(.liveMembership))
         #expect(cleared.range(of: Data(credential.utf8)) == nil)
 
-        let relaunched = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+        let relaunched = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                                   membership: authorizer, storage: storage, clock: clock.read)
         #expect(await relaunched.pendingMembership() == nil)
         let fresh = try await relaunched.startMembership(issuer: .membershipA, mode: .immediate)
@@ -1099,7 +1099,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     }
     let installedStorage = MemoryWalletStorage()
     let startTransport = ScriptedLiveTransport(liveDeferredStart(snapshot))
-    let start = LiveWalletHTTPGateway(transport: startTransport, catalogue: catalogue(key, issuer: issuer),
+    let start = LiveWalletHTTPGateway(transport: startTransport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
         membership: ScriptedMembership(keys: keys), storage: storage, clock: clock.read)
     let pending = try await start.startMembership(issuer: .membershipA, mode: .deferred)
     #expect(await startTransport.isEmpty)
@@ -1109,7 +1109,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
         body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}")])
     let failingAuthorizer = ScriptedMembership(keys: keys, failure: committedBeforeRelaunch ? .afterCommit : .beforeCommit,
                                               storage: installedStorage)
-    let polling = LiveWalletHTTPGateway(transport: pollTransport, catalogue: catalogue(key, issuer: issuer),
+    let polling = LiveWalletHTTPGateway(transport: pollTransport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
         membership: failingAuthorizer, storage: storage, clock: clock.read)
     #expect(await polling.pendingMembership() == pending)
     #expect(try await polling.finishMembership(reference: pending.reference) == pending)
@@ -1124,7 +1124,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     clock.set(now.addingTimeInterval(120))
     let retryTransport = ScriptedLiveTransport(committedBeforeRelaunch ? [] : [snapshot])
     let retryAuthorizer = ScriptedMembership(keys: keys, storage: installedStorage)
-    let retry = LiveWalletHTTPGateway(transport: retryTransport, catalogue: catalogue(key, issuer: issuer),
+    let retry = LiveWalletHTTPGateway(transport: retryTransport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
         membership: retryAuthorizer, storage: storage, clock: clock.read)
     let recovered = try #require(await retry.pendingMembership())
     #expect(recovered.reference == pending.reference && recovered.issuer == .membershipA)
@@ -1138,7 +1138,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     let receipt = try #require(try storage.load(.liveMembership))
     #expect(receipt.range(of: Data(credential.utf8)) == nil)
 
-    let final = LiveWalletHTTPGateway(transport: RefusingTransport(), membership: retryAuthorizer, storage: storage)
+    let final = LiveWalletHTTPGateway(transport: RefusingTransport(), domains: .synthetic, membership: retryAuthorizer, storage: storage)
     #expect(await final.pendingMembership() == nil)
     #expect(try await final.finishMembership(reference: pending.reference) == installed)
 }
@@ -1153,7 +1153,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     #expect(pending.authorizationExpiresAt == now.addingTimeInterval(120))
 
     let restored = try SyntheticDemoGateway(storage: storage, clock: clock.read)
-    let model = WalletViewModel(demo: restored, live: LiveWalletHTTPGateway(transport: RefusingTransport()))
+    let model = WalletViewModel(demo: restored, live: LiveWalletHTTPGateway(transport: RefusingTransport(), domains: .synthetic))
     await model.restoreMembership()
     #expect(model.state.membershipProgress == pending)
     await model.startMembership(issuer: .membershipB, mode: .deferred)
@@ -1200,7 +1200,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
         snapshot,
     ])
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     clock.set(now.addingTimeInterval(5))
@@ -1241,7 +1241,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
         body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") + [unavailable, snapshot])
     let storage = MemoryWalletStorage()
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: { now })
     await #expect(throws: WalletIssue.storage) { try await gateway.startMembership(issuer: .membershipA, mode: .immediate) }
     let pending = try #require(await gateway.pendingMembership())
@@ -1274,7 +1274,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     let transport = ScriptedLiveTransport(steps + (try liveDeferredStart(liveCatalogueStep(restored), reference: "fresh-transaction")))
     let storage = MemoryWalletStorage()
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                           membership: authorizer, storage: storage, clock: { now })
 
     await #expect(throws: WalletIssue.storage) { try await gateway.startMembership(issuer: .membershipA, mode: .immediate) }
@@ -1289,7 +1289,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     #expect(await authorizer.installationAttempts == 1)
     #expect(await gateway.pendingMembership() == nil)
 
-    let relaunched = LiveWalletHTTPGateway(transport: transport, catalogue: admission,
+    let relaunched = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: admission,
                                                membership: authorizer, storage: storage, clock: { now })
     #expect(await relaunched.pendingMembership() == nil)
     #expect(try await relaunched.startMembership(issuer: .membershipA, mode: .deferred).reference == "fresh-transaction")
@@ -1310,7 +1310,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     let storage = MemoryWalletStorage()
     let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [snapshot, livePoll(status: 200, body: body)])
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     clock.set(now.addingTimeInterval(5))
@@ -1336,7 +1336,7 @@ func liveMembershipClearsRejectedCredentialAndAllowsFreshIssuance(mode: Membersh
     let storage = MemoryWalletStorage()
     let transport = ScriptedLiveTransport(steps + liveDeferredStart(snapshot, reference: "fresh-transaction"))
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
-    let gateway = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: clock.read)
     if mode == .deferred {
         let pending = try await gateway.startMembership(issuer: .membershipA, mode: mode)
@@ -1350,7 +1350,7 @@ func liveMembershipClearsRejectedCredentialAndAllowsFreshIssuance(mode: Membersh
     #expect(await gateway.pendingMembership() == nil)
     let stored = try #require(try storage.load(.liveMembership))
     #expect(stored.range(of: Data(credential.utf8)) == nil)
-    let reopened = LiveWalletHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+    let reopened = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                            membership: authorizer, storage: storage, clock: clock.read)
     #expect(await reopened.pendingMembership() == nil)
     #expect(try await reopened.startMembership(issuer: .membershipA, mode: .deferred).reference == "fresh-transaction")
