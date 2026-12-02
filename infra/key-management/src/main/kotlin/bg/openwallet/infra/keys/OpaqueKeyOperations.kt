@@ -103,7 +103,46 @@ interface PreReadOperationAuthorizer {
     fun requireUnwrapAuthorised(svid: WorkloadSvid, keyId: String)
     fun requireAgreementPublicAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
     fun requireDecryptAgreementAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
+
+    /**
+     * Key status is disclosed only to the key's authorised owner identity or the run manager
+     * (`ops-platform`). An RPC listener without this authorizer refuses status requests.
+     */
+    fun requireStatusAuthorised(svid: WorkloadSvid, keyId: String)
 }
+
+/**
+ * The SPIFFE trust domain of every workload identity the broker and its clients compare against.
+ * `BGOW_SPIFFE_TRUST_DOMAIN` selects it; the `bg-open-wallet.test` run domain is the default only
+ * outside production (`BGOW_ENVIRONMENT != "production"`), where an absent value refuses the start.
+ */
+internal object SpiffeTrustDomain {
+    const val DEFAULT: String = "bg-open-wallet.test"
+    private val DNS_NAME = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+
+    val name: String by lazy { resolve(System.getenv()) }
+
+    fun resolve(environment: Map<String, String>): String {
+        val configured = environment["BGOW_SPIFFE_TRUST_DOMAIN"]?.takeIf(String::isNotBlank)
+        if (configured == null) {
+            require(environment["BGOW_ENVIRONMENT"] != "production") {
+                "BGOW_SPIFFE_TRUST_DOMAIN is required in production"
+            }
+            return DEFAULT
+        }
+        require(configured.length <= 255 && DNS_NAME.matches(configured)) { "invalid SPIFFE trust domain" }
+        return configured
+    }
+
+    /** `spiffe://<trust domain>/<path>` for one exact workload path. */
+    fun id(path: String): String {
+        require(path.isNotEmpty() && !path.startsWith("/") && ".." !in path) { "invalid SPIFFE path" }
+        return "spiffe://$name/$path"
+    }
+}
+
+/** The run manager identity that drives prospective, lifecycle and status operations. */
+internal val OPS_PLATFORM_MANAGER_SPIFFE_ID: String get() = SpiffeTrustDomain.id("ops-platform")
 
 class OpaqueSignature internal constructor(
     val keyVersionId: String,

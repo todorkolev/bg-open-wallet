@@ -60,6 +60,7 @@ internal class CanonicalH2Server(
     private val exchangeTimeout: Duration = Duration.ofSeconds(30),
     maxConcurrentExchanges: Int = 32,
     private val onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
+    private val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
 ) : AutoCloseable {
     private val tlsSockets = tlsContext(tlsMaterial).socketFactory
     private val server = ServerSocket(port, 50, bindAddress)
@@ -115,6 +116,7 @@ internal class CanonicalH2Server(
     }
 
     private fun handle(socket: Socket, deadline: Long) {
+        val nonceSource = nonceSources.source(socket.inetAddress)
         requireExchangeTime(deadline)
         val layered = tlsSockets.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
         layered.use { tls ->
@@ -137,7 +139,7 @@ internal class CanonicalH2Server(
             try {
                 try {
                     val request = readRequest(flow)
-                    flow.writeResponse(route(request, deadline), request.completedAtNanos)
+                    flow.writeResponse(route(request, deadline, nonceSource), request.completedAtNanos)
                 } catch (failure: RequestWireFailure) {
                     val response = if (failure.genericRefusal) generic(404) else attributedFailure(failure.path, failure.requestHeaders)
                     if (response != null) flow.writeResponse(response, failure.completedAtNanos)
@@ -198,22 +200,22 @@ internal class CanonicalH2Server(
             headers.drop(4).any { it.name.startsWith(':') }) throw ProtocolFailure(FailureReason.WRONG_HEADER)
     }
 
-    private fun route(request: RawRequest, deadline: Long): WireResponse {
+    private fun route(request: RawRequest, deadline: Long, nonceSource: String? = null): WireResponse {
         val path = request.value(":path") ?: return generic(404)
         if (path == "/.well-known/openid-credential-issuer") {
             if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
                 request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()) return generic(404)
             return WireResponse(200, listOf(Header("content-type", "application/json"), Header("cache-control", "public, max-age=900, must-revalidate")), service.metadata().bytes(), false)
         }
-        if (path == java.net.URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true)
+        if (path == java.net.URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true, nonceSource = nonceSource)
         if (path == java.net.URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
         return generic(404)
     }
 
-    private fun timedEndpoint(request: RawRequest, deadline: Long, nonce: Boolean): WireResponse = try {
+    private fun timedEndpoint(request: RawRequest, deadline: Long, nonce: Boolean, nonceSource: String? = null): WireResponse = try {
         if (nonce) {
             requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
-            padded(200, service.nonce(ExactBytes(request.body)), CanonicalAttestationProfile.nonceResponseBytes)
+            padded(200, service.nonce(ExactBytes(request.body), nonceSource), CanonicalAttestationProfile.nonceResponseBytes)
         } else {
             requireHeaders(request, CanonicalAttestationProfile.credentialRequestHeaders, CanonicalAttestationProfile.credentialRequestBytes)
             val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)

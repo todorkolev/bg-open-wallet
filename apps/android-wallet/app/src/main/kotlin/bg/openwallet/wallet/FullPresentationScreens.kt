@@ -1,5 +1,6 @@
 package bg.openwallet.wallet
 
+import bg.openwallet.androidwallet.MdocRefusalReason
 import android.app.KeyguardManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -60,7 +61,10 @@ internal fun PeerScreen(
 ) {
     val context = LocalContext.current
     val engagement = state.uri
+    // Consent is only ever offered for a request whose ReaderAuth verified against trusted roots.
     val pendingIncoming = state.pendingIncomingRequest
+        ?.takeIf { it.readerAuthVerified && !it.readerIdentity.isNullOrBlank() }
+    val refusal = state.refusal
     val radioState by proximityHost.radioState.collectAsState()
     val confirmTitle = stringResource(R.string.full_peer_incoming_title)
     val confirmSubtitle = stringResource(R.string.full_peer_incoming_confirm_subtitle)
@@ -145,16 +149,19 @@ internal fun PeerScreen(
                     }
                 }
             }
+            if (refusal != null && pendingIncoming == null) {
+                InfoGroup(Modifier.testTag("peer_incoming_refused")) {
+                    SectionHeading(R.string.full_denied)
+                    BodyText(proximityRefusalMessage(refusal))
+                }
+            }
             if (pendingIncoming != null) {
                 InfoGroup(Modifier.testTag("peer_incoming_request")) {
                     SectionHeading(R.string.full_peer_incoming_title)
                     InfoField(
                         R.string.full_peer_incoming_reader,
-                        if (pendingIncoming.readerAuthVerified && !pendingIncoming.readerIdentity.isNullOrBlank()) {
-                            pendingIncoming.readerIdentity
-                        } else {
-                            stringResource(R.string.full_peer_incoming_unverified_reader)
-                        },
+                        pendingIncoming.readerIdentity?.takeIf { pendingIncoming.readerAuthVerified && it.isNotBlank() }
+                            ?: stringResource(R.string.full_peer_incoming_unverified_reader),
                         "peer_incoming_reader",
                     )
                     InfoField(
@@ -183,7 +190,11 @@ internal fun PeerScreen(
                     InfoField(R.string.full_peer_role, stringResource(R.string.full_peer_verifier_role))
                     InfoField(R.string.consent_purpose, stringResource(R.string.full_peer_purpose))
                     InfoField(R.string.claims_heading, stringResource(R.string.claim_age), "peer_disclosed_claim")
-                    BodyText(R.string.full_peer_qr_hint)
+                    EngagementModeToggle(state.engagementMode, proximityHost::onSelectEngagementMode)
+                    BodyText(
+                        if (state.engagementMode == bg.openwallet.wallet.proximity.EngagementMode.NFC) R.string.full_peer_nfc_hint
+                        else R.string.full_peer_qr_hint,
+                    )
                     val radioStatusLabel = when {
                         radioState.bleStatus == RadioChannelStatus.ACTIVE && radioState.nfcStatus == RadioChannelStatus.ACTIVE ->
                             R.string.full_peer_radio_active
@@ -198,7 +209,9 @@ internal fun PeerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    QrPresentation(engagement, Modifier.align(Alignment.CenterHorizontally))
+                    if (state.engagementMode == bg.openwallet.wallet.proximity.EngagementMode.QR) {
+                        QrPresentation(engagement, Modifier.align(Alignment.CenterHorizontally))
+                    }
                 }
             }
             if (SYNTHETIC_UI && state.verifier) {
@@ -233,7 +246,12 @@ internal fun PeerScreen(
             },
             onAllow = {
                 val keyguard = context.getSystemService(KeyguardManager::class.java)
-                if (signingPrompt != null && keyguard?.isDeviceSecure == true) {
+                if (keyguard?.isDeviceSecure != true) {
+                    // A device screen lock is mandatory before any in-person release.
+                    state.pendingIncomingRequest = null
+                    proximityHost.onRefuseIncomingRequest(MdocRefusalReason.SCREEN_LOCK_REQUIRED)
+                    state.result = false
+                } else if (signingPrompt != null) {
                     signingPrompt.authenticateDevice(confirmTitle, confirmSubtitle) { outcome ->
                         if (outcome is DeviceAuthOutcome.Authenticated) {
                             proximityHost.onApproveIncomingRequest { shared ->
@@ -247,7 +265,7 @@ internal fun PeerScreen(
                     }
                 }
             },
-        ) else if (engagement != null) EqualDecision("peer", !actions.busy, true,
+        ) else if (SYNTHETIC_UI && engagement != null) EqualDecision("peer", !actions.busy, true,
             onDeny = {
                 state.uri = null
                 state.engagement = null
@@ -646,4 +664,40 @@ private fun PaymentType.label() = when (this) {
     PaymentType.LOGIN_RISK -> R.string.full_payment_login
     PaymentType.ACCOUNT_ACCESS -> R.string.full_payment_account
     PaymentType.E_MANDATE -> R.string.full_payment_mandate
+}
+
+internal fun proximityRefusalMessage(reason: MdocRefusalReason): Int = when (reason) {
+    MdocRefusalReason.READER_AUTH_ABSENT, MdocRefusalReason.READER_AUTH_INVALID -> R.string.full_peer_refused_reader_auth
+    MdocRefusalReason.READER_TRUST_UNCONFIGURED -> R.string.full_peer_refused_trust_unconfigured
+    MdocRefusalReason.CREDENTIAL_UNAVAILABLE, MdocRefusalReason.SIGNING_FAILED -> R.string.full_peer_refused_unavailable
+    MdocRefusalReason.SCREEN_LOCK_REQUIRED -> R.string.full_peer_screen_lock_required
+    MdocRefusalReason.MALFORMED, MdocRefusalReason.MULTIPLE_DOC_REQUESTS, MdocRefusalReason.INTENT_TO_RETAIN,
+    MdocRefusalReason.DOCTYPE_MISMATCH, MdocRefusalReason.ELEMENT_NOT_AVAILABLE -> R.string.full_peer_refused_request
+}
+
+@Composable
+private fun EngagementModeToggle(
+    mode: bg.openwallet.wallet.proximity.EngagementMode,
+    onSelect: (bg.openwallet.wallet.proximity.EngagementMode) -> Unit,
+) {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().testTag("peer_engagement_mode"),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        for (option in bg.openwallet.wallet.proximity.EngagementMode.entries) {
+            androidx.compose.material3.FilterChip(
+                selected = mode == option,
+                onClick = { onSelect(option) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (option == bg.openwallet.wallet.proximity.EngagementMode.QR) R.string.full_peer_mode_qr
+                            else R.string.full_peer_mode_nfc,
+                        ),
+                    )
+                },
+                modifier = Modifier.testTag("peer_engagement_${option.name.lowercase(java.util.Locale.ROOT)}"),
+            )
+        }
+    }
 }

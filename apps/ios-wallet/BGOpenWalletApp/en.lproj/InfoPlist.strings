@@ -1,3 +1,3 @@
 "NSFaceIDUsageDescription" = "Verify wallet operations with Face ID.";
 "NSBluetoothAlwaysUsageDescription" = "Share digital credentials directly with a nearby verifier over Bluetooth.";
-"NFCReaderUsageDescription" = "Connect with a nearby verifier using NFC tap.";
+"NSCameraUsageDescription" = "Scan a nearby verifier's QR code to start sharing.";

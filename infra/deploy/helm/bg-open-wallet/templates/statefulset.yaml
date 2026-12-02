@@ -1,0 +1,45 @@
+{{- /*
+Single-writer file-store services (transparency-service, witness-service, rp-registry) keep
+their append-only log / archive / registry state on a local filesystem. They run as a
+StatefulSet with exactly one replica (validateGlobal), no HPA or PDB, OrderedReady
+replacement, and a per-pod encrypted PVC from volumeClaimTemplates.
+*/ -}}
+{{- range $serviceName, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.statefulSet }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "bg-open-wallet.workloadName" (dict "root" $ "serviceName" $serviceName) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+spec:
+  serviceName: {{ printf "%s-headless" (include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) | trunc 54 | trimSuffix "-") }}
+  replicas: 1
+  revisionHistoryLimit: 5
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 6 }}
+  template:
+    {{- include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $serviceName "svc" $svc) | nindent 4 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 10 }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: {{ required "global.persistence.storageClassName is required for StatefulSet services" $.Values.global.persistence.storageClassName }}
+        resources:
+          requests:
+            storage: {{ $svc.persistence.size }}
+{{- end }}
+{{- end }}

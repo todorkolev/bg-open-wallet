@@ -62,6 +62,8 @@ private data class BatchTestEnvironment(
     val sdLeaf: X509Certificate,
     val record: CanonicalPidRecord,
     val engine: PidBatchIssuanceEngine,
+    val mdocIssuer: MdocIssuer,
+    val sdJwtIssuer: SdJwtIssuer,
 )
 
 private fun newBatchEnvironment(): BatchTestEnvironment {
@@ -152,7 +154,7 @@ private fun newBatchEnvironment(): BatchTestEnvironment {
         now.plusSeconds(20L * 24 * 3600), "1990-02-03",
     )
     val engine = PidBatchIssuanceEngine(mdocIssuer, sdJwtIssuer, runId, clock)
-    return BatchTestEnvironment(now, clock, runId, iaca, ds, sdRoot, sdLeaf, record, engine)
+    return BatchTestEnvironment(now, clock, runId, iaca, ds, sdRoot, sdLeaf, record, engine, mdocIssuer, sdJwtIssuer)
 }
 
 private fun generateP256KeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
@@ -283,6 +285,7 @@ private fun testBatchSdJwtPidIssuanceUnlinkable() {
     val observedStatusIndices = mutableSetOf<Int>()
     val observedSignatures = mutableSetOf<String>()
     val observedSalts = mutableSetOf<String>()
+    val observedIssuedAt = mutableListOf<Long>()
     var totalDisclosuresChecked = 0
     val certFactory = CertificateFactory.getInstance("X.509")
 
@@ -304,6 +307,23 @@ private fun testBatchSdJwtPidIssuanceUnlinkable() {
         Jose.verify(jws, leafCert.publicKey)
 
         observedSignatures.add(B64.encodeToString(jws.signature()))
+
+        // M1: per-instance iat == nbf, always an exact UTC day boundary inside the backdate window, never
+        // a second-precision fallback (the env record became valid only 60 s before issuance).
+        val iat = jws.payload["iat"].asLong()
+        check(jws.payload["nbf"].asLong() == iat) { "nbf must equal iat at ordinal $ordinal" }
+        check(Math.floorMod(iat, PidBatchIssuanceEngine.SD_JWT_TIME_GRANULARITY_SECONDS) == 0L) {
+            "iat must be an exact UTC day boundary at ordinal $ordinal: $iat"
+        }
+        check(iat <= env.now.epochSecond &&
+            iat > env.now.epochSecond - PidBatchIssuanceEngine.SD_JWT_BACKDATE_DAYS * PidBatchIssuanceEngine.SD_JWT_TIME_GRANULARITY_SECONDS) {
+            "iat outside the backdate window at ordinal $ordinal: $iat"
+        }
+        // A-M6: exp is coarsened to a UTC day boundary that never exceeds the record's validity.
+        val exp = jws.payload["exp"].asLong()
+        check(Math.floorMod(exp, SdJwtIssuer.SD_JWT_EXPIRY_GRANULARITY_SECONDS) == 0L &&
+            exp <= env.record.validUntil.epochSecond && exp > iat) { "exp must be a day boundary at ordinal $ordinal: $exp" }
+        observedIssuedAt.add(iat)
 
         // Verify cnf.jwk matches holderPublicKeys[ordinal]
         val expectedJwk = PublicJwk.fromKey(holderPublicKeys[ordinal])
@@ -335,6 +355,105 @@ private fun testBatchSdJwtPidIssuanceUnlinkable() {
     check(observedStatusIndices.size == 10) { "all 10 status indices must be distinct" }
     check(observedSignatures.size == 10) { "all 10 SD-JWT signatures must be distinct" }
     check(observedSalts.size == totalDisclosuresChecked) { "all disclosure salts across all 10 SD-JWTs must be distinct" }
+    // A record activated within the issuance day has exactly one eligible day boundary: siblings share that
+    // coarse day (which carries no per-instance or time-of-day information) rather than distinct seconds.
+    check(observedIssuedAt.toSet() == setOf(env.now.epochSecond - Math.floorMod(env.now.epochSecond, PidBatchIssuanceEngine.SD_JWT_TIME_GRANULARITY_SECONDS))) {
+        "same-day batch SD-JWT instances must all carry the issuance day boundary: $observedIssuedAt"
+    }
+    testBatchTrackingBounded(env)
+}
+
+/** L3: in-memory batch tracking is bounded; committed batches retire oldest, engine-only issuance fails closed. */
+private fun testBatchTrackingBounded(env: BatchTestEnvironment) {
+    val day0 = PidBatchIssuanceEngine.SD_JWT_TIME_GRANULARITY_SECONDS
+    val issuanceDay = env.now.epochSecond - Math.floorMod(env.now.epochSecond, day0)
+    val drawn = (0 until 200).map { env.engine.sdJwtInstanceTime(env.record, env.now).epochSecond }
+    check(drawn.all { it == issuanceDay }) { "same-day record must floor to the issuance day boundary: ${drawn.toSet()}" }
+    // M1 regression: validFrom only a few seconds before issuance still yields exact UTC-day iat/nbf, never a
+    // second-precision fallback inside [validFrom, issuedAt].
+    for (offset in listOf(1L, 3L, 5L, 59L)) {
+        val issuedAt = env.now.plusSeconds(offset * 13)
+        val fresh = syntheticCanonicalRecord(
+            "batch-tx-fresh-$offset", issuedAt.minusSeconds(offset), issuedAt.minusSeconds(offset), issuedAt.plusSeconds(20 * day0),
+        )
+        val freshDraws = (0 until 100).map { env.engine.sdJwtInstanceTime(fresh, issuedAt).epochSecond }
+        check(freshDraws.all { it % 86_400L == 0L && it == issuedAt.epochSecond - Math.floorMod(issuedAt.epochSecond, day0) }) {
+            "validFrom ${offset}s before issuance leaked a non-day-floored iat/nbf: ${freshDraws.toSet()}"
+        }
+        val keys = List(3) { PublicJwk.fromKey(generateP256KeyPair().public) }
+        env.engine.buildBatchCredentials(
+            fresh, PidConfiguration.SD_JWT, keys,
+            keys.indices.map { StatusReference(900 + it, "https://pid.bg-open-wallet.test/status/fresh-$offset") }, issuedAt,
+        ).forEach { instance ->
+            val jws = Jose.decode(instance.encodedCredential.bytes().toString(Charsets.US_ASCII).substringBefore('~'))
+            val iat = jws.payload["iat"].asLong()
+            val nbf = jws.payload["nbf"].asLong()
+            check(iat % 86_400L == 0L && nbf == iat && iat <= issuedAt.epochSecond) {
+                "batch SD-JWT iat/nbf not UTC day-floored for validFrom ${offset}s before issuance: iat=$iat nbf=$nbf"
+            }
+        }
+    }
+    // Coarsening: a long-valid record still never exposes the exact issuance second as a constant.
+    val longRecord = syntheticCanonicalRecord(
+        "batch-tx-long", env.now.minusSeconds(86_400), env.now.minusSeconds(86_400), env.now.plusSeconds(86_400), "1990-02-03",
+    )
+    val day = PidBatchIssuanceEngine.SD_JWT_TIME_GRANULARITY_SECONDS
+    val issuedLong = env.now.plusSeconds(17)
+    val coarseDraws = (0 until 200).map { env.engine.sdJwtInstanceTime(longRecord, issuedLong).epochSecond }
+    check(coarseDraws.all { Math.floorMod(it, day) == 0L && it <= issuedLong.epochSecond && it >= longRecord.validFrom.epochSecond }) {
+        "coarsened SD-JWT time must be a UTC day boundary inside [validFrom, issuance]: $coarseDraws"
+    }
+    // A-M6: with several eligible day boundaries the drawn day itself is randomized across the backdate window.
+    val multiDayRecord = syntheticCanonicalRecord(
+        "batch-tx-multi-day", env.now.minusSeconds(10 * day), env.now.minusSeconds(10 * day), env.now.plusSeconds(10 * day), "1990-02-03",
+    )
+    val multiDayDraws = (0 until 200).map { env.engine.sdJwtInstanceTime(multiDayRecord, issuedLong).epochSecond }
+    val latestBoundary = issuedLong.epochSecond - Math.floorMod(issuedLong.epochSecond, day)
+    check(multiDayDraws.all { Math.floorMod(it, day) == 0L && it <= latestBoundary &&
+        it > latestBoundary - PidBatchIssuanceEngine.SD_JWT_BACKDATE_DAYS * day }) {
+        "multi-day SD-JWT time escaped the backdate window: $multiDayDraws"
+    }
+    check(multiDayDraws.toSet().size == PidBatchIssuanceEngine.SD_JWT_BACKDATE_DAYS.toInt()) {
+        "multi-day SD-JWT time must randomize the day: ${multiDayDraws.toSet()}"
+    }
+
+    val engine = PidBatchIssuanceEngine(
+        mdocIssuer = env.mdocIssuer,
+        sdJwtIssuer = env.sdJwtIssuer,
+        runId = env.runId,
+        clock = env.clock,
+        maxTrackedBatches = 2,
+    )
+    fun committed(name: String): PidBatchResponse {
+        val keys = List(2) { PublicJwk.fromKey(generateP256KeyPair().public) }
+        val instances = engine.buildBatchCredentials(
+            env.record, PidConfiguration.SD_JWT, keys,
+            keys.indices.map { StatusReference(it + 1, "https://pid.bg-open-wallet.test/status/$name") }, env.now,
+        )
+        return engine.recordCommittedBatch("tx-$name", PidConfiguration.SD_JWT, "nonce-$name", instances)
+    }
+    val first = committed("one")
+    committed("two")
+    val third = committed("three")
+    check(engine.trackedBatchCount() == 2) { "tracked batches exceeded the bound" }
+    check(runCatching { engine.statusReferencesForBatch(first.batchId) }.exceptionOrNull() is ProtocolFailure) {
+        "oldest committed batch must be retired from the bounded index"
+    }
+    check(engine.statusReferencesForBatch(third.batchId).size == 2)
+    val refused = runCatching {
+        engine.issueBatch(
+            env.record,
+            PidBatchRequest(
+                transactionId = "tx-engine-only",
+                format = PidConfiguration.SD_JWT,
+                holderPublicKeys = List(2) { generateP256KeyPair().public as ECPublicKey },
+                wiaThumbprint = PublicJwk.fromKey(generateP256KeyPair().public).thumbprint(),
+                dpopThumbprint = PublicJwk.fromKey(generateP256KeyPair().public).thumbprint(),
+                nonce = "nonce-engine-only",
+            ),
+        )
+    }.exceptionOrNull() as? ProtocolFailure
+    check(refused?.reason == FailureReason.NONCE_CAPACITY) { "engine-only issuance at tracking capacity must fail closed" }
 }
 
 private fun testBatchPidNegativeRejectionsAndRevocation() {
@@ -960,6 +1079,13 @@ private fun testBatchPidHttpEndpointLoopback() {
             return send("POST", "/openid4vci/$targetRunId/pid-batch-credential", body, effectiveHeaders)
         }
 
+        // Batch issuance extends an activated pair only; model the completed pair-activation step.
+        fun activatePair(token: String) {
+            val tx = store.findByAccessToken(token)!!
+            tx.state = PairState.ACTIVE
+            store.save(tx)
+        }
+
         // Helper to mint a fresh authorized access token for negative tests that need a clean transaction
         fun mintFreshAuthorization(): Pair<String, String> {
             val freshWiaKey = generateP256KeyPair()
@@ -1049,8 +1175,41 @@ private fun testBatchPidHttpEndpointLoopback() {
                 ),
             )
             check(tRes.statusCode() == 200)
-            return JSON.readTree(tRes.body())["access_token"].asString() to freshWia
+            val freshToken = JSON.readTree(tRes.body())["access_token"].asString()
+            activatePair(freshToken)
+            return freshToken to freshWia
         }
+
+        // M5: a pair that has only reached READY_TO_ISSUE (token issued, pair not yet atomically activated)
+        // MUST NOT mint batch instances on /pid-batch-credential.
+        check(store.findByAccessToken(accessToken)!!.state == PairState.READY_TO_ISSUE)
+        val readyRes = postBatch(body = batchProofsPayload("bgow_pid_mdoc", fetchNonce(), List(2) { generateP256KeyPair() }))
+        check(readyRes.statusCode() in 400..499) {
+            "READY_TO_ISSUE pair minted a batch: ${readyRes.statusCode()} ${String(readyRes.body())}"
+        }
+        store.findByAccessToken(accessToken)!!.let { tx ->
+            check(tx.state == PairState.READY_TO_ISSUE && tx.batchIssuedFormats.isEmpty() && tx.usedTargetKeys.isEmpty()) {
+                "READY_TO_ISSUE batch refusal changed the pair: ${tx.state} ${tx.batchIssuedFormats}"
+            }
+        }
+        val readyFailure = try {
+            service.issueBatchCredential(
+                BatchCredentialCommand(
+                    runId = runId,
+                    endpoint = batchEndpoint,
+                    accessToken = accessToken,
+                    dpop = dpop(batchEndpoint, accessToken),
+                    clientAttestation = wia,
+                    configuration = PidConfiguration.SD_JWT,
+                    proofs = listOf("unparsed.proof.jwt"),
+                ),
+            )
+            error("READY_TO_ISSUE pair accepted a batch")
+        } catch (failure: ProtocolFailure) {
+            failure
+        }
+        check(readyFailure.reason == FailureReason.PENDING) { "expected PENDING for READY_TO_ISSUE batch, got ${readyFailure.reason}" }
+        activatePair(accessToken)
 
         // 2. Issue batch of 10 single-use mDoc PIDs over HTTP POST with signed proofs.jwt + key_attestation
         val mdocNonce = fetchNonce()
@@ -1356,7 +1515,7 @@ private fun testBatchPidHttpEndpointLoopback() {
             codeChallenge = "toctou-challenge",
             requestUri = "urn:ietf:params:oauth:request_uri:toctou",
             predecessor = null,
-            state = PairState.READY_TO_ISSUE,
+            state = PairState.ACTIVE,
             record = syntheticCanonicalRecord("toctou-rec", now.minusSeconds(30), now.minusSeconds(30), now.plusSeconds(20L * 86400)),
             accessToken = "toctou-access-token",
             accessTokenExpiresAt = now.plusSeconds(600),

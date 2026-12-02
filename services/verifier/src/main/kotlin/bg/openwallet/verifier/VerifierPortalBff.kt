@@ -34,6 +34,8 @@ private val PORTAL_INTENTS = mapOf(
     ),
 )
 
+internal val PORTAL_USE_CASE_IDS: Set<String> get() = PORTAL_INTENTS.keys
+
 internal fun configuredPortalUseCases(): Set<String> =
     System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet()
         ?: setOf(PID_USE_CASE_ID)

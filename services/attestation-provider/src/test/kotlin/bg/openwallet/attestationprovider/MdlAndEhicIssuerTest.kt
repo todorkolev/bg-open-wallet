@@ -54,7 +54,7 @@ internal fun runMdlAndEhicIssuerTests() {
     testMdlAndEhicHttp2EndpointsLoopback()
 }
 
-private data class IssuerCertPair(
+internal data class IssuerCertPair(
     val rootKey: KeyPair,
     val rootCert: X509Certificate,
     val leafKey: KeyPair,
@@ -62,13 +62,13 @@ private data class IssuerCertPair(
     val crl: X509CRL,
 )
 
-private val SAMPLE_PORTRAIT = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02, 0x03, 0x04)
+internal val SAMPLE_PORTRAIT = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02, 0x03, 0x04)
 
-private fun generateEcP256(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+internal fun generateEcP256(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
     initialize(ECGenParameterSpec("secp256r1"))
 }.generateKeyPair()
 
-private fun buildIssuerCertPair(
+internal fun buildIssuerCertPair(
     label: String,
     now: Instant,
     ekuOid: String? = null,
@@ -424,7 +424,7 @@ private fun testOpenId4VciCredentialConfigurationsMetadata() {
     check(metadataJson[EHIC_VCT]["credential_signing_alg_values_supported"][0].asString() == "ES256")
 }
 
-private data class SimpleH2Response(
+internal data class SimpleH2Response(
     val status: Int,
     val headers: Map<String, String>,
     val body: ByteArray,
@@ -432,7 +432,11 @@ private data class SimpleH2Response(
     val alpn: String,
 )
 
-private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
+internal class SimpleH2Client(
+    private val port: Int,
+    rootCert: X509Certificate,
+    private val authority: String = "attest.bg-open-wallet.test",
+) {
     private val sslContext: SSLContext = SSLContext.getInstance("TLSv1.3").apply {
         val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
             load(null, null)
@@ -455,7 +459,7 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
             tls.soTimeout = 5_000
             tls.enabledProtocols = arrayOf("TLSv1.3")
             tls.sslParameters = tls.sslParameters.apply {
-                serverNames = listOf(SNIHostName("attest.bg-open-wallet.test"))
+                serverNames = listOf(SNIHostName(authority.substringBefore(':')))
                 applicationProtocols = arrayOf("h2")
                 endpointIdentificationAlgorithm = "HTTPS"
             }
@@ -471,7 +475,7 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
             val headers = buildList {
                 add(":method" to method)
                 add(":scheme" to "https")
-                add(":authority" to "attest.bg-open-wallet.test")
+                add(":authority" to authority)
                 add(":path" to path)
                 addAll(extraHeaders)
             }
@@ -604,7 +608,7 @@ private class SimpleH2Client(private val port: Int, rootCert: X509Certificate) {
     }
 }
 
-private fun buildAppDocumentSignerMaterial(now: Instant, runId: String): Pair<DocumentSignerMaterial, X509Certificate> {
+internal fun buildAppDocumentSignerMaterial(now: Instant, runId: String): Pair<DocumentSignerMaterial, X509Certificate> {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val activation = now.minusSeconds(3600)
     val teardown = now.plusSeconds(30L * 86400)
@@ -690,7 +694,7 @@ private fun buildAppDocumentSignerMaterial(now: Instant, runId: String): Pair<Do
     ) to iaca
 }
 
-private fun buildAppTlsMaterial(now: Instant): Pair<TlsServerMaterial, X509Certificate> {
+internal fun buildAppTlsMaterial(now: Instant): Pair<TlsServerMaterial, X509Certificate> {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = generateEcP256()
     val edgeKey = generateEcP256()

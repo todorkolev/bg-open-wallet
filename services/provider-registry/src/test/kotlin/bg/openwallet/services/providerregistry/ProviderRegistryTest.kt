@@ -14,7 +14,9 @@ import java.security.KeyPair
 import java.security.interfaces.ECPublicKey
 
 fun main() {
-    val tests = listOf(::registrationAndProjection, ::staleAndReplay, ::approvalBinding, ::policySeparation, ::keyRollover, ::multiMakerPostApprovalLifecycleAndAuthOrder)
+    val tests = listOf(::registrationAndProjection, ::staleAndReplay, ::approvalBinding, ::policySeparation, ::keyRollover, ::multiMakerPostApprovalLifecycleAndAuthOrder,
+        ::providerRegistryLauncherServes, ::providerRegistryLauncherBoundsConcurrency, ::providerRegistryLauncherRefreshDeadline,
+        ::providerRegistryLauncherAdmission, ::providerRegistryLauncherConfigFailsClosed)
     tests.forEach { it(); println("PASS provider registry ${it.name}") }
 }
 

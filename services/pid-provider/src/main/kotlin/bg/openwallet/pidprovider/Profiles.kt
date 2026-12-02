@@ -253,6 +253,9 @@ class SdJwtSignerMaterial(
 
     fun certificateChainDer(): List<ByteArray> = chainBytes.map(ByteArray::copyOf)
 
+    /** The signer leaf's `notAfter`: no credential it signs may outlive it. */
+    internal fun leafNotAfter(): Instant = chain.first().notAfter.toInstant()
+
     private fun parseChain(encoded: List<ByteArray>): List<X509Certificate> {
         val factory = CertificateFactory.getInstance("X.509")
         return encoded.map { value ->
@@ -263,6 +266,9 @@ class SdJwtSignerMaterial(
 }
 
 class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random: SecureRandom = SecureRandom()) {
+    companion object {
+        const val SD_JWT_EXPIRY_GRANULARITY_SECONDS = 86_400L
+    }
 
     fun issue(record: CanonicalPidRecord, targetKey: PublicJwk, status: StatusReference, now: Instant): CredentialBytes {
         val disclosures = JSON.createArrayNode()
@@ -282,7 +288,7 @@ class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random:
         CanonicalPidProfile.clearSdJwtClaims.sorted().forEach { claim -> when (claim) {
             "iss" -> payload.put(claim, CanonicalPidProfile.credentialIssuer)
             "iat", "nbf" -> payload.put(claim, now.epochSecond)
-            "exp" -> payload.put(claim, record.validUntil.epochSecond)
+            "exp" -> payload.put(claim, coarseExpiry(minOf(record.credentialValidUntil, material.leafNotAfter()), now))
             "vct" -> payload.put(claim, CanonicalPidProfile.sdJwt.typeIdentifier)
             "cnf.jwk" -> payload.set("cnf", JSON.createObjectNode().set("jwk", targetKey.canonicalNode()))
             "status" -> payload.set(claim, JSON.createObjectNode().set("status_list",
@@ -306,6 +312,16 @@ class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random:
             .put("typ", CanonicalPidProfile.sdJwt.format).set("x5c", x5c)
         val compact = Jose.sign(header, payload, material.keyPair, material.logicalKeyId) + "~" + disclosures.joinToString("~") { it.asString() } + "~"
         return CredentialBytes(compact.toByteArray(Charsets.US_ASCII))
+    }
+
+    /**
+     * `exp` rounded down to a UTC day boundary, never past the record's credential validity nor the signer
+     * certificate's `notAfter`, unless that would precede `iat`.
+     */
+    private fun coarseExpiry(validUntil: Instant, issuedAt: Instant): Long {
+        val exact = validUntil.epochSecond
+        val coarse = exact - Math.floorMod(exact, SD_JWT_EXPIRY_GRANULARITY_SECONDS)
+        return if (coarse > issuedAt.epochSecond) coarse else exact
     }
 
     private fun addValue(target: ArrayNode, type: String, value: Any) {

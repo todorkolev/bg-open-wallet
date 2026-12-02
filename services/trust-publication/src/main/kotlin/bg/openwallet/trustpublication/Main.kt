@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.RequestPredicates.GET
 import org.springframework.web.reactive.function.server.RequestPredicates.path
 import java.net.InetAddress
 import java.time.Clock
@@ -72,6 +73,17 @@ class TrustPublicationConfiguration {
             .andRoute(path(profile.trustedTime.chainPagePathTemplate), handler::timeChain)
             .andRoute(path(profile.trustedTime.successorsPagePathTemplate), handler::timeSuccessors)
             .andRoute(path(profile.refreshPathTemplate), handler::refresh)
+
+    /** B-H2: read-only EU LOTL / member-state TSL endpoints; they answer 503 until configured. */
+    @Bean fun euTrustListService(environment: Environment): EuTrustListService =
+        EuTrustListService(EuTrustListSettings.fromProperties(environment::getProperty), EuTrustChainResolver.httpsFetcher())
+
+    @Bean fun euTrustListRoutes(service: EuTrustListService): RouterFunction<ServerResponse> {
+        val handler = EuTrustListHttpHandler(service)
+        return RouterFunctions.route(GET("/v1/trust/eu-lotl"), handler::euLotl)
+            .andRoute(GET("/v1/trust/bg-tsl"), handler::bgTsl)
+            .andRoute(GET("/v1/trust/lote/{territory}"), handler::lote)
+    }
 
     @Bean fun transportBinding(profile: CanonicalTrustProfile, environment: Environment): SmartInitializingSingleton = SmartInitializingSingleton {
         require(profile.retrievalOrigin.scheme == "https" && profile.retrievalTransport == "TLS_1_3_NORMAL_HOSTNAME_VALIDATION")

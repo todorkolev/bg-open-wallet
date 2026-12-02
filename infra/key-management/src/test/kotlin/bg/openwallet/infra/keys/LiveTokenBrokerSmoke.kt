@@ -37,7 +37,7 @@ fun main(args: Array<String>) {
     val approver = TestOperatorApprover()
     Pkcs11KeyBroker(catalogue, domain, token, root,
         if (domain == "wallet-data") nonceCollisionRandom else SecureRandom(),
-        Instant::now, lifecycleNow::get, operatorApprovalKeys = approver.publicKeys).use { broker ->
+        Instant::now, lifecycleNow::get, operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = approver.roles).use { broker ->
             broker.provisionStaticCatalogue()
             when (domain) {
                 "workload-identity" -> {

@@ -1,0 +1,202 @@
+# bg-open-wallet Helm chart
+
+Deploys the BGOW backend services onto the Terraform-provisioned EKS cluster
+(`infra/deploy/terraform`). Images are digest-pinned (`linux/amd64`), and every pod runs
+under PodSecurity Admission `restricted`. Each pod has a SPIFFE workload identity, a
+default-deny NetworkPolicy and a hardware PKCS#11 HSM (SoftHSM is rejected at render
+time).
+
+```sh
+helm upgrade --install bgow infra/deploy/helm/bg-open-wallet -n bg-open-wallet \
+  -f infra/deploy/helm/bg-open-wallet/values-production.yaml \
+  -f release-image-digests.yaml -f terraform-outputs.yaml
+```
+
+Rendering **fails closed** in each of these cases:
+
+- A digest is missing, or a placeholder digest is used in production.
+- A Terraform-derived value is empty (`values-production.yaml` header).
+- A not-production-ready service is enabled in production.
+- A StatefulSet has more than one replica, or has an HPA.
+- An HSM or PostgreSQL egress allowlist is empty.
+- The PodSecurity labels are not `restricted` in production.
+
+## Namespace and PodSecurity Admission
+
+`templates/namespace.yaml` renders the release Namespace. It carries
+`pod-security.kubernetes.io/{enforce,audit,warn}` labels from `global.podSecurity`, plus
+their `-version` labels (`v1.33` in production). Production requires
+`global.namespace.create: true` and `restricted` for all three modes.
+
+Helm stores its release record in the namespace before it creates resources, and
+`--create-namespace` creates a namespace this chart cannot adopt. On the **first** install,
+therefore, pre-create the namespace and mark it for adoption:
+
+```sh
+kubectl create namespace bg-open-wallet
+kubectl label namespace bg-open-wallet app.kubernetes.io/managed-by=Helm
+kubectl annotate namespace bg-open-wallet meta.helm.sh/release-name=bgow meta.helm.sh/release-namespace=bg-open-wallet
+```
+
+After that, Helm owns the PSA labels. The Namespace and the StorageClass are annotated
+`helm.sh/resource-policy: keep`, so an uninstall never deletes workload state.
+
+## Runtime environment contract
+
+Each service receives only the variables its real `main` reads:
+
+| Source | Rendered as |
+| --- | --- |
+| `services.<svc>.env` (map) | literal `env` entries; values pass through `tpl` (e.g. `{{ include "bg-open-wallet.fullname" . }}`) |
+| `services.<svc>.database` | the service's own JDBC/R2DBC URL variable names (`verify-full`, CA at `/etc/bgow/postgres-ca/ca.crt`); user and password come via `secretKeyRef` from `<fullname>-<svc>-pg-cred` (`username`, `password`) |
+| `services.<svc>.requiredEnv` (list) | `envFrom` the pre-provisioned Secret `<fullname>-<svc>-env`. It must contain every listed key, and is created by the release/secret pipeline, never in values. The list is also published as the pod annotation `bgow.eudi.bg/required-env` |
+| `services.<svc>.extraEnv` / `envFrom` | appended verbatim (`EnvVar` / `EnvFromSource` lists) |
+| `services.<svc>.tls.enabled` | Secret `<fullname>-<svc>-tls` (`tls.crt`, `tls.key`, `ca.crt`) mounted at `/etc/bgow/tls` |
+| `services.<svc>.secretMounts` | additional read-only Secret mounts (e.g. the transparency to witness mTLS client) |
+| `services.<svc>.extraEgress` | extra NetworkPolicy egress rules (e.g. the signer endpoints below) |
+| `services.<svc>.trustedProxyCidrsEnv` | the service's own variable (e.g. `BGOW_WP_TRUSTED_PROXY_CIDRS`, `BGOW_PID_TRUSTED_PROXY_CIDRS`) set to `global.ingress.trustedProxyCidrs` joined with `,`. Rendering fails when the service is exposed and the list is empty; `/0` is refused in production |
+
+Platform variables are always set:
+
+- `BGOW_ENVIRONMENT`, `BGOW_SERVICE_NAME`, `TZ` and `SPIFFE_ENDPOINT_SOCKET`/`SPIFFE_TRUST_DOMAIN`.
+- For HSM services only: `BGOW_HSM_*` (provider, cluster, SunPKCS11 config paths, PIN file).
+
+## Service readiness and signing custody
+
+| Service | Production | Workload | Signer / key custody |
+| --- | --- | --- | --- |
+| wallet-provider | **pending** | Deployment + HPA | OPS-KEYS (`BGOW_WP_OPS_KEYS_URL` -> the `ops-keys` Service, egress allowed on 8443); no HSM access. Pending: the current main calls an HTTP `/v1/sign` API, while `ops-keys` serves only the `BrokerMain` mutual-TLS binary RPC; and `ops-keys` itself is pending |
+| ops-keys | **pending** | **StatefulSet (1)** | the `BrokerMain` PKCS#11 broker; the only crypto user of the WUA/KA signer key domain (`hsm-slots.yaml` slot 2); mutual-TLS broker RPC on 8443, ingress only from wallet-provider, status-service and attestation-provider. Pending: see the prerequisites below |
+| trust-publication | ready | Deployment + HPA | none at runtime (verified read-only archive); publication signing is offline |
+| operator-portal, selfcare-portal | ready | Deployment + HPA | none |
+| rp-registry | ready | **StatefulSet (1)** | remote HTTPS projection signer (`BGOW_RPREG_PROJECTION_SIGN_URI`) |
+| transparency-service | ready | **StatefulSet (1)** | none in the current main (forwards releases to the witness over mTLS); not exposed through the shared ingress (see below) |
+| witness-service | ready | **StatefulSet (1)** | none in the current main; bound to the **independent witness HSM cluster** |
+| pid-provider | **pending** | Deployment | issuer keys arrive as raw PKCS#8/DER env material, not HSM/OPS-KEYS custody |
+| attestation-provider | **pending** | Deployment | listener binds loopback only; edge TLS comes from inline DER env |
+| status-service | **pending** | Deployment | `ProductionStatusRuntime.load()` refuses to compose a production runtime |
+| validation-service, verifier, catalogue, provider-registry, wallet-unit-services, incident-orchestration | **pending** | n/a | no deployable service main in the current tree |
+
+`ops-keys` and `wallet-provider` are `productionReady: false` (and `enabled: false` in
+`values-production.yaml`) until every one of these prerequisites holds:
+
+1. **Broker RPC client alignment**: wallet-provider (and the other callers) speak the
+   mutual-TLS binary broker RPC on 8443 instead of the HTTP `/v1/sign` API.
+2. **`bootstrap-retired` init step**: normal mode refuses to start unless
+   `<BGOW_BROKER_STATE_DIR>/bootstrap-retired` exists (written once the first live SPIRE SVID
+   is issued); the chart has no init step or ceremony hook that produces it yet.
+3. **SPIFFE ID layout alignment**: the broker requires `spiffe://<td>/ops-keys` for itself and
+   `spiffe://<td>/<owner>` for callers, while SPIRE and `hsm-slots.yaml` use
+   `spiffe://<td>/ns/<ns>/sa/<sa>`.
+4. **Automated SVID rotation**: the broker TLS keystore (`BGOW_TLS_KEYSTORE`) must be rotated
+   automatically with X.509-SVIDs of less than 24 h lifetime.
+
+The OPS-KEYS PKCS#11 broker (`infra/key-management`, `BrokerMain`, service `ops-keys`) is the
+only process that holds HSM sessions for the OPS-KEYS catalogue. It authenticates callers by
+SPIFFE X.509-SVID. Operator approvals are four-eyes, role-pinned per subject (`MAKER`,
+`CHECKER`, `KEY_CUSTODIAN`) in the approval-keys file; the broker refuses to start when a
+pinned key has no role pin. Status reads (op 8) are limited to the key's owner identity or the
+run manager. Its deployment configuration:
+
+- `BGOW_PKCS11_LIBRARY` (the certified `global.hsm.libraryPath`), `BGOW_PKCS11_LIBRARY_SHA256`,
+  `BGOW_PKCS11_SLOT` and `BGOW_PKCS11_TOKEN_LABEL` select the module and token. The pinned
+  SoftHSM module is the default only when `BGOW_ENVIRONMENT != production` and
+  `BGOW_HSM_FORBID_SOFTHSM` is not `true`. Production, or `BGOW_HSM_FORBID_SOFTHSM=true` (which
+  the chart renders on every HSM pod), refuses an absent library and any SoftHSM module; a
+  value other than `true`/`false` refuses the start.
+- `BGOW_SPIFFE_TRUST_DOMAIN` (`global.spire.trustDomain`) is required in production.
+- Mounted secrets (`<fullname>-ops-keys-broker`, the HSM PIN) may be mode `0400`, `0440` or
+  `0600`, including the Kubernetes atomic-writer symlink layout.
+- Every broker RPC has a 30 s total deadline (in addition to the per-read timeout).
+
+### Transparency log public read path
+
+transparency-service requires mutual TLS on every connection, so it is not routed through
+the shared ingress (`ingress.exposed: false`). To serve the log publicly, run a dedicated
+read-only edge proxy that:
+
+1. terminates public TLS 1.3 with its own certificate;
+2. authenticates to transparency-service with its own mTLS client certificate, whose SAN is
+   listed in `BGOW_TLS_ALLOWED_CLIENT_SANS`;
+3. forwards only `GET` requests for checkpoints, tiles and entries, and rejects `POST /release`
+   and every other method or path.
+
+Allow the proxy with `allowedIngressServices` (in-namespace) or an `extraEgress`/ingress rule
+scoped to its pods.
+
+Pending services are `enabled: false` in production, and `productionReady: false` makes
+rendering fail if one is enabled there. Staging may enable them for integration work.
+
+## Single-writer StatefulSets
+
+transparency-service, witness-service, rp-registry and ops-keys keep append-only logs,
+archives, registry or key-lifecycle state on a local filesystem. They render as a StatefulSet with these properties:
+
+- `replicas: 1`, `OrderedReady`, and a governing headless Service `<svc>-headless`.
+- No HPA and no PDB.
+- A `volumeClaimTemplates` entry `data` (RWO), from the StorageClass
+  `global.persistence.storageClassName`, mounted at `persistence.mountPath`.
+- `persistentVolumeClaimRetentionPolicy: Retain`.
+
+The StorageClass (`templates/storageclass.yaml`) uses the EBS CSI driver (`gp3`,
+`encrypted: "true"`, `Retain`, `WaitForFirstConsumer`). In production it uses the
+customer-managed KMS key from `terraform output kubernetes_pv_kms_key_arn`. Never scale
+these services horizontally: a second writer would fork the log.
+
+## HSM model
+
+`global.hsm.provider` selects the slot model. It is reconciled with
+`infra/deploy/hsm/hsm-slots.yaml`:
+
+- **`cloudhsm`** (AWS CloudHSM v2, the Terraform default). Each cluster exposes one slot, so
+  every SunPKCS11 config uses `slotListIndex = 0`. Isolation comes from a per-service Crypto
+  User: the `<fullname>-<svc>-hsm-pin` Secret holds `<cu>:<password>`.
+  - The chart renders the SDK 5 `cloudhsm-pkcs11.cfg` from `global.hsm.endpoints` for the main
+    cluster, or from `global.hsm.witness.endpoints` for witness-service.
+  - witness-service must use `hsmCluster: witness`, and no other service may. Its egress is
+    limited to `global.hsm.witness.clusterCidrs`: the witness ENI `/32`s in production.
+- **`partitioned`** (Luna/Utimaco/Entrust). `slotListIndex = hsmSlots[].slotIndex`, which
+  must be in `0..8`, and one partition cannot map to two slot names.
+
+The vendor PKCS#11 client is **not** read from a shared volume. An initContainer runs from
+the digest-pinned `global.hsm.client.image` and copies `client.installRoot` into a
+memory-backed `emptyDir`. The service mounts that copy read-only at the same path. Runtime
+configurations never enable `CKM_EC_KEY_PAIR_GEN`: keys are generated only in the key
+ceremony.
+
+## Ingress: Gateway API migration (ingress-nginx end of life)
+
+The community ingress-nginx controller is retired upstream; best-effort maintenance ended
+in March 2026. While it is still in use:
+
+- `templates/ingress.yaml` renders `networking.k8s.io/v1` Ingress objects, with
+  `backend-protocol: HTTPS` for services that terminate TLS in-process.
+- The chart no longer edits the shared controller ConfigMap by default
+  (`global.ingress.manageControllerConfigMap: false`). Enable that only for a controller this
+  release owns exclusively.
+
+Migration path:
+
+1. Install a Gateway API implementation and a `Gateway` with a TLS 1.3-only HTTPS listener:
+   by default `bgow-gateway/bgow-gateway`, section `https`.
+2. Point `global.networkPolicy.ingressControllerNamespace` and
+   `global.networkPolicy.ingressControllerPodSelector` at the gateway's proxy pods.
+3. Set `global.ingress.gatewayApi.enabled: true`. The chart then renders
+   `gateway.networking.k8s.io/v1` HTTPRoutes (with HSTS and security headers) instead of
+   Ingress objects.
+4. Services with `ingress.backendProtocol: HTTPS` additionally need a `BackendTLSPolicy` on
+   the chosen implementation.
+
+## Networking
+
+- A default-deny NetworkPolicy, plus one policy per service: ingress from the
+  ingress/gateway pods, monitoring and declared callers; egress to DNS, declared services,
+  PostgreSQL CIDRs, the service's HSM cluster CIDRs and ports, optional external HTTPS, and
+  `extraEgress`.
+- Enforcement needs the VPC CNI network policy agent. Terraform installs the managed
+  `vpc-cni` add-on with `enableNetworkPolicy=true`, in `standard` enforcing mode until
+  `platform_network_policies_installed = true` switches it to `strict`.
+- Before `strict` is enabled, apply `infra/deploy/k8s/platform-network-policies.yaml`
+  (CoreDNS, EBS CSI, ingress-nginx, SPIRE, cert-manager and Prometheus). The two-step
+  procedure is in `infra/deploy/README.md`; install this chart after the second step.
+- Pods select `kubernetes.io/arch: amd64` nodes (`m7i.xlarge`, `AL2023_x86_64_STANDARD`).

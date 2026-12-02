@@ -68,6 +68,11 @@ func BuildServerTLSConfig(listenAddr string, cfg ServerTLSConfig) (*tls.Config, 
 		}
 		allowedSet[san] = struct{}{}
 	}
+	// Fail closed: a non-loopback mTLS listener must pin the exact client identities it accepts.
+	// Accepting any certificate chained to the client CA would admit every workload issued by that CA.
+	if len(allowedSet) == 0 && !isLoopbackListenAddr(listenAddr) {
+		return nil, errors.New("BGOW_TLS_ALLOWED_CLIENT_SANS must be non-empty for a non-loopback TLS listener")
+	}
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},

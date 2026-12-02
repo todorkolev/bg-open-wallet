@@ -52,38 +52,65 @@ internal data class AttestationConfiguration(
     val mdlSigner: ExtendedDocumentSignerMaterial? = null,
     val ehicSigner: ExtendedDocumentSignerMaterial? = null,
     val extendedRecordProvider: AuthoritativeExtendedRecordProvider = UnavailableAuthoritativeExtendedRecordProvider,
-    val statusBaseUri: String = DEFAULT_STATUS_BASE_URI,
+    /** Origin of the extended status lists; `null` means `https://<authority>` (served by this ingress). */
+    val statusBaseUri: String? = null,
+    /** Public authority (TLS SNI host and HTTP/2 `:authority`), `host` or `host:port`. */
+    val authority: String = DEFAULT_ATTESTATION_AUTHORITY,
+    /** Dedicated status list signer; when `null` each list is signed by its credential type's document signer. */
+    val extendedStatusSigner: ExtendedStatusSigner? = null,
+    /** Durable extended status allocation file; `null` means `<statePath>.extended-status` next to the state file. */
+    val extendedStatusPath: Path? = null,
+    /** Which peers are the real client for the per-source nonce cap. */
+    val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
+    /** Live nonces one direct client may hold. */
+    val maxNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
 )
+
+private val AUTHORITY_PATTERN = Regex(
+    "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:([1-9][0-9]{0,4}))?$",
+)
+
+/** Validates a public `host` / `host:port` authority (DNS name only, lower case, no IP literals or credentials). */
+internal fun requireAuthority(value: String): String {
+    val match = AUTHORITY_PATTERN.matchEntire(value) ?: throw IllegalArgumentException("authority must be a lower-case DNS host[:port]")
+    require(value.length <= 253 + 6) { "authority is too long" }
+    match.groupValues[5].takeIf(String::isNotEmpty)?.let { port ->
+        require(port.toInt() in 1..65_535) { "authority port must be within 1..65535" }
+    }
+    require(!value.substringBefore(':').all { it.isDigit() || it == '.' }) { "authority must not be an IP literal" }
+    return value
+}
 
 /** The production inner application composition used by the entry point and protocol tests. */
 internal class AttestationApplication private constructor(
     val service: AttestationService,
-    mdlSigner: ExtendedDocumentSignerMaterial?,
-    ehicSigner: ExtendedDocumentSignerMaterial?,
-    extendedRecordProvider: AuthoritativeExtendedRecordProvider,
-    statusBaseUri: String,
-    clock: Clock,
-    teardown: Instant,
+    private val extended: ExtendedIssuanceRuntime,
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
     onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
+    nonceSources: NonceSourcePolicy,
 ) : AutoCloseable {
     private val ingress = AttestationH2Ingress(
         service = service,
-        mdlSigner = mdlSigner,
-        ehicSigner = ehicSigner,
-        extendedRecordProvider = extendedRecordProvider,
-        statusBaseUri = statusBaseUri,
-        clock = clock,
-        teardown = teardown,
+        extended = extended,
         tlsMaterial = tlsMaterial,
         bindAddress = bindAddress,
         port = port,
         onResponseRelease = onResponseRelease,
+        nonceSources = nonceSources,
     )
     val localPort: Int get() = ingress.localPort
     override fun close() = ingress.close()
+
+    /** The issuer identifier used for extended endpoints, EHIC `iss` and the proof audience. */
+    val extendedIssuerIdentifier: String get() = extended.issuerIdentifier
+
+    /**
+     * Revokes an issued mDL / EHIC credential by its embedded status reference (`status_list.uri`, `status_list.idx`).
+     * The change is durably persisted before it is published. Returns false for an unknown reference.
+     */
+    fun revokeExtendedStatus(uri: String, index: Int): Boolean = extended.allocator.revoke(uri, index)
 
     companion object {
         fun start(
@@ -112,12 +139,46 @@ internal class AttestationApplication private constructor(
                 }
             }
             val runId = CanonicalAttestationProfile.requireRunId(configuration.runId)
+            val authority = requireAuthority(configuration.authority)
+            val issuerIdentifier = "https://$authority"
+            val statusBaseUri = requireStatusBaseUri(configuration.statusBaseUri ?: issuerIdentifier)
+            configuration.extendedStatusSigner?.let { statusSigner ->
+                require(!statusSigner.keyPair.public.encoded.contentEquals(poaPub)) {
+                    "extended status signer key must be distinct from PoA document signer key"
+                }
+            }
+            val statusPath = configuration.extendedStatusPath
+                ?: configuration.statePath.resolveSibling("${configuration.statePath.fileName}.extended-status")
+            val allocator = ExtendedCredentialStatusAllocator(
+                runId = runId,
+                statusBaseUri = statusBaseUri,
+                clock = configuration.clock,
+                persistence = FileExtendedStatusStore(statusPath, runId, statusBaseUri),
+            )
+            val documentSigners = buildMap {
+                configuration.mdlSigner?.let { put(ExtendedCredentialKind.MDL, it) }
+                configuration.ehicSigner?.let { put(ExtendedCredentialKind.EHIC, it) }
+            }
+            val extended = ExtendedIssuanceRuntime(
+                authority = authority,
+                statusAuthority = URI(statusBaseUri).rawAuthority,
+                issuerIdentifier = issuerIdentifier,
+                signers = documentSigners,
+                recordProvider = configuration.extendedRecordProvider,
+                allocator = allocator,
+                publisher = ExtendedStatusListPublisher(
+                    runId, issuerIdentifier, allocator, configuration.clock, configuration.teardown,
+                    configuration.extendedStatusSigner, documentSigners,
+                ),
+                clock = configuration.clock,
+                teardown = configuration.teardown,
+            )
             val service = AttestationService(
                 runId, configuration.clock, configuration.teardown,
                 configuration.grantSigner, configuration.accessTokenSigner, configuration.walletAuthority,
                 configuration.statusEvidenceKey, configuration.pidTerminalizationKey, configuration.walletTerminalizationKey,
                 ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock),
-                AttestationStateStore(configuration.statePath, configuration.clock),
+                AttestationStateStore(configuration.statePath, configuration.clock, maxLiveNoncesPerSource = configuration.maxNoncesPerSource),
                 configuration.statusLifecycle, configuration.terminalizer,
                 admittedKaSignerSpkiSha256 = configuration.admittedKaSignerSpkiSha256,
                 upstreamStatusResolver = configuration.upstreamStatusResolver,
@@ -125,16 +186,12 @@ internal class AttestationApplication private constructor(
             )
             return AttestationApplication(
                 service = service,
-                mdlSigner = configuration.mdlSigner,
-                ehicSigner = configuration.ehicSigner,
-                extendedRecordProvider = configuration.extendedRecordProvider,
-                statusBaseUri = configuration.statusBaseUri,
-                clock = configuration.clock,
-                teardown = configuration.teardown,
+                extended = extended,
                 tlsMaterial = tlsMaterial,
                 bindAddress = bindAddress,
                 port = port,
                 onResponseRelease = onResponseRelease,
+                nonceSources = configuration.nonceSources,
             )
         }
     }
@@ -151,6 +208,30 @@ private const val MAX_EXTENDED_DATA_FRAMES = 16
 private val EXTENDED_CONFIG_PATH = Regex("^/openid4vci/([^/?#]+)/extended-credential-configurations$")
 private val EXTENDED_MDL_PATH = Regex("^/openid4vci/([^/?#]+)/mdl-credential$")
 private val EXTENDED_EHIC_PATH = Regex("^/openid4vci/([^/?#]+)/ehic-credential$")
+private val EXTENDED_STATUS_PATH = Regex("^/status/([^/?#]+)/extended/([^/?#]+)/([^/?#]+)$")
+
+/** Composition of the extended (mDL / EHIC) issuance dependencies shared by the application and its ingress. */
+private class ExtendedIssuanceRuntime(
+    val authority: String,
+    val statusAuthority: String,
+    val issuerIdentifier: String,
+    val signers: Map<ExtendedCredentialKind, ExtendedDocumentSignerMaterial>,
+    val recordProvider: AuthoritativeExtendedRecordProvider,
+    val allocator: ExtendedCredentialStatusAllocator,
+    val publisher: ExtendedStatusListPublisher,
+    val clock: Clock,
+    val teardown: Instant,
+) {
+    val sniHosts: Set<String> = setOf(authority.substringBefore(':'), statusAuthority.substringBefore(':'))
+}
+
+/** Everything an extended issuance needs, resolved before any single-use request material is consumed. */
+private class PreparedExtendedIssuance<R>(
+    val signer: ExtendedDocumentSignerMaterial,
+    val signerCertificate: X509Certificate,
+    val record: R,
+    val issuedAt: Instant,
+)
 
 private data class AppHeader(val name: String, val value: String)
 private data class AppRawRequest(val headers: List<AppHeader>, val body: ByteArray, val completedAtNanos: Long) {
@@ -171,12 +252,7 @@ private class AppRequestWireFailure(
  */
 private class AttestationH2Ingress(
     private val service: AttestationService,
-    private val mdlSigner: ExtendedDocumentSignerMaterial?,
-    private val ehicSigner: ExtendedDocumentSignerMaterial?,
-    private val extendedRecordProvider: AuthoritativeExtendedRecordProvider,
-    statusBaseUri: String,
-    private val clock: Clock,
-    private val teardown: Instant,
+    private val extended: ExtendedIssuanceRuntime,
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
@@ -184,12 +260,9 @@ private class AttestationH2Ingress(
     private val exchangeTimeout: Duration = Duration.ofSeconds(30),
     maxConcurrentExchanges: Int = 32,
     private val onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
+    private val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
 ) : AutoCloseable {
-    private val statusAllocator = ExtendedCredentialStatusAllocator(
-        runId = service.runId(),
-        random = random,
-        statusBaseUri = statusBaseUri,
-    )
+    private val authority = extended.authority
     private val tlsSockets = appTlsContext(tlsMaterial).socketFactory
     private val server = ServerSocket(port, 50, bindAddress)
     private val running = AtomicBoolean(true)
@@ -242,6 +315,7 @@ private class AttestationH2Ingress(
     }
 
     private fun handle(socket: Socket, deadline: Long) {
+        val nonceSource = nonceSources.source(socket.inetAddress)
         requireExchangeTime(deadline)
         val layered = tlsSockets.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
         layered.use { tls ->
@@ -255,7 +329,7 @@ private class AttestationH2Ingress(
             tls.soTimeout = 5_000
             tls.startHandshake()
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
-            if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
+            if (tls.applicationProtocol != "h2" || sni?.asciiName !in extended.sniHosts || tls.session.protocol != "TLSv1.3") return
             tls.soTimeout = 0
             tls.tcpNoDelay = true
             val input = BufferedInputStream(tls.getInputStream())
@@ -264,7 +338,7 @@ private class AttestationH2Ingress(
             try {
                 try {
                     val request = readRequest(flow)
-                    flow.writeResponse(route(request, deadline), request.completedAtNanos)
+                    flow.writeResponse(route(request, deadline, nonceSource), request.completedAtNanos)
                 } catch (failure: AppRequestWireFailure) {
                     val response = when {
                         failure.extendedBadRequest -> jsonError(400, "wrong_body")
@@ -382,11 +456,11 @@ private class AttestationH2Ingress(
         }
     }
 
-    private fun route(request: AppRawRequest, deadline: Long): AppWireResponse {
+    private fun route(request: AppRawRequest, deadline: Long, nonceSource: String? = null): AppWireResponse {
         val path = request.value(":path") ?: return generic(404)
         if (path == "/.well-known/openid-credential-issuer") {
             if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-                request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()
+                request.value(":authority") != authority || request.body.isNotEmpty()
             ) {
                 return generic(404)
             }
@@ -400,7 +474,7 @@ private class AttestationH2Ingress(
                 false,
             )
         }
-        if (path == URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true)
+        if (path == URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true, nonceSource = nonceSource)
         if (path == URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
 
         EXTENDED_CONFIG_PATH.matchEntire(path)?.let { match ->
@@ -412,12 +486,67 @@ private class AttestationH2Ingress(
         EXTENDED_EHIC_PATH.matchEntire(path)?.let { match ->
             return handleEhicIssuance(request, match.groupValues[1])
         }
+        EXTENDED_STATUS_PATH.matchEntire(path)?.let { match ->
+            return handleExtendedStatusList(request, match.groupValues[1], match.groupValues[2], match.groupValues[3])
+        }
         return generic(404)
+    }
+
+    /** `GET /status/{runId}/extended/{credentialType}/{listId}`: a signed `statuslist+jwt` for an mDL / EHIC list. */
+    private fun handleExtendedStatusList(request: AppRawRequest, pathRunId: String, statusType: String, listId: String): AppWireResponse {
+        if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
+            request.value(":authority") !in setOf(authority, extended.statusAuthority) || request.body.isNotEmpty()
+        ) {
+            return generic(404)
+        }
+        val kind = ExtendedCredentialKind.fromStatusType(statusType)
+        if (pathRunId != service.runId() || kind == null || !extended.allocator.isKnownList(listId)) return generic(404)
+        val token = try {
+            extended.publisher.publish(kind, listId)
+        } catch (failure: ProtocolFailure) {
+            return when (failure.reason) {
+                FailureReason.EXPIRED -> jsonError(410, "expired")
+                else -> jsonError(503, "signer_unavailable")
+            }
+        }
+        val bytes = token.toByteArray(StandardCharsets.US_ASCII)
+        return AppWireResponse(
+            200,
+            listOf(
+                AppHeader("content-type", "application/statuslist+jwt"),
+                AppHeader("content-length", bytes.size.toString()),
+                AppHeader("cache-control", "public, max-age=60"),
+            ),
+            bytes,
+            false,
+        )
+    }
+
+    /**
+     * Issuance preconditions evaluated after authentication but BEFORE the c_nonce and DPoP `jti` are consumed:
+     * live window, document signer chain/CRL validity, status list signer availability, status capacity and the
+     * authoritative record. Any failure leaves the wallet's single-use material intact.
+     */
+    private fun <R : Any> prepareExtendedIssuance(kind: ExtendedCredentialKind, resolve: () -> R?): PreparedExtendedIssuance<R> {
+        val now = extended.clock.instant()
+        if (!now.isBefore(extended.teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val signer = extended.signers[kind] ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val certificate = signer.validateAt(now)
+        extended.publisher.requireAvailable(kind, now)
+        extended.allocator.requireCapacity(kind.statusType)
+        val record = try {
+            resolve()
+        } catch (_: ExtendedRecordSourceUnavailable) {
+            throw ExtendedIssuanceRefusal(503, "record_source_unavailable")
+        } catch (_: IllegalArgumentException) {
+            throw ExtendedIssuanceRefusal(503, "record_source_unavailable")
+        } ?: throw ExtendedIssuanceRefusal(403, "credential_record_not_found")
+        return PreparedExtendedIssuance(signer, certificate, record, now)
     }
 
     private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-            request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()
+            request.value(":authority") != authority || request.body.isNotEmpty()
         ) {
             return jsonError(400, "wrong_header")
         }
@@ -427,6 +556,7 @@ private class AttestationH2Ingress(
         val payload = Jcs.encode(
             MdlAndEhicIssuer.extendedCredentialConfigurationsMetadata(
                 runId = service.runId(),
+                issuerIdentifier = extended.issuerIdentifier,
                 acceptedAssurances = service.minimumKeyAssurance().acceptedWireValues(),
             ),
         )
@@ -442,32 +572,42 @@ private class AttestationH2Ingress(
         )
     }
 
+    private fun allocateExtendedStatus(
+        kind: ExtendedCredentialKind,
+        subject: AttestationService.ExtendedIssuanceSubject,
+        signer: ExtendedDocumentSignerMaterial,
+    ): StatusReference = extended.allocator.allocate(
+        kind.statusType,
+        minOf(extended.teardown, signer.teardown, subject.kaStatus.expiresAt),
+    )
+
     private fun handleMdlIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
         val (accessToken, dpop) = validateExtendedPostRequest(request, pathRunId)
         val proofCompact = MdlAndEhicIssuer.parseExtendedCredentialProofRequest(request.body, MDL_DOC_TYPE)
-        val endpoint = "${CanonicalAttestationProfile.issuer}/openid4vci/$pathRunId/mdl-credential"
-        val auth = service.authenticateExtendedCredentialRequest(
+        val endpoint = "${extended.issuerIdentifier}/openid4vci/$pathRunId/mdl-credential"
+        val (auth, prepared, statusRef) = service.authenticateExtendedCredentialRequest(
             requestRunId = pathRunId,
             endpoint = endpoint,
             expectedScope = MDL_DOC_TYPE,
             accessTokenCompact = accessToken,
             dpopCompact = dpop,
             proofCompact = proofCompact,
-        )
-        val now = clock.instant()
-        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
-        val signerMaterial = mdlSigner ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
-        val signerCert = signerMaterial.validateAt(now)
-        val record = extendedRecordProvider.resolveMdlRecord(auth.subject, auth.accessTokenJti, service.runId())
-            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val statusRef = statusAllocator.allocate("mdl", minOf(teardown, signerMaterial.teardown, auth.kaStatus.expiresAt))
+            proofAudience = extended.issuerIdentifier,
+            reserve = { subject, ready -> allocateExtendedStatus(ExtendedCredentialKind.MDL, subject, ready.signer) },
+            release = extended.allocator::release,
+        ) { subject ->
+            prepareExtendedIssuance(ExtendedCredentialKind.MDL) {
+                extended.recordProvider.resolveMdlRecord(subject.subject, subject.accessTokenJti, service.runId())
+            }
+        }
+        val signerMaterial = prepared.signer
         val encoded = MdlAndEhicIssuer.issueMdlMdoc(
-            record = record,
+            record = prepared.record,
             holderDeviceKey = auth.holderDeviceKey,
             statusRef = statusRef,
-            issuedAt = now,
+            issuedAt = prepared.issuedAt,
             issuerKey = signerMaterial.keyPair,
-            issuerCert = signerCert,
+            issuerCert = prepared.signerCertificate,
             random = random,
         )
         val responseNode = JSON.createObjectNode()
@@ -481,35 +621,38 @@ private class AttestationH2Ingress(
         jsonOk(responseNode)
     } catch (failure: ProtocolFailure) {
         extendedProtocolError(failure.reason)
+    } catch (refusal: ExtendedIssuanceRefusal) {
+        jsonError(refusal.status, refusal.error)
     }
 
     private fun handleEhicIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse = try {
         val (accessToken, dpop) = validateExtendedPostRequest(request, pathRunId)
         val proofCompact = MdlAndEhicIssuer.parseExtendedCredentialProofRequest(request.body, EHIC_VCT)
-        val endpoint = "${CanonicalAttestationProfile.issuer}/openid4vci/$pathRunId/ehic-credential"
-        val auth = service.authenticateExtendedCredentialRequest(
+        val endpoint = "${extended.issuerIdentifier}/openid4vci/$pathRunId/ehic-credential"
+        val (auth, prepared, statusRef) = service.authenticateExtendedCredentialRequest(
             requestRunId = pathRunId,
             endpoint = endpoint,
             expectedScope = EHIC_VCT,
             accessTokenCompact = accessToken,
             dpopCompact = dpop,
             proofCompact = proofCompact,
-        )
-        val now = clock.instant()
-        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
-        val signerMaterial = ehicSigner ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
-        val signerCert = signerMaterial.validateAt(now)
-        val record = extendedRecordProvider.resolveEhicRecord(auth.subject, auth.accessTokenJti, service.runId())
-            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val statusRef = statusAllocator.allocate("ehic", minOf(teardown, signerMaterial.teardown, auth.kaStatus.expiresAt))
+            proofAudience = extended.issuerIdentifier,
+            reserve = { subject, ready -> allocateExtendedStatus(ExtendedCredentialKind.EHIC, subject, ready.signer) },
+            release = extended.allocator::release,
+        ) { subject ->
+            prepareExtendedIssuance(ExtendedCredentialKind.EHIC) {
+                extended.recordProvider.resolveEhicRecord(subject.subject, subject.accessTokenJti, service.runId())
+            }
+        }
+        val signerMaterial = prepared.signer
         val sdJwt = MdlAndEhicIssuer.issueEhicSdJwt(
-            record = record,
+            record = prepared.record,
             holderDeviceKey = auth.holderDeviceKey,
             statusRef = statusRef,
-            issuedAt = now,
+            issuedAt = prepared.issuedAt,
             issuerKey = signerMaterial.keyPair,
-            issuerCert = signerCert,
-            issuerIdentifier = CanonicalAttestationProfile.issuer,
+            issuerCert = prepared.signerCertificate,
+            issuerIdentifier = extended.issuerIdentifier,
             random = random,
         )
         val responseNode = JSON.createObjectNode()
@@ -523,11 +666,13 @@ private class AttestationH2Ingress(
         jsonOk(responseNode)
     } catch (failure: ProtocolFailure) {
         extendedProtocolError(failure.reason)
+    } catch (refusal: ExtendedIssuanceRefusal) {
+        jsonError(refusal.status, refusal.error)
     }
 
     private fun validateExtendedPostRequest(request: AppRawRequest, pathRunId: String): Pair<String, String> {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority") != "attest.bg-open-wallet.test"
+            request.value(":authority") != authority
         ) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
@@ -590,10 +735,10 @@ private class AttestationH2Ingress(
         )
     }
 
-    private fun timedEndpoint(request: AppRawRequest, deadline: Long, nonce: Boolean): AppWireResponse = try {
+    private fun timedEndpoint(request: AppRawRequest, deadline: Long, nonce: Boolean, nonceSource: String? = null): AppWireResponse = try {
         if (nonce) {
             requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
-            padded(200, service.nonce(ExactBytes(request.body)), CanonicalAttestationProfile.nonceResponseBytes)
+            padded(200, service.nonce(ExactBytes(request.body), nonceSource), CanonicalAttestationProfile.nonceResponseBytes)
         } else {
             requireHeaders(request, CanonicalAttestationProfile.credentialRequestHeaders, CanonicalAttestationProfile.credentialRequestBytes)
             val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
@@ -609,7 +754,7 @@ private class AttestationH2Ingress(
 
     private fun requireHeaders(request: AppRawRequest, expected: List<String>, bytes: Int) {
         if (request.headers.map(AppHeader::name) != expected || request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority") != "attest.bg-open-wallet.test" || request.value("content-encoding") != "bgow-pad-v1" ||
+            request.value(":authority") != authority || request.value("content-encoding") != "bgow-pad-v1" ||
             request.value("accept-encoding") != "bgow-pad-v1" || request.value("cache-control") != "no-store" ||
             request.value("content-length") != bytes.toString() || request.body.size != bytes ||
             (bytes == CanonicalAttestationProfile.credentialRequestBytes && request.value("content-type") != "application/json")

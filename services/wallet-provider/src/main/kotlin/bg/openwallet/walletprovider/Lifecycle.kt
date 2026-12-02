@@ -3,6 +3,9 @@ package bg.openwallet.walletprovider
 import java.io.Serializable
 import java.net.URI
 import java.nio.ByteBuffer
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
@@ -454,10 +457,95 @@ internal data class LifecycleSnapshot(
     val accountLockedUntil: Map<String, Instant> = emptyMap(),
 ) : Serializable
 
-private val sourceBucketPattern = Regex("^(challenge|unknown):[0-9a-f]{2}$")
+private val sourceBucketPattern = Regex("^(challenge|unknown|prechallenge)(/(56|48))?:[0-9a-f]{32}$")
 
+/**
+ * Coarser IPv6 aggregate tiers keyed alongside the /64 bucket: one site holding a /56 or /48 can rotate
+ * through many /64 prefixes, so each aggregate carries its own (larger) attempt budget. This bounds how
+ * many distinct /64 buckets — and therefore how much of [WalletLifecycleService.MAX_SOURCE_BUCKETS] —
+ * a single actor can claim per source window.
+ */
+internal enum class LifecycleSourceTier(val prefixBits: Int, val label: String, val attemptLimit: Int) {
+    SUBSCRIBER(64, "", WalletLifecycleService.SOURCE_ATTEMPT_LIMIT),
+    SITE_56(56, "/56", WalletLifecycleService.SOURCE_ATTEMPT_LIMIT * 4),
+    SITE_48(48, "/48", WalletLifecycleService.SOURCE_ATTEMPT_LIMIT * 16),
+}
+
+/** The IPv6 aggregate prefix of [source] at [prefixBits], or null for IPv4 and opaque handles. */
+internal fun ipv6AggregatePrefix(source: String, prefixBits: Int): String? {
+    val candidate = source.trim()
+    if (candidate.isEmpty() || ':' !in candidate || candidate.any { it !in "0123456789abcdefABCDEF:." }) return null
+    val address = try { InetAddress.ofLiteral(candidate) } catch (_: IllegalArgumentException) { return null }
+    if (address !is Inet6Address) return null
+    val prefix = address.address.copyOf()
+    for (bit in prefixBits until 128) {
+        prefix[bit / 8] = (prefix[bit / 8].toInt() and (0x80 ushr (bit % 8)).inv()).toByte()
+    }
+    return "${InetAddress.getByAddress(prefix).hostAddress}/$prefixBits"
+}
+
+/** Every rate-limit bucket a request from [source] in [lane] is charged against, with its attempt limit. */
+private fun lifecycleSourceBuckets(lane: String, source: String): List<Pair<String, Int>> {
+    val buckets = mutableListOf(lifecycleSourceBucket(lane, source) to LifecycleSourceTier.SUBSCRIBER.attemptLimit)
+    for (tier in listOf(LifecycleSourceTier.SITE_56, LifecycleSourceTier.SITE_48)) {
+        val aggregate = ipv6AggregatePrefix(source, tier.prefixBits) ?: continue
+        buckets += "$lane${tier.label}:${Encoding.sha256Hex(aggregate.toByteArray(StandardCharsets.UTF_8)).take(32)}" to
+            tier.attemptLimit
+    }
+    return buckets
+}
+
+private fun sourceBucketLimit(bucket: String): Int = when {
+    bucket.contains("/48:") -> LifecycleSourceTier.SITE_48.attemptLimit
+    bucket.contains("/56:") -> LifecycleSourceTier.SITE_56.attemptLimit
+    else -> LifecycleSourceTier.SUBSCRIBER.attemptLimit
+}
+
+/**
+ * Charges one attempt from [source] to every tier bucket of [lane], failing closed with RATE_LIMITED when
+ * any tier is exhausted or a new bucket would exceed the global bucket capacity.
+ */
+internal fun LifecycleSnapshot.chargeSource(
+    lane: String,
+    source: String,
+    now: Instant,
+    rateLimitedSources: Set<String> = emptySet(),
+): LifecycleSnapshot {
+    if (source in rateLimitedSources) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+    val buckets = lifecycleSourceBuckets(lane, source)
+    val newBuckets = buckets.count { (bucket, _) -> bucket !in sourceAttempts }
+    if (buckets.any { (bucket, limit) -> sourceAttempts[bucket].orEmpty().size >= limit } ||
+        (newBuckets > 0 && sourceAttempts.size + newBuckets > WalletLifecycleService.MAX_SOURCE_BUCKETS)
+    ) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+    return copy(sourceAttempts = sourceAttempts + buckets.map { (bucket, _) -> bucket to (sourceAttempts[bucket].orEmpty() + now) })
+}
+
+/**
+ * Rate-limit identity of a client: the exact IPv4 address, the IPv6 /64 prefix (one subscriber), or an
+ * opaque non-address handle verbatim. IPv4-mapped IPv6 addresses collapse to their IPv4 form.
+ */
+internal fun normalizedClientPrefix(source: String): String {
+    val candidate = source.trim()
+    if (candidate.isEmpty() || candidate.any { it !in "0123456789abcdefABCDEF:." } ||
+        (':' !in candidate && candidate.count { it == '.' } != 3)
+    ) return source
+    val address = try { InetAddress.ofLiteral(candidate) } catch (_: IllegalArgumentException) { return source }
+    return when (address) {
+        is Inet4Address -> address.hostAddress
+        is Inet6Address -> {
+            val prefix = address.address.copyOf().also { bytes -> for (index in 8 until 16) bytes[index] = 0 }
+            "${InetAddress.getByAddress(prefix).hostAddress}/64"
+        }
+        else -> source
+    }
+}
+
+/**
+ * Pseudonymous per-client bucket keyed on the full normalized prefix (no raw address is stored) with
+ * 128 bits of key space, so unrelated clients do not share a bucket.
+ */
 private fun lifecycleSourceBucket(lane: String, source: String): String =
-    "$lane:${Encoding.sha256Hex(source.toByteArray(StandardCharsets.UTF_8)).take(2)}"
+    "$lane:${Encoding.sha256Hex(normalizedClientPrefix(source).toByteArray(StandardCharsets.UTF_8)).take(32)}"
 
 internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnapshot {
     val known = units.values.mapTo(hashSetOf(), LifecycleUnit::accountHandle)
@@ -467,7 +555,7 @@ internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnaps
         val bucket = if (sourceBucketPattern.matches(source)) source else lifecycleSourceBucket("challenge", source)
         val recent = times.filter { it.isAfter(sourceCutoff) }
         if (recent.isNotEmpty()) {
-            sources[bucket] = (sources[bucket].orEmpty() + recent).sorted().takeLast(WalletLifecycleService.SOURCE_ATTEMPT_LIMIT)
+            sources[bucket] = (sources[bucket].orEmpty() + recent).sorted().takeLast(sourceBucketLimit(bucket))
         }
     }
     val failureCutoff = now.minus(WalletLifecycleService.ACCOUNT_FAILURE_WINDOW)
@@ -479,9 +567,9 @@ internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnaps
         sourceAttempts = sources,
         accountFailures = failures,
         accountLockedUntil = accountLockedUntil.filter { (account, until) -> account in known && now.isBefore(until) },
-        challenges = challenges.values.asSequence().filter { now.isBefore(it.expiresAt) }
-            .sortedByDescending { it.expiresAt }.take(256 * WalletLifecycleService.SOURCE_ATTEMPT_LIMIT)
-            .associateBy(LifecycleChallenge::challengeId),
+        // Pruning only drops expired challenges. Across units no live challenge is evicted to make room (issuance
+        // fails closed at MAX_LIVE_CHALLENGES); only a unit's own excess past its per-unit cap is displaced.
+        challenges = challenges.filterValues { now.isBefore(it.expiresAt) },
     )
 }
 
@@ -644,19 +732,34 @@ class WalletLifecycleService internal constructor(
     fun issueChallenge(accountHandle: String, unitHandle: String, sourceHandle: String): LifecycleChallengeResult {
         var snapshot = loadSnapshot()
         val now = clock.instant()
-        val bucket = lifecycleSourceBucket("challenge", sourceHandle)
-        val recentAttempts = snapshot.sourceAttempts[bucket].orEmpty()
-        if (sourceHandle in rateLimitedSources || recentAttempts.size >= SOURCE_ATTEMPT_LIMIT) {
+        // Charges the /64 (or exact IPv4) bucket and the coarser IPv6 /56 and /48 aggregates.
+        val charged = snapshot.chargeSource("challenge", sourceHandle, now, rateLimitedSources)
+        // Fail closed at global capacity rather than evicting another unit's live challenge. The check is
+        // applied whether or not the unit exists so capacity never becomes a unit-existence oracle.
+        if (snapshot.challenges.values.count { now.isBefore(it.expiresAt) } >= MAX_LIVE_CHALLENGES) {
             throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         }
         val id = secureValues.id128()
         val challenge = secureValues.challenge256()
         val expires = now.plus(CHALLENGE_LIFETIME)
-        snapshot = snapshot.copy(sourceAttempts = snapshot.sourceAttempts + (bucket to (recentAttempts + now)))
+        snapshot = charged
         val unit = snapshot.units[unitHandle]
         if (unit != null && unit.accountHandle == accountHandle) {
+            // Per-unit live-challenge cap: one unit never holds more than MAX_LIVE_CHALLENGES_PER_UNIT live
+            // challenges, so no actor can fill the global capacity through one (known) unit handle. At the cap
+            // the oldest already-used challenge is retired first, then the oldest one issued to the same client
+            // prefix, and only then the unit's oldest — an actor rotating requests from one network path only
+            // displaces its own challenges. The response is identical either way (no capacity oracle).
+            val unitLive = snapshot.challenges.values.filter { it.unitHandle == unitHandle && now.isBefore(it.expiresAt) }
+            val retired = if (unitLive.size >= MAX_LIVE_CHALLENGES_PER_UNIT) {
+                val prefix = normalizedClientPrefix(sourceHandle)
+                val order = compareBy<LifecycleChallenge>({ it.expiresAt }, { it.challengeId })
+                (unitLive.filter { it.used }.minWithOrNull(order)
+                    ?: unitLive.filter { normalizedClientPrefix(it.sourceHandle) == prefix }.minWithOrNull(order)
+                    ?: unitLive.minWithOrNull(order))?.challengeId
+            } else null
             val row = LifecycleChallenge(id, challenge, accountHandle, unitHandle, sourceHandle, expires)
-            snapshot = snapshot.copy(challenges = snapshot.challenges + (id to row))
+            snapshot = snapshot.copy(challenges = (if (retired == null) snapshot.challenges else snapshot.challenges - retired) + (id to row))
         }
         saveSnapshot(snapshot)
         return LifecycleChallengeResult(id, challenge, expires)
@@ -1077,35 +1180,43 @@ class WalletLifecycleService internal constructor(
         if (assertion.sourceHandle in rateLimitedSources) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         val now = clock.instant()
         if (snapshot.units.values.none { it.accountHandle == assertion.accountHandle }) {
-            val bucket = lifecycleSourceBucket("unknown", assertion.sourceHandle)
-            val recent = snapshot.sourceAttempts[bucket].orEmpty()
-            if (recent.size >= SOURCE_ATTEMPT_LIMIT) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
-            saveSnapshot(snapshot.copy(sourceAttempts = snapshot.sourceAttempts + (bucket to (recent + now))))
+            saveSnapshot(snapshot.chargeSource("unknown", assertion.sourceHandle, now))
             throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
         }
         if (snapshot.accountLockedUntil[assertion.accountHandle]?.isAfter(now) == true) {
             throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         }
+        // Everything before a live, unused challenge bound to (account, unit, client prefix) is found —
+        // unknown unit handle, unit/account mismatch, missing factor, wrong credential id, unknown/expired/
+        // foreign challenge, changed network path — proves nothing about the account's credential and is
+        // reachable by anyone who knows the account handle. Such refusals are charged to the requesting
+        // source's bucket, never to the victim account's lockout counter.
         val unit = snapshot.units[assertion.unitHandle]
-            ?: rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.WRONG_ACCOUNT)
-        if (unit.accountHandle != assertion.accountHandle) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.WRONG_ACCOUNT)
-        }
+            ?.takeIf { it.accountHandle == assertion.accountHandle }
+            ?: rejectBeforeChallenge(snapshot, assertion, LifecycleRejection.WRONG_ACCOUNT)
         val credential = (if (accountScoped) snapshot.recoveryCredential(assertion.accountHandle, assertion.credentialId)
             else unit.recoveryCredential)
-            ?: rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.FACTOR_UNAVAILABLE)
+            ?: rejectBeforeChallenge(snapshot, assertion, LifecycleRejection.FACTOR_UNAVAILABLE)
         if (credential.credentialId != assertion.credentialId) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+            rejectBeforeChallenge(snapshot, assertion, LifecycleRejection.UNAUTHENTICATED)
         }
+        // An unknown or expired challenge proves nothing about the account's credential (it may have
+        // simply aged out, or been issued as an anti-enumeration decoy): refuse it without counting it
+        // toward the account lockout, so a third party cannot lock a victim out with junk challenge ids.
         val challenge = snapshot.challenges[assertion.challengeId]
-            ?: rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+            ?.takeIf { now.isBefore(it.expiresAt) }
+            ?: throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
         if (challenge.used) throw LifecycleRejected(LifecycleRejection.REPLAYED)
         if (challenge.accountHandle != assertion.accountHandle || challenge.unitHandle != assertion.unitHandle) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.WRONG_ACCOUNT)
+            rejectBeforeChallenge(snapshot, assertion, LifecycleRejection.WRONG_ACCOUNT)
         }
-        if (challenge.sourceHandle != assertion.sourceHandle) {
-            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+        if (normalizedClientPrefix(challenge.sourceHandle) != normalizedClientPrefix(assertion.sourceHandle)) {
+            // A changed network path (another ingress pod, mobile handover) is not evidence of a guessed
+            // credential: refuse, but never count it toward the account lockout.
+            throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
         }
+        // Only from here on — a live, unused challenge bound to this (account, unit, client prefix) — does a
+        // failure count toward the account lockout: it is a failed cryptographic assertion verification.
         val signCount = try {
             assertionVerifier.verify(
                 challenge, credential, assertion.clientDataJson, assertion.authenticatorData, assertion.signature,
@@ -1127,6 +1238,16 @@ class WalletLifecycleService internal constructor(
             accountFailures = snapshot.accountFailures - assertion.accountHandle,
             accountLockedUntil = snapshot.accountLockedUntil - assertion.accountHandle,
         )
+    }
+
+    /** Refuses a pre-challenge failure, charging the source bucket and never the account lockout counter. */
+    private fun rejectBeforeChallenge(
+        snapshot: LifecycleSnapshot,
+        assertion: HolderAssertion,
+        reason: LifecycleRejection,
+    ): Nothing {
+        saveSnapshot(snapshot.chargeSource("prechallenge", assertion.sourceHandle, clock.instant()))
+        throw LifecycleRejected(reason)
     }
 
     private fun rejectAuthentication(
@@ -1195,6 +1316,12 @@ class WalletLifecycleService internal constructor(
         val CHALLENGE_LIFETIME: Duration = Duration.ofMinutes(5)
         val SOURCE_WINDOW: Duration = Duration.ofMinutes(15)
         const val SOURCE_ATTEMPT_LIMIT = 20
+        /** Fail closed for new clients once this many distinct live source buckets exist. */
+        const val MAX_SOURCE_BUCKETS = 16_384
+        /** Global live (unexpired) challenge capacity; issuance fails closed here and never evicts another unit's challenge. */
+        const val MAX_LIVE_CHALLENGES = 256 * SOURCE_ATTEMPT_LIMIT
+        /** Live challenges retained per unit; at the cap the unit's own oldest challenge is retired. */
+        const val MAX_LIVE_CHALLENGES_PER_UNIT = 8
         val ACCOUNT_FAILURE_WINDOW: Duration = Duration.ofMinutes(15)
         const val ACCOUNT_FAILURE_LIMIT = 5
         val ACCOUNT_LOCKOUT: Duration = Duration.ofMinutes(30)

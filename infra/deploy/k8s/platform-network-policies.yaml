@@ -1,0 +1,707 @@
+# Platform bootstrap NetworkPolicies for the BGOW EKS cluster.
+#
+# Apply BEFORE switching the VPC CNI network policy agent to "strict" enforcing mode
+# (Terraform platform_network_policies_installed = true). In strict mode every pod that no
+# NetworkPolicy allows is isolated, so without these policies CoreDNS, the EBS CSI driver,
+# the ingress controller, SPIRE, cert-manager and Prometheus would lose all traffic.
+# Two-step procedure: infra/deploy/README.md ("NetworkPolicy bootstrap").
+#
+#   kubectl apply --server-side -f infra/deploy/k8s/platform-network-policies.yaml
+#
+# Every platform namespace gets a default-deny-all policy plus least-privilege allow rules.
+# The workload namespace (bg-open-wallet) is covered by the Helm chart's own policies.
+# hostNetwork pods (aws-node, kube-proxy, eks-pod-identity-agent) are not subject to
+# NetworkPolicy.
+#
+# Addresses follow the default Terraform layout (vpc_cidr 10.50.0.0/16), like
+# ci-production-overrides.yaml; scripts/deploy/verify_deploy.py checks them against Terraform:
+#   10.50.10.0/24, 10.50.11.0/24, 10.50.12.0/24   services subnets: worker nodes, the private
+#                                                 EKS API endpoint ENIs and the PrivateLink
+#                                                 interface endpoints (ec2, sts, eks-auth, ...)
+#   10.50.0.2/32, 169.254.169.253/32              Amazon-provided VPC DNS resolver
+#   169.254.170.23/32                             EKS Pod Identity Agent (EBS CSI credentials)
+#   169.254.169.254/32                            IMDSv2 (EBS CSI node metadata)
+# Regenerate these blocks if vpc_cidr or availability_zones change.
+#
+# Pod selectors match the upstream EKS add-ons (coredns, aws-ebs-csi-driver) and the upstream
+# Helm charts of ingress-nginx, spiffe/spire, cert-manager and Prometheus. Adjust them if a
+# platform component is installed with different labels.
+
+# --------------------------------------------------------------------------- kube-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: kube-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      k8s-app: kube-dns
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Cluster DNS for every pod in every namespace, and for node-level resolvers.
+    - from:
+        - namespaceSelector: {}
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # kubelet liveness/readiness probes (health 8080, ready 8181).
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8181
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9153
+  egress:
+    # Upstream recursion to the Amazon-provided VPC resolver.
+    - to:
+        - ipBlock:
+            cidr: 10.50.0.2/32
+        - ipBlock:
+            cidr: 169.254.169.253/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Kubernetes API (watch Services/EndpointSlices) on the private EKS endpoint.
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ebs-csi-controller
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      app: ebs-csi-controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # kubelet liveness probe (csi liveness-probe sidecar, healthz 9808).
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 9808
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Kubernetes API plus the AWS EC2/STS/EKS-auth APIs through the PrivateLink interface
+    # endpoints (all in the services subnets); no internet egress.
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    # EKS Pod Identity Agent credential endpoint (aws_eks_pod_identity_association.ebs_csi).
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+      ports:
+        - protocol: TCP
+          port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ebs-csi-node
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      app: ebs-csi-node
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 9808
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    # IMDSv2 instance metadata (availability zone / instance id for the node plugin).
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+
+# ------------------------------------------------------------------------- ingress-nginx
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: ingress-nginx
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-nginx-controller
+  namespace: ingress-nginx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Public client traffic through the NLB (client IP preserved).
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+    # Admission webhook from the private EKS control plane ENIs, and kubelet probes (10254).
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 8443
+        - protocol: TCP
+          port: 10254
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 10254
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    # Upstreams: the exposed BGOW services (the chart admits only these pods per service).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bg-open-wallet
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8443
+
+# --------------------------------------------------------------------------------- spire
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: spire
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spire-server
+  namespace: spire
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Node/workload attestation and SVID minting from the SPIRE agents (pod or hostNetwork).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 8081
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9988
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Kubernetes API (k8s_psat TokenReview, bundle ConfigMap).
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spire-agent
+  namespace: spire
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9988
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: server
+      ports:
+        - protocol: TCP
+          port: 8081
+    # Kubernetes API (443) and the node-local kubelet (10250) for k8s workload attestation.
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 10250
+
+# -------------------------------------------------------------------------- cert-manager
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-api-and-dns
+  namespace: cert-manager
+spec:
+  # controller, cainjector and webhook all need DNS and the Kubernetes API.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: cert-manager
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-controller
+  namespace: cert-manager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9402
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 9403
+  egress:
+    # The qualified CA ClusterIssuer (ACME over HTTPS). Private ranges are excluded; the
+    # egress Network Firewall still restricts the destination to allowed_egress_domains.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-webhook
+  namespace: cert-manager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: webhook
+      app.kubernetes.io/component: webhook
+  policyTypes:
+    - Ingress
+  ingress:
+    # Admission calls from the private EKS control plane (securePort 10250) and kubelet
+    # probes (healthz 6080).
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 10250
+        - protocol: TCP
+          port: 6080
+
+# ---------------------------------------------------------------------------- monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Queries only from inside the monitoring namespace (e.g. Grafana).
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 9090
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Kubernetes API service discovery (443), kubelet/cAdvisor (10250) and node-exporter (9100).
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 10250
+        - protocol: TCP
+          port: 9100
+    # BGOW service metrics (services.<svc>.metricsPort).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bg-open-wallet
+      ports:
+        - protocol: TCP
+          port: 9090
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: TCP
+          port: 9153
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 10254
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: spire
+      ports:
+        - protocol: TCP
+          port: 9988
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cert-manager
+      ports:
+        - protocol: TCP
+          port: 9402

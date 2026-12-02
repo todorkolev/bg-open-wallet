@@ -47,7 +47,7 @@ private val regressions = listOf(
     Regression("crl-heads-critical-extensions-and-capacity") { crlHeadsCriticalExtensionsAndCapacityKat() },
     Regression("isolated-age-worker-cleanup") { isolatedAgeWorkerCleanupKat() },
     Regression("release-transparency-engine") { releaseEngineKat() },
-) + (scaTests + ageTests + longfellowNativeTests).map { (name, test) -> Regression(name, test) }
+) + (scaTests + ageTests + longfellowNativeTests + extendedCredentialTests + launcherTests).map { (name, test) -> Regression(name, test) }
 
 fun main(arguments: Array<String>) {
     val selected = arguments.dropWhile { it != "--test" }.drop(1).firstOrNull()
@@ -86,7 +86,7 @@ private fun typedPublicSurface() {
     check(facadeMethods.single().name == "validate")
     check(facadeMethods.single().returnType == ValidationReport::class.java)
     val requestTypes = ValidationRequest::class.java.permittedSubclasses.toList()
-    check(requestTypes.size == 8)
+    check(requestTypes.size == 10)
     check((listOf(ValidationService::class.java) + requestTypes).flatMap { it.declaredMethods.toList() }
         .none { it.returnType == Boolean::class.javaPrimitiveType })
     val source = java.io.File("services/validation-service/src/main/kotlin").walkTopDown()

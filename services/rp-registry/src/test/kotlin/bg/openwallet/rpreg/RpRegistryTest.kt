@@ -36,6 +36,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "request-lawful-basis-marker-rejected-http" to ::requestLawfulBasisMarkerRejectedHttp,
     "authenticated-framework-refusals-http" to ::authenticatedFrameworkRefusalsHttp,
     "internal-failure-is-not-refusal-http" to ::internalFailureIsNotRefusalHttp,
+    "cross-store-crash-recovery" to ::crossStoreCrashRecovery,
     "production-entrypoint-wiring" to ::productionEntrypointWiring,
     "bounded-counterpart-responses" to ::boundedCounterpartResponses,
     "jcs-edge-cases" to ::jcsEdgeCases,
@@ -698,7 +699,11 @@ private fun concurrentPublicationCasHttp() {
                 val winner = if (winningFirst) first else second
                 val loser = if (winningFirst) second else first
                 check(decodeCompact(winner.current().body()).second["sequence"].asLong() == 1L)
-                requireCode(loser.current(), 503, RefusalCode.RECOVERY_CHAIN_INVALID)
+                // The loser is not permanently poisoned: it reloads and re-verifies the durable winner.
+                val converged = loser.current()
+                check(converged.statusCode() == 200 && converged.body().contentEquals(winner.current().body())) {
+                    "CAS loser did not converge on the verified durable winner"
+                }
             }
         }
     }
@@ -713,7 +718,7 @@ private fun concurrentPublicationCasHttp() {
             "CAS recovery did not contain exactly one of the two competing decisions"
         }
     }
-    println("PROOF two live instances loaded one genesis and concurrently proposed distinct sequence-1 heads; namespace/prior-digest CAS committed exactly one, rejected and poisoned the loser, and recovery served one head")
+    println("PROOF two live instances loaded one genesis and concurrently proposed distinct sequence-1 heads; namespace/prior-digest CAS committed exactly one, rejected the loser, which then reloaded and served the verified winner, and recovery served one head")
 }
 
 private fun accessSpkiBindingAndCopies() {
@@ -1046,17 +1051,108 @@ private fun internalFailureIsNotRefusalHttp() {
         val body = responseJson(failed)
         check(body["code"].asString() == "INTERNAL_FAILURE")
         check(body["attributed_to"].asString() == "UNATTRIBUTED_INTERNAL")
-        requireCode(harness.current(), 503, RefusalCode.RECOVERY_CHAIN_INVALID)
+        check(environment.persisted()!!.projections.size == 1) { "registry advanced despite injected registry-store failure" }
+        check(environment.persistedAudit()!!.lifecycleChanges.size == 1) {
+            "failure injection did not occur between the protected audit and registry stores"
+        }
+        check(environment.commitJournal.loadIntent(environment.namespace) != null) { "write-ahead intent was not durable" }
+        // The live instance is not permanently latched: the next access rolls the durable intent
+        // forward, re-verifies the complete chain and serves the committed successor.
+        val current = harness.current()
+        check(current.statusCode() == 200 && decodeCompact(current.body()).second["sequence"].asLong() == 1L)
+        check(statusFromCurrent(current.body(), "RP-SYN-EGOV-LOGIN") == "SUSPENDED")
+        check(harness.exchange("GET", "/readyz").statusCode() == 200)
     }
-    check(environment.persisted()!!.projections.size == 1) { "registry advanced despite injected registry-store failure" }
-    check(environment.persistedAudit()!!.lifecycleChanges.size == 1) {
-        "failure injection did not occur between the protected audit and registry stores"
+    check(environment.persisted()!!.projections.size == 2 && environment.persistedAudit()!!.lifecycleChanges.size == 1)
+    check(environment.commitJournal.loadIntent(environment.namespace) == null)
+    HttpHarness(environment).use { restarted ->
+        check(decodeCompact(restarted.current().body()).second["sequence"].asLong() == 1L)
     }
-    val recoveryFailure = runCatching { HttpHarness(environment).close() }.exceptionOrNull()
-        ?: error("cross-store partial write recovered as a valid registry")
-    check(generateSequence(recoveryFailure as Throwable?) { it.cause }
-        .filterIsInstance<RegistryRefusal>().any { it.code == RefusalCode.RECOVERY_CHAIN_INVALID })
-    println("PROOF registry-store failure after protected-audit append is HTTP 500, the live instance fails closed, registry remains at genesis, audit contains the extra row, and restart refuses the cross-store partial write")
+    println("PROOF registry-store failure after protected-audit append is HTTP 500 (not a refusal); the write-ahead intent rolls forward on the next access and on restart, so no cross-store partial write survives")
+}
+
+private fun crossStoreCrashRecovery() {
+    val directory = Files.createTempDirectory("rpreg-crash-recovery")
+    try {
+        val registryPath = directory.resolve("registry.json")
+        val auditPath = directory.resolve("audit.json")
+        val intentPath = directory.resolve("registry.json.commit-intent")
+        val base = TestEnvironment()
+        fun fileEnvironment(registry: RegistryPersistence = FileRegistryPersistence(registryPath)) = base.copy(
+            registryPersistence = registry,
+            auditStore = FileProtectedSecurityAuditStore(auditPath),
+            commitJournal = FileRegistryCommitJournal(intentPath),
+        )
+
+        // 1. Crash during genesis: empty protected audit exists, registry was never written.
+        val genesisCrash = CrashingRegistryPersistence(FileRegistryPersistence(registryPath)).also { it.crash = true }
+        check(runCatching { HttpHarness(fileEnvironment(genesisCrash)).close() }.isFailure)
+        check(Files.exists(auditPath) && !Files.exists(registryPath) && Files.exists(intentPath))
+        HttpHarness(fileEnvironment()).use { restarted ->
+            check(decodeCompact(restarted.current().body()).second["sequence"].asLong() == 0L)
+        }
+        check(Files.exists(registryPath) && !Files.exists(intentPath)) { "genesis intent was not rolled forward" }
+
+        // 1b. Registry state lost after a completed genesis (empty audit, no pending intent) must not be
+        // silently re-signed as a second, forked genesis.
+        val lostRegistry = directory.resolve("lost-registry.json")
+        val lostEnvironment = base.copy(
+            registryPersistence = FileRegistryPersistence(lostRegistry),
+            auditStore = FileProtectedSecurityAuditStore(directory.resolve("lost-audit.json")),
+            commitJournal = FileRegistryCommitJournal(directory.resolve("lost-registry.json.commit-intent")),
+        )
+        HttpHarness(lostEnvironment).close()
+        check(Files.exists(lostRegistry) && lostEnvironment.persistedAudit()?.lifecycleChanges?.isEmpty() == true)
+        Files.delete(lostRegistry)
+        val forkRefusal = runCatching { HttpHarness(lostEnvironment).close() }.exceptionOrNull()
+            ?: error("lost registry state was re-signed as a forked genesis")
+        check(generateSequence(forkRefusal as Throwable?) { it.cause }
+            .filterIsInstance<RegistryRefusal>().any { it.code == RefusalCode.RECOVERY_CHAIN_INVALID })
+        check(!Files.exists(lostRegistry))
+
+        // 2. Crash between the protected-audit append and the registry write of a lifecycle change.
+        val crashing = CrashingRegistryPersistence(FileRegistryPersistence(registryPath))
+        lateinit var prepared: PreparedLifecycle
+        HttpHarness(fileEnvironment(crashing)).use { dying ->
+            prepared = dying.prepareLifecycle("RP-SYN-EGOV-LOGIN", "SUSPENDED", "crash-recovery-0001")
+            crashing.crash = true
+            check(dying.sendLifecycle(prepared).statusCode() == 500)
+            // An unreconcilable failure is exposed on readiness instead of hidden behind a latch.
+            val notReady = dying.exchange("GET", "/readyz")
+            check(notReady.statusCode() == 503 && responseJson(notReady)["code"].asString() == "RECOVERY_CHAIN_INVALID")
+        }
+        val files = fileEnvironment()
+        check(files.persisted()!!.projections.size == 1 && files.persistedAudit()!!.lifecycleChanges.size == 1)
+        check(Files.exists(intentPath))
+        HttpHarness(files).use { restarted ->
+            val current = restarted.current()
+            check(current.statusCode() == 200 && decodeCompact(current.body()).second["sequence"].asLong() == 1L)
+            check(statusFromCurrent(current.body(), "RP-SYN-EGOV-LOGIN") == "SUSPENDED")
+            val retry = restarted.sendLifecycle(prepared)
+            check(retry.statusCode() == 200 && responseJson(retry)["sequence"].asLong() == 1L) {
+                "idempotent retry after crash recovery did not return the rolled-forward commit"
+            }
+            check(restarted.exchange("GET", "/readyz").statusCode() == 200)
+        }
+        check(!Files.exists(intentPath) && files.persisted()!!.projections.size == 2)
+
+        // 3. A genuine split (registry holds the intent, protected audit moved on without it) fails closed.
+        val stored = requireNotNull(files.persisted())
+        val audit = requireNotNull(files.persistedAudit())
+        val forged = audit.lifecycleChanges.single().copy(auditEvidenceDigest = "0".repeat(64))
+        val split = PendingRegistryCommit(
+            1, sha256Hex(stored.projections[0].bytes()), stored.statuses, stored.projections[1], 0, forged,
+        )
+        check(FileRegistryCommitJournal(intentPath).beginIntent(files.namespace, split))
+        val failure = runCatching { HttpHarness(fileEnvironment()).close() }.exceptionOrNull()
+            ?: error("cross-store split recovered as a valid registry")
+        check(generateSequence(failure as Throwable?) { it.cause }
+            .filterIsInstance<RegistryRefusal>().any { it.code == RefusalCode.RECOVERY_CHAIN_INVALID })
+        check(FileRegistryCommitJournal(intentPath).clearIntent(files.namespace, split))
+    } finally {
+        Files.walk(directory).use { paths -> paths.sorted(java.util.Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+    }
+    println("PROOF crash after protected-audit append (genesis and lifecycle) rolls forward from the fsynced write-ahead intent on restart, readiness exposes an unreconciled failure, lost post-genesis registry state refuses a forked genesis, and a genuine cross-store split fails closed")
 }
 
 private fun obligationMapCompleteness() {
@@ -1163,6 +1259,7 @@ private fun TestEnvironment.withFixedPersistence(
 ): TestEnvironment = copy(
     registryPersistence = FixedRegistryPersistence(state),
     auditStore = FixedAuditStore(audit),
+    commitJournal = InMemoryRegistryCommitJournal(),
 )
 
 private infix fun Byte.xor(value: Int): Byte = (toInt() xor value).toByte()

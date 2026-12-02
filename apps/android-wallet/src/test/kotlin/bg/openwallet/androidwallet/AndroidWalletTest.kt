@@ -355,7 +355,7 @@ private val regressions = listOf(
         }
     },
 ) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions +
-    localHistoryRegressions + ecdsaP1363Regressions + ts10MigrationRegressions
+    localHistoryRegressions + ecdsaP1363Regressions + ts10MigrationRegressions + mdocReaderAuthenticationRegressions
 
 fun main() {
     val filter = System.getenv("BGOW_TEST_FILTER").orEmpty()

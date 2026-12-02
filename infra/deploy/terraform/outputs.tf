@@ -58,6 +58,11 @@ output "kubernetes_workload_namespace" {
   value       = module.kubernetes.workload_namespace
 }
 
+output "kubernetes_network_policy_enforcing_mode" {
+  description = "VPC CNI network policy enforcing mode: \"standard\" until platform_network_policies_installed = true, then \"strict\"."
+  value       = module.kubernetes.network_policy_enforcing_mode
+}
+
 output "postgres_endpoint" {
   description = "HA PostgreSQL 18 TLS 1.3-only writer endpoint."
   value       = module.postgres_ha.db_endpoint
@@ -74,7 +79,7 @@ output "postgres_master_user_secret_arn" {
 }
 
 output "hsm_cluster_id" {
-  description = "Hardware PKCS#11 HSM cluster identifier."
+  description = "Main hardware PKCS#11 HSM cluster identifier (all HSM-authorized services except witness-service)."
   value       = module.hsm_pkcs11.hsm_cluster_id
 }
 
@@ -88,6 +93,31 @@ output "hsm_pkcs11_endpoints" {
   value       = module.hsm_pkcs11.hsm_eni_ips
 }
 
+output "witness_hsm_cluster_id" {
+  description = "Independent witness hardware HSM cluster identifier (separate CloudHSM v2 cluster, own CSR/activation and credentials)."
+  value       = module.hsm_pkcs11.witness_hsm_cluster_id
+}
+
+output "witness_hsm_cluster_security_group_id" {
+  description = "Witness AWS CloudHSM v2 cluster security group identifier wired to Kubernetes workers on TCP 2223-2225."
+  value       = module.hsm_pkcs11.witness_hsm_security_group_id
+}
+
+output "witness_hsm_pkcs11_endpoints" {
+  description = "Private IP addresses of the witness HSM appliances (set Helm global.hsm.witness.clusterCidrs to these /32s)."
+  value       = module.hsm_pkcs11.witness_hsm_eni_ips
+}
+
+output "hsm_service_cluster_assignment" {
+  description = "Which HSM cluster (main or witness) each HSM-authorized service is bound to."
+  value       = module.hsm_pkcs11.hsm_service_cluster_assignment
+}
+
+output "kubernetes_vpc_cni_addon_version" {
+  description = "Pinned Amazon VPC CNI add-on version (network policy enforcement enabled)."
+  value       = module.kubernetes.vpc_cni_addon_version
+}
+
 output "hsm_spiffe_client_identities" {
   description = "Per-service SPIRE X.509-SVID SPIFFE IDs authorized for HSM partitions (zero private keys stored in Terraform state)."
   value       = module.hsm_pkcs11.hsm_spiffe_client_identities
@@ -96,4 +126,14 @@ output "hsm_spiffe_client_identities" {
 output "hsm_mtls_secret_names" {
   description = "Per-service Kubernetes Secret names (<release>-<service>-hsm-mtls) populated out-of-band by SPIRE/PKI."
   value       = module.hsm_pkcs11.hsm_mtls_secret_names
+}
+
+output "kubernetes_pv_kms_key_arn" {
+  description = "Customer-managed KMS key ARN for encrypted StatefulSet volumes (Helm global.persistence.storageClass.kmsKeyId)."
+  value       = module.kubernetes.pv_kms_key_arn
+}
+
+output "kubernetes_ebs_csi_addon_version" {
+  description = "Pinned Amazon EBS CSI driver managed add-on version."
+  value       = module.kubernetes.ebs_csi_addon_version
 }

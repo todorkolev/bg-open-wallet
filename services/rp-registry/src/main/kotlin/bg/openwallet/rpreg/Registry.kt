@@ -24,6 +24,10 @@ private val RECORD_ACCESS_REFERENCE_FIELDS = setOf(
 private val ACCESS_BINDING_FIELDS = setOf(
     "rp_id", "service_id", "service_instance_id", "intended_use", "policy_version", "allowed_attributes_sha256",
 )
+private const val RECOVERY_RETRY_INTERVAL_NANOS = 1_000_000_000L
+
+data class RegistryReadiness(val ready: Boolean, val reason: String?)
+
 class RpRegistryService(
     private val profile: CanonicalRpProfile,
     private val context: RunContext,
@@ -34,6 +38,7 @@ class RpRegistryService(
     private val auditStore: ProtectedSecurityAuditStore,
     private val auditRoute: CanonicalAuditRoute,
     private val clock: Clock,
+    private val commitJournal: RegistryCommitJournal = InMemoryRegistryCommitJournal(),
 ) {
     private val proofVerifier = ProofVerifier(authorities, clock)
     private val projectionCodec = ProjectionCodec(profile, signer)
@@ -44,7 +49,10 @@ class RpRegistryService(
     private var lifecycleChanges: List<LifecycleChangeRecord>
     private var persistedRegistry: PersistedRegistry? = null
     private var persistedAudit: PersistedSecurityAudit? = null
+    /** Set on any persistence failure; cleared once state is reloaded and re-verified from durable storage. */
     @Volatile private var persistenceConflict: Boolean = false
+    @Volatile private var lastRecoveryFailure: Throwable? = null
+    private var lastRecoveryAttemptNanos: Long = 0L
 
     init {
         require(context.profileId == profile.profileId)
@@ -71,9 +79,23 @@ class RpRegistryService(
                 artifacts.map { sha256Hex(it.rootDer()) }.toSet().size == 1) { "FULL actor keys and access root do not match admission" }
         }
         artifacts.forEach(::validateAccessArtifact)
+        // A genesis write-ahead intent captured before roll-forward is the only evidence that an
+        // empty protected audit without registry state belongs to an interrupted genesis commit.
+        val pendingGenesisIntent = commitJournal.loadIntent(namespace)?.takeIf { it.priorProjectionCount == 0 }
+        // Deterministically complete (or discard) a commit interrupted between the two stores.
+        rollForwardPendingCommit()
         val stored = registryPersistence.loadRegistry(namespace)
         val audit = auditStore.loadAudit(namespace)
-        if (stored == null && audit == null) {
+        if (stored == null && audit != null && audit.lifecycleChanges.isEmpty() && pendingGenesisIntent == null) {
+            // A completed genesis leaves an empty protected audit behind. Registry state lost after that
+            // point must never be silently re-signed as a second, different genesis: that forks the
+            // chain already served to verifiers. Only a matching pending genesis intent permits it.
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        if (stored == null && (audit == null || audit.lifecycleChanges.isEmpty())) {
+            // Either nothing was ever committed (no audit), or the genesis commit was interrupted
+            // under a matching write-ahead intent: (re-)publish genesis from the same empty audit.
+            persistedAudit = audit
             statuses = profile.records.associate { it.useCaseId to it.status }
             projections = emptyList()
             lifecycleChanges = emptyList()
@@ -428,19 +450,128 @@ class RpRegistryService(
         val nextAudit = PersistedSecurityAudit(nextLifecycleChanges.toList())
         val expected = persistedRegistry
         val expectedPriorDigest = expected?.projections?.lastOrNull()?.bytes()?.let(::sha256Hex)
+        val priorProjectionCount = expected?.projections?.size ?: 0
+        val priorAudit = persistedAudit
+        val auditChanges = nextAudit != priorAudit
+        check(nextState.projections.size == priorProjectionCount + 1)
+        val appendedChange = if (auditChanges && priorAudit != null) {
+            check(nextLifecycleChanges.size == priorAudit.lifecycleChanges.size + 1)
+            nextLifecycleChanges.last()
+        } else {
+            check(!auditChanges || nextLifecycleChanges.isEmpty())
+            null
+        }
+        val intent = PendingRegistryCommit(
+            priorProjectionCount, expectedPriorDigest, nextStatuses.toMap(), nextState.projections.last(),
+            priorAudit?.lifecycleChanges?.size, appendedChange,
+        )
         try {
-            if (nextAudit != persistedAudit && !auditStore.compareAndSwapAudit(namespace, persistedAudit, nextAudit)) {
+            // Write-ahead: the intent is durable before either store changes, and only one
+            // commit may be in flight per namespace.
+            if (!commitJournal.beginIntent(namespace, intent)) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            if (auditChanges && !auditStore.compareAndSwapAudit(namespace, priorAudit, nextAudit)) {
                 throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             }
             if (!registryPersistence.compareAndSwapRegistry(namespace, expectedPriorDigest, expected, nextState)) {
                 throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             }
         } catch (failure: Throwable) {
-            persistenceConflict = true
-            throw failure
+            // A concurrent recovery may already have rolled this exact intent forward.
+            val committedElsewhere = try {
+                registryPersistence.loadRegistry(namespace) == nextState && auditStore.loadAudit(namespace) == nextAudit
+            } catch (_: Exception) {
+                false
+            }
+            if (!committedElsewhere) {
+                // Not a permanent latch: the next access reloads, rolls the intent forward or back,
+                // and re-verifies from durable state.
+                persistenceConflict = true
+                throw failure
+            }
+        }
+        try {
+            commitJournal.clearIntent(namespace, intent)
+        } catch (_: Exception) {
+            // Both stores already hold the commit; recovery clears an applied intent.
         }
         persistedRegistry = nextState
         persistedAudit = nextAudit
+    }
+
+    private enum class StoreState { PENDING, APPLIED, FOREIGN }
+
+    /**
+     * Completes or discards the single pending cross-store intent. Only a genuine split, where
+     * exactly one store holds the intent and the other moved on without it, fails closed.
+     */
+    private fun rollForwardPendingCommit() {
+        val intent = commitJournal.loadIntent(namespace) ?: return
+        val audit = auditStore.loadAudit(namespace)
+        val stored = registryPersistence.loadRegistry(namespace)
+        val auditState = if (!intent.hasAuditDelta) null else {
+            val appliedSize = (intent.priorAuditCount ?: 0) + if (intent.appendedChange != null) 1 else 0
+            when {
+                intent.priorAuditCount == null && audit == null -> StoreState.PENDING
+                intent.priorAuditCount != null && audit?.lifecycleChanges?.size == intent.priorAuditCount -> StoreState.PENDING
+                audit != null && audit.lifecycleChanges.size == appliedSize &&
+                    (intent.appendedChange == null || audit.lifecycleChanges.last() == intent.appendedChange) -> StoreState.APPLIED
+                else -> StoreState.FOREIGN
+            }
+        }
+        val projectionsNow = stored?.projections.orEmpty()
+        val registryState = when {
+            projectionsNow.size == intent.priorProjectionCount &&
+                projectionsNow.lastOrNull()?.bytes()?.let(::sha256Hex) == intent.priorProjectionDigest -> StoreState.PENDING
+            stored != null && projectionsNow.size == intent.priorProjectionCount + 1 &&
+                projectionsNow.last() == intent.appendedProjection && stored.statuses == intent.nextStatuses &&
+                projectionsNow.getOrNull(intent.priorProjectionCount - 1)?.bytes()?.let(::sha256Hex) == intent.priorProjectionDigest ->
+                StoreState.APPLIED
+            else -> StoreState.FOREIGN
+        }
+        when {
+            auditState == StoreState.APPLIED && registryState == StoreState.FOREIGN ||
+                auditState == StoreState.FOREIGN && registryState == StoreState.APPLIED ->
+                throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            // Never applied to either store (another writer won the race): discard.
+            auditState == StoreState.FOREIGN || registryState == StoreState.FOREIGN -> Unit
+            else -> {
+                if (auditState == StoreState.PENDING) {
+                    val next = PersistedSecurityAudit(audit?.lifecycleChanges.orEmpty() + listOfNotNull(intent.appendedChange))
+                    if (!auditStore.compareAndSwapAudit(namespace, audit, next)) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+                }
+                if (registryState == StoreState.PENDING) {
+                    val next = PersistedRegistry(intent.nextStatuses, projectionsNow + intent.appendedProjection)
+                    if (!registryPersistence.compareAndSwapRegistry(namespace, intent.priorProjectionDigest, stored, next)) {
+                        throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+                    }
+                }
+            }
+        }
+        commitJournal.clearIntent(namespace, intent)
+    }
+
+    /** Reloads and fully re-verifies the registry and protected audit from durable state. */
+    private fun reloadFromDurable() {
+        rollForwardPendingCommit()
+        val stored = registryPersistence.loadRegistry(namespace) ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val audit = auditStore.loadAudit(namespace) ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val heads = recover(stored, audit)
+        persistedRegistry = stored
+        persistedAudit = audit
+        statuses = stored.statuses.toMap()
+        projections = heads
+        lifecycleChanges = audit.lifecycleChanges.toList()
+    }
+
+    /**
+     * Readiness: not ready while a persistence failure could not yet be reconciled with
+     * verified durable state. Probing also attempts that reconciliation.
+     */
+    @Synchronized fun readiness(): RegistryReadiness = try {
+        requireNoPersistenceConflict()
+        RegistryReadiness(true, null)
+    } catch (_: RegistryRefusal) {
+        RegistryReadiness(false, RefusalCode.RECOVERY_CHAIN_INVALID.name)
     }
 
     private fun validateLifecycleChanges(
@@ -522,7 +653,22 @@ class RpRegistryService(
     }
 
     private fun requireNoPersistenceConflict() {
-        if (persistenceConflict) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (!persistenceConflict) return
+        val now = System.nanoTime()
+        lastRecoveryFailure?.let { previous ->
+            if (now - lastRecoveryAttemptNanos < RECOVERY_RETRY_INTERVAL_NANOS) {
+                throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, previous)
+            }
+        }
+        lastRecoveryAttemptNanos = now
+        try {
+            reloadFromDurable()
+        } catch (failure: Exception) {
+            lastRecoveryFailure = failure
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
+        lastRecoveryFailure = null
+        persistenceConflict = false
     }
 
     private fun decisionPayload(nextStatuses: Map<String, PublicLifecycle>): ObjectNode = JSON.createObjectNode()

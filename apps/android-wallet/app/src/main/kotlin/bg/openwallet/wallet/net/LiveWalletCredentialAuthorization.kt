@@ -1,0 +1,401 @@
+package bg.openwallet.wallet.net
+
+import bg.openwallet.wallet.json
+import bg.openwallet.wallet.objectOf
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.time.Clock
+import java.time.Instant
+import java.util.Base64
+
+/**
+ * Transport the live gateway lends to [LiveWalletCredentialAuthorization]: pinned-TLS JSON/form
+ * exchanges with admitted origins, and session-authenticated Wallet Provider requests.
+ */
+internal interface LiveCredentialAuthorizationChannel {
+    suspend fun getJson(destination: URI): Map<String, Any>
+    suspend fun postForm(destination: URI, form: Map<String, String>, headers: Map<String, String>): Map<String, Any>
+    suspend fun walletProvider(path: String, request: Map<String, Any>): Map<String, Any>
+    fun admits(destination: URI): Boolean
+}
+
+/** A DPoP-bound OpenID4VCI access token for one credential configuration (scope). */
+internal class LiveCredentialToken(
+    val accessToken: String,
+    val expiresAt: Instant,
+    val authorizationServer: String,
+    /** The WIA the grant was pushed with; the issuer refuses the token next to any other one. */
+    val attestation: LiveClientAttestation? = null,
+)
+
+internal class LiveClientAttestation(val jwt: String, val clientId: String, val expiresAt: Instant)
+
+internal interface LiveCredentialTokenStore {
+    fun load(scope: String): LiveCredentialToken?
+    fun save(scope: String, token: LiveCredentialToken)
+    fun clear()
+}
+
+/** Access tokens live only in process memory: they are short-lived and re-obtained after restart. */
+internal class InMemoryLiveCredentialTokenStore : LiveCredentialTokenStore {
+    private val tokens = LinkedHashMap<String, LiveCredentialToken>()
+
+    @Synchronized override fun load(scope: String) = tokens[scope]
+
+    @Synchronized override fun save(scope: String, token: LiveCredentialToken) {
+        tokens[scope] = token
+    }
+
+    @Synchronized override fun clear() = tokens.clear()
+}
+
+/**
+ * Production OpenID4VCI credential authorization:
+ *
+ * - **OAuth**: PKCE (S256) authorization code flow started with a Pushed Authorization Request
+ *   (`attest_jwt_client_auth`, `dpop_jkt`), completed by validating `state`/`iss` on the redirect
+ *   and exchanging the code at the token endpoint with a DPoP proof. Tokens are stored per scope
+ *   until `expires_in`.
+ * - **DPoP**: every credential request carries a fresh `dpop+jwt` (`htm`, `htu`, `iat`, `jti`,
+ *   `ath`) signed by a non-exportable hardware key.
+ * - **Client attestation**: the Wallet Instance Attestation is obtained from the Wallet Provider
+ *   for a hardware instance key and accompanied by an `OAuth-Client-Attestation-PoP` per request.
+ * - **Key attestation**: fetched from the Wallet Provider for the fresh credential keys and nonce.
+ *
+ * Without a valid token for the requested scope, [headers] fails closed with
+ * `AUTHORIZATION_REQUIRED` — the only state in which the user is genuinely not authorized.
+ */
+internal class LiveWalletCredentialAuthorization(
+    private val keys: LiveCredentialKeys,
+    private val extendedIssuerUri: URI?,
+    private val redirectUri: URI,
+    private val tokens: LiveCredentialTokenStore = InMemoryLiveCredentialTokenStore(),
+    private val clock: Clock = Clock.systemUTC(),
+    private val random: SecureRandom = SecureRandom(),
+) : LiveCredentialAuthorization {
+    @Volatile private var channel: LiveCredentialAuthorizationChannel? = null
+    private val pending = LinkedHashMap<String, PendingAuthorization>()
+    private var attestation: LiveClientAttestation? = null
+
+    private class PendingAuthorization(
+        val scopes: Set<String>,
+        val verifier: String,
+        val issuer: String,
+        val tokenEndpoint: URI,
+        val expiresAt: Instant,
+        val attestation: LiveClientAttestation,
+    )
+
+    /** Called by the gateway that owns the pinned transport and the Wallet Provider session. */
+    fun bind(channel: LiveCredentialAuthorizationChannel) {
+        this.channel = channel
+    }
+
+    override suspend fun extendedIssuer(): URI = extendedIssuerUri ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    override suspend fun headers(scope: String, destination: URI): LiveMembershipHeaders {
+        val token = tokens.load(scope)?.takeIf { clock.instant().isBefore(it.expiresAt) }
+            ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        return LiveMembershipHeaders(token.accessToken, dpopProof("POST", destination, token.accessToken))
+    }
+
+    override suspend fun clientAttestation(scope: String): String = attestationFor(scope).jwt
+
+    override suspend fun clientAttestationPop(scope: String, audience: String): String = pop(attestationFor(scope), audience)
+
+    private suspend fun attestationFor(scope: String): LiveClientAttestation =
+        tokens.load(scope)?.attestation ?: currentAttestation()
+
+    private fun pop(attestation: LiveClientAttestation, audience: String): String = sign(
+        INSTANCE_ALIAS,
+        mapOf("alg" to "ES256", "typ" to CLIENT_ATTESTATION_POP_TYP),
+        // Exactly these claims: the authorization server refuses any additional member.
+        mapOf("iss" to attestation.clientId, "aud" to audience, "jti" to nonce(), "iat" to clock.instant().epochSecond),
+    )
+
+    override suspend fun keyAttestation(publicKeys: List<PublicKey>, nonce: String): String {
+        require(publicKeys.isNotEmpty() && nonce.isNotBlank())
+        val jwks = publicKeys.map { LiveCredentialProofs.jwk(it as? ECPublicKey ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)) }
+        val body = requireChannel().walletProvider(KEY_ATTESTATION_PATH, mapOf("nonce" to nonce, "keys" to jwks))
+        return (body["key_attestation"] as? String)?.takeIf(::isCompactJws) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    }
+
+    /**
+     * Starts an authorization for [scopes] at the OAuth server of [issuer]: PAR with PKCE, client
+     * attestation and `dpop_jkt`, returning the `authorization_endpoint` URL to open in the browser.
+     */
+    suspend fun begin(issuer: URI, scopes: Set<String>): URI {
+        require(scopes.isNotEmpty() && scopes.all { it.matches(SCOPE) })
+        val transport = requireChannel()
+        val metadata = authorizationServer(transport, issuer)
+        val par = metadata.endpoint(transport, issuer, "pushed_authorization_request_endpoint")
+        val authorize = metadata.endpoint(transport, issuer, "authorization_endpoint")
+        val tokenEndpoint = metadata.endpoint(transport, issuer, "token_endpoint")
+        val verifier = nonce(32)
+        val state = nonce(32)
+        // A WIA is admitted for one pushed request only.
+        val attestation = fetchAttestation()
+        val issuerId = metadata.text("issuer")
+        val response = transport.postForm(
+            par,
+            linkedMapOf(
+                "response_type" to "code",
+                "client_id" to attestation.clientId,
+                "redirect_uri" to redirectUri.toASCIIString(),
+                "scope" to scopes.sorted().joinToString(" "),
+                "state" to state,
+                "code_challenge" to b64url(sha256(verifier.toByteArray(Charsets.US_ASCII))),
+                "code_challenge_method" to "S256",
+                "dpop_jkt" to thumbprint(dpopKey()),
+            ),
+            clientAuthentication(attestation, issuerId),
+        )
+        val requestUri = response.text("request_uri")
+        val expiresIn = (response["expires_in"] as? Number)?.toLong()?.takeIf { it in 1..600 } ?: 60L
+        synchronized(pending) {
+            pending.entries.removeIf { !clock.instant().isBefore(it.value.expiresAt) }
+            pending[state] = PendingAuthorization(scopes, verifier, issuerId, tokenEndpoint, clock.instant().plusSeconds(expiresIn + 300), attestation)
+        }
+        return URI(authorize.toASCIIString() + "?" + form(mapOf("client_id" to attestation.clientId, "request_uri" to requestUri)))
+    }
+
+    /**
+     * Completes the browser redirect: `state` must match a pending request and `iss` its server; the
+     * code is exchanged (PKCE verifier, DPoP proof, client attestation) for a DPoP access token.
+     */
+    suspend fun complete(callback: URI): Set<String> {
+        requireRefusal(
+            callback.scheme == redirectUri.scheme && callback.host == redirectUri.host &&
+                callback.port == redirectUri.port && callback.path == redirectUri.path,
+        )
+        val query = parseQuery(callback.rawQuery ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED))
+        val state = query["state"] ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        val request = synchronized(pending) { pending.remove(state) } ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        if (!clock.instant().isBefore(request.expiresAt)) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        if (query["error"] != null) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        requireRefusal(query["iss"] == request.issuer)
+        val code = query["code"]?.takeIf { it.length in 1..512 } ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        val attestation = request.attestation
+        val response = requireChannel().postForm(
+            request.tokenEndpoint,
+            linkedMapOf(
+                "grant_type" to "authorization_code",
+                "code" to code,
+                "code_verifier" to request.verifier,
+                "redirect_uri" to redirectUri.toASCIIString(),
+                "client_id" to attestation.clientId,
+            ),
+            clientAuthentication(attestation, request.issuer) + ("DPoP" to dpopProof("POST", request.tokenEndpoint, null)),
+        )
+        requireRefusal((response["token_type"] as? String).equals("DPoP", ignoreCase = true))
+        val token = response.text("access_token")
+        val expiresIn = (response["expires_in"] as? Number)?.toLong()?.takeIf { it in 1..86_400 }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val granted = (response["scope"] as? String)?.split(' ')?.filter(String::isNotBlank)?.toSet()
+            ?.takeIf { it.isNotEmpty() } ?: request.scopes
+        requireRefusal(request.scopes.containsAll(granted))
+        store(granted, token, expiresIn, request.issuer, attestation)
+        return granted
+    }
+
+    /**
+     * Clean handoff of an access token obtained by another authenticated wallet flow (for example a
+     * pre-authorized code redeemed during onboarding). The token must already be DPoP-bound to this
+     * wallet's hardware DPoP key; it is stored for [scopes] until it expires.
+     */
+    fun accept(scopes: Set<String>, accessToken: String, expiresInSeconds: Long, authorizationServer: String) =
+        store(scopes, accessToken, expiresInSeconds, authorizationServer, null)
+
+    private fun store(
+        scopes: Set<String>,
+        accessToken: String,
+        expiresInSeconds: Long,
+        authorizationServer: String,
+        attestation: LiveClientAttestation?,
+    ) {
+        requireRefusal(scopes.isNotEmpty() && accessToken.length in 1..16_384 && accessToken.all { it in '!'..'~' })
+        requireRefusal(expiresInSeconds in 1..86_400)
+        val token = LiveCredentialToken(accessToken, clock.instant().plusSeconds(expiresInSeconds), authorizationServer, attestation)
+        scopes.forEach { tokens.save(it, token) }
+    }
+
+    override fun requireAuthorized(scope: String) {
+        if (!isAuthorized(scope)) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+    }
+
+    fun isAuthorized(scope: String): Boolean = tokens.load(scope)?.let { clock.instant().isBefore(it.expiresAt) } == true
+
+    fun signOut() {
+        tokens.clear()
+        synchronized(pending) { pending.clear() }
+        synchronized(this) { attestation = null }
+    }
+
+    private suspend fun currentAttestation(): LiveClientAttestation =
+        synchronized(this) { attestation }?.takeIf { clock.instant().plusSeconds(60).isBefore(it.expiresAt) }
+            ?: fetchAttestation().also { synchronized(this) { attestation = it } }
+
+    private suspend fun fetchAttestation(): LiveClientAttestation {
+        val instance = instanceKey()
+        val body = requireChannel().walletProvider(
+            WALLET_INSTANCE_ATTESTATION_PATH, mapOf("jwk" to LiveCredentialProofs.jwk(instance)),
+        )
+        val jwt = (body["wallet_instance_attestation"] as? String)?.takeIf(::isCompactJws)
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val claims = try {
+            objectOf(Base64.getUrlDecoder().decode(jwt.split('.')[1]))
+        } catch (_: Exception) {
+            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        }
+        val clientId = (claims["sub"] as? String)?.takeIf { it.length in 1..256 && it.all { c -> c in '!'..'~' } }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val expiresAt = (claims["exp"] as? Number)?.toLong()?.let(Instant::ofEpochSecond)
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        // The attestation must confirm exactly this wallet's hardware instance key.
+        requireRefusal(((claims["cnf"] as? Map<*, *>)?.get("jwk") as? Map<*, *>)?.let { cnf ->
+            val expected = LiveCredentialProofs.jwk(instance)
+            expected.all { (name, value) -> cnf[name] == value }
+        } == true)
+        if (!clock.instant().isBefore(expiresAt)) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        return LiveClientAttestation(jwt, clientId, expiresAt)
+    }
+
+    private fun clientAuthentication(attestation: LiveClientAttestation, audience: String): Map<String, String> =
+        mapOf("OAuth-Client-Attestation" to attestation.jwt, "OAuth-Client-Attestation-PoP" to pop(attestation, audience))
+
+    private fun dpopProof(method: String, destination: URI, accessToken: String?): String {
+        val claims = linkedMapOf<String, Any>(
+            "jti" to nonce(),
+            "htm" to method,
+            "htu" to destination.toASCIIString(),
+            "iat" to clock.instant().epochSecond,
+        )
+        accessToken?.let { claims["ath"] = b64url(sha256(it.toByteArray(Charsets.US_ASCII))) }
+        return sign(DPOP_ALIAS, mapOf("typ" to DPOP_TYP, "alg" to "ES256", "jwk" to LiveCredentialProofs.jwk(dpopKey())), claims)
+    }
+
+    private fun sign(alias: String, header: Map<String, Any>, claims: Map<String, Any>): String {
+        val input = b64url(json(header)) + "." + b64url(json(claims))
+        val signature = try {
+            LiveCredentialProofs.derToP1363(keys.signDer(alias, input.toByteArray(Charsets.US_ASCII)))
+        } catch (refusal: LiveRefusal) {
+            throw refusal
+        } catch (_: Exception) {
+            throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        }
+        return input + "." + b64url(signature)
+    }
+
+    private fun dpopKey(): ECPublicKey = hardwareKey(DPOP_ALIAS)
+
+    private fun instanceKey(): ECPublicKey = hardwareKey(INSTANCE_ALIAS)
+
+    @Synchronized
+    private fun hardwareKey(alias: String): ECPublicKey =
+        (keys.publicKey(alias) ?: keys.generate(alias)) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    private suspend fun authorizationServer(transport: LiveCredentialAuthorizationChannel, issuer: URI): Map<String, Any> {
+        requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
+        requireRefusal(transport.admits(issuer))
+        val metadata = transport.getJson(
+            URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + "/.well-known/oauth-authorization-server", null, null),
+        )
+        requireRefusal(metadata.text("issuer").trimEnd('/') == issuer.toASCIIString().trimEnd('/'))
+        requireRefusal((metadata["code_challenge_methods_supported"] as? List<*>)?.contains("S256") != false)
+        return metadata
+    }
+
+    private fun Map<String, Any>.endpoint(transport: LiveCredentialAuthorizationChannel, issuer: URI, name: String): URI {
+        val uri = try {
+            URI(text(name))
+        } catch (_: java.net.URISyntaxException) {
+            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        }
+        requireRefusal(uri.scheme == issuer.scheme && uri.host.equals(issuer.host, ignoreCase = true) && uri.port == issuer.port)
+        requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && transport.admits(uri))
+        return uri
+    }
+
+    private fun Map<String, Any>.text(name: String): String =
+        (this[name] as? String)?.takeIf { it.isNotBlank() && it.length <= 2_048 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+
+    private fun requireChannel() = channel ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    private fun nonce(size: Int = 16): String = ByteArray(size).also(random::nextBytes).let(::b64url)
+
+    private fun requireRefusal(condition: Boolean) {
+        if (!condition) throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+    }
+
+    internal companion object {
+        const val DPOP_TYP = "dpop+jwt"
+        const val CLIENT_ATTESTATION_POP_TYP = "oauth-client-attestation-pop+jwt"
+        const val WALLET_INSTANCE_ATTESTATION_PATH = "/v1/unit/credential-attestations/wallet-instance"
+        const val KEY_ATTESTATION_PATH = "/v1/unit/credential-attestations/key"
+        val DPOP_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "dpop"
+        val INSTANCE_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "instance"
+        private val SCOPE = Regex("[A-Za-z0-9._:-]{1,128}")
+        private val url = Base64.getUrlEncoder().withoutPadding()
+
+        fun b64url(bytes: ByteArray): String = url.encodeToString(bytes)
+
+        fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+        /** RFC 7638 JWK SHA-256 thumbprint (members in lexicographic order). */
+        fun thumbprint(key: ECPublicKey): String {
+            val jwk = LiveCredentialProofs.jwk(key)
+            val canonical = "{\"crv\":\"${jwk["crv"]}\",\"kty\":\"${jwk["kty"]}\",\"x\":\"${jwk["x"]}\",\"y\":\"${jwk["y"]}\"}"
+            return b64url(sha256(canonical.toByteArray(Charsets.US_ASCII)))
+        }
+
+        fun isCompactJws(value: String): Boolean = value.length <= 32_768 &&
+            value.split('.').let { parts -> parts.size == 3 && parts.all { it.isNotEmpty() && it.matches(Regex("[A-Za-z0-9_-]+")) } }
+
+        /** Fields in name order: the token endpoint admits exactly that order. */
+        fun form(values: Map<String, String>): String =
+            values.toSortedMap().entries.joinToString("&") { (k, v) -> URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8") }
+
+        fun parseQuery(raw: String): Map<String, String> {
+            val result = LinkedHashMap<String, String>()
+            raw.split('&').filter(String::isNotEmpty).forEach { pair ->
+                val name = URLDecoder.decode(pair.substringBefore('='), "UTF-8")
+                val value = URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+                if (result.put(name, value) != null) throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            }
+            return result
+        }
+    }
+}
+
+/** The one place both product flavours build their production credential authorizer. */
+internal object LiveCredentialWiring {
+    /** Claimed HTTPS redirect (App Link) for the OpenID4VCI authorization code. */
+    val REDIRECT_URI: URI = URI("https://wallet.bg-open-wallet.bg/oauth2/android/callback")
+
+    fun authorization(
+        keys: LiveCredentialKeys,
+        settings: LiveSettings,
+        transport: LiveTransportPolicy,
+        clock: Clock = Clock.systemUTC(),
+    ): LiveWalletCredentialAuthorization =
+        LiveWalletCredentialAuthorization(keys, extendedIssuer(settings, transport), REDIRECT_URI, clock = clock)
+
+    /**
+     * The extended (mDL / EHIC) issuer is the attestation provider next to the PID provider:
+     * `…/pid` → `…/attest` on the same origin, or `pid.<domain>` → `attest.<domain>`.
+     */
+    fun extendedIssuer(settings: LiveSettings, transport: LiveTransportPolicy): URI? = runCatching {
+        val pid = settings.endpoints(transport).getValue(LiveService.PID)
+        val path = pid.rawPath.orEmpty()
+        when {
+            path.endsWith("/pid") -> URI(pid.scheme, null, pid.host, pid.port, path.removeSuffix("/pid") + "/attest", null, null)
+            pid.host.startsWith("pid.") -> URI(pid.scheme, null, "attest." + pid.host.removePrefix("pid."), pid.port, path, null, null)
+            else -> null
+        }?.takeIf { transport.admits(it, it.host) }
+    }.getOrNull()
+}

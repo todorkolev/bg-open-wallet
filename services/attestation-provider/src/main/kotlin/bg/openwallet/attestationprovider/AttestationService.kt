@@ -86,12 +86,12 @@ internal class AttestationService(
         return ExactBytes(Jcs.encode(JSON.valueToTree(body)))
     }
 
-    fun nonce(padded: ExactBytes): ExactBytes {
+    fun nonce(padded: ExactBytes, source: String? = null): ExactBytes {
         requireLive()
         if (BgowPad.decode(padded, CanonicalAttestationProfile.nonceRequestBytes).isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val now = clock.instant()
         val nonce = randomB64(32, random)
-        store.createNonce(NonceState(nonce, now, now.plusSeconds(300)))
+        store.createNonce(NonceState(nonce, now, now.plusSeconds(300), source = source))
         return BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce)), CanonicalAttestationProfile.nonceResponseBytes, random)
     }
 
@@ -228,6 +228,8 @@ internal class AttestationService(
 
     internal fun state(): List<BatchRecord> = store.snapshot()
     internal fun nonceCount(): Int = store.nonceCount()
+    internal fun nonceState(value: String): NonceState? = store.nonce(value)
+    internal fun dpopReserved(jkt: String, jti: String): Boolean = store.dpopReserved(jkt, jti)
     internal fun dpopReplayCount(): Int = store.dpopReplayCount()
 
     internal data class AuthenticatedExtendedCredential(
@@ -237,47 +239,81 @@ internal class AttestationService(
         val kaStatus: UpstreamStatus,
     )
 
-    internal fun authenticateExtendedCredentialRequest(
+    /**
+     * Authenticates an extended (mDL / EHIC) credential request and consumes its single-use material only after every
+     * issuance precondition has passed.
+     *
+     * Order: access token, DPoP signature/binding and a read-only replay check, proof-of-possession + KA and a read-only
+     * c_nonce check, live upstream KA/WIA status, then the caller's [precondition] (signer availability, authoritative
+     * record availability, status capacity) and finally [reserve], which durably allocates what the credential needs
+     * (its status entry). Only when all of these succeed is the DPoP `jti` reserved and the c_nonce consumed; the
+     * reservation and the consumption share one critical section with respect to other issuance on this service. A
+     * failed precondition or reservation therefore leaves the nonce and DPoP proof unconsumed so the wallet can retry
+     * once the dependency is restored, and a reservation whose request does not commit is handed back to [release].
+     */
+    internal fun <T, R> authenticateExtendedCredentialRequest(
         requestRunId: String,
         endpoint: String,
         expectedScope: String,
         accessTokenCompact: String,
         dpopCompact: String,
         proofCompact: String,
-    ): AuthenticatedExtendedCredential {
+        proofAudience: String = CanonicalAttestationProfile.issuer,
+        reserve: (ExtendedIssuanceSubject, T) -> R,
+        release: (R) -> Unit,
+        precondition: (ExtendedIssuanceSubject) -> T,
+    ): Triple<AuthenticatedExtendedCredential, T, R> {
+        requireLive()
+        if (requestRunId != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
+        val now = clock.instant()
+        val token = verifyExtendedAccessToken(accessTokenCompact, expectedScope, now)
+        val dpop = try {
+            verifyDpop(dpopCompact, accessTokenCompact, endpoint, token.dpopJkt, now)
+        } catch (_: ProtocolFailure) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        store.requireUnreservedDpop(dpop.jkt, dpop.jti, now)
+        val verifiedProof = verifySingleKeyProof(proofCompact, now, proofAudience)
+        store.requireConsumableNonce(verifiedProof.nonce, now)
+        // Verify live KA status (and WIA status when bound on the access token) before consuming nonce / signing.
+        upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
+        if (token.wiaDigest != null) {
+            val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
+            validateUpstreamStatus(wiaStatus, "wia", now)
+            upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
+        }
+        val authenticated = AuthenticatedExtendedCredential(
+            subject = token.subject,
+            accessTokenJti = token.jti,
+            holderDeviceKey = verifiedProof.key,
+            kaStatus = verifiedProof.kaStatus,
+        )
+        val subject = ExtendedIssuanceSubject(token.subject, token.jti, verifiedProof.kaStatus)
+        val prepared = precondition(subject)
+        val reserved: R
         issuanceLock.lockInterruptibly()
         try {
             requireLive()
-            if (requestRunId != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
-            val now = clock.instant()
-            val token = verifyExtendedAccessToken(accessTokenCompact, expectedScope, now)
-            val dpop = try {
-                verifyDpop(dpopCompact, accessTokenCompact, endpoint, token.dpopJkt, now)
-            } catch (_: ProtocolFailure) {
-                throw ProtocolFailure(FailureReason.WRONG_ATH)
+            val commitAt = clock.instant()
+            // Re-check first so a concurrent replay that raced the read-only checks never allocates anything.
+            store.requireUnreservedDpop(dpop.jkt, dpop.jti, commitAt)
+            store.requireConsumableNonce(verifiedProof.nonce, commitAt)
+            reserved = reserve(subject, prepared)
+            try {
+                store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, commitAt)
+                store.consumeSingleUseNonce(verifiedProof.nonce, commitAt)
+            } catch (failure: Exception) {
+                // The reservation was never disclosed; a failed hand-back only leaves an unused entry until it expires.
+                try { release(reserved) } catch (secondary: Exception) { failure.addSuppressed(secondary) }
+                throw failure
             }
-            // Persist DPoP replay reservation before proof verification / issuance.
-            store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, now)
-
-            val verifiedProof = verifySingleKeyProof(proofCompact, now)
-            // Verify live KA status (and WIA status when bound on the access token) before consuming nonce / signing.
-            upstreamStatusResolver.requireValid(UpstreamStatusRole.KA, verifiedProof.kaStatus, runId, now)
-            if (token.wiaDigest != null) {
-                val wiaStatus = statusLifecycle.resolveWiaStatus(runId, token.wiaDigest)
-                validateUpstreamStatus(wiaStatus, "wia", now)
-                upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
-            }
-            store.consumeSingleUseNonce(verifiedProof.nonce, now)
-            return AuthenticatedExtendedCredential(
-                subject = token.subject,
-                accessTokenJti = token.jti,
-                holderDeviceKey = verifiedProof.key,
-                kaStatus = verifiedProof.kaStatus,
-            )
         } finally {
             issuanceLock.unlock()
         }
+        return Triple(authenticated, prepared, reserved)
     }
+
+    internal data class ExtendedIssuanceSubject(val subject: String, val accessTokenJti: String, val kaStatus: UpstreamStatus)
 
     private data class VerifiedDpop(val jkt: String, val jti: String, val expiresAt: Instant)
     private data class VerifiedGrant(val jti: String, val expiresAt: Instant, val wiaDigest: String, val kaDigest: String, val keySetDigest: String)
@@ -355,12 +391,12 @@ internal class AttestationService(
         return VerifiedExtendedAccessToken(jti, subject, epochId, jkt, expiresAt, wiaDigest)
     }
 
-    private fun verifySingleKeyProof(compact: String, now: Instant): VerifiedSingleKeyProof {
+    private fun verifySingleKeyProof(compact: String, now: Instant, audience: String): VerifiedSingleKeyProof {
         val proof = Jose.decode(compact)
         Jose.exact(proof.header, CanonicalAttestationProfile.proofHeaderFields, FailureReason.WRONG_HEADER)
         Jose.exact(proof.payload, CanonicalAttestationProfile.proofPayloadFields, FailureReason.WRONG_BODY)
         if (proof.header["typ"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.proofType ||
-            proof.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != CanonicalAttestationProfile.issuer
+            proof.payload["aud"].requireText(FailureReason.WRONG_ENDPOINT) != audience
         ) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }

@@ -1,0 +1,197 @@
+package bg.openwallet.androidwallet
+
+import java.math.BigInteger
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.PublicKey
+import java.security.cert.X509Certificate
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.time.Instant
+import java.time.format.DateTimeParseException
+import java.util.Date
+
+/** Holder-side result of verifying an issued ISO/IEC 18013-5 `IssuerSigned` structure. */
+data class VerifiedIssuerSigned(
+    val docType: String,
+    val validFrom: Instant,
+    val validUntil: Instant,
+    val deviceKey: PublicKey,
+    val elements: Map<String, Set<String>>,
+    val statusIndex: Long?,
+    val statusUri: String?,
+)
+
+/**
+ * Holder-side admission check for issued mdoc credentials. Before a credential is stored, the
+ * wallet verifies:
+ *
+ * - `issuerAuth` is an ES256 `COSE_Sign1` whose `x5chain` Document Signer chains to one of the
+ *   trusted issuer (IACA) roots at [now], carrying the mdoc DS EKU `1.0.18013.5.1.2`,
+ * - the MSO (`version 1.0`, `SHA-256`) docType is admitted and `validFrom <= now < validUntil`,
+ * - every `IssuerSignedItem` (exact Tag 24 bytes) matches its `valueDigests` entry,
+ * - the MSO `deviceKeyInfo.deviceKey` is exactly the hardware key the wallet generated for it.
+ */
+object MdocIssuerSignedVerifier {
+    const val PID_DOC_TYPE = "eu.europa.ec.eudi.pid.1"
+    const val AGE_DOC_TYPE = "eu.europa.ec.av.1"
+    const val MDL_DOC_TYPE = "org.iso.18013.5.1.mDL"
+    const val DS_EKU_OID = "1.0.18013.5.1.2"
+    private const val MAX_ISSUER_SIGNED_BYTES = 256 * 1024
+
+    fun verify(
+        issuerSigned: ByteArray,
+        trustedIssuerRoots: List<X509Certificate>,
+        expectedDeviceKey: PublicKey,
+        admittedDocTypes: Set<String>,
+        now: Instant = Instant.now(),
+    ): VerifiedIssuerSigned {
+        require(trustedIssuerRoots.isNotEmpty()) { "No trusted issuer root is configured" }
+        require(issuerSigned.isNotEmpty() && issuerSigned.size <= MAX_ISSUER_SIGNED_BYTES) { "IssuerSigned size out of bounds" }
+        val top = MdocStrictCbor(issuerSigned).readStringMap()
+        require(top.keys == setOf("nameSpaces", "issuerAuth")) { "IssuerSigned must contain exactly nameSpaces and issuerAuth" }
+        val msoBytes = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
+        val mso = MdocStrictCbor(msoBytes).readStringMap()
+        require(MdocStrictCbor(requireNotNull(mso["version"]) { "MSO version absent" }).onlyText() == "1.0") { "Unsupported MSO version" }
+        require(MdocStrictCbor(requireNotNull(mso["digestAlgorithm"]) { "MSO digestAlgorithm absent" }).onlyText() == "SHA-256") {
+            "Unsupported MSO digest algorithm"
+        }
+        val docType = MdocStrictCbor(requireNotNull(mso["docType"]) { "MSO docType absent" }).onlyText()
+        require(docType in admittedDocTypes) { "Issued credential has an unexpected docType" }
+        val validity = MdocStrictCbor(requireNotNull(mso["validityInfo"]) { "MSO validityInfo absent" }).readStringMap()
+        val validFrom = dateTime(requireNotNull(validity["validFrom"]) { "MSO validFrom absent" })
+        val validUntil = dateTime(requireNotNull(validity["validUntil"]) { "MSO validUntil absent" })
+        validity["signed"]?.let { require(!dateTime(it).isAfter(validUntil)) { "MSO signed exceeds validUntil" } }
+        require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
+        require(!now.isBefore(validFrom) && now.isBefore(validUntil)) { "Issued credential is not valid now" }
+
+        val digests = MdocStrictCbor(requireNotNull(mso["valueDigests"]) { "MSO valueDigests absent" }).readStringMap()
+            .mapValues { (_, encoded) ->
+                MdocStrictCbor(encoded).readIntMap().mapValues { (_, digest) ->
+                    MdocStrictCbor(digest).readBytes().also { require(it.size == 32) { "MSO digest must be 32 bytes" } }
+                }
+            }
+        val deviceKeyInfo = MdocStrictCbor(requireNotNull(mso["deviceKeyInfo"]) { "MSO deviceKeyInfo absent" }).readStringMap()
+        val deviceKey = coseP256Key(requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKey absent" })
+        require(deviceKey.encoded.contentEquals(expectedDeviceKey.encoded)) {
+            "MSO deviceKey is not the wallet key generated for this credential"
+        }
+
+        val namespaces = MdocStrictCbor(requireNotNull(top["nameSpaces"])).readStringMap()
+        require(namespaces.isNotEmpty()) { "IssuerSigned has no namespace" }
+        val elements = namespaces.mapValues { (namespace, encodedItems) ->
+            val expected = requireNotNull(digests[namespace]) { "Namespace $namespace has no MSO digests" }
+            val seenDigestIds = HashSet<Int>()
+            MdocStrictCbor(encodedItems).readEncodedArray().map { tagged ->
+                val itemBytes = MdocStrictCbor(tagged).expectTag24Bytes()
+                val item = MdocStrictCbor(itemBytes).readStringMap()
+                require(item.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) {
+                    "IssuerSignedItem has unexpected fields"
+                }
+                val digestId = MdocStrictCbor(requireNotNull(item["digestID"])).onlyInt()
+                require(seenDigestIds.add(digestId)) { "Duplicate digestID" }
+                require(MdocStrictCbor(requireNotNull(item["random"])).readBytes().size >= 16) { "IssuerSignedItem random is too short" }
+                val digest = requireNotNull(expected[digestId]) { "IssuerSignedItem digestID is not in the MSO" }
+                require(java.security.MessageDigest.isEqual(Encoding.sha256(tagged), digest)) { "IssuerSignedItem digest mismatch" }
+                MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
+            }.toSet()
+        }
+        var statusIndex: Long? = null
+        var statusUri: String? = null
+        mso["status"]?.let { encoded ->
+            val list = MdocStrictCbor(requireNotNull(MdocStrictCbor(encoded).readStringMap()["status_list"]) { "MSO status_list absent" })
+                .readStringMap()
+            statusIndex = MdocStrictCbor(requireNotNull(list["idx"]) { "MSO status idx absent" }).onlyInt().toLong()
+            statusUri = MdocStrictCbor(requireNotNull(list["uri"]) { "MSO status uri absent" }).onlyText()
+        }
+        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri)
+    }
+
+    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): ByteArray {
+        val reader = MdocStrictCbor(issuerAuth)
+        reader.skipOptionalTag(18)
+        require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
+        val protectedHeader = reader.readBytes()
+        val unprotectedHeader = reader.readEncoded()
+        val payload = reader.readBytes()
+        val signature = reader.readBytes()
+        reader.requireEnd()
+        val protectedMap = MdocStrictCbor(protectedHeader).readIntMap()
+        require(MdocStrictCbor(requireNotNull(protectedMap[1]) { "IssuerAuth alg absent" }).onlyInt() == -7) { "IssuerAuth must be ES256" }
+        val unprotectedMap = MdocStrictCbor(unprotectedHeader).readIntMap()
+        val chain = MdocDeviceRequestVerifier.parseX5Chain(
+            requireNotNull(unprotectedMap[33] ?: protectedMap[33]) { "IssuerAuth x5chain absent" },
+        )
+        val signer = validateDocumentSigner(chain, trustedRoots, now)
+        val sigStructure = CborEncoding.array(
+            CborEncoding.text("Signature1"),
+            CborEncoding.bytes(protectedHeader),
+            CborEncoding.bytes(ByteArray(0)),
+            CborEncoding.bytes(payload),
+        )
+        require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
+        val outer = MdocStrictCbor(payload)
+        return if (outer.peekTag24()) outer.expectTag24Bytes().also { outer.requireEnd() } else payload
+    }
+
+    private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {
+        val at = Date.from(now)
+        val leaf = chain.first()
+        leaf.checkValidity(at)
+        X509Certificates.requireP256(leaf.publicKey)
+        require(leaf.basicConstraints < 0) { "Document Signer must not be a CA" }
+        require(leaf.keyUsage?.getOrNull(0) == true) { "Document Signer lacks digitalSignature" }
+        require(leaf.extendedKeyUsage?.contains(DS_EKU_OID) == true) { "Document Signer lacks the mdoc DS EKU" }
+        require(!leaf.hasUnsupportedCriticalExtension()) { "Document Signer has an unsupported critical extension" }
+        val anchored = trustedRoots.any { root ->
+            runCatching {
+                root.checkValidity(at)
+                require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
+                val path = if (chain.size >= 2 && chain.last().encoded.contentEquals(root.encoded)) chain.dropLast(1) else chain
+                for (i in 0 until path.lastIndex) {
+                    val issuer = path[i + 1]
+                    issuer.checkValidity(at)
+                    require(issuer.basicConstraints >= i && issuer.keyUsage?.getOrNull(5) == true)
+                    require(path[i].issuerX500Principal == issuer.subjectX500Principal)
+                    path[i].verify(issuer.publicKey)
+                }
+                val top = path.last()
+                require(!top.encoded.contentEquals(root.encoded))
+                require(root.basicConstraints >= path.size - 1)
+                require(top.issuerX500Principal == root.subjectX500Principal)
+                top.verify(root.publicKey)
+                true
+            }.getOrDefault(false)
+        }
+        require(anchored) { "Document Signer does not chain to a trusted issuer root" }
+        return leaf
+    }
+
+    private fun dateTime(encoded: ByteArray): Instant {
+        val reader = MdocStrictCbor(encoded)
+        require(reader.readHead(6) == 0) { "MSO date must be a Tag 0 tdate" }
+        val text = reader.readText()
+        reader.requireEnd()
+        return try {
+            Instant.parse(text)
+        } catch (error: DateTimeParseException) {
+            throw IllegalArgumentException("MSO date is not RFC 3339", error)
+        }
+    }
+
+    private fun coseP256Key(encoded: ByteArray): PublicKey {
+        val map = MdocStrictCbor(encoded).readIntMap()
+        require(MdocStrictCbor(requireNotNull(map[1]) { "COSE_Key kty absent" }).onlyInt() == 2) { "deviceKey must be an EC2 key" }
+        require(MdocStrictCbor(requireNotNull(map[-1]) { "COSE_Key crv absent" }).onlyInt() == 1) { "deviceKey must be P-256" }
+        val x = MdocStrictCbor(requireNotNull(map[-2]) { "COSE_Key x absent" }).readBytes()
+        val y = MdocStrictCbor(requireNotNull(map[-3]) { "COSE_Key y absent" }).readBytes()
+        require(x.size == 32 && y.size == 32) { "deviceKey coordinates must be 32 bytes" }
+        val params = AlgorithmParameters.getInstance("EC").run {
+            init(ECGenParameterSpec("secp256r1"))
+            getParameterSpec(ECParameterSpec::class.java)
+        }
+        return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(BigInteger(1, x), BigInteger(1, y)), params))
+    }
+}

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -204,6 +205,32 @@ func TestTLS13MTLSHandshakeAndFailClosedConfig(t *testing.T) {
 	if resp, err := cli.Get(restrictedServer.URL); err == nil {
 		resp.Body.Close()
 		t.Fatal("server accepted client certificate with unauthorized SPIFFE SAN")
+	}
+}
+
+func TestNonLoopbackTLSRequiresAllowedClientSANs(t *testing.T) {
+	allowedSPIFFE := "spiffe://bg-open-wallet.test/transparency-service"
+	caFile, srvCert, srvKey, _, _ := generateTestPKI(t, allowedSPIFFE)
+	base := ServerTLSConfig{CertFile: srvCert, KeyFile: srvKey, ClientCAFile: caFile}
+
+	for _, addr := range []string{":8443", "0.0.0.0:8443", "[::]:8443", "10.0.0.5:8443", "transparency:8443"} {
+		cfg, err := BuildServerTLSConfig(addr, base)
+		if err == nil || cfg != nil {
+			t.Fatalf("non-loopback TLS listener %q without BGOW_TLS_ALLOWED_CLIENT_SANS was allowed", addr)
+		}
+		if !strings.Contains(err.Error(), "BGOW_TLS_ALLOWED_CLIENT_SANS") {
+			t.Fatalf("unexpected error for %q: %v", addr, err)
+		}
+		withSANs := base
+		withSANs.AllowedClientSANs = []string{allowedSPIFFE}
+		if cfg, err := BuildServerTLSConfig(addr, withSANs); err != nil || cfg == nil {
+			t.Fatalf("non-loopback TLS listener %q with pinned SANs should succeed: cfg=%v err=%v", addr, cfg, err)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:8443", "[::1]:8443", "localhost:8443"} {
+		if cfg, err := BuildServerTLSConfig(addr, base); err != nil || cfg == nil {
+			t.Fatalf("loopback TLS listener %q without SAN pinning should remain allowed: cfg=%v err=%v", addr, cfg, err)
+		}
 	}
 }
 

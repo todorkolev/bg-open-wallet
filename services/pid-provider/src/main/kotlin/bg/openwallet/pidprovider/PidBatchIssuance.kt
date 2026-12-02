@@ -77,6 +77,7 @@ class PidBatchIssuanceEngine(
     private val random: SecureRandom = SecureRandom(),
     private val statusListShards: Int = DEFAULT_STATUS_LIST_SHARDS,
     private val statusListCapacity: Int = CanonicalPidProfile.statusEntriesPerList,
+    private val maxTrackedBatches: Int = DEFAULT_MAX_TRACKED_BATCHES,
 ) {
     private data class StoredInstance(
         val batchId: String,
@@ -92,6 +93,7 @@ class PidBatchIssuanceEngine(
         val transactionId: String,
         val format: PidConfiguration,
         val instanceIds: List<String>,
+        val nonce: String,
         var revoked: Boolean = false,
     )
 
@@ -104,6 +106,7 @@ class PidBatchIssuanceEngine(
     init {
         require(runId.isNotBlank()) { "runId must not be blank" }
         require(statusListShards >= 1) { "statusListShards must be at least 1" }
+        require(maxTrackedBatches >= 1) { "maxTrackedBatches must be at least 1" }
         require(statusListCapacity >= policy.maxBatchSize) {
             "statusListCapacity must be at least policy.maxBatchSize"
         }
@@ -118,6 +121,9 @@ class PidBatchIssuanceEngine(
         val now = clock.instant()
         validateRequest(request)
         validateRecord(record, now)
+        // L3: this engine-only path is the sole authority for key/nonce reuse, so it fails closed rather than
+        // forgetting tracked batches once the bounded tracking capacity is reached.
+        if (batches.size >= maxTrackedBatches) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
 
         val holderJwks = request.holderPublicKeys.map { key ->
             val jwk = try {
@@ -153,7 +159,7 @@ class PidBatchIssuanceEngine(
             val statusRef = statusRefs[index]
             val encoded = when (request.format) {
                 PidConfiguration.MDOC -> mdocIssuer.issue(record, jwk, statusRef, now)
-                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, now)
+                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, sdJwtInstanceTime(record, now))
             }
             BatchPidInstance(
                 instanceId = "pid-${UUID.randomUUID()}",
@@ -185,6 +191,7 @@ class PidBatchIssuanceEngine(
             transactionId = request.transactionId,
             format = request.format,
             instanceIds = instanceIds,
+            nonce = request.nonce,
         )
 
         return PidBatchResponse(
@@ -209,7 +216,7 @@ class PidBatchIssuanceEngine(
             val statusRef = statusRefs[index]
             val encoded = when (format) {
                 PidConfiguration.MDOC -> mdocIssuer.issue(record, jwk, statusRef, issuedAt)
-                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, issuedAt)
+                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, jwk, statusRef, sdJwtInstanceTime(record, issuedAt))
             }
             BatchPidInstance(
                 instanceId = "pid-${UUID.randomUUID()}",
@@ -248,7 +255,11 @@ class PidBatchIssuanceEngine(
             transactionId = transactionId,
             format = format,
             instanceIds = instanceIds,
+            nonce = nonce,
         )
+        // L3: committed batches are durably tracked by the state store (used keys, nonces, status rows), so
+        // the in-memory index is a bounded cache: retire the oldest tracked batches beyond capacity.
+        while (batches.size > maxTrackedBatches) retireOldestTrackedBatch()
         return PidBatchResponse(
             batchId = batchId,
             issuedCount = issuedInstances.size,
@@ -302,6 +313,42 @@ class PidBatchIssuanceEngine(
     @Synchronized
     fun revokedStatusReferences(): Set<StatusReference> =
         instances.values.filter { it.revoked }.map { it.statusRef }.toSet()
+
+    private fun retireOldestTrackedBatch() {
+        val oldest = batches.entries.first().value
+        batches.remove(oldest.batchId)
+        oldest.instanceIds.forEach { instanceId ->
+            instances.remove(instanceId)?.let { stored ->
+                issuedKeyThumbprints.remove(stored.keyThumbprint)
+                allocatedStatuses.remove(stored.statusRef)
+            }
+        }
+        usedNonces.remove(oldest.nonce)
+    }
+
+    /**
+     * Day-granular SD-JWT `iat`/`nbf`: always an exact UTC day boundary (`00:00:00Z`), so neither the
+     * issuance second nor the time of day is ever exposed. The boundary is drawn uniformly among the last
+     * [SD_JWT_BACKDATE_DAYS] boundaries not after `issuedAt` and not before the first boundary at or after
+     * the record's `validFrom`. A record activated after the latest boundary (e.g. seconds before issuance)
+     * has no such boundary and gets the issuance day's own boundary — still day-floored, never a
+     * second-precision value that would fingerprint the activation/issuance time.
+     */
+    internal fun sdJwtInstanceTime(record: CanonicalPidRecord, issuedAt: Instant): Instant {
+        val day = SD_JWT_TIME_GRANULARITY_SECONDS
+        val actual = issuedAt.epochSecond
+        val validFrom = record.validFrom.epochSecond
+        val latestBoundary = actual - Math.floorMod(actual, day)
+        val firstBoundaryAfterValidFrom = validFrom + Math.floorMod(-validFrom, day)
+        val earliestBoundary = maxOf(
+            minOf(firstBoundaryAfterValidFrom, latestBoundary),
+            latestBoundary - (SD_JWT_BACKDATE_DAYS - 1) * day,
+        )
+        val choices = (latestBoundary - earliestBoundary) / day + 1
+        return Instant.ofEpochSecond(earliestBoundary + random.nextLong(choices) * day)
+    }
+
+    @Synchronized internal fun trackedBatchCount(): Int = batches.size
 
     private fun validateRequest(request: PidBatchRequest) {
         if (request.transactionId.isBlank() ||
@@ -379,5 +426,8 @@ class PidBatchIssuanceEngine(
 
     companion object {
         const val DEFAULT_STATUS_LIST_SHARDS = 16
+        const val DEFAULT_MAX_TRACKED_BATCHES = 1_024
+        const val SD_JWT_TIME_GRANULARITY_SECONDS = 86_400L
+        const val SD_JWT_BACKDATE_DAYS = 3L
     }
 }

@@ -24,6 +24,7 @@ import java.security.cert.CertStore
 import java.security.cert.CertificateFactory
 import java.security.cert.CollectionCertStoreParameters
 import java.security.cert.PKIXBuilderParameters
+import java.security.cert.PKIXCertPathBuilderResult
 import java.security.cert.TrustAnchor
 import java.security.cert.X509CertSelector
 import java.security.cert.X509Certificate
@@ -89,6 +90,7 @@ enum class XmlTslRefusalReason {
     INSECURE_TRANSPORT,
     RESPONSE_TOO_LARGE,
     HTTP_FETCH_FAILED,
+    SIGNER_REVOKED,
 }
 
 class XmlTslVerificationException(
@@ -154,6 +156,12 @@ class XmlTspService(
     val serviceStatus: String,
     val statusStartingTime: Instant? = null,
     certificatesDer: List<ByteArray>,
+    /** B-H2: `X509SubjectName` / `X509SKI` identities of the current ServiceDigitalIdentity. */
+    val digitalIdentity: XmlDigitalIdentity = XmlDigitalIdentity(),
+    /** B-H2: AdditionalServiceInformation, Qualifications, TakenOverBy, unrecognized critical extensions. */
+    val extensions: XmlServiceExtensions = XmlServiceExtensions(),
+    /** B-H2: `ServiceHistory` instances, newest first as published. */
+    val history: List<XmlServiceHistoryInstance> = emptyList(),
 ) {
     private val storedCertificates: List<ByteArray> = certificatesDer.map(ByteArray::copyOf)
 
@@ -171,6 +179,37 @@ class XmlTspService(
 
     fun isGranted(): Boolean = serviceStatus == LoteServiceStatuses.GRANTED
 
+    /**
+     * B-H2: the service status in force at [time], taking `ServiceHistory` into account
+     * (the entry with the latest StatusStartingTime not after [time]); `null` if none applies.
+     */
+    fun statusAt(time: Instant): String? {
+        val current = (statusStartingTime ?: Instant.MIN) to serviceStatus
+        return (listOf(current) + history.map { it.statusStartingTime to it.serviceStatus })
+            .filter { (start, _) -> !start.isAfter(time) }
+            .maxByOrNull { (start, _) -> start }
+            ?.second
+    }
+
+    /**
+     * B-H2: true when [cert] is this service's digital identity, either byte-for-byte or by
+     * `X509SKI` (+ `X509SubjectName` where listed), in the current information or any history instance.
+     */
+    fun identifies(cert: X509Certificate): Boolean {
+        val encoded = cert.encoded
+        if (storedCertificates.any { it.contentEquals(encoded) }) return true
+        if (digitalIdentity.identifies(cert)) return true
+        return history.any { instance ->
+            instance.digitalIdentity.identifies(cert) ||
+                instance.certificatesBase64.any { b64 ->
+                    runCatching { Base64.getMimeDecoder().decode(b64) }.getOrNull()?.contentEquals(encoded) == true
+                }
+        }
+    }
+
+    /** B-H2: a service carrying an unrecognized critical extension must not be relied on. */
+    fun hasUnrecognizedCriticalExtension(): Boolean = extensions.unrecognizedCriticalExtensions > 0
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is XmlTspService) return false
@@ -178,6 +217,9 @@ class XmlTspService(
             serviceNames == other.serviceNames &&
             serviceStatus == other.serviceStatus &&
             statusStartingTime == other.statusStartingTime &&
+            digitalIdentity == other.digitalIdentity &&
+            extensions == other.extensions &&
+            history == other.history &&
             storedCertificates.size == other.storedCertificates.size &&
             storedCertificates.zip(other.storedCertificates).all { (a, b) -> a.contentEquals(b) }
     }
@@ -187,6 +229,9 @@ class XmlTspService(
         result = 31 * result + serviceNames.hashCode()
         result = 31 * result + serviceStatus.hashCode()
         result = 31 * result + (statusStartingTime?.hashCode() ?: 0)
+        result = 31 * result + digitalIdentity.hashCode()
+        result = 31 * result + extensions.hashCode()
+        result = 31 * result + history.hashCode()
         storedCertificates.forEach { result = 31 * result + it.contentHashCode() }
         return result
     }
@@ -196,6 +241,8 @@ data class XmlTrustServiceProvider(
     val tspNames: Map<String, String>,
     val tspTradeNames: Map<String, String> = emptyMap(),
     val services: List<XmlTspService> = emptyList(),
+    /** B-H2: every `TSPTradeName/Name`, preserving repeated languages (e.g. VATBG-…, trade marks). */
+    val tradeNames: List<XmlLangName> = emptyList(),
 ) {
     fun primaryName(): String = tspNames["en"] ?: tspNames.values.firstOrNull().orEmpty()
 }
@@ -209,6 +256,8 @@ data class XmlTslSchemeInformation(
     val listIssueDateTime: Instant,
     val nextUpdate: Instant,
     val pointersToOtherTsl: List<XmlTslPointer> = emptyList(),
+    /** B-H2: `SchemeInformationURI` values; on the EU LOTL these list the OJ publication(s) and the pivot LOTLs. */
+    val schemeInformationUris: List<String> = emptyList(),
 ) {
     init {
         require(tslVersionIdentifier >= 1) { "TSLVersionIdentifier must be >= 1" }
@@ -263,6 +312,11 @@ object EtsiTs119612XmlLotl {
      *   exact-match a certificate in [pinnedSigningCertificates] or validate via PKIX to a pinned CA.
      * - Enveloped signature must cover the root `<TrustServiceStatusList>` document without external references.
      * - `NextUpdate` freshness is enforced at [now] unless [allowExpiredForInspection] is explicitly true.
+     * - A signer accepted through CA chaining (not an exact pin) MUST carry the ETSI
+     *   `id-tsl-kp-tslSigning` EKU ([TSL_SIGNING_EKU_OID]) and its path may contain at most
+     *   [maxSignerPathLength] intermediate CAs.
+     * - Every non-anchor certificate in the validated signer path is checked against
+     *   [revocationPolicy]: revoked certificates fail closed with [XmlTslRefusalReason.SIGNER_REVOKED].
      */
     fun verifyXmlTsl(
         xmlBytes: ByteArray,
@@ -272,7 +326,10 @@ object EtsiTs119612XmlLotl {
         maxClockSkew: Duration = Duration.ofMinutes(5),
         previousSequenceNumber: Long? = null,
         previousDigestSha256: String? = null,
+        revocationPolicy: TrustRevocationPolicy = TrustRevocationPolicy.NONE,
+        maxSignerPathLength: Int = DEFAULT_TSL_SIGNER_MAX_PATH_LENGTH,
     ): VerifiedXmlTsl {
+        require(maxSignerPathLength >= 0) { "maxSignerPathLength must be >= 0" }
         if (pinnedSigningCertificates.isEmpty()) {
             throw XmlTslVerificationException(
                 XmlTslRefusalReason.UNTRUSTED_SIGNER,
@@ -290,6 +347,8 @@ object EtsiTs119612XmlLotl {
             pinnedSigningCertificates = pinnedSigningCertificates,
             now = now,
             allowExpiredForInspection = allowExpiredForInspection,
+            revocationPolicy = revocationPolicy,
+            maxSignerPathLength = maxSignerPathLength,
         )
 
         val factory = XMLSignatureFactory.getInstance("DOM")
@@ -433,6 +492,16 @@ object EtsiTs119612XmlLotl {
         appendTextElement(doc, schemeEl, ETSI_TSL_V2_NS, "TSLSequenceNumber", scheme.tslSequenceNumber.toString())
         appendTextElement(doc, schemeEl, ETSI_TSL_V2_NS, "TSLType", scheme.tslType)
         appendMultiLangNames(doc, schemeEl, "SchemeOperatorName", scheme.schemeOperatorNames)
+        if (scheme.schemeInformationUris.isNotEmpty()) {
+            val urisEl = doc.createElementNS(ETSI_TSL_V2_NS, "SchemeInformationURI")
+            for (uri in scheme.schemeInformationUris) {
+                val uriEl = doc.createElementNS(ETSI_TSL_V2_NS, "URI")
+                uriEl.setAttributeNS(XMLConstants.XML_NS_URI, "xml:lang", "en")
+                uriEl.textContent = uri
+                urisEl.appendChild(uriEl)
+            }
+            schemeEl.appendChild(urisEl)
+        }
         appendTextElement(doc, schemeEl, ETSI_TSL_V2_NS, "SchemeTerritory", scheme.schemeTerritory)
         appendTextElement(
             doc,
@@ -511,7 +580,9 @@ object EtsiTs119612XmlLotl {
                 val tspInfoEl = doc.createElementNS(ETSI_TSL_V2_NS, "TSPInformation")
                 tspEl.appendChild(tspInfoEl)
                 appendMultiLangNames(doc, tspInfoEl, "TSPName", tsp.tspNames)
-                if (tsp.tspTradeNames.isNotEmpty()) {
+                if (tsp.tradeNames.isNotEmpty()) {
+                    appendLangNameList(doc, tspInfoEl, "TSPTradeName", tsp.tradeNames)
+                } else if (tsp.tspTradeNames.isNotEmpty()) {
                     appendMultiLangNames(doc, tspInfoEl, "TSPTradeName", tsp.tspTradeNames)
                 }
 
@@ -539,6 +610,7 @@ object EtsiTs119612XmlLotl {
                         )
                         sdiEl.appendChild(digitalIdEl)
                     }
+                    appendDigitalIdentityRefs(doc, sdiEl, service.digitalIdentity)
 
                     appendTextElement(doc, svcInfoEl, ETSI_TSL_V2_NS, "ServiceStatus", service.serviceStatus)
                     service.statusStartingTime?.let { started ->
@@ -549,6 +621,34 @@ object EtsiTs119612XmlLotl {
                             "StatusStartingTime",
                             started.truncatedTo(ChronoUnit.SECONDS).toString(),
                         )
+                    }
+                    appendServiceExtensions(doc, svcInfoEl, service.extensions)
+                    if (service.history.isNotEmpty()) {
+                        val historyEl = doc.createElementNS(ETSI_TSL_V2_NS, "ServiceHistory")
+                        for (instance in service.history) {
+                            val instanceEl = doc.createElementNS(ETSI_TSL_V2_NS, "ServiceHistoryInstance")
+                            appendTextElement(doc, instanceEl, ETSI_TSL_V2_NS, "ServiceTypeIdentifier", instance.serviceTypeIdentifier)
+                            appendMultiLangNames(doc, instanceEl, "ServiceName", instance.serviceNames)
+                            val historySdiEl = doc.createElementNS(ETSI_TSL_V2_NS, "ServiceDigitalIdentity")
+                            for (b64 in instance.certificatesBase64) {
+                                val digitalIdEl = doc.createElementNS(ETSI_TSL_V2_NS, "DigitalId")
+                                appendTextElement(doc, digitalIdEl, ETSI_TSL_V2_NS, "X509Certificate", b64)
+                                historySdiEl.appendChild(digitalIdEl)
+                            }
+                            appendDigitalIdentityRefs(doc, historySdiEl, instance.digitalIdentity)
+                            instanceEl.appendChild(historySdiEl)
+                            appendTextElement(doc, instanceEl, ETSI_TSL_V2_NS, "ServiceStatus", instance.serviceStatus)
+                            appendTextElement(
+                                doc,
+                                instanceEl,
+                                ETSI_TSL_V2_NS,
+                                "StatusStartingTime",
+                                instance.statusStartingTime.truncatedTo(ChronoUnit.SECONDS).toString(),
+                            )
+                            appendServiceExtensions(doc, instanceEl, instance.extensions)
+                            historyEl.appendChild(instanceEl)
+                        }
+                        svcEl.appendChild(historyEl)
                     }
                 }
             }
@@ -644,8 +744,26 @@ object EtsiTs119612XmlLotl {
         .build()
 
     /**
+     * B-C2: creates an `HttpClient` honouring [policy]. [TlsTransportPolicy.TLS_1_2_AEAD_OR_1_3] is only
+     * accepted by [fetchPublicEuLotl] for the allowlisted state hosts (e.g. `crc.bg` serving TSL_BG).
+     */
+    fun createHttpClient(
+        policy: TlsTransportPolicy,
+        sslContext: SSLContext = SSLContext.getDefault(),
+        connectTimeout: Duration = Duration.ofSeconds(15),
+    ): HttpClient = HttpClient.newBuilder()
+        .sslContext(sslContext)
+        .sslParameters(TlsTransportPolicies.sslParameters(policy))
+        .connectTimeout(connectTimeout)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build()
+
+    /**
      * Fetches the public European Commission EU LOTL (or another HTTPS XML TSL) enforcing
      * HTTPS + TLS 1.3 only, SSRF host checks, and a bounded 16 MiB response size cap.
+     *
+     * B-C2: [tlsTransportPolicy] defaults to TLS 1.3 only; [TlsTransportPolicy.TLS_1_2_AEAD_OR_1_3] is
+     * permitted only for the allowlisted state hosts and then accepts TLS 1.2 solely with ECDHE + AES-GCM.
      */
     fun fetchPublicEuLotl(
         client: HttpClient,
@@ -653,6 +771,7 @@ object EtsiTs119612XmlLotl {
         requestTimeout: Duration = Duration.ofSeconds(30),
         maxResponseBytes: Int = XML_TSL_MAX_RESPONSE_BYTES,
         allowLoopbackForTest: Boolean = false,
+        tlsTransportPolicy: TlsTransportPolicy = TlsTransportPolicy.TLS_1_3_ONLY,
     ): ByteArray {
         require(maxResponseBytes in 1..XML_TSL_MAX_RESPONSE_BYTES) {
             "maxResponseBytes must be within 1..$XML_TSL_MAX_RESPONSE_BYTES"
@@ -670,14 +789,38 @@ object EtsiTs119612XmlLotl {
             )
         }
         validateXmlFetchHost(uri.host, allowLoopbackForTest)
+        try {
+            TlsTransportPolicies.requirePermitted(tlsTransportPolicy, uri.host, allowLoopbackForTest)
+        } catch (failure: IllegalArgumentException) {
+            throw XmlTslVerificationException(
+                XmlTslRefusalReason.INSECURE_TRANSPORT,
+                failure.message ?: "TLS transport policy not permitted for ${uri.host}",
+                failure,
+            )
+        }
 
         val sslParams = client.sslParameters()
         val configuredProtocols = sslParams?.protocols?.toList().orEmpty()
-        if (configuredProtocols != listOf("TLSv1.3")) {
+        val expectedProtocols = TlsTransportPolicies.sslParameters(tlsTransportPolicy).protocols.toList()
+        if (configuredProtocols != expectedProtocols) {
             throw XmlTslVerificationException(
                 XmlTslRefusalReason.INSECURE_TRANSPORT,
-                "HttpClient must enforce TLSv1.3 only; configured protocols=$configuredProtocols",
+                if (tlsTransportPolicy == TlsTransportPolicy.TLS_1_3_ONLY) {
+                    "HttpClient must enforce TLSv1.3 only; configured protocols=$configuredProtocols"
+                } else {
+                    "HttpClient protocols must be $expectedProtocols for $tlsTransportPolicy; configured=$configuredProtocols"
+                },
             )
+        }
+        if (tlsTransportPolicy == TlsTransportPolicy.TLS_1_2_AEAD_OR_1_3) {
+            val configuredSuites = sslParams?.cipherSuites?.toSet().orEmpty()
+            val allowedSuites = (TlsTransportPolicies.TLS13_SUITES + TlsTransportPolicies.TLS12_ECDHE_GCM_SUITES).toSet()
+            if (configuredSuites.isEmpty() || !allowedSuites.containsAll(configuredSuites)) {
+                throw XmlTslVerificationException(
+                    XmlTslRefusalReason.INSECURE_TRANSPORT,
+                    "HttpClient cipher suites must be restricted to TLS 1.3 and ECDHE-GCM suites for $tlsTransportPolicy",
+                )
+            }
         }
         if (!sslParams?.endpointIdentificationAlgorithm.equals("HTTPS", ignoreCase = true)) {
             throw XmlTslVerificationException(
@@ -699,7 +842,9 @@ object EtsiTs119612XmlLotl {
             .build()
 
         val response = try {
-            client.send(request, boundedByteArrayBodyHandler(maxResponseBytes))
+            sendWithTotalDeadline(client, request, requestTimeout) { deadline ->
+                boundedByteArrayBodyHandler(maxResponseBytes, deadline)
+            }
         } catch (failure: Exception) {
             val oversized = findCause<XmlResponseTooLargeException>(failure)
             if (oversized != null) {
@@ -716,11 +861,12 @@ object EtsiTs119612XmlLotl {
             )
         }
 
-        val negotiatedProtocol = response.sslSession().orElse(null)?.protocol
-        if (negotiatedProtocol != "TLSv1.3") {
+        val negotiatedSession = response.sslSession().orElse(null)
+        val negotiatedProtocol = negotiatedSession?.protocol
+        if (!TlsTransportPolicies.isNegotiatedAcceptable(tlsTransportPolicy, negotiatedProtocol, negotiatedSession?.cipherSuite)) {
             throw XmlTslVerificationException(
                 XmlTslRefusalReason.INSECURE_TRANSPORT,
-                "XML TSL server negotiated non-TLSv1.3 protocol: $negotiatedProtocol",
+                "XML TSL server negotiated non-TLSv1.3 protocol or suite outside $tlsTransportPolicy: $negotiatedProtocol",
             )
         }
         val status = response.statusCode()
@@ -743,6 +889,8 @@ object EtsiTs119612XmlLotl {
         pinnedSigningCertificates: List<X509Certificate>,
         now: Instant,
         allowExpiredForInspection: Boolean,
+        revocationPolicy: TrustRevocationPolicy,
+        maxSignerPathLength: Int,
     ): AuthenticatedSigner {
         if (embeddedCerts.isNotEmpty()) {
             // Identify the leaf signing certificate: first non-CA cert if present, otherwise first embedded cert.
@@ -758,16 +906,26 @@ object EtsiTs119612XmlLotl {
                 if (!allowExpiredForInspection) {
                     checkCertValidity(exactPin, now)
                 }
+                checkPinnedRevocation(exactPin, intermediates + pinnedSigningCertificates, revocationPolicy, now)
                 return AuthenticatedSigner(exactPin, listOf(leaf) + intermediates)
             }
 
-            // 2. PKIX chain validation from embedded leaf (+ intermediates) to pinned CA / root certificates
+            // 2. PKIX chain validation from embedded leaf (+ intermediates) to pinned CA / root certificates.
+            //    A CA-chained signer must be a dedicated trusted-list signer: require id-tsl-kp-tslSigning.
+            if (!hasTslSigningEku(leaf)) {
+                throw XmlTslVerificationException(
+                    XmlTslRefusalReason.UNTRUSTED_SIGNER,
+                    "CA-chained XML TSL signer certificate lacks the id-tsl-kp-tslSigning EKU ($TSL_SIGNING_EKU_OID)",
+                )
+            }
             validateXmlPkixPath(
                 leaf = leaf,
                 intermediates = intermediates,
                 trustAnchors = pinnedSigningCertificates,
                 now = now,
                 allowExpiredForInspection = allowExpiredForInspection,
+                revocationPolicy = revocationPolicy,
+                maxSignerPathLength = maxSignerPathLength,
             )
             return AuthenticatedSigner(leaf, listOf(leaf) + intermediates)
         }
@@ -779,6 +937,7 @@ object EtsiTs119612XmlLotl {
             if (!allowExpiredForInspection) {
                 checkCertValidity(singlePin, now)
             }
+            checkPinnedRevocation(singlePin, pinnedSigningCertificates, revocationPolicy, now)
             return AuthenticatedSigner(singlePin, listOf(singlePin))
         }
 
@@ -786,6 +945,23 @@ object EtsiTs119612XmlLotl {
             XmlTslRefusalReason.UNTRUSTED_SIGNER,
             "XMLDSig Signature lacks KeyInfo X509Certificate and multiple pinned certificates were provided",
         )
+    }
+
+    private fun checkPinnedRevocation(
+        pinned: X509Certificate,
+        candidateIssuers: List<X509Certificate>,
+        revocationPolicy: TrustRevocationPolicy,
+        now: Instant,
+    ) {
+        try {
+            TrustPathRevocation.checkPinnedCertificate(pinned, candidateIssuers, revocationPolicy, now)
+        } catch (failure: TrustRevocationFailure) {
+            throw XmlTslVerificationException(
+                XmlTslRefusalReason.SIGNER_REVOKED,
+                failure.message ?: "pinned XML TSL signer certificate is revoked",
+                failure,
+            )
+        }
     }
 
     private fun validateXmlSignerKeyAndUsage(cert: X509Certificate) {
@@ -843,6 +1019,8 @@ object EtsiTs119612XmlLotl {
         trustAnchors: List<X509Certificate>,
         now: Instant,
         allowExpiredForInspection: Boolean,
+        revocationPolicy: TrustRevocationPolicy,
+        maxSignerPathLength: Int,
     ) {
         val anchorHashes = trustAnchors.map { it.encoded.contentHashCode() to it.encoded }
         val isAnchor: (X509Certificate) -> Boolean = { candidate ->
@@ -889,17 +1067,28 @@ object EtsiTs119612XmlLotl {
             "Collection",
             CollectionCertStoreParameters(listOf(leaf) + filteredIntermediates),
         )
+        val builder = CertPathBuilder.getInstance("PKIX")
         val params = PKIXBuilderParameters(validAnchors.map { TrustAnchor(it, null) }.toSet(), selector).apply {
-            isRevocationEnabled = false
             date = effectiveDate
+            maxPathLength = maxSignerPathLength
             addCertStore(certStore)
         }
-        try {
-            CertPathBuilder.getInstance("PKIX").build(params)
+        TrustPathRevocation.configure(params, builder, revocationPolicy)
+        val built = try {
+            builder.build(params) as PKIXCertPathBuilderResult
         } catch (failure: Exception) {
             throw XmlTslVerificationException(
                 XmlTslRefusalReason.UNTRUSTED_SIGNER,
                 "embedded XMLDSig signer certificate does not match or chain to pinned signing certificates",
+                failure,
+            )
+        }
+        try {
+            TrustPathRevocation.checkBuiltPath(built, revocationPolicy, now)
+        } catch (failure: TrustRevocationFailure) {
+            throw XmlTslVerificationException(
+                XmlTslRefusalReason.SIGNER_REVOKED,
+                failure.message ?: "XML TSL signer path contains a revoked certificate",
                 failure,
             )
         }
@@ -1265,6 +1454,10 @@ object EtsiTs119612XmlLotl {
         }
 
         val schemeTerritory = requiredDirectChildText(schemeEl, ETSI_TSL_V2_NS, "SchemeTerritory")
+        val schemeInformationUris = firstDirectChild(schemeEl, ETSI_TSL_V2_NS, "SchemeInformationURI")
+            ?.let { directChildren(it, ETSI_TSL_V2_NS, "URI") }
+            .orEmpty()
+            .mapNotNull { it.textContent?.trim()?.takeIf(String::isNotEmpty) }
         val listIssueDateTime = parseXmlInstant(
             requiredDirectChildText(schemeEl, ETSI_TSL_V2_NS, "ListIssueDateTime"),
             "ListIssueDateTime",
@@ -1296,6 +1489,7 @@ object EtsiTs119612XmlLotl {
                 listIssueDateTime = listIssueDateTime,
                 nextUpdate = nextUpdate,
                 pointersToOtherTsl = pointers,
+                schemeInformationUris = schemeInformationUris,
             )
         } catch (failure: IllegalArgumentException) {
             throw XmlTslVerificationException(
@@ -1383,9 +1577,9 @@ object EtsiTs119612XmlLotl {
         val tspNameEl = firstDirectChild(tspInfoEl, ETSI_TSL_V2_NS, "TSPName")
             ?: throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "TSPInformation missing TSPName")
         val tspNames = parseMultiLangNames(tspNameEl)
-        val tradeNames = firstDirectChild(tspInfoEl, ETSI_TSL_V2_NS, "TSPTradeName")
-            ?.let(::parseMultiLangNames)
-            ?: emptyMap()
+        val tradeNameEl = firstDirectChild(tspInfoEl, ETSI_TSL_V2_NS, "TSPTradeName")
+        val tradeNames = tradeNameEl?.let(::parseMultiLangNames) ?: emptyMap()
+        val tradeNameList = tradeNameEl?.let(::parseLangNameList) ?: emptyList()
 
         val services = mutableListOf<XmlTspService>()
         val tspServicesEl = firstDirectChild(tspEl, ETSI_TSL_V2_NS, "TSPServices")
@@ -1401,15 +1595,20 @@ object EtsiTs119612XmlLotl {
                 val startingTime = firstDirectChild(svcInfoEl, ETSI_TSL_V2_NS, "StatusStartingTime")
                     ?.textContent?.trim()?.takeIf { it.isNotEmpty() }
                     ?.let { parseXmlInstant(it, "StatusStartingTime") }
-                val certsDer = firstDirectChild(svcInfoEl, ETSI_TSL_V2_NS, "ServiceDigitalIdentity")
-                    ?.let(::extractDigitalIdCerts)
-                    ?: emptyList()
+                val sdiEl = firstDirectChild(svcInfoEl, ETSI_TSL_V2_NS, "ServiceDigitalIdentity")
+                val certsDer = sdiEl?.let(::extractDigitalIdCerts) ?: emptyList()
+                val history = firstDirectChild(svcEl, ETSI_TSL_V2_NS, "ServiceHistory")
+                    ?.let { historyEl -> directChildren(historyEl, ETSI_TSL_V2_NS, "ServiceHistoryInstance").map(::parseServiceHistoryInstance) }
+                    .orEmpty()
                 services += XmlTspService(
                     serviceTypeIdentifier = svcType,
                     serviceNames = svcNames,
                     serviceStatus = svcStatus,
                     statusStartingTime = startingTime,
                     certificatesDer = certsDer,
+                    digitalIdentity = sdiEl?.let(::parseDigitalIdentityRefs) ?: XmlDigitalIdentity(),
+                    extensions = parseServiceExtensions(svcInfoEl),
+                    history = history,
                 )
             }
         }
@@ -1418,8 +1617,139 @@ object EtsiTs119612XmlLotl {
             tspNames = tspNames,
             tspTradeNames = tradeNames,
             services = services,
+            tradeNames = tradeNameList,
         )
     }
+
+    private fun parseServiceHistoryInstance(instanceEl: Element): XmlServiceHistoryInstance {
+        val sdiEl = firstDirectChild(instanceEl, ETSI_TSL_V2_NS, "ServiceDigitalIdentity")
+        val certificates = sdiEl?.let(::extractDigitalIdCerts).orEmpty().map { Base64.getEncoder().encodeToString(it) }
+        return XmlServiceHistoryInstance(
+            serviceTypeIdentifier = requiredDirectChildText(instanceEl, ETSI_TSL_V2_NS, "ServiceTypeIdentifier"),
+            serviceNames = firstDirectChild(instanceEl, ETSI_TSL_V2_NS, "ServiceName")?.let(::parseMultiLangNames) ?: emptyMap(),
+            serviceStatus = requiredDirectChildText(instanceEl, ETSI_TSL_V2_NS, "ServiceStatus"),
+            statusStartingTime = parseXmlInstant(
+                requiredDirectChildText(instanceEl, ETSI_TSL_V2_NS, "StatusStartingTime"),
+                "ServiceHistoryInstance/StatusStartingTime",
+            ),
+            digitalIdentity = sdiEl?.let(::parseDigitalIdentityRefs) ?: XmlDigitalIdentity(),
+            certificatesBase64 = certificates,
+            extensions = parseServiceExtensions(instanceEl),
+        )
+    }
+
+    /** `X509SubjectName` and `X509SKI` DigitalIds; an SKI must be strict base64 of 1..64 bytes. */
+    private fun parseDigitalIdentityRefs(sdiEl: Element): XmlDigitalIdentity {
+        val subjectNames = mutableListOf<String>()
+        val skis = mutableListOf<String>()
+        for (digitalIdEl in directChildren(sdiEl, ETSI_TSL_V2_NS, "DigitalId")) {
+            for (nameEl in directChildren(digitalIdEl, ETSI_TSL_V2_NS, "X509SubjectName")) {
+                nameEl.textContent?.trim()?.takeIf(String::isNotEmpty)?.let(subjectNames::add)
+            }
+            for (skiEl in directChildren(digitalIdEl, ETSI_TSL_V2_NS, "X509SKI")) {
+                val raw = skiEl.textContent?.trim().orEmpty()
+                val decoded = decodeBase64PemBody(raw)
+                if (decoded.isEmpty() || decoded.size > 64) {
+                    throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "X509SKI must be 1..64 bytes")
+                }
+                skis += Base64.getEncoder().encodeToString(decoded)
+            }
+        }
+        return XmlDigitalIdentity(subjectNames, skis)
+    }
+
+    private fun parseServiceExtensions(container: Element): XmlServiceExtensions {
+        val extensionsEl = firstDirectChild(container, ETSI_TSL_V2_NS, "ServiceInformationExtensions")
+            ?: return XmlServiceExtensions()
+        val additional = mutableListOf<String>()
+        val qualifications = mutableListOf<XmlQualificationElement>()
+        val takenOverBy = mutableListOf<XmlTakenOverBy>()
+        var unrecognizedCritical = 0
+        for (extensionEl in directChildren(extensionsEl, ETSI_TSL_V2_NS, "Extension")) {
+            val critical = extensionEl.getAttribute("Critical").trim().equals("true", ignoreCase = true) ||
+                extensionEl.getAttribute("Critical").trim() == "1"
+            var recognized = false
+            for (child in directChildElements(extensionEl)) {
+                when {
+                    child.namespaceURI == ETSI_TSL_V2_NS && child.localName == "AdditionalServiceInformation" -> {
+                        directChildren(child, ETSI_TSL_V2_NS, "URI")
+                            .mapNotNull { it.textContent?.trim()?.takeIf(String::isNotEmpty) }
+                            .forEach(additional::add)
+                        recognized = true
+                    }
+                    child.namespaceURI == ETSI_TSL_SIE_NS && child.localName == "Qualifications" -> {
+                        directChildren(child, ETSI_TSL_SIE_NS, "QualificationElement").forEach { qualifications += parseQualificationElement(it) }
+                        recognized = true
+                    }
+                    child.namespaceURI == ETSI_TSL_ADDITIONAL_TYPES_NS && child.localName == "TakenOverBy" -> {
+                        takenOverBy += parseTakenOverBy(child)
+                        recognized = true
+                    }
+                    child.namespaceURI == ETSI_TSL_ADDITIONAL_TYPES_NS && child.localName == "ExpiredCertsRevocationInfo" -> recognized = true
+                }
+            }
+            if (critical && !recognized) unrecognizedCritical++
+        }
+        return XmlServiceExtensions(additional, qualifications, takenOverBy, unrecognizedCritical)
+    }
+
+    private fun parseQualificationElement(element: Element): XmlQualificationElement {
+        val qualifiers = firstDirectChild(element, ETSI_TSL_SIE_NS, "Qualifiers")
+            ?.let { directChildren(it, ETSI_TSL_SIE_NS, "Qualifier") }
+            .orEmpty()
+            .mapNotNull { it.getAttribute("uri").trim().takeIf(String::isNotEmpty) }
+        if (qualifiers.isEmpty()) {
+            throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "QualificationElement without Qualifier")
+        }
+        val criteria = firstDirectChild(element, ETSI_TSL_SIE_NS, "CriteriaList")
+        val policies = mutableListOf<String>()
+        val keyUsage = linkedMapOf<String, Boolean>()
+        fun collect(criteriaEl: Element) {
+            for (policySet in directChildren(criteriaEl, ETSI_TSL_SIE_NS, "PolicySet")) {
+                for (policyId in directChildren(policySet, ETSI_TSL_SIE_NS, "PolicyIdentifier")) {
+                    val identifier = firstDirectChild(policyId, XADES_V132_NS, "Identifier")?.textContent?.trim()
+                    if (!identifier.isNullOrEmpty()) policies += identifier
+                }
+            }
+            for (keyUsageEl in directChildren(criteriaEl, ETSI_TSL_SIE_NS, "KeyUsage")) {
+                for (bit in directChildren(keyUsageEl, ETSI_TSL_SIE_NS, "KeyUsageBit")) {
+                    keyUsage[bit.getAttribute("name").trim()] = bit.textContent?.trim().equals("true", ignoreCase = true)
+                }
+            }
+            directChildren(criteriaEl, ETSI_TSL_SIE_NS, "CriteriaList").forEach(::collect)
+        }
+        criteria?.let(::collect)
+        return XmlQualificationElement(
+            qualifierUris = qualifiers,
+            criteriaAssert = criteria?.getAttribute("assert")?.trim()?.takeIf(String::isNotEmpty),
+            policyIdentifiers = policies,
+            keyUsageBits = keyUsage,
+        )
+    }
+
+    private fun parseTakenOverBy(element: Element): XmlTakenOverBy {
+        val uri = firstDirectChild(element, ETSI_TSL_ADDITIONAL_TYPES_NS, "URI")?.textContent?.trim()?.takeIf(String::isNotEmpty)
+            ?: throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "TakenOverBy missing URI")
+        val territory = firstDirectChild(element, ETSI_TSL_V2_NS, "SchemeTerritory")?.textContent?.trim()?.takeIf(String::isNotEmpty)
+            ?: throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "TakenOverBy missing SchemeTerritory")
+        if (!territory.matches(XML_TERRITORY_PATTERN)) {
+            throw XmlTslVerificationException(XmlTslRefusalReason.INVALID_SCHEMA, "TakenOverBy has invalid SchemeTerritory")
+        }
+        return XmlTakenOverBy(
+            uri = uri,
+            tspNames = firstDirectChild(element, ETSI_TSL_ADDITIONAL_TYPES_NS, "TSPName")?.let(::parseMultiLangNames) ?: emptyMap(),
+            schemeOperatorNames = firstDirectChild(element, ETSI_TSL_V2_NS, "SchemeOperatorName")?.let(::parseMultiLangNames) ?: emptyMap(),
+            schemeTerritory = territory,
+        )
+    }
+
+    private fun parseLangNameList(container: Element): List<XmlLangName> =
+        directChildren(container, ETSI_TSL_V2_NS, "Name").mapNotNull { nameEl ->
+            val text = nameEl.textContent?.trim().orEmpty()
+            if (text.isEmpty()) return@mapNotNull null
+            val lang = nameEl.getAttributeNS(XMLConstants.XML_NS_URI, "lang").takeIf { it.isNotBlank() } ?: "und"
+            XmlLangName(lang.lowercase(), text)
+        }
 
     private fun extractDigitalIdCerts(sdiEl: Element): List<ByteArray> {
         val result = mutableListOf<ByteArray>()
@@ -1523,6 +1853,108 @@ object EtsiTs119612XmlLotl {
         parent.appendChild(container)
     }
 
+    private fun appendLangNameList(doc: Document, parent: Element, containerName: String, names: List<XmlLangName>) {
+        val container = doc.createElementNS(ETSI_TSL_V2_NS, containerName)
+        for (name in names) {
+            val nameEl = doc.createElementNS(ETSI_TSL_V2_NS, "Name")
+            nameEl.setAttributeNS(XMLConstants.XML_NS_URI, "xml:lang", name.lang)
+            nameEl.textContent = name.value
+            container.appendChild(nameEl)
+        }
+        parent.appendChild(container)
+    }
+
+    private fun appendDigitalIdentityRefs(doc: Document, sdiEl: Element, identity: XmlDigitalIdentity) {
+        for (subjectName in identity.subjectNames) {
+            val digitalIdEl = doc.createElementNS(ETSI_TSL_V2_NS, "DigitalId")
+            appendTextElement(doc, digitalIdEl, ETSI_TSL_V2_NS, "X509SubjectName", subjectName)
+            sdiEl.appendChild(digitalIdEl)
+        }
+        for (ski in identity.skisBase64) {
+            val digitalIdEl = doc.createElementNS(ETSI_TSL_V2_NS, "DigitalId")
+            appendTextElement(doc, digitalIdEl, ETSI_TSL_V2_NS, "X509SKI", ski)
+            sdiEl.appendChild(digitalIdEl)
+        }
+    }
+
+    private fun appendServiceExtensions(doc: Document, parent: Element, extensions: XmlServiceExtensions) {
+        if (extensions.additionalServiceInformation.isEmpty() && extensions.qualifications.isEmpty() && extensions.takenOverBy.isEmpty()) return
+        val extensionsEl = doc.createElementNS(ETSI_TSL_V2_NS, "ServiceInformationExtensions")
+        for (takenOver in extensions.takenOverBy) {
+            val extensionEl = doc.createElementNS(ETSI_TSL_V2_NS, "Extension")
+            extensionEl.setAttribute("Critical", "false")
+            val takenOverEl = doc.createElementNS(ETSI_TSL_ADDITIONAL_TYPES_NS, "tslx:TakenOverBy")
+            appendTextElement(doc, takenOverEl, ETSI_TSL_ADDITIONAL_TYPES_NS, "tslx:URI", takenOver.uri)
+            val tspNameEl = doc.createElementNS(ETSI_TSL_ADDITIONAL_TYPES_NS, "tslx:TSPName")
+            for ((lang, value) in takenOver.tspNames) {
+                val nameEl = doc.createElementNS(ETSI_TSL_V2_NS, "Name")
+                nameEl.setAttributeNS(XMLConstants.XML_NS_URI, "xml:lang", lang)
+                nameEl.textContent = value
+                tspNameEl.appendChild(nameEl)
+            }
+            takenOverEl.appendChild(tspNameEl)
+            appendMultiLangNames(doc, takenOverEl, "SchemeOperatorName", takenOver.schemeOperatorNames)
+            appendTextElement(doc, takenOverEl, ETSI_TSL_V2_NS, "SchemeTerritory", takenOver.schemeTerritory)
+            extensionEl.appendChild(takenOverEl)
+            extensionsEl.appendChild(extensionEl)
+        }
+        for (uri in extensions.additionalServiceInformation) {
+            val extensionEl = doc.createElementNS(ETSI_TSL_V2_NS, "Extension")
+            extensionEl.setAttribute("Critical", "true")
+            val asiEl = doc.createElementNS(ETSI_TSL_V2_NS, "AdditionalServiceInformation")
+            val uriEl = doc.createElementNS(ETSI_TSL_V2_NS, "URI")
+            uriEl.setAttributeNS(XMLConstants.XML_NS_URI, "xml:lang", "en")
+            uriEl.textContent = uri
+            asiEl.appendChild(uriEl)
+            extensionEl.appendChild(asiEl)
+            extensionsEl.appendChild(extensionEl)
+        }
+        if (extensions.qualifications.isNotEmpty()) {
+            val extensionEl = doc.createElementNS(ETSI_TSL_V2_NS, "Extension")
+            extensionEl.setAttribute("Critical", "false")
+            val qualificationsEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:Qualifications")
+            qualificationsEl.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:sie", ETSI_TSL_SIE_NS)
+            for (qualification in extensions.qualifications) {
+                val elementEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:QualificationElement")
+                val qualifiersEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:Qualifiers")
+                for (qualifier in qualification.qualifierUris) {
+                    val qualifierEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:Qualifier")
+                    qualifierEl.setAttribute("uri", qualifier)
+                    qualifiersEl.appendChild(qualifierEl)
+                }
+                elementEl.appendChild(qualifiersEl)
+                val criteriaEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:CriteriaList")
+                criteriaEl.setAttribute("assert", qualification.criteriaAssert ?: "atLeastOne")
+                if (qualification.keyUsageBits.isNotEmpty()) {
+                    val keyUsageEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:KeyUsage")
+                    for ((name, value) in qualification.keyUsageBits) {
+                        val bitEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:KeyUsageBit")
+                        bitEl.setAttribute("name", name)
+                        bitEl.textContent = value.toString()
+                        keyUsageEl.appendChild(bitEl)
+                    }
+                    criteriaEl.appendChild(keyUsageEl)
+                }
+                for (policy in qualification.policyIdentifiers) {
+                    val policySetEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:PolicySet")
+                    val policyIdEl = doc.createElementNS(ETSI_TSL_SIE_NS, "sie:PolicyIdentifier")
+                    val identifierEl = doc.createElementNS(XADES_V132_NS, "xades:Identifier")
+                    identifierEl.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:xades", XADES_V132_NS)
+                    identifierEl.setAttribute("Qualifier", "OIDAsURI")
+                    identifierEl.textContent = policy
+                    policyIdEl.appendChild(identifierEl)
+                    policySetEl.appendChild(policyIdEl)
+                    criteriaEl.appendChild(policySetEl)
+                }
+                elementEl.appendChild(criteriaEl)
+                qualificationsEl.appendChild(elementEl)
+            }
+            extensionEl.appendChild(qualificationsEl)
+            extensionsEl.appendChild(extensionEl)
+        }
+        parent.appendChild(extensionsEl)
+    }
+
     private fun serializeDom(doc: Document): ByteArray {
         val tf = TransformerFactory.newInstance().apply {
             setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
@@ -1620,7 +2052,10 @@ internal inline fun <reified T : Throwable> findCause(failure: Throwable): T? {
     return null
 }
 
-internal fun boundedByteArrayBodyHandler(maxBytes: Int): HttpResponse.BodyHandler<ByteArray> =
+internal fun boundedByteArrayBodyHandler(
+    maxBytes: Int,
+    deadlineNanos: Long? = null,
+): HttpResponse.BodyHandler<ByteArray> =
     HttpResponse.BodyHandler { responseInfo ->
         val declared = responseInfo.headers().firstValueAsLong("content-length")
         val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
@@ -1648,6 +2083,14 @@ internal fun boundedByteArrayBodyHandler(maxBytes: Int): HttpResponse.BodyHandle
 
             override fun onNext(items: List<ByteBuffer>) {
                 if (failed) return
+                if (deadlineNanos != null && deadlineExceeded(deadlineNanos)) {
+                    failed = true
+                    subscription?.cancel()
+                    result.completeExceptionally(
+                        java.net.http.HttpTimeoutException("response body exceeded the total HTTP deadline"),
+                    )
+                    return
+                }
                 for (buf in items) {
                     val rem = buf.remaining()
                     if (total + rem > maxBytes.toLong()) {

@@ -46,7 +46,7 @@ private val TESTS: Map<String, () -> Unit> = linkedMapOf(
     "portal-kotlin-bff-static-assets" to ::verifierBffStaticAssets,
     "result-expiry-governed-by-result-ttl" to ::resultExpiryGovernedByResultTtl,
     "svc01-strict-json-unicode-escape" to ::strictJsonUnicodeEscape,
-) + fullPresentationTests
+) + fullPresentationTests + verifierLauncherTests
 
 fun main(args: Array<String>) {
     val selected = when {

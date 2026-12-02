@@ -1,0 +1,47 @@
+# BGOW production deployment inputs
+
+| Path | Content |
+| --- | --- |
+| `terraform/` | Sovereign AWS foundation: VPC tiers, egress firewall, private EKS, PostgreSQL HA, CloudHSM (main and witness) |
+| `k8s/platform-network-policies.yaml` | Default-deny + least-privilege NetworkPolicies for the platform namespaces (`kube-system`, `ingress-nginx`, `spire`, `cert-manager`, `monitoring`) |
+| `helm/bg-open-wallet/` | The workload chart (its own default-deny and per-service NetworkPolicies); see its `README.md` |
+| `hsm/` | HSM slot manifest and PKCS#11 configuration templates |
+
+`make verify-deploy` (`scripts/deploy/verify_deploy.py`) checks all of these offline; see the
+script docstring for the exact list. It runs `terraform fmt`/`validate` and `helm lint`/`template`
+when those binaries (and, for `validate`, an initialized provider cache) are available.
+
+## NetworkPolicy bootstrap (two steps)
+
+Terraform installs the managed `vpc-cni` add-on with `enableNetworkPolicy=true`. Its enforcing
+mode is controlled by `platform_network_policies_installed`:
+
+| `platform_network_policies_installed` | `NETWORK_POLICY_ENFORCING_MODE` | Behaviour |
+| --- | --- | --- |
+| `false` (default) | `standard` | NetworkPolicies are enforced once programmed; pods without any policy keep working |
+| `true` | `strict` | every pod is default-deny until a NetworkPolicy allows its traffic, including new pods before their policies are programmed |
+
+Enabling `strict` before the platform namespaces carry policies would isolate CoreDNS, the EBS
+CSI controller, the ingress controller, SPIRE, cert-manager and Prometheus: DNS stops resolving
+and no encrypted volume can attach. So the cluster is brought up in two steps:
+
+1. **First apply (`standard`).** Run `terraform apply` with the default
+   `platform_network_policies_installed = false`. Install the platform components
+   (ingress controller, SPIRE, cert-manager, monitoring), then apply the platform policies:
+
+   ```sh
+   kubectl apply --server-side -f infra/deploy/k8s/platform-network-policies.yaml
+   kubectl -n kube-system get networkpolicy coredns ebs-csi-controller ebs-csi-node
+   ```
+
+   Confirm DNS resolution from a test pod and that a PVC from the `bgow-encrypted-gp3`
+   StorageClass binds and attaches. If `vpc_cidr` or `availability_zones` differ from the
+   defaults, regenerate the CIDR blocks in the manifest first (its header lists them).
+2. **Second apply (`strict`).** Set `platform_network_policies_installed = true` and run
+   `terraform apply` again; `terraform output kubernetes_network_policy_enforcing_mode` then
+   reports `strict`. Install the Helm chart afterwards. Its default-deny and per-service
+   policies cover the `bg-open-wallet` namespace.
+
+Any later platform component (for example a Gateway API implementation in `bgow-gateway`) needs
+its own NetworkPolicies **before** it is installed into a `strict` cluster. To roll back, set
+`platform_network_policies_installed = false` and apply.

@@ -297,11 +297,20 @@ locals {
     "ec2",
     "logs",
     "secretsmanager",
+    # EKS Pod Identity (AssumeRoleForPodIdentity) for the EBS CSI controller on private nodes.
+    "eks-auth",
   ])
 }
 
 # Egress domain-allowlist firewall (strictly blocks arbitrary outbound internet access;
 # AWS EKS/ECR/Logs/Secrets Manager APIs stay private over VPC Endpoints below).
+#
+# Limitation: TLS_SNI allowlisting matches only the client-asserted ClientHello SNI. It does
+# not validate the destination IP against the name, cannot inspect ECH/ESNI or non-TLS flows,
+# and a compromised workload can present an allowlisted SNI to an arbitrary IP (domain
+# fronting). Treat it as COARSE defense-in-depth only; the primary egress controls are the
+# Kubernetes default-deny NetworkPolicies (enforced by the VPC CNI network policy agent),
+# workload mTLS/SPIFFE identity, and per-service egress allowlists in the Helm chart.
 resource "aws_networkfirewall_rule_group" "egress_domain_allowlist" {
   capacity = 100
   name     = "${var.name_prefix}-egress-allowlist"
@@ -479,15 +488,9 @@ resource "aws_security_group" "data" {
   }
 }
 
-resource "aws_security_group" "hsm" {
-  name        = "${var.name_prefix}-hsm-sg"
-  description = "Restrict PKCS#11 HSM ports (CloudHSM 2223-2225 and sovereign on-prem 1792) exclusively to Kubernetes workloads"
-  vpc_id      = aws_vpc.this.id
-
-  tags = {
-    Name = "${var.name_prefix}-hsm-sg"
-  }
-}
+# No generic HSM-tier security group is created here: AWS CloudHSM v2 ENIs use their own
+# cluster-managed security groups (main and witness), whose PKCS#11 rules are wired in
+# modules/hsm-pkcs11 (output hsm_security_group_id / witness_hsm_security_group_id there).
 
 resource "aws_security_group" "vpc_endpoints" {
   name        = "${var.name_prefix}-vpc-endpoints-sg"
@@ -528,26 +531,6 @@ resource "aws_security_group_rule" "k8s_egress_postgres" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.kubernetes.id
   source_security_group_id = aws_security_group.data.id
-}
-
-resource "aws_security_group_rule" "k8s_egress_cloudhsm" {
-  type                     = "egress"
-  description              = "AWS CloudHSM v2 PKCS#11 mTLS egress (TCP 2223-2225) to HSM tier"
-  from_port                = 2223
-  to_port                  = 2225
-  protocol                 = "tcp"
-  security_group_id        = aws_security_group.kubernetes.id
-  source_security_group_id = aws_security_group.hsm.id
-}
-
-resource "aws_security_group_rule" "k8s_egress_luna_hsm" {
-  type                     = "egress"
-  description              = "On-premises sovereign HSM PKCS#11 mTLS egress (TCP 1792) to HSM tier"
-  from_port                = 1792
-  to_port                  = 1792
-  protocol                 = "tcp"
-  security_group_id        = aws_security_group.kubernetes.id
-  source_security_group_id = aws_security_group.hsm.id
 }
 
 resource "aws_security_group_rule" "k8s_egress_dns_udp" {
@@ -591,46 +574,8 @@ resource "aws_security_group_rule" "data_ingress_postgres" {
   source_security_group_id = aws_security_group.kubernetes.id
 }
 
-# HSM SG rules.
-resource "aws_security_group_rule" "hsm_ingress_cloudhsm" {
-  type                     = "ingress"
-  description              = "AWS CloudHSM v2 PKCS#11 mTLS from Kubernetes worker security group"
-  from_port                = 2223
-  to_port                  = 2225
-  protocol                 = "tcp"
-  security_group_id        = aws_security_group.hsm.id
-  source_security_group_id = aws_security_group.kubernetes.id
-}
-
-resource "aws_security_group_rule" "hsm_ingress_luna" {
-  type                     = "ingress"
-  description              = "On-premises sovereign HSM PKCS#11 mTLS (TCP 1792) from Kubernetes worker security group"
-  from_port                = 1792
-  to_port                  = 1792
-  protocol                 = "tcp"
-  security_group_id        = aws_security_group.hsm.id
-  source_security_group_id = aws_security_group.kubernetes.id
-}
-
-resource "aws_security_group_rule" "hsm_sync_ingress" {
-  type              = "ingress"
-  description       = "Inter-HSM cluster synchronization"
-  from_port         = 2223
-  to_port           = 2225
-  protocol          = "tcp"
-  self              = true
-  security_group_id = aws_security_group.hsm.id
-}
-
-resource "aws_security_group_rule" "hsm_sync_egress" {
-  type              = "egress"
-  description       = "Inter-HSM cluster synchronization"
-  from_port         = 2223
-  to_port           = 2225
-  protocol          = "tcp"
-  self              = true
-  security_group_id = aws_security_group.hsm.id
-}
+# HSM tier: AWS CloudHSM v2 ENIs use the cluster-managed security group created by the
+# CloudHSM service; the PKCS#11 (TCP 2223-2225) rules live on that SG in modules/hsm-pkcs11.
 
 # VPC Interface Endpoints SG rules (EKS cluster SG ingress rule is wired in root main.tf).
 resource "aws_security_group_rule" "vpc_endpoints_ingress_from_k8s_workers" {
@@ -704,10 +649,6 @@ output "data_security_group_id" {
   value = aws_security_group.data.id
 }
 
-output "hsm_security_group_id" {
-  value = aws_security_group.hsm.id
-}
-
 output "vpc_endpoints_security_group_id" {
   value = aws_security_group.vpc_endpoints.id
 }
@@ -734,8 +675,6 @@ output "worker_network_ready_ids" {
       aws_security_group_rule.k8s_self_ingress.id,
       aws_security_group_rule.k8s_self_egress.id,
       aws_security_group_rule.k8s_egress_postgres.id,
-      aws_security_group_rule.k8s_egress_cloudhsm.id,
-      aws_security_group_rule.k8s_egress_luna_hsm.id,
       aws_security_group_rule.k8s_egress_dns_udp.id,
       aws_security_group_rule.k8s_egress_dns_tcp.id,
       aws_security_group_rule.k8s_egress_https.id,

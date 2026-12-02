@@ -1,0 +1,621 @@
+package bg.openwallet.attestationprovider
+
+import bg.openwallet.validationservice.ValidationOutcome
+import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.Base64
+import java.util.zip.Inflater
+
+internal fun runExtendedIssuanceTests() {
+    testListenerAuthorityAndStatusOriginValidation()
+    testExtendedRecordProviderFactory()
+    testFileExtendedStatusStoreRestartWithoutCollisions()
+    testExtendedPreconditionsLeaveNonceAndDpopUnconsumed()
+    testStatusReservationFailureLeavesProofUsable()
+    testExtendedIssuanceStatusPublicationEndToEnd()
+}
+
+private fun refusedWith(block: () -> Unit): Throwable? = runCatching(block).exceptionOrNull()
+
+private fun testListenerAuthorityAndStatusOriginValidation() {
+    val defaults = attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "8080"))
+    check(defaults.bindAddress.isLoopbackAddress && defaults.port == 8080)
+    val any = attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "8443", "BGOW_ATTEST_BIND_HOST" to "0.0.0.0"))
+    check(any.bindAddress.isAnyLocalAddress && any.port == 8443)
+    check(attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "1", "BGOW_ATTEST_BIND_HOST" to "::1")).bindAddress == InetAddress.ofLiteral("::1"))
+    for (port in listOf(null, "", "0", "65536", "-1", "80a", "08080", " ")) {
+        val env = buildMap { if (port != null) put("BGOW_ATTEST_PORT", port) }
+        check(refusedWith { attestationListenerFromEnvironment(env) } is IllegalArgumentException) { "port $port must be refused" }
+    }
+    for (host in listOf("", "attest.example.test", "256.1.1.1", "1.2.3.4:80")) {
+        check(refusedWith {
+            attestationListenerFromEnvironment(mapOf("BGOW_ATTEST_PORT" to "8080", "BGOW_ATTEST_BIND_HOST" to host))
+        } is IllegalArgumentException) { "bind host '$host' must be refused" }
+    }
+
+    for (good in listOf("attest.bg-open-wallet.test", "attest.example.bg:8443", "localhost")) check(requireAuthority(good) == good)
+    for (bad in listOf("", "Attest.example.bg", "127.0.0.1", "attest.example.bg:0", "attest.example.bg:65536", "user@attest", "a/b",
+        "attest.example.bg.", "-attest.example", "[::1]:443")) {
+        check(refusedWith { requireAuthority(bad) } is IllegalArgumentException) { "authority '$bad' must be refused" }
+    }
+    for (good in listOf("https://status.example.bg", "https://attest.example.bg:8443")) check(requireStatusBaseUri(good) == good)
+    for (bad in listOf("http://status.example.bg", "https://status.example.bg/", "https://status.example.bg/status", "https://u@status.example.bg",
+        "https://status.example.bg?x=1", "https://status.example.bg#f", "status.example.bg", "https:///x")) {
+        check(refusedWith { requireStatusBaseUri(bad) } is IllegalArgumentException) { "status origin '$bad' must be refused" }
+    }
+}
+
+private fun testExtendedRecordProviderFactory() {
+    val now = Instant.parse("2026-06-01T10:00:00Z")
+    val clock = Clock.fixed(now, ZoneOffset.UTC)
+    val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
+
+    // Unconfigured: the fail-closed provider refuses every lookup as an unavailable source (never "not found").
+    val unconfigured = extendedRecordProviderFromEnvironment(emptyMap(), clock)
+    check(unconfigured === UnavailableAuthoritativeExtendedRecordProvider)
+    check(refusedWith { unconfigured.resolveMdlRecord("s", "j", "r") } is ExtendedRecordSourceUnavailable)
+    check(refusedWith { unconfigured.resolveEhicRecord("s", "j", "r") } is ExtendedRecordSourceUnavailable)
+
+    // FIXTURE: deterministic synthetic records outside production only.
+    val fixture = extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "fixture"), clock)
+    check(fixture is FixtureAuthoritativeExtendedRecordProvider)
+    val mdl = checkNotNull(fixture.resolveMdlRecord("subject-a", "jti", "run"))
+    check(mdl == fixture.resolveMdlRecord("subject-a", "other-jti", "run") && mdl != fixture.resolveMdlRecord("subject-b", "jti", "run"))
+    check(mdl.expiryDate.isAfter(today) && mdl.drivingPrivileges.single().vehicleCategoryCode == "B")
+    check(checkNotNull(fixture.resolveEhicRecord("subject-a", "jti", "run")).dateOfExpiry.isAfter(today))
+    check(fixture.resolveMdlRecord(" ", "jti", "run") == null)
+    for (environment in listOf("production", "PRODUCTION", "prod")) {
+        check(refusedWith {
+            extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FIXTURE", "BGOW_ENVIRONMENT" to environment), clock)
+        } is IllegalArgumentException) { "FIXTURE must be refused in $environment" }
+    }
+    check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "BOGUS"), clock) } is IllegalArgumentException)
+    check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FILE"), clock) } is IllegalArgumentException)
+    check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP"), clock) } is IllegalArgumentException)
+    for (url in listOf("http://records.example.bg", "https://u:p@records.example.bg", "https://records.example.bg?q=1", "not a uri")) {
+        check(refusedWith {
+            extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP", "BGOW_ATTEST_EXTENDED_RECORD_URL" to url), clock)
+        } is IllegalArgumentException) { "record URL $url must be refused" }
+    }
+    check(extendedRecordProviderFromEnvironment(
+        mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP", "BGOW_ATTEST_EXTENDED_RECORD_URL" to "https://records.example.bg/v1", "BGOW_ENVIRONMENT" to "production"),
+        clock,
+    ) is HttpAuthoritativeExtendedRecordProvider)
+
+    // FILE: strict JSON loaded and validated at startup; unknown subjects resolve to "no record".
+    val directory = Files.createTempDirectory("attest-extended-records")
+    try {
+        val record = MdlSourceRecord("ИВАНОВА", "МАРИЯ", LocalDate.of(1990, 2, 3), today.minusYears(2), today.plusYears(8),
+            documentNumber = "BG1234567", drivingPrivileges = listOf(DrivingPrivilegeRecord("AM", today.minusYears(2), today.plusYears(8), listOf("78"))),
+            portrait = SAMPLE_PORTRAIT)
+        val ehic = EhicSourceRecord("9002031234", documentNumber = "80100000000000000001", dateOfIssuance = today.minusDays(3), dateOfExpiry = today.plusYears(2))
+        val root = JSON.createObjectNode()
+        root.set("records", JSON.createArrayNode()
+            .add(JSON.createObjectNode().put("subject", "subject-file").also {
+                it.set("mdl", ExtendedRecordJson.encodeMdl(record))
+                it.set("ehic", ExtendedRecordJson.encodeEhic(ehic))
+            })
+            .add(JSON.createObjectNode().put("subject", "ehic-only").also { it.set("ehic", ExtendedRecordJson.encodeEhic(ehic)) }))
+        val file = directory.resolve("records.json").also { Files.write(it, Jcs.encode(root)) }
+        val provider = extendedRecordProviderFromEnvironment(
+            mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FILE", "BGOW_ATTEST_EXTENDED_RECORD_FILE" to file.toString(), "BGOW_ENVIRONMENT" to "production"),
+            clock,
+        )
+        check(provider is FileAuthoritativeExtendedRecordProvider)
+        check(provider.resolveMdlRecord("subject-file", "j", "r") == record && provider.resolveEhicRecord("subject-file", "j", "r") == ehic)
+        check(provider.resolveMdlRecord("ehic-only", "j", "r") == null && provider.resolveEhicRecord("unknown", "j", "r") == null)
+
+        fun rejectsFile(content: String) {
+            val bad = directory.resolve("bad.json").also { Files.writeString(it, content) }
+            check(refusedWith { FileAuthoritativeExtendedRecordProvider(bad) } is IllegalArgumentException) { "record file must be refused: $content" }
+        }
+        rejectsFile("[]")
+        rejectsFile("""{"records":[{"subject":"x"}]}""")
+        rejectsFile("""{"records":[{"subject":"x","ehic":{"document_number":"1"}}]}""")
+        rejectsFile("""{"records":[],"extra":1}""")
+        val duplicated = JSON.createObjectNode().also { node ->
+            node.set("records", JSON.createArrayNode()
+                .add(JSON.createObjectNode().put("subject", "d").also { it.set("ehic", ExtendedRecordJson.encodeEhic(ehic)) })
+                .add(JSON.createObjectNode().put("subject", "d").also { it.set("ehic", ExtendedRecordJson.encodeEhic(ehic)) }))
+        }
+        rejectsFile(String(Jcs.encode(duplicated)))
+        val invalidCategory = ExtendedRecordJson.encodeMdl(record).also { node ->
+            (node["driving_privileges"][0] as tools.jackson.databind.node.ObjectNode).put("vehicle_category_code", "ZZ")
+        }
+        rejectsFile(String(Jcs.encode(JSON.createObjectNode().also { node ->
+            node.set("records", JSON.createArrayNode().add(JSON.createObjectNode().put("subject", "z").also { it.set("mdl", invalidCategory) }))
+        })))
+        check(refusedWith { FileAuthoritativeExtendedRecordProvider(directory.resolve("missing.json")) } is IllegalArgumentException)
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private class SteppingClock(var now: Instant) : Clock() {
+    override fun getZone() = ZoneOffset.UTC
+    override fun withZone(zone: java.time.ZoneId?): Clock = this
+    override fun instant(): Instant = now
+}
+
+private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
+    val directory = Files.createTempDirectory("attest-extended-status")
+    try {
+        val clock = SteppingClock(Instant.parse("2026-06-01T10:00:00Z"))
+        val path = directory.resolve("nested").resolve("extended-status.jcs")
+        val base = "https://attest.example.bg"
+        fun open(runId: String = "run-1", origin: String = base) = ExtendedCredentialStatusAllocator(
+            runId = runId, shards = 2, statusBaseUri = origin, entriesPerList = 8, clock = clock,
+            persistence = FileExtendedStatusStore(path, runId, origin),
+        )
+        val validUntil = clock.now.plusSeconds(3600)
+        val first = open()
+        val before = (1..10).map { first.allocate("mdl", validUntil) }
+        val ehic = first.allocate("ehic", validUntil)
+        check(ehic.uri.startsWith("$base/status/run-1/extended/ehic/list-"))
+        check(first.revoke(before[3].uri, before[3].index))
+        check(!first.revoke("$base/status/run-1/extended/mdl/list-9", 0) && !first.revoke("https://evil.example/status/run-1/extended/mdl/list-1", 0))
+        // The persisted file is canonical JCS, written atomically (no temporary files remain).
+        val persisted = Files.readAllBytes(path)
+        Jcs.requireExact(persisted, JSON.readTree(persisted))
+        check(Files.list(path.parent).use { files -> files.map { it.fileName.toString() }.toList() } == listOf("extended-status.jcs"))
+
+        // Restart: the reloaded allocator never hands out an index that is still allocated.
+        val restarted = open()
+        check(restarted.allocatedCount() == 11 && restarted.entry("mdl", before[3].uri.substringAfterLast('/'), before[3].index)?.revoked == true)
+        val after = (1..6).map { restarted.allocate("mdl", validUntil) }
+        val all = (before + after).map { it.uri to it.index }
+        check(all.toSet().size == 16) { "status index collision across restart: $all" }
+        check((refusedWith { restarted.allocate("mdl", validUntil) } as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+        check((refusedWith { restarted.requireCapacity("mdl") } as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+        restarted.requireCapacity("ehic")
+        val packed = restarted.packed("mdl", before[3].uri.substringAfterLast('/')).first
+        check(packed[before[3].index / 8].toInt() and (1 shl (before[3].index % 8)) != 0)
+
+        // Expired entries release their indices; the next mutation prunes them durably.
+        clock.now = validUntil
+        restarted.requireCapacity("mdl")
+        restarted.allocate("mdl", validUntil.plusSeconds(3600))
+        check(open().allocatedCount() == 1)
+
+        // A store bound to another run or status origin is never reused.
+        check(refusedWith { open(runId = "run-2") } is IllegalStateException)
+        check(refusedWith { open(origin = "https://other.example.bg") } is IllegalStateException)
+        Files.writeString(path, String(persisted).replace("{", "{ "))
+        check(refusedWith { open() } is IllegalStateException)
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+/** A real HTTP/2 attestation application plus a wallet that requests credentials with pid-provider-minted tokens. */
+private class ExtendedHarness(
+    val directory: Path,
+    recordProvider: AuthoritativeExtendedRecordProvider,
+    withEhicSigner: Boolean = true,
+    statusSigner: Boolean = false,
+    statePath: Path = directory.resolve("state.jcs"),
+    shared: ExtendedHarness? = null,
+) : AutoCloseable {
+    val now: Instant = shared?.now ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock: Clock = Clock.fixed(now, ZoneOffset.UTC)
+    val runId: String = shared?.runId ?: B64.encodeToString(ByteArray(16) { (it + 71).toByte() })
+    private val poa: DocumentSignerMaterial = shared?.poa ?: buildAppDocumentSignerMaterial(now, runId).first
+    private val tls: Pair<TlsServerMaterial, X509Certificate> = shared?.tls ?: buildAppTlsMaterial(now)
+    val mdlPki: IssuerCertPair = shared?.mdlPki ?: buildIssuerCertPair("E2E-mDL", now, ekuOid = MDL_DS_EKU_OID)
+    val ehicPki: IssuerCertPair = shared?.ehicPki ?: buildIssuerCertPair("E2E-EHIC", now)
+    val statusPki: IssuerCertPair = shared?.statusPki ?: buildIssuerCertPair("E2E-Status", now)
+    private val kaPki: IssuerCertPair = shared?.kaPki ?: buildIssuerCertPair("E2E-KA", now)
+    val pidTokenKey: KeyPair = shared?.pidTokenKey ?: generateEcP256()
+    private val kaStatusExpiry = poa.teardown.plusSeconds(31L * 86_400)
+    private val random = SecureRandom()
+
+    val app: AttestationApplication = AttestationApplication.start(
+        AttestationConfiguration(
+            runId = runId,
+            clock = clock,
+            teardown = poa.teardown,
+            grantSigner = generateEcP256().public,
+            accessTokenSigner = pidTokenKey.public,
+            walletAuthority = kaPki.rootCert.publicKey,
+            statusEvidenceKey = generateEcP256().public,
+            pidTerminalizationKey = generateEcP256().public,
+            walletTerminalizationKey = generateEcP256().public,
+            documentSigner = poa,
+            statePath = statePath,
+            admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaPki.leafCert.publicKey.encoded)),
+            upstreamStatusResolver = UpstreamStatusResolver { _, _, _, _ -> kaStatusExpiry },
+            minimumKeyAssurance = AttestationKeyAssurance.MODERATE,
+            mdlSigner = ExtendedDocumentSignerMaterial(ExtendedSignerPurpose.MDL, mdlPki.leafKey, mdlPki.leafCert.encoded,
+                mdlPki.rootCert.encoded, mdlPki.crl.encoded, poa.teardown),
+            ehicSigner = if (withEhicSigner) {
+                ExtendedDocumentSignerMaterial(ExtendedSignerPurpose.EHIC, ehicPki.leafKey, ehicPki.leafCert.encoded,
+                    ehicPki.rootCert.encoded, ehicPki.crl.encoded, poa.teardown)
+            } else {
+                null
+            },
+            extendedRecordProvider = recordProvider,
+            extendedStatusSigner = if (statusSigner) ExtendedStatusSigner(statusPki.leafKey, listOf(statusPki.leafCert.encoded)) else null,
+        ),
+        tls.first,
+    )
+    val client = SimpleH2Client(app.localPort, tls.second)
+    val dpopKey: KeyPair = generateEcP256()
+    val dpopJkt: String = PublicJwk.fromKey(dpopKey.public).thumbprint()
+
+    override fun close() = app.close()
+
+    fun endpoint(kind: ExtendedCredentialKind) = "${CanonicalAttestationProfile.issuer}/openid4vci/$runId/${kind.pathSegment}"
+
+    /** pid-provider's real authorization server for this run, signing extended tokens with the key SVC-ATTEST admits. */
+    private val pidAuthorizationServer = PidExtendedAuthorizationServer(runId, clock, poa.teardown, pidTokenKey)
+    private var pidIssuanceSequence = 0
+
+    /**
+     * Obtains the DPoP-bound mDL / EHIC access token from pid-provider's PAR -> authorize -> token flow (minted by
+     * `PidIssuanceService.issueExtendedToken`); [issuanceLabel] only names the pid-provider issuance transaction.
+     */
+    fun pidMintedAccessToken(scope: String, issuanceLabel: String): String {
+        val extendedScope = checkNotNull(bg.openwallet.pidprovider.ExtendedCredentialScope.fromWire(scope))
+        val token = pidAuthorizationServer.obtain(extendedScope, "$issuanceLabel-${++pidIssuanceSequence}", dpopKey).accessToken
+        val payload = JSON.readTree(decodeBase64Url(token.split('.')[1]))
+        check(payload.propertyNames().toSet() == bg.openwallet.pidprovider.EXTENDED_ACCESS_TOKEN_CLAIMS &&
+            payload["scope"].asString() == scope && payload["cnf"]["jkt"].asString() == dpopJkt && payload["run_id"].asString() == runId &&
+            payload["sub"].asString().startsWith("SYN-")) { "pid-provider extended token claims: $payload" }
+        return token
+    }
+
+    data class Dpop(val compact: String, val jti: String)
+
+    fun dpop(kind: ExtendedCredentialKind, accessToken: String): Dpop {
+        val jti = B64.encodeToString(ByteArray(16).also(random::nextBytes))
+        val compact = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(dpopKey.public).node()).put("typ", "dpop+jwt"),
+            JSON.createObjectNode().put("ath", sha256B64(accessToken)).put("htm", "POST").put("htu", endpoint(kind))
+                .put("iat", now.epochSecond).put("jti", jti),
+            dpopKey,
+        )
+        return Dpop(compact, jti)
+    }
+
+    fun nonce(): String {
+        val padded = app.service.nonce(BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, random))
+        return JSON.readTree(BgowPad.decode(padded, CanonicalAttestationProfile.nonceResponseBytes))["c_nonce"].asString()
+    }
+
+    fun proofBody(kind: ExtendedCredentialKind, holder: KeyPair, nonce: String): ByteArray {
+        val holderJwk = PublicJwk.fromKey(holder.public)
+        val kaStatusUri = CanonicalAttestationProfile.kaStatusUriTemplate.replace("{run_id}", runId).replace("{list_id}", "list-1")
+        val ka = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalAttestationProfile.kaType)
+                .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(kaPki.leafCert.encoded))),
+            JSON.createObjectNode()
+                .set("attested_keys", JSON.createArrayNode().add(holderJwk.node()))
+                .put("certification", CanonicalAttestationProfile.kaCertificationUri)
+                .put("exp", now.plusSeconds(600).epochSecond)
+                .put("iat", now.epochSecond)
+                .set("key_storage", JSON.createArrayNode().add("iso_18045_moderate"))
+                .set("key_storage_status", JSON.createObjectNode().put("exp", kaStatusExpiry.epochSecond).set("status",
+                    JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", 11).put("uri", kaStatusUri))))
+                .put("nonce", nonce)
+                .set("user_authentication", JSON.createArrayNode().add("iso_18045_moderate")),
+            kaPki.leafKey,
+        )
+        val proof = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").set("jwk", holderJwk.node()).put("key_attestation", ka)
+                .put("typ", CanonicalAttestationProfile.proofType),
+            JSON.createObjectNode().put("aud", app.extendedIssuerIdentifier).put("iat", now.epochSecond).put("nonce", nonce),
+            holder,
+        )
+        return Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", kind.configurationId)
+            .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proof))))
+    }
+
+    fun request(kind: ExtendedCredentialKind, accessToken: String, dpop: Dpop, body: ByteArray): SimpleH2Response = client.exchange(
+        method = "POST",
+        path = "/openid4vci/$runId/${kind.pathSegment}",
+        body = body,
+        extraHeaders = listOf(
+            "content-type" to "application/json",
+            "content-length" to body.size.toString(),
+            "authorization" to "DPoP $accessToken",
+            "dpop" to dpop.compact,
+        ),
+    )
+
+    fun statusPath(uri: String): String = "/" + uri.substringAfter("://").substringAfter('/')
+}
+
+private fun testStatusReservationFailureLeavesProofUsable() {
+    val directory = Files.createTempDirectory("attest-extended-status-reservation")
+    val today = LocalDate.now(ZoneOffset.UTC)
+    val record = MdlSourceRecord("ПЕТРОВ", "ИВАН", LocalDate.of(1988, 4, 21), today.minusYears(1), today.plusYears(5),
+        documentNumber = "285001122", drivingPrivileges = listOf(DrivingPrivilegeRecord("B", today.minusYears(1), today.plusYears(5))),
+        portrait = SAMPLE_PORTRAIT)
+    val records = object : AuthoritativeExtendedRecordProvider {
+        override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord = record
+        override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? = error("not requested")
+    }
+    try {
+        ExtendedHarness(directory, records, withEhicSigner = false).use { h ->
+            val token = h.pidMintedAccessToken(MDL_DOC_TYPE, "bg-citizen-1")
+            val nonce = h.nonce()
+            val dpop = h.dpop(ExtendedCredentialKind.MDL, token)
+            val body = h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), nonce)
+            // A non-empty directory where the status file belongs makes its atomic replacement fail.
+            val blocker = directory.resolve("state.jcs.extended-status")
+            Files.createDirectory(blocker)
+            Files.createFile(blocker.resolve("occupied"))
+            val failed = runCatching { h.request(ExtendedCredentialKind.MDL, token, dpop, body) }
+            check(failed.getOrNull()?.status != 200) { "issuance succeeded without a durable status entry" }
+            check(h.app.service.nonceState(nonce)?.requestDigest == null && !h.app.service.dpopReserved(h.dpopJkt, dpop.jti)) {
+                "a failed status reservation consumed the c_nonce or DPoP jti"
+            }
+            Files.delete(blocker.resolve("occupied"))
+            Files.delete(blocker)
+            // The very same proof is still good for exactly one issuance.
+            val issued = h.request(ExtendedCredentialKind.MDL, token, dpop, body)
+            check(issued.status == 200) { "retry after recovery: ${issued.status} ${String(issued.body)}" }
+            check(h.request(ExtendedCredentialKind.MDL, token, dpop, body).status == 401)
+        }
+        // Handing a never-disclosed reservation back frees it durably; unknown references are ignored.
+        val persistence = InMemoryExtendedStatusPersistence()
+        val allocator = ExtendedCredentialStatusAllocator("run", persistence = persistence)
+        val reference = allocator.allocate("mdl", Instant.now().plusSeconds(600))
+        check(allocator.allocatedCount() == 1 && persistence.load().size == 1)
+        allocator.release(reference)
+        allocator.release(reference)
+        check(allocator.allocatedCount() == 0 && persistence.load().isEmpty())
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private fun testExtendedPreconditionsLeaveNonceAndDpopUnconsumed() {
+    val directory = Files.createTempDirectory("attest-extended-preconditions")
+    val today = LocalDate.now(ZoneOffset.UTC)
+    val record = MdlSourceRecord("ПЕТРОВ", "ИВАН", LocalDate.of(1988, 4, 21), today.minusYears(1), today.plusYears(5),
+        documentNumber = "285001122", drivingPrivileges = listOf(DrivingPrivilegeRecord("B", today.minusYears(1), today.plusYears(5))),
+        portrait = SAMPLE_PORTRAIT)
+    var mode = "unavailable"
+    val switchable = object : AuthoritativeExtendedRecordProvider {
+        override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord? = when (mode) {
+            "unavailable" -> throw ExtendedRecordSourceUnavailable("registry down")
+            "missing" -> null
+            else -> record
+        }
+
+        override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? = error("EHIC signer is absent")
+    }
+    try {
+        ExtendedHarness(directory, switchable, withEhicSigner = false).use { h ->
+            val holder = generateEcP256()
+            val token = h.pidMintedAccessToken(MDL_DOC_TYPE, "bg-citizen-1")
+            val nonce = h.nonce()
+            val dpop = h.dpop(ExtendedCredentialKind.MDL, token)
+            val body = h.proofBody(ExtendedCredentialKind.MDL, holder, nonce)
+            fun unconsumed() = h.app.service.nonceState(nonce)?.requestDigest == null && !h.app.service.dpopReserved(h.dpopJkt, dpop.jti)
+
+            // 1. Authoritative source unavailable -> 503, nonce and DPoP jti untouched.
+            val unavailable = h.request(ExtendedCredentialKind.MDL, token, dpop, body)
+            check(unavailable.status == 503 && JSON.readTree(unavailable.body)["error"].asString() == "record_source_unavailable") {
+                "unavailable source: ${unavailable.status} ${String(unavailable.body)}"
+            }
+            check(unconsumed()) { "a failed record-source precondition must not consume the c_nonce or DPoP jti" }
+
+            // 2. No authoritative record for the subject -> 403, still untouched.
+            mode = "missing"
+            val missing = h.request(ExtendedCredentialKind.MDL, token, dpop, body)
+            check(missing.status == 403 && JSON.readTree(missing.body)["error"].asString() == "credential_record_not_found")
+            check(unconsumed())
+
+            // 3. Signer unavailable (no EHIC signer configured) -> 503 before anything is consumed.
+            val ehicToken = h.pidMintedAccessToken(EHIC_VCT, "bg-citizen-1")
+            val ehicNonce = h.nonce()
+            val ehicDpop = h.dpop(ExtendedCredentialKind.EHIC, ehicToken)
+            val noSigner = h.request(ExtendedCredentialKind.EHIC, ehicToken, ehicDpop, h.proofBody(ExtendedCredentialKind.EHIC, generateEcP256(), ehicNonce))
+            check(noSigner.status == 503 && JSON.readTree(noSigner.body)["error"].asString() == "signer_unavailable")
+            check(h.app.service.nonceState(ehicNonce)?.requestDigest == null && !h.app.service.dpopReserved(h.dpopJkt, ehicDpop.jti))
+
+            // 4. Once the dependency recovers, the very same nonce and DPoP proof succeed exactly once.
+            mode = "available"
+            val issued = h.request(ExtendedCredentialKind.MDL, token, dpop, body)
+            check(issued.status == 200) { "retry after recovery: ${issued.status} ${String(issued.body)}" }
+            check(h.app.service.nonceState(nonce)?.requestDigest != null && h.app.service.dpopReserved(h.dpopJkt, dpop.jti))
+            check(h.request(ExtendedCredentialKind.MDL, token, dpop, body).status == 401)
+            check(h.request(ExtendedCredentialKind.MDL, token, h.dpop(ExtendedCredentialKind.MDL, token), body).status == 400)
+        }
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private data class StatusListToken(val header: tools.jackson.databind.JsonNode, val payload: tools.jackson.databind.JsonNode, val bits: ByteArray)
+
+/** Verifies a `statuslist+jwt` the way a relying party / validation service does and returns its decoded bits. */
+private fun verifyStatusListToken(compact: String, expectedSigner: X509Certificate, expectedUri: String, now: Instant): StatusListToken {
+    val parts = compact.split('.')
+    check(parts.size == 3)
+    val header = JSON.readTree(Base64.getUrlDecoder().decode(parts[0]))
+    val payload = JSON.readTree(Base64.getUrlDecoder().decode(parts[1]))
+    check(header.propertyNames().toSet() == setOf("alg", "kid", "typ", "x5c") && header["alg"].asString() == "ES256" &&
+        header["typ"].asString() == "statuslist+jwt")
+    val leaf = CertificateFactory.getInstance("X.509")
+        .generateCertificate(Base64.getDecoder().decode(header["x5c"][0].asString()).inputStream()) as X509Certificate
+    check(leaf.encoded.contentEquals(expectedSigner.encoded)) { "status list x5c leaf must be the expected signer" }
+    check(Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initVerify(leaf.publicKey)
+        update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+        verify(Base64.getUrlDecoder().decode(parts[2]))
+    }) { "status list signature must verify" }
+    check(payload.propertyNames().toSet() == setOf("exp", "iat", "iss", "profile_id", "run_id", "status_list", "sub", "ttl"))
+    check(payload["sub"].asString() == expectedUri && payload["iat"].asLong() <= now.epochSecond && payload["exp"].asLong() > now.epochSecond)
+    check(payload["ttl"].asLong() in 1..CanonicalAttestationProfile.statusTtlSeconds && payload["status_list"]["bits"].asInt() == 1)
+    val inflater = Inflater()
+    val bits = try {
+        inflater.setInput(Base64.getUrlDecoder().decode(payload["status_list"]["lst"].asString()))
+        val out = ByteArray(CanonicalAttestationProfile.statusEntriesPerList / 8)
+        check(inflater.inflate(out) == out.size && inflater.finished())
+        out
+    } finally {
+        inflater.end()
+    }
+    return StatusListToken(header, payload, bits)
+}
+
+private fun StatusListToken.bit(index: Int): Int = (bits[index / 8].toInt() shr (index % 8)) and 1
+
+/** One mDL issued over HTTP/2: its status reference, holder device key and exact IssuerSigned bytes. */
+private class IssuedMdl(val uri: String, val index: Int, val holder: KeyPair, val issuerSigned: ByteArray)
+
+private fun testExtendedIssuanceStatusPublicationEndToEnd() {
+    val directory = Files.createTempDirectory("attest-extended-e2e")
+    val random = SecureRandom()
+    fun presentationNonce() = B64.encodeToString(ByteArray(16).also(random::nextBytes))
+    try {
+        val provider = extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FIXTURE"), Clock.systemUTC())
+        val h = ExtendedHarness(directory, provider)
+        val revoked: Pair<String, Int>
+        val revokedMdlPresentation: Pair<ByteArray, String>
+        try {
+            // 1. mDL: pid-provider PAR/authorize/token (mDL scope) -> POST /mdl-credential -> verified ISO 18013-5 IssuerSigned.
+            val mdlHolder = generateEcP256()
+            val mdlToken = h.pidMintedAccessToken(MDL_DOC_TYPE, "bg-citizen-e2e")
+            val mdlResponse = h.request(ExtendedCredentialKind.MDL, mdlToken, h.dpop(ExtendedCredentialKind.MDL, mdlToken),
+                h.proofBody(ExtendedCredentialKind.MDL, mdlHolder, h.nonce()))
+            check(mdlResponse.status == 200) { "mDL issuance: ${mdlResponse.status} ${String(mdlResponse.body)}" }
+            val mdlJson = JSON.readTree(mdlResponse.body)
+            check(mdlJson.propertyNames().toSet() == setOf("credential", "doctype", "format", "status") && mdlJson["format"].asString() == "mso_mdoc")
+            val mdlIssuerSigned = decodeBase64Url(mdlJson["credential"].asString())
+            val mdl = MdlAndEhicIssuer.verifyMdlMdoc(ExactBytes(mdlIssuerSigned), h.mdlPki.rootCert, h.now)
+            check(mdl.docType == MDL_DOC_TYPE && mdl.holderDeviceKey == PublicJwk.fromKey(mdlHolder.public) && mdl.claims["family_name"] == "SYNTHETIC")
+            check(mdl.statusUri == mdlJson["status"]["uri"].asString() && mdl.statusIndex == mdlJson["status"]["idx"].asInt())
+            check(mdl.statusUri.startsWith("https://attest.bg-open-wallet.test/status/${h.runId}/extended/mdl/list-"))
+
+            // 2. EHIC: pid-provider PAR/authorize/token (EHIC scope) -> POST /ehic-credential -> verified SD-JWT VC.
+            val ehicHolder = generateEcP256()
+            val ehicToken = h.pidMintedAccessToken(EHIC_VCT, "bg-citizen-e2e")
+            val ehicResponse = h.request(ExtendedCredentialKind.EHIC, ehicToken, h.dpop(ExtendedCredentialKind.EHIC, ehicToken),
+                h.proofBody(ExtendedCredentialKind.EHIC, ehicHolder, h.nonce()))
+            check(ehicResponse.status == 200) { "EHIC issuance: ${ehicResponse.status} ${String(ehicResponse.body)}" }
+            val ehicJson = JSON.readTree(ehicResponse.body)
+            val ehicCredential = ehicJson["credential"].asString()
+            val ehic = MdlAndEhicIssuer.verifyEhicSdJwt(ehicCredential, h.ehicPki.rootCert, h.now)
+            check(ehic.vct == EHIC_VCT && ehic.issuer == "https://attest.bg-open-wallet.test" && ehic.holderDeviceKey == PublicJwk.fromKey(ehicHolder.public))
+            check(ehic.statusUri == ehicJson["status"]["uri"].asString() && ehic.statusIndex == ehicJson["status"]["idx"].asInt())
+            check(ehic.statusUri.startsWith("https://attest.bg-open-wallet.test/status/${h.runId}/extended/ehic/list-"))
+
+            // 3. GET /status/{runId}/extended/{type}/{listId} over HTTP/2: signed statuslist+jwt, entry VALID (0).
+            fun fetchRaw(uri: String): ByteArray {
+                val response = h.client.exchange("GET", h.statusPath(uri))
+                check(response.status == 200 && response.headers["content-type"] == "application/statuslist+jwt") {
+                    "status list fetch: ${response.status} ${String(response.body)}"
+                }
+                return response.body
+            }
+            fun fetch(uri: String, signer: X509Certificate): StatusListToken =
+                verifyStatusListToken(String(fetchRaw(uri), Charsets.US_ASCII), signer, uri, h.now)
+            val mdlList = fetch(mdl.statusUri, h.mdlPki.leafCert)
+            check(mdlList.bit(mdl.statusIndex) == 0 && mdlList.payload["iss"].asString() == "https://attest.bg-open-wallet.test")
+            check(mdlList.payload["run_id"].asString() == h.runId && mdlList.header["kid"].asString().isNotBlank())
+            check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 0)
+
+            // 4. Wallet presentations validated by validation-service with pinned trust built from this deployment's
+            //    IACA / EHIC root / status roots: DeviceResponse with OpenID4VP DeviceAuth, SD-JWT VC with KB-JWT.
+            val validation = extendedValidationService(h.app.extendedIssuerIdentifier, h.runId, h.mdlPki.rootCert,
+                h.ehicPki.rootCert, h.ehicPki.leafCert, mdlStatusRoot = h.mdlPki.rootCert, ehicStatusRoot = h.ehicPki.rootCert)
+            val mdlNonce = presentationNonce()
+            val mdlPresentation = walletMdlDeviceResponse(mdlIssuerSigned, mdlHolder, mdlNonce)
+            val ehicNonce = presentationNonce()
+            val ehicPresentation = walletEhicPresentation(ehicCredential, ehicHolder, ehicNonce, h.now)
+            fun validateMdl(statusList: ByteArray, nonce: String = mdlNonce) =
+                validation.validate(mdlValidationRequest(mdlPresentation, statusList, nonce, h.mdlPki.crl.encoded, h.now))
+            fun validateEhic(statusList: ByteArray) =
+                validation.validate(ehicValidationRequest(ehicPresentation, statusList, ehicNonce, h.now))
+            validateMdl(fetchRaw(mdl.statusUri)).requireValid("mDL DeviceResponse")
+            validateEhic(fetchRaw(ehic.statusUri)).requireValid("EHIC presentation")
+            // The validation is real: a presentation bound to another verifier nonce, or the other type's list, fails.
+            check(validateMdl(fetchRaw(mdl.statusUri), nonce = presentationNonce()).result == ValidationOutcome.INVALID)
+            check(validateEhic(fetchRaw(mdl.statusUri)).result == ValidationOutcome.INVALID)
+
+            // 5. Revoke -> the published bit flips to INVALID (1) and validation reports REVOKED; others are unaffected.
+            check(h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex))
+            check(!h.app.revokeExtendedStatus(mdl.statusUri.replace("/mdl/", "/pid/"), mdl.statusIndex))
+            check(fetch(mdl.statusUri, h.mdlPki.leafCert).bit(mdl.statusIndex) == 1)
+            check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 0)
+            validateMdl(fetchRaw(mdl.statusUri)).requireRevoked("revoked mDL")
+            validateEhic(fetchRaw(ehic.statusUri)).requireValid("EHIC after mDL revocation")
+            check(h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex))
+            check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 1)
+            validateEhic(fetchRaw(ehic.statusUri)).requireRevoked("revoked EHIC")
+
+            // 6. Unknown run / type / list and non-GET or wrong-authority requests are refused.
+            val listId = mdl.statusUri.substringAfterLast('/')
+            check(h.client.exchange("GET", "/status/other-run/extended/mdl/$listId").status == 404)
+            check(h.client.exchange("GET", "/status/${h.runId}/extended/pid/$listId").status == 404)
+            check(h.client.exchange("GET", "/status/${h.runId}/extended/mdl/list-17").status == 404)
+            check(h.client.exchange("GET", "/status/${h.runId}/extended/mdl/list-01").status == 404)
+            check(h.client.exchange("POST", h.statusPath(mdl.statusUri), body = "x".toByteArray(),
+                extraHeaders = listOf("content-length" to "1")).status == 404)
+            revoked = mdl.statusUri to mdl.statusIndex
+            revokedMdlPresentation = mdlPresentation to mdlNonce
+        } finally {
+            h.close()
+        }
+
+        // 7. Restart on the same durable state with a dedicated status list signer: the revocation survives, the
+        //    reloaded allocator never reissues an allocated index, and the list is now signed by the status signer.
+        ExtendedHarness(directory, provider, statusSigner = true, shared = h).use { restarted ->
+            fun fetchRaw(uri: String): ByteArray {
+                val response = restarted.client.exchange("GET", restarted.statusPath(uri))
+                check(response.status == 200) { "status list after restart: ${response.status} ${String(response.body)}" }
+                return response.body
+            }
+            fun fetch(uri: String): StatusListToken =
+                verifyStatusListToken(String(fetchRaw(uri), Charsets.US_ASCII), restarted.statusPki.leafCert, uri, restarted.now)
+            check(fetch(revoked.first).bit(revoked.second) == 1)
+            val references = (1..3).map {
+                val holder = generateEcP256()
+                val token = restarted.pidMintedAccessToken(MDL_DOC_TYPE, "bg-citizen-restart-$it")
+                val response = restarted.request(ExtendedCredentialKind.MDL, token, restarted.dpop(ExtendedCredentialKind.MDL, token),
+                    restarted.proofBody(ExtendedCredentialKind.MDL, holder, restarted.nonce()))
+                check(response.status == 200) { "mDL issuance after restart: ${response.status} ${String(response.body)}" }
+                val json = JSON.readTree(response.body)
+                IssuedMdl(json["status"]["uri"].asString(), json["status"]["idx"].asInt(), holder, decodeBase64Url(json["credential"].asString()))
+            }
+            val positions = references.map { it.uri to it.index }
+            check(revoked !in positions && positions.toSet().size == positions.size)
+            positions.forEach { (uri, index) -> check(fetch(uri).bit(index) == 0) }
+
+            // Validation now pins the dedicated status root: the pre-restart revoked mDL stays REVOKED, a fresh one is
+            // VALID, and the IACA no longer anchors the status list.
+            val validation = extendedValidationService(restarted.app.extendedIssuerIdentifier, restarted.runId,
+                restarted.mdlPki.rootCert, restarted.ehicPki.rootCert, restarted.ehicPki.leafCert,
+                mdlStatusRoot = restarted.statusPki.rootCert, ehicStatusRoot = restarted.statusPki.rootCert)
+            val (revokedPresentation, revokedNonce) = revokedMdlPresentation
+            validation.validate(mdlValidationRequest(revokedPresentation, fetchRaw(revoked.first), revokedNonce,
+                restarted.mdlPki.crl.encoded, restarted.now)).requireRevoked("revoked mDL after restart")
+            val fresh = references.first()
+            val freshNonce = presentationNonce()
+            val freshRequest = mdlValidationRequest(walletMdlDeviceResponse(fresh.issuerSigned, fresh.holder, freshNonce),
+                fetchRaw(fresh.uri), freshNonce, restarted.mdlPki.crl.encoded, restarted.now)
+            validation.validate(freshRequest).requireValid("mDL issued after restart")
+            val iacaAnchored = extendedValidationService(restarted.app.extendedIssuerIdentifier, restarted.runId,
+                restarted.mdlPki.rootCert, restarted.ehicPki.rootCert, restarted.ehicPki.leafCert,
+                mdlStatusRoot = restarted.mdlPki.rootCert, ehicStatusRoot = restarted.ehicPki.rootCert)
+            check(iacaAnchored.validate(freshRequest).result == ValidationOutcome.INVALID)
+        }
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}

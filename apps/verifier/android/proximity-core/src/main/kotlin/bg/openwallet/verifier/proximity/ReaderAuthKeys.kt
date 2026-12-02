@@ -125,7 +125,8 @@ internal sealed interface PresentedReaderAuth {
     data class Certificate(val leaf: X509Certificate?) : PresentedReaderAuth
 }
 
-internal class ReaderRefused(val code: RefusalCode) : IllegalArgumentException()
+/** Typed reader-side refusal; [code] is the display-safe reason surfaced by the verifier UI. */
+class ReaderRefused(val code: RefusalCode) : IllegalArgumentException("Reader refused: $code")
 
 internal class ReaderAuthenticator(private val keys: ReaderAuthKeyStore) {
     fun authenticate(

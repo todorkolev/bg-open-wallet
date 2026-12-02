@@ -34,17 +34,58 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val rights = RightsFlowState()
     val fullActions = FullActions(this)
     val pidBatchPool: PidBatchPool = openPidBatchPool(application)
+    /** Signed trust cache (LoTE verified against pinned operator anchors); sole production anchor source. */
+    val trustStore: bg.openwallet.wallet.trust.WalletTrustStore by lazy {
+        bg.openwallet.wallet.trust.WalletTrustStore.android(application)
+    }
     var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
         private set
 
     fun <T> withSingleUsePidForPresentation(
         now: Instant = Instant.now(),
+        docType: String? = null,
         block: (SingleUsePidInstance) -> T,
-    ): T? = if (pidBatchPool.remainingCount > 0) {
-        pidBatchPool.withNextForPresentation(now, block)
+    ): T? = if (pidBatchPool.hasAvailableAt(now, docType)) {
+        pidBatchPool.withNextForPresentation(now, docType, block)
     } else {
         null
     }
+
+    /**
+     * Admitted ISO/IEC 18013-5 reader trust anchors from the wallet's signed trust cache. Only the
+     * synthetic build may additionally use the developer-entered roots from Settings. Empty means
+     * unconfigured: every proximity request is refused (fail closed).
+     */
+    fun admittedReaderTrustRoots(now: Instant = Instant.now()): List<java.security.cert.X509Certificate> {
+        val signed = runCatching {
+            bg.openwallet.wallet.proximity.ReaderTrustAnchors.admitDer(trustStore.readerRoots().map { it.encoded }, now)
+        }.getOrDefault(emptyList())
+        if (signed.isNotEmpty() || !SYNTHETIC_UI) return signed
+        return runCatching { bg.openwallet.wallet.proximity.ReaderTrustAnchors.admit(livePreferences.settings().readerRoots, now) }
+            .getOrDefault(emptyList())
+    }
+
+    /** Public key of the hardware PID key at [keyAlias], or `null` when absent. */
+    fun hardwarePublicKey(keyAlias: String): java.security.PublicKey? = runCatching {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getCertificate(keyAlias)?.publicKey
+    }.getOrNull()
+
+    /**
+     * Pre-consent gate: refuses (status 20, no consent prompt) when no single-use PID is available or
+     * the next credential cannot satisfy the verified request's docType and elements.
+     */
+    fun requireProximityRequestSatisfiable(request: ParsedMdocDeviceRequest, now: Instant = Instant.now()) =
+        ProximityRequestGate.requireSatisfiable(request, pidBatchPool, now)
+
+    /** PID issuance/activation hand-off: stores a freshly issued single-use mdoc PID batch. */
+    fun storeIssuedPidBatch(instances: List<SingleUsePidInstance>, now: Instant = Instant.now()): Int =
+        PidBatchIssuance.admitIssuedBatch(
+            pool = pidBatchPool,
+            instances = instances,
+            trustedIssuerRoots = trustStore.issuerRoots(),
+            deviceKeyFor = ::hardwarePublicKey,
+            now = now,
+        )
 
     fun signDeviceAuthenticationWithAlias(keyAlias: String, deviceAuthenticationBytes: ByteArray): ByteArray? =
         runCatching {
@@ -84,6 +125,12 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     private val factory = WalletGatewayFactory(application, signingPrompt)
     val physicalKeyLane = factory.physicalKeyLane
+
+    init {
+        factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
+        factory.credentialHooks.pidRemaining = { pidBatchPool.remainingCount }
+        factory.credentialHooks.issuerRoots = { trustStore.issuerRoots() }
+    }
 
     private val livePreferences = LivePreferences.android(application)
     private val gatewayLock = Any()
@@ -203,7 +250,36 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         error = resId
     }
 
-    init { open() }
+    init {
+        open()
+        refreshTrustList(silent = true)
+    }
+
+    /**
+     * Startup and Settings: refreshes the signed trust list over the authenticated live HTTPS
+     * session and imports it into [trustStore] (re-verified against the pinned operator anchors,
+     * rollback-protected). Best-effort: on failure the current verified list stays in force.
+     */
+    fun refreshTrustList(silent: Boolean = false, onDone: (Boolean) -> Unit = {}) {
+        if (connectionMode != ConnectionMode.LIVE) {
+            onDone(false)
+            return
+        }
+        val settings = liveSettings
+        viewModelScope.launch {
+            val refreshed = withContext(Dispatchers.IO) {
+                try {
+                    val live = gateway(ConnectionMode.LIVE, settings) as? bg.openwallet.wallet.net.LiveWalletHttpGateway
+                    live?.refreshTrustList(silent) { trustStore.import(it) } != null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            onDone(refreshed)
+        }
+    }
 
     fun open() {
         val mode = connectionMode

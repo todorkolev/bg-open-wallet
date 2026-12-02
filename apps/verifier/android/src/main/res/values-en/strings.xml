@@ -48,6 +48,22 @@
     <string name="refusal_wrong_key">The authentication key does not match the registered certificate.</string>
     <string name="refusal_invalid">Verifier authentication is invalid.</string>
     <string name="refusal_exchange">The exchange did not complete successfully.</string>
+    <string name="refusal_trust_unconfigured">No trusted issuer (IACA) list is configured. The check was refused.</string>
+    <string name="refusal_holder_declined">The holder declined to share data. The check was ended.</string>
+    <string name="refusal_revoked">The credential is revoked or suspended according to its status list.</string>
+    <string name="setup_title">Trust and reader</string>
+    <string name="setup_trust_loaded">Trusted issuer list #%1$d, valid until %2$s.</string>
+    <string name="setup_trust_missing">No signed trusted issuer list is loaded.</string>
+    <string name="setup_reader_ready">Reader certificate valid until %1$s.</string>
+    <string name="setup_reader_missing">The reader has no issued certificate.</string>
+    <string name="setup_import_trust">Load signed issuer list</string>
+    <string name="setup_export_request">Save reader certificate request</string>
+    <string name="setup_import_reader">Load issued reader certificate</string>
+    <string name="setup_trust_imported">The trusted issuer list was verified and loaded.</string>
+    <string name="setup_trust_rejected">The trusted issuer list was rejected.</string>
+    <string name="setup_request_exported">The certificate request was saved.</string>
+    <string name="setup_reader_imported">The reader certificate was verified and loaded.</string>
+    <string name="setup_reader_rejected">The reader certificate was rejected.</string>
     <string name="erasure">Exchange data erased</string>
     <string name="erasure_failed">Exchange data erasure could not be confirmed</string>
     <string name="new_check">New check</string>
@@ -62,4 +78,11 @@
     <string name="radio_status_connected">BLE GATT link established with wallet</string>
     <string name="radio_status_permission_required">Grant Bluetooth and camera permissions to scan</string>
     <string name="radio_status_unavailable">NFC or Bluetooth radio is unavailable on this device</string>
+    <string name="refusal_status_unknown">The credential status could not be confirmed. The check was refused.</string>
+    <string name="profile_age_attestation">Age attestation</string>
+    <string name="profile_pid">Personal ID (PID)</string>
+    <string name="radio_camera_scanning">Camera is looking for the wallet QR code…</string>
+    <string name="radio_camera_permission">Grant camera access to read the QR code</string>
+    <string name="radio_camera_unavailable">The camera is unavailable</string>
+    <string name="radio_handover_detected">Wallet detected, establishing the session…</string>
 </resources>

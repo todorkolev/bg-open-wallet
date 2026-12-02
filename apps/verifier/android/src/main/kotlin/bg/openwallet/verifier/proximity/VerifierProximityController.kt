@@ -4,8 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.view.Surface
 import bg.openwallet.androidwallet.CborEncoding
-import bg.openwallet.androidwallet.DisclosureMinimizer
 import bg.openwallet.androidwallet.EstablishedMdocSession
+import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import java.math.BigInteger
 import java.nio.ByteBuffer
@@ -46,7 +46,15 @@ data class VerifierRadioState(
     val bleStatus: VerifierRadioStatus = VerifierRadioStatus.IDLE,
     val cameraStatus: VerifierRadioStatus = VerifierRadioStatus.IDLE,
     val handoverDetected: Boolean = false,
+    /** Set when the verifier refused to proceed (for example no provisioned reader key/certificate). */
+    val refusal: RefusalCode? = null,
 )
+
+/** Thrown when the holder's terminal `SessionData` is not a valid status-20 response. */
+internal open class HolderSessionRefused(message: String) : IllegalStateException(message)
+
+/** The holder ended the session with status 20 and no DeviceResponse: an explicit holder refusal. */
+internal class HolderDeclined : HolderSessionRefused("Holder terminated the session without a DeviceResponse")
 
 /**
  * Ephemeral ISO/IEC 18013-5 verifier session key state for building `SessionEstablishment` and
@@ -65,7 +73,14 @@ internal class VerifierEphemeralMdocSession private constructor(
 
     internal fun readerPrivateKeyOrNull(): PrivateKey? = eReaderPrivateKey
 
-    fun buildSessionEstablishment(deviceRequestCbor: ByteArray = defaultAgeDeviceRequest()): ByteArray {
+    /**
+     * Encrypts a reader-signed `DeviceRequest` into `SessionEstablishment`. Unsigned requests are
+     * refused: the request must carry exactly one DocRequest with `readerAuth`.
+     */
+    fun buildSessionEstablishment(deviceRequestCbor: ByteArray): ByteArray {
+        val inspected = MdocDeviceRequestVerifier.inspect(deviceRequestCbor, sessionTranscript, trustedReaderRoots = emptyList())
+        check(inspected.readerAuthPresent) { "Refusing to send an unsigned DeviceRequest" }
+        check(!inspected.anyIntentToRetain) { "Refusing to request retention" }
         val ciphertext = crypt(Cipher.ENCRYPT_MODE, skReader, direction = 0, deviceRequestCbor)
         return try {
             WalletOwnedMdocEngagement.encodeSessionEstablishment(readerPublicKey, ciphertext)
@@ -74,6 +89,7 @@ internal class VerifierEphemeralMdocSession private constructor(
         }
     }
 
+    /** Decrypts the holder's terminal `SessionData`, which must carry `data` and `status = 20`. */
     fun decryptDeviceSessionData(sessionDataCbor: ByteArray): ByteArray {
         val ciphertext = extractSessionDataField(sessionDataCbor)
         return try {
@@ -138,24 +154,6 @@ internal class VerifierEphemeralMdocSession private constructor(
                 secret.fill(0)
                 transcript.fill(0)
             }
-        }
-
-        fun defaultAgeDeviceRequest(): ByteArray {
-            val itemsRequest = CborEncoding.map(
-                CborEncoding.text("docType") to CborEncoding.text(DisclosureMinimizer.AGE_DOCUMENT_TYPE),
-                CborEncoding.text("nameSpaces") to CborEncoding.map(
-                    CborEncoding.text(DisclosureMinimizer.AGE_DOCUMENT_TYPE) to CborEncoding.map(
-                        CborEncoding.text(DisclosureMinimizer.AGE_ATTRIBUTE) to byteArrayOf(0xF4.toByte()),
-                    ),
-                ),
-            )
-            val docRequest = CborEncoding.map(
-                CborEncoding.text("itemsRequest") to tag24(CborEncoding.bytes(itemsRequest)),
-            )
-            return CborEncoding.map(
-                CborEncoding.text("version") to CborEncoding.text("1.0"),
-                CborEncoding.text("docRequests") to CborEncoding.array(docRequest),
-            )
         }
 
         private fun crypt(mode: Int, key: ByteArray, direction: Int, input: ByteArray): ByteArray {
@@ -231,15 +229,28 @@ internal class VerifierEphemeralMdocSession private constructor(
         private fun extractSessionDataField(sessionDataCbor: ByteArray): ByteArray {
             val reader = SimpleCborReader(sessionDataCbor, 0)
             val count = reader.readHead(5)
+            require(count in 1..2) { "SessionData must have 1..2 entries" }
             var data: ByteArray? = null
+            var status: Int? = null
             repeat(count) {
-                when (reader.readText()) {
-                    "data" -> data = reader.readBytes()
-                    else -> reader.skipItem(0)
+                when (val key = reader.readText()) {
+                    "data" -> {
+                        require(data == null) { "Duplicate SessionData data" }
+                        data = reader.readBytes()
+                    }
+                    "status" -> {
+                        require(status == null) { "Duplicate SessionData status" }
+                        status = reader.readInt()
+                    }
+                    else -> throw IllegalArgumentException("Unexpected SessionData key: $key")
                 }
             }
             reader.requireEnd()
-            return requireNotNull(data) { "SessionData missing data field" }
+            if (status != EstablishedMdocSession.FINAL_SESSION_STATUS) {
+                data?.fill(0)
+                throw HolderSessionRefused("Holder SessionData status is not 20 (got $status)")
+            }
+            return data ?: throw HolderDeclined()
         }
 
         private class SimpleCborReader(private val src: ByteArray, start: Int) {
@@ -324,6 +335,11 @@ internal class VerifierEphemeralMdocSession private constructor(
  */
 class VerifierProximityController(
     private val context: Context,
+    /**
+     * Produces the reader-signed `DeviceRequest` for a SessionTranscript (see [ReaderRequestSigner]).
+     * `null` means no reader key/certificate is provisioned: the controller fails closed.
+     */
+    private val readerRequestSigner: ((sessionTranscript: ByteArray) -> ByteArray)? = null,
     private val onResponsePayload: (
         responsePayload: ByteArray,
         sessionTranscript: ByteArray,
@@ -526,11 +542,11 @@ class VerifierProximityController(
             expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(eDeviceKeyBytes)
             handoverCbor = WalletOwnedMdocEngagement.nfcStaticHandover(handover.rawNdefMessage)
             prepareEphemeralSession(handover.deviceEngagementCbor, eDeviceKeyBytes, handoverCbor)
-            _state.update { it.copy(handoverDetected = true) }
+            _state.update { it.copy(handoverDetected = true, refusal = null) }
             connectBleCentral(handover.bleServiceUuid, expectedIdent)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
             closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusalFor(error)) }
         } finally {
             eDeviceKeyBytes?.fill(0)
             expectedIdent?.fill(0)
@@ -545,11 +561,11 @@ class VerifierProximityController(
         try {
             expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(scanned.eDeviceKeyBytes)
             prepareEphemeralSession(scanned.deviceEngagementCbor, scanned.eDeviceKeyBytes, handoverCbor = null)
-            _state.update { it.copy(handoverDetected = true, cameraStatus = VerifierRadioStatus.IDLE) }
+            _state.update { it.copy(handoverDetected = true, cameraStatus = VerifierRadioStatus.IDLE, refusal = null) }
             connectBleCentral(scanned.bleServiceUuid, expectedIdent)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
             closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusalFor(error)) }
         } finally {
             expectedIdent?.fill(0)
             scanned.wipe()
@@ -572,10 +588,11 @@ class VerifierProximityController(
             closeBleTransport()
             onResponsePayload(delivered, transcript, handedOffPrivateKey)
             handedOffPrivateKey = null
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
             runCatching { handedOffPrivateKey?.destroy() }
             handedOffPrivateKey = null
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE) }
+            val refusal = if (error is HolderDeclined) RefusalCode.HOLDER_DECLINED else RefusalCode.EXCHANGE_FAILED
+            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, refusal = refusal) }
         } finally {
             delivered?.fill(0)
             transcript?.fill(0)
@@ -598,14 +615,38 @@ class VerifierProximityController(
         eDeviceKeyBytes: ByteArray,
         handoverCbor: ByteArray?,
     ) {
+        val signer = readerRequestSigner ?: throw ReaderKeyUnprovisioned()
         val session = VerifierEphemeralMdocSession.establish(deviceEngagementCbor, eDeviceKeyBytes, handoverCbor)
-        val establishment = session.buildSessionEstablishment()
+        val establishment = try {
+            val transcript = session.sessionTranscriptCopy()
+            val request = try {
+                signer(transcript)
+            } finally {
+                transcript.fill(0)
+            }
+            try {
+                session.buildSessionEstablishment(request)
+            } finally {
+                request.fill(0)
+            }
+        } catch (error: Throwable) {
+            session.close()
+            throw error
+        }
         synchronized(lock) {
             activeSession?.close()
             pendingSessionEstablishment?.fill(0)
             activeSession = session
             pendingSessionEstablishment = establishment
         }
+    }
+
+    private class ReaderKeyUnprovisioned : IllegalStateException("No reader key/certificate is provisioned")
+
+    private fun refusalFor(error: Throwable): RefusalCode = when (error) {
+        is ReaderKeyUnprovisioned -> RefusalCode.READER_KEY_UNAVAILABLE
+        is ReaderRefused -> error.code
+        else -> RefusalCode.EXCHANGE_FAILED
     }
 
     private fun startCameraScanner(hasCameraPermission: Boolean, previewSurface: Surface?): VerifierRadioStatus {

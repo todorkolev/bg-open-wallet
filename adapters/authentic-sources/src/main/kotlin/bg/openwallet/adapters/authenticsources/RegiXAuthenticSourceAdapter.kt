@@ -3,6 +3,7 @@ package bg.openwallet.adapters.authenticsources
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.StringReader
+import java.math.BigDecimal
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -11,20 +12,47 @@ import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
+import java.security.Key
+import java.security.cert.CertPathValidator
+import java.security.cert.CertificateFactory
+import java.security.cert.PKIXParameters
+import java.security.cert.TrustAnchor
+import java.security.cert.X509Certificate
 import java.time.DateTimeException
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLParameters
 import javax.xml.XMLConstants
+import javax.xml.crypto.AlgorithmMethod
+import javax.xml.crypto.KeySelector
+import javax.xml.crypto.KeySelectorException
+import javax.xml.crypto.KeySelectorResult
+import javax.xml.crypto.XMLCryptoContext
+import javax.xml.crypto.dsig.CanonicalizationMethod
+import javax.xml.crypto.dsig.DigestMethod
+import javax.xml.crypto.dsig.Reference
+import javax.xml.crypto.dsig.SignatureMethod
+import javax.xml.crypto.dsig.Transform
+import javax.xml.crypto.dsig.XMLSignatureFactory
+import javax.xml.crypto.dsig.dom.DOMValidateContext
+import javax.xml.crypto.dsig.keyinfo.KeyInfo
+import javax.xml.crypto.dsig.keyinfo.X509Data
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -33,7 +61,9 @@ import org.xml.sax.InputSource
 
 /**
  * Failure thrown by [RegiXAuthenticSourceAdapter] on transport, SOAP Fault,
- * RegiX `<HasError>true</HasError>`, XML security, or input validation refusal.
+ * RegiX `<HasError>true</HasError>`, XML security, signature, or input validation refusal.
+ *
+ * A-M5: messages never carry raw server-supplied fault or error text, nor personal data.
  */
 class RegiXException(
     val code: String,
@@ -42,7 +72,37 @@ class RegiXException(
 ) : RuntimeException("$code: $message", cause)
 
 /**
- * Fail-closed configuration for the Bulgarian RegiX SOAP 1.1 + mTLS authentic-source adapter.
+ * The two endpoints published by the RegiX `RegiXEntryPoint` WSDL (`targetNamespace="http://tempuri.org/"`).
+ *
+ * - [WS_HTTP]: `WSHttpBinding_IRegiXEntryPoint`, SOAP 1.2 + WS-Addressing 1.0 at `…/RegiXEntryPoint.svc`.
+ * - [BASIC_HTTP]: `BasicHttpBinding_IRegiXEntryPoint`, SOAP 1.1 at `…/RegiXEntryPoint.svc/basic`.
+ *
+ * Both require a TLS client certificate (`sp:HttpsToken RequireClientCertificate="true"`).
+ */
+enum class RegiXBinding(val soapNamespace: String, val pathSuffix: String) {
+    WS_HTTP("http://www.w3.org/2003/05/soap-envelope", "/RegiXEntryPoint.svc"),
+    BASIC_HTTP("http://schemas.xmlsoap.org/soap/envelope/", "/RegiXEntryPoint.svc/basic"),
+}
+
+/**
+ * A RegiX adapter operation: the fully-qualified operation name plus the qualified request and
+ * response root elements from its published XSD (info-regix.egov.bg operation catalogue).
+ */
+data class RegiXOperation(
+    val name: String,
+    val requestNamespace: String,
+    val requestElement: String,
+    val responseNamespace: String,
+    val responseElement: String,
+)
+
+/**
+ * Fail-closed configuration for the Bulgarian RegiX `RegiXEntryPoint` + mTLS authentic-source adapter.
+ *
+ * [signResult] (default `true`) sends `SignResult=true` and requires the `ExecuteSynchronousResult`
+ * XMLDSig over the `Data` container to verify under a certificate anchored in
+ * [resultSignerTrustAnchors]. [allowStatePrivateNetwork] permits RFC 1918 targets (the state
+ * administration network) and is off by default.
  */
 data class RegiXConfig(
     val entryPointUrl: String,
@@ -53,24 +113,60 @@ data class RegiXConfig(
     val mtlsSslContext: SSLContext,
     val timeout: Duration = Duration.ofSeconds(15),
     val allowLoopbackTlsForTest: Boolean = false,
+    val binding: RegiXBinding = RegiXBinding.BASIC_HTTP,
+    val tlsTransportPolicy: TlsTransportPolicy = TlsTransportPolicy.TLS_1_3_ONLY,
+    val allowStatePrivateNetwork: Boolean = false,
+    val signResult: Boolean = true,
+    val resultSignerTrustAnchors: List<X509Certificate> = emptyList(),
+    val returnAccessMatrix: Boolean = false,
+    val employeeEgn: String? = null,
+    val employeeNames: String? = null,
+    val employeeAdditionalIdentifier: String? = null,
+    val employeePosition: String? = null,
+    val responsiblePersonIdentifier: String? = null,
 ) {
     init {
-        val uri = parseAndValidateHttpsUri(entryPointUrl, allowLoopbackTlsForTest)
+        val uri = parseAndValidateHttpsUri(entryPointUrl, allowLoopbackTlsForTest, allowStatePrivateNetwork)
         require(!uri.host.isNullOrBlank()) { "entryPointUrl must contain a host" }
+        require(uri.path.orEmpty().lowercase(Locale.ROOT).endsWith(binding.pathSuffix.lowercase(Locale.ROOT))) {
+            "entryPointUrl path must end with '${binding.pathSuffix}' for $binding"
+        }
         require(administrationOid.isNotBlank()) { "administrationOid must not be blank" }
         require(administrationName.isNotBlank()) { "administrationName must not be blank" }
         require(serviceUri.isNotBlank()) { "serviceUri must not be blank" }
         require(employeeIdentifier.isNotBlank()) { "employeeIdentifier must not be blank" }
         require(!timeout.isZero && !timeout.isNegative) { "timeout must be positive" }
+        require(!signResult || resultSignerTrustAnchors.isNotEmpty()) {
+            "signResult=true requires at least one resultSignerTrustAnchors certificate"
+        }
+        require(employeeEgn == null || RegiXAuthenticSourceAdapter.isValidEgn(employeeEgn)) {
+            "employeeEgn must be a valid Bulgarian EGN"
+        }
+        listOfNotNull(employeeNames, employeeAdditionalIdentifier, employeePosition, responsiblePersonIdentifier)
+            .forEach { RegiXAuthenticSourceAdapter.requireLegalXmlChars(it, "RegiXConfig employee field") }
+        TlsTransportPolicies.requirePermitted(tlsTransportPolicy, uri.host, allowLoopbackTlsForTest)
     }
 
+    /** A-M5: credentials, employee identity and SSL material are never rendered. */
+    override fun toString(): String =
+        "RegiXConfig(entryPointUrl=$entryPointUrl, administrationOid=$administrationOid, " +
+            "administrationName=$administrationName, serviceUri=[REDACTED], employeeIdentifier=[REDACTED], " +
+            "mtlsSslContext=[REDACTED], timeout=$timeout, allowLoopbackTlsForTest=$allowLoopbackTlsForTest, " +
+            "binding=$binding, tlsTransportPolicy=$tlsTransportPolicy, allowStatePrivateNetwork=$allowStatePrivateNetwork, " +
+            "signResult=$signResult, resultSignerTrustAnchors=${resultSignerTrustAnchors.size}, " +
+            "returnAccessMatrix=$returnAccessMatrix, employeeEgn=${redactedOrNull(employeeEgn)}, " +
+            "employeeNames=${redactedOrNull(employeeNames)}, " +
+            "employeeAdditionalIdentifier=${redactedOrNull(employeeAdditionalIdentifier)}, " +
+            "employeePosition=${redactedOrNull(employeePosition)}, " +
+            "responsiblePersonIdentifier=${redactedOrNull(responsiblePersonIdentifier)})"
+
     companion object {
-        internal fun parseAndValidateHttpsUri(rawUrl: String, allowLoopback: Boolean): URI {
+        internal fun parseAndValidateHttpsUri(rawUrl: String, allowLoopback: Boolean, allowStatePrivateNetwork: Boolean = false): URI {
             require(rawUrl.isNotBlank()) { "entryPointUrl must not be blank" }
             val uri = try {
                 URI(rawUrl)
             } catch (ex: Exception) {
-                throw IllegalArgumentException("entryPointUrl is not a valid URI: $rawUrl", ex)
+                throw IllegalArgumentException("entryPointUrl is not a valid URI", ex)
             }
             require(uri.scheme?.equals("https", ignoreCase = true) == true) {
                 "RegiX entryPointUrl must use HTTPS; got '${uri.scheme ?: "none"}'"
@@ -81,7 +177,7 @@ data class RegiXConfig(
             require(uri.rawQuery == null && uri.rawFragment == null) {
                 "entryPointUrl must not contain query or fragment"
             }
-            validateRegiXHost(host, allowLoopback, requireDnsResolution = false)
+            validateRegiXHost(host, allowLoopback, requireDnsResolution = false, allowStatePrivateNetwork = allowStatePrivateNetwork)
             return uri
         }
 
@@ -89,6 +185,7 @@ data class RegiXConfig(
             rawHost: String,
             allowLoopback: Boolean,
             requireDnsResolution: Boolean,
+            allowStatePrivateNetwork: Boolean = false,
         ) {
             val bareHost = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
             require(bareHost.isNotEmpty()) { "RegiX host must not be blank" }
@@ -107,7 +204,7 @@ data class RegiXConfig(
             }
             require(addresses.isNotEmpty()) { "RegiX host '$bareHost' resolved to no IP addresses" }
             for (addr in addresses) {
-                if (isBlockedRegiXAddress(addr, allowLoopback)) {
+                if (isBlockedRegiXAddress(addr, allowLoopback, allowStatePrivateNetwork)) {
                     throw IllegalArgumentException(
                         "Disallowed RegiX SSRF target host '$bareHost' (${addr.hostAddress})",
                     )
@@ -115,19 +212,17 @@ data class RegiXConfig(
             }
         }
 
-        private fun isBlockedRegiXAddress(addr: InetAddress, allowLoopback: Boolean): Boolean {
+        private fun isBlockedRegiXAddress(addr: InetAddress, allowLoopback: Boolean, allowPrivate: Boolean): Boolean {
             if (addr.isLoopbackAddress) return !allowLoopback
-            if (addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress) {
-                return true
-            }
+            if (addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isMulticastAddress) return true
             val bytes = addr.address
             return when (addr) {
-                is Inet4Address -> isBlockedRegiXIpv4(bytes, 0, allowLoopback)
+                is Inet4Address -> isBlockedRegiXIpv4(bytes, 0, allowLoopback, allowPrivate)
                 is Inet6Address -> {
                     val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
                         bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
                     if (isV4Mapped) {
-                        isBlockedRegiXIpv4(bytes, 12, allowLoopback)
+                        isBlockedRegiXIpv4(bytes, 12, allowLoopback, allowPrivate)
                     } else {
                         val b0 = bytes[0].toInt() and 0xFF
                         val b1 = bytes[1].toInt() and 0xFF
@@ -148,22 +243,25 @@ data class RegiXConfig(
             }
         }
 
-        private fun isBlockedRegiXIpv4(bytes: ByteArray, offset: Int, allowLoopback: Boolean): Boolean {
+        private fun isBlockedRegiXIpv4(bytes: ByteArray, offset: Int, allowLoopback: Boolean, allowPrivate: Boolean): Boolean {
             val b0 = bytes[offset].toInt() and 0xFF
             val b1 = bytes[offset + 1].toInt() and 0xFF
             if (b0 == 127) return !allowLoopback
-            if (b0 == 0 || b0 == 10 || b0 >= 224) return true
+            if (b0 == 0 || b0 >= 224) return true
             if (b0 == 100 && (b1 and 0xC0) == 64) return true
             if (b0 == 169 && b1 == 254) return true
-            if (b0 == 172 && b1 in 16..31) return true
-            if (b0 == 192 && b1 == 168) return true
+            // RFC 1918: the state administration network, opt-in only.
+            if (b0 == 10 || (b0 == 172 && b1 in 16..31) || (b0 == 192 && b1 == 168)) return !allowPrivate
             return false
         }
     }
 }
 
 /**
- * Mandatory RegiX audit CallContext required by the Bulgarian Electronic Governance Act (ЗЕУ).
+ * Mandatory RegiX audit `CallContext` (Bulgarian Electronic Governance Act, ЗЕУ), serialised in the
+ * exact WSDL sequence: ServiceURI, ServiceType, EmployeeIdentifier, EmployeeNames,
+ * EmployeeAditionalIdentifier, EmployeePosition, AdministrationOId, AdministrationName,
+ * ResponsiblePersonIdentifier, LawReason, Remark.
  */
 data class RegiXCallContext(
     val serviceUri: String,
@@ -173,6 +271,10 @@ data class RegiXCallContext(
     val administrationOid: String,
     val administrationName: String,
     val remark: String = "",
+    val employeeNames: String? = null,
+    val employeeAdditionalIdentifier: String? = null,
+    val employeePosition: String? = null,
+    val responsiblePersonIdentifier: String? = null,
 ) {
     init {
         require(serviceUri.isNotBlank()) { "CallContext.serviceUri must not be blank" }
@@ -190,74 +292,187 @@ data class RegiXCallContext(
         RegiXAuthenticSourceAdapter.requireLegalXmlChars(administrationOid, "CallContext.administrationOid")
         RegiXAuthenticSourceAdapter.requireLegalXmlChars(administrationName, "CallContext.administrationName")
         RegiXAuthenticSourceAdapter.requireLegalXmlChars(remark, "CallContext.remark")
+        listOfNotNull(employeeNames, employeeAdditionalIdentifier, employeePosition, responsiblePersonIdentifier)
+            .forEach { RegiXAuthenticSourceAdapter.requireLegalXmlChars(it, "CallContext employee field") }
     }
+
+    /** A-M5: case numbers, employee identity and free-text remarks are never rendered. */
+    override fun toString(): String =
+        "RegiXCallContext(serviceUri=[REDACTED], serviceType=$serviceType, employeeIdentifier=[REDACTED], " +
+            "lawReason=$lawReason, administrationOid=$administrationOid, administrationName=$administrationName, " +
+            "remark=${if (remark.isEmpty()) "" else "[REDACTED]"}, employeeNames=${redactedOrNull(employeeNames)}, " +
+            "employeeAdditionalIdentifier=${redactedOrNull(employeeAdditionalIdentifier)}, " +
+            "employeePosition=${redactedOrNull(employeePosition)}, " +
+            "responsiblePersonIdentifier=${redactedOrNull(responsiblePersonIdentifier)})"
+}
+
+private fun redactedOrNull(value: Any?): String = if (value == null) "null" else "[REDACTED]"
+
+/** ГРАО НБД `ValidPersonSearch` (`ValidPersonResponse`): FirstName, SurName, FamilyName, BirthDate, DeathDate. */
+data class GraoValidPersonRecord(
+    val firstName: String,
+    val surName: String?,
+    val familyName: String,
+    val birthDate: LocalDate,
+    val deathDate: LocalDate? = null,
+) {
+    override fun toString(): String =
+        "GraoValidPersonRecord(firstName=[REDACTED], surName=${redactedOrNull(surName)}, familyName=[REDACTED], " +
+            "birthDate=[REDACTED], deathDate=${redactedOrNull(deathDate)})"
+}
+
+/** ГРАО НБД `PersonDataSearch` (`PersonDataResponse`). */
+data class GraoPersonDataRecord(
+    val egn: String,
+    val firstName: String,
+    val surName: String?,
+    val familyName: String,
+    val latinFirstName: String?,
+    val latinSurName: String?,
+    val latinFamilyName: String?,
+    val genderCode: String?,
+    val genderName: String?,
+    val birthDate: LocalDate,
+    val placeOfBirth: String?,
+    val nationalityCode: String?,
+    val nationalityName: String?,
+    val deathDate: LocalDate?,
+) {
+    override fun toString(): String =
+        "GraoPersonDataRecord(egn=[REDACTED], names=[REDACTED], latinNames=[REDACTED], gender=[REDACTED], " +
+            "birthDate=[REDACTED], placeOfBirth=${redactedOrNull(placeOfBirth)}, nationalityCode=$nationalityCode, " +
+            "deathDate=${redactedOrNull(deathDate)})"
+}
+
+/** ГРАО ПНА `PermanentAddressSearch` (`PermanentAddressResponse`). */
+data class GraoPermanentAddressRecord(
+    val districtCode: String?,
+    val districtName: String,
+    val municipalityCode: String?,
+    val municipalityName: String,
+    val settlementCode: String?,
+    val settlementName: String,
+    val cityAreaCode: String?,
+    val cityArea: String?,
+    val locationCode: String?,
+    val locationName: String?,
+    val buildingNumber: String?,
+    val entrance: String?,
+    val floor: String?,
+    val apartment: String?,
+    val fromDate: LocalDate?,
+) {
+    override fun toString(): String =
+        "GraoPermanentAddressRecord(districtName=$districtName, municipalityName=$municipalityName, " +
+            "settlementName=[REDACTED], street=[REDACTED], fromDate=${redactedOrNull(fromDate)})"
 }
 
 /**
- * ГРАО (МРРБ) Civil Registration person record returned via RegiX.
- */
-data class GraoPersonRecord(
-    val egn: String,
-    val firstName: String,
-    val middleName: String?,
-    val familyName: String,
-    val birthDate: LocalDate,
-    val nationality: String,
-    val permanentAddress: String,
-)
-
-/**
- * Driving licence category entitlement issued by МВР-СУМПС.
+ * МВР-БДС driving-licence category from `GetPersonalIdentityV3` `DLCategоries/DLCategory`.
+ * A-M5: restrictions may encode medical conditions and are never rendered.
  */
 data class DrivingCategory(
-    val code: String,
-    val issueDate: LocalDate,
-    val expiryDate: LocalDate,
-    val restrictions: String? = null,
-)
+    val category: String,
+    val dateCategory: LocalDate?,
+    val endDateCategory: LocalDate?,
+    val restrictions: List<String> = emptyList(),
+) {
+    override fun toString(): String =
+        "DrivingCategory(category=$category, dateCategory=[REDACTED], endDateCategory=[REDACTED], " +
+            "restrictions=${if (restrictions.isEmpty()) "[]" else "[REDACTED]"})"
+}
 
-/**
- * МВР-СУМПС Driving Licence record returned via RegiX.
- */
-data class MvrDrivingLicenseRecord(
+/** МВР-БДС `GetPersonalIdentityV3` (`PersonalIdentityInfoResponse`). */
+data class MvrPersonalIdentityRecord(
     val egn: String,
-    val documentNumber: String,
-    val issueDate: LocalDate,
-    val expiryDate: LocalDate,
-    val issuingAuthority: String,
-    val categories: List<DrivingCategory>,
-)
+    val identityDocumentNumber: String,
+    val documentType: String?,
+    val documentActualStatus: String,
+    val actualStatusDate: LocalDate?,
+    val issueDate: LocalDate?,
+    val validDate: LocalDate?,
+    val issuerName: String?,
+    val firstName: String,
+    val surname: String?,
+    val familyName: String,
+    val firstNameLatin: String?,
+    val surnameLatin: String?,
+    val lastNameLatin: String?,
+    val birthDate: LocalDate?,
+    val drivingCategories: List<DrivingCategory>,
+    val commonRestrictions: String?,
+) {
+    override fun toString(): String =
+        "MvrPersonalIdentityRecord(egn=[REDACTED], identityDocumentNumber=[REDACTED], documentType=$documentType, " +
+            "documentActualStatus=$documentActualStatus, issueDate=${redactedOrNull(issueDate)}, " +
+            "validDate=${redactedOrNull(validDate)}, names=[REDACTED], birthDate=${redactedOrNull(birthDate)}, " +
+            "drivingCategories=$drivingCategories, commonRestrictions=${redactedOrNull(commonRestrictions)})"
+}
+
+/** НАЦИД ПДВО `GetAcademicRecognition` (`AcademicRecognitionResponse`). */
+data class NacidAcademicRecognitionRecord(
+    val internalAppNum: String,
+    val internalAppDate: LocalDate,
+    val recognitionStatus: String,
+    val recognitionRefusal: String?,
+    val firstName: String,
+    val middleName: String?,
+    val lastName: String,
+    val identificatorType: String?,
+    val identificatorTypeName: String?,
+    val identificator: String?,
+    val recognizedEduLevel: String?,
+    val recognizedProfQualName: String?,
+    val universityOriginalName: String?,
+    val universityNameCyrillic: String?,
+    val countryNameCyrillic: String?,
+    val certificateNums: List<String>,
+    val recognizedSpecialities: List<String>,
+) {
+    override fun toString(): String =
+        "NacidAcademicRecognitionRecord(internalAppNum=[REDACTED], internalAppDate=[REDACTED], " +
+            "recognitionStatus=[REDACTED], names=[REDACTED], identificator=${redactedOrNull(identificator)}, " +
+            "education=[REDACTED], certificateNums=${certificateNums.size}, recognizedSpecialities=${recognizedSpecialities.size})"
+}
+
+/** МОН РДСО `GetDiplomaInfo` (`DiplomaDocumentsResponse/DiplomaDocument`), images excluded. */
+data class RdsoDiplomaDocumentRecord(
+    val studentId: String,
+    val idType: String,
+    val firstName: String,
+    val middleName: String?,
+    val lastName: String,
+    val documentTypeName: String?,
+    val yearGraduated: Int?,
+    val printSeries: String?,
+    val printNumber: String?,
+    val registrationNumber: String?,
+    val registrationDate: LocalDate?,
+    val schoolName: String?,
+    val vetSpecialityName: String?,
+    val vetLevelName: String?,
+    val educationFormName: String?,
+) {
+    override fun toString(): String =
+        "RdsoDiplomaDocumentRecord(studentId=[REDACTED], idType=$idType, names=[REDACTED], " +
+            "documentTypeName=$documentTypeName, yearGraduated=[REDACTED], printNumber=[REDACTED], " +
+            "registrationNumber=[REDACTED], schoolName=[REDACTED], speciality=[REDACTED])"
+}
+
+/** Result of an asynchronous `Execute` call: the RegiX `ServiceCallID` to poll with `CheckResult`. */
+data class RegiXServiceCall(val serviceCallId: BigDecimal)
 
 /**
- * НЗОК Health Insurance / EHIC record returned via RegiX.
- */
-data class NhifHealthRecord(
-    val egn: String,
-    val isInsured: Boolean,
-    val ehicNumber: String?,
-    val validUntil: LocalDate?,
-    val issuingInstitution: String,
-)
-
-/**
- * НАЦИД Higher Education Diploma record returned via RegiX.
- */
-data class NacidDiplomaRecord(
-    val egn: String,
-    val university: String,
-    val degree: String,
-    val specialty: String,
-    val diplomaNumber: String,
-    val graduationDate: LocalDate,
-)
-
-/**
- * Production-grade Bulgarian RegiX SOAP 1.1 + mTLS authentic-source adapter.
+ * Production-grade Bulgarian RegiX adapter aligned with the published `RegiXEntryPoint` WSDL/XSD.
  *
- * Connects over TLS 1.3 mutual-TLS to RegiX EntryPointV2 (`ExecuteSynchronous`),
- * validates Bulgarian EGN before any network I/O, enforces mandatory ЗЕУ `LawReason`,
- * parses responses with an XXE-hardened DOM parser, and fails closed on SOAP faults
- * or RegiX `<HasError>true</HasError>`.
+ * - `ExecuteSynchronous`, `Execute` and `CheckResult` (`http://tempuri.org/`, SOAPAction
+ *   `http://tempuri.org/IRegiXEntryPoint/<Operation>`) over WSHttpBinding (SOAP 1.2 + WS-Addressing)
+ *   or BasicHttpBinding (SOAP 1.1), always over mutual TLS.
+ * - `ServiceRequestData` in schema order: Operation, Argument, EIDToken?, CallContext, CallbackURL?,
+ *   EmployeeEGN?, CitizenEGN?, SignResult, ReturnAccessMatrix.
+ * - `ServiceResultData` is parsed strictly (IsReady, Data{Request,Response,Matrix?}, ds:Signature,
+ *   HasError, Error); the Data container XMLDSig is verified against pinned anchors, the signed
+ *   Request echo must equal the sent Argument, and the Response must be the expected element.
  */
 class RegiXAuthenticSourceAdapter(
     private val config: RegiXConfig,
@@ -265,12 +480,7 @@ class RegiXAuthenticSourceAdapter(
     private val endpointUri: URI = URI(config.entryPointUrl)
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .sslContext(config.mtlsSslContext)
-        .sslParameters(
-            SSLParameters().apply {
-                protocols = arrayOf("TLSv1.3")
-                endpointIdentificationAlgorithm = "HTTPS"
-            },
-        )
+        .sslParameters(TlsTransportPolicies.sslParameters(config.tlsTransportPolicy))
         .connectTimeout(config.timeout)
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
@@ -294,296 +504,698 @@ class RegiXAuthenticSourceAdapter(
         administrationOid = config.administrationOid,
         administrationName = config.administrationName,
         remark = remark,
+        employeeNames = config.employeeNames,
+        employeeAdditionalIdentifier = config.employeeAdditionalIdentifier,
+        employeePosition = config.employeePosition,
+        responsiblePersonIdentifier = config.responsiblePersonIdentifier,
     )
 
-    /**
-     * Queries ГРАО (МРРБ) via RegiX `ValidPersonSearch`.
-     */
-    fun queryGraoPerson(egn: String, callContext: RegiXCallContext): GraoPersonRecord {
+    /** ГРАО НБД `ValidPersonSearch`: validity, names and birth/death dates of a person by EGN. */
+    fun queryGraoValidPerson(egn: String, callContext: RegiXCallContext, eidToken: String? = null): GraoValidPersonRecord {
         requireValidEgn(egn)
-        val argumentXml = """<ValidPersonRequest xmlns="http://egov.bg/RegiX/GRAO/NBD/ValidPersonRequest"><EGN>${xmlEscape(egn)}</EGN></ValidPersonRequest>"""
-        val recordEl = executeSynchronous(OP_GRAO_VALID_PERSON_SEARCH, argumentXml, callContext)
-        val returnedEgn = requireMatchingEgn(recordEl, egn)
-        return GraoPersonRecord(
-            egn = returnedEgn,
-            firstName = requiredDirectChildText(recordEl, "FirstName"),
-            middleName = optionalDirectChildText(recordEl, "MiddleName"),
-            familyName = requiredDirectChildText(recordEl, "FamilyName"),
-            birthDate = parseIsoDate(requiredDirectChildText(recordEl, "BirthDate"), "BirthDate"),
-            nationality = requiredDirectChildText(recordEl, "Nationality"),
-            permanentAddress = requiredDirectChildText(recordEl, "PermanentAddress"),
+        val record = executeSynchronous(GRAO_VALID_PERSON_SEARCH, argument(GRAO_VALID_PERSON_SEARCH, "EGN" to egn), callContext, egn, eidToken)
+        return GraoValidPersonRecord(
+            firstName = requiredText(record, "FirstName"),
+            surName = optionalText(record, "SurName"),
+            familyName = requiredText(record, "FamilyName"),
+            birthDate = parseIsoDate(requiredText(record, "BirthDate"), "BirthDate"),
+            // L7: DeathDate is parsed strictly (malformed -> INVALID_DATE); absent means no recorded death.
+            deathDate = optionalText(record, "DeathDate")?.let { parseIsoDate(it, "DeathDate") },
+        )
+    }
+
+    /** ГРАО НБД `PersonDataSearch`: civil-registry person data by EGN. */
+    fun queryGraoPersonData(egn: String, callContext: RegiXCallContext, eidToken: String? = null): GraoPersonDataRecord {
+        requireValidEgn(egn)
+        val record = executeSynchronous(GRAO_PERSON_DATA_SEARCH, argument(GRAO_PERSON_DATA_SEARCH, "EGN" to egn), callContext, egn, eidToken)
+        val names = requiredChild(record, "PersonNames")
+        val latin = singleChild(record, "LatinNames")
+        val gender = singleChild(record, "Gender")
+        val nationality = singleChild(record, "Nationality")
+        return GraoPersonDataRecord(
+            egn = requireMatchingIdentifier(record, "EGN", egn),
+            firstName = requiredText(names, "FirstName"),
+            surName = optionalText(names, "SurName"),
+            familyName = requiredText(names, "FamilyName"),
+            latinFirstName = latin?.let { optionalText(it, "FirstName") },
+            latinSurName = latin?.let { optionalText(it, "SurName") },
+            latinFamilyName = latin?.let { optionalText(it, "FamilyName") },
+            genderCode = gender?.let { optionalText(it, "GenderCode") },
+            genderName = gender?.let { optionalText(it, "GenderName") },
+            birthDate = parseIsoDate(requiredText(record, "BirthDate"), "BirthDate"),
+            placeOfBirth = optionalText(record, "PlaceBirth"),
+            nationalityCode = nationality?.let { optionalText(it, "NationalityCode") },
+            nationalityName = nationality?.let { optionalText(it, "NationalityName") },
+            deathDate = optionalText(record, "DeathDate")?.let { parseIsoDate(it, "DeathDate") },
+        )
+    }
+
+    /** ГРАО ПНА `PermanentAddressSearch`: permanent address by EGN valid on [searchDate]. */
+    fun queryGraoPermanentAddress(
+        egn: String,
+        searchDate: LocalDate,
+        callContext: RegiXCallContext,
+        eidToken: String? = null,
+    ): GraoPermanentAddressRecord {
+        requireValidEgn(egn)
+        val arg = argument(GRAO_PERMANENT_ADDRESS_SEARCH, "EGN" to egn, "SearchDate" to searchDate.toString())
+        val record = executeSynchronous(GRAO_PERMANENT_ADDRESS_SEARCH, arg, callContext, egn, eidToken)
+        return GraoPermanentAddressRecord(
+            districtCode = optionalText(record, "DistrictCode"),
+            districtName = requiredText(record, "DistrictName"),
+            municipalityCode = optionalText(record, "MunicipalityCode"),
+            municipalityName = requiredText(record, "MunicipalityName"),
+            settlementCode = optionalText(record, "SettlementCode"),
+            settlementName = requiredText(record, "SettlementName"),
+            cityAreaCode = optionalText(record, "CityAreaCode"),
+            cityArea = optionalText(record, "CityArea"),
+            locationCode = optionalText(record, "LocationCode"),
+            locationName = optionalText(record, "LocationName"),
+            buildingNumber = optionalText(record, "BuildingNumber"),
+            entrance = optionalText(record, "Entrance"),
+            floor = optionalText(record, "Floor"),
+            apartment = optionalText(record, "Apartment"),
+            fromDate = optionalText(record, "FromDate")?.let { parseIsoDate(it, "FromDate") },
         )
     }
 
     /**
-     * Queries МВР-СУМПС Driving Licence data via RegiX `GetPersonalIdentityV3`.
+     * МВР-БДС `GetPersonalIdentityV3`: identity / driving-licence document by document number + EGN.
+     * Only `ReturnInformations/ReturnCode=0000` is accepted.
      */
-    fun queryMvrDrivingLicense(egn: String, callContext: RegiXCallContext): MvrDrivingLicenseRecord {
+    fun queryMvrPersonalIdentity(
+        egn: String,
+        identityDocumentNumber: String,
+        callContext: RegiXCallContext,
+        eidToken: String? = null,
+    ): MvrPersonalIdentityRecord {
         requireValidEgn(egn)
-        val argumentXml = """<PersonalIdentityInfoRequest xmlns="http://egov.bg/RegiX/MVR/BDS/PersonalIdentityInfoRequest"><EGN>${xmlEscape(egn)}</EGN></PersonalIdentityInfoRequest>"""
-        val recordEl = executeSynchronous(OP_MVR_DRIVING_LICENSE, argumentXml, callContext)
-        val returnedEgn = requireMatchingEgn(recordEl, egn)
-        val categoriesContainer = directChildByLocalName(recordEl, "Categories")
-        val categoryElements = if (categoriesContainer != null) {
-            directChildrenByLocalName(categoriesContainer, "DrivingCategory")
-        } else {
-            directChildrenByLocalName(recordEl, "DrivingCategory")
+        if (!DOCUMENT_NUMBER_REGEX.matches(identityDocumentNumber)) {
+            throw RegiXException("INVALID_DOCUMENT_NUMBER", "IdentityDocumentNumber must be 5-20 alphanumeric characters")
         }
-        val categories = categoryElements.map { catEl ->
-            DrivingCategory(
-                code = requiredDirectChildText(catEl, "Code"),
-                issueDate = parseIsoDate(requiredDirectChildText(catEl, "IssueDate"), "DrivingCategory/IssueDate"),
-                expiryDate = parseIsoDate(requiredDirectChildText(catEl, "ExpiryDate"), "DrivingCategory/ExpiryDate"),
-                restrictions = optionalDirectChildText(catEl, "Restrictions"),
+        // Element order per PersonalIdentityInfoRequest XSD: IdentityDocumentNumber, EGN.
+        val arg = argument(MVR_PERSONAL_IDENTITY_V3, "IdentityDocumentNumber" to identityDocumentNumber, "EGN" to egn)
+        val record = executeSynchronous(MVR_PERSONAL_IDENTITY_V3, arg, callContext, egn, eidToken)
+        val returnInfo = requiredChild(record, "ReturnInformations")
+        val returnCode = requiredText(returnInfo, "ReturnCode")
+        if (returnCode != MVR_RETURN_CODE_SUCCESS) {
+            val safeCode = if (Regex("^\\d{1,8}$").matches(returnCode)) returnCode else "UNRECOGNIZED"
+            throw RegiXException("REGIX_NO_DATA", "MVR GetPersonalIdentityV3 returned ReturnCode=$safeCode")
+        }
+        val names = requiredChild(record, "PersonNames")
+        val categoriesContainers = DL_CATEGORIES_NAMES.flatMap { directChildrenByLocalName(record, it) }
+        if (categoriesContainers.size > 1) {
+            throw RegiXException("AMBIGUOUS_XML_ELEMENT", "Expected at most 1 DLCategоries container, found ${categoriesContainers.size}")
+        }
+        val categories = categoriesContainers.firstOrNull()?.let { container ->
+            directChildrenByLocalName(container, "DLCategory").map { cat ->
+                DrivingCategory(
+                    category = requiredText(cat, "Category"),
+                    dateCategory = optionalText(cat, "DateCategory")?.let { parseIsoDate(it, "DLCategory/DateCategory") },
+                    endDateCategory = optionalText(cat, "EndDateCategory")?.let { parseIsoDate(it, "DLCategory/EndDateCategory") },
+                    restrictions = directChildrenByLocalName(cat, "Restrictions").mapNotNull { it.textContent?.trim()?.takeIf(String::isNotEmpty) },
+                )
+            }
+        }.orEmpty()
+        val returnedDocument = requiredText(record, "IdentityDocumentNumber")
+        if (!returnedDocument.equals(identityDocumentNumber, ignoreCase = true)) {
+            throw RegiXException("DOCUMENT_MISMATCH", "RegiX response IdentityDocumentNumber does not match the queried document")
+        }
+        return MvrPersonalIdentityRecord(
+            egn = requireMatchingIdentifier(record, "EGN", egn),
+            identityDocumentNumber = returnedDocument,
+            documentType = optionalText(record, "DocumentType"),
+            documentActualStatus = requiredText(record, "DocumentActualStatus"),
+            actualStatusDate = optionalText(record, "ActualStatusDate")?.let { parseIsoDate(it, "ActualStatusDate") },
+            issueDate = optionalText(record, "IssueDate")?.let { parseIsoDate(it, "IssueDate") },
+            validDate = optionalText(record, "ValidDate")?.let { parseIsoDate(it, "ValidDate") },
+            issuerName = optionalText(record, "IssuerName"),
+            firstName = requiredText(names, "FirstName"),
+            surname = optionalText(names, "Surname"),
+            familyName = requiredText(names, "FamilyName"),
+            firstNameLatin = optionalText(names, "FirstNameLatin"),
+            surnameLatin = optionalText(names, "SurnameLatin"),
+            lastNameLatin = optionalText(names, "LastNameLatin"),
+            birthDate = optionalText(record, "BirthDate")?.let { parseIsoDate(it, "BirthDate") },
+            drivingCategories = categories,
+            commonRestrictions = optionalText(record, "DLCommonRestrictions"),
+        )
+    }
+
+    /** НАЦИД ПДВО `GetAcademicRecognition`: recognition of a foreign higher-education qualification. */
+    fun queryNacidAcademicRecognition(
+        internalAppNum: String,
+        internalAppDate: LocalDate,
+        callContext: RegiXCallContext,
+        eidToken: String? = null,
+    ): NacidAcademicRecognitionRecord {
+        if (!APP_NUMBER_REGEX.matches(internalAppNum)) {
+            throw RegiXException("INVALID_ARGUMENT", "InternalAppNum must be 1-32 characters of [A-Za-z0-9/-]")
+        }
+        val arg = argument(
+            NACID_ACADEMIC_RECOGNITION,
+            "InternalAppNum" to internalAppNum,
+            "InternalAppDate" to "${internalAppDate}T00:00:00",
+        )
+        val record = executeSynchronous(NACID_ACADEMIC_RECOGNITION, arg, callContext, null, eidToken)
+        val returnedNum = requiredText(record, "InternalAppNum")
+        if (returnedNum != internalAppNum) {
+            throw RegiXException("APPLICATION_MISMATCH", "RegiX response InternalAppNum does not match the query")
+        }
+        val returnedDate = parseIsoDate(requiredText(record, "InternalAppDate"), "InternalAppDate")
+        if (returnedDate != internalAppDate) {
+            throw RegiXException("APPLICATION_MISMATCH", "RegiX response InternalAppDate does not match the query")
+        }
+        return NacidAcademicRecognitionRecord(
+            internalAppNum = returnedNum,
+            internalAppDate = returnedDate,
+            recognitionStatus = requiredText(record, "AcademicRecognitionStatus"),
+            recognitionRefusal = optionalText(record, "RecognitionRefusal"),
+            firstName = requiredText(record, "FirstName"),
+            middleName = optionalText(record, "MiddleName"),
+            lastName = requiredText(record, "LastName"),
+            identificatorType = optionalText(record, "IdentificatorType"),
+            identificatorTypeName = optionalText(record, "IdentificatorTypeName"),
+            identificator = optionalText(record, "Identificator"),
+            recognizedEduLevel = optionalText(record, "RecognizedEduLevel"),
+            recognizedProfQualName = optionalText(record, "RecognizedProfQualName"),
+            universityOriginalName = optionalText(record, "UniversityOriginalName"),
+            universityNameCyrillic = optionalText(record, "UniversityNameCyrillic"),
+            countryNameCyrillic = optionalText(record, "CountryNameCyrillic"),
+            certificateNums = singleChild(record, "CertificateNums")?.let { listTexts(it, "CertificateNum") }.orEmpty(),
+            recognizedSpecialities = singleChild(record, "RecognizedSpecialities")
+                ?.let { listTexts(it, "RecognizedSpecialityName") }.orEmpty(),
+        )
+    }
+
+    /**
+     * МОН РДСО `GetDiplomaInfo`: secondary-education diploma documents by student identifier
+     * ([idType] `EGN` or `LNCh`) and optional document number. Document images are not retained.
+     */
+    fun queryRdsoDiplomaInfo(
+        studentId: String,
+        idType: String,
+        documentNumber: String?,
+        callContext: RegiXCallContext,
+        eidToken: String? = null,
+    ): List<RdsoDiplomaDocumentRecord> {
+        when (idType) {
+            "EGN" -> requireValidEgn(studentId)
+            "LNCh" -> if (!isValidLnch(studentId)) {
+                throw RegiXException("INVALID_LNCH", "Invalid Bulgarian LNCh checksum; refused before network call")
+            }
+            else -> throw RegiXException("INVALID_ARGUMENT", "IDType must be EGN or LNCh")
+        }
+        if (documentNumber != null && !APP_NUMBER_REGEX.matches(documentNumber)) {
+            throw RegiXException("INVALID_ARGUMENT", "DocumentNumber must be 1-32 characters of [A-Za-z0-9/-]")
+        }
+        val fields = listOfNotNull("StudentID" to studentId, "IDType" to idType, documentNumber?.let { "DocumentNumber" to it })
+        val arg = argument(RDSO_DIPLOMA_INFO, *fields.toTypedArray())
+        val record = executeSynchronous(RDSO_DIPLOMA_INFO, arg, callContext, studentId.takeIf { idType == "EGN" }, eidToken)
+        return directChildrenByLocalName(record, "DiplomaDocument").map { doc ->
+            val returnedId = requiredText(doc, "intStudentID")
+            if (returnedId != studentId) {
+                throw RegiXException("IDENTIFIER_MISMATCH", "RegiX diploma document belongs to a different student identifier")
+            }
+            RdsoDiplomaDocumentRecord(
+                studentId = returnedId,
+                idType = requiredText(doc, "IDType"),
+                firstName = requiredText(doc, "vcName1"),
+                middleName = optionalText(doc, "vcName2"),
+                lastName = requiredText(doc, "vcName3"),
+                documentTypeName = optionalText(doc, "vcDocumentName"),
+                yearGraduated = optionalText(doc, "intYearGraduated")?.let {
+                    it.toIntOrNull() ?: throw RegiXException("INVALID_FIELD", "intYearGraduated is not an integer")
+                },
+                printSeries = optionalText(doc, "vcPrnSer"),
+                printNumber = optionalText(doc, "vcPrnNo"),
+                registrationNumber = optionalText(doc, "vcRegNo1"),
+                registrationDate = optionalText(doc, "dtRegDate")?.let { parseIsoDate(it, "dtRegDate") },
+                schoolName = optionalText(doc, "vcSchoolName"),
+                vetSpecialityName = optionalText(doc, "vcVETSpecialityName"),
+                vetLevelName = optionalText(doc, "vcVETLevelName"),
+                educationFormName = optionalText(doc, "vcEdFormName"),
             )
         }
-        return MvrDrivingLicenseRecord(
-            egn = returnedEgn,
-            documentNumber = requiredDirectChildText(recordEl, "DocumentNumber"),
-            issueDate = parseIsoDate(requiredDirectChildText(recordEl, "IssueDate"), "IssueDate"),
-            expiryDate = parseIsoDate(requiredDirectChildText(recordEl, "ExpiryDate"), "ExpiryDate"),
-            issuingAuthority = requiredDirectChildText(recordEl, "IssuingAuthority"),
-            categories = categories,
-        )
     }
 
     /**
-     * Queries НЗОК Health Insurance / EHIC status via RegiX.
+     * Executes RegiX `ExecuteSynchronous` and returns the validated registry response element (the
+     * single child of `ExecuteSynchronousResult/Data/Response`).
      */
-    fun queryNhifHealthInsurance(egn: String, callContext: RegiXCallContext): NhifHealthRecord {
-        requireValidEgn(egn)
-        val argumentXml = """<HealthInsuranceStatusRequest xmlns="http://egov.bg/RegiX/NHIF/HealthInsuranceStatusRequest"><EGN>${xmlEscape(egn)}</EGN></HealthInsuranceStatusRequest>"""
-        val recordEl = executeSynchronous(OP_NHIF_HEALTH_INSURANCE, argumentXml, callContext)
-        val returnedEgn = requireMatchingEgn(recordEl, egn)
-        val isInsuredRaw = requiredDirectChildText(recordEl, "IsInsured").lowercase(Locale.ROOT)
-        val isInsured = when (isInsuredRaw) {
-            "true", "1" -> true
-            "false", "0" -> false
-            else -> throw RegiXException("INVALID_BOOLEAN", "Invalid IsInsured value: '$isInsuredRaw'")
-        }
-        val validUntil = optionalDirectChildText(recordEl, "ValidUntil")?.let { parseIsoDate(it, "ValidUntil") }
-        return NhifHealthRecord(
-            egn = returnedEgn,
-            isInsured = isInsured,
-            ehicNumber = optionalDirectChildText(recordEl, "EhicNumber"),
-            validUntil = validUntil,
-            issuingInstitution = requiredDirectChildText(recordEl, "IssuingInstitution"),
-        )
-    }
-
-    /**
-     * Queries НАЦИД Higher Education Diploma registry via RegiX.
-     */
-    fun queryNacidDiploma(egn: String, callContext: RegiXCallContext): NacidDiplomaRecord {
-        requireValidEgn(egn)
-        val argumentXml = """<DiplomaByEgnRequest xmlns="http://egov.bg/RegiX/NACID/DiplomaByEgnRequest"><EGN>${xmlEscape(egn)}</EGN></DiplomaByEgnRequest>"""
-        val recordEl = executeSynchronous(OP_NACID_DIPLOMA, argumentXml, callContext)
-        val returnedEgn = requireMatchingEgn(recordEl, egn)
-        return NacidDiplomaRecord(
-            egn = returnedEgn,
-            university = requiredDirectChildText(recordEl, "University"),
-            degree = requiredDirectChildText(recordEl, "Degree"),
-            specialty = requiredDirectChildText(recordEl, "Specialty"),
-            diplomaNumber = requiredDirectChildText(recordEl, "DiplomaNumber"),
-            graduationDate = parseIsoDate(requiredDirectChildText(recordEl, "GraduationDate"), "GraduationDate"),
-        )
-    }
-
-    /**
-     * Executes a RegiX `ExecuteSynchronous` SOAP 1.1 call over mTLS and returns the validated inner
-     * registry response element inside `<soap:Body>/<reg:ExecuteSynchronousResponse>/<reg:ExecuteSynchronousResult>/<reg:Data>/<reg:Response>`.
-     */
-    internal fun executeSynchronous(
-        operation: String,
+    fun executeSynchronous(
+        operation: RegiXOperation,
         argumentXml: String,
         callContext: RegiXCallContext,
+        citizenEgn: String? = null,
+        eidToken: String? = null,
     ): Element {
+        val expectedArgument = parseArgument(operation, argumentXml)
+        val body = buildServiceRequestBody("ExecuteSynchronous", operation, argumentXml, callContext, citizenEgn, eidToken, null)
+        val response = exchange("ExecuteSynchronous", operation.name, body)
+        val opResponse = requireSingleChildNs(response.body, TEMPURI_NS, "ExecuteSynchronousResponse", "MISSING_RESULT")
+        requireOnlyChildren(opResponse, setOf(TEMPURI_NS to "ExecuteSynchronousResult"))
+        val result = requireSingleChildNs(opResponse, TEMPURI_NS, "ExecuteSynchronousResult", "MISSING_RESULT")
+        return parseServiceResultData(response.document, result, operation, expectedArgument, requireReady = true)
+            ?: throw RegiXException("REGIX_NOT_READY", "RegiX ExecuteSynchronous returned IsReady=false")
+    }
+
+    /** Submits an asynchronous RegiX `Execute` request and returns its `ServiceCallID`. */
+    fun execute(
+        operation: RegiXOperation,
+        argumentXml: String,
+        callContext: RegiXCallContext,
+        citizenEgn: String? = null,
+        eidToken: String? = null,
+        callbackUrl: String? = null,
+    ): RegiXServiceCall {
+        parseArgument(operation, argumentXml)
+        if (callbackUrl != null) RegiXConfig.parseAndValidateHttpsUri(callbackUrl, allowLoopback = false)
+        val body = buildServiceRequestBody("Execute", operation, argumentXml, callContext, citizenEgn, eidToken, callbackUrl)
+        val response = exchange("Execute", operation.name, body)
+        val opResponse = requireSingleChildNs(response.body, TEMPURI_NS, "ExecuteResponse", "MISSING_RESULT")
+        val result = requireSingleChildNs(opResponse, TEMPURI_NS, "ExecuteResult", "MISSING_RESULT")
+        requireOnlyChildren(result, setOf(TEMPURI_NS to "ServiceCallID", TEMPURI_NS to "HasError", TEMPURI_NS to "Error"))
+        checkHasError(result, operation.name)
+        val idText = requiredNsText(result, "ServiceCallID")
+        val id = idText.toBigDecimalOrNull()?.takeIf { it.signum() > 0 && it.scale() <= 0 }
+            ?: throw RegiXException("INVALID_SERVICE_CALL_ID", "RegiX ExecuteResult ServiceCallID is not a positive integer")
+        return RegiXServiceCall(id)
+    }
+
+    /**
+     * Polls RegiX `CheckResult` for an asynchronous call. Returns `null` while `IsReady=false`; otherwise
+     * the validated registry response element, verified exactly like [executeSynchronous].
+     */
+    fun checkResult(serviceCall: RegiXServiceCall, operation: RegiXOperation, argumentXml: String): Element? {
+        val expectedArgument = parseArgument(operation, argumentXml)
+        val body = buildString {
+            append("<CheckResult xmlns=\"").append(TEMPURI_NS).append("\"><argument>")
+            append("<ServiceCallID>").append(serviceCall.serviceCallId.toPlainString()).append("</ServiceCallID>")
+            append("</argument></CheckResult>")
+        }
+        val response = exchange("CheckResult", operation.name, body)
+        val opResponse = requireSingleChildNs(response.body, TEMPURI_NS, "CheckResultResponse", "MISSING_RESULT")
+        val result = requireSingleChildNs(opResponse, TEMPURI_NS, "CheckResultResult", "MISSING_RESULT")
+        return parseServiceResultData(response.document, result, operation, expectedArgument, requireReady = false)
+    }
+
+    private class SoapResponse(val document: Document, val body: Element)
+
+    private fun exchange(soapOperation: String, operationName: String, bodyContent: String): SoapResponse {
         try {
             RegiXConfig.validateRegiXHost(
                 rawHost = endpointUri.host ?: "",
                 allowLoopback = config.allowLoopbackTlsForTest,
                 requireDnsResolution = true,
+                allowStatePrivateNetwork = config.allowStatePrivateNetwork,
             )
         } catch (ex: Exception) {
             throw RegiXException("TRANSPORT_SECURITY_ERROR", "RegiX target host rejected: ${ex.message}", ex)
         }
-
-        val soapEnvelope = buildExecuteSynchronousEnvelope(operation, argumentXml, callContext)
-        val request = HttpRequest.newBuilder(endpointUri)
+        val action = "$TEMPURI_NS$SERVICE_CONTRACT/$soapOperation"
+        val messageId = "urn:uuid:${UUID.randomUUID()}"
+        val envelope = buildEnvelope(action, messageId, bodyContent)
+        val builder = HttpRequest.newBuilder(endpointUri)
             .timeout(config.timeout)
-            .header("Content-Type", "text/xml; charset=utf-8")
-            .header("SOAPAction", "\"$SOAP_ACTION_EXECUTE_SYNCHRONOUS\"")
-            .POST(HttpRequest.BodyPublishers.ofString(soapEnvelope, Charsets.UTF_8))
-            .build()
+            .POST(HttpRequest.BodyPublishers.ofString(envelope, Charsets.UTF_8))
+        when (config.binding) {
+            RegiXBinding.BASIC_HTTP -> builder
+                .header("Content-Type", "text/xml; charset=utf-8")
+                .header("SOAPAction", "\"$action\"")
+            RegiXBinding.WS_HTTP -> builder
+                .header("Content-Type", "application/soap+xml; charset=utf-8; action=\"$action\"")
+        }
+        val request = builder.build()
 
         val response = try {
-            httpClient.send(request, boundedRegiXBodyHandler(MAX_RESPONSE_BYTES))
+            sendWithTotalDeadline(httpClient, request, config.timeout) { deadline ->
+                boundedRegiXBodyHandler(MAX_RESPONSE_BYTES, deadline)
+            }
         } catch (ex: Exception) {
-            val oversized = findRegiXCause<RegiXResponseTooLargeException>(ex)
-            if (oversized != null) {
+            val timedOut = findRegiXCause<HttpTimeoutException>(ex)
+            if (timedOut != null) {
                 throw RegiXException(
-                    "RESPONSE_TOO_LARGE",
-                    oversized.message ?: "RegiX response exceeded $MAX_RESPONSE_BYTES bytes",
-                    oversized,
+                    "TRANSPORT_TIMEOUT",
+                    "RegiX request for $operationName exceeded total deadline ${config.timeout}",
+                    timedOut,
                 )
             }
-            throw RegiXException("TRANSPORT_FAILURE", "RegiX mTLS request failed for $operation: ${ex.message}", ex)
+            val oversized = findRegiXCause<RegiXResponseTooLargeException>(ex)
+            if (oversized != null) {
+                throw RegiXException("RESPONSE_TOO_LARGE", "RegiX response exceeded $MAX_RESPONSE_BYTES bytes", oversized)
+            }
+            throw RegiXException("TRANSPORT_FAILURE", "RegiX mTLS request failed for $operationName", ex)
         }
 
-        val negotiatedProtocol = response.sslSession().orElse(null)?.protocol
-        if (negotiatedProtocol != "TLSv1.3") {
+        val session = response.sslSession().orElse(null)
+        if (!TlsTransportPolicies.isNegotiatedAcceptable(config.tlsTransportPolicy, session?.protocol, session?.cipherSuite)) {
             throw RegiXException(
                 "INSECURE_TRANSPORT",
-                "RegiX server negotiated non-TLSv1.3 protocol: $negotiatedProtocol",
+                "RegiX server negotiated ${session?.protocol}/${session?.cipherSuite}, not permitted by ${config.tlsTransportPolicy}",
             )
         }
 
-        val body = response.body().decodeToString()
-        if (body.isBlank()) {
-            throw RegiXException(
-                "EMPTY_RESPONSE",
-                "RegiX returned empty body with HTTP status ${response.statusCode()}",
-            )
+        val text = response.body().decodeToString()
+        if (text.isBlank()) {
+            throw RegiXException("EMPTY_RESPONSE", "RegiX returned empty body with HTTP status ${response.statusCode()}")
         }
-
-        val doc = parseHardenedXml(body)
+        val doc = parseHardenedXml(text)
+        val soapNs = config.binding.soapNamespace
         val envelopeEl = doc.documentElement
-        if (envelopeEl.namespaceURI != SOAP11_NS || envelopeEl.localName != "Envelope") {
+        if (envelopeEl.namespaceURI != soapNs || envelopeEl.localName != "Envelope") {
             throw RegiXException(
                 "INVALID_SOAP_ENVELOPE",
-                "Expected {$SOAP11_NS}Envelope root element, got {${envelopeEl.namespaceURI}}${envelopeEl.localName}",
+                "Expected {$soapNs}Envelope root element for ${config.binding}",
             )
         }
-        val bodyEl = requireSingleDirectChildElementNs(
-            parent = envelopeEl,
-            namespaceUri = SOAP11_NS,
-            localName = "Body",
-            missingCode = "MISSING_SOAP_BODY",
-            missingMessage = "SOAP Envelope missing direct soap:Body element",
-        )
-
-        // Check for direct SOAP 1.1 Fault even on HTTP 500
-        val faultEl = directChildrenElementNs(bodyEl, SOAP11_NS, "Fault").firstOrNull()
-        if (faultEl != null) {
-            val faultCode = optionalDirectChildText(faultEl, "faultcode") ?: "UNKNOWN"
-            val faultString = optionalDirectChildText(faultEl, "faultstring") ?: "Unspecified SOAP Fault"
-            throw RegiXException("SOAP_FAULT", "SOAP Fault [$faultCode]: $faultString")
+        val headers = directChildrenElementNs(envelopeEl, soapNs, "Header")
+        if (headers.size > 1) throw RegiXException("AMBIGUOUS_XML_ELEMENT", "Expected at most 1 <Header> element, found ${headers.size}")
+        val bodyEl = requireSingleChildNs(envelopeEl, soapNs, "Body", "MISSING_SOAP_BODY")
+        if (directChildElements(envelopeEl).size != headers.size + 1) {
+            throw RegiXException("INVALID_SOAP_ENVELOPE", "SOAP Envelope contains unexpected elements")
         }
 
+        // SOAP Fault (any HTTP status). A-M5: only a syntactically safe fault code is reported.
+        val faults = directChildrenElementNs(bodyEl, soapNs, "Fault")
+        if (faults.isNotEmpty()) {
+            throw RegiXException("SOAP_FAULT", "RegiX SOAP Fault (code=${safeFaultCode(faults.first())})")
+        }
         if (response.statusCode() != 200) {
             throw RegiXException("HTTP_ERROR", "RegiX returned unexpected HTTP status ${response.statusCode()}")
         }
-
-        val syncRespEl = requireSingleDirectChildElementNs(
-            parent = bodyEl,
-            namespaceUri = REGIX_ENTRYPOINT_NS,
-            localName = "ExecuteSynchronousResponse",
-            missingCode = "MISSING_RESULT",
-            missingMessage = "SOAP Body missing reg:ExecuteSynchronousResponse",
-        )
-        val resultEl = requireSingleDirectChildElementNs(
-            parent = syncRespEl,
-            namespaceUri = REGIX_ENTRYPOINT_NS,
-            localName = "ExecuteSynchronousResult",
-            missingCode = "MISSING_RESULT",
-            missingMessage = "SOAP response missing reg:ExecuteSynchronousResult",
-        )
-
-        // Fail closed if HasError is missing, duplicated, or not explicitly false/0
-        val hasErrorEl = requireSingleDirectChildElementNs(
-            parent = resultEl,
-            namespaceUri = REGIX_ENTRYPOINT_NS,
-            localName = "HasError",
-            missingCode = "MISSING_HAS_ERROR",
-            missingMessage = "RegiX ExecuteSynchronousResult missing required HasError element",
-        )
-        val hasError = hasErrorEl.textContent?.trim()?.lowercase(Locale.ROOT)
-        when (hasError) {
-            "true", "1" -> {
-                val errMsg = directChildrenElementNs(resultEl, REGIX_ENTRYPOINT_NS, "Error").firstOrNull()
-                    ?.textContent?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "RegiX operation returned HasError=true"
-                throw RegiXException("REGIX_OPERATION_ERROR", errMsg)
+        if (config.binding == RegiXBinding.WS_HTTP) {
+            val header = headers.singleOrNull()
+                ?: throw RegiXException("WS_ADDRESSING_MISMATCH", "WSHttpBinding response has no SOAP Header")
+            val responseAction = requireSingleChildNs(header, WSA_NS, "Action", "WS_ADDRESSING_MISMATCH").textContent.trim()
+            val relatesTo = requireSingleChildNs(header, WSA_NS, "RelatesTo", "WS_ADDRESSING_MISMATCH").textContent.trim()
+            if (responseAction != "${action}Response" || relatesTo != messageId) {
+                throw RegiXException("WS_ADDRESSING_MISMATCH", "WS-Addressing Action/RelatesTo do not match the request")
             }
-            "false", "0" -> Unit
-            else -> throw RegiXException(
-                "INVALID_HAS_ERROR",
-                "RegiX ExecuteSynchronousResult has invalid HasError value: '$hasError'",
-            )
         }
+        return SoapResponse(doc, bodyEl)
+    }
 
-        val dataEl = requireSingleDirectChildElementNs(
-            parent = resultEl,
-            namespaceUri = REGIX_ENTRYPOINT_NS,
-            localName = "Data",
-            missingCode = "MISSING_DATA",
-            missingMessage = "RegiX ExecuteSynchronousResult missing reg:Data element",
-        )
-        val responseContainer = requireSingleDirectChildElementNs(
-            parent = dataEl,
-            namespaceUri = REGIX_ENTRYPOINT_NS,
-            localName = "Response",
-            missingCode = "MISSING_DATA",
-            missingMessage = "RegiX Data missing direct reg:Response element",
-        )
+    private fun buildEnvelope(action: String, messageId: String, bodyContent: String): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8"?>""")
+        when (config.binding) {
+            RegiXBinding.BASIC_HTTP -> {
+                append("<s:Envelope xmlns:s=\"").append(RegiXBinding.BASIC_HTTP.soapNamespace).append("\">")
+                append("<s:Body>").append(bodyContent).append("</s:Body></s:Envelope>")
+            }
+            RegiXBinding.WS_HTTP -> {
+                append("<s:Envelope xmlns:s=\"").append(RegiXBinding.WS_HTTP.soapNamespace)
+                append("\" xmlns:a=\"").append(WSA_NS).append("\">")
+                append("<s:Header>")
+                append("<a:Action s:mustUnderstand=\"1\">").append(xmlEscape(action)).append("</a:Action>")
+                append("<a:MessageID>").append(messageId).append("</a:MessageID>")
+                append("<a:ReplyTo><a:Address>").append(WSA_ANONYMOUS).append("</a:Address></a:ReplyTo>")
+                append("<a:To s:mustUnderstand=\"1\">").append(xmlEscape(config.entryPointUrl)).append("</a:To>")
+                append("</s:Header>")
+                append("<s:Body>").append(bodyContent).append("</s:Body></s:Envelope>")
+            }
+        }
+    }
 
+    /** `Execute`/`ExecuteSynchronous` body: `ServiceRequestData` in exact XSD sequence order. */
+    internal fun buildServiceRequestBody(
+        soapOperation: String,
+        operation: RegiXOperation,
+        argumentXml: String,
+        callContext: RegiXCallContext,
+        citizenEgn: String?,
+        eidToken: String?,
+        callbackUrl: String?,
+    ): String = buildString {
+        if (citizenEgn != null) requireValidEgn(citizenEgn)
+        append('<').append(soapOperation).append(" xmlns=\"").append(TEMPURI_NS).append("\"><request>")
+        append("<Operation>").append(xmlEscape(operation.name)).append("</Operation>")
+        append("<Argument>").append(argumentXml).append("</Argument>")
+        eidToken?.let { append("<EIDToken>").append(xmlEscape(it)).append("</EIDToken>") }
+        append("<CallContext>")
+        element("ServiceURI", callContext.serviceUri)
+        element("ServiceType", callContext.serviceType)
+        element("EmployeeIdentifier", callContext.employeeIdentifier)
+        callContext.employeeNames?.let { element("EmployeeNames", it) }
+        callContext.employeeAdditionalIdentifier?.let { element("EmployeeAditionalIdentifier", it) }
+        callContext.employeePosition?.let { element("EmployeePosition", it) }
+        element("AdministrationOId", callContext.administrationOid)
+        element("AdministrationName", callContext.administrationName)
+        callContext.responsiblePersonIdentifier?.let { element("ResponsiblePersonIdentifier", it) }
+        element("LawReason", callContext.lawReason)
+        if (callContext.remark.isNotEmpty()) element("Remark", callContext.remark)
+        append("</CallContext>")
+        callbackUrl?.let { element("CallbackURL", it) }
+        config.employeeEgn?.let { element("EmployeeEGN", it) }
+        citizenEgn?.let { element("CitizenEGN", it) }
+        append("<SignResult>").append(config.signResult).append("</SignResult>")
+        append("<ReturnAccessMatrix>").append(config.returnAccessMatrix).append("</ReturnAccessMatrix>")
+        append("</request></").append(soapOperation).append('>')
+    }
+
+    private fun StringBuilder.element(name: String, value: String) {
+        append('<').append(name).append('>').append(xmlEscape(value)).append("</").append(name).append('>')
+    }
+
+    /**
+     * Strict `ServiceResultData` handling: IsReady, Data, ds:Signature, HasError, Error only, each at
+     * most once; HasError must be false; Data's XMLDSig is verified when [RegiXConfig.signResult];
+     * the signed Request echo must equal the sent Argument; Response holds exactly the expected element.
+     */
+    private fun parseServiceResultData(
+        document: Document,
+        result: Element,
+        operation: RegiXOperation,
+        expectedArgument: Element,
+        requireReady: Boolean,
+    ): Element? {
+        requireOnlyChildren(
+            result,
+            setOf(
+                TEMPURI_NS to "IsReady", TEMPURI_NS to "Data", XMLDSIG_NS to "Signature",
+                TEMPURI_NS to "HasError", TEMPURI_NS to "Error",
+            ),
+        )
+        checkHasError(result, operation.name)
+        val ready = when (requiredNsText(result, "IsReady").lowercase(Locale.ROOT)) {
+            "true", "1" -> true
+            "false", "0" -> false
+            else -> throw RegiXException("INVALID_IS_READY", "RegiX result has an invalid IsReady value")
+        }
+        if (!ready) {
+            if (requireReady) throw RegiXException("REGIX_NOT_READY", "RegiX returned IsReady=false")
+            return null
+        }
+        val data = requireSingleChildNs(result, TEMPURI_NS, "Data", "MISSING_DATA")
+        requireOnlyChildren(data, setOf(TEMPURI_NS to "Request", TEMPURI_NS to "Response", TEMPURI_NS to "Matrix"))
+        val requestEcho = requireSingleChildNs(data, TEMPURI_NS, "Request", "MISSING_DATA")
+        val responseContainer = requireSingleChildNs(data, TEMPURI_NS, "Response", "MISSING_DATA")
+        if (directChildrenElementNs(data, TEMPURI_NS, "Matrix").size > 1) {
+            throw RegiXException("AMBIGUOUS_XML_ELEMENT", "Expected at most 1 <Matrix> element")
+        }
+        if (config.signResult) {
+            verifyDataSignature(document, result, data)
+        }
+        val echoed = directChildElements(requestEcho)
+        if (echoed.size != 1 || argumentFingerprint(echoed.single()) != argumentFingerprint(expectedArgument)) {
+            throw RegiXException("REQUEST_ECHO_MISMATCH", "RegiX Data/Request does not echo the submitted Argument")
+        }
         val innerChildren = directChildElements(responseContainer)
         if (innerChildren.size != 1) {
             throw RegiXException(
                 "INVALID_RESPONSE_DATA",
-                "Expected exactly 1 registry response element under reg:Response, found ${innerChildren.size}",
+                "Expected exactly 1 registry response element under Response, found ${innerChildren.size}",
             )
         }
-        return innerChildren.single()
+        val record = innerChildren.single()
+        // L7: the registry payload must be the response element of the requested operation.
+        if (record.namespaceURI != operation.responseNamespace || record.localName != operation.responseElement) {
+            throw RegiXException(
+                "UNEXPECTED_RESPONSE_ELEMENT",
+                // L10 / A-M5: the server-supplied element name is never echoed.
+                "Expected {${operation.responseNamespace}}${operation.responseElement} for ${operation.name}; " +
+                    "the registry response element differs",
+            )
+        }
+        return record
     }
 
-    internal fun buildExecuteSynchronousEnvelope(
-        operation: String,
-        argumentXml: String,
-        callContext: RegiXCallContext,
-    ): String = buildString {
-        append("""<?xml version="1.0" encoding="UTF-8"?>""")
-        append("""<soap:Envelope xmlns:soap="$SOAP11_NS" xmlns:reg="$REGIX_ENTRYPOINT_NS">""")
-        append("<soap:Body>")
-        append("<reg:ExecuteSynchronous>")
-        append("<reg:request>")
-        append("<reg:Operation>").append(xmlEscape(operation)).append("</reg:Operation>")
-        append("<reg:Argument>").append(argumentXml).append("</reg:Argument>")
-        append("<reg:CallContext>")
-        append("<reg:ServiceURI>").append(xmlEscape(callContext.serviceUri)).append("</reg:ServiceURI>")
-        append("<reg:ServiceType>").append(xmlEscape(callContext.serviceType)).append("</reg:ServiceType>")
-        append("<reg:EmployeeIdentifier>").append(xmlEscape(callContext.employeeIdentifier)).append("</reg:EmployeeIdentifier>")
-        append("<reg:LawReason>").append(xmlEscape(callContext.lawReason)).append("</reg:LawReason>")
-        append("<reg:AdministrationOId>").append(xmlEscape(callContext.administrationOid)).append("</reg:AdministrationOId>")
-        append("<reg:AdministrationName>").append(xmlEscape(callContext.administrationName)).append("</reg:AdministrationName>")
-        if (callContext.remark.isNotEmpty()) {
-            append("<reg:Remark>").append(xmlEscape(callContext.remark)).append("</reg:Remark>")
+    private fun checkHasError(result: Element, operationName: String) {
+        when (requiredNsText(result, "HasError", missingCode = "MISSING_HAS_ERROR").lowercase(Locale.ROOT)) {
+            // A-M5: the server-supplied Error text is never propagated.
+            "true", "1" -> throw RegiXException("REGIX_OPERATION_ERROR", "RegiX reported HasError=true for $operationName")
+            "false", "0" -> Unit
+            else -> throw RegiXException("INVALID_HAS_ERROR", "RegiX result has an invalid HasError value")
         }
-        append("</reg:CallContext>")
-        append("</reg:request>")
-        append("</reg:ExecuteSynchronous>")
-        append("</soap:Body>")
-        append("</soap:Envelope>")
+        if (directChildrenElementNs(result, TEMPURI_NS, "Error").any { !it.textContent.isNullOrBlank() }) {
+            throw RegiXException("REGIX_OPERATION_ERROR", "RegiX result carries an Error with HasError=false for $operationName")
+        }
+    }
+
+    /**
+     * Verifies the enveloping `ds:Signature` sibling of `Data`: exactly one Reference to `#<Data/@id>`,
+     * canonicalisation-only transforms, SHA-2 digests/signatures, secure validation, and a signer
+     * certificate that is pinned or PKIX-chains to [RegiXConfig.resultSignerTrustAnchors].
+     */
+    private fun verifyDataSignature(document: Document, result: Element, data: Element) {
+        val signatureEl = requireSingleChildNs(result, XMLDSIG_NS, "Signature", "MISSING_SIGNATURE")
+        val dataId = data.getAttribute("id").takeIf { it.isNotEmpty() }
+            ?: throw RegiXException("SIGNATURE_INVALID", "Signed RegiX Data container has no id attribute")
+        val idOwners = allElements(document).count { el ->
+            ID_ATTRIBUTE_NAMES.any { name -> el.hasAttribute(name) && el.getAttribute(name) == dataId }
+        }
+        if (idOwners != 1) {
+            throw RegiXException("SIGNATURE_INVALID", "RegiX Data id is not unique in the response document")
+        }
+        data.setIdAttribute("id", true)
+        val context = DOMValidateContext(AnchoredX509KeySelector(config.resultSignerTrustAnchors), signatureEl)
+        context.setIdAttributeNS(data, null, "id")
+        context.setProperty("org.jcp.xml.dsig.secureValidation", java.lang.Boolean.TRUE)
+        val valid = try {
+            val signature = XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(context)
+            val signedInfo = signature.signedInfo
+            if (signedInfo.canonicalizationMethod.algorithm !in ALLOWED_C14N) {
+                throw RegiXException("SIGNATURE_INVALID", "Unsupported SignedInfo canonicalization")
+            }
+            if (signedInfo.signatureMethod.algorithm !in ALLOWED_SIGNATURE_METHODS) {
+                throw RegiXException("SIGNATURE_INVALID", "Unsupported XMLDSig signature method")
+            }
+            val references = signedInfo.references.filterIsInstance<Reference>()
+            if (references.size != 1 || signedInfo.references.size != 1 || references.single().uri != "#$dataId") {
+                throw RegiXException("SIGNATURE_INVALID", "XMLDSig must carry exactly one Reference to the Data container")
+            }
+            val reference = references.single()
+            if (reference.digestMethod.algorithm !in ALLOWED_DIGESTS) {
+                throw RegiXException("SIGNATURE_INVALID", "Unsupported XMLDSig digest method")
+            }
+            if (reference.transforms.filterIsInstance<Transform>().any { it.algorithm !in ALLOWED_TRANSFORMS }) {
+                throw RegiXException("SIGNATURE_INVALID", "Unsupported XMLDSig transform")
+            }
+            signature.validate(context) && context.getElementById(dataId) === data
+        } catch (ex: RegiXException) {
+            throw ex
+        } catch (ex: Exception) {
+            throw RegiXException("SIGNATURE_INVALID", "RegiX result XMLDSig could not be verified", ex)
+        }
+        if (!valid) throw RegiXException("SIGNATURE_INVALID", "RegiX result XMLDSig does not verify")
+    }
+
+    private class AnchoredX509KeySelector(private val anchors: List<X509Certificate>) : KeySelector() {
+        override fun select(
+            keyInfo: KeyInfo?,
+            purpose: KeySelector.Purpose?,
+            method: AlgorithmMethod?,
+            context: XMLCryptoContext?,
+        ): KeySelectorResult {
+            val certs = keyInfo?.content.orEmpty()
+                .filterIsInstance<X509Data>()
+                .flatMap { it.content.orEmpty().filterIsInstance<X509Certificate>() }
+            val leaf = certs.firstOrNull() ?: throw KeySelectorException("XMLDSig KeyInfo carries no X509Certificate")
+            val now = Date.from(Instant.now())
+            try {
+                leaf.checkValidity(now)
+            } catch (ex: Exception) {
+                throw KeySelectorException("RegiX result signer certificate is not valid now", ex)
+            }
+            leaf.keyUsage?.let { ku ->
+                if (!(ku[0] || ku[1])) throw KeySelectorException("RegiX signer lacks digitalSignature/nonRepudiation")
+            }
+            val pinned = anchors.any { it.encoded.contentEquals(leaf.encoded) }
+            if (!pinned) {
+                try {
+                    val path = CertificateFactory.getInstance("X.509").generateCertPath(
+                        listOf(leaf) + certs.drop(1).filter { c -> anchors.none { it.encoded.contentEquals(c.encoded) } },
+                    )
+                    val params = PKIXParameters(anchors.map { TrustAnchor(it, null) }.toSet()).apply {
+                        isRevocationEnabled = false
+                        date = now
+                    }
+                    CertPathValidator.getInstance("PKIX").validate(path, params)
+                } catch (ex: Exception) {
+                    throw KeySelectorException("RegiX result signer certificate is not anchored", ex)
+                }
+            }
+            val key: Key = leaf.publicKey
+            return KeySelectorResult { key }
+        }
     }
 
     companion object {
+        const val TEMPURI_NS: String = "http://tempuri.org/"
+        const val SERVICE_CONTRACT: String = "IRegiXEntryPoint"
+        const val SOAP_ACTION_EXECUTE_SYNCHRONOUS: String = "http://tempuri.org/IRegiXEntryPoint/ExecuteSynchronous"
+        const val SOAP_ACTION_EXECUTE: String = "http://tempuri.org/IRegiXEntryPoint/Execute"
+        const val SOAP_ACTION_CHECK_RESULT: String = "http://tempuri.org/IRegiXEntryPoint/CheckResult"
         const val SOAP11_NS: String = "http://schemas.xmlsoap.org/soap/envelope/"
-        const val REGIX_ENTRYPOINT_NS: String = "http://egov.bg/RegiX/RegiXEntryPointV2"
-        const val SOAP_ACTION_EXECUTE_SYNCHRONOUS: String =
-            "http://egov.bg/RegiX/RegiXEntryPointV2/IRegiXEntryPointV2/ExecuteSynchronous"
+        const val SOAP12_NS: String = "http://www.w3.org/2003/05/soap-envelope"
+        const val WSA_NS: String = "http://www.w3.org/2005/08/addressing"
+        const val WSA_ANONYMOUS: String = "http://www.w3.org/2005/08/addressing/anonymous"
+        const val XMLDSIG_NS: String = "http://www.w3.org/2000/09/xmldsig#"
 
-        const val OP_GRAO_VALID_PERSON_SEARCH: String =
-            "TechnoLogica.RegiX.GraoNBDAdapter.APIService.INBDAPI.ValidPersonSearch"
-        const val OP_MVR_DRIVING_LICENSE: String =
-            "TechnoLogica.RegiX.MVRBDSAdapter.APIService.IMVRBDSAPI.GetPersonalIdentityV3"
-        const val OP_NHIF_HEALTH_INSURANCE: String =
-            "TechnoLogica.RegiX.NHIFAdapter.APIService.INHIFAPI.GetHealthInsuranceStatus"
-        const val OP_NACID_DIPLOMA: String =
-            "TechnoLogica.RegiX.NACIDAdapter.APIService.INACIDAPI.GetDiplomaByEGN"
+        const val OP_GRAO_VALID_PERSON_SEARCH: String = "TechnoLogica.RegiX.GraoNBDAdapter.APIService.INBDAPI.ValidPersonSearch"
+        const val OP_GRAO_PERSON_DATA_SEARCH: String = "TechnoLogica.RegiX.GraoNBDAdapter.APIService.INBDAPI.PersonDataSearch"
+        const val OP_GRAO_PERMANENT_ADDRESS_SEARCH: String = "TechnoLogica.RegiX.GraoPNAAdapter.APIService.IPNAAPI.PermanentAddressSearch"
+        const val OP_MVR_PERSONAL_IDENTITY_V3: String = "TechnoLogica.RegiX.MVRBDSAdapter.APIService.IMVRBDSAPI.GetPersonalIdentityV3"
+        const val OP_NACID_ACADEMIC_RECOGNITION: String = "TechnoLogica.RegiX.PDVOAdapter.APIService.IPDVOAPI.GetAcademicRecognition"
+        const val OP_RDSO_DIPLOMA_INFO: String = "TechnoLogica.RegiX.RDSOAdapter.APIService.IRDSOAPI.GetDiplomaInfo"
+
+        val GRAO_VALID_PERSON_SEARCH = RegiXOperation(
+            OP_GRAO_VALID_PERSON_SEARCH,
+            "http://egov.bg/RegiX/GRAO/NBD/ValidPersonRequest", "ValidPersonRequest",
+            "http://egov.bg/RegiX/GRAO/NBD/ValidPersonResponse", "ValidPersonResponse",
+        )
+        val GRAO_PERSON_DATA_SEARCH = RegiXOperation(
+            OP_GRAO_PERSON_DATA_SEARCH,
+            "http://egov.bg/RegiX/GRAO/NBD/PersonDataRequest", "PersonDataRequest",
+            "http://egov.bg/RegiX/GRAO/NBD/PersonDataResponse", "PersonDataResponse",
+        )
+        val GRAO_PERMANENT_ADDRESS_SEARCH = RegiXOperation(
+            OP_GRAO_PERMANENT_ADDRESS_SEARCH,
+            "http://egov.bg/RegiX/GRAO/PNA/PermanentAddressRequest", "PermanentAddressRequest",
+            "http://egov.bg/RegiX/GRAO/PNA/PermanentAddressResponse", "PermanentAddressResponse",
+        )
+        val MVR_PERSONAL_IDENTITY_V3 = RegiXOperation(
+            OP_MVR_PERSONAL_IDENTITY_V3,
+            "http://egov.bg/RegiX/MVR/BDS/PersonalIdentityInfoRequest", "PersonalIdentityInfoRequest",
+            "http://egov.bg/RegiX/MVR/BDS/PersonalIdentityInfoResponse", "PersonalIdentityInfoResponse",
+        )
+        val NACID_ACADEMIC_RECOGNITION = RegiXOperation(
+            OP_NACID_ACADEMIC_RECOGNITION,
+            "http://egov.bg/RegiX/NACID/PDVO/AcademicRecognitionRequest", "AcademicRecognitionRequest",
+            "http://egov.bg/RegiX/NACID/PDVO/AcademicRecognitionResponse", "AcademicRecognitionResponse",
+        )
+        val RDSO_DIPLOMA_INFO = RegiXOperation(
+            OP_RDSO_DIPLOMA_INFO,
+            "http://egov.bg/RegiX/MOMN/RDSO/DiplomaDocumentsRequest", "DiplomaDocumentsRequest",
+            "http://egov.bg/RegiX/MOMN/RDSO/DiplomaDocumentsResponse", "DiplomaDocumentsResponse",
+        )
+
+        /** `GetPersonalIdentityV3` spells the container with a Cyrillic `о` (U+043E); the Latin form is also accepted. */
+        internal val DL_CATEGORIES_NAMES: List<String> = listOf("DLCategоries", "DLCategories")
+        private const val MVR_RETURN_CODE_SUCCESS = "0000"
+        private val DOCUMENT_NUMBER_REGEX = Regex("^[A-Za-z0-9]{5,20}$")
+        private val APP_NUMBER_REGEX = Regex("^[A-Za-z0-9/-]{1,32}$")
+        private val ID_ATTRIBUTE_NAMES = listOf("id", "Id", "ID")
+
+        private val ALLOWED_C14N = setOf(
+            CanonicalizationMethod.EXCLUSIVE,
+            CanonicalizationMethod.EXCLUSIVE_WITH_COMMENTS,
+            CanonicalizationMethod.INCLUSIVE,
+            CanonicalizationMethod.INCLUSIVE_WITH_COMMENTS,
+            "http://www.w3.org/2006/12/xml-c14n11",
+        )
+        private val ALLOWED_TRANSFORMS = ALLOWED_C14N + Transform.ENVELOPED
+        private val ALLOWED_DIGESTS = setOf(DigestMethod.SHA256, DigestMethod.SHA384, DigestMethod.SHA512)
+        private val ALLOWED_SIGNATURE_METHODS = setOf(
+            SignatureMethod.RSA_SHA256, SignatureMethod.RSA_SHA384, SignatureMethod.RSA_SHA512,
+            SignatureMethod.ECDSA_SHA256, SignatureMethod.ECDSA_SHA384, SignatureMethod.ECDSA_SHA512,
+        )
 
         private const val MAX_RESPONSE_BYTES: Int = 2 * 1024 * 1024
         private val EGN_WEIGHTS = intArrayOf(2, 4, 8, 5, 10, 9, 7, 3, 6)
+        private val LNCH_WEIGHTS = intArrayOf(21, 19, 17, 13, 11, 9, 7, 3, 1)
         private val EXACT_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+        private val SAFE_FAULT_CODE = Regex("^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
 
         fun isValidEgn(egn: String): Boolean {
             if (egn.length != 10 || !egn.all { it in '0'..'9' }) return false
@@ -609,29 +1221,73 @@ class RegiXAuthenticSourceAdapter(
             return expected == (egn[9] - '0')
         }
 
+        /** Bulgarian LNCh: weights 21,19,17,13,11,9,7,3,1 mod 10; the all-zero value is refused. */
+        fun isValidLnch(lnch: String): Boolean {
+            if (lnch.length != 10 || !lnch.all { it in '0'..'9' } || lnch == "0000000000") return false
+            val sum = LNCH_WEIGHTS.indices.sumOf { LNCH_WEIGHTS[it] * (lnch[it] - '0') }
+            return sum % 10 == lnch[9] - '0'
+        }
+
         private fun requireValidEgn(egn: String) {
             if (!isValidEgn(egn)) {
                 throw RegiXException("INVALID_EGN", "Invalid Bulgarian EGN checksum or calendar date; refused before network call")
             }
         }
 
-        private fun requireMatchingEgn(recordEl: Element, expectedEgn: String): String {
-            val egnElements = directChildrenByLocalName(recordEl, "EGN")
-            if (egnElements.isEmpty()) {
-                throw RegiXException("EGN_MISMATCH", "RegiX registry response missing mandatory EGN element")
+        private fun requireMatchingIdentifier(recordEl: Element, localName: String, expected: String): String {
+            val returned = requiredText(recordEl, localName, missingCode = "EGN_MISMATCH")
+            if (returned != expected) {
+                throw RegiXException("EGN_MISMATCH", "RegiX registry response $localName does not match the queried identifier")
             }
-            if (egnElements.size > 1) {
+            return returned
+        }
+
+        /** Builds a qualified registry Argument element for [operation] with simple leaf [fields]. */
+        internal fun argument(operation: RegiXOperation, vararg fields: Pair<String, String>): String = buildString {
+            append('<').append(operation.requestElement).append(" xmlns=\"").append(operation.requestNamespace).append("\">")
+            for ((name, value) in fields) {
+                append('<').append(name).append('>').append(xmlEscape(value)).append("</").append(name).append('>')
+            }
+            append("</").append(operation.requestElement).append('>')
+        }
+
+        private fun parseArgument(operation: RegiXOperation, argumentXml: String): Element {
+            val root = try {
+                parseHardenedXml(argumentXml).documentElement
+            } catch (ex: RegiXException) {
+                throw RegiXException("INVALID_ARGUMENT", "RegiX Argument is not well-formed XML", ex)
+            }
+            if (root.namespaceURI != operation.requestNamespace || root.localName != operation.requestElement) {
                 throw RegiXException(
-                    "AMBIGUOUS_XML_ELEMENT",
-                    "RegiX registry response contains ${egnElements.size} EGN elements; expected exactly 1",
+                    "INVALID_ARGUMENT",
+                    "RegiX Argument root must be {${operation.requestNamespace}}${operation.requestElement}",
                 )
             }
-            val returnedEgn = egnElements.single().textContent?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw RegiXException("EGN_MISMATCH", "RegiX registry response missing mandatory EGN element")
-            if (returnedEgn != expectedEgn) {
-                throw RegiXException("EGN_MISMATCH", "RegiX registry response EGN does not match queried EGN")
+            return root
+        }
+
+        /** Root {ns}name plus every leaf element (path, trimmed text) in document order. */
+        private fun argumentFingerprint(root: Element): List<String> {
+            val out = mutableListOf("{${root.namespaceURI}}${root.localName}")
+            fun walk(el: Element, path: String) {
+                val kids = directChildElements(el)
+                if (kids.isEmpty()) {
+                    out += "$path=${el.textContent?.trim().orEmpty()}"
+                } else {
+                    kids.forEach { walk(it, "$path/{${it.namespaceURI}}${it.localName}") }
+                }
             }
-            return returnedEgn
+            directChildElements(root).forEach { walk(it, "{${it.namespaceURI}}${it.localName}") }
+            return out
+        }
+
+        private fun safeFaultCode(fault: Element): String {
+            val raw = (
+                directChildrenByLocalName(fault, "faultcode").firstOrNull()?.textContent
+                    ?: directChildrenByLocalName(fault, "Code").firstOrNull()
+                        ?.let { directChildrenByLocalName(it, "Value").firstOrNull()?.textContent }
+                )?.trim().orEmpty()
+            return if (SAFE_FAULT_CODE.matches(raw)) raw else "UNRECOGNIZED"
         }
 
         internal fun requireLegalXmlChars(value: String, fieldName: String) {
@@ -679,6 +1335,16 @@ class RegiXAuthenticSourceAdapter(
             throw RegiXException("XML_PARSE_ERROR", "Rejected malformed or unsafe XML response", ex)
         }
 
+        private fun allElements(document: Document): Sequence<Element> = sequence {
+            val stack = ArrayDeque<Element>()
+            stack.addLast(document.documentElement)
+            while (stack.isNotEmpty()) {
+                val el = stack.removeLast()
+                yield(el)
+                directChildElements(el).forEach { stack.addLast(it) }
+            }
+        }
+
         private fun directChildElements(parent: Element): List<Element> {
             val result = mutableListOf<Element>()
             val children = parent.childNodes
@@ -691,48 +1357,59 @@ class RegiXAuthenticSourceAdapter(
             return result
         }
 
-        private fun directChildrenElementNs(
-            parent: Element,
-            namespaceUri: String,
-            localName: String,
-        ): List<Element> = directChildElements(parent).filter {
-            it.namespaceURI == namespaceUri && it.localName == localName
-        }
+        private fun directChildrenElementNs(parent: Element, namespaceUri: String, localName: String): List<Element> =
+            directChildElements(parent).filter { it.namespaceURI == namespaceUri && it.localName == localName }
 
-        private fun requireSingleDirectChildElementNs(
-            parent: Element,
-            namespaceUri: String,
-            localName: String,
-            missingCode: String,
-            missingMessage: String,
-        ): Element {
+        private fun requireSingleChildNs(parent: Element, namespaceUri: String, localName: String, missingCode: String): Element {
             val matches = directChildrenElementNs(parent, namespaceUri, localName)
             if (matches.isEmpty()) {
-                throw RegiXException(missingCode, missingMessage)
+                throw RegiXException(missingCode, "Missing required <$localName> element")
             }
             if (matches.size > 1) {
-                throw RegiXException(
-                    "AMBIGUOUS_XML_ELEMENT",
-                    "Expected exactly 1 <$localName> element, found ${matches.size}",
-                )
+                throw RegiXException("AMBIGUOUS_XML_ELEMENT", "Expected exactly 1 <$localName> element, found ${matches.size}")
             }
             return matches.single()
         }
 
-        private fun directChildrenByLocalName(parent: Element, localName: String): List<Element> =
-            directChildElements(parent).filter {
-                (it.localName ?: it.nodeName.substringAfter(':')) == localName
+        private fun requiredNsText(parent: Element, localName: String, missingCode: String = "MISSING_FIELD"): String =
+            requireSingleChildNs(parent, TEMPURI_NS, localName, missingCode).textContent?.trim().orEmpty()
+
+        /** Rejects any direct child element outside [allowed] ({namespace} to localName). */
+        private fun requireOnlyChildren(parent: Element, allowed: Set<Pair<String, String>>) {
+            val unexpected = directChildElements(parent).firstOrNull { (it.namespaceURI.orEmpty() to it.localName.orEmpty()) !in allowed }
+            if (unexpected != null) {
+                throw RegiXException(
+                    "UNEXPECTED_XML_ELEMENT",
+                    // L10 / A-M5: never echo server-supplied element names.
+                    "RegiX response contains an unexpected XML element",
+                )
             }
+        }
 
-        private fun directChildByLocalName(parent: Element, localName: String): Element? =
-            directChildrenByLocalName(parent, localName).firstOrNull()
+        private fun directChildrenByLocalName(parent: Element, localName: String): List<Element> =
+            directChildElements(parent).filter { (it.localName ?: it.nodeName.substringAfter(':')) == localName }
 
-        private fun optionalDirectChildText(parent: Element, localName: String): String? =
-            directChildByLocalName(parent, localName)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+        /** A-M5: every scalar registry field is single-valued; a duplicate is ambiguous and refused. */
+        private fun singleChild(parent: Element, localName: String): Element? {
+            val matches = directChildrenByLocalName(parent, localName)
+            if (matches.size > 1) {
+                throw RegiXException("AMBIGUOUS_XML_ELEMENT", "Expected at most 1 <$localName> element, found ${matches.size}")
+            }
+            return matches.firstOrNull()
+        }
 
-        private fun requiredDirectChildText(parent: Element, localName: String): String =
-            optionalDirectChildText(parent, localName)
-                ?: throw RegiXException("MISSING_FIELD", "RegiX response missing required field '$localName'")
+        private fun requiredChild(parent: Element, localName: String): Element =
+            singleChild(parent, localName) ?: throw RegiXException("MISSING_FIELD", "RegiX response missing required '$localName'")
+
+        private fun optionalText(parent: Element, localName: String): String? =
+            singleChild(parent, localName)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+        private fun requiredText(parent: Element, localName: String, missingCode: String = "MISSING_FIELD"): String =
+            optionalText(parent, localName)
+                ?: throw RegiXException(missingCode, "RegiX response missing required field '$localName'")
+
+        private fun listTexts(parent: Element, localName: String): List<String> =
+            directChildrenByLocalName(parent, localName).mapNotNull { it.textContent?.trim()?.takeIf(String::isNotEmpty) }
 
         internal fun parseIsoDate(raw: String, fieldName: String): LocalDate {
             val trimmed = raw.trim()
@@ -740,7 +1417,7 @@ class RegiXAuthenticSourceAdapter(
                 return try {
                     LocalDate.parse(trimmed)
                 } catch (ex: DateTimeParseException) {
-                    throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName: '$trimmed'", ex)
+                    throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName", ex)
                 }
             }
             try {
@@ -751,7 +1428,7 @@ class RegiXAuthenticSourceAdapter(
             try {
                 return LocalDateTime.parse(trimmed).toLocalDate()
             } catch (ex: DateTimeParseException) {
-                throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName: '$trimmed'", ex)
+                throw RegiXException("INVALID_DATE", "Invalid ISO date in $fieldName", ex)
             }
         }
 
@@ -766,7 +1443,38 @@ class RegiXAuthenticSourceAdapter(
             return null
         }
 
-        private fun boundedRegiXBodyHandler(maxBytes: Int): HttpResponse.BodyHandler<ByteArray> =
+        /**
+         * H1: hard total deadline over connect, headers AND the full body; `HttpRequest.timeout`
+         * alone stops applying once headers arrive. On expiry the exchange is cancelled.
+         */
+        private fun <T> sendWithTotalDeadline(
+            client: HttpClient,
+            request: HttpRequest,
+            totalTimeout: Duration,
+            handlerFactory: (deadlineNanos: Long) -> HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> {
+            val deadlineNanos = System.nanoTime() + totalTimeout.toNanos()
+            val future = client.sendAsync(request, handlerFactory(deadlineNanos))
+            try {
+                return future.get(totalTimeout.toMillis().coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                future.cancel(true)
+                throw HttpTimeoutException("RegiX HTTP exchange exceeded total deadline of $totalTimeout")
+            } catch (ex: InterruptedException) {
+                future.cancel(true)
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException("RegiX HTTP exchange interrupted").apply { initCause(ex) }
+            } catch (ex: CancellationException) {
+                throw IOException("RegiX HTTP exchange cancelled", ex)
+            } catch (ex: ExecutionException) {
+                future.cancel(true)
+                val cause = ex.cause ?: ex
+                if (cause is IOException) throw cause
+                throw IOException(cause.message ?: "RegiX HTTP exchange failed", cause)
+            }
+        }
+
+        private fun boundedRegiXBodyHandler(maxBytes: Int, deadlineNanos: Long): HttpResponse.BodyHandler<ByteArray> =
             HttpResponse.BodyHandler { responseInfo ->
                 val declared = responseInfo.headers().firstValueAsLong("content-length")
                 val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
@@ -783,9 +1491,7 @@ class RegiXAuthenticSourceAdapter(
                             failed = true
                             sub.cancel()
                             result.completeExceptionally(
-                                RegiXResponseTooLargeException(
-                                    "RegiX Content-Length ${declared.asLong} exceeds $maxBytes bytes",
-                                ),
+                                RegiXResponseTooLargeException("RegiX Content-Length ${declared.asLong} exceeds $maxBytes bytes"),
                             )
                             return
                         }
@@ -794,14 +1500,18 @@ class RegiXAuthenticSourceAdapter(
 
                     override fun onNext(items: List<ByteBuffer>) {
                         if (failed) return
+                        if (System.nanoTime() - deadlineNanos > 0) {
+                            failed = true
+                            subscription?.cancel()
+                            result.completeExceptionally(HttpTimeoutException("RegiX response body exceeded total deadline"))
+                            return
+                        }
                         for (buf in items) {
                             val rem = buf.remaining()
                             if (total + rem > maxBytes.toLong()) {
                                 failed = true
                                 subscription?.cancel()
-                                result.completeExceptionally(
-                                    RegiXResponseTooLargeException("RegiX response body exceeded $maxBytes bytes"),
-                                )
+                                result.completeExceptionally(RegiXResponseTooLargeException("RegiX response body exceeded $maxBytes bytes"))
                                 return
                             }
                             val chunk = ByteArray(rem)

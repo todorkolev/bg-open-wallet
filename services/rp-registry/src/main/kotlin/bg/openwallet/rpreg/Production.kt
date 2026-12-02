@@ -94,6 +94,9 @@ object ProductionRegistryRuntime {
             accessArtifacts = loadAccessArtifacts(accessPath),
             registryPersistence = FileRegistryPersistence(registryStatePath),
             auditStore = FileProtectedSecurityAuditStore(auditStatePath),
+            commitJournal = FileRegistryCommitJournal(
+                registryStatePath.resolveSibling("${registryStatePath.fileName}.commit-intent"),
+            ),
             auditRoute = CanonicalAuditRoute(
                 namespace, auditCounterpart, required("BGOW_RPREG_AUDIT_DSSE_KEY_VERSION"), auditPublicKey,
             ),
@@ -328,6 +331,24 @@ class FileProtectedSecurityAuditStore(private val path: Path) : ProtectedSecurit
     }
 }
 
+/**
+ * Durable single-slot write-ahead journal beside the registry state. The intent
+ * is fsynced before either store changes and removed only after both hold it.
+ */
+class FileRegistryCommitJournal(private val path: Path) : RegistryCommitJournal {
+    private val file = LockedStateFile(path)
+
+    override fun loadIntent(namespace: ProjectionNamespace): PendingRegistryCommit? = file.read()?.let { decodeIntent(it, namespace) }
+
+    override fun beginIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean = file.update { current ->
+        if (current != null) null else encodeIntent(namespace, intent)
+    }
+
+    override fun clearIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean = file.delete { current ->
+        current != null && decodeIntent(current, namespace) == intent
+    }
+}
+
 private class LockedStateFile(private val path: Path) {
     private val lockPath = path.resolveSibling("${path.fileName}.lock")
 
@@ -347,6 +368,13 @@ private class LockedStateFile(private val path: Path) {
         Files.write(staging, next, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
         FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
         Files.move(staging, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        FileChannel.open(requireNotNull(path.parent), StandardOpenOption.READ).use { it.force(true) }
+        true
+    }
+
+    fun delete(predicate: (ByteArray?) -> Boolean): Boolean = locked {
+        if (!predicate(readUnlocked())) return@locked false
+        Files.delete(path)
         FileChannel.open(requireNotNull(path.parent), StandardOpenOption.READ).use { it.force(true) }
         true
     }
@@ -407,6 +435,43 @@ private fun decodeAudit(raw: ByteArray, namespace: ProjectionNamespace): Persist
     val root = parseStateRoot(raw, namespace, setOf("namespace", "lifecycle_changes"))
     val rows = root["lifecycle_changes"] as? ArrayNode ?: error("audit rows must be an array")
     return PersistedSecurityAudit((0 until rows.size()).map { decodeLifecycle(rows[it] as ObjectNode) })
+}
+
+private val INTENT_FIELDS = setOf(
+    "namespace", "prior_projection_count", "prior_projection_digest", "statuses", "appended_projection",
+    "prior_audit_counts", "appended_changes",
+)
+
+private fun encodeIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): ByteArray {
+    val root = stateRoot(namespace)
+    root.put("prior_projection_count", intent.priorProjectionCount)
+    root.put("prior_projection_digest", intent.priorProjectionDigest ?: "")
+    root.set("statuses", JSON.createObjectNode().also { statuses ->
+        intent.nextStatuses.toSortedMap().forEach { (key, value) -> statuses.put(key, value.name) }
+    })
+    root.put("appended_projection", standardBase64(intent.appendedProjection.bytes()))
+    root.set("prior_audit_counts", JSON.createArrayNode().also { array -> intent.priorAuditCount?.let { array.add(it) } })
+    root.set("appended_changes", JSON.createArrayNode().also { array -> intent.appendedChange?.let { array.add(encodeLifecycle(it)) } })
+    return Jcs.encode(root)
+}
+
+private fun decodeIntent(raw: ByteArray, namespace: ProjectionNamespace): PendingRegistryCommit {
+    val root = parseStateRoot(raw, namespace, INTENT_FIELDS)
+    val statuses = root["statuses"] as? ObjectNode ?: error("intent statuses must be an object")
+    val auditCounts = root["prior_audit_counts"] as? ArrayNode ?: error("intent audit count must be an array")
+    val changes = root["appended_changes"] as? ArrayNode ?: error("intent changes must be an array")
+    require(auditCounts.size() <= 1 && changes.size() <= 1) { "intent carries at most one audit delta" }
+    val count = root["prior_projection_count"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()
+        ?: error("intent projection count must be an integer")
+    return PendingRegistryCommit(
+        count,
+        root.text("prior_projection_digest").takeIf(String::isNotEmpty),
+        statuses.properties().associate { (key, value) -> key to PublicLifecycle.valueOf(value.asString()) },
+        ExactBytes(decodeBase64(root.text("appended_projection"))),
+        if (auditCounts.isEmpty) null else auditCounts[0].takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()
+            ?: error("intent audit count must be an integer"),
+        if (changes.isEmpty) null else decodeLifecycle(changes[0] as? ObjectNode ?: error("intent change must be an object")),
+    )
 }
 
 private fun stateRoot(namespace: ProjectionNamespace): ObjectNode = JSON.createObjectNode().set(

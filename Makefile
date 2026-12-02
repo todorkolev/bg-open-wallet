@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 BUILD_RUNNER := ./scripts/build/run-target.sh
 
-.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-go-dependencies provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
+.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-go-dependencies provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-deploy verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
 
 install-dev:
 	python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --requirement scripts/build/requirements.lock
@@ -61,10 +61,13 @@ sbom:
 provenance:
 	$(BUILD_RUNNER) provenance
 
-verify: verify-docs verify-automation verify-devcontainer verify-build-foundation verify-workload sbom provenance verify-reproducibility
+verify: verify-docs verify-automation verify-devcontainer verify-build-foundation verify-workload sbom provenance verify-reproducibility verify-deploy
 
 verify-docs:
 	./scripts/check-docs
+
+verify-deploy:
+	python3 -B scripts/deploy/verify_deploy.py
 
 verify-automation:
 	test "$$(automation/bin/backlog --version)" = "1.48.0"

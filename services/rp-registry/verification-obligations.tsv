@@ -34,3 +34,4 @@ AC102_FULL_APPROVALS	full-registrar-refusals
 AC117_AC119_FULL_ACTOR_ISOLATION	full-actor-isolation
 AUDIT_COUNTERPART_RESPONSE_BOUNDS	bounded-counterpart-responses
 AUDIT_JCS_EDGE_CASES	jcs-edge-cases
+FAULT_INTERNAL_FAILURE_CLASSIFICATION	cross-store-crash-recovery

@@ -8,6 +8,15 @@ import javax.crypto.spec.SecretKeySpec
 
 val LIFECYCLE_CASCADE_SLA: Duration = Duration.ofHours(24)
 val DEFAULT_CASCADE_CHECK_INTERVAL: Duration = Duration.ofMinutes(15)
+/** First retry spacing after a transiently unverifiable upstream read; doubles per consecutive failure. */
+val UNVERIFIABLE_RETRY_BACKOFF: Duration = Duration.ofMinutes(1)
+val UNVERIFIABLE_RETRY_BACKOFF_MAX: Duration = Duration.ofMinutes(32)
+/** Wall time one sweep may spend on upstream reads; the rest of the due window is taken by the next sweep. */
+val DEFAULT_CASCADE_SWEEP_BUDGET: Duration = Duration.ofSeconds(60)
+
+/** 1, 2, 4, ... minutes up to [UNVERIFIABLE_RETRY_BACKOFF_MAX]. */
+internal fun unverifiableBackoff(consecutiveFailures: Int): Duration =
+    minOf(UNVERIFIABLE_RETRY_BACKOFF.multipliedBy(1L shl consecutiveFailures.coerceIn(0, 10)), UNVERIFIABLE_RETRY_BACKOFF_MAX)
 
 interface AssociationRepository {
     fun register(association: LifecycleAssociation): LifecycleAssociation
@@ -17,6 +26,12 @@ interface AssociationRepository {
         limit: Int = DEFAULT_DUE_LIMIT,
     ): List<DueAssociation>
     fun completeValidCheck(associationId: String, at: Instant)
+    /**
+     * Durably defers an association after a transient UNVERIFIABLE read: [due] omits it until
+     * [retryAt] and then orders it by [retryAt], so stuck associations never occupy the due window
+     * ahead of other associations. Increments the consecutive failure count.
+     */
+    fun deferUnverifiable(associationId: String, retryAt: Instant)
     fun cascade(association: LifecycleAssociation, at: Instant): CascadeResult
     fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult
 
@@ -29,6 +44,8 @@ class InMemoryAssociationRepository : AssociationRepository {
     private val associations = linkedMapOf<String, LifecycleAssociation>()
     private val cascadeResults = linkedMapOf<String, CascadeResult>()
     private val lastChecks = linkedMapOf<String, Instant>()
+    private val nextChecks = linkedMapOf<String, Instant>()
+    private val failures = linkedMapOf<String, Int>()
 
     @Synchronized override fun register(association: LifecycleAssociation): LifecycleAssociation {
         validateAssociation(association)
@@ -49,12 +66,16 @@ class InMemoryAssociationRepository : AssociationRepository {
         require(limit > 0) { "limit must be positive" }
         val checkCutoff = at.minus(checkInterval)
         return associations.values.filter {
-            cascadeResults[it.associationId] == null && it.poa.any { row -> row.credentialValidUntil > at }
+            cascadeResults[it.associationId] == null && it.poa.any { row -> row.credentialValidUntil > at } &&
+                nextChecks[it.associationId]?.isAfter(at) != true
         }.mapNotNull { association ->
             val lastCheck = lastChecks.getValue(association.associationId)
             val deadline = lastCheck.plus(LIFECYCLE_CASCADE_SLA)
-            DueAssociation(association, deadline).takeIf { !lastCheck.isAfter(checkCutoff) }
-        }.sortedWith(compareBy<DueAssociation> { it.deadline }.thenBy { it.association.associationId }).take(limit)
+            DueAssociation(association, deadline, failures[association.associationId] ?: 0)
+                .takeIf { !lastCheck.isAfter(checkCutoff) }
+        }.sortedWith(compareBy<DueAssociation> {
+            nextChecks[it.association.associationId] ?: lastChecks.getValue(it.association.associationId)
+        }.thenBy { it.association.associationId }).take(limit)
     }
 
     @Synchronized override fun completeValidCheck(associationId: String, at: Instant) {
@@ -62,6 +83,16 @@ class InMemoryAssociationRepository : AssociationRepository {
             throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
         }
         lastChecks[associationId] = at
+        nextChecks.remove(associationId)
+        failures.remove(associationId)
+    }
+
+    @Synchronized override fun deferUnverifiable(associationId: String, retryAt: Instant) {
+        if (associations[associationId] == null || cascadeResults[associationId] != null) {
+            throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+        }
+        nextChecks[associationId] = retryAt
+        failures[associationId] = (failures[associationId] ?: 0) + 1
     }
 
     @Synchronized override fun cascade(association: LifecycleAssociation, at: Instant): CascadeResult {
@@ -93,6 +124,9 @@ fun newAssociationId(random: SecureRandom = SecureRandom()): String = ByteArray(
 fun interface UpstreamStatusReader {
     /** No device handle or callback exists in this interface, removing phone-home as a possible cascade dependency. */
     fun status(reference: StatusReference): UpstreamState
+
+    /** A view for exactly one sweep; remote readers fetch each status list at most once through it. */
+    fun sweep(): UpstreamStatusReader = this
 }
 
 class LifecycleCascadeService(
@@ -100,8 +134,11 @@ class LifecycleCascadeService(
     private val upstream: UpstreamStatusReader,
     private val operationSeal: PrivateOperationSeal,
     private val checkInterval: Duration = DEFAULT_CASCADE_CHECK_INTERVAL,
+    private val sweepBudget: Duration = DEFAULT_CASCADE_SWEEP_BUDGET,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     init {
+        require(!sweepBudget.isNegative && !sweepBudget.isZero) { "sweepBudget must be positive" }
         require(!checkInterval.isNegative && !checkInterval.isZero && checkInterval <= LIFECYCLE_CASCADE_SLA) {
             "checkInterval must be in (0, 24h]"
         }
@@ -118,19 +155,40 @@ class LifecycleCascadeService(
         if (!operationSeal.isOpen()) return emptyList()
         var firstFailure: StatusRefusal? = null
         val results = mutableListOf<CascadeResult>()
+        val started = nanoTime()
+        val sweep = upstream.sweep()
         for (due in repository.due(at, checkInterval)) {
             if (!operationSeal.isOpen()) break
+            // Unvisited associations keep their position and lead the next sweep.
+            if (nanoTime() - started >= sweepBudget.toNanos()) break
             if (at > due.deadline && firstFailure == null) {
                 firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
             }
             val association = due.association
-            val wia = runCatching { upstream.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
-            val ka = runCatching { upstream.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            val wia = runCatching { sweep.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            val ka = runCatching { sweep.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
             if (!operationSeal.isOpen()) break
-            if (wia == UpstreamState.VALID && ka == UpstreamState.VALID) {
-                repository.completeValidCheck(association.associationId, at)
-            } else {
-                results += repository.cascade(association, at)
+            when {
+                wia == UpstreamState.VALID && ka == UpstreamState.VALID ->
+                    repository.completeValidCheck(association.associationId, at)
+                // Confirmed invalidity of either source cascades immediately.
+                wia == UpstreamState.INVALID || ka == UpstreamState.INVALID ->
+                    results += repository.cascade(association, at)
+                // An unverifiable read cascades only once the 24h deadline is reached or missed.
+                !at.isBefore(due.deadline) -> results += repository.cascade(association, at)
+                // A transient unverifiable read before the deadline is not evidence of invalidity:
+                // last_upstream_check_at (and so the deadline) stays unchanged, but next_check_at is
+                // persisted so the association leaves the due window until the (doubling, bounded) backoff
+                // elapses, counted from the read rather than from a slow sweep's start. The retry never
+                // lands after the deadline, where an unverifiable read cascades.
+                else -> repository.deferUnverifiable(
+                    association.associationId,
+                    minOf(
+                        at.plusSeconds(Duration.ofNanos(nanoTime() - started).seconds)
+                            .plus(unverifiableBackoff(due.consecutiveFailures)),
+                        due.deadline,
+                    ),
+                )
             }
         }
         firstFailure?.let { throw it }

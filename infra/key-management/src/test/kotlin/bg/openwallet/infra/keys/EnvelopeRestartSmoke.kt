@@ -49,7 +49,7 @@ fun main(args: Array<String>) {
         repeatedNonce,
         Instant::now,
         now::get,
-        operatorApprovalKeys = approver.publicKeys,
+        operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = approver.roles,
     ).use { broker ->
             broker.provisionStaticCatalogue()
             fun wrap() = broker.wrap(svid, keyId, pattern.purpose, "wallet-data", aad,

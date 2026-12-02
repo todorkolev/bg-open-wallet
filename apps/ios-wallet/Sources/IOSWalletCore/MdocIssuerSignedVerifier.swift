@@ -1,0 +1,234 @@
+import Foundation
+
+/// Holder-side result of verifying an issued ISO/IEC 18013-5 `IssuerSigned` structure.
+public struct VerifiedIssuerSigned: Equatable, Sendable {
+    public let docType: String
+    public let validFrom: Date
+    public let validUntil: Date
+    public let elements: [String: Set<String>]
+    public let statusIndex: Int64?
+    public let statusURI: String?
+}
+
+/// Holder-side admission check for issued mdoc credentials. Before a credential is stored the
+/// wallet verifies that:
+///
+/// - `issuerAuth` is an ES256 `COSE_Sign1` whose `x5chain` Document Signer chains to one of the
+///   trusted issuer (IACA) roots at `now` and carries exactly the mdoc DS EKU `1.0.18013.5.1.2`,
+/// - the MSO (`version 1.0`, `SHA-256`) docType is admitted and `validFrom <= now < validUntil`,
+/// - every `IssuerSignedItem` (exact Tag 24 bytes) matches its `valueDigests` entry,
+/// - the MSO `deviceKeyInfo.deviceKey` is exactly the hardware key generated for this credential.
+public enum MdocIssuerSignedVerifier {
+    public static let pidDocType = "eu.europa.ec.eudi.pid.1"
+    public static let ageDocType = DisclosureMinimizer.ageDocumentType
+    public static let mdlDocType = "org.iso.18013.5.1.mDL"
+    private static let maxIssuerSignedBytes = 256 * 1024
+    private static let maxDigestsPerNamespace = 256
+
+    public static func verify(
+        _ issuerSigned: Data,
+        trustedIssuerRoots: [Data],
+        expectedDeviceKey: WalletECPublicKey,
+        admittedDocTypes: Set<String>,
+        now: Date = Date()
+    ) throws -> VerifiedIssuerSigned {
+        let roots = trustedIssuerRoots.filter { !$0.isEmpty }
+        try requireContract(!roots.isEmpty, "No trusted issuer root is configured")
+        try requireContract((1...maxIssuerSignedBytes).contains(issuerSigned.count), "IssuerSigned size out of bounds")
+        var top = MdocCBORCursor(issuerSigned)
+        let fields = try top.readStringMap()
+        try requireContract(Set(fields.keys) == ["nameSpaces", "issuerAuth"], "IssuerSigned must contain exactly nameSpaces and issuerAuth")
+        let msoBytes = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
+
+        var msoCursor = MdocCBORCursor(msoBytes)
+        let mso = try msoCursor.readStringMap()
+        try requireContract(try MdocCBORCursor.onlyText(try required(mso["version"])) == "1.0", "Unsupported MSO version")
+        try requireContract(try MdocCBORCursor.onlyText(try required(mso["digestAlgorithm"])) == "SHA-256", "Unsupported MSO digest algorithm")
+        let docType = try MdocCBORCursor.onlyText(try required(mso["docType"]))
+        try requireContract(admittedDocTypes.contains(docType), "Issued credential has an unexpected docType")
+
+        var validityCursor = MdocCBORCursor(try required(mso["validityInfo"]))
+        let validity = try validityCursor.readStringMap()
+        let validFrom = try dateTime(try required(validity["validFrom"]))
+        let validUntil = try dateTime(try required(validity["validUntil"]))
+        if let signed = validity["signed"] {
+            try requireContract(try dateTime(signed) <= validUntil, "MSO signed exceeds validUntil")
+        }
+        try requireContract(validFrom < validUntil, "MSO validity window is empty")
+        try requireContract(validFrom <= now && now < validUntil, "Issued credential is not valid now")
+
+        var digestsCursor = MdocCBORCursor(try required(mso["valueDigests"]))
+        var digests: [String: [Int64: Data]] = [:]
+        for (namespace, encoded) in try digestsCursor.readStringMap() {
+            digests[namespace] = try digestMap(encoded)
+        }
+
+        var deviceKeyInfoCursor = MdocCBORCursor(try required(mso["deviceKeyInfo"]))
+        let deviceKeyInfo = try deviceKeyInfoCursor.readStringMap()
+        let deviceKey = try coseP256Key(try required(deviceKeyInfo["deviceKey"]))
+        try requireContract(
+            deviceKey.x == expectedDeviceKey.x && deviceKey.y == expectedDeviceKey.y,
+            "MSO deviceKey is not the wallet key generated for this credential"
+        )
+
+        var namespacesCursor = MdocCBORCursor(try required(fields["nameSpaces"]))
+        let namespaces = try namespacesCursor.readStringMap()
+        try requireContract(!namespaces.isEmpty, "IssuerSigned has no namespace")
+        var elements: [String: Set<String>] = [:]
+        for (namespace, encodedItems) in namespaces {
+            let expected = try required(digests[namespace])
+            var seen: Set<Int64> = []
+            var names: Set<String> = []
+            var itemsCursor = MdocCBORCursor(encodedItems)
+            for tagged in try itemsCursor.readEncodedArray() {
+                var taggedCursor = MdocCBORCursor(tagged)
+                let itemBytes = try taggedCursor.readTag24Bytes()
+                try taggedCursor.requireEnd()
+                var itemCursor = MdocCBORCursor(itemBytes)
+                let item = try itemCursor.readStringMap()
+                try requireContract(
+                    Set(item.keys) == ["digestID", "random", "elementIdentifier", "elementValue"],
+                    "IssuerSignedItem has unexpected fields"
+                )
+                var idCursor = MdocCBORCursor(try required(item["digestID"]))
+                let digestID = try idCursor.readInt()
+                try idCursor.requireEnd()
+                try requireContract(seen.insert(digestID).inserted, "Duplicate digestID")
+                var randomCursor = MdocCBORCursor(try required(item["random"]))
+                try requireContract(try randomCursor.readBytes().count >= 16, "IssuerSignedItem random is too short")
+                try randomCursor.requireEnd()
+                let digest = try required(expected[digestID])
+                try requireContract(try WalletCrypto.sha256(tagged) == digest, "IssuerSignedItem digest mismatch")
+                names.insert(try MdocCBORCursor.onlyText(try required(item["elementIdentifier"])))
+            }
+            elements[namespace] = names
+        }
+
+        var statusIndex: Int64?
+        var statusURI: String?
+        if let encodedStatus = mso["status"] {
+            var statusCursor = MdocCBORCursor(encodedStatus)
+            var listCursor = MdocCBORCursor(try required(try statusCursor.readStringMap()["status_list"]))
+            let list = try listCursor.readStringMap()
+            var indexCursor = MdocCBORCursor(try required(list["idx"]))
+            let index = try indexCursor.readInt()
+            try indexCursor.requireEnd()
+            try requireContract(index >= 0, "MSO status idx is negative")
+            statusIndex = index
+            statusURI = try MdocCBORCursor.onlyText(try required(list["uri"]))
+        }
+        return VerifiedIssuerSigned(
+            docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
+            statusIndex: statusIndex, statusURI: statusURI
+        )
+    }
+
+    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> Data {
+        var cursor = MdocCBORCursor(issuerAuth)
+        try cursor.skipOptionalTag(18)
+        try requireContract(try cursor.readHead(major: 4) == 4, "IssuerAuth COSE_Sign1 must be a 4-element array")
+        let protectedHeader = try cursor.readBytes()
+        let unprotectedHeader = try cursor.readEncoded()
+        let payload = try cursor.readBytes()
+        let signature = try cursor.readBytes()
+        try cursor.requireEnd()
+        var protectedCursor = MdocCBORCursor(protectedHeader)
+        let protectedMap = try protectedCursor.readIntMap()
+        var algorithmCursor = MdocCBORCursor(try required(protectedMap[1]))
+        try requireContract(try algorithmCursor.readInt() == -7, "IssuerAuth must be ES256")
+        try algorithmCursor.requireEnd()
+        var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
+        let unprotectedMap = try unprotectedCursor.readIntMap()
+        let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(unprotectedMap[33] ?? protectedMap[33]))
+        let signer = try WalletECDSA.publicKey(fromSPKI: try documentSignerSPKI(chain, roots: roots, now: now))
+        let sigStructure = CborEncoding.array(
+            CborEncoding.text("Signature1"), CborEncoding.bytes(protectedHeader),
+            CborEncoding.bytes(Data()), CborEncoding.bytes(payload)
+        )
+        try requireContract(
+            signature.count == 64 && WalletECDSA.verifyRaw(signature, data: sigStructure, publicKey: signer),
+            "IssuerAuth signature is invalid"
+        )
+        var outer = MdocCBORCursor(payload)
+        guard outer.isTag24 else { return payload }
+        let mso = try outer.readTag24Bytes()
+        try outer.requireEnd()
+        return mso
+    }
+
+    /// Validates an issuer signing chain (trailing root copy tolerated) against each trusted IACA root.
+    /// `leafEKU` defaults to the mdoc DS EKU; `nil` (SD-JWT VC issuers) leaves the leaf EKU unconstrained.
+    static func documentSignerSPKI(
+        _ presented: [Data], roots: [Data], now: Date,
+        leafEKU: String? = X509SyntheticIssuer.documentSignerEKUOID
+    ) throws -> Data {
+        let at = Int64(now.timeIntervalSince1970)
+        for root in roots {
+            var chain = presented
+            if chain.count >= 2, chain.last == root { chain.removeLast() }
+            guard !chain.isEmpty, !chain.contains(root) else { continue }
+            if let spki = try? OpenID4VPX509.validate(
+                chainWithoutRoot: chain, acceptedRootDER: root, intervalStart: at, intervalEnd: at,
+                leafEKU: leafEKU
+            ) {
+                return spki
+            }
+        }
+        throw WalletContractError.rejected("Document Signer does not chain to a trusted issuer root")
+    }
+
+    private static func digestMap(_ encoded: Data) throws -> [Int64: Data] {
+        var cursor = MdocCBORCursor(encoded)
+        let count = try cursor.readHead(major: 5)
+        try requireContract((1...maxDigestsPerNamespace).contains(count), "MSO digest map length out of bounds")
+        var map: [Int64: Data] = [:]
+        for _ in 0..<count {
+            let id = try cursor.readInt()
+            let digest = try cursor.readBytes()
+            try requireContract(digest.count == 32, "MSO digest must be 32 bytes")
+            try requireContract(map.updateValue(digest, forKey: id) == nil, "Duplicate MSO digestID")
+        }
+        try cursor.requireEnd()
+        return map
+    }
+
+    private static func dateTime(_ encoded: Data) throws -> Date {
+        var cursor = MdocCBORCursor(encoded)
+        try requireContract(try cursor.readHead(major: 6) == 0, "MSO date must be a Tag 0 tdate")
+        let text = try cursor.readText()
+        try cursor.requireEnd()
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = plain.date(from: text) ?? fractional.date(from: text) else {
+            throw WalletContractError.rejected("MSO date is not RFC 3339")
+        }
+        return date
+    }
+
+    private static func coseP256Key(_ encoded: Data) throws -> WalletECPublicKey {
+        var cursor = MdocCBORCursor(encoded)
+        let map = try cursor.readIntMap()
+        func int(_ label: Int64) throws -> Int64 {
+            var value = MdocCBORCursor(try required(map[label]))
+            let result = try value.readInt()
+            try value.requireEnd()
+            return result
+        }
+        func bytes(_ label: Int64) throws -> Data {
+            var value = MdocCBORCursor(try required(map[label]))
+            let result = try value.readBytes()
+            try value.requireEnd()
+            return result
+        }
+        try requireContract(try int(1) == 2, "deviceKey must be an EC2 key")
+        try requireContract(try int(-1) == 1, "deviceKey must be P-256")
+        return try WalletECDSA.publicKey(x: try bytes(-2), y: try bytes(-3))
+    }
+
+    private static func required<T>(_ value: T?) throws -> T {
+        guard let value else { throw WalletContractError.rejected("Required CBOR field is absent") }
+        return value
+    }
+}

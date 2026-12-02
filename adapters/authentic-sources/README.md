@@ -84,3 +84,69 @@ Run:
 ./scripts/build/run-target.sh verify
 docker compose -f adapters/authentic-sources/compose.yaml --profile synthetic config
 ```
+
+## RegiX `RegiXEntryPoint` connector (`RegiXAuthenticSourceAdapter`)
+
+The synthetic CTR-003 adapter above remains the selected runtime source. The
+separate `RegiXAuthenticSourceAdapter` is a production-shaped client for the
+Bulgarian RegiX service, aligned with the published `RegiXEntryPoint` WSDL and
+the per-operation XSDs from the RegiX operation catalogue. It is not wired into
+any runtime and is exercised only by `regixTest`.
+
+- **Contract**: `targetNamespace="http://tempuri.org/"`, contract
+  `IRegiXEntryPoint`, operations `ExecuteSynchronous`, `Execute` and
+  `CheckResult` with SOAPAction `http://tempuri.org/IRegiXEntryPoint/<Op>`.
+- **Bindings** (`RegiXBinding`): `WS_HTTP` = `WSHttpBinding_IRegiXEntryPoint`,
+  SOAP 1.2 + WS-Addressing 1.0 (`Action`/`To` with `mustUnderstand`,
+  `MessageID`, anonymous `ReplyTo`; the response `Action` and `RelatesTo` are
+  verified) at `…/RegiX/RegiXEntryPoint.svc`. `BASIC_HTTP` (default) =
+  `BasicHttpBinding_IRegiXEntryPoint`, SOAP 1.1 with a quoted `SOAPAction`, at
+  `…/RegiX/RegiXEntryPoint.svc/basic`. The configured URL path must match the
+  binding. Both bindings always use a TLS client certificate.
+- **Request**: `ServiceRequestData` in XSD order: `Operation`, `Argument`,
+  `EIDToken?`, `CallContext`, `CallbackURL?`, `EmployeeEGN?`, `CitizenEGN?`,
+  `SignResult`, `ReturnAccessMatrix`. `CallContext` follows the WSDL order
+  (`ServiceURI`, `ServiceType`, `EmployeeIdentifier`, `EmployeeNames?`,
+  `EmployeeAditionalIdentifier?`, `EmployeePosition?`, `AdministrationOId`,
+  `AdministrationName`, `ResponsiblePersonIdentifier?`, `LawReason`, `Remark?`).
+  `LawReason` is mandatory.
+- **Response**: `ServiceResultData` is parsed strictly. Only `IsReady`, `Data`,
+  `ds:Signature`, `HasError` and `Error` are allowed, each at most once.
+  `HasError=true` and SOAP Faults are reported by code only; server text is
+  never propagated. With `SignResult=true` (the default, which requires
+  `resultSignerTrustAnchors`), the XMLDSig over `Data` must have exactly one
+  `#<Data/@id>` reference, a unique ID, canonicalisation/enveloped transforms
+  only and SHA-2 algorithms, and must pass secure validation with a signer that
+  is pinned or PKIX-chains to the anchors. The signed `Data/Request` echo must
+  equal the sent `Argument`, and `Data/Response` must hold exactly the
+  operation's qualified response element.
+- **Operations**:
+  - ГРАО НБД `ValidPersonSearch` and `PersonDataSearch`
+  - ГРАО ПНА `PermanentAddressSearch`
+  - МВР-БДС `GetPersonalIdentityV3`: `IdentityDocumentNumber` + `EGN`, and
+    `ReturnCode=0000` is required. `DLCategоries` is accepted with either the
+    published Cyrillic `о` or a Latin `o`.
+  - НАЦИД ПДВО `GetAcademicRecognition`
+  - МОН РДСО `GetDiplomaInfo`
+
+  Every scalar field is single-valued, and returned EGN, document, application
+  and student identifiers must match the query. EGN and LNCh checksums are
+  checked before any network call.
+- **Transport** (`TlsTransportPolicy`): `TLS_1_3_ONLY` by default.
+  `TLS_1_2_AEAD_OR_1_3` (TLS 1.3, or TLS 1.2 with ECDHE + AES-GCM only) is
+  permitted only for `regix-service.egov.bg`, `regix-service-test.egov.bg`,
+  `eauth.egov.bg`, `eauth-test.egov.bg` and `crc.bg`. The negotiated protocol
+  and suite are re-checked after the handshake.
+- **SSRF defence**: HTTPS only, with no userinfo, query or fragment, and
+  redirects disabled. Loopback, link-local, CGNAT, multicast, ULA, NAT64, 6to4,
+  Teredo and documentation ranges are refused at configuration and again at
+  call time after DNS resolution. RFC 1918 targets on the state administration
+  network need explicit `allowStatePrivateNetwork=true`. Each call has a hard
+  total deadline, including the body, and a 2 MiB response limit.
+- **Privacy**: `toString()` of `RegiXConfig`, `RegiXCallContext`,
+  `DrivingCategory` and every record redacts personal data, employee identity
+  and case references.
+
+`regixTest` runs against an in-process mTLS `HttpsServer` that serves both
+WSDL ports. It returns XSD-conformant fixtures derived from the catalogue
+sample responses, signed with JDK XMLDSig.

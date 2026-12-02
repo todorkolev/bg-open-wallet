@@ -40,7 +40,8 @@ class RemoteHsmWscdPolicy(
     hsmTrustAnchors: List<X509Certificate>,
     allowlistedCertificationOids: Set<String>,
     crls: List<X509CRL> = emptyList(),
-    val requireCrl: Boolean = false,
+    /** HIGH assurance requires a current revocation answer; opting out must be explicit. */
+    val requireCrl: Boolean = true,
 ) {
     private val anchors = hsmTrustAnchors.toList()
     private val allowedOids = allowlistedCertificationOids.toSet()
@@ -63,33 +64,65 @@ class RemoteHsmWscdPolicy(
 }
 
 /**
- * Bounded thread-safe replay tracker enforcing single-use consumption of Remote HSM WSCD challenges.
+ * Replay-store seam for single-use hardware evidence identifiers (Remote HSM challenge digests, App Attest
+ * key IDs). [consume] returns false for a replay and throws `WUA_RATE_LIMITED` when the store cannot admit
+ * a new identifier without forgetting a live one; implementations must never evict live entries.
  */
-class HsmChallengeReplayGuard(private val maxEntries: Int = 16_384) {
-    private val seenDigests = LinkedHashSet<String>()
+interface EvidenceReplayStore {
+    fun isSeen(key: String): Boolean
+    fun consume(key: String): Boolean
+    fun release(key: String)
+}
+
+/**
+ * Bounded thread-safe replay tracker enforcing single-use consumption of Remote HSM WSCD challenges.
+ * Entries are retained for [retention] (longer than any challenge/nonce validity window, after which the
+ * challenge binding itself refuses a replay) and the tracker fails closed at capacity instead of evicting
+ * live entries.
+ */
+class HsmChallengeReplayGuard(
+    private val maxEntries: Int = 16_384,
+    private val retention: java.time.Duration = java.time.Duration.ofMinutes(30),
+    private val clock: java.time.Clock = java.time.Clock.systemUTC(),
+) : EvidenceReplayStore {
+    private val seenDigests = LinkedHashMap<String, Instant>()
 
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
+        require(!retention.isNegative && !retention.isZero) { "retention must be positive" }
+    }
+
+    private fun pruneExpired(now: Instant) {
+        val iterator = seenDigests.entries.iterator()
+        while (iterator.hasNext()) {
+            if (now.isBefore(iterator.next().value)) break
+            iterator.remove()
+        }
     }
 
     @Synchronized
-    fun isSeen(challengeDigestHex: String): Boolean = challengeDigestHex in seenDigests
+    override fun isSeen(key: String): Boolean {
+        pruneExpired(clock.instant())
+        return key in seenDigests
+    }
 
     @Synchronized
-    fun consume(challengeDigestHex: String): Boolean {
-        if (challengeDigestHex in seenDigests) return false
-        while (seenDigests.size >= maxEntries) {
-            val oldest = seenDigests.iterator().next()
-            seenDigests.remove(oldest)
-        }
-        seenDigests.add(challengeDigestHex)
+    override fun consume(key: String): Boolean {
+        val now = clock.instant()
+        pruneExpired(now)
+        if (key in seenDigests) return false
+        if (seenDigests.size >= maxEntries) throw WalletProviderException("WUA_RATE_LIMITED")
+        seenDigests[key] = now.plus(retention)
         return true
     }
 
     @Synchronized
-    fun release(challengeDigestHex: String) {
-        seenDigests.remove(challengeDigestHex)
+    override fun release(key: String) {
+        seenDigests.remove(key)
     }
+
+    @Synchronized
+    internal fun size(): Int = seenDigests.size
 }
 
 sealed interface HardwareKeyEvidence {
@@ -242,7 +275,7 @@ object KeyAssuranceEvaluator {
         minOsPatchLevel: Int = DEFAULT_MIN_OS_PATCH_LEVEL,
         remoteHsmPolicy: RemoteHsmWscdPolicy? = null,
         expectedHsmChallenge: ByteArray? = null,
-        hsmChallengeReplayGuard: HsmChallengeReplayGuard? = null,
+        hsmChallengeReplayGuard: EvidenceReplayStore? = null,
         expectedAndroidChallenge: ByteArray? = null,
         expectedAppleClientDataHash: ByteArray? = null,
     ): EvaluatedKeyAssurance = when (evidence) {
@@ -434,7 +467,7 @@ object KeyAssuranceEvaluator {
         now: Instant,
         policy: RemoteHsmWscdPolicy?,
         expectedChallenge: ByteArray?,
-        replayGuard: HsmChallengeReplayGuard?,
+        replayGuard: EvidenceReplayStore?,
     ): EvaluatedKeyAssurance {
         if (policy == null) {
             throw WalletProviderException("WUA_WSCD_POLICY_UNAVAILABLE")

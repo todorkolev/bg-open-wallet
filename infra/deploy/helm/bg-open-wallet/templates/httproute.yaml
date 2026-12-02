@@ -1,0 +1,52 @@
+{{- /*
+Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes - the migration path off the retired
+ingress-nginx controller. TLS 1.3 terminates on the referenced Gateway listener; services that
+serve in-process TLS need a BackendTLSPolicy on the Gateway implementation (README.md).
+*/ -}}
+{{- $gw := .Values.global.ingress.gatewayApi | default dict }}
+{{- if and .Values.global.ingress.enabled $gw.enabled }}
+{{- range $serviceName, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
+{{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ printf "%s-%s-route" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ required "global.ingress.gatewayApi.gatewayName is required" $gw.gatewayName }}
+      namespace: {{ required "global.ingress.gatewayApi.gatewayNamespace is required" $gw.gatewayNamespace }}
+      {{- with $gw.sectionName }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $svc.ingress.path | default "/" }}
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: {{ printf "max-age=%d; includeSubDomains; preload" (int $.Values.global.ingress.hstsMaxAge) | quote }}
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: X-Frame-Options
+                value: DENY
+              - name: Referrer-Policy
+                value: no-referrer
+      backendRefs:
+        - name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) }}
+          port: {{ $svc.port }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -185,6 +185,66 @@ interface ProtectedSecurityAuditStore {
     ): Boolean
 }
 
+/**
+ * Write-ahead intent for one commit spanning the protected audit store and the
+ * registry store. Each commit appends exactly one projection and at most one
+ * lifecycle change; [priorAuditCount] is null when the protected audit did not
+ * yet exist. Startup and conflict recovery deterministically roll an intent
+ * forward (or discard one that was never applied), so a crash between the two
+ * store writes can never leave a cross-store partial commit.
+ */
+data class PendingRegistryCommit(
+    val priorProjectionCount: Int,
+    val priorProjectionDigest: String?,
+    val nextStatuses: Map<String, PublicLifecycle>,
+    val appendedProjection: ExactBytes,
+    val priorAuditCount: Int?,
+    val appendedChange: LifecycleChangeRecord?,
+) {
+    init {
+        require(priorProjectionCount >= 0 && (priorProjectionCount == 0) == (priorProjectionDigest == null))
+        require(priorAuditCount == null || priorAuditCount >= 0)
+    }
+
+    /** True when the protected audit must change for this commit. */
+    val hasAuditDelta: Boolean get() = priorAuditCount == null || appendedChange != null
+}
+
+/** Durable single-slot commit journal; at most one intent exists per namespace. */
+interface RegistryCommitJournal {
+    fun loadIntent(namespace: ProjectionNamespace): PendingRegistryCommit?
+
+    /** Records [intent] only when no other intent is pending; false signals a concurrent commit. */
+    fun beginIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean
+
+    /** Removes the pending intent only when it is exactly [intent]. */
+    fun clearIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean
+}
+
+class InMemoryRegistryCommitJournal : RegistryCommitJournal {
+    private var namespace: ProjectionNamespace? = null
+    private var pending: PendingRegistryCommit? = null
+
+    @Synchronized override fun loadIntent(namespace: ProjectionNamespace): PendingRegistryCommit? {
+        check(this.namespace == null || this.namespace == namespace) { "journal namespace mismatch" }
+        return pending
+    }
+
+    @Synchronized override fun beginIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean {
+        if (this.namespace != null && this.namespace != namespace) return false
+        if (pending != null) return false
+        this.namespace = namespace
+        pending = intent
+        return true
+    }
+
+    @Synchronized override fun clearIntent(namespace: ProjectionNamespace, intent: PendingRegistryCommit): Boolean {
+        if (this.namespace != namespace || pending != intent) return false
+        pending = null
+        return true
+    }
+}
+
 class InMemoryRegistryPersistence : RegistryPersistence {
     private var namespace: ProjectionNamespace? = null
     @Volatile private var registryState: PersistedRegistry? = null

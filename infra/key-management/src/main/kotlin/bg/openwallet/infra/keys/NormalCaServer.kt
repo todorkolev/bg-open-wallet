@@ -83,7 +83,7 @@ class NormalCaServer(
         val chain = peer.session.peerCertificates.map {
             (it as? X509Certificate)?.encoded ?: throw IOException("non-X509 SPIRE peer")
         }
-        if (verifier.verifiedSpiffeId(WorkloadSvid(chain)) != "spiffe://bg-open-wallet.test/ops-iam/spire-keymanager") {
+        if (verifier.verifiedSpiffeId(WorkloadSvid(chain)) != SpiffeTrustDomain.id("ops-iam/spire-keymanager")) {
             throw IOException("wrong SPIRE CA workload")
         }
         val input = DataInputStream(peer.inputStream)

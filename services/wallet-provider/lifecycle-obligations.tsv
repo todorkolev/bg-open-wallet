@@ -14,3 +14,6 @@ WORKLOAD_ACCOUNT_UNIT_AUTHORIZATION	lifecycle-workload-authorization
 POST_TERMINAL_OBLIGATION_REFUSAL	lifecycle-late-obligation
 RECIPIENT_AUDIENCE_ANCHOR	lifecycle-recipient-audience
 RUNNING_API_REACHABILITY	lifecycle-api-reachability
+CLIENT_PREFIX_RATE_LIMIT_TRUSTED_PROXY	lifecycle-client-prefix-rate-limit
+PRE_CHALLENGE_FAILURES_NOT_COUNTED	lifecycle-pre-challenge-no-lockout
+PER_UNIT_CHALLENGE_CAP_IPV6_TIERS	lifecycle-per-unit-challenge-cap

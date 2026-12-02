@@ -15,6 +15,14 @@
 #   authenticates with its own SPIRE X.509-SVID identity (matching authorized_spiffe_ids
 #   in infra/deploy/hsm/hsm-slots.yaml) mounted via its dedicated per-service Kubernetes
 #   Secret (<release>-<service>-hsm-mtls, defaultMode: 0440).
+#
+# Independent witness HSM cluster:
+#   AWS CloudHSM v2 exposes a single PKCS#11 slot per cluster, so per-service isolation inside
+#   the main cluster is by distinct Crypto User (CU) credentials and CU key ownership, not by
+#   partitions. The transparency witness must remain independent of the log operator, so
+#   witness-service is bound to a SEPARATE CloudHSM v2 cluster ("witness") with its own
+#   cluster CSR, activation ceremony, Crypto Officer and CU credentials, and security group.
+#   Neither cluster's credentials or keys are ever shared with the other.
 
 variable "name_prefix" {
   type = string
@@ -51,6 +59,16 @@ variable "hsm_node_count" {
   }
 }
 
+variable "witness_hsm_node_count" {
+  type    = number
+  default = 1
+
+  validation {
+    condition     = var.witness_hsm_node_count >= 1 && var.witness_hsm_node_count <= 3
+    error_message = "witness_hsm_node_count must be between 1 (initial witness cluster bootstrap) and 3."
+  }
+}
+
 variable "spiffe_trust_domain" {
   type = string
 }
@@ -69,8 +87,9 @@ locals {
   hsm_authorized_services = [
     "pid-provider",
     "attestation-provider",
-    "wallet-provider",
-    "wallet-unit-services",
+    # Sole crypto user of the WUA/KA signer (hsm-slots.yaml slot 2); wallet-provider and
+    # wallet-unit-services reach that key only through the ops-keys broker.
+    "ops-keys",
     "trust-publication",
     "rp-registry",
     "status-service",
@@ -87,6 +106,13 @@ locals {
     for svc in local.hsm_authorized_services :
     svc => "${var.release_fullname}-${svc}-hsm-mtls"
   }
+
+  witness_hsm_services = ["witness-service"]
+
+  hsm_service_cluster_assignment = {
+    for svc in local.hsm_authorized_services :
+    svc => contains(local.witness_hsm_services, svc) ? "witness" : "main"
+  }
 }
 
 resource "aws_cloudhsm_v2_cluster" "this" {
@@ -94,10 +120,9 @@ resource "aws_cloudhsm_v2_cluster" "this" {
   subnet_ids = var.hsm_subnet_ids
   mode       = "FIPS"
 
-  backup_retention_policy {
-    type  = "DAYS"
-    value = 90
-  }
+  # Backup retention is NOT a Terraform argument of aws_cloudhsm_v2_cluster (the
+  # aws provider rejects backup_retention_policy). It is set out-of-band after
+  # cluster creation: see infra/deploy/hsm/README.md section 4.
 
   tags = {
     Name          = "${var.name_prefix}-fips-hsm-cluster"
@@ -110,6 +135,30 @@ resource "aws_cloudhsm_v2_hsm" "nodes" {
   count      = var.hsm_node_count
   cluster_id = aws_cloudhsm_v2_cluster.this.cluster_id
   subnet_id  = var.hsm_subnet_ids[count.index % length(var.hsm_subnet_ids)]
+}
+
+# Independent witness cluster: separate cluster CSR, activation, CO/CU credentials and SG.
+resource "aws_cloudhsm_v2_cluster" "witness" {
+  hsm_type   = var.hsm_type
+  subnet_ids = var.hsm_subnet_ids
+  mode       = "FIPS"
+
+  # Backup retention is NOT a Terraform argument of aws_cloudhsm_v2_cluster (the
+  # aws provider rejects backup_retention_policy). It is set out-of-band after
+  # cluster creation: see infra/deploy/hsm/README.md section 4.
+
+  tags = {
+    Name          = "${var.name_prefix}-fips-hsm-witness-cluster"
+    Certification = "FIPS-140-3-L3-CC-EAL4+"
+    SoftHsmBanned = "true"
+    Role          = "transparency-witness"
+  }
+}
+
+resource "aws_cloudhsm_v2_hsm" "witness_nodes" {
+  count      = var.witness_hsm_node_count
+  cluster_id = aws_cloudhsm_v2_cluster.witness.cluster_id
+  subnet_id  = var.hsm_subnet_ids[(count.index + 1) % length(var.hsm_subnet_ids)]
 }
 
 # Wire the AWS CloudHSM v2 cluster-managed security group to accept PKCS#11 client
@@ -144,6 +193,36 @@ resource "aws_security_group_rule" "k8s_workers_egress_to_cloudhsm_cluster" {
   source_security_group_id = aws_cloudhsm_v2_cluster.this.security_group_id
 }
 
+resource "aws_security_group_rule" "witness_cloudhsm_ingress_from_k8s_workers" {
+  type                     = "ingress"
+  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS (TCP 2223-2225) from Kubernetes worker nodes"
+  from_port                = 2223
+  to_port                  = 2225
+  protocol                 = "tcp"
+  security_group_id        = aws_cloudhsm_v2_cluster.witness.security_group_id
+  source_security_group_id = var.kubernetes_security_group_id
+}
+
+resource "aws_security_group_rule" "witness_cloudhsm_ingress_from_eks_cluster" {
+  type                     = "ingress"
+  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS (TCP 2223-2225) from EKS cluster-managed security group"
+  from_port                = 2223
+  to_port                  = 2225
+  protocol                 = "tcp"
+  security_group_id        = aws_cloudhsm_v2_cluster.witness.security_group_id
+  source_security_group_id = var.eks_cluster_security_group_id
+}
+
+resource "aws_security_group_rule" "k8s_workers_egress_to_witness_cloudhsm_cluster" {
+  type                     = "egress"
+  description              = "Witness AWS CloudHSM v2 PKCS#11 mTLS egress (TCP 2223-2225) to witness CloudHSM cluster SG"
+  from_port                = 2223
+  to_port                  = 2225
+  protocol                 = "tcp"
+  security_group_id        = var.kubernetes_security_group_id
+  source_security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id
+}
+
 output "hsm_cluster_id" {
   value = aws_cloudhsm_v2_cluster.this.cluster_id
 }
@@ -164,4 +243,21 @@ output "hsm_spiffe_client_identities" {
 output "hsm_mtls_secret_names" {
   description = "Per-service Kubernetes Secret names (<release>-<service>-hsm-mtls) matching Helm Deployment mounts."
   value       = local.hsm_mtls_secret_names
+}
+
+output "witness_hsm_cluster_id" {
+  value = aws_cloudhsm_v2_cluster.witness.cluster_id
+}
+
+output "witness_hsm_security_group_id" {
+  value = aws_cloudhsm_v2_cluster.witness.security_group_id
+}
+
+output "witness_hsm_eni_ips" {
+  value = aws_cloudhsm_v2_hsm.witness_nodes[*].ip_address
+}
+
+output "hsm_service_cluster_assignment" {
+  description = "HSM cluster (main or witness) each HSM-authorized service is bound to."
+  value       = local.hsm_service_cluster_assignment
 }

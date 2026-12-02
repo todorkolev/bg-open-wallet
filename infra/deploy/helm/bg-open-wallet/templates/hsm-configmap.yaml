@@ -4,6 +4,9 @@
 {{- if not $svc.hsmSlots }}
 {{- fail (printf "Service %s enables hsmAccess=true but declares no hsmSlots" $serviceName) }}
 {{- end }}
+{{- $cluster := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) }}
+{{- $hsmCluster := ternary $.Values.global.hsm.witness $.Values.global.hsm (eq $cluster "witness") }}
+{{- $installRoot := $.Values.global.hsm.client.installRoot | trimSuffix "/" }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -12,17 +15,40 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+  annotations:
+    bgow.eudi.bg/hsm-provider: {{ $.Values.global.hsm.provider | quote }}
+    bgow.eudi.bg/hsm-cluster: {{ $cluster | quote }}
 data:
+  {{- if eq $.Values.global.hsm.provider "cloudhsm" }}
+  {{- $endpoints := $hsmCluster.endpoints | default list }}
+  {{- if not $endpoints }}
+  {{- fail (printf "Service %s uses the %s CloudHSM cluster but global.hsm%s.endpoints is empty (terraform output %s)" $serviceName $cluster (ternary ".witness" "" (eq $cluster "witness")) (ternary "witness_hsm_pkcs11_endpoints" "hsm_pkcs11_endpoints" (eq $cluster "witness"))) }}
+  {{- end }}
+  {{- $servers := list }}
+  {{- range $ip := $endpoints }}
+  {{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" (toString $ip)) }}
+  {{- fail (printf "Service %s CloudHSM endpoint '%v' must be an HSM ENI IPv4 address" $serviceName $ip) }}
+  {{- end }}
+  {{- $servers = append $servers (dict "hostname" (toString $ip) "port" 2223 "enable" true) }}
+  {{- end }}
+  {{- $sdk := dict "clusters" (list (dict "type" "hsm1" "cluster" (dict "hsm_ca_file" (printf "%s/etc/customerCA.crt" $installRoot) "client_cert_hsm_tls_file" "/etc/bgow/hsm-certs/tls.crt" "client_key_hsm_tls_file" "/etc/bgow/hsm-certs/tls.key" "servers" $servers))) "logging" (dict "log_type" "term" "log_level" "info") }}
+  # AWS CloudHSM Client SDK 5 PKCS#11 configuration for the {{ $cluster }} cluster. The
+  # hsm-client-stage initContainer copies it to {{ $installRoot }}/etc/cloudhsm-pkcs11.cfg.
+  cloudhsm-pkcs11.cfg: {{ toJson $sdk | quote }}
+  {{- end }}
   {{- range $slot := $svc.hsmSlots }}
   {{ printf "pkcs11-%s.cfg" $slot.name }}: |
-    # Rendered concrete SunPKCS11 hardware HSM configuration (no shell placeholders)
+    # Rendered concrete SunPKCS11 hardware HSM configuration (no shell placeholders).
+    # provider={{ $.Values.global.hsm.provider }} cluster={{ $cluster }}: CloudHSM exposes one slot per
+    # cluster (slotListIndex 0, isolation by per-service Crypto User); partitioned HSMs use the
+    # hsm-slots.yaml partition index. Runtime pods never generate keys: key pairs are created
+    # in the offline key ceremony, so no key-pair generation mechanism is enabled here.
     name = BGOW-{{ $.Values.global.environment }}-{{ $slot.name }}
     library = {{ $.Values.global.hsm.libraryPath }}
-    slotListIndex = {{ $slot.slotIndex }}
+    slotListIndex = {{ include "bg-open-wallet.hsmSlotListIndex" (dict "root" $ "slot" $slot "serviceName" $serviceName) }}
     showInfo = false
 
     enabledMechanisms = {
-        CKM_EC_KEY_PAIR_GEN
         CKM_ECDSA
         CKM_ECDSA_SHA256
         CKM_ECDSA_SHA384
@@ -33,37 +59,6 @@ data:
         CKM_SHA256_HMAC
         CKM_SHA384_HMAC
         CKM_AES_GCM
-    }
-
-    attributes(generate, CKO_PRIVATE_KEY, CKK_EC) = {
-        CKA_TOKEN = true
-        CKA_PRIVATE = true
-        CKA_SENSITIVE = true
-        CKA_EXTRACTABLE = false
-        CKA_MODIFIABLE = false
-        CKA_COPYABLE = false
-        CKA_SIGN = true
-        CKA_DECRYPT = false
-        CKA_UNWRAP = false
-        CKA_DERIVE = false
-    }
-
-    attributes(generate, CKO_PUBLIC_KEY, CKK_EC) = {
-        CKA_TOKEN = true
-        CKA_PRIVATE = false
-        CKA_MODIFIABLE = false
-        CKA_VERIFY = true
-    }
-
-    attributes(generate, CKO_SECRET_KEY, *) = {
-        CKA_TOKEN = true
-        CKA_PRIVATE = true
-        CKA_SENSITIVE = true
-        CKA_EXTRACTABLE = false
-        CKA_MODIFIABLE = false
-        CKA_COPYABLE = false
-        CKA_SIGN = true
-        CKA_VERIFY = true
     }
   {{- end }}
 {{- end }}

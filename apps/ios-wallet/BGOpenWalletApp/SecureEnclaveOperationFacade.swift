@@ -235,6 +235,33 @@ enum SecureEnclaveOperationFacade {
         #endif
     }
 
+    /// `true` only when the device has owner authentication (passcode, optionally biometrics).
+    /// Nearby sharing is refused without it, because the single-use PID keys are unprotected.
+    nonisolated static func deviceOwnerAuthenticationAvailable() -> Bool {
+        #if canImport(LocalAuthentication)
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        #else
+        return false
+        #endif
+    }
+
+    /// Fresh OS device-owner authentication (biometry or passcode) for one nearby release decision.
+    /// Returns `false` on cancel, failure or when no device-owner authentication is configured.
+    static func authenticateDeviceOwner(reason: String) async -> Bool {
+        #if canImport(LocalAuthentication)
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch {
+            return false
+        }
+        #else
+        return false
+        #endif
+    }
+
     nonisolated static func deletePidKey(alias: String) throws {
         #if targetEnvironment(simulator)
         let status = SecItemDelete(PlatformOperationSigner.keyIdentity(alias) as CFDictionary)
@@ -246,6 +273,56 @@ enum SecureEnclaveOperationFacade {
         } else {
             try physicalKeys.removeKey(id: alias, purpose: .holder)
         }
+        #endif
+    }
+
+    /// Holder keys for live OpenID4VCI issuance (one fresh hardware key per issued credential).
+    nonisolated static let credentialKeys: any LiveCredentialKeys = PlatformCredentialKeys()
+
+    /// Creates a fresh holder key for `alias` (Secure Enclave on device, keychain-held on simulator).
+    nonisolated static func createPidKey(alias: String) throws -> WalletECPublicKey {
+        guard !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !alias.contains(":") else {
+            throw WalletIssue.storage
+        }
+        #if targetEnvironment(simulator)
+        let key = P256.Signing.PrivateKey()
+        var attributes = PlatformOperationSigner.keyIdentity(alias)
+        attributes[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        attributes[kSecValueData] = key.rawRepresentation
+        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw WalletIssue.storage }
+        return try WalletECDSA.publicKey(x963: key.publicKey.x963Representation)
+        #else
+        let handle = try physicalKeys.createKey(id: alias, purpose: .holder)
+        return try WalletECDSA.publicKey(fromSPKI: try physicalKeys.publicKey(for: handle))
+        #endif
+    }
+
+    /// Public key of a single-use PID key alias, used to check the issued MSO `deviceKey` binding
+    /// before a batch is admitted. `nil` when the key does not exist.
+    nonisolated static func pidPublicKey(alias: String) -> WalletECPublicKey? {
+        guard !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        #if targetEnvironment(simulator)
+        var lookup = PlatformOperationSigner.keyIdentity(alias)
+        lookup[kSecReturnData] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, var rawKey = item as? Data else { return nil }
+        defer { rawKey.resetBytes(in: rawKey.indices) }
+        guard let key = try? P256.Signing.PrivateKey(rawRepresentation: rawKey) else { return nil }
+        return try? WalletECDSA.publicKey(x963: key.publicKey.x963Representation)
+        #else
+        let keyID: String
+        let purpose: WalletKeyPurpose
+        if let separator = alias.firstIndex(of: ":"),
+           let parsed = WalletKeyPurpose(rawValue: String(alias[..<separator])) {
+            keyID = String(alias[alias.index(after: separator)...])
+            purpose = parsed
+        } else {
+            keyID = alias
+            purpose = .holder
+        }
+        guard let handle = try? physicalKeys.openKey(id: keyID, purpose: purpose),
+              let spki = try? physicalKeys.publicKey(for: handle) else { return nil }
+        return try? WalletECDSA.publicKey(fromSPKI: spki)
         #endif
     }
 
@@ -377,4 +454,23 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         return key
     }
     #endif
+}
+
+/// `LiveCredentialKeys` over the platform holder keys used for single-use PID and extended credentials.
+private struct PlatformCredentialKeys: LiveCredentialKeys {
+    func generate(alias: String) throws -> WalletECPublicKey {
+        try SecureEnclaveOperationFacade.createPidKey(alias: alias)
+    }
+
+    func publicKey(alias: String) -> WalletECPublicKey? {
+        SecureEnclaveOperationFacade.pidPublicKey(alias: alias)
+    }
+
+    func sign(alias: String, payload: Data) throws -> Data {
+        try SecureEnclaveOperationFacade.signPidDeviceAuth(alias: alias, payload: payload)
+    }
+
+    func delete(alias: String) {
+        try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
+    }
 }

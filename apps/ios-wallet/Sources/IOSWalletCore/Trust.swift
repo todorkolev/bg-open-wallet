@@ -88,16 +88,28 @@ public enum SyntheticTransportTrust {
 
 public struct LiveTrustStore: Sendable {
     private let root: Data
+    /// Base domain of the admitted authorities; configuration-driven (`LiveServiceDomains`).
+    public let domains: LiveServiceDomains
 
-    public init() throws {
+    /// The bundled synthetic TLS root is admitted only when the hosting app explicitly allows demo
+    /// mode. The app target decides this (its Release configuration defines `PRODUCTION_BUILD`; a
+    /// local Swift package does not inherit the app's compilation conditions), so a Release app
+    /// passes `false` and can only use a provisioned `pinnedRootDER`.
+    public init(allowsBundledSyntheticRoot: Bool) throws {
         #if PRODUCTION_BUILD
         throw LiveWalletError.trustRequired
         #else
+        guard allowsBundledSyntheticRoot else { throw LiveWalletError.trustRequired }
         root = try SyntheticTransportTrust.bundledRootDER()
+        domains = try LiveServiceDomains(base: LiveServiceDomains.syntheticBase, allowsSyntheticDomains: true)
         #endif
     }
 
-    public init(pinnedRootPEM: String) throws {
+    init() throws {
+        try self.init(allowsBundledSyntheticRoot: true)
+    }
+
+    public init(pinnedRootPEM: String, domains: LiveServiceDomains = .current) throws {
         let normalized = pinnedRootPEM.replacingOccurrences(of: "\r\n", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = normalized.components(separatedBy: "\n")
@@ -108,20 +120,21 @@ public struct LiveTrustStore: Sendable {
         let encoded = body.joined()
         guard body.allSatisfy({ !$0.isEmpty }), let der = Data(base64Encoded: encoded),
               der.base64EncodedString() == encoded else { throw LiveWalletError.trustRequired }
-        try self.init(pinnedRootDER: der)
+        try self.init(pinnedRootDER: der, domains: domains)
     }
 
-    public init(pinnedRootDER: Data) throws {
+    public init(pinnedRootDER: Data, domains: LiveServiceDomains = .current) throws {
         let der = Data(pinnedRootDER)
         guard (1...65_536).contains(der.count) else { throw LiveWalletError.trustRequired }
         var reader = DERReader(der)
         guard (try? reader.read(tag: 0x30)) != nil, reader.isAtEnd,
               Self.isCertificate(der) else { throw LiveWalletError.trustRequired }
         root = der
+        self.domains = domains
     }
 
     public func plan(for authority: String, fullProfile: Bool = false) throws -> TrustEvaluationPlan {
-        try Self.requireAuthority(authority, fullProfile: fullProfile)
+        try requireAuthority(authority, fullProfile: fullProfile)
         return TrustEvaluationPlan(
             authority: authority, anchorDERs: [root], anchorsOnly: true,
             sslPolicyHost: authority, evaluationResultConsumed: true, usedSystemAnchor: false
@@ -129,7 +142,7 @@ public struct LiveTrustStore: Sendable {
     }
 
     public func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool, fullProfile: Bool = false) throws {
-        try Self.requireAuthority(plan.authority, fullProfile: fullProfile)
+        try requireAuthority(plan.authority, fullProfile: fullProfile)
         try requireContract(plan.anchorDERs.count == 1 && plan.anchorDERs[0] == root, "extra or wrong trust anchor")
         try requireContract(plan.anchorsOnly, "SecTrust anchors-only must be true")
         try requireContract(plan.sslPolicyHost == plan.authority, "SSL host policy is missing or mismatched")
@@ -137,9 +150,16 @@ public struct LiveTrustStore: Sendable {
         try requireContract(plan.evaluationResultConsumed && evaluationSucceeded, "trust evaluation result was bypassed or failed")
     }
 
-    private static func requireAuthority(_ authority: String, fullProfile: Bool) throws {
-        let authorities = fullProfile ? SyntheticTransportTrust.fullAuthorities : SyntheticTransportTrust.authorities
-        try requireContract(authorities.contains(authority), "authority is outside the exact trust allowlist")
+    /// The exact allowlist: the service labels of the trust profile in the configured base domain.
+    public func authorities(fullProfile: Bool = false) -> [String] {
+        let suffix = "." + LiveServiceDomains.syntheticBase
+        let profile = fullProfile ? SyntheticTransportTrust.fullAuthorities : SyntheticTransportTrust.authorities
+        return profile.map { domains.authority(String($0.dropLast(suffix.count))) }
+    }
+
+    private func requireAuthority(_ authority: String, fullProfile: Bool) throws {
+        try requireContract(authorities(fullProfile: fullProfile).contains(authority),
+                            "authority is outside the exact trust allowlist")
     }
 
     private static func isCertificate(_ der: Data) -> Bool {

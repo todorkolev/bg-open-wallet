@@ -19,9 +19,15 @@ struct PeerExchangeView: View {
     @State private var confirmed = false
     @State private var result: PeerDisclosure?
     @State private var bleShared = false
+    @State private var refusal: MdocRefusalReason?
     @State private var denied = false
     @State private var bleState: BleRadioState = .idle
     @State private var pendingIncomingRequest: IncomingMdocSessionRequest?
+    /// True while the OS device-owner prompt for Allow is on screen; incoming frames are dropped meanwhile.
+    @State private var ownerAuthenticationInFlight = false
+    @State private var scanner: CameraQrEngagementScanner?
+    @State private var scanned: ScannedEngagement?
+    @State private var scanIssue: String?
     #if canImport(CoreBluetooth)
     @State private var bleController: Iso18013BlePeripheralController?
     #endif
@@ -42,6 +48,7 @@ struct PeerExchangeView: View {
                     result = nil
                     bleShared = false
                     denied = false
+                    refusal = nil
                     pendingIncomingRequest?.close()
                     pendingIncomingRequest = nil
                     Task {
@@ -55,15 +62,41 @@ struct PeerExchangeView: View {
                     WalletAction(key: "peer.verifier", icon: "qrcode.viewfinder", prominent: false, disabled: model.state.isRunning()) {
                         result = nil
                         bleShared = false
+                        refusal = nil
                         denied = false
                         Task { result = await model.perform { try await $0.verifyFixturePeer(trust: trust) } }
                     }
+                }
+                WalletAction(key: scanner == nil ? "peer.scan" : "peer.scan.stop", icon: "camera.viewfinder",
+                             prominent: false, disabled: model.state.isRunning()) {
+                    if scanner == nil { startScanning() } else { stopScanning() }
+                }
+                if let scanner {
+                    CameraQrPreview(session: scanner.session)
+                        .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityIdentifier("peer-camera-preview")
+                    WalletLabel("peer.scan.active").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let scanIssue {
+                    WalletStatus(key: scanIssue, icon: "camera.badge.ellipsis", tint: .orange)
+                }
+                switch scanned {
+                case .mdocDeviceEngagement:
+                    WalletStatus(key: "peer.scan.mdoc", icon: "qrcode", tint: .blue)
+                    WalletAction(key: "peer.scan.dismiss", icon: "xmark", prominent: false) { scanned = nil }
+                case let .openID4VPRequest(_, clientID, _, _):
+                    WalletStatus(key: "peer.scan.openid4vp", icon: "link", tint: .blue)
+                    WalletField(key: "peer.incoming.reader", value: clientID)
+                    WalletAction(key: "peer.scan.dismiss", icon: "xmark", prominent: false) { scanned = nil }
+                case nil:
+                    EmptyView()
                 }
             }
             if let pending = pendingIncomingRequest {
                 WalletSectionTitle("peer.incoming.title")
                 WalletField(key: "peer.incoming.reader",
-                            value: walletText("peer.incoming.unverified", language))
+                            value: verifiedReaderName(pending.parsedRequest) ?? walletText("peer.incoming.unverified", language))
                 let requestedList = pending.parsedRequest.allElementIdentifiers.joined(separator: ", ")
                 WalletField(key: "peer.incoming.attributes",
                             value: requestedList.isEmpty ? walletText("claim.age_over_18", language) : requestedList)
@@ -71,8 +104,8 @@ struct PeerExchangeView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle(isOn: $confirmed) { WalletLabel("claim.age_over_18") }
-                WalletDecision(allow: confirmed,
-                               busy: model.state.isRunning(),
+                WalletDecision(allow: confirmed && !ownerAuthenticationInFlight,
+                               busy: model.state.isRunning() || ownerAuthenticationInFlight,
                                didDeny: { respondToIncomingBleRequest(pending, allow: false) },
                                didAllow: { respondToIncomingBleRequest(pending, allow: true) })
             } else if let engagement {
@@ -96,17 +129,25 @@ struct PeerExchangeView: View {
                 }
                 WalletField(key: "field.expires",
                             value: engagement.expires.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(walletLocale(language))))
-                Toggle(isOn: $confirmed) { WalletLabel("claim.age_over_18") }
-                if trust != .current {
-                    WalletStatus(key: "peer.trustWarning", icon: "exclamationmark.triangle.fill", tint: .orange)
+                if model.state.mode == .demo {
+                    // Fixture peer exchange only; a live release happens solely through the BLE request above.
+                    Toggle(isOn: $confirmed) { WalletLabel("claim.age_over_18") }
+                    if trust != .current {
+                        WalletStatus(key: "peer.trustWarning", icon: "exclamationmark.triangle.fill", tint: .orange)
+                    }
+                    WalletDecision(allow: confirmed && trust == .current,
+                                   busy: model.state.isRunning(),
+                                   didDeny: { authorize(engagement, allow: false) },
+                                   didAllow: { authorize(engagement, allow: true) })
                 }
-                WalletDecision(allow: confirmed && trust == .current,
-                               busy: model.state.isRunning(),
-                               didDeny: { authorize(engagement, allow: false) },
-                               didAllow: { authorize(engagement, allow: true) })
             }
-            if result?.ageOver18 == true || bleShared {
+            if result?.ageOver18 == true {
                 WalletStatus(key: "peer.verified", icon: "checkmark.shield", tint: .green)
+            } else if bleShared {
+                // The holder only knows the response was sent; the verifier's own result is not visible here.
+                WalletStatus(key: "peer.shared", icon: "paperplane", tint: .blue)
+            } else if let refusal {
+                WalletStatus(key: "peer.refusal." + refusal.rawValue, icon: "xmark.octagon", tint: .red)
             } else if denied {
                 WalletStatus(key: "disclosure.denied", icon: "hand.raised", tint: .orange)
             }
@@ -116,6 +157,7 @@ struct PeerExchangeView: View {
             denied = false
         }
         .onDisappear {
+            stopScanning()
             stopBlePeripheral()
         }
     }
@@ -139,20 +181,10 @@ struct PeerExchangeView: View {
                     Task { @MainActor in bleState = .connected }
                 },
                 onMessageReceived: { payload in
-                    // Decrypt and parse SessionEstablishment for explicit user consent; NEVER auto-release PID!
-                    guard let activeMdocEngagement,
-                          let opened = try? activeMdocEngagement.openIncomingSessionEstablishment(payload) else {
-                        Task { @MainActor in
-                            stopBlePeripheral()
-                            bleState = .unavailable
-                        }
-                        return
-                    }
+                    // Decrypt, verify ReaderAuth and parse SessionEstablishment for explicit user
+                    // consent; NEVER auto-release PID. Any refusal sends status 20 and no consent.
                     Task { @MainActor in
-                        bleState = .connected
-                        confirmed = false
-                        pendingIncomingRequest?.close()
-                        pendingIncomingRequest = opened
+                        handleIncomingSessionEstablishment(payload, engagement: activeMdocEngagement)
                     }
                 },
                 onSessionEnded: {
@@ -181,34 +213,140 @@ struct PeerExchangeView: View {
         #endif
     }
 
-    private func respondToIncomingBleRequest(_ pending: IncomingMdocSessionRequest, allow: Bool) {
-        pendingIncomingRequest = nil
-        engagement = nil
-        confirmed = false
-        defer { pending.close() }
-        if !allow {
-            #if canImport(CoreBluetooth)
-            bleController?.sendMessage(EstablishedMdocSession.encodeSessionTermination())
-            #endif
-            stopBlePeripheral()
-            denied = true
+    private func handleIncomingSessionEstablishment(_ payload: Data, engagement activeMdocEngagement: WalletOwnedMdocEngagement?) {
+        // One request per engagement: while a verified request awaits the holder's decision (or the
+        // owner-authentication prompt is up) further frames are dropped, never processed or swapped in.
+        guard pendingIncomingRequest == nil, !ownerAuthenticationInFlight else { return }
+        guard let activeMdocEngagement else {
+            terminateBleSession()
+            bleState = .unavailable
             return
         }
         do {
-            try model.approveIncomingBlePresentation(
-                pending,
-                signDeviceAuth: SecureEnclaveOperationFacade.signPidDeviceAuth,
-                sendMessage: { payload in
+            let opened = try model.openIncomingBlePresentation(
+                activeMdocEngagement,
+                sessionEstablishment: payload,
+                sendMessage: { message in
                     #if canImport(CoreBluetooth)
-                    bleController?.sendMessage(payload)
+                    bleController?.sendMessage(message)
                     #endif
                 }
             )
-            bleShared = true
+            bleState = .connected
+            confirmed = false
+            refusal = nil
+            pendingIncomingRequest?.close()
+            pendingIncomingRequest = opened
         } catch {
-            stopBlePeripheral()
-            model.reportIssue(error)
+            refusal = (error as? MdocRequestRefused)?.reason ?? .malformed
+            engagement = nil
+            // The refusal status was queued by the model; let it reach the reader before teardown.
+            stopBlePeripheralAfterFlush()
         }
+    }
+
+    private func verifiedReaderName(_ request: ParsedMdocDeviceRequest) -> String? {
+        guard request.readerAuthVerified, let identity = request.readerIdentity,
+              !identity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return identity
+    }
+
+    private func respondToIncomingBleRequest(_ pending: IncomingMdocSessionRequest, allow: Bool) {
+        guard !ownerAuthenticationInFlight, pendingIncomingRequest === pending else { return }
+        if !allow {
+            pendingIncomingRequest = nil
+            engagement = nil
+            confirmed = false
+            pending.close()
+            terminateBleSession()
+            denied = true
+            return
+        }
+        // Allow requires a fresh OS device-owner authentication (biometry or passcode). Without a
+        // device passcode the model refuses with SCREEN_LOCK_REQUIRED and nothing is released.
+        ownerAuthenticationInFlight = true
+        Task { @MainActor in
+            let authenticated = !SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable()
+                || (await SecureEnclaveOperationFacade.authenticateDeviceOwner(reason: walletText("peer.auth.reason", language)))
+            ownerAuthenticationInFlight = false
+            guard pendingIncomingRequest === pending else {
+                pending.close()
+                return
+            }
+            pendingIncomingRequest = nil
+            engagement = nil
+            confirmed = false
+            defer { pending.close() }
+            guard authenticated else {
+                terminateBleSession()
+                denied = true
+                return
+            }
+            do {
+                try model.approveIncomingBlePresentation(
+                    pending,
+                    deviceSecured: SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable(),
+                    signDeviceAuth: SecureEnclaveOperationFacade.signPidDeviceAuth,
+                    sendMessage: { payload in
+                        #if canImport(CoreBluetooth)
+                        bleController?.sendMessage(payload)
+                        #endif
+                    }
+                )
+                bleShared = true
+            } catch let refused as MdocRequestRefused {
+                refusal = refused.reason
+                stopBlePeripheralAfterFlush()
+            } catch {
+                stopBlePeripheralAfterFlush()
+                model.reportIssue(error)
+            }
+        }
+    }
+
+    /// Sends ISO/IEC 18013-5 session termination and tears the radio down only after it is flushed.
+    private func terminateBleSession() {
+        #if canImport(CoreBluetooth)
+        bleController?.sendMessage(EstablishedMdocSession.encodeSessionTermination())
+        #endif
+        stopBlePeripheralAfterFlush()
+    }
+
+    private func stopBlePeripheralAfterFlush() {
+        pendingIncomingRequest?.close()
+        pendingIncomingRequest = nil
+        #if canImport(CoreBluetooth)
+        bleController?.stopAfterFlush(timeout: 2)
+        bleController = nil
+        #endif
+        bleState = .idle
+    }
+
+    private func startScanning() {
+        stopScanning()
+        scanned = nil
+        scanIssue = nil
+        let camera = CameraQrEngagementScanner(
+            onEngagement: { parsed in
+                scanner = nil
+                scanned = parsed
+            },
+            onInvalidCode: {
+                scanner = nil
+                scanIssue = "peer.scan.invalid"
+            },
+            onFailure: { _ in
+                scanner = nil
+                scanIssue = "peer.scan.unavailable"
+            }
+        )
+        scanner = camera
+        camera.start()
+    }
+
+    private func stopScanning() {
+        scanner?.stop()
+        scanner = nil
     }
 
     private func stopBlePeripheral() {

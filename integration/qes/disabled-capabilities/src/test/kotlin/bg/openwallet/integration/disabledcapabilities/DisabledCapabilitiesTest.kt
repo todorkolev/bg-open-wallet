@@ -498,6 +498,50 @@ private fun mutationLoadBearing() {
     expectRed("AC2_SETTINGS_QUALIFIED_THIS_INCLUDE_BUILD_QTSP_RED") {
         DisabledCapabilitiesOracle.inspectSettings(settings + "\nthis.includeBuild(\"adapters/qtsp\")\n")
     }
+    // M6.4: parenthesised and backticked Settings receivers / call names.
+    expectRed("AC2_SETTINGS_PARENTHESIZED_RECEIVER_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n(settings).include(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_PARENTHESIZED_CAST_RECEIVER_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n(this as Settings).include(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_PARENTHESIZED_RECEIVER_INCLUDE_BUILD_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n(settings).includeBuild(\"adapters/qtsp\")\n")
+    }
+    expectRed("AC2_SETTINGS_BACKTICKED_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n`include`(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_BACKTICKED_QUALIFIED_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n`settings`.`include`(\":adp-qtsp-runtime\")\n")
+    }
+    // M6.1: a string template whose nested literal opens a block comment must
+    // not desynchronise the lexer and hide a later include.
+    expectRed("AC2_SETTINGS_TEMPLATE_COMMENT_DESYNC_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\nval s = \"\${\"/*\"}\"\ninclude(\":adp-qtsp-runtime\")\nval t = \"*/\"\n",
+        )
+    }
+    checkThat(
+        code("val s = \"\${\"/*\"}\"\nfun f() = Real()\nval t = \"*/\"\n").contains("fun f() = Real()"),
+        "template-nested block-comment opener swallowed real code",
+    )
+    checkThat(
+        code("val s = \"\${listOf(\"}\").map { \"/*\" }}\"\nfun g() = Real()\n").contains("fun g() = Real()"),
+        "nested braces inside a template expression desynchronised the lexer",
+    )
+    checkThat(
+        code("val r = \"\"\"\${\"\"\"/*\"\"\"}\"\"\"\nfun h() = Real()\n").contains("fun h() = Real()"),
+        "raw-string template block-comment opener swallowed real code",
+    )
+    checkThat(
+        code("val a = 1 /* c */ + 2 // tail\nval b = \"// kept\"\n") == "val a = 1   + 2 \nval b = \"// kept\"\n",
+        "comment stripping or string preservation regressed",
+    )
+    // Round 2: the settings oracle is a positive form allowlist, so a call on
+    // any receiver is refused rather than receiver-guessed.
+    expectRed("AC2_SETTINGS_PARENTHESIZED_OTHER_RECEIVER_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\n(otherHelper).include(\":adp-qtsp-runtime\")\n")
+    }
     val walletStandaloneSettings = Files.readString(ROOT.resolve("apps/android-wallet/app/settings.gradle.kts"))
     val verifierStandaloneSettings = Files.readString(ROOT.resolve("apps/verifier/android/settings.gradle.kts"))
     DisabledCapabilitiesOracle.inspectSettings(walletStandaloneSettings, allowRootAdmittedProjects = false)
@@ -515,7 +559,108 @@ private fun mutationLoadBearing() {
         )
     }
     DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-support\")\n")
-    DisabledCapabilitiesOracle.inspectSettings(settings + "\notherHelper.include(\":adp-qtsp-runtime\")\n")
+    expectRed("AC2_SETTINGS_OTHER_RECEIVER_INCLUDE_QTSP_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\notherHelper.include(\":adp-qtsp-runtime\")\n")
+    }
+    expectRed("AC2_SETTINGS_NOT_NULL_RECEIVER_INCLUDE_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nsettings!!.include(\":adp-support\")\n")
+    }
+    expectRed("AC2_SETTINGS_UNICODE_ESCAPE_INCLUDE_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-qtsp-runtim\\u0065\")\n")
+    }
+    expectRed("AC2_SETTINGS_NON_LITERAL_INCLUDE_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nval p = \":adp-\" + \"support\"\ninclude(p)\n")
+    }
+    expectRed("AC2_SETTINGS_PROJECT_DIR_RELOCATION_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":svc-helper\")\nproject(\":svc-helper\").projectDir = file(\"adapters/qtsp\")\n",
+        )
+    }
+    expectRed("AC2_SETTINGS_PROJECT_DIR_SCOPE_FORM_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":svc-helper\")\nproject(\":svc-helper\").apply { projectDir = file(\"services/helper\") }\n",
+        )
+    }
+    expectRed("AC2_SETTINGS_MULTI_DOLLAR_TEMPLATE_DESYNC_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\nval s = \$\$\"\${ /* \"\ninclude(\":adp-qtsp-runtime\")\nval t = \" */ \"\n",
+        )
+    }
+    checkThat(
+        code("val s = \$\$\"\${ /* \"\nfun f() = Real()\n").contains("fun f() = Real()"),
+        "a multi-dollar literal's single-dollar brace opened a template and swallowed real code",
+    )
+    checkThat(
+        code("String s = \"x\"; /* /* */ class Real {}\n", SourceLanguage.JAVA).contains("class Real"),
+        "a Java block comment was lexed as nesting and swallowed real code",
+    )
+    checkThat(
+        code("let s = \"\\(String(\"/*\"))\"\nfunc real() {}\n", SourceLanguage.SWIFT).contains("func real()"),
+        "a Swift interpolation's nested literal desynchronised the lexer",
+    )
+    checkThat(
+        code("let s = #\"\\\"/*\"#\nfunc real() {}\n", SourceLanguage.SWIFT).contains("func real()"),
+        "a Swift raw literal desynchronised the lexer",
+    )
+    checkThat(
+        code("def s = '''\n/*\n'''\ndef real() {}\n", SourceLanguage.GROOVY).contains("def real()"),
+        "a Groovy triple-single-quoted string desynchronised the lexer",
+    )
+    checkThat(
+        code("/* \\u002a/ class Real {} */\n", SourceLanguage.JAVA).contains("class Real"),
+        "a Java unicode-escaped comment terminator was not decoded before lexing",
+    )
+
+    // Round 3 M2: the settings oracle is closed over the repository's own
+    // identifier vocabulary, refuses `::` reflection, literal invocation and
+    // every non-literal or non-allowlisted `name` assignment.
+    expectRedWith("AC2_SETTINGS_GROOVY_BUILDER_LITERAL_INCLUDE_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\nsettings.withGroovyBuilder { \"include\"(\":qes-runtime\") }\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_REFLECTIVE_METHOD_INVOKE_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\nsettings::class.java.methods.first { it.name == \"inc\" + \"lude\" && it.parameterCount == 1 }" +
+                ".invoke(settings, arrayOf(\":qes-runtime\"))\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_NON_LITERAL_PROJECT_RENAME_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":x\"); val n = \"qseal-runtime\"; project(\":x\").name = n\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_SET_NAME_RENAME_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\nproject(\":x\").setName(\"qseal\")\n")
+    }
+    expectRedWith("AC2_SETTINGS_FIND_PROJECT_COMPUTED_RENAME_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\nfindProject(\":y\")!!.let { d -> d.name = listOf(\"csc\",\"runtime\").joinToString(\"-\") }\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_SCOPE_RECEIVER_RENAME_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":x\")\nproject(\":x\").let { it.name = \"x-renamed\" }\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_RESERVED_LAMBDA_PARAMETER_RED", "SETTINGS_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":x\")\nproject(\":x\").let { rootProject ->\n    rootProject.name = \"x-renamed\"\n}\n",
+        )
+    }
+    expectRedWith("AC2_SETTINGS_LITERAL_RENAME_TO_DISABLED_ROUTE_RED", "DISABLED_SETTINGS_PROJECT_RENAME_PRESENT") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":x\")\nproject(\":x\").name = \"qseal-runtime\"\n",
+        )
+    }
+    // The two admitted rename forms stay admitted with a harmless literal.
+    DisabledCapabilitiesOracle.inspectSettings(
+        settings + "\ninclude(\":svc-helper\")\nproject(\":svc-helper\").name = \"svc-helper-renamed\"\n",
+    )
+    checkThat(
+        DisabledCapabilitiesOracle.settingsIncludes(settings + "\ninclude(\":svc-helper\")\n").contains(":svc-helper"),
+        "the settings parser no longer reads a plain include",
+    )
 
     val qtspBuildSource = Files.readString(ROOT.resolve("adapters/qtsp/build.gradle.kts"))
     DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource)
@@ -533,6 +678,85 @@ private fun mutationLoadBearing() {
         DisabledCapabilitiesOracle.inspectQtspBuildFile(
             qtspBuildSource + "\nval runServer by tasks.registering(JavaExec::class) {\n    mainClass.set(\"bg.openwallet.adapters.qtsp.MainKt\")\n}\n",
         )
+    }
+
+    // M6.5: every other way of making the QTSP client an executable application.
+    expectRed("AC2_QTSP_BUILD_APPLY_TYPED_APPLICATION_PLUGIN_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\napply<ApplicationPlugin>()\n")
+    }
+    expectRed("AC2_QTSP_BUILD_PLUGIN_MANAGER_APPLY_APPLICATION_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\npluginManager.apply(\"application\")\n")
+    }
+    expectRed("AC2_QTSP_BUILD_PLUGINS_APPLY_CLASS_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\nplugins.apply(ApplicationPlugin::class.java)\n")
+    }
+    expectRed("AC2_QTSP_BUILD_MANIFEST_MAIN_CLASS_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\ntasks.register<Jar>(\"fatJar\") {\n    manifest {\n        attributes(\"Main-Class\" to \"bg.openwallet.adapters.qtsp.MainKt\")\n    }\n}\n",
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_MANIFEST_MAIN_CLASS_CONCAT_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\ntasks.jar { manifest { attributes[\"Main-\" + \"Class\"] = \"bg.openwallet.adapters.qtsp.MainKt\" } }\n",
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_TEMPLATE_COMMENT_DESYNC_APPLICATION_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\nval s = \"\${\"/*\"}\"\napply(plugin = \"application\")\nval t = \"*/\"\n",
+        )
+    }
+
+    expectRed("AC2_QTSP_BUILD_APPLY_MAP_APPLICATION_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\napply(mapOf(\"plugin\" to \"applic\" + \"ation\"))\n")
+    }
+    expectRed("AC2_QTSP_BUILD_APPLY_TYPED_ALIAS_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            "import org.gradle.api.plugins.ApplicationPlugin as AP\n" + qtspBuildSource + "\napply<AP>()\n",
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_FOREIGN_PLUGIN_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource.replace("plugins {\n    base\n}", "plugins {\n    base\n    id(\"com.google.cloud.tools.jib\")\n}"),
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_FOREIGN_DEPENDENCY_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource.replace("componentRuntime(libs.bouncycastle.pkix)", "componentRuntime(libs.spring.boot.starter.web)"),
+        )
+    }
+    expectRed("AC2_QTSP_BUILD_UNICODE_ESCAPE_RED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\nval n = \"applic\\u0061tion\"\n")
+    }
+
+    // Round 3 M3: a declared name is only a plain value reference, may not
+    // look like an accessor, a literal may not be invoked, and the dependency
+    // block is an exact allowlist.
+    expectRedWith("AC2_QTSP_BUILD_ACCESSOR_NAMED_VAL_MAINCLASS_RED", "QTSP_BUILD_") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\nval getMainClass = 0\ngetMainClass().set(\"bg.openwallet.adapters.qtsp.RuntimeMain\")\n",
+        )
+    }
+    expectRedWith("AC2_QTSP_BUILD_SHADOWED_GROOVY_BUILDER_APPLY_RED", "QTSP_BUILD_") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\nval withGroovyBuilder = 0; val mapOf = 0; val to = 0; val plus = 0\n" +
+                "withGroovyBuilder { \"apply\"(mapOf(\"plugin\" to \"applicatio\".plus(\"n\"))) }\n",
+        )
+    }
+    expectRedWith("AC2_QTSP_BUILD_LITERAL_CONFIGURATION_DEPENDENCY_RED", "QTSP_BUILD_") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource + "\ndependencies { \"componentRuntime\"(\"com.example:anything:1.0\") }\n",
+        )
+    }
+    expectRedWith("AC2_QTSP_BUILD_EXTRA_DEPENDENCY_STATEMENT_RED", "QTSP_BUILD_DEPENDENCY_NOT_ALLOWLISTED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(
+            qtspBuildSource.replace(
+                "    componentRuntime(libs.bouncycastle.pkix)\n",
+                "    componentRuntime(libs.bouncycastle.pkix)\n    componentRuntime(files(compilerClasspath))\n",
+            ),
+        )
+    }
+    expectRedWith("AC2_QTSP_BUILD_NON_CONFIGURATION_VAL_INVOKED_RED", "QTSP_BUILD_DECLARED_NAME_FORM_REJECTED") {
+        DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource + "\ncompileKotlin()\n")
     }
 
     val verificationMetadata = Files.readString(verificationMetadataPath)
@@ -633,6 +857,36 @@ private fun mutationLoadBearing() {
             },
         )
     }
+    // Round 3 L1: a bare carriage return ends a line for kotlinc/swiftc but
+    // not for the lexer, so it is refused rather than read as comment text.
+    expectRedWith("AC4_ANDROID_BARE_CR_COMMENT_SIGNING_API_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\n// note\rfun signQes() {}\n"
+            },
+            ios,
+        )
+    }
+    expectRedWith("AC3_EVIDENCE_BARE_CR_COMMENT_CALLABLE_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
+        DisabledCapabilitiesOracle.inspectEvidenceSources(
+            evidence.toMutableMap().also { sources ->
+                sources["EvidenceBatchStore.kt"] = sources.getValue("EvidenceBatchStore.kt") + "\n// n\rfun qesSeal() {}\n"
+            },
+        )
+    }
+    checkThat(
+        code("val a = 1\r\n// c\r\nfun real() = Unit\r\n") == "val a = 1\n\nfun real() = Unit\n",
+        "CRLF line endings were not normalised to LF",
+    )
+    checkThat(
+        code("class A {}\r\n", SourceLanguage.JAVA) == "class A {}\n",
+        "Java CRLF line endings were not normalised to LF",
+    )
+    expectRedWith("L1_JAVA_UNICODE_ESCAPED_CR_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
+        code("// n\\u000dclass Hidden {}\n", SourceLanguage.JAVA)
+    }
+
     // The parent selection is not dead code: the same oracle still refuses the
     // payment/SCA declaration that SYNTHETIC_FULL_V1 admits, and the selected
     // FULL run accepts it.
@@ -797,6 +1051,179 @@ private fun mutationLoadBearing() {
         }
         Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
         DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+
+        // Round 3 L1: a bare carriage return after a line comment, in Kotlin
+        // and Java, is refused instead of hiding a qtsp import.
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.walletprovider\n// n\rimport bg.openwallet.adapters./**/qtsp.CscV2QtspClient\nclass App\n",
+        )
+        expectRedWith("AC2_QTSP_BARE_CR_COMMENT_IMPORT_KOTLIN_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        val wpJava = wpSource.resolveSibling("JavaApp.java")
+        Files.writeString(
+            wpJava,
+            "package bg.openwallet.walletprovider;\n// n\rimport bg.openwallet.adapters./**/qtsp.CscV2QtspClient;\nclass JavaApp {}\n",
+        )
+        expectRedWith("AC2_QTSP_BARE_CR_COMMENT_IMPORT_JAVA_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpJava, "package bg.openwallet.walletprovider;\r\nclass JavaApp {}\r\n")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        Files.delete(wpJava)
+
+        // M6.1: Kotlin string-template lexer desync must not hide a reference
+        // or a Gradle dependency behind a template-nested comment opener.
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.walletprovider\nval s = \"\${\"/*\"}\"\nfun f() = bg.openwallet.adapters.qtsp.Client()\nval t = \"*/\"\n",
+        )
+        expectRed("AC2_QTSP_TEMPLATE_COMMENT_DESYNC_REFERENCE_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        Files.writeString(
+            wpBuild,
+            "val s = \"\${\"/*\"}\"\ndependencies { implementation(project(\":adp-qtsp\")) }\nval t = \"*/\"\n",
+        )
+        expectRed("AC2_QTSP_TEMPLATE_COMMENT_DESYNC_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+
+        // M6.2: backticked, multi-line and comment-split qualified names.
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.walletprovider\nimport bg.openwallet.adapters.`qtsp`.CscV2QtspClient\nclass App\n",
+        )
+        expectRed("AC2_QTSP_BACKTICKED_IMPORT_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.walletprovider\nimport bg.openwallet.adapters\n    .qtsp.CscV2QtspClient\nclass App\n",
+        )
+        expectRed("AC2_QTSP_MULTILINE_IMPORT_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.walletprovider\nfun f() = bg.openwallet.adapters./**/qtsp.Client()\n",
+        )
+        expectRed("AC2_QTSP_COMMENT_SPLIT_REFERENCE_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(
+            wpSource,
+            "package bg.openwallet.`adapters`\n    .qtsp\nclass SpoofedCaller\n",
+        )
+        expectRed("AC2_QTSP_BACKTICKED_MULTILINE_PACKAGE_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+
+        // M6.3: string-concatenated project paths, build-logic plain Kotlin and
+        // source directories that happen to be named build/out/.cache.
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":adp-\" + \"qtsp\")) }\n")
+        expectRed("AC2_QTSP_CONCATENATED_PROJECT_PATH_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "dependencies { implementation(project(\"\${\":adp-\"}qtsp\")) }\n")
+        expectRed("AC2_QTSP_TEMPLATE_PROJECT_PATH_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpBuild, "dependencies { implementation(project(\":svc-status\")) }\n")
+        val buildLogicKotlin = depRoot.resolve("build-logic/src/main/kotlin/bg/openwallet/build/QtspLeak.kt")
+        Files.createDirectories(buildLogicKotlin.parent)
+        Files.writeString(
+            buildLogicKotlin,
+            "package bg.openwallet.build\nfun org.gradle.api.Project.leak() { dependencies.add(\"implementation\", project(\":adp-qtsp\")) }\n",
+        )
+        expectRed("AC2_QTSP_BUILD_LOGIC_KOTLIN_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(buildLogicKotlin)
+        val sourceBuildDir = depRoot.resolve("services/wallet-provider/src/main/kotlin/bg/openwallet/walletprovider/build/Leak.kt")
+        Files.createDirectories(sourceBuildDir.parent)
+        Files.writeString(
+            sourceBuildDir,
+            "package bg.openwallet.walletprovider.build\nimport bg.openwallet.adapters.qtsp.Client\nclass Leak\n",
+        )
+        expectRed("AC2_QTSP_SOURCE_BUILD_DIRECTORY_IMPORT_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(sourceBuildDir)
+        val sourceOutDir = depRoot.resolve("services/wallet-provider/src/main/kotlin/bg/openwallet/walletprovider/out/Leak.kt")
+        Files.createDirectories(sourceOutDir.parent)
+        Files.writeString(sourceOutDir, "package bg.openwallet.walletprovider.out\nfun f() = bg.openwallet.adapters.qtsp.Client()\n")
+        expectRed("AC2_QTSP_SOURCE_OUT_DIRECTORY_REFERENCE_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(sourceOutDir)
+        // Round 2: Java/Swift/Groovy grammar, unicode escapes and build-logic Java.
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        val javaSource = depRoot.resolve("services/wallet-provider/src/main/java/bg/openwallet/walletprovider/Leak.java")
+        Files.createDirectories(javaSource.parent)
+        Files.writeString(javaSource, "package bg.openwallet.walletprovider;\n/* /* */ import bg.openwallet.adapters.qtsp.Client;\nclass Leak {}\n")
+        expectRed("AC2_QTSP_JAVA_NON_NESTED_COMMENT_IMPORT_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(javaSource, "package bg.openwallet.walletprovider;\nimport bg.openwallet.adapters.\\u0071tsp.Client;\nclass Leak {}\n")
+        expectRed("AC2_QTSP_JAVA_UNICODE_ESCAPE_IMPORT_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(javaSource, "package bg.openwallet.walletprovider;\nclass Leak { Object o = Class.forName(\"bg.openwallet.adapters.\" + \"qtsp.Client\"); }\n")
+        expectRed("AC2_QTSP_REFLECTIVE_LOAD_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.delete(javaSource)
+        deleteTree(depRoot.resolve("services/wallet-provider/src/main/java"))
+        val swiftSource = depRoot.resolve("apps/ios-wallet/Sources/Leak.swift")
+        Files.createDirectories(swiftSource.parent)
+        Files.writeString(swiftSource, "let s = \"\\(String(\"/*\"))\"\nimport bg.openwallet.adapters.qtsp\n")
+        expectRed("AC2_QTSP_SWIFT_INTERPOLATION_DESYNC_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        deleteTree(depRoot.resolve("apps"))
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nval u = \"\\u0061dapters/qtsp\"\nclass App\n")
+        expectRed("AC2_QTSP_KOTLIN_UNICODE_ESCAPE_PATH_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        Files.writeString(wpSource, "package bg.openwallet.walletprovider\nclass App\n")
+        val groovyBuild = depRoot.resolve("services/legacy/build.gradle")
+        Files.createDirectories(groovyBuild.parent)
+        Files.writeString(groovyBuild, "def s = '''\n/*\n'''\ndependencies { implementation project(':adp-' + 'qtsp') }\n")
+        expectRed("AC2_QTSP_GROOVY_TRIPLE_QUOTE_DESYNC_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        deleteTree(depRoot.resolve("services/legacy"))
+        val buildLogicJava = depRoot.resolve("build-logic/src/main/java/bg/openwallet/build/Leak.java")
+        Files.createDirectories(buildLogicJava.parent)
+        Files.writeString(buildLogicJava, "package bg.openwallet.build;\nclass Leak { String p = \":adp-\" + \"qts\" + \"p\"; }\n")
+        expectRed("AC2_QTSP_BUILD_LOGIC_JAVA_DEPENDENCY_RED") {
+            DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        }
+        deleteTree(depRoot.resolve("build-logic"))
+        val containerfile = depRoot.resolve("adapters/qtsp/src/main/Containerfile")
+        Files.createDirectories(containerfile.parent)
+        Files.writeString(containerfile, "FROM scratch\n")
+        expectRed("AC2_QTSP_NESTED_CONTAINERFILE_RED") {
+            DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(depRoot)
+        }
+        Files.delete(containerfile)
+        DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(depRoot)
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+
+        // A real Gradle output directory at the module root stays skipped.
+        val moduleOutput = depRoot.resolve("services/wallet-provider/build/generated/Leak.kt")
+        Files.createDirectories(moduleOutput.parent)
+        Files.writeString(moduleOutput, "package x\nimport bg.openwallet.adapters.qtsp.Client\n")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        checkThat(true, "module-root Gradle build output is still skipped")
+        deleteTree(depRoot.resolve("services/wallet-provider/build"))
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
     } finally {
         deleteTree(scratch)
         Files.deleteIfExists(scratchRoot)
@@ -808,6 +1235,17 @@ private fun mutationLoadBearing() {
 private fun expectRed(reason: String, block: () -> Unit) {
     val failure = runCatching(block).exceptionOrNull()
     checkThat(failure is ProofFailure, "$reason did not redden the oracle: ${failure?.javaClass?.name}")
+    println("RED $reason ${failure?.message}")
+}
+
+/** Like [expectRed], and also requires the refusal to carry [expectedCode], so the intended check (not an incidental one) fired. */
+private fun expectRedWith(reason: String, expectedCode: String, block: () -> Unit) {
+    val failure = runCatching(block).exceptionOrNull()
+    checkThat(failure is ProofFailure, "$reason did not redden the oracle: ${failure?.javaClass?.name}")
+    checkThat(
+        failure?.message.orEmpty().startsWith(expectedCode),
+        "$reason reddened for the wrong reason: ${failure?.message}",
+    )
     println("RED $reason ${failure?.message}")
 }
 

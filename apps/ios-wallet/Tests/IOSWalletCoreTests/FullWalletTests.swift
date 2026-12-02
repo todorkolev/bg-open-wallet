@@ -663,13 +663,13 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         let step = try #require(steps.first)
         steps.removeFirst()
         #expect(request.url?.scheme == "https")
-        #expect(request.url?.host == step.service.rawValue)
+        #expect(request.url?.host == step.service.authority)
         #expect(request.url?.path == step.path)
         #expect(request.httpMethod == step.method)
         #expect(step.body.count <= limit)
         if ["/credential", "/deferred_credential"].contains(step.path) {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
-            let expectedDPoP = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)\(step.path)")
+            let expectedDPoP = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)\(step.path)")
             #expect(request.value(forHTTPHeaderField: "DPoP") == expectedDPoP)
         }
         step.beforeResponse?()
@@ -705,7 +705,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
         #expect(nonce == "synthetic-nonce")
         #expect(offer == Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8))
-        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)/credential")
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)/credential")
         return LiveMembershipProofs(accessToken: "synthetic-access", dpop: dpop,
                                     attestation: "synthetic-wia", credentialProofs: ["synthetic-proof"],
                                     expiresIn: expiresIn, tokenReceivedAt: now,
@@ -717,7 +717,7 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
         #expect(reference == "transaction-reference")
         #expect(authorizationReference == "authorization-reference")
         try await onDeferredAuthorization?()
-        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.rawValue)/deferred_credential")
+        let dpop = try testDPoPJWT(htu: "https://\(LiveWalletService.membership.authority)/deferred_credential")
         return ("synthetic-access", dpop)
     }
 
@@ -753,9 +753,9 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
 
     func admit(reference: String, requestObject: Data) throws -> WalletConsent {
         #expect(reference == Self.reference && requestObject == Data("verified-request".utf8))
-        return try WalletConsent(id: walletReference(), relyingParty: LiveWalletService.verifier.rawValue,
-                                 purpose: "synthetic_egov_login", controller: LiveWalletService.verifier.rawValue,
-                                 recipients: [LiveWalletService.verifier.rawValue], retentionSeconds: 300,
+        return try WalletConsent(id: walletReference(), relyingParty: LiveWalletService.verifier.authority,
+                                 purpose: "synthetic_egov_login", controller: LiveWalletService.verifier.authority,
+                                 recipients: [LiveWalletService.verifier.authority], retentionSeconds: 300,
                                  claims: ["given_name": .text("Elena")], intermediary: nil,
                                  expires: now.addingTimeInterval(120), credentialExpiresAt: now.addingTimeInterval(300))
     }

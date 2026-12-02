@@ -199,7 +199,11 @@ object VerifierQrDecoder {
         val blockSizes = BLOCK_DATA_COUNTS[ecBits][version - 1]
         if (rawCodewords.size < blockSizes.sum()) return null
 
-        val dataBytes = deinterleave(rawCodewords, blockSizes)
+        // Every block is Reed-Solomon corrected (or refused) before the payload is parsed.
+        val dataBytes = bg.openwallet.androidwallet.QrReedSolomon.correctedData(
+            rawCodewords, version, blockSizes,
+            bg.openwallet.androidwallet.QrReedSolomon.misdecodeProtection(version, ecBits),
+        ) ?: return null
         return parseByteMode(dataBytes, version)
     }
 
@@ -272,23 +276,6 @@ object VerifierQrDecoder {
             right -= 2
         }
         return out.toByteArray()
-    }
-
-    private fun deinterleave(raw: ByteArray, blockSizes: IntArray): ByteArray {
-        val blocks = Array(blockSizes.size) { ByteArray(blockSizes[it]) }
-        var cursor = 0
-        for (i in 0 until blockSizes.max()) {
-            for (b in blockSizes.indices) {
-                if (i < blockSizes[b] && cursor < raw.size) blocks[b][i] = raw[cursor++]
-            }
-        }
-        val result = ByteArray(blockSizes.sum())
-        var pos = 0
-        for (block in blocks) {
-            System.arraycopy(block, 0, result, pos, block.size)
-            pos += block.size
-        }
-        return result
     }
 
     private fun parseByteMode(data: ByteArray, version: Int): String? {

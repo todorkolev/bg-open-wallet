@@ -67,7 +67,12 @@ private class CanonicalEndpointHeaderFilter : WebFilter {
         }).build())
 }
 
-internal class HttpContractHarness(private val service: PidIssuanceService, nonceTrustedProxy: String = "") : AutoCloseable {
+internal class HttpContractHarness(
+    private val service: PidIssuanceService,
+    nonceTrustedProxy: String = "",
+    nonceTrustedProxyCidrs: String = "",
+    advertiseBatchMetadata: String = "false",
+) : AutoCloseable {
     companion object {
         private val running = mutableListOf<HttpContractHarness>()
         private val sharedClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
@@ -84,7 +89,7 @@ internal class HttpContractHarness(private val service: PidIssuanceService, nonc
             "server.forward-headers-strategy" to "framework",
             "spring.autoconfigure.exclude" to "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration"))
         .initializers(ApplicationContextInitializer<GenericApplicationContext> { application ->
-            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap(), nonceTrustedProxy))
+            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap(), nonceTrustedProxy, nonceTrustedProxyCidrs, advertiseBatchMetadata))
             application.beanFactory.registerSingleton("contractHarnessPidFailureAdvice", PidFailureAdvice())
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
@@ -199,6 +204,46 @@ internal class HttpContractHarness(private val service: PidIssuanceService, nonc
         check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "token_type"))
         return TokenResult(body["access_token"].asString(), service.storeView(service.issuanceIdForToken(body["access_token"].asString())).accessTokenExpiresAt!!,
             body["refresh_token"].asString())
+    }
+
+    /** B-C2: an extended (mDL/EHIC) PAR has no proof-of-age replenishment fields. */
+    fun parExtended(command: ParCommand): ParResult {
+        val body = form(linkedMapOf(
+            "client_id" to command.clientId, "code_challenge" to command.codeChallenge,
+            "code_challenge_method" to command.codeChallengeMethod, "dpop_jkt" to command.dpopJkt,
+            "redirect_uri" to command.redirectUri, "response_type" to command.responseType,
+            "scope" to command.scopes.joinToString(" "), "state" to command.stateValue,
+        ))
+        val response = exchange("POST", requestTarget(URI(command.endpoint)), body,
+            mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
+                "OAuth-Client-Attestation-PoP" to command.wiaPop), command.endpoint)
+        val requestUri = JSON.readTree(response.body())["request_uri"].asString()
+        return ParResult(service.issuanceIdForRequestUri(requestUri), requestUri)
+    }
+
+    fun authorizeExtended(runId: String, requestUri: String, clientId: String): Transaction {
+        val issuanceId = service.issuanceIdForRequestUri(requestUri)
+        val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&request_uri=${encode(requestUri)}"
+        val response = exchange("GET", path, null, effectiveEndpoint = service.oauthEndpoint(runId, "authorize"))
+        if (response.statusCode() != 302) failure(response)
+        val location = response.headers().firstValue("Location").orElseThrow()
+        val query = URI(location).rawQuery.split('&').associate { URLDecoder.decode(it.substringBefore('='), StandardCharsets.UTF_8) to URLDecoder.decode(it.substringAfter('='), StandardCharsets.UTF_8) }
+        return service.storeView(issuanceId).also {
+            check(it.authorizationCode == query.getValue("code") && it.stateValue == query.getValue("state"))
+        }
+    }
+
+    /** Returns the exact extended token response object: access_token, expires_in, scope and token_type. */
+    fun tokenExtended(command: TokenCommand): tools.jackson.databind.node.ObjectNode {
+        val response = exchange("POST", requestTarget(URI(command.endpoint)), form(linkedMapOf(
+            "client_id" to command.clientId, "code" to command.code, "code_verifier" to command.codeVerifier,
+            "grant_type" to command.grantType, "redirect_uri" to command.redirectUri,
+        )), mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
+            "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
+        val body = JSON.readTree(response.body()) as tools.jackson.databind.node.ObjectNode
+        check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "scope", "token_type"))
+        check(response.headers().firstValue("Cache-Control").orElse(null) == "no-store")
+        return body
     }
 
     fun poaRefresh(

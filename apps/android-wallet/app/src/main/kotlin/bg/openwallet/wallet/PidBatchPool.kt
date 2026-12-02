@@ -217,6 +217,31 @@ class PidBatchPool(
 
     fun snapshot(): PidBatchPoolSnapshot = synchronized(lock) { snapshotLocked() }
 
+    /** True when at least one non-expired instance is queued (checked before any consumption). */
+    fun hasAvailableAt(now: Instant = Instant.now(), docType: String? = null): Boolean = synchronized(lock) {
+        available.any { !it.isExpiredAt(now) && it.hasDocType(docType) }
+    }
+
+    /**
+     * Runs [block] on a wiped-after copy of the next non-expired instance WITHOUT consuming it, so a
+     * request can be validated against the credential before consent. Returns `null` when empty.
+     */
+    fun <T> peekNextAvailable(
+        now: Instant = Instant.now(),
+        docType: String? = null,
+        block: (SingleUsePidInstance) -> T,
+    ): T? {
+        val copy = synchronized(lock) {
+            available.firstOrNull { !it.isExpiredAt(now) && it.hasDocType(docType) }
+                ?.let { it.copy(encodedCredential = it.encodedCredential.copyOf()) }
+        } ?: return null
+        return try {
+            block(copy)
+        } finally {
+            copy.wipe()
+        }
+    }
+
     fun addBatch(instances: List<SingleUsePidInstance>): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         val seenIds = HashSet<String>(instances.size)
@@ -258,8 +283,9 @@ class PidBatchPool(
      */
     fun <T> withNextForPresentation(
         now: Instant = Instant.now(),
+        docType: String? = null,
         block: (SingleUsePidInstance) -> T,
-    ): T = consumeNextForPresentation(now).use { lease ->
+    ): T = consumeNextForPresentation(now, docType).use { lease ->
         block(lease.instance)
     }
 
@@ -268,32 +294,34 @@ class PidBatchPool(
      * skipped expired key aliases, and returns a [ConsumedSingleUsePid] lease whose [AutoCloseable.close]
      * zeroes credential bytes and destroys the selected instance's key alias after signing.
      */
-    fun consumeNextForPresentation(now: Instant = Instant.now()): ConsumedSingleUsePid {
+    fun consumeNextForPresentation(now: Instant = Instant.now(), docType: String? = null): ConsumedSingleUsePid {
         val expiredAliases = mutableListOf<String>()
         val selected: SingleUsePidInstance? = synchronized(lock) {
-            var consumedFromHead = 0
+            // Expired instances met before the selection are burned; unexpired instances of another
+            // docType stay queued for a request that asks for their docType.
+            val burned = mutableListOf<SingleUsePidInstance>()
             var chosen: SingleUsePidInstance? = null
             val pendingConsumedIds = HashSet(consumedInstanceIds)
             val pendingConsumedAliases = HashSet(consumedKeyAliases)
-            val iterator = available.iterator()
-            while (iterator.hasNext()) {
-                val candidate = iterator.next()
-                consumedFromHead++
+            for (candidate in available) {
+                val expired = candidate.isExpiredAt(now)
+                if (!expired && !candidate.hasDocType(docType)) continue
+                burned += candidate
                 check(pendingConsumedIds.add(candidate.instanceId)) {
                     "PID instance already consumed: ${candidate.instanceId}"
                 }
                 check(pendingConsumedAliases.add(candidate.keyAlias)) {
                     "PID keyAlias already consumed: ${candidate.keyAlias}"
                 }
-                if (candidate.isExpiredAt(now)) {
+                if (expired) {
                     expiredAliases += candidate.keyAlias
                 } else {
                     chosen = candidate.copy(encodedCredential = candidate.encodedCredential.copyOf())
                     break
                 }
             }
-            if (consumedFromHead > 0) {
-                val remainingAfter = available.drop(consumedFromHead)
+            if (burned.isNotEmpty()) {
+                val remainingAfter = available.filterNot { item -> burned.any { it === item } }
                 try {
                     persistSnapshotLocked(
                         availableItems = remainingAfter,
@@ -304,8 +332,8 @@ class PidBatchPool(
                     chosen?.wipe()
                     throw error
                 }
-                repeat(consumedFromHead) {
-                    val removed = available.removeFirst()
+                for (removed in burned) {
+                    available.removeAll { it === removed }
                     queuedInstanceIds.remove(removed.instanceId)
                     queuedKeyAliases.remove(removed.keyAlias)
                     consumedInstanceIds.add(removed.instanceId)
@@ -366,3 +394,80 @@ class PidBatchPool(
         }
     }
 }
+
+/**
+ * Post-PID-activation batch issuance helper: admits a freshly issued batch of single-use
+ * `eu.europa.ec.av.1` proof-of-age mdoc instances (derived from the active PID) into the
+ * [PidBatchPool]. Every instance must carry a usable ISO/IEC 18013-5 `IssuerSigned` structure whose
+ * MSO docType equals [expectedDocType]; otherwise nothing is added.
+ */
+object PidBatchIssuance {
+    const val PID_MDOC_DOCTYPE = bg.openwallet.androidwallet.DisclosureMinimizer.AGE_DOCUMENT_TYPE
+
+    /** Single-use proximity PID instances may carry the full PID or the age-verification docType. */
+    val ADMITTED_DOC_TYPES = setOf(
+        bg.openwallet.androidwallet.MdocIssuerSignedVerifier.PID_DOC_TYPE,
+        bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE,
+    )
+
+    /**
+     * Admits an issued batch only when every instance is cryptographically valid: issuerAuth
+     * COSE_Sign1 over a trusted Document Signer chain, a current MSO validity window, matching value
+     * digests, and an MSO deviceKey equal to the hardware key at the instance's key alias. Each
+     * instance's expiry is clamped to the MSO `validUntil`. Any failure rejects the whole batch.
+     */
+    fun admitIssuedBatch(
+        pool: PidBatchPool,
+        instances: List<SingleUsePidInstance>,
+        trustedIssuerRoots: List<java.security.cert.X509Certificate>,
+        deviceKeyFor: (keyAlias: String) -> java.security.PublicKey?,
+        admittedDocTypes: Set<String> = ADMITTED_DOC_TYPES,
+        now: Instant = Instant.now(),
+    ): Int {
+        require(instances.isNotEmpty()) { "PID batch must not be empty" }
+        require(instances.map { it.instanceId }.toSet().size == instances.size) { "PID batch has duplicate instance IDs" }
+        require(instances.map { it.keyAlias }.toSet().size == instances.size) { "PID batch reuses a device key" }
+        val admitted = instances.map { instance ->
+            require(!instance.isExpiredAt(now)) { "Issued PID instance is already expired: ${instance.instanceId}" }
+            val deviceKey = deviceKeyFor(instance.keyAlias)
+                ?: throw IllegalArgumentException("Device key for issued PID instance is unavailable")
+            val verified = bg.openwallet.androidwallet.MdocIssuerSignedVerifier.verify(
+                issuerSigned = instance.encodedCredential,
+                trustedIssuerRoots = trustedIssuerRoots,
+                expectedDeviceKey = deviceKey,
+                admittedDocTypes = admittedDocTypes,
+                now = now,
+            )
+            if (instance.validUntil.isAfter(verified.validUntil)) instance.copy(validUntil = verified.validUntil) else instance
+        }
+        return pool.addBatch(admitted)
+    }
+}
+
+/**
+ * Pre-consent proximity gate: refuses (status 20, no consent prompt) unless the verified request is
+ * the exact age profile (`age_over_18` only, from `eu.europa.ec.av.1` or `eu.europa.ec.eudi.pid.1`)
+ * and the next unexpired single-use instance of the requested docType can satisfy every requested
+ * element. Nothing is consumed.
+ */
+object ProximityRequestGate {
+    fun requireSatisfiable(
+        request: bg.openwallet.androidwallet.ParsedMdocDeviceRequest,
+        pool: PidBatchPool,
+        now: Instant = Instant.now(),
+    ) {
+        bg.openwallet.androidwallet.MdocDeviceRequestVerifier.requireAgeProfile(request)
+        // A PID instance may answer an eu.europa.ec.eudi.pid.1 age request, an av.1 instance an av.1 one.
+        pool.peekNextAvailable(now, request.docType) { next ->
+            bg.openwallet.androidwallet.MdocDeviceResponseBuilder.requireSatisfiable(request, next.encodedCredential)
+        } ?: throw bg.openwallet.androidwallet.MdocRequestRefused(
+            bg.openwallet.androidwallet.MdocRefusalReason.CREDENTIAL_UNAVAILABLE,
+            "No single-use PID is available",
+        )
+    }
+}
+
+/** `true` when [docType] is unspecified or equals this instance's MSO docType. */
+internal fun SingleUsePidInstance.hasDocType(docType: String?): Boolean = docType == null || runCatching {
+    bg.openwallet.androidwallet.MdocDeviceResponseBuilder.issuerSignedDocType(encodedCredential) == docType
+}.getOrDefault(false)

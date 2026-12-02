@@ -77,6 +77,7 @@ internal class LivePreferences(private val vault: EncryptedWalletStorage) {
                 (root["runId"] as? String).orEmpty(),
                 (root["releaseSpki"] as? String).orEmpty(),
                 (root["tlsRoot"] as? String).orEmpty(),
+                (root["readerRoots"] as? String).orEmpty(),
             )
             val checkpointsMap = (root["checkpoints"] as? Map<*, *>).orEmpty()
                 .mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
@@ -94,6 +95,7 @@ internal class LivePreferences(private val vault: EncryptedWalletStorage) {
             "runId" to state.settings.runId,
             "releaseSpki" to state.settings.releaseSpki,
             "tlsRoot" to state.settings.tlsRoot,
+            "readerRoots" to state.settings.readerRoots,
             "checkpoints" to state.checkpoints,
         ))
         vault.write(vault.seal(payload, AAD))

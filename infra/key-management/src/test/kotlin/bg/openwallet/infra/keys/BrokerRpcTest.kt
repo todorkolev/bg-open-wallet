@@ -102,6 +102,38 @@ internal fun testBrokerRpc(moduleRoot: Path) {
             }.get(3, TimeUnit.SECONDS)
         }
         println("PROOF a stalled authenticated broker connection does not block another peer")
+        // Total request deadline: a peer that sends a partial request and then stalls (each server
+        // read well inside its 10 s soTimeout would otherwise keep the admission slot) is closed
+        // when the whole-exchange deadline expires, not after the per-read timeout.
+        val deadlineListener = BrokerRpcServer(tlsContext(serverIdentity, root), InetSocketAddress("127.0.0.1", 0),
+            broker, requestDeadlineMillis = 1_500)
+        val deadlineThread = Thread { runCatching { deadlineListener.serve() } }.apply { start() }
+        try {
+            val drip = tlsContext(authorised, root).socketFactory.createSocket() as SSLSocket
+            drip.use {
+                it.connect(InetSocketAddress("127.0.0.1", deadlineListener.localPort()))
+                it.soTimeout = 6_000
+                it.startHandshake()
+                val started = System.nanoTime()
+                it.outputStream.write(byteArrayOf(0, 0))
+                it.outputStream.flush()
+                val outcome = runCatching { it.inputStream.read() }
+                val elapsed = Duration.ofNanos(System.nanoTime() - started)
+                check(outcome.exceptionOrNull() !is java.net.SocketTimeoutException) {
+                    "a stalled partial broker request outlived the total request deadline"
+                }
+                check(outcome.isFailure || outcome.getOrNull() == -1) { "a stalled partial request got a response" }
+                check(elapsed < Duration.ofMillis(4_500)) { "the total request deadline was not enforced ($elapsed)" }
+            }
+            check(runCatching {
+                BrokerRpcServer(tlsContext(serverIdentity, root), InetSocketAddress("127.0.0.1", 0), broker,
+                    requestDeadlineMillis = RPC_REQUEST_DEADLINE_MILLIS + 1).close()
+            }.isFailure) { "a broker request deadline above the bound was accepted" }
+        } finally {
+            deadlineListener.close()
+            deadlineThread.join(5_000)
+        }
+        println("PROOF a stalled partial broker request is closed at the total request deadline")
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(signed.publicKeySpki)))
         verifier.update(payload)

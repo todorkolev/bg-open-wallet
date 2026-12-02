@@ -53,6 +53,8 @@ class TypedKeyBroker(
     private val random: SecureRandom = SecureRandom(),
     private val clock: () -> Instant = Instant::now,
     private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
+    /** Roles each pinned subject may assert; null only for legacy key-only callers. */
+    private val operatorApprovalRoles: Map<String, Set<String>>? = null,
 ) : OpaqueKeyOperations, PreReadOperationAuthorizer {
     private val keys = ConcurrentHashMap<String, StoredKey>()
     private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
@@ -174,6 +176,18 @@ class TypedKeyBroker(
     override fun requireDecryptAgreementAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
         val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
         if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+    }
+
+    override fun requireStatusAuthorised(svid: WorkloadSvid, keyId: String) {
+        val identity = verifiedSpiffeId(svid)
+        if (identity == OPS_PLATFORM_MANAGER_SPIFFE_ID) return
+        val definition = keys[keyId]?.definition
+            ?: catalogue.static(keyId)
+            ?: catalogue.pattern(keyId)?.takeIf { it.domains.size == 1 }?.let {
+                StaticKeyDefinition(keyId, it.purpose, it.keyClass, it.serviceOwner, it.domains.single())
+            }
+            ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (identity != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
     }
 
     /**
@@ -544,6 +558,7 @@ class TypedKeyBroker(
         operatorApprovalKeys = operatorApprovalKeys,
         now = clock(),
         replayTracker = approvalReplayTracker,
+        operatorApprovalRoles = operatorApprovalRoles,
     )
 
     private fun createStored(definition: StaticKeyDefinition): StoredKey {

@@ -509,7 +509,9 @@ func TestRuntimeDistinguishesInvalidConsistencyProofFromAuthenticatedFork(t *tes
 		t.Fatal(err)
 	}
 	defer archive.Close()
-	observedAt := successor.DurableAt.Add(time.Minute)
+	// Each first observation asserts a durable_at within MaximumDurableAtSkew of
+	// the witness clock; the clock advances after genesis is archived.
+	observedAt := genesis.DurableAt
 	runtime := NewRuntimeVerifier(archive, func() time.Time { return observedAt }, testTrustPins(t, genesis))
 	post := func(input VerifyInput) *httptest.ResponseRecorder {
 		wire := publicationWire(input)
@@ -527,6 +529,7 @@ func TestRuntimeDistinguishesInvalidConsistencyProofFromAuthenticatedFork(t *tes
 	if result := post(genesis); result.Code != http.StatusOK {
 		t.Fatalf("genesis: got HTTP %d %q", result.Code, result.Body.String())
 	}
+	observedAt = successor.DurableAt.Add(time.Minute)
 	verified, err := Verify(genesis)
 	if err != nil {
 		t.Fatal(err)
@@ -673,13 +676,17 @@ func TestRetryManifestAtDifferentTreeSizeRejectedWithoutArchiveCorruption(t *tes
 	}
 	defer archive.Close()
 
-	now := func() time.Time { return m2.DurableAt }
+	// Each first observation asserts a durable_at within MaximumDurableAtSkew of
+	// the witness clock, so the clock follows the release being observed.
+	clock := m0.DurableAt
+	now := func() time.Time { return clock }
 	runtime := NewRuntimeVerifier(archive, now, testTrustPins(t, m0))
 
 	v0, err := runtime.VerifyAndArchive(m0)
 	if err != nil {
 		t.Fatalf("genesis archive failed: %v", err)
 	}
+	clock = m1.DurableAt
 	v1, err := runtime.VerifyAndArchive(m1)
 	if err != nil {
 		t.Fatalf("M1 archive failed: %v", err)
@@ -713,6 +720,7 @@ func TestRetryManifestAtDifferentTreeSizeRejectedWithoutArchiveCorruption(t *tes
 	if err != nil || len(heads) != 2 || heads[0] != v0.Head || heads[1] != v1.Head {
 		t.Fatalf("archive altered after rejected retry: heads=%v err=%v", heads, err)
 	}
+	clock = m2.DurableAt
 	v2, err := runtime.VerifyAndArchive(m2)
 	if err != nil {
 		t.Fatalf("valid M2 after rejected retry failed: %v", err)
@@ -889,4 +897,133 @@ func TestArchiveObserveRejectsMismatchedIdentityWithoutCorruptingDisk(t *testing
 	if err != nil || len(heads) != 2 || heads[0] != headA || heads[1] != headAB {
 		t.Fatalf("unexpected recovered heads after valid advance: heads=%v err=%v", heads, err)
 	}
+}
+
+func TestCheckDurableAtSkewBounds(t *testing.T) {
+	now := time.Date(2026, 8, 22, 11, 3, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		durableAt time.Time
+		now       time.Time
+		ok        bool
+	}{
+		{"equal", now, now, true},
+		{"backdated at bound", now.Add(-MaximumDurableAtSkew), now, true},
+		{"future-dated at bound", now.Add(MaximumDurableAtSkew), now, true},
+		{"backdated beyond bound", now.Add(-MaximumDurableAtSkew - time.Second), now, false},
+		{"future-dated beyond bound", now.Add(MaximumDurableAtSkew + time.Second), now, false},
+		{"backdated by an hour", now.Add(-time.Hour), now, false},
+		{"zero durable_at", time.Time{}, now, false},
+		{"zero clock", now, time.Time{}, false},
+	} {
+		err := checkDurableAtSkew(tc.durableAt, tc.now)
+		if tc.ok && err != nil {
+			t.Fatalf("%s: unexpected rejection: %v", tc.name, err)
+		}
+		if !tc.ok && !errors.Is(err, errDurableAtSkew) {
+			t.Fatalf("%s: expected errDurableAtSkew, got %v", tc.name, err)
+		}
+	}
+	if MaximumDurableAtSkew != 5*time.Minute {
+		t.Fatalf("durable_at skew bound changed: %v", MaximumDurableAtSkew)
+	}
+}
+
+func TestRuntimeBoundsDurableAtSkewOnFirstObservation(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	genesis, successor := fixture.predecessorInputs[0], fixture.input
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	var clock atomic.Value
+	clock.Store(genesis.DurableAt)
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return clock.Load().(time.Time) }, testTrustPins(t, genesis))
+	origin := func() string {
+		var capsule trustCapsule
+		if err := json.Unmarshal(genesis.CapsuleBytes, &capsule); err != nil {
+			t.Fatal(err)
+		}
+		return "bg-open-wallet.test/release-transparency/" + capsule.RunID
+	}()
+	requireHeads := func(t *testing.T, want int) {
+		t.Helper()
+		heads, err := archive.Recover(origin)
+		if err != nil || len(heads) != want {
+			t.Fatalf("archived heads=%v err=%v, want %d heads", heads, err, want)
+		}
+	}
+	postHTTP := func(input VerifyInput) *httptest.ResponseRecorder {
+		wire := publicationWire(input)
+		request := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, VerifyHTTPRequest{
+			ManifestBase64URL: wire.ManifestBase64URL, BundleBase64URL: wire.BundleBase64URL,
+			CapsuleBase64URL: wire.CapsuleBase64URL, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI,
+			ProjectionHistory: wire.ProjectionHistory, ConsistencyPath: wire.ConsistencyPath,
+			DurableAt: input.DurableAt.UTC().Format(time.RFC3339),
+		})))
+		request.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		NewRuntimeHandler(runtime).ServeHTTP(result, request)
+		return result
+	}
+
+	t.Run("backdated first observation is rejected", func(t *testing.T) {
+		// durable_at still falls inside the manifest's 15-minute quorum window,
+		// but the witness observes the release long after that window closed.
+		clock.Store(genesis.DurableAt.Add(40 * time.Minute))
+		if _, err := runtime.VerifyAndArchive(genesis); !errors.Is(err, errDurableAtSkew) {
+			t.Fatalf("expected errDurableAtSkew for backdated durable_at, got %v", err)
+		}
+		if result := postHTTP(genesis); result.Code != http.StatusBadRequest {
+			t.Fatalf("backdated durable_at over HTTP: got %d %q", result.Code, result.Body.String())
+		}
+		clock.Store(genesis.DurableAt.Add(MaximumDurableAtSkew + time.Second))
+		if _, err := runtime.VerifyAndArchive(genesis); !errors.Is(err, errDurableAtSkew) {
+			t.Fatalf("expected errDurableAtSkew just beyond the skew bound, got %v", err)
+		}
+		requireHeads(t, 0)
+	})
+
+	t.Run("future-dated first observation is rejected", func(t *testing.T) {
+		clock.Store(genesis.DurableAt.Add(-MaximumDurableAtSkew - time.Second))
+		if _, err := runtime.VerifyAndArchive(genesis); !errors.Is(err, errDurableAtSkew) {
+			t.Fatalf("expected errDurableAtSkew for future-dated durable_at, got %v", err)
+		}
+		requireHeads(t, 0)
+	})
+
+	var archived Verification
+	t.Run("first observation within skew is accepted", func(t *testing.T) {
+		clock.Store(genesis.DurableAt.Add(MaximumDurableAtSkew))
+		if _, err := runtime.VerifyAndArchive(genesis); err != nil {
+			t.Fatalf("genesis within skew: %v", err)
+		}
+		requireHeads(t, 1)
+		clock.Store(successor.DurableAt.Add(-4 * time.Minute))
+		verified, err := runtime.VerifyAndArchive(successor)
+		if err != nil {
+			t.Fatalf("successor within skew: %v", err)
+		}
+		archived = verified
+		requireHeads(t, 2)
+	})
+
+	t.Run("re-verification of the archived digest after the skew window is accepted", func(t *testing.T) {
+		clock.Store(successor.DurableAt.Add(2 * time.Hour))
+		again, err := runtime.VerifyAndArchive(successor)
+		if err != nil {
+			t.Fatalf("idempotent re-verification outside skew: %v", err)
+		}
+		if again.ManifestDigest != archived.ManifestDigest || again.PreviousDigest != archived.PreviousDigest ||
+			again.Sequence != archived.Sequence || again.Head != archived.Head || archived.Sequence != 1 {
+			t.Fatalf("re-verification returned a different result: got %+v want %+v", again, archived)
+		}
+		var response VerifyHTTPResponse
+		if result := postHTTP(successor); result.Code != http.StatusOK || json.Unmarshal(result.Body.Bytes(), &response) != nil ||
+			response.ManifestDigest != archived.ManifestDigest || response.Sequence != archived.Sequence {
+			t.Fatalf("idempotent HTTP re-verification outside skew: got %d %q", result.Code, result.Body.String())
+		}
+		requireHeads(t, 2)
+	})
 }

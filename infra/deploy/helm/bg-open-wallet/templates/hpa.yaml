@@ -1,5 +1,5 @@
 {{- range $serviceName, $svc := .Values.services }}
-{{- if and $svc.enabled $svc.hpa $svc.hpa.enabled }}
+{{- if and $svc.enabled (not $svc.statefulSet) $svc.hpa $svc.hpa.enabled }}
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

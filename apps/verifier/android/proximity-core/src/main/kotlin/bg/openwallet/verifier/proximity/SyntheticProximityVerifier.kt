@@ -33,6 +33,14 @@ enum class RefusalCode {
     READER_KEY_UNAVAILABLE,
     READER_KEY_MISMATCH,
     READER_AUTH_INVALID,
+    /** The holder ended the session (status 20) without returning a DeviceResponse. */
+    HOLDER_DECLINED,
+    /** Supplied status-list evidence marks the presented credential as revoked or suspended. */
+    CREDENTIAL_REVOKED,
+    /** Credential status is mandatory and could not be established (no checker, no reference, stale or unverifiable list). */
+    CREDENTIAL_STATUS_UNKNOWN,
+    /** No IACA trust list is configured: the verifier refuses instead of trusting synthetic roots. */
+    TRUST_UNCONFIGURED,
     EXCHANGE_FAILED,
 }
 
@@ -53,7 +61,7 @@ data class CompletedCheck(
 class SyntheticProximityVerifier internal constructor(
     private val keys: ReaderAuthKeyStore,
     private val registration: SyntheticReaderRegistration,
-    private val holder: SyntheticAgeHolder = SyntheticAgeHolder.load(),
+    private val holder: SyntheticAgeHolder,
     private val admittedIaca: X509Certificate = holder.admittedIaca,
     private val newEraser: () -> ProximitySessionEraser = { ProximitySessionEraser() },
 ) {
@@ -137,6 +145,9 @@ class SyntheticProximityVerifier internal constructor(
         return CheckOutcome.Verified(ageOver18 = received != null)
     }
 
+    /** Signer for real-radio DeviceRequests bound to this verifier's registered reader key. */
+    fun readerRequestSigner(): ReaderRequestSigner = ReaderRequestSigner(keys, registration.current)
+
     private fun certificateFor(fixture: ProximityFixture): PresentedReaderAuth = when (fixture) {
         ProximityFixture.ADULT, ProximityFixture.UNDER_18 -> PresentedReaderAuth.Certificate(registration.current.leaf)
         ProximityFixture.READER_AUTH_UNSET -> PresentedReaderAuth.Unset
@@ -187,7 +198,10 @@ class SyntheticProximityVerifier internal constructor(
             val keys = AndroidReaderAuthKeyStore()
             val alias = AndroidReaderAuthKeyStore.DEMO_ALIAS
             val registration = SyntheticReaderRegistration.issue(alias, keys.prepareDemoKey().publicKey)
-            return SyntheticProximityVerifier(keys, registration)
+            return SyntheticProximityVerifier(keys, registration, SyntheticAgeHolder.load())
         }
+
+        /** Debug-only synthetic fixture IACA; throws where the debug fixture resource is not packaged. */
+        fun fixtureIacaRoots(): List<X509Certificate> = listOf(SyntheticAgeHolder.load().admittedIaca)
     }
 }

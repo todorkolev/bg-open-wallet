@@ -31,6 +31,18 @@ data class VerifiedAgeDeviceResponse(
 )
 
 /**
+ * The proximity age-check profiles a reader may request. Both disclose only `age_over_18` from the
+ * namespace equal to the docType.
+ */
+enum class AgeCheckProfile(val docType: String) {
+    AGE_VERIFICATION(DisclosureMinimizer.AGE_DOCUMENT_TYPE),
+    PID(DisclosureMinimizer.PID_DOCUMENT_TYPE),
+}
+
+/** No IACA trust anchors are configured; the verifier refuses rather than trusting synthetic roots. */
+class IacaTrustUnconfigured : IllegalStateException("No IACA trust list is configured")
+
+/**
  * Cryptographic ISO/IEC 18013-5 §8.3.2.1.2.2 `DeviceResponse` verifier.
  *
  * Enforces:
@@ -54,20 +66,59 @@ object Iso18013DeviceResponseVerifier {
     private const val COSE_HEADER_X5CHAIN = 33
     private val EMAC_KEY_INFO = "EMacKey\u0001".toByteArray(Charsets.US_ASCII)
 
-    fun bundledAdmittedIacaRoots(): List<X509Certificate> = listOf(SyntheticAgeHolder.load().admittedIaca)
+    private const val DS_EKU_OID = "1.0.18013.5.1.2"
+    private const val IACA_TRUST_LIST_RESOURCE = "iaca-trust-list.base64"
 
+    /**
+     * IACA roots from the configured trust list resource (`iaca-trust-list.base64`, one Base64 DER
+     * certificate per line). Debug builds additionally admit the synthetic fixture IACA, whose
+     * resource exists only in the debug source set and is never packaged into release builds.
+     * An empty result means "unconfigured" and every response is refused.
+     */
+    fun configuredIacaRoots(): List<X509Certificate> {
+        val configured = Iso18013DeviceResponseVerifier::class.java.getResourceAsStream(IACA_TRUST_LIST_RESOURCE)
+            ?.use { it.readBytes().toString(Charsets.US_ASCII) }
+            .orEmpty()
+            .lineSequence()
+            .map { line -> line.filterNot(Char::isWhitespace) }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { X509Certificates.parse(java.util.Base64.getDecoder().decode(it)) }
+            .toList()
+        return configured
+    }
+
+    /**
+     * Verifies the exact proximity age-check profile: one document of the requested docType
+     * ([expectedDocType]: `eu.europa.ec.av.1` or `eu.europa.ec.eudi.pid.1`) whose issuer-signed
+     * namespace equal to that docType contains only `age_over_18`. DeviceMAC is refused unless
+     * [allowDeviceMac] is explicitly `true`. The Document Signer EKU `1.0.18013.5.1.2` is enforced
+     * whenever the certificate carries an EKU, and is mandatory when [requireDsEku] is `true`.
+     *
+     * Credential status is mandatory ([requireStatusCheck] defaults to `true`): without a
+     * [statusChecker], or when the MSO carries no `status` reference, the response is refused with
+     * [CredentialStatusUnknown]. The only opt-outs are `requireStatusCheck = false` for synthetic
+     * unit fixtures, and [statusExemptIacaRoots] for credentials whose Document Signer chains to the
+     * debug-only synthetic fixture IACA. A supplied checker is always consulted.
+     */
     fun verifyAgeResponse(
         deviceResponseCbor: ByteArray,
         sessionTranscript: ByteArray,
         trustedIacaRoots: List<X509Certificate>,
         verificationTime: Instant = Instant.now(),
         eReaderPrivateKey: PrivateKey? = null,
+        allowDeviceMac: Boolean = false,
+        requireDsEku: Boolean = true,
+        statusChecker: CredentialStatusChecker? = null,
+        requireStatusCheck: Boolean = true,
+        statusExemptIacaRoots: List<X509Certificate> = emptyList(),
+        expectedDocType: String = DisclosureMinimizer.AGE_DOCUMENT_TYPE,
     ): VerifiedAgeDeviceResponse {
+        require(expectedDocType in DisclosureMinimizer.AGE_PRESENTABLE_DOCUMENT_TYPES) { "Unsupported age-check docType" }
+        if (trustedIacaRoots.isEmpty()) throw IacaTrustUnconfigured()
         require(deviceResponseCbor.isNotEmpty() && deviceResponseCbor.size <= MAX_DEVICE_RESPONSE_BYTES) {
             "DeviceResponse size out of bounds"
         }
         require(sessionTranscript.isNotEmpty()) { "SessionTranscript is required for DeviceAuth verification" }
-        require(trustedIacaRoots.isNotEmpty()) { "At least one trusted IACA root is required" }
 
         val top = StrictCborReader(deviceResponseCbor).readStringMap()
         val version = StrictCborReader(requireNotNull(top["version"]) { "DeviceResponse missing version" }).onlyText()
@@ -78,19 +129,20 @@ object Iso18013DeviceResponseVerifier {
 
         val documentsBytes = requireNotNull(top["documents"]) { "DeviceResponse missing documents" }
         val documents = StrictCborReader(documentsBytes).readEncodedArray()
-        require(documents.isNotEmpty()) { "DeviceResponse contains no documents" }
-
-        for (docBytes in documents) {
-            val verified = verifyDocument(
-                docBytes = docBytes,
-                sessionTranscript = sessionTranscript,
-                trustedIacaRoots = trustedIacaRoots,
-                now = verificationTime,
-                eReaderPrivateKey = eReaderPrivateKey,
-            )
-            if (verified != null) return verified
-        }
-        throw IllegalArgumentException("No verified document contained a boolean age_over_18 claim")
+        require(documents.size == 1) { "DeviceResponse must contain exactly one document" }
+        return verifyDocument(
+            docBytes = documents.single(),
+            sessionTranscript = sessionTranscript,
+            trustedIacaRoots = trustedIacaRoots,
+            now = verificationTime,
+            eReaderPrivateKey = eReaderPrivateKey,
+            allowDeviceMac = allowDeviceMac,
+            requireDsEku = requireDsEku,
+            statusChecker = statusChecker,
+            requireStatusCheck = requireStatusCheck,
+            statusExemptIacaRoots = statusExemptIacaRoots,
+            expectedDocType = expectedDocType,
+        ) ?: throw IllegalArgumentException("The document did not contain a boolean age_over_18 claim")
     }
 
     private fun verifyDocument(
@@ -99,21 +151,38 @@ object Iso18013DeviceResponseVerifier {
         trustedIacaRoots: List<X509Certificate>,
         now: Instant,
         eReaderPrivateKey: PrivateKey?,
+        allowDeviceMac: Boolean,
+        requireDsEku: Boolean,
+        statusChecker: CredentialStatusChecker?,
+        requireStatusCheck: Boolean,
+        statusExemptIacaRoots: List<X509Certificate>,
+        expectedDocType: String,
     ): VerifiedAgeDeviceResponse? {
         val doc = StrictCborReader(docBytes).readStringMap()
         val docType = StrictCborReader(requireNotNull(doc["docType"]) { "Document missing docType" }).onlyText()
-        require(docType.isNotBlank()) { "Document docType must not be blank" }
+        require(docType == expectedDocType) { "Unexpected document type" }
 
         val issuerSignedBytes = requireNotNull(doc["issuerSigned"]) { "Document missing issuerSigned" }
         val deviceSignedBytes = requireNotNull(doc["deviceSigned"]) { "Document missing deviceSigned" }
 
         val issuerSigned = StrictCborReader(issuerSignedBytes).readStringMap()
         val issuerAuthBytes = requireNotNull(issuerSigned["issuerAuth"]) { "IssuerSigned missing issuerAuth" }
-        val msoBytes = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now)
+        val (msoBytes, matchedRoot) = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now, requireDsEku)
         val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now)
+        val statusExempt = !requireStatusCheck ||
+            statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
+        if (statusChecker != null || !statusExempt) {
+            val checker = statusChecker ?: throw CredentialStatusUnknown("No credential status checker is configured")
+            val reference = parsedMso.status ?: throw CredentialStatusUnknown("MSO carries no status reference")
+            when (checker.status(reference, now)) {
+                CredentialStatus.VALID -> Unit
+                CredentialStatus.REVOKED, CredentialStatus.SUSPENDED -> throw CredentialRevoked()
+                CredentialStatus.UNKNOWN -> throw CredentialStatusUnknown("credential status could not be established")
+            }
+        }
 
         val nameSpacesBytes = requireNotNull(issuerSigned["nameSpaces"]) { "IssuerSigned missing nameSpaces" }
-        val verifiedAgeOver18 = verifyIssuerSignedItemsAndExtractAge(nameSpacesBytes, parsedMso.valueDigests)
+        val verifiedAgeOver18 = verifyIssuerSignedItemsAndExtractAge(nameSpacesBytes, parsedMso.valueDigests, docType)
 
         verifyDeviceSigned(
             deviceSignedBytes = deviceSignedBytes,
@@ -121,6 +190,7 @@ object Iso18013DeviceResponseVerifier {
             docType = docType,
             certifiedDeviceKey = parsedMso.devicePublicKey,
             eReaderPrivateKey = eReaderPrivateKey,
+            allowDeviceMac = allowDeviceMac,
         )
 
         return verifiedAgeOver18?.let { VerifiedAgeDeviceResponse(docType = docType, ageOver18 = it) }
@@ -130,7 +200,8 @@ object Iso18013DeviceResponseVerifier {
         issuerAuthBytes: ByteArray,
         trustedIacaRoots: List<X509Certificate>,
         now: Instant,
-    ): ByteArray {
+        requireDsEku: Boolean,
+    ): Pair<ByteArray, X509Certificate> {
         val reader = StrictCborReader(issuerAuthBytes)
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
@@ -149,7 +220,11 @@ object Iso18013DeviceResponseVerifier {
         val certChain = parseX5Chain(x5chainRaw)
         require(certChain.isNotEmpty()) { "IssuerAuth x5chain is empty" }
 
-        val signerCert = validateCertChain(certChain, trustedIacaRoots, now)
+        val (signerCert, matchedRoot) = validateSignerChain(certChain, trustedIacaRoots, now)
+        val dsEku = signerCert.extendedKeyUsage
+        if (dsEku != null || requireDsEku) {
+            require(dsEku?.contains(DS_EKU_OID) == true) { "Document Signer certificate lacks the mdoc DS EKU" }
+        }
 
         val sigStructure = CborEncoding.array(
             CborEncoding.text("Signature1"),
@@ -160,7 +235,7 @@ object Iso18013DeviceResponseVerifier {
         require(EcdsaP1363.verify(signerCert.publicKey, sigStructure, signature)) {
             "IssuerAuth COSE_Sign1 signature verification failed"
         }
-        return payload
+        return payload to matchedRoot
     }
 
     private fun parseX5Chain(encoded: ByteArray): List<X509Certificate> {
@@ -191,11 +266,16 @@ object Iso18013DeviceResponseVerifier {
         }
     }
 
-    private fun validateCertChain(
+    /**
+     * Validates an end-entity signer chain (Document Signer or Status List signer) against
+     * [trustedRoots] at [now]; returns the leaf and the matched trust anchor.
+     */
+    internal fun validateSignerChain(
         chain: List<X509Certificate>,
         trustedRoots: List<X509Certificate>,
         now: Instant,
-    ): X509Certificate {
+    ): Pair<X509Certificate, X509Certificate> {
+        require(chain.isNotEmpty()) { "Signer certificate chain is empty" }
         val at = Date.from(now)
         val leaf = chain.first()
         leaf.checkValidity(at)
@@ -237,12 +317,13 @@ object Iso18013DeviceResponseVerifier {
             }.getOrDefault(false)
         }
         requireNotNull(matchedRoot) { "Document Signer certificate does not chain to any trusted IACA root" }
-        return leaf
+        return leaf to matchedRoot
     }
 
     private data class ParsedMso(
         val valueDigests: Map<String, Map<Int, ByteArray>>,
         val devicePublicKey: PublicKey,
+        val status: MsoStatusReference?,
     )
 
     private fun parseAndValidateMso(
@@ -296,21 +377,34 @@ object Iso18013DeviceResponseVerifier {
         val deviceKeyBytes = requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKeyInfo missing deviceKey" }
         val devicePublicKey = decodeCoseP256PublicKey(deviceKeyBytes)
 
-        return ParsedMso(valueDigests = parsedDigests, devicePublicKey = devicePublicKey)
+        val status = mso["status"]?.let { statusBytes ->
+            val statusMap = StrictCborReader(statusBytes).readStringMap()
+            val list = StrictCborReader(requireNotNull(statusMap["status_list"]) { "MSO status missing status_list" })
+                .readStringMap()
+            require(list.keys == setOf("idx", "uri")) { "MSO status_list must contain exactly idx and uri" }
+            val idx = StrictCborReader(requireNotNull(list["idx"])).onlyInt()
+            val uri = StrictCborReader(requireNotNull(list["uri"])).onlyText()
+            MsoStatusReference(idx.toLong(), uri)
+        }
+
+        return ParsedMso(valueDigests = parsedDigests, devicePublicKey = devicePublicKey, status = status)
     }
 
     private fun verifyIssuerSignedItemsAndExtractAge(
         nameSpacesBytes: ByteArray,
         valueDigests: Map<String, Map<Int, ByteArray>>,
+        docType: String,
     ): Boolean? {
         val namespaces = StrictCborReader(nameSpacesBytes).readStringMap()
-        require(namespaces.isNotEmpty()) { "IssuerSigned nameSpaces is empty" }
+        require(namespaces.keys == setOf(docType)) {
+            "IssuerSigned must contain only the namespace equal to the docType"
+        }
         var verifiedAge: Boolean? = null
 
         for ((ns, itemArrayBytes) in namespaces) {
             val expectedForNs = requireNotNull(valueDigests[ns]) { "Namespace $ns missing from MSO valueDigests" }
             val encodedItems = StrictCborReader(itemArrayBytes).readEncodedArray()
-            require(encodedItems.isNotEmpty()) { "Namespace $ns has no IssuerSignedItems" }
+            require(encodedItems.size == 1) { "Namespace $ns must contain exactly one IssuerSignedItem" }
 
             for (itemTag24Bytes in encodedItems) {
                 val itemReader = StrictCborReader(itemTag24Bytes)
@@ -334,6 +428,7 @@ object Iso18013DeviceResponseVerifier {
                     "IssuerSignedItem SHA-256 digest mismatch for $identifier"
                 }
 
+                require(identifier == DisclosureMinimizer.AGE_ATTRIBUTE) { "Unexpected disclosed element" }
                 if (identifier == DisclosureMinimizer.AGE_ATTRIBUTE) {
                     val value = StrictCborReader(elementValueBytes).onlyBoolean()
                     require(verifiedAge == null || verifiedAge == value) {
@@ -352,6 +447,7 @@ object Iso18013DeviceResponseVerifier {
         docType: String,
         certifiedDeviceKey: PublicKey,
         eReaderPrivateKey: PrivateKey?,
+        allowDeviceMac: Boolean,
     ) {
         val deviceSigned = StrictCborReader(deviceSignedBytes).readStringMap()
         val deviceNameSpacesBytes = requireNotNull(deviceSigned["nameSpaces"]) { "DeviceSigned missing nameSpaces" }
@@ -379,6 +475,8 @@ object Iso18013DeviceResponseVerifier {
                 deviceAuthenticationBytes = deviceAuthenticationBytes,
                 certifiedDeviceKey = certifiedDeviceKey,
             )
+            deviceMac != null && !allowDeviceMac ->
+                throw IllegalArgumentException("DeviceMAC is not admitted by the proximity profile")
             deviceMac != null -> verifyDeviceMac(
                 coseMac0Bytes = deviceMac,
                 deviceAuthenticationBytes = deviceAuthenticationBytes,

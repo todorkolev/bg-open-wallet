@@ -107,6 +107,18 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	if expectedTreeSize != 0 && verified.Head.Size != expectedTreeSize {
 		return Verification{}, fmt.Errorf("%w: manifest already archived at tree size %d", errObservationConflict, expectedTreeSize)
 	}
+	// A non-zero expectedTreeSize means this exact manifest digest is already
+	// archived at this tree size: the retry is idempotent and keeps returning the
+	// archived result even after the skew window closes. Every first observation
+	// must assert a durable_at close to the witness clock so a caller cannot
+	// backdate (or future-date) it into the manifest's 15-minute quorum deadline.
+	// The check runs after verify so authenticated split views are still
+	// detected and journaled regardless of the asserted durable_at.
+	if expectedTreeSize == 0 {
+		if err := checkDurableAtSkew(input.DurableAt, r.Now().UTC()); err != nil {
+			return Verification{}, err
+		}
+	}
 	var envelope bundle
 	if err := decodeExactJCS(input.BundleBytes, &envelope); err != nil {
 		return Verification{}, err

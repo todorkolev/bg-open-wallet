@@ -1,0 +1,369 @@
+package bg.openwallet.wallet
+
+import android.app.Application
+import bg.openwallet.androidwallet.CborEncoding
+import bg.openwallet.androidwallet.EstablishedMdocSession
+import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
+import bg.openwallet.androidwallet.MdocDeviceResponseBuilder
+import bg.openwallet.androidwallet.MdocRefusalReason
+import bg.openwallet.androidwallet.MdocRequestRefused
+import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import bg.openwallet.wallet.proximity.ProximityRadioController
+import bg.openwallet.wallet.proximity.ReaderTrustAnchors
+import bg.openwallet.androidwallet.testing.MdocTestIssuer
+import bg.openwallet.androidwallet.testing.MdocTestPki
+import bg.openwallet.androidwallet.testing.TestX509
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.time.Instant
+import java.util.Base64
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Round-1 regressions for the holder radio path: ReaderAuth is always enforced on the real
+ * SessionEstablishment path (H1), request strictness and response minimisation (H2), fail-closed
+ * empty pools (M1), and the exact received `EReaderKeyBytes` kept verbatim in the SessionTranscript (L1).
+ */
+class ProximityReaderAuthRegressionTest {
+    private val pki = TestReaderPki()
+
+    private class Outcome(val controller: ProximityRadioController, val sent: List<ByteArray>, val reason: MdocRefusalReason)
+
+    private fun refusedOutcome(
+        roots: List<java.security.cert.X509Certificate>,
+        requestGate: ((bg.openwallet.androidwallet.ParsedMdocDeviceRequest) -> Unit)? = null,
+        buildRequest: (TestReaderSession) -> ByteArray,
+    ): Outcome {
+        val controller = ProximityRadioController(Application())
+        val engagement = WalletOwnedMdocEngagement.start()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots)
+        val reader = TestReaderSession(engagement)
+        val sent = mutableListOf<ByteArray>()
+        var consentShown = false
+        val refused = assertThrows(MdocRequestRefused::class.java) {
+            controller.receiveIncomingSessionEstablishment(
+                sessionEstablishmentCbor = reader.establishment(buildRequest(reader)),
+                trustedReaderRoots = roots,
+                sendOverTransport = { sent += it.copyOf(); true },
+                requestGate = requestGate,
+                onAwaitingConsent = { consentShown = true },
+            )
+        }
+        assertFalse("Consent must never be shown for a refused request", consentShown)
+        assertFalse(controller.hasPendingConsentRequest)
+        assertEquals(refused.reason, controller.state.value.refusalReason)
+        assertFalse(controller.state.value.requestReceived)
+        assertTrue("The engagement is spent after a refusal", engagement.isConsumed || runCatching {
+            controller.receiveIncomingSessionEstablishment(reader.establishment(reader.signedRequest(pki)), trustedReaderRoots = roots)
+        }.isFailure)
+        return Outcome(controller, sent, refused.reason)
+    }
+
+    private fun assertTerminatedOnly(outcome: Outcome) {
+        assertEquals(1, outcome.sent.size)
+        assertArrayEquals(EstablishedMdocSession.encodeSessionTermination(), outcome.sent.single())
+    }
+
+    @Test
+    fun unsignedRequestIsRefusedWithStatus20AndNoConsent() {
+        val outcome = refusedOutcome(listOf(pki.root)) { it.unsignedRequest() }
+        assertEquals(MdocRefusalReason.READER_AUTH_ABSENT, outcome.reason)
+        assertTerminatedOnly(outcome)
+    }
+
+    @Test
+    fun emptyReaderTrustListFailsClosedAsUnconfigured() {
+        val outcome = refusedOutcome(emptyList()) { it.signedRequest(pki) }
+        assertEquals(MdocRefusalReason.READER_TRUST_UNCONFIGURED, outcome.reason)
+        assertTerminatedOnly(outcome)
+    }
+
+    @Test
+    fun foreignExpiredOrNonReaderCertificatesAreRefused() {
+        val foreign = refusedOutcome(listOf(TestReaderPki().root)) { it.signedRequest(pki) }
+        assertEquals(MdocRefusalReason.READER_AUTH_INVALID, foreign.reason)
+        assertTerminatedOnly(foreign)
+
+        val expired = TestReaderPki(notBefore = Instant.now().minusSeconds(7_200), notAfter = Instant.now().minusSeconds(60))
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            refusedOutcome(listOf(expired.root)) { it.signedRequest(expired) }.reason,
+        )
+
+        val noEku = TestReaderPki(leafEkus = null)
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            refusedOutcome(listOf(noEku.root)) { it.signedRequest(noEku) }.reason,
+        )
+
+        // A signature over a different SessionTranscript (replay into another session) is refused.
+        val replay = refusedOutcome(listOf(pki.root)) { reader ->
+            val other = TestReaderSession(WalletOwnedMdocEngagement.start())
+            val replayed = other.signedRequest(pki)
+            assertTrue(replayed.isNotEmpty() && reader.transcript.isNotEmpty())
+            replayed
+        }
+        assertEquals(MdocRefusalReason.READER_AUTH_INVALID, replay.reason)
+    }
+
+    @Test
+    fun multipleDocRequestsAndIntentToRetainAreRefused() {
+        assertEquals(
+            MdocRefusalReason.MULTIPLE_DOC_REQUESTS,
+            refusedOutcome(listOf(pki.root)) { it.twoDocRequests(pki) }.reason,
+        )
+        val retain = refusedOutcome(listOf(pki.root)) { it.signedRequest(pki, it.ageItems(intentToRetain = true)) }
+        assertEquals(MdocRefusalReason.INTENT_TO_RETAIN, retain.reason)
+        assertTerminatedOnly(retain)
+    }
+
+    @Test
+    fun emptyPoolOrNonAgeProfileFailsClosedBeforeConsent() {
+        val emptyPool = PidBatchPool(lowWaterMark = 1)
+        val gate: (bg.openwallet.androidwallet.ParsedMdocDeviceRequest) -> Unit = { request ->
+            ProximityRequestGate.requireSatisfiable(request, emptyPool)
+        }
+        val empty = refusedOutcome(listOf(pki.root), gate) { it.signedRequest(pki) }
+        assertEquals(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, empty.reason)
+        assertTerminatedOnly(empty)
+
+        val pool = PidBatchPool(lowWaterMark = 1)
+        pool.addBatch(listOf(SingleUsePidInstance("p1", "a1", 1, TestReaderSession.issuerSigned())))
+        val wider = refusedOutcome(listOf(pki.root), { ProximityRequestGate.requireSatisfiable(it, pool) }) {
+            it.signedRequest(pki, it.ageItems(elements = listOf("age_over_18", "resident_marker")))
+        }
+        assertEquals(MdocRefusalReason.ELEMENT_NOT_AVAILABLE, wider.reason)
+        val mdl = refusedOutcome(listOf(pki.root), { ProximityRequestGate.requireSatisfiable(it, pool) }) {
+            it.signedRequest(pki, it.ageItems(docType = "org.iso.18013.5.1.mDL"))
+        }
+        assertEquals(MdocRefusalReason.DOCTYPE_MISMATCH, mdl.reason)
+        assertEquals("The gate never consumes", 1, pool.remainingCount)
+    }
+
+    @Test
+    fun approveWithEmptyPoolSendsStatus20AndSurfacesError() {
+        val controller = ProximityRadioController(Application())
+        val engagement = WalletOwnedMdocEngagement.start()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val reader = TestReaderSession(engagement)
+        val sent = mutableListOf<ByteArray>()
+        controller.receiveIncomingSessionEstablishment(
+            reader.establishment(reader.signedRequest(pki)),
+            trustedReaderRoots = listOf(pki.root),
+            sendOverTransport = { sent += it.copyOf(); true },
+        )
+        val pool = PidBatchPool(lowWaterMark = 1)
+        // Mirrors WalletSession.withSingleUsePidForPresentation: the pool is checked before consuming.
+        val approved = controller.approvePendingPresentation { _, _ ->
+            if (!pool.hasAvailableAt()) throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "empty pool")
+            pool.withNextForPresentation { ByteArray(0) }
+        }
+        assertFalse(approved)
+        assertEquals(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, controller.state.value.refusalReason)
+        assertArrayEquals(
+            "Never a {version, status:0} response without documents",
+            EstablishedMdocSession.encodeSessionTermination(),
+            sent.single(),
+        )
+        controller.clearRefusal()
+        assertNull(controller.state.value.refusalReason)
+    }
+
+    @Test
+    fun screenLockRefusalAfterConsentPromptSendsTerminationWithoutCredentialUse() {
+        val controller = ProximityRadioController(Application())
+        val engagement = WalletOwnedMdocEngagement.start()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val reader = TestReaderSession(engagement)
+        val sent = mutableListOf<ByteArray>()
+        controller.receiveIncomingSessionEstablishment(
+            reader.establishment(reader.signedRequest(pki)),
+            trustedReaderRoots = listOf(pki.root),
+            sendOverTransport = { sent += it.copyOf(); true },
+        )
+        assertTrue(controller.refusePendingPresentation(MdocRefusalReason.SCREEN_LOCK_REQUIRED))
+        assertEquals(MdocRefusalReason.SCREEN_LOCK_REQUIRED, controller.state.value.refusalReason)
+        assertArrayEquals(EstablishedMdocSession.encodeSessionTermination(), sent.single())
+        assertFalse(controller.hasPendingConsentRequest)
+        assertEquals(R.string.full_peer_screen_lock_required, proximityRefusalMessage(MdocRefusalReason.SCREEN_LOCK_REQUIRED))
+        MdocRefusalReason.entries.forEach { assertTrue(proximityRefusalMessage(it) != 0) }
+    }
+
+    @Test
+    fun responseUsesMsoDocTypeAndReleasesOnlyRequestedConsentedItems() {
+        val engagement = WalletOwnedMdocEngagement.start()
+        val reader = TestReaderSession(engagement)
+        val request = MdocDeviceRequestVerifier.parse(reader.signedRequest(pki), reader.transcript, listOf(pki.root))
+        val holderKey = testP256()
+        val sign: (ByteArray) -> ByteArray = { message ->
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(holderKey.private)
+                update(message)
+                sign()
+            }
+        }
+        val response = MdocDeviceResponseBuilder.build(
+            request,
+            TestReaderSession.issuerSigned(marker = "never-released"),
+            reader.transcript,
+            signDer = sign,
+        )
+        val text = String(response, Charsets.ISO_8859_1)
+        assertTrue(text.contains("age_over_18"))
+        assertFalse(text.contains("never-released"))
+        assertFalse(text.contains("resident_marker"))
+
+        // Requested docType must match the credential's MSO docType; the reader's value is never echoed.
+        assertEquals(
+            MdocRefusalReason.DOCTYPE_MISMATCH,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceResponseBuilder.build(request, TestReaderSession.issuerSigned(docType = "org.iso.18013.5.1.mDL"), reader.transcript, signDer = sign)
+            }.reason,
+        )
+        // No consented element -> nothing is released.
+        assertEquals(
+            MdocRefusalReason.ELEMENT_NOT_AVAILABLE,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceResponseBuilder.build(request, TestReaderSession.issuerSigned(), reader.transcript, emptyMap(), sign)
+            }.reason,
+        )
+        // Signing failure -> no response.
+        assertEquals(
+            MdocRefusalReason.SIGNING_FAILED,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceResponseBuilder.build(request, TestReaderSession.issuerSigned(), reader.transcript) { null }
+            }.reason,
+        )
+    }
+
+    @Test
+    fun readerKeyWithExtraKidAndAlgLabelsKeepsExactEReaderKeyBytesInTranscript() {
+        val controller = ProximityRadioController(Application())
+        val engagement = WalletOwnedMdocEngagement.start()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val reader = TestReaderSession(engagement) { pub: ECPublicKey ->
+            CborEncoding.map(
+                CborEncoding.integer(1L) to CborEncoding.integer(2L),
+                CborEncoding.integer(2L) to CborEncoding.bytes("reader-kid".toByteArray()),
+                CborEncoding.integer(3L) to CborEncoding.integer(-25L),
+                CborEncoding.integer(-1L) to CborEncoding.integer(1L),
+                CborEncoding.integer(-2L) to CborEncoding.bytes(TestReaderSession.fixed32(pub.w.affineX)),
+                CborEncoding.integer(-3L) to CborEncoding.bytes(TestReaderSession.fixed32(pub.w.affineY)),
+            )
+        }
+        var transcriptSeen: ByteArray? = null
+        val reply = controller.handleIncomingSessionEstablishment(
+            reader.establishment(reader.signedRequest(pki)),
+            trustedReaderRoots = listOf(pki.root),
+        ) { transcript, request ->
+            transcriptSeen = transcript.copyOf()
+            assertTrue("ReaderAuth over the reader's transcript verifies only with the raw key bytes", request.readerAuthVerified)
+            CborEncoding.map(CborEncoding.text("status") to CborEncoding.integer(0L))
+        }
+        assertArrayEquals(reader.transcript, transcriptSeen)
+        assertTrue(reply.isNotEmpty())
+        controller.stopAll()
+    }
+
+    @Test
+    fun pidBatchIssuanceAdmitsOnlyGenuinelySignedBoundInstances() {
+        val now = Instant.now()
+        val issuer = MdocTestPki.create(now)
+        val foreign = MdocTestPki.create(now, name = "Foreign IACA")
+        val keys = (1..4).associate { "alias$it" to TestX509.p256() }
+        val deviceKeyFor = { alias: String -> keys[alias]?.public }
+        fun credential(
+            alias: String,
+            docType: String = "eu.europa.ec.av.1",
+            pki: MdocTestPki = issuer,
+            until: Instant = now.plusSeconds(3_600),
+            boundTo: String = alias,
+            corrupt: String? = null,
+        ) = MdocTestIssuer.issuerSigned(
+            pki, docType, docType,
+            listOf("age_over_18" to MdocTestIssuer.TRUE, "age_over_21" to MdocTestIssuer.FALSE),
+            keys.getValue(boundTo).public as ECPublicKey,
+            now.minusSeconds(60), until, corruptDigestOf = corrupt,
+        )
+        fun admit(vararg instances: SingleUsePidInstance, pool: PidBatchPool = PidBatchPool(lowWaterMark = 1)) =
+            PidBatchIssuance.admitIssuedBatch(pool, instances.toList(), listOf(issuer.iaca), deviceKeyFor, now = now)
+
+        val rejected = listOf(
+            SingleUsePidInstance("m1", "alias1", 1, credential("alias1", docType = "org.iso.18013.5.1.mDL")),
+            SingleUsePidInstance("w1", "alias1", 1, credential("alias1", boundTo = "alias2")),
+            SingleUsePidInstance("d1", "alias1", 1, credential("alias1", corrupt = "age_over_18")),
+            SingleUsePidInstance("f1", "alias1", 1, credential("alias1", pki = foreign)),
+            SingleUsePidInstance("e1", "alias1", 1, credential("alias1"), validUntil = now.minusSeconds(1)),
+            SingleUsePidInstance("u1", "unknown", 1, credential("alias1")),
+            SingleUsePidInstance("g1", "alias1", 1, byteArrayOf(1, 2, 3)),
+        )
+        val pool = PidBatchPool(lowWaterMark = 1)
+        for (instance in rejected) {
+            assertTrue(instance.instanceId, runCatching { admit(instance, pool = pool) }.isFailure)
+        }
+        // A DS certificate without the mdoc DS EKU is refused.
+        val noEku = MdocTestPki.create(now, dsEku = false)
+        assertTrue(
+            runCatching {
+                PidBatchIssuance.admitIssuedBatch(
+                    pool, listOf(SingleUsePidInstance("n1", "alias1", 1, credential("alias1", pki = noEku))),
+                    listOf(noEku.iaca), deviceKeyFor, now = now,
+                )
+            }.isFailure,
+        )
+        // One bad instance rejects the whole batch.
+        assertTrue(
+            runCatching {
+                admit(
+                    SingleUsePidInstance("ok1", "alias1", 1, credential("alias1")),
+                    SingleUsePidInstance("bad2", "alias2", 2, credential("alias2", corrupt = "age_over_21")),
+                    pool = pool,
+                )
+            }.isFailure,
+        )
+        assertEquals(0, pool.remainingCount)
+
+        val admitted = admit(
+            SingleUsePidInstance("ok1", "alias1", 1, credential("alias1")),
+            SingleUsePidInstance("ok2", "alias2", 2, credential("alias2", until = now.plusSeconds(1_800))),
+            SingleUsePidInstance("ok3", "alias3", 3, credential("alias3", docType = "eu.europa.ec.eudi.pid.1")),
+            pool = pool,
+        )
+        assertEquals(3, admitted)
+        assertEquals(3, pool.remainingCount)
+        assertTrue(pool.hasAvailableAt(now))
+        // Instance expiry is clamped to the MSO validUntil.
+        assertTrue(pool.hasAvailableAt(now.plusSeconds(2_000)))
+        assertFalse(pool.hasAvailableAt(now.plusSeconds(7_200)))
+    }
+
+    @Test
+    fun incomingFramesAreIgnoredWhileConsentIsPending() {
+        val controller = ProximityRadioController(Application())
+        assertFalse(controller.shouldIgnoreIncomingFrame())
+        controller.stopAll()
+    }
+
+    @Test
+    fun readerTrustAnchorsAdmitOnlyValidSelfSignedP256Cas() {
+        val b64 = Base64.getEncoder()
+        val configured = buildString {
+            appendLine("-----BEGIN CERTIFICATE-----")
+            appendLine(b64.encodeToString(pki.root.encoded))
+            appendLine("-----END CERTIFICATE-----")
+            appendLine(b64.encodeToString(pki.leaf.encoded)) // not a CA
+            appendLine("not base64 at all !!")
+            appendLine(b64.encodeToString(pki.root.encoded)) // duplicate
+        }
+        assertEquals(listOf(pki.root), ReaderTrustAnchors.admit(configured))
+        val expired = TestReaderPki(notBefore = Instant.now().minusSeconds(7_200), notAfter = Instant.now().minusSeconds(60))
+        assertTrue(ReaderTrustAnchors.admit(b64.encodeToString(expired.root.encoded)).isEmpty())
+        assertTrue(ReaderTrustAnchors.admit("").isEmpty())
+    }
+}

@@ -111,7 +111,12 @@ class StatusLifecycleAcknowledgement internal constructor(
     private val storedMac = mac.copyOf()
     val mac: ByteArray get() = storedMac.copyOf()
 }
-data class DueAssociation(val association: LifecycleAssociation, val deadline: Instant)
+data class DueAssociation(
+    val association: LifecycleAssociation,
+    val deadline: Instant,
+    /** Transient UNVERIFIABLE reads since the last verified check; drives the retry backoff. */
+    val consecutiveFailures: Int = 0,
+)
 
 data class SigningInterval(val logicalKeyId: String, val notBefore: Instant, val notAfter: Instant)
 data class TombstoneCoverage(

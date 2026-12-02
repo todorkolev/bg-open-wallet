@@ -22,14 +22,21 @@ All production HSM appliances MUST hold active **FIPS 140-3 Level 3** and/or **C
 
 No single operator, administrator, or automated pipeline may unilaterally initialize a partition, export a backup cloning key, generate a root/CA signing key, or alter HSM policy.
 
+The quorum mechanism depends on the HSM family. The `quorum_policy` values in `hsm-slots.yaml` are the M-of-N thresholds; how they are enforced differs:
+
+| HSM family | Security-officer quorum (`security_officer`) | Key-custodian quorum (`crypto_officer`) |
+| --- | --- | --- |
+| **AWS CloudHSM v2** (default) | **Quorum authentication (M of N)** on the cluster's **Crypto Officer (CO / admin)** users, configured with the CloudHSM CLI (`quorum token-sign set-quorum-value`), each CO holding its own registered token-signing key pair. Covers user management (create/delete/change CU), cluster-wide policy and the activation/admin operations. There are no PED keys or smartcards. | Each key is owned by exactly one dedicated **Crypto User (CU)** per key domain. Ceremony keys are generated with the CloudHSM CLI key **management** quorum (`--manage-key-quorum-value`), so changing, sharing or deleting the key needs M-of-N token-signed approvals from registered custodians; signing at runtime by the owning CU needs no quorum. CU passwords are generated and recorded under dual control. |
+| **Partitioned appliances** (Thales Luna / Utimaco / Entrust nShield) | Vendor M-of-N physical credentials (Luna PED keys, Utimaco smartcards, nShield ACS cards), **3-of-5** | Partition Crypto Officer M-of-N credentials (**2-of-4** for issuance/status/transparency keys, **3-of-5** for trust and CA roots) |
+
 | Role | Quorum | Scope |
 | --- | --- | --- |
-| Security Officers (SO / HSM Admin) | **3-of-5** smartcards / PED keys | HSM appliance initialization, cloning domain binding, partition creation, firmware verification, zeroization |
-| Crypto Officers (CO) — Issuance, Status & Transparency | **2-of-4** smartcards / PED keys | Key generation & rotation for `pid-issuer`, `mdl-ehic-issuer`, `wua-ka-signer`, `status-list-signer`, `transparency-log`, `witness-cosigner` |
-| Crypto Officers (CO) — Trust & CA Roots | **3-of-5** smartcards / PED keys | Key generation, CSR signing, and rotation for `trust-lote-signer`, `rp-access-ca`, `rp-registration-ca` |
+| Security Officers (CloudHSM CO quorum / appliance SO) | **3-of-5** | Cluster/appliance initialization and activation, user (CU) management, cloning-domain binding (appliances), partition creation (appliances), firmware verification, zeroization |
+| Key custodians — Issuance, Status & Transparency | **2-of-4** | Key generation & rotation for `pid-issuer`, `mdl-ehic-issuer`, `wua-ka-signer`, `status-list-signer`, `transparency-log`, `witness-cosigner` |
+| Key custodians — Trust & CA Roots | **3-of-5** | Key generation, CSR signing, and rotation for `trust-lote-signer`, `rp-access-ca`, `rp-registration-ca` |
 | Independent Witness & Auditor | **2** named witnesses | Ceremony script verification, hash attestation, tamper-evident bag sealing |
 
-All quorum shares MUST be stored in physically separate Class-3 safes across at least two geographically distinct Bulgarian sovereign facilities, sealed in serialized tamper-evident envelopes.
+All quorum credentials (CloudHSM CO token-signing private keys and password shares, or appliance PED keys/smartcards) MUST be stored in physically separate Class-3 safes across at least two geographically distinct Bulgarian sovereign facilities, sealed in serialized tamper-evident envelopes.
 
 ---
 
@@ -40,11 +47,18 @@ All quorum shares MUST be stored in physically separate Class-3 safes across at 
    - Confirm ceremony room network isolation and dual-camera/written audit logging.
    - Verify the ceremony script hash and slot manifest (`hsm-slots.yaml`) with both witnesses.
 2. **Cluster & Partition Initialization**:
-   - **AWS CloudHSM v2 two-step bootstrap**: Apply Terraform initially with `hsm_node_count = 1` (required by AWS CloudHSM v2 for an uninitialized cluster), retrieve and sign the cluster CSR with the sovereign root ceremony CA, initialize and activate the cluster, and then raise `hsm_node_count` to `>= 2` (2 or 3 across AZs) and re-apply Terraform before entering production traffic.
-   - **On-premises sovereign HSM**: Initialize primary and standby HSM appliances in FIPS-approved mode with the **3-of-5** SO quorum and bind the hardware cloning domain using split-knowledge domain keys.
-   - Provision the 9 isolated PKCS#11 partitions declared in `hsm-slots.yaml` (slots `0..8`).
+   - **AWS CloudHSM v2 two-step bootstrap** (two independent clusters, main and witness):
+     1. Apply Terraform with `hsm_node_count = 1`, `witness_hsm_node_count = 1` and `allow_single_hsm_bootstrap = true`. An uninitialized CloudHSM v2 cluster accepts exactly one HSM, and the production guard in `variables.tf` refuses a single-HSM main **or** witness cluster unless that opt-in is set.
+     2. For EACH cluster, download the cluster CSR (`aws cloudhsmv2 describe-clusters` → `Certificates.ClusterCsr`), verify the AWS and manufacturer hardware attestation chain, sign the CSR with the sovereign root ceremony CA, and run `aws cloudhsmv2 initialize-cluster` with the signed certificate and trust anchor.
+     3. Activate each cluster with the CloudHSM CLI (`cluster activate`), which sets the initial admin (CO) password; register each CO's token-signing key and set the CO quorum value (3-of-5). The witness cluster gets its own CO set, which never overlaps with the main cluster's CO set.
+     4. Create the per-service Crypto Users (one per key domain, see below) under quorum.
+     5. Set backup retention out-of-band on both clusters (see section 4).
+     6. Raise `hsm_node_count` (main) and `witness_hsm_node_count` (witness) to `>= 2` (2 or 3, spread across AZs), set `allow_single_hsm_bootstrap = false`, and re-apply Terraform before any production traffic. `witness_hsm_node_count` scales ONLY the independent witness cluster (`aws_cloudhsm_v2_hsm.witness_nodes`), and its HSMs are placed starting one subnet/AZ offset from the main cluster's nodes.
+   - **AWS CloudHSM v2 slot model**: a cluster exposes exactly one PKCS#11 slot, so every rendered SunPKCS11 configuration uses `slotListIndex = 0`. The nine logical keys of `hsm-slots.yaml` are isolated by creating one **Crypto User (CU) per service** (`cloudhsm_crypto_users`, exactly one CU per key domain), generating each key as its owning CU, and never sharing keys between CUs (`rp-registry` owns both RP CA keys with its single CU). Each service's PIN Secret (`<release>-<service>-hsm-pin`) holds only its own `<cu>:<password>`. The `witness-cosigner` key and `bgow-cu-witness-service` exist ONLY on the independent witness cluster (`hsm_cluster: witness`), which has separate CO credentials, cluster CA, security group and backups, so a compromise of the main cluster cannot forge witness cosignatures.
+   - **On-premises sovereign HSM** (partitioned appliances only): Initialize primary and standby HSM appliances in FIPS-approved mode with the vendor **3-of-5** SO credentials and bind the hardware cloning domain using split-knowledge domain keys.
+   - **Partitioned HSMs** (Luna/Utimaco/Entrust): provision the 9 isolated PKCS#11 partitions declared in `hsm-slots.yaml` (`slot_index` `0..8`, used directly as `slotListIndex`). **CloudHSM**: create the per-service CUs instead (`slot_index` is then only a manifest ordinal).
 3. **Non-Extractable Key Generation**:
-   - Generate all ECDSA signing keypairs **inside the HSM hardware boundary** via `CKM_EC_KEY_PAIR_GEN`.
+   - Generate all ECDSA signing keypairs **inside the HSM hardware boundary** via `CKM_EC_KEY_PAIR_GEN` using the ceremony tooling only. Runtime service configurations (`pkcs11-production.cfg.tmpl`, the Helm `hsm-configmap.yaml`) deliberately do not enable `CKM_EC_KEY_PAIR_GEN`.
    - Enforce mandatory PKCS#11 attributes on every private key object:
      - `CKA_TOKEN = true`
      - `CKA_PRIVATE = true`
@@ -64,11 +78,23 @@ All quorum shares MUST be stored in physically separate Class-3 safes across at 
 ## 4. Encrypted Backup, Disaster Recovery & Key Rotation
 
 - **Hardware-to-Hardware Encrypted Backup**:
-  - Partition backups MUST be performed strictly via the HSM vendor's hardware cloning protocol onto FIPS 140-3 Level 3 backup HSM tokens (or AWS CloudHSM automated encrypted cluster backups with 90-day retention) under **3-of-5** SO quorum.
+  - Partitioned appliances: backups MUST be performed strictly via the HSM vendor's hardware cloning protocol onto FIPS 140-3 Level 3 backup HSM tokens under **3-of-5** SO quorum.
+  - AWS CloudHSM v2: the service takes automatic encrypted cluster backups (encrypted under keys that never leave the HSM hardware). **Terraform does NOT set the retention**: the `aws_cloudhsm_v2_cluster` resource of the pinned `hashicorp/aws` provider has no backup-retention argument, so retention is set out-of-band, under dual control, on BOTH clusters immediately after creation and verified at every audit:
+
+    ```sh
+    aws cloudhsmv2 modify-cluster --cluster-id <hsm_cluster_id> \
+      --backup-retention-policy Type=DAYS,Value=90
+    aws cloudhsmv2 modify-cluster --cluster-id <witness_hsm_cluster_id> \
+      --backup-retention-policy Type=DAYS,Value=90
+    aws cloudhsmv2 describe-clusters --filters clusterIds=<id> \
+      --query 'Clusters[].BackupRetentionPolicy'
+    ```
+
+    The cluster IDs are the Terraform outputs `hsm_cluster_id` and `witness_hsm_cluster_id`. Record the command transcript in the ceremony evidence archive.
   - Plaintext key export (`CKA_EXTRACTABLE = true`) is permanently disabled at the HSM policy level.
   - Backup HSM tokens are stored offline in geographically separated sovereign vaults (minimum 250 km separation) and tested semi-annually in an isolated DR rehearsal cluster.
 - **High Availability & Failover**:
-  - After initial cluster activation (`hsm_node_count = 1`), production clusters MUST run a minimum of **2 active HSM appliances** across distinct Availability Zones (`hsm_node_count >= 2` in Terraform).
+  - After initial cluster activation (`hsm_node_count = 1`, `witness_hsm_node_count = 1`, `allow_single_hsm_bootstrap = true`), production clusters MUST run a minimum of **2 active HSM appliances** across distinct Availability Zones in BOTH clusters (`hsm_node_count >= 2` and `witness_hsm_node_count >= 2`, `allow_single_hsm_bootstrap = false`).
   - SunPKCS11 client pods connect over mTLS (TCP `2223-2225` for AWS CloudHSM v2; TCP `1792` for on-prem Thales Luna) using per-service rendered ConfigMaps (`templates/hsm-configmap.yaml`) with automatic session failover and zero single-node dependency.
 - **Scheduled & Emergency Key Rotation**:
   - Routine rotation occurs at least 30 days prior to the `rotation_period_days` window in `hsm-slots.yaml` using overlapping publish-before-sign validity windows.

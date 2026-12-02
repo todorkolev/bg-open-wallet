@@ -79,14 +79,19 @@ internal class PeerFlowState {
     var uri by mutableStateOf<String?>(null)
     var engagement by mutableStateOf<WalletOwnedMdocEngagement?>(null)
     var pendingIncomingRequest by mutableStateOf<ParsedMdocDeviceRequest?>(null)
+    var refusal by mutableStateOf<bg.openwallet.androidwallet.MdocRefusalReason?>(null)
     var scannedEngagement by mutableStateOf<ParsedEngagementUri?>(null)
     var verifier by mutableStateOf(false)
     var result by mutableStateOf<Boolean?>(null)
+    /** Engagement channel: QR by default; NFC static handover (HCE) is armed only when chosen. */
+    var engagementMode by mutableStateOf(bg.openwallet.wallet.proximity.EngagementMode.QR)
 
     fun reset() {
+        engagementMode = bg.openwallet.wallet.proximity.EngagementMode.QR
         uri = null
         engagement = null
         pendingIncomingRequest = null
+        refusal = null
         scannedEngagement = null
         verifier = false
         result = null

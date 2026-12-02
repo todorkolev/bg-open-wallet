@@ -1,0 +1,26 @@
+{{- /*
+Workload Namespace with PodSecurity Admission labels (restricted enforced in production by
+validateGlobal). Install without --create-namespace; pre-create and annotate the namespace
+for Helm adoption on first install (README.md "Namespace and PodSecurity Admission").
+*/ -}}
+{{- if and .Values.global.namespace .Values.global.namespace.create }}
+{{- $psa := .Values.global.podSecurity | default dict }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  labels:
+    kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    app.kubernetes.io/part-of: bg-open-wallet
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    bgow.eudi.bg/environment: {{ .Values.global.environment | quote }}
+    pod-security.kubernetes.io/enforce: {{ required "global.podSecurity.enforce is required" $psa.enforce | quote }}
+    pod-security.kubernetes.io/enforce-version: {{ $psa.enforceVersion | default "latest" | quote }}
+    pod-security.kubernetes.io/audit: {{ required "global.podSecurity.audit is required" $psa.audit | quote }}
+    pod-security.kubernetes.io/audit-version: {{ $psa.auditVersion | default "latest" | quote }}
+    pod-security.kubernetes.io/warn: {{ required "global.podSecurity.warn is required" $psa.warn | quote }}
+    pod-security.kubernetes.io/warn-version: {{ $psa.warnVersion | default "latest" | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+{{- end }}

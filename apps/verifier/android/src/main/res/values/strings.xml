@@ -48,6 +48,22 @@
     <string name="refusal_wrong_key">Ключът за удостоверяване не съответства на регистрирания сертификат.</string>
     <string name="refusal_invalid">Удостоверяването на проверяващия е невалидно.</string>
     <string name="refusal_exchange">Обменът не завърши успешно.</string>
+    <string name="refusal_trust_unconfigured">Няма настроен списък с доверени издатели (IACA). Проверката е отказана.</string>
+    <string name="refusal_holder_declined">Притежателят отказа да сподели данни. Проверката е прекратена.</string>
+    <string name="refusal_revoked">Удостоверението е отменено или спряно според списъка за статус.</string>
+    <string name="setup_title">Доверие и четец</string>
+    <string name="setup_trust_loaded">Списък с доверени издатели №%1$d, валиден до %2$s.</string>
+    <string name="setup_trust_missing">Няма зареден подписан списък с доверени издатели.</string>
+    <string name="setup_reader_ready">Сертификатът на четеца е валиден до %1$s.</string>
+    <string name="setup_reader_missing">Четецът няма издаден сертификат.</string>
+    <string name="setup_import_trust">Зареди подписан списък с издатели</string>
+    <string name="setup_export_request">Запиши заявка за сертификат на четеца</string>
+    <string name="setup_import_reader">Зареди издаден сертификат на четеца</string>
+    <string name="setup_trust_imported">Списъкът с доверени издатели е проверен и зареден.</string>
+    <string name="setup_trust_rejected">Списъкът с доверени издатели е отхвърлен.</string>
+    <string name="setup_request_exported">Заявката за сертификат е записана.</string>
+    <string name="setup_reader_imported">Сертификатът на четеца е проверен и зареден.</string>
+    <string name="setup_reader_rejected">Сертификатът на четеца е отхвърлен.</string>
     <string name="erasure">Данните от обмена са изтрити</string>
     <string name="erasure_failed">Изтриването на данните от обмена не е потвърдено</string>
     <string name="new_check">Нова проверка</string>
@@ -62,4 +78,11 @@
     <string name="radio_status_connected">Установена е BLE GATT връзка с портфейла</string>
     <string name="radio_status_permission_required">Разрешете достъп до Bluetooth и камера за сканиране</string>
     <string name="radio_status_unavailable">NFC или Bluetooth радиото не е налично на това устройство</string>
+    <string name="refusal_status_unknown">Статусът на удостоверението не може да бъде потвърден. Проверката е отказана.</string>
+    <string name="profile_age_attestation">Удостоверение за възраст</string>
+    <string name="profile_pid">Лични данни (PID)</string>
+    <string name="radio_camera_scanning">Камерата търси QR кода на портфейла…</string>
+    <string name="radio_camera_permission">Разрешете достъп до камерата, за да прочетете QR кода</string>
+    <string name="radio_camera_unavailable">Камерата не е налична</string>
+    <string name="radio_handover_detected">Портфейлът е открит, установява се сесия…</string>
 </resources>

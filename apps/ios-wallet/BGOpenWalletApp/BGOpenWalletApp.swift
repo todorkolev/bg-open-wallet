@@ -2,6 +2,14 @@ import IOSWalletCore
 import SwiftUI
 import UIKit
 
+/// The app target is the only place where the Release `PRODUCTION_BUILD` condition is defined;
+/// the IOSWalletCore package receives the boundary as an explicit runtime value.
+#if PRODUCTION_BUILD
+let walletAllowsDemoMode = false
+#else
+let walletAllowsDemoMode = true
+#endif
+
 @main
 struct BGOpenWalletApp: App {
     @Environment(\.scenePhase) private var scenePhase
@@ -83,12 +91,25 @@ struct BGOpenWalletApp: App {
             sessionKeys = SecureEnclaveOperationFacade.physicalKeys
             #endif
             let transport = PinnedWalletTransport(trustStore: try liveTrustStore())
+            let pidPool = try PidBatchPool(
+                persistence: WalletPlatformPidBatchPoolStore(storage: storage),
+                onDestroyKeyAlias: { alias in
+                    try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
+                }
+            )
+            let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
             let live = LiveWalletHTTPGateway(
                 transport: transport, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
                 recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport),
                 fullSelfCareEnabled: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveFullSelfCare") as? String == "YES",
-                sessionKeys: sessionKeys
+                sessionKeys: sessionKeys,
+                credentialAuthorizer: LiveWalletCredentialAuthorizer(
+                    keys: SecureEnclaveOperationFacade.credentialKeys,
+                    runID: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveRunID") as? String ?? ""),
+                credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
+                pidBatchPool: pidPool,
+                issuerTrustRoots: issuerRoots
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live
@@ -103,16 +124,29 @@ struct BGOpenWalletApp: App {
             #endif
             enrollmentKeys = keys
             #endif
-            let pidPool = try PidBatchPool(
-                persistence: WalletPlatformPidBatchPoolStore(storage: storage),
-                onDestroyKeyAlias: { alias in
-                    try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
-                }
-            )
             liveEnrollmentKeys = liveKeys
-            model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool)
+            model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool,
+                                    readerTrustRoots: readerTrustRoots(),
+                                    issuerTrustRoots: issuerRoots,
+                                    pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
+                                    allowsDemoMode: walletAllowsDemoMode)
             loadFailed = false
         } catch { loadFailed = true }
+    }
+
+    /// Proximity ReaderAuth trust anchors: comma-separated base64 DER roots. Missing or malformed
+    /// entries yield an empty list, so every nearby request is refused as "not configured".
+    private func readerTrustRoots() -> [Data] { derRoots(infoKey: "BGOWReaderRootsDERBase64") }
+
+    /// Comma-separated base64 DER roots from Info.plist; any malformed entry yields no roots at all.
+    private func derRoots(infoKey: String) -> [Data] {
+        guard let encoded = Bundle.main.object(forInfoDictionaryKey: infoKey) as? String else { return [] }
+        let roots = encoded.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let decoded = roots.compactMap { entry -> Data? in
+            guard let der = Data(base64Encoded: entry), der.base64EncodedString() == entry else { return nil }
+            return der
+        }
+        return decoded.count == roots.count ? decoded : []
     }
 
     private func liveTrustStore() throws -> LiveTrustStore {
@@ -121,12 +155,17 @@ struct BGOpenWalletApp: App {
             #if PRODUCTION_BUILD
             throw LiveWalletError.trustRequired
             #else
-            return try LiveTrustStore()
+            return try LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode)
             #endif
         }
         guard let der = Data(base64Encoded: encoded), der.base64EncodedString() == encoded
         else { throw LiveWalletError.trustRequired }
-        return try LiveTrustStore(pinnedRootDER: der)
+        // Service domains come from the build configuration (BGOW_SERVICE_DOMAIN); a production
+        // build refuses reserved test domains, so a mismatch fails closed at the trust allowlist.
+        let domains = try LiveServiceDomains(
+            base: Bundle.main.object(forInfoDictionaryKey: LiveServiceDomains.infoPlistKey) as? String,
+            allowsSyntheticDomains: walletAllowsDemoMode)
+        return try LiveTrustStore(pinnedRootDER: der, domains: domains)
     }
 
     private func liveCatalogue(storage: WalletPlatformStorage) -> CatalogueAdmission? {

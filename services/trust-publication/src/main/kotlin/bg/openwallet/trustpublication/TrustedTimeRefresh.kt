@@ -1,6 +1,7 @@
 package bg.openwallet.trustpublication
 
 import tools.jackson.databind.node.ObjectNode
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.security.PublicKey
 import java.security.SecureRandom
@@ -17,31 +18,51 @@ class TrustedTimeRefreshService(
     private val clock: Clock,
     private val maxActiveChallenges: Int = 4096,
     private val maxActiveChallengesPerSource: Int = 64,
+    /** A-M3: budget shared by every /64 inside one IPv6 /56 (a typical residential delegation). */
+    private val maxActiveChallengesPerIpv6Slash56: Int = (maxActiveChallengesPerSource * 4).coerceAtMost(maxActiveChallenges),
+    /** A-M3: budget shared by every /64 inside one IPv6 /48 (a typical site delegation). */
+    private val maxActiveChallengesPerIpv6Slash48: Int = (maxActiveChallengesPerSource * 16).coerceAtMost(maxActiveChallenges),
 ) {
-    private data class AcceptedChallenge(val value: String, val source: InetAddress?, val expiresAt: Instant)
+    private data class AcceptedChallenge(val value: String, val sourceBuckets: List<String?>, val expiresAt: Instant)
 
     private val usedChallenges = mutableSetOf<String>()
     private val expirations = PriorityQueue(compareBy(AcceptedChallenge::expiresAt))
-    private val activeBySource = mutableMapOf<InetAddress?, Int>()
+    private val activeBySource = mutableMapOf<String?, Int>()
 
     init {
         require(signer.logicalKeyId == profile.refreshLogicalKeyId && signer.keyVersionId.startsWith("${profile.refreshLogicalKeyId}."))
         require(maxActiveChallengesPerSource in 1 until maxActiveChallenges)
+        require(maxActiveChallengesPerIpv6Slash56 in maxActiveChallengesPerSource..maxActiveChallenges)
+        require(maxActiveChallengesPerIpv6Slash48 in maxActiveChallengesPerIpv6Slash56..maxActiveChallenges)
     }
+
+    private fun budgetFor(bucket: String?): Int = when {
+        bucket?.startsWith("v6/56:") == true -> maxActiveChallengesPerIpv6Slash56
+        bucket?.startsWith("v6/48:") == true -> maxActiveChallengesPerIpv6Slash48
+        else -> maxActiveChallengesPerSource
+    }
+
+    private fun anyBucketSaturated(buckets: List<String?>): Boolean =
+        buckets.any { activeBySource.getOrDefault(it, 0) >= budgetFor(it) }
 
     @Synchronized fun refresh(rawRequest: ByteArray, source: InetAddress? = null): ExactBytes {
         anchors.requirePrivateSigningAllowed()
         val now = clock.instant()
         if (now < context.runStart || now >= context.teardown) reject(RefusalCode.FINALIZED)
         evictExpired(now)
+        // Per-source-bucket admission is enforced before any parsing; global capacity is enforced after
+        // the replay check. Both are enforced before any anchor lookup or signing work. IPv6 sources are
+        // bucketed hierarchically by /64, /56 and /48 so neither rotating addresses inside one /64 nor
+        // rotating /64s inside one /56 or /48 delegation can exhaust the global challenge cap.
+        val buckets = refreshSourceBuckets(source)
+        if (anyBucketSaturated(buckets)) reject(RefusalCode.REFRESH_CAPACITY)
         val request = parseExactObject(rawRequest, setOf("profile_id", "run_id", "client_challenge"))
         if (!rawRequest.contentEquals(Jcs.encode(request)) || request.text("profile_id") != context.profileId ||
             request.text("run_id") != context.runId) reject(RefusalCode.WRONG_BODY)
         val challenge = request.text("client_challenge")
         if (decodeB64(challenge).size != profile.challengeOctets) reject(RefusalCode.WRONG_BODY)
         if (challenge in usedChallenges) reject(RefusalCode.REFRESH_REPLAY)
-        val active = activeBySource.getOrDefault(source, 0)
-        if (usedChallenges.size >= maxActiveChallenges || active >= maxActiveChallengesPerSource) {
+        if (usedChallenges.size >= maxActiveChallenges || anyBucketSaturated(buckets)) {
             reject(RefusalCode.REFRESH_CAPACITY)
         }
         val head = anchors.current()
@@ -55,8 +76,8 @@ class TrustedTimeRefreshService(
         val compact = sign(payload)
         if (compact.bytes().size > profile.refreshResponseMaximumBytes) reject(RefusalCode.SIGNER_UNAVAILABLE)
         usedChallenges += challenge
-        expirations.add(AcceptedChallenge(challenge, source, expiresAt))
-        activeBySource[source] = active + 1
+        expirations.add(AcceptedChallenge(challenge, buckets, expiresAt))
+        buckets.forEach { activeBySource[it] = activeBySource.getOrDefault(it, 0) + 1 }
         return compact
     }
 
@@ -64,8 +85,10 @@ class TrustedTimeRefreshService(
         while (expirations.peek()?.let { it.expiresAt <= now } == true) {
             val entry = expirations.remove()
             usedChallenges.remove(entry.value)
-            val active = activeBySource.getValue(entry.source)
-            if (active == 1) activeBySource.remove(entry.source) else activeBySource[entry.source] = active - 1
+            for (bucket in entry.sourceBuckets) {
+                val active = activeBySource.getValue(bucket)
+                if (active == 1) activeBySource.remove(bucket) else activeBySource[bucket] = active - 1
+            }
         }
     }
 
@@ -82,6 +105,35 @@ class TrustedTimeRefreshService(
 }
 
 private const val DEFAULT_MAX_ACCEPTED_CHALLENGES = 4096
+
+/**
+ * Admission bucket for a refresh source: IPv4 (and IPv4-mapped IPv6) addresses are bucketed per
+ * address; native IPv6 addresses are bucketed by their /64 prefix, since a single subscriber or
+ * host typically controls an entire /64 and can rotate addresses within it freely.
+ */
+internal fun refreshSourceBucket(source: InetAddress?): String? {
+    if (source == null) return null
+    val bytes = source.address
+    if (source is Inet6Address && bytes.size == 16) {
+        val v4Mapped = (0..9).all { bytes[it] == 0.toByte() } && bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+        if (v4Mapped) {
+            return "v4:" + (12..15).joinToString(".") { (bytes[it].toInt() and 0xFF).toString() }
+        }
+        return "v6/64:" + (0 until 8).joinToString("") { "%02x".format(bytes[it].toInt() and 0xFF) }
+    }
+    return "v4:" + bytes.joinToString(".") { (it.toInt() and 0xFF).toString() }
+}
+
+/**
+ * All admission buckets a refresh source is charged against: the [refreshSourceBucket] (per IPv4
+ * address or IPv6 /64) plus, for native IPv6, the enclosing /56 and /48 prefixes.
+ */
+internal fun refreshSourceBuckets(source: InetAddress?): List<String?> {
+    val primary = refreshSourceBucket(source)
+    if (primary == null || !primary.startsWith("v6/64:")) return listOf(primary)
+    val hex = primary.removePrefix("v6/64:")
+    return listOf(primary, "v6/56:" + hex.take(14), "v6/48:" + hex.take(12))
+}
 
 class TrustedTimeConsumer(
     private val profile: CanonicalTrustProfile,

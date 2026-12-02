@@ -1,19 +1,55 @@
+# Bulgarian Open Wallet (BGOW) Helm chart default (staging) values.
+#
+# Runtime environment contract (H1):
+#   Every service receives ONLY the environment variables its real `main` reads. Non-secret,
+#   chart-derivable variables are rendered from `services.<name>.env` (values may use Helm
+#   `tpl`, e.g. "{{ include \"bg-open-wallet.fullname\" . }}"). Database URLs and credentials
+#   are rendered from `services.<name>.database` into the service's own variable names.
+#   Deployment-specific and secret variables listed in `services.<name>.requiredEnv` are
+#   injected with `envFrom` from the pre-provisioned Secret `<fullname>-<service>-env`
+#   (created out-of-band by the release/secret pipeline; never stored in values). Operators may
+#   add `extraEnv` (EnvVar list) and `envFrom` (EnvFromSource list) per service.
+#   See README.md for the per-service contract and which services are not yet production-ready.
 global:
   environment: staging
   imageRegistry: registry.wallet.egov.bg/bgow
   imagePullPolicy: IfNotPresent
   imagePullSecrets: []
   timezone: Europe/Sofia
+  # Release images are linux/amd64; Terraform provisions x86_64 (AL2023_x86_64_STANDARD) nodes.
+  nodeSelector:
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+  namespace:
+    # Render the workload Namespace with PodSecurity Admission labels. Install WITHOUT
+    # --create-namespace (pre-create and annotate the namespace for Helm adoption on first
+    # install, see README.md) so the chart owns the labels. Required in production.
+    create: true
   podSecurity:
     enforce: restricted
     enforceVersion: latest
+    audit: restricted
+    auditVersion: latest
+    warn: restricted
+    warnVersion: latest
   spire:
     enabled: true
     trustDomain: staging.bgow.eudi.bg
     csiDriver: csi.spiffe.io
     socketDir: /run/spire/sockets
     socketPath: /run/spire/sockets/agent.sock
+  persistence:
+    # StatefulSet volumeClaimTemplates use this encrypted StorageClass (EBS CSI driver,
+    # provisioned by Terraform with a customer-managed KMS key).
+    storageClassName: bgow-encrypted-gp3
+    storageClass:
+      create: true
+      provisioner: ebs.csi.aws.com
+      type: gp3
+      # Customer-managed KMS key ARN (terraform output kubernetes_pv_kms_key_arn). Required in production.
+      kmsKeyId: ""
   postgres:
+    # Writer endpoint HOSTNAME only (terraform output postgres_endpoint without ":port").
     host: postgres-ha.bgow-data.svc.cluster.local
     port: 5432
     databasePrefix: bgow_
@@ -26,7 +62,14 @@ global:
       - 10.40.22.0/24
   hsm:
     mode: pkcs11
-    provider: aws-cloudhsm-v2
+    # Slot model (reconciled with infra/deploy/hsm/hsm-slots.yaml):
+    #   cloudhsm    - AWS CloudHSM v2 (Terraform default). One PKCS#11 slot per cluster, so every
+    #                 rendered SunPKCS11 config uses slotListIndex = 0; isolation is per-service
+    #                 Crypto User (CU) credentials (<fullname>-<service>-hsm-pin, "<cu>:<password>")
+    #                 and CU key ownership. witness-service uses the INDEPENDENT witness cluster.
+    #   partitioned - Thales Luna / Utimaco / Entrust: one partition per logical key, so
+    #                 slotListIndex = hsmSlots[].slotIndex (0..8 per hsm-slots.yaml).
+    provider: cloudhsm
     softHsmEnabled: false
     forbidSoftHsm: true
     # Supported certified FIPS 140-3 Level 3 / CC EAL4+ libraries:
@@ -35,8 +78,19 @@ global:
     #   - Utimaco SecurityServer  : /opt/hsm/lib/libcs_pkcs11_R3.so         (ports: [3001])
     #   - Entrust nShield         : /opt/hsm/lib/libcknfast.so              (ports: [9004])
     libraryPath: /opt/cloudhsm/lib/libcloudhsm_pkcs11.so
-    libraryMountPath: /opt/cloudhsm/lib
-    libraryVolume: null
+    # Vendor PKCS#11 client: an initContainer from this digest-pinned image copies installRoot
+    # (lib/ and etc/) into a memory-backed emptyDir that the service mounts read-only at the
+    # same path. Rendering fails closed in production if the digest is empty or a placeholder.
+    client:
+      image:
+        repository: hsm-pkcs11-client
+        digest: "sha256:abababababababababababababababababababababababababababababababab"
+      installRoot: /opt/cloudhsm
+    # Main HSM cluster (all HSM services except witness-service).
+    # endpoints: HSM ENI IPs (terraform output hsm_pkcs11_endpoints).
+    clusterCaSecretName: bgow-hsm-main-cluster-ca
+    endpoints:
+      - 10.40.30.10
     clusterCidrs:
       - 10.40.30.0/24
       - 10.40.31.0/24
@@ -45,9 +99,21 @@ global:
       - 2223
       - 2224
       - 2225
+    # Independent witness HSM cluster (terraform outputs witness_hsm_*). Narrow clusterCidrs to
+    # the witness ENI /32s in production so witness-service cannot reach the main cluster.
+    witness:
+      clusterCaSecretName: bgow-hsm-witness-cluster-ca
+      endpoints:
+        - 10.40.31.20
+      clusterCidrs:
+        - 10.40.30.0/24
+        - 10.40.31.0/24
+        - 10.40.32.0/24
   networkPolicy:
     enabled: true
     defaultDenyAll: true
+    # Namespace/pod selector of the ingress data plane (ingress-nginx or the Gateway API
+    # implementation's proxy pods when global.ingress.gatewayApi.enabled).
     ingressControllerNamespace: ingress-nginx
     ingressControllerPodSelector:
       app.kubernetes.io/name: ingress-nginx
@@ -66,7 +132,10 @@ global:
       - 169.254.0.0/16
   ingress:
     enabled: true
-    manageControllerConfigMap: true
+    # ingress-nginx is retired upstream (best-effort maintenance ended March 2026). The chart no
+    # longer edits the shared controller ConfigMap by default; enable only for a controller this
+    # release exclusively owns. Migrate to Gateway API via gatewayApi.enabled (see README.md).
+    manageControllerConfigMap: false
     controllerNamespace: ingress-nginx
     controllerConfigMapName: ingress-nginx-controller
     className: nginx
@@ -74,21 +143,73 @@ global:
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
     hstsMaxAge: 63072000
     clusterIssuer: bgow-qualified-ca
+    # CIDRs of the ingress data plane (controller / Gateway proxy pods) that terminate client TLS
+    # and set X-Forwarded-For. Rendered into each exposed service's trustedProxyCidrsEnv
+    # (BGOW_WP_TRUSTED_PROXY_CIDRS, BGOW_PID_TRUSTED_PROXY_CIDRS). Rendering fails closed when a
+    # service that resolves client addresses is exposed and this list is empty; /0 is refused in
+    # production.
+    trustedProxyCidrs:
+      - 10.40.10.0/24
+      - 10.40.11.0/24
+      - 10.40.12.0/24
+    # Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes instead of Ingress objects.
+    # TLS (1.3-only) terminates on the referenced Gateway listener.
+    gatewayApi:
+      enabled: false
+      gatewayName: bgow-gateway
+      gatewayNamespace: bgow-gateway
+      sectionName: https
 
 services:
+
   wallet-provider:
     enabled: true
+    # Not production-ready: its only signer path (ops-keys) is itself pending (see ops-keys.pendingReason).
+    productionReady: false
+    pendingReason: 'Signing client mismatch: the current wallet-provider main calls an HTTP /v1/sign API (BGOW_WP_OPS_KEYS_URL)
+      while ops-keys (BrokerMain) serves only the mutual-TLS binary broker RPC on 8443 with SPIFFE X.509-SVID client
+      authentication; the client must be aligned with that RPC, and ops-keys must itself be production-ready (bootstrap-retired
+      init step, SPIFFE ID layout alignment, automated <24h SVID rotation).'
+    signer: 'OPS-KEYS (BGOW_WP_OPS_KEYS_URL -> the ops-keys Service); no in-process or PKCS#11 key custody. NOTE: the current
+      wallet-provider main speaks an HTTP /v1/sign API while ops-keys (BrokerMain) serves the mutual-TLS broker RPC on 8443.'
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: wallet-provider
-      digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-    hsmAccess: true
-    hsmSlots:
-      - name: wua-ka-signer
-        slotIndex: 2
+      digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+    # The WUA/KA signer is held by ops-keys (single crypto user, hsm-slots.yaml slot 2);
+    # wallet-provider never opens a PKCS#11 session.
+    hsmAccess: false
+    hsmSlots: []
     databaseAccess: true
+    database:
+      jdbcUrlEnv: BGOW_WP_JDBC_URL
+      userEnv: BGOW_WP_DATABASE_USER
+      passwordEnv: BGOW_WP_DATABASE_PASSWORD
+    trustedProxyCidrsEnv: BGOW_WP_TRUSTED_PROXY_CIDRS
+    env:
+      BGOW_WP_PORT: '8080'
+      BGOW_WP_STATUS_LAYOUT_DIR: /var/lib/bgow/wallet-provider/wallet-status
+    requiredEnv:
+    - BGOW_RUN_ID
+    - BGOW_PLANNED_TEARDOWN
+    - BGOW_STATUS_ROOT_NOT_AFTER
+    - BGOW_WALLET_VERSION
+    - BGOW_WP_OPS_KEYS_URL
+    - BGOW_WP_OPS_KEYS_TOKEN
+    - BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509
+    - BGOW_WP_WIA_SIGNING_X5C
+    - BGOW_WP_WIA_SIGNING_TRUST_ROOT
+    - BGOW_WP_KA_SIGNING_X5C
+    - BGOW_WP_KA_SIGNING_TRUST_ROOT
+    - BGOW_WP_ISSUER_CALLBACK_SECRET
+    - BGOW_WP_LIFECYCLE_RECEIPT_SECRET
+    - BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: httpGet
@@ -100,7 +221,7 @@ services:
         cpu: 250m
         memory: 512Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -116,32 +237,65 @@ services:
       path: /
       tlsSecretName: wallet-provider-tls
     allowedIngressServices:
-      - operator-portal
-      - selfcare-portal
-      - incident-orchestration
+    - operator-portal
+    - selfcare-portal
+    - incident-orchestration
     egressTargets:
-      - service: wallet-unit-services
-        port: 8080
-      - service: status-service
-        port: 8080
-      - service: transparency-service
-        port: 8080
-      - service: incident-orchestration
-        port: 8080
+    - service: ops-keys
+      port: 8443
+    - service: wallet-unit-services
+      port: 8080
+    - service: status-service
+      port: 8080
+    - service: transparency-service
+      port: 8080
+    - service: incident-orchestration
+      port: 8080
 
   pid-provider:
     enabled: true
+    productionReady: false
+    pendingReason: Issuer signing and cleanup keys are supplied as raw PKCS#8/DER environment material instead of HSM or OPS-KEYS
+      custody.
+    signer: in-process keys from environment (pending HSM/OPS-KEYS custody).
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: pid-provider
-      digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
     hsmAccess: true
     hsmSlots:
-      - name: pid-issuer
-        slotIndex: 0
+    - name: pid-issuer
+      slotIndex: 0
+    hsmCluster: main
     databaseAccess: true
+    database:
+      r2dbcUrlEnv: BGOW_PID_R2DBC_URL
+      jdbcUrlEnv: BGOW_PID_JDBC_URL
+      userEnv: BGOW_PID_DATABASE_USER
+      passwordEnv: BGOW_PID_DATABASE_PASSWORD
+    trustedProxyCidrsEnv: BGOW_PID_TRUSTED_PROXY_CIDRS
+    env:
+      SERVER_PORT: '8080'
+    requiredEnv:
+    - BGOW_RUN_ID
+    - BGOW_PLANNED_TEARDOWN
+    - BGOW_WALLET_VERSION
+    - BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64
+    - BGOW_PID_DOCUMENT_SIGNER
+    - BGOW_PID_DOCUMENT_SIGNER_CERTIFICATE_DER
+    - BGOW_PID_DOCUMENT_SIGNER_KEY_VERSION
+    - BGOW_PID_IACA_CERTIFICATE_DER
+    - BGOW_PID_SD_JWT_CERTIFICATE_CHAIN_DER
+    - BGOW_PID_SD_JWT_SIGNER_KEY_VERSION
+    - BGOW_PID_STATUS_ROOT_CERTIFICATE_DER
+    - BGOW_PID_WALLET_ROOT_CERTIFICATE_DER
+    - BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: httpGet
@@ -153,7 +307,7 @@ services:
         cpu: 250m
         memory: 512Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -170,26 +324,48 @@ services:
       tlsSecretName: pid-provider-tls
     allowedIngressServices: []
     egressTargets:
-      - service: status-service
-        port: 8080
-      - service: wallet-unit-services
-        port: 8080
-      - service: trust-publication
-        port: 8080
+    - service: status-service
+      port: 8080
+    - service: wallet-unit-services
+      port: 8080
+    - service: trust-publication
+      port: 8080
 
   attestation-provider:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: The listener binds loopback only (BGOW_ATTEST_PORT) so it is unreachable through a Service, and edge TLS
+      is built from inline DER environment material.
+    signer: in-process keys from environment (pending HSM/OPS-KEYS custody).
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: attestation-provider
-      digest: "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
     hsmAccess: true
     hsmSlots:
-      - name: attestation-issuer
-        slotIndex: 1
-    databaseAccess: true
+    - name: attestation-issuer
+      slotIndex: 1
+    hsmCluster: main
+    databaseAccess: false
+    env:
+      BGOW_ATTEST_PORT: '8080'
+      BGOW_ATTEST_STATE_PATH: /var/lib/bgow/attestation-provider/state
+    requiredEnv:
+    - BGOW_RUN_ID
+    - BGOW_PLANNED_TEARDOWN
+    - BGOW_ATTEST_DOCUMENT_SIGNER
+    - BGOW_ATTEST_DOCUMENT_SIGNER_CERTIFICATE_DER
+    - BGOW_ATTEST_DOCUMENT_SIGNER_KEY_VERSION
+    - BGOW_ATTEST_IACA_CERTIFICATE_DER
+    - BGOW_TRANSPORT_TLS_EDGE
+    - BGOW_TRANSPORT_TLS_EDGE_CERTIFICATE_DER
+    - BGOW_TRANSPORT_TLS_ROOT_CERTIFICATE_DER
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -198,7 +374,7 @@ services:
         cpu: 250m
         memory: 512Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -215,30 +391,56 @@ services:
       tlsSecretName: attestation-provider-tls
     allowedIngressServices: []
     egressTargets:
-      - service: status-service
-        port: 8080
-      - service: wallet-unit-services
-        port: 8080
-      - service: trust-publication
-        port: 8080
+    - service: ops-keys
+      port: 8443
+    - service: status-service
+      port: 8080
+    - service: wallet-unit-services
+      port: 8080
+    - service: trust-publication
+      port: 8080
 
   trust-publication:
     enabled: true
+    productionReady: true
+    signer: 'none at runtime: serves the verified read-only archive (bgow.trust.read-only=true); publication signing happens
+      offline.'
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: trust-publication
-      digest: "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
     hsmAccess: true
     hsmSlots:
-      - name: trust-lote-signer
-        slotIndex: 3
-    databaseAccess: true
+    - name: trust-lote-signer
+      slotIndex: 3
+    hsmCluster: main
+    databaseAccess: false
+    env:
+      SERVER_PORT: '8080'
+      SERVER_SSL_CERTIFICATE: /etc/bgow/tls/tls.crt
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /etc/bgow/tls/tls.key
+      SERVER_SSL_ENABLED: 'true'
+      SERVER_SSL_ENABLED_PROTOCOLS: TLSv1.3
+      BGOW_TRUST_READONLY: 'true'
+    requiredEnv:
+    - BGOW_TRUST_RUN_ID
+    - BGOW_TRUST_BOOTSTRAP_PATH
+    - BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_PATH
+    - BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256
+    - BGOW_TRUST_PROJECTION_CHAIN_PATH
+    - BGOW_TRUST_TIME_CHAIN_PATH
+    extraEnv: []
+    envFrom: []
+    tls:
+      enabled: true
+    extraEgress: []
     egressExternalHttps: true
     probes:
       type: httpGet
-      scheme: HTTP
+      scheme: HTTPS
       livenessPath: /health
       readinessPath: /health
     resources:
@@ -261,29 +463,52 @@ services:
       host: trust.staging.wallet.egov.bg
       path: /
       tlsSecretName: trust-publication-tls
+      backendProtocol: HTTPS
     allowedIngressServices:
-      - pid-provider
-      - attestation-provider
-      - validation-service
-      - verifier
-      - rp-registry
+    - pid-provider
+    - attestation-provider
+    - validation-service
+    - verifier
+    - rp-registry
     egressTargets:
-      - service: transparency-service
-        port: 8080
+    - service: transparency-service
+      port: 8080
 
   status-service:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: ProductionStatusRuntime.load() refuses to compose a production runtime (no production status signer wiring).
+    signer: OPS-KEYS membership status signer (pending production composition).
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: status-service
-      digest: "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
     hsmAccess: true
     hsmSlots:
-      - name: status-list-signer
-        slotIndex: 6
+    - name: status-list-signer
+      slotIndex: 6
+    hsmCluster: main
     databaseAccess: true
+    database:
+      r2dbcUrlEnv: BGOW_STATUS_R2DBC_URL
+      jdbcUrlEnv: BGOW_STATUS_JDBC_URL
+      userEnv: BGOW_STATUS_DATABASE_USER
+      passwordEnv: BGOW_STATUS_DATABASE_PASSWORD
+    env:
+      SERVER_PORT: '8080'
+      SERVER_SSL_CERTIFICATE: /etc/bgow/tls/tls.crt
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /etc/bgow/tls/tls.key
+      SERVER_SSL_ENABLED: 'true'
+      SERVER_SSL_ENABLED_PROTOCOLS: TLSv1.3
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    tls:
+      enabled: true
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -292,7 +517,7 @@ services:
         cpu: 200m
         memory: 384Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -307,34 +532,74 @@ services:
       host: status.staging.wallet.egov.bg
       path: /
       tlsSecretName: status-service-tls
+      backendProtocol: HTTPS
     allowedIngressServices:
-      - wallet-provider
-      - wallet-unit-services
-      - pid-provider
-      - attestation-provider
-      - validation-service
-      - verifier
-      - incident-orchestration
-    egressTargets: []
+    - wallet-provider
+    - wallet-unit-services
+    - pid-provider
+    - attestation-provider
+    - validation-service
+    - verifier
+    - incident-orchestration
+    egressTargets:
+    - service: ops-keys
+      port: 8443
 
   rp-registry:
     enabled: true
-    replicaCount: 2
+    productionReady: true
+    signer: remote HTTPS projection signer (BGOW_RPREG_PROJECTION_SIGN_URI, CTR-036); allow it via extraEgress.
+    statefulSet: true
+    replicaCount: 1
     port: 8080
     metricsPort: 9090
     image:
       repository: rp-registry
-      digest: "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
     hsmAccess: true
     hsmSlots:
-      - name: rp-access-ca
-        slotIndex: 4
-      - name: rp-registration-ca
-        slotIndex: 5
-    databaseAccess: true
+    - name: rp-access-ca
+      slotIndex: 4
+    - name: rp-registration-ca
+      slotIndex: 5
+    hsmCluster: main
+    databaseAccess: false
+    env:
+      SERVER_PORT: '8080'
+      SERVER_SSL_CERTIFICATE: /etc/bgow/tls/tls.crt
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /etc/bgow/tls/tls.key
+      SERVER_SSL_ENABLED: 'true'
+      SERVER_SSL_ENABLED_PROTOCOLS: TLSv1.3
+      BGOW_RPREG_ACCESS_ARTIFACTS_PATH: /var/lib/bgow/rp-registry/access-artifacts.json
+      BGOW_RPREG_REGISTRY_STATE_PATH: /var/lib/bgow/rp-registry/registry-state.json
+      BGOW_RPREG_AUDIT_STATE_PATH: /var/lib/bgow/rp-registry/audit-state.json
+    requiredEnv:
+    - BGOW_RUN_ID
+    - BGOW_RUN_START
+    - BGOW_PLANNED_TEARDOWN
+    - BGOW_RPREG_PROJECTION_SIGN_URI
+    - BGOW_RPREG_PROJECTION_PUBLIC_KEY_X509
+    - BGOW_RPREG_PROJECTION_KEY_VERSION
+    - BGOW_RPREG_LOOKUP_KEY_ID
+    - BGOW_RPREG_LOOKUP_PUBLIC_KEY_X509
+    - BGOW_RPREG_AUDIT_DSSE_PUBLIC_KEY_X509
+    - BGOW_RPREG_AUDIT_DSSE_KEY_VERSION
+    - BGOW_RPREG_AUDIT_CLOSURE_URI
+    - BGOW_RPREG_KEYCLOAK_ISSUER
+    extraEnv: []
+    envFrom: []
+    tls:
+      enabled: true
+    persistence:
+      mountPath: /var/lib/bgow/rp-registry
+      size: 10Gi
+    extraEgress: []
     egressExternalHttps: false
     probes:
-      type: tcpSocket
+      type: httpGet
+      scheme: HTTPS
+      livenessPath: /readyz
+      readinessPath: /readyz
     resources:
       requests:
         cpu: 200m
@@ -343,39 +608,48 @@ services:
         cpu: 750m
         memory: 768Mi
     hpa:
-      enabled: true
+      enabled: false
       minReplicas: 2
       maxReplicas: 6
       targetCPUUtilizationPercentage: 70
       targetMemoryUtilizationPercentage: 80
-    pdb:
-      minAvailable: 1
     ingress:
       exposed: true
       host: rp-registry.staging.wallet.egov.bg
       path: /
       tlsSecretName: rp-registry-tls
+      backendProtocol: HTTPS
     allowedIngressServices:
-      - operator-portal
-      - validation-service
-      - verifier
+    - operator-portal
+    - validation-service
+    - verifier
     egressTargets:
-      - service: trust-publication
-        port: 8080
-      - service: transparency-service
-        port: 8080
+    - service: trust-publication
+      port: 8080
+    - service: transparency-service
+      port: 8080
 
   validation-service:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: validation-service
-      digest: "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: false
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -384,7 +658,7 @@ services:
         cpu: 250m
         memory: 384Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -396,31 +670,41 @@ services:
       minAvailable: 1
     ingress:
       exposed: false
-      host: ""
+      host: ''
       path: /
-      tlsSecretName: ""
+      tlsSecretName: ''
     allowedIngressServices:
-      - verifier
-      - operator-portal
+    - verifier
+    - operator-portal
     egressTargets:
-      - service: trust-publication
-        port: 8080
-      - service: status-service
-        port: 8080
-      - service: rp-registry
-        port: 8080
+    - service: trust-publication
+      port: 8080
+    - service: status-service
+      port: 8080
+    - service: rp-registry
+      port: 8080
 
   verifier:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: verifier
-      digest: "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: true
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -429,7 +713,7 @@ services:
         cpu: 250m
         memory: 512Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -446,28 +730,56 @@ services:
       tlsSecretName: verifier-tls
     allowedIngressServices: []
     egressTargets:
-      - service: validation-service
-        port: 8080
-      - service: trust-publication
-        port: 8080
-      - service: status-service
-        port: 8080
-      - service: rp-registry
-        port: 8080
+    - service: validation-service
+      port: 8080
+    - service: trust-publication
+      port: 8080
+    - service: status-service
+      port: 8080
+    - service: rp-registry
+      port: 8080
 
   transparency-service:
     enabled: true
-    replicaCount: 2
+    productionReady: true
+    signer: none in the current main (POST /release forwards to the witness).
+    statefulSet: true
+    replicaCount: 1
     port: 8080
     metricsPort: 9090
     image:
       repository: transparency-service
-      digest: "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+      digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
     hsmAccess: true
     hsmSlots:
-      - name: transparency-log
-        slotIndex: 7
-    databaseAccess: true
+    - name: transparency-log
+      slotIndex: 7
+    hsmCluster: main
+    databaseAccess: false
+    env:
+      BGOW_TRANSPARENCY_ROOT: /var/lib/bgow/transparency-service/log
+      BGOW_TRANSPARENCY_LISTEN: 0.0.0.0:8080
+      BGOW_WITNESS_ENDPOINT: https://{{ include "bg-open-wallet.fullname" . }}-witness-service:8080
+      BGOW_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
+      BGOW_TLS_KEY_FILE: /etc/bgow/tls/tls.key
+      BGOW_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
+      BGOW_WITNESS_CA_FILE: /etc/bgow/witness-client/ca.crt
+      BGOW_WITNESS_CLIENT_CERT_FILE: /etc/bgow/witness-client/tls.crt
+      BGOW_WITNESS_CLIENT_KEY_FILE: /etc/bgow/witness-client/tls.key
+    requiredEnv:
+    - BGOW_TLS_ALLOWED_CLIENT_SANS
+    extraEnv: []
+    envFrom: []
+    tls:
+      enabled: true
+    secretMounts:
+    - name: witness-client
+      secretName: '{{ include "bg-open-wallet.fullname" . }}-transparency-service-witness-client'
+      mountPath: /etc/bgow/witness-client
+    persistence:
+      mountPath: /var/lib/bgow/transparency-service
+      size: 20Gi
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -479,40 +791,65 @@ services:
         cpu: 750m
         memory: 768Mi
     hpa:
-      enabled: true
+      enabled: false
       minReplicas: 2
       maxReplicas: 6
       targetCPUUtilizationPercentage: 70
       targetMemoryUtilizationPercentage: 80
-    pdb:
-      minAvailable: 1
+    # Not exposed through the shared ingress: the service requires mutual TLS
+    # (BGOW_TLS_CLIENT_CA_FILE / BGOW_TLS_ALLOWED_CLIENT_SANS) and the ingress cannot present a
+    # per-client identity. Public read-only log serving goes through a dedicated edge proxy that
+    # authenticates to transparency-service with its own mTLS client certificate and forwards
+    # only GET checkpoint/tile/entry routes (see README.md, "Transparency log public read path").
     ingress:
-      exposed: true
+      exposed: false
       host: transparency.staging.wallet.egov.bg
       path: /
       tlsSecretName: transparency-service-tls
+      backendProtocol: HTTPS
     allowedIngressServices:
-      - wallet-provider
-      - trust-publication
-      - rp-registry
-      - witness-service
+    - wallet-provider
+    - trust-publication
+    - rp-registry
+    - witness-service
     egressTargets:
-      - service: witness-service
-        port: 8080
+    - service: witness-service
+      port: 8080
 
   witness-service:
     enabled: true
-    replicaCount: 2
+    productionReady: true
+    signer: none in the current main (verifies and archives); bound to the independent witness HSM cluster.
+    statefulSet: true
+    replicaCount: 1
     port: 8080
     metricsPort: 9090
     image:
       repository: witness-service
-      digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     hsmAccess: true
     hsmSlots:
-      - name: witness-cosigner
-        slotIndex: 8
-    databaseAccess: true
+    - name: witness-cosigner
+      slotIndex: 8
+    hsmCluster: witness
+    databaseAccess: false
+    env:
+      BGOW_WITNESS_ARCHIVE_ROOT: /var/lib/bgow/witness-service/archive
+      BGOW_WITNESS_LISTEN: 0.0.0.0:8080
+      BGOW_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
+      BGOW_TLS_KEY_FILE: /etc/bgow/tls/tls.key
+      BGOW_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
+    requiredEnv:
+    - BGOW_WITNESS_TRUST_PINS
+    - BGOW_TLS_ALLOWED_CLIENT_SANS
+    extraEnv: []
+    envFrom: []
+    tls:
+      enabled: true
+    persistence:
+      mountPath: /var/lib/bgow/witness-service
+      size: 20Gi
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -524,35 +861,43 @@ services:
         cpu: 500m
         memory: 512Mi
     hpa:
-      enabled: true
+      enabled: false
       minReplicas: 2
       maxReplicas: 4
       targetCPUUtilizationPercentage: 70
       targetMemoryUtilizationPercentage: 80
-    pdb:
-      minAvailable: 1
     ingress:
       exposed: false
-      host: ""
+      host: ''
       path: /
-      tlsSecretName: ""
+      tlsSecretName: ''
     allowedIngressServices:
-      - transparency-service
+    - transparency-service
     egressTargets:
-      - service: transparency-service
-        port: 8080
+    - service: transparency-service
+      port: 8080
 
   catalogue:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: catalogue
-      digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: true
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -577,22 +922,32 @@ services:
       path: /
       tlsSecretName: catalogue-tls
     allowedIngressServices:
-      - operator-portal
+    - operator-portal
     egressTargets:
-      - service: provider-registry
-        port: 8080
+    - service: provider-registry
+      port: 8080
 
   provider-registry:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: provider-registry
-      digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: true
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -613,25 +968,39 @@ services:
       minAvailable: 1
     ingress:
       exposed: false
-      host: ""
+      host: ''
       path: /
-      tlsSecretName: ""
+      tlsSecretName: ''
     allowedIngressServices:
-      - operator-portal
-      - catalogue
+    - operator-portal
+    - catalogue
     egressTargets: []
 
   operator-portal:
     enabled: true
+    productionReady: true
+    signer: none.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: operator-portal
-      digest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: false
+    env:
+      OPERATOR_PORT: '8080'
+      OPERATOR_BIND_ADDRESS: 0.0.0.0
+    requiredEnv:
+    - OPERATOR_MODULE
+    - OPERATOR_ISSUER
+    - OPERATOR_BACKEND_ORIGIN
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: httpGet
@@ -660,34 +1029,124 @@ services:
       tlsSecretName: operator-portal-tls
     allowedIngressServices: []
     egressTargets:
-      - service: wallet-provider
-        port: 8080
-      - service: wallet-unit-services
-        port: 8080
-      - service: rp-registry
-        port: 8080
-      - service: validation-service
-        port: 8080
-      - service: catalogue
-        port: 8080
-      - service: provider-registry
-        port: 8080
-      - service: incident-orchestration
-        port: 8080
+    - service: wallet-provider
+      port: 8080
+    - service: wallet-unit-services
+      port: 8080
+    - service: rp-registry
+      port: 8080
+    - service: validation-service
+      port: 8080
+    - service: catalogue
+      port: 8080
+    - service: provider-registry
+      port: 8080
+    - service: incident-orchestration
+      port: 8080
+
+  ops-keys:
+    enabled: true
+    # Not production-ready until all prerequisites below hold (rendering fails if enabled in production).
+    productionReady: false
+    pendingReason: 'Prerequisites outstanding: (1) its callers do not yet speak the mutual-TLS binary broker RPC (wallet-provider
+      still calls an HTTP /v1/sign API); (2) normal mode refuses to start without <state>/bootstrap-retired and the chart has
+      no bootstrap-retired init step (SPIRE bootstrap ceremony); (3) the broker requires spiffe://<td>/ops-keys for itself and
+      spiffe://<td>/<owner> for callers while SPIRE issues spiffe://<td>/ns/<ns>/sa/<sa> SVIDs (the hsm-slots.yaml layout),
+      so the SPIFFE ID layouts must be aligned; (4) automated <24h X.509-SVID rotation for the broker TLS keystore is not wired.'
+    signer: 'OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed opaque signing for wallet-provider, status-service
+      and attestation-provider over the mutual-TLS (TLS 1.3, SPIFFE X.509-SVID) broker RPC on 8443.'
+    statefulSet: true
+    replicaCount: 1
+    port: 8443
+    metricsPort: 9090
+    image:
+      repository: ops-keys
+      digest: sha256:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
+    hsmAccess: true
+    hsmSlots:
+    - name: wua-ka-signer
+      slotIndex: 2
+    hsmCluster: main
+    databaseAccess: false
+    env:
+      BGOW_BROKER_MODE: normal
+      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys/state
+      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys/tokens
+      # Hardware PKCS#11 module from the certified allowlist; SoftHSM is refused by the broker in
+      # production. CloudHSM exposes one slot (index 0); partitioned HSMs use hsmSlots[0].slotIndex.
+      BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
+      BGOW_PKCS11_SLOT: '{{ if eq .Values.global.hsm.provider "cloudhsm" }}0{{ else }}2{{ end }}'
+      BGOW_TOKEN_PIN_FILE: /run/secrets/hsm/pin
+      BGOW_SPIFFE_TRUST_DOMAIN: '{{ .Values.global.spire.trustDomain }}'
+      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys/trust-root.der
+      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys/tls.p12
+      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys/tls.password
+      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys/operator-approval-keys.json
+    requiredEnv:
+    - BGOW_PROFILE_ID
+    - BGOW_RUN_ID
+    - BGOW_BROKER_DOMAIN
+    - BGOW_PKCS11_LIBRARY_SHA256
+    - BGOW_PKCS11_TOKEN_LABEL
+    extraEnv: []
+    envFrom: []
+    secretMounts:
+    - name: broker
+      secretName: '{{ include "bg-open-wallet.fullname" . }}-ops-keys-broker'
+      mountPath: /etc/bgow/ops-keys
+    persistence:
+      mountPath: /var/lib/bgow/ops-keys
+      size: 5Gi
+    extraEgress: []
+    egressExternalHttps: false
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: '1'
+        memory: 768Mi
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 1
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    ingress:
+      exposed: false
+      host: ''
+      path: /
+      tlsSecretName: ''
+    # Broker callers. Each must also list ops-keys (port 8443) in its egressTargets.
+    allowedIngressServices:
+    - wallet-provider
+    - status-service
+    - attestation-provider
+    egressTargets: []
 
   wallet-unit-services:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: wallet-unit-services
-      digest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    hsmAccess: true
-    hsmSlots:
-      - name: wua-ka-signer
-        slotIndex: 2
+      digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    # No HSM access: the WUA/KA signer has a single crypto user (ops-keys, hsm-slots.yaml slot 2).
+    hsmAccess: false
+    hsmSlots: []
     databaseAccess: true
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -696,7 +1155,7 @@ services:
         cpu: 250m
         memory: 512Mi
       limits:
-        cpu: "1"
+        cpu: '1'
         memory: 1Gi
     hpa:
       enabled: true
@@ -708,29 +1167,39 @@ services:
       minAvailable: 1
     ingress:
       exposed: false
-      host: ""
+      host: ''
       path: /
-      tlsSecretName: ""
+      tlsSecretName: ''
     allowedIngressServices:
-      - wallet-provider
-      - pid-provider
-      - attestation-provider
-      - operator-portal
+    - wallet-provider
+    - pid-provider
+    - attestation-provider
+    - operator-portal
     egressTargets:
-      - service: status-service
-        port: 8080
+    - service: status-service
+      port: 8080
 
   incident-orchestration:
-    enabled: true
+    enabled: false
+    productionReady: false
+    pendingReason: No deployable service main in the current tree (library/scaffold only); there is no runtime to deploy.
+    signer: n/a.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: incident-orchestration
-      digest: "sha256:f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+      digest: sha256:f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: true
+    env: {}
+    requiredEnv: []
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: true
     probes:
       type: tcpSocket
@@ -751,29 +1220,40 @@ services:
       minAvailable: 1
     ingress:
       exposed: false
-      host: ""
+      host: ''
       path: /
-      tlsSecretName: ""
+      tlsSecretName: ''
     allowedIngressServices:
-      - operator-portal
-      - wallet-provider
+    - operator-portal
+    - wallet-provider
     egressTargets:
-      - service: wallet-provider
-        port: 8080
-      - service: status-service
-        port: 8080
+    - service: wallet-provider
+      port: 8080
+    - service: status-service
+      port: 8080
 
   selfcare-portal:
     enabled: true
+    productionReady: true
+    signer: none.
+    statefulSet: false
     replicaCount: 2
     port: 8080
     metricsPort: 9090
     image:
       repository: selfcare-portal
-      digest: "sha256:f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+      digest: sha256:f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2
     hsmAccess: false
     hsmSlots: []
+    hsmCluster: main
     databaseAccess: false
+    env:
+      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://{{ include "bg-open-wallet.fullname" . }}-wallet-provider:8080
+    requiredEnv:
+    - BGOW_SELFCARE_TRUSTED_INGRESS_CIDR
+    extraEnv: []
+    envFrom: []
+    extraEgress: []
     egressExternalHttps: false
     probes:
       type: tcpSocket
@@ -799,5 +1279,5 @@ services:
       tlsSecretName: selfcare-portal-tls
     allowedIngressServices: []
     egressTargets:
-      - service: wallet-provider
-        port: 8080
+    - service: wallet-provider
+      port: 8080

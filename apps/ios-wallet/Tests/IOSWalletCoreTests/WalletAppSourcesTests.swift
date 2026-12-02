@@ -40,7 +40,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(Set(enPermissions.keys) == [
         "NSFaceIDUsageDescription",
         "NSBluetoothAlwaysUsageDescription",
-        "NFCReaderUsageDescription",
+        "NSCameraUsageDescription",
     ])
     #expect(Set(enPermissions.keys) == Set(bgPermissions.keys))
     var required: Set<String> = []
@@ -55,6 +55,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     append("issuer.", FullIssuer.allCases.map(\.rawValue))
     append("issuer.mode.", MembershipMode.allCases.map(\.rawValue))
     append("peer.trust.", PeerTrust.allCases.map(\.rawValue))
+    append("peer.refusal.", MdocRefusalReason.allCases.map(\.rawValue))
     append("payment.type.", PaymentType.allCases.map(\.rawValue))
     append("payment.status.", PaymentStatus.allCases.map(\.rawValue))
     append("payment.scenario.", PaymentScenario.allCases.map(\.rawValue))
@@ -359,4 +360,140 @@ private func localized(_ language: String, table: String = "Localizable") throws
     clock.set(clock.read().addingTimeInterval(125))
     await model.handleReturnedToActive()
     #expect(model.state.routes.isEmpty)
+}
+
+@Test func round1M4ReleaseUsesProductionXcconfigWhileDebugStaysSynthetic() throws {
+    let production = try String(
+        contentsOf: appRoot.appendingPathComponent("Config/Production.xcconfig"), encoding: .utf8)
+    let conditions = production.split(separator: "\n").filter { $0.hasPrefix("SWIFT_ACTIVE_COMPILATION_CONDITIONS") }
+    #expect(conditions == ["SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) PRODUCTION_BUILD"])
+    #expect(!production.localizedCaseInsensitiveContains("synthetic"))
+    #expect(!production.contains("#include"))
+    let synthetic = try String(contentsOf: packageRoot.appendingPathComponent("Config/Synthetic.xcconfig"), encoding: .utf8)
+    #expect(!synthetic.contains("PRODUCTION_BUILD"))
+
+    let project = try String(contentsOf: packageRoot.appendingPathComponent("BGOpenWallet.xcodeproj/project.pbxproj"), encoding: .utf8)
+    let refPattern = try NSRegularExpression(
+        pattern: #"([A-F0-9]{24}) /\* (Production|Synthetic)\.xcconfig \*/ = \{isa = PBXFileReference; lastKnownFileType = text\.xcconfig; path = ([^;]+);"#)
+    var refs: [String: (id: String, path: String)] = [:]
+    for match in refPattern.matches(in: project, range: NSRange(project.startIndex..<project.endIndex, in: project)) {
+        let id = String(project[try #require(Range(match.range(at: 1), in: project))])
+        let name = String(project[try #require(Range(match.range(at: 2), in: project))])
+        let path = String(project[try #require(Range(match.range(at: 3), in: project))])
+        #expect(refs[name] == nil)
+        refs[name] = (id, path)
+    }
+    let productionRef = try #require(refs["Production"])
+    let syntheticRef = try #require(refs["Synthetic"])
+    #expect(productionRef.path == "Config/Production.xcconfig")
+    #expect(productionRef.id != syntheticRef.id)
+    #expect(project.components(separatedBy: productionRef.id).count == 4) // ref, group child, Release base
+    #expect(project.contains("path = BGOpenWalletApp; sourceTree = \"<group>\"; children = ("))
+    func baseReference(_ configuration: String) throws -> String {
+        let pattern = try NSRegularExpression(
+            pattern: #"B[0-9A-F]{23} /\* "# + configuration + #" \*/ = \{isa = XCBuildConfiguration; baseConfigurationReference = ([A-F0-9]{24});"#)
+        let matches = pattern.matches(in: project, range: NSRange(project.startIndex..<project.endIndex, in: project))
+        #expect(matches.count == 1)
+        let match = try #require(matches.first)
+        return String(project[try #require(Range(match.range(at: 1), in: project))])
+    }
+    #expect(try baseReference("Release") == productionRef.id)
+    #expect(try baseReference("Debug") == syntheticRef.id)
+
+    // Production-only code paths are guarded by the condition the Release xcconfig defines.
+    let app = try String(contentsOf: appRoot.appendingPathComponent("BGOpenWalletApp.swift"), encoding: .utf8)
+    #expect(app.contains("#if PRODUCTION_BUILD"))
+}
+
+@Test func round1H1M1L2PeerExchangeViewFailsClosedAndNeverClaimsVerificationAfterSharing() throws {
+    let peerView = try String(contentsOf: appRoot.appendingPathComponent("PeerExchangeView.swift"), encoding: .utf8)
+    #expect(peerView.contains("model.openIncomingBlePresentation("))
+    #expect(!peerView.contains("try? activeMdocEngagement.openIncomingSessionEstablishment"))
+    #expect(peerView.contains("deviceSecured: SecureEnclaveOperationFacade.deviceOwnerAuthenticationAvailable()"))
+    #expect(peerView.contains("\"peer.refusal.\" + refusal.rawValue"))
+    #expect(!peerView.contains("|| bleShared"))
+    #expect(peerView.contains("WalletStatus(key: \"peer.shared\""))
+    let verified = try #require(peerView.range(of: "WalletStatus(key: \"peer.verified\""))
+    let guardLine = peerView[peerView.index(verified.lowerBound, offsetBy: -80)..<verified.lowerBound]
+    #expect(guardLine.contains("result?.ageOver18 == true {"))
+    #expect(!guardLine.contains("bleShared"))
+
+    let facade = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveOperationFacade.swift"), encoding: .utf8)
+    #expect(facade.contains("canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)"))
+    let app = try String(contentsOf: appRoot.appendingPathComponent("BGOpenWalletApp.swift"), encoding: .utf8)
+    #expect(app.contains("readerTrustRoots: readerTrustRoots()"))
+    #expect(app.contains("\"BGOWReaderRootsDERBase64\""))
+    let plist = try String(contentsOf: appRoot.appendingPathComponent("Info.plist"), encoding: .utf8)
+    #expect(plist.contains("<key>BGOWReaderRootsDERBase64</key><string>$(BGOW_READER_ROOTS_DER_BASE64)</string>"))
+
+    let state = try String(contentsOf: packageRoot.appendingPathComponent("Sources/IOSWalletCore/WalletAppState.swift"), encoding: .utf8)
+    let approve = try #require(state.range(of: "public func approveIncomingBlePresentation("))
+    let approveBody = state[approve.lowerBound...].prefix(2_000)
+    #expect(!approveBody.contains("?? CborEncoding.map("))
+    #expect(approveBody.contains("throw MdocRequestRefused(.credentialUnavailable"))
+}
+
+@Test func round2ProductionBoundaryCameraEngagementAndOwnerAuthenticationAreWired() throws {
+    func source(_ path: String) throws -> String {
+        try String(contentsOf: packageRoot.appendingPathComponent(path), encoding: .utf8)
+    }
+    // Release never selects demo data: the app injects the flag the local package cannot see.
+    let app = try source("BGOpenWalletApp/BGOpenWalletApp.swift")
+    #expect(app.contains("#if PRODUCTION_BUILD\nlet walletAllowsDemoMode = false\n#else\nlet walletAllowsDemoMode = true\n#endif"))
+    #expect(app.contains("allowsDemoMode: walletAllowsDemoMode"))
+    #expect(app.contains("LiveTrustStore(allowsBundledSyntheticRoot: walletAllowsDemoMode)"))
+    #expect(app.contains("credentialKeys: SecureEnclaveOperationFacade.credentialKeys"))
+    #expect(app.contains("pidBatchPool: pidPool"))
+    #expect(app.contains("issuerTrustRoots: issuerRoots"))
+
+    // Release signs with production entitlements: no developer-mode associated domains, no NFC.
+    let production = try source("BGOpenWalletApp/BGOpenWallet.production.entitlements")
+    #expect(production.contains("applinks:"))
+    #expect(!production.contains("mode=developer"))
+    #expect(!production.localizedCaseInsensitiveContains("nfc"))
+    let debug = try source("BGOpenWalletApp/BGOpenWallet.entitlements")
+    #expect(!debug.localizedCaseInsensitiveContains("nfc"))
+    let xcconfig = try source("BGOpenWalletApp/Config/Production.xcconfig")
+    #expect(!production.contains(".test") && !xcconfig.contains(".test"))
+    #expect(production.contains("applinks:$(BGOW_WALLET_DOMAIN)"))
+    #expect(production.contains("webcredentials:$(BGOW_SELFCARE_DOMAIN)"))
+    #expect(xcconfig.contains("BGOW_WALLET_DOMAIN = wallet.bg-open-wallet.bg"))
+    #expect(app.contains("credentialAuthorizer: LiveWalletCredentialAuthorizer("))
+    #expect(xcconfig.contains("CODE_SIGN_ENTITLEMENTS = BGOpenWalletApp/BGOpenWallet.production.entitlements"))
+    let project = try source("BGOpenWallet.xcodeproj/project.pbxproj")
+    let release = try #require(project.range(of: "/* Release */ = {isa = XCBuildConfiguration;"))
+    #expect(project[release.upperBound...].prefix(400)
+        .contains("CODE_SIGN_ENTITLEMENTS = BGOpenWalletApp/BGOpenWallet.production.entitlements;"))
+
+    // The camera permission replaces NFC, and issued PIDs are checked against configured issuer roots.
+    let plist = try source("BGOpenWalletApp/Info.plist")
+    #expect(plist.contains("<key>NSCameraUsageDescription</key>"))
+    #expect(!plist.contains("NFCReaderUsageDescription"))
+    #expect(plist.contains("<key>BGOWIssuerRootsDERBase64</key><string>$(BGOW_ISSUER_ROOTS_DER_BASE64)</string>"))
+    #expect(!(try source("Sources/IOSWalletCore/Iso18013ProximityTransport.swift")).contains("Iso18013NfcHandoverController"))
+
+    // Live camera QR engagement scanner, validated before anything is shown.
+    let scanner = try source("BGOpenWalletApp/CameraQrEngagementScanner.swift")
+    #expect(scanner.contains("AVCaptureSession()"))
+    #expect(scanner.contains("output.metadataObjectTypes = [.qr]"))
+    #expect(scanner.contains("try? EngagementURIParser.parse(value)"))
+    #expect(project.contains("/* CameraQrEngagementScanner.swift in Sources */ = {isa = PBXBuildFile;"))
+
+    // Allow requires fresh device-owner authentication; frames are dropped while a request is
+    // pending; termination is flushed before the radio stops.
+    let peer = try source("BGOpenWalletApp/PeerExchangeView.swift")
+    #expect(peer.contains("CameraQrPreview(session: scanner.session)"))
+    #expect(peer.contains("guard pendingIncomingRequest == nil, !ownerAuthenticationInFlight else { return }"))
+    #expect(peer.contains("await SecureEnclaveOperationFacade.authenticateDeviceOwner(reason:"))
+    #expect(peer.contains("bleController?.stopAfterFlush(timeout: 2)"))
+    let terminate = try #require(peer.range(of: "private func terminateBleSession() {"))
+    let terminateBody = peer[terminate.upperBound...].prefix(300)
+    #expect(terminateBody.contains("encodeSessionTermination()"))
+    #expect(terminateBody.contains("stopBlePeripheralAfterFlush()"))
+    #expect(!terminateBody.contains("stopBlePeripheral()\n"))
+    let facade = try source("BGOpenWalletApp/SecureEnclaveOperationFacade.swift")
+    #expect(facade.contains("context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)"))
+    let transport = try source("Sources/IOSWalletCore/Iso18013ProximityTransport.swift")
+    #expect(transport.contains("public func stopAfterFlush(timeout: TimeInterval = 2)"))
+    #expect(transport.contains("if stopWhenFlushed, pendingChunks.isEmpty { stopNow() }"))
 }

@@ -1,6 +1,6 @@
 package bg.openwallet.statusservice
 
-import bg.openwallet.infra.keys.TypedKeyBroker
+import bg.openwallet.infra.keys.OpaqueKeyOperations
 import bg.openwallet.infra.keys.WorkloadSvid
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1Sequence
@@ -26,7 +26,7 @@ interface ProjectionSigner {
 
 /** Exact typed CTR-036 operation: status private keys never enter this service. */
 class OpsKeysProjectionSigner(
-    private val broker: TypedKeyBroker,
+    private val broker: OpaqueKeyOperations,
     private val svid: WorkloadSvid,
     override val logicalKeyId: String,
     private val purpose: String,

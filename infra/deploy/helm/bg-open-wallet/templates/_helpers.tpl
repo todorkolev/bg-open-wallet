@@ -97,7 +97,11 @@ Per-service PostgreSQL credentials Secret name.
 
 {{/*
 Digest-pinned image reference with fail-closed guards against tags, malformed digests,
-and synthetic repeated-hex placeholder digests in production.
+and synthetic placeholder digests in production: any digest whose hex is periodic with a
+period of 1, 2, 4, 8, 16 or 32 characters (all-same-digit, "abab...", "deadbeef" x8, ...),
+that starts with a well-known filler ("01234567", "12345678", "deadbeef", "abcdef", ...),
+or that contains a run of 12 identical hex characters. Mirrored by
+scripts/deploy/verify_deploy.py (is_placeholder_digest).
 Usage: include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageRegistry "environment" $.Values.global.environment "image" $svc.image "serviceName" $name)
 */}}
 {{- define "bg-open-wallet.imageRef" -}}
@@ -114,15 +118,142 @@ Usage: include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageR
 {{- end -}}
 {{- if eq (.environment | default "") "production" -}}
 {{- $hex := trimPrefix "sha256:" $digest -}}
-{{- if or (eq $hex (repeat 32 (substr 0 2 $hex))) (eq $hex (repeat 16 (substr 0 4 $hex))) -}}
-{{- fail (printf "Service %s uses a synthetic repeated-hex placeholder digest ('%s'); pass release-verified digests in production" .serviceName $digest) -}}
+{{- $placeholder := false -}}
+{{- range $period := list 1 2 4 8 16 32 -}}
+{{- if eq $hex (repeat (div 64 $period | int) (substr 0 $period $hex)) -}}
+{{- $placeholder = true -}}
+{{- end -}}
+{{- end -}}
+{{- range $filler := list "01234567" "12345678" "0123456789" "deadbeef" "abcdef" "fedcba98" "cafebabe" "feedface" "baadf00d" -}}
+{{- if hasPrefix $filler $hex -}}
+{{- $placeholder = true -}}
+{{- end -}}
+{{- end -}}
+{{- range $c := splitList "" "0123456789abcdef" -}}
+{{- if contains (repeat 12 $c) $hex -}}
+{{- $placeholder = true -}}
+{{- end -}}
+{{- end -}}
+{{- if $placeholder -}}
+{{- fail (printf "Service %s uses a synthetic placeholder digest ('%s'); pass release-verified digests in production" .serviceName $digest) -}}
 {{- end -}}
 {{- end -}}
 {{- printf "%s/%s@%s" (.registry | trimSuffix "/") $repo $digest -}}
 {{- end -}}
 
 {{/*
-Fail-closed guard preventing SoftHSM, non-PKCS#11 HSM modes, or uncertified PKCS#11 libraries.
+Workload (Deployment/StatefulSet) name for a specific BGOW microservice.
+*/}}
+{{- define "bg-open-wallet.workloadName" -}}
+{{- printf "%s-%s" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Per-service runtime environment Secret (deployment-specific and secret variables listed in
+services.<name>.requiredEnv), provisioned out-of-band and injected with envFrom.
+*/}}
+{{- define "bg-open-wallet.envSecretName" -}}
+{{- printf "%s-%s-env" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Per-service in-process TLS server Secret (tls.crt, tls.key, ca.crt).
+*/}}
+{{- define "bg-open-wallet.tlsSecretName" -}}
+{{- printf "%s-%s-tls" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+PostgreSQL writer endpoint hostname. Fails closed when unset (production supplies the RDS
+endpoint from Terraform; no hard-coded host) or when a ":port" suffix was pasted in.
+*/}}
+{{- define "bg-open-wallet.postgresHost" -}}
+{{- $host := .Values.global.postgres.host | default "" -}}
+{{- if eq $host "" -}}
+{{- fail "global.postgres.host is required: set the RDS writer endpoint hostname (terraform output postgres_endpoint)" -}}
+{{- end -}}
+{{- if contains ":" $host -}}
+{{- fail (printf "global.postgres.host must be a hostname without port (got '%s'); the port is global.postgres.port" $host) -}}
+{{- end -}}
+{{- $host -}}
+{{- end -}}
+
+{{/*
+HSM cluster a service is bound to: "main" (default) or "witness".
+*/}}
+{{- define "bg-open-wallet.hsmClusterName" -}}
+{{- .svc.hsmCluster | default "main" -}}
+{{- end -}}
+
+{{/*
+SunPKCS11 slotListIndex for one hsmSlots entry.
+  cloudhsm    : AWS CloudHSM v2 exposes exactly one slot per cluster -> always 0.
+  partitioned : one partition per logical key -> hsmSlots[].slotIndex (0..8, hsm-slots.yaml).
+Usage: include "bg-open-wallet.hsmSlotListIndex" (dict "root" $ "slot" $slot "serviceName" $name)
+*/}}
+{{- define "bg-open-wallet.hsmSlotListIndex" -}}
+{{- if eq .root.Values.global.hsm.provider "cloudhsm" -}}
+0
+{{- else -}}
+{{- if not (hasKey .slot "slotIndex") -}}
+{{- fail (printf "Service %s HSM slot %s must declare slotIndex for the partitioned HSM provider" .serviceName .slot.name) -}}
+{{- end -}}
+{{- .slot.slotIndex -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Global fail-closed guards: PodSecurity Admission, production readiness, StatefulSet invariants.
+*/}}
+{{- define "bg-open-wallet.validateGlobal" -}}
+{{- $prod := eq (.Values.global.environment | default "") "production" -}}
+{{- $psa := .Values.global.podSecurity | default dict -}}
+{{- if $prod -}}
+{{- range $mode := list "enforce" "audit" "warn" -}}
+{{- if ne (index $psa $mode | default "") "restricted" -}}
+{{- fail (printf "global.podSecurity.%s must be 'restricted' in production (got '%s')" $mode (index $psa $mode | default "")) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (and .Values.global.namespace .Values.global.namespace.create) -}}
+{{- fail "global.namespace.create must be true in production so the chart applies the PodSecurity Admission namespace labels" -}}
+{{- end -}}
+{{- end -}}
+{{- $ingressEnabled := and .Values.global.ingress .Values.global.ingress.enabled -}}
+{{- $proxyCidrs := (.Values.global.ingress | default dict).trustedProxyCidrs | default list -}}
+{{- range $cidr := $proxyCidrs -}}
+{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$" (toString $cidr)) -}}
+{{- fail (printf "global.ingress.trustedProxyCidrs entry '%v' is not an IPv4 CIDR" $cidr) -}}
+{{- end -}}
+{{- if and $prod (hasSuffix "/0" (toString $cidr)) -}}
+{{- fail "global.ingress.trustedProxyCidrs must not trust every address (/0) in production" -}}
+{{- end -}}
+{{- end -}}
+{{- range $name, $svc := .Values.services -}}
+{{- if $svc.enabled -}}
+{{- if and $svc.trustedProxyCidrsEnv $ingressEnabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) -}}
+{{- fail (printf "Service %s is exposed through the ingress and resolves client addresses from X-Forwarded-For (%s); global.ingress.trustedProxyCidrs must list the ingress data-plane CIDRs" $name $svc.trustedProxyCidrsEnv) -}}
+{{- end -}}
+{{- if and $prod (not $svc.productionReady) -}}
+{{- fail (printf "Service %s is not production-ready and must stay disabled in production: %s" $name ($svc.pendingReason | default "no reason recorded")) -}}
+{{- end -}}
+{{- if $svc.statefulSet -}}
+{{- if ne (int $svc.replicaCount) 1 -}}
+{{- fail (printf "Service %s is a single-writer StatefulSet and must run exactly 1 replica (got %v)" $name $svc.replicaCount) -}}
+{{- end -}}
+{{- if and $svc.hpa $svc.hpa.enabled -}}
+{{- fail (printf "Service %s is a single-writer StatefulSet; hpa.enabled must be false" $name) -}}
+{{- end -}}
+{{- if not (and $svc.persistence $svc.persistence.mountPath $svc.persistence.size) -}}
+{{- fail (printf "Service %s is a StatefulSet and must declare persistence.mountPath and persistence.size" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fail-closed guard preventing SoftHSM, non-PKCS#11 HSM modes, uncertified PKCS#11 libraries,
+unknown slot models, inconsistent partition indices, and a witness not on its own cluster.
 */}}
 {{- define "bg-open-wallet.validateHsmPolicy" -}}
 {{- if .Values.global.hsm.softHsmEnabled -}}
@@ -134,9 +265,50 @@ Fail-closed guard preventing SoftHSM, non-PKCS#11 HSM modes, or uncertified PKCS
 {{- if ne .Values.global.hsm.mode "pkcs11" -}}
 {{- fail (printf "Unsupported HSM mode '%s'; only 'pkcs11' hardware HSM is permitted" .Values.global.hsm.mode) -}}
 {{- end -}}
+{{- $provider := .Values.global.hsm.provider | default "" -}}
+{{- if not (has $provider (list "cloudhsm" "partitioned")) -}}
+{{- fail (printf "global.hsm.provider must be 'cloudhsm' (AWS CloudHSM v2, single slot) or 'partitioned' (Luna/Utimaco/Entrust partitions); got '%s'" $provider) -}}
+{{- end -}}
 {{- $lib := .Values.global.hsm.libraryPath | default "" -}}
 {{- $allowedLibs := list "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so" "/opt/hsm/lib/libCryptoki2_64.so" "/opt/hsm/lib/libcs_pkcs11_R3.so" "/opt/hsm/lib/libcknfast.so" -}}
 {{- if not (has $lib $allowedLibs) -}}
 {{- fail (printf "PKCS#11 libraryPath '%s' is not in the certified FIPS 140-3 Level 3 / CC EAL4+ allowlist (%s)" $lib (join ", " $allowedLibs)) -}}
+{{- end -}}
+{{- if and (eq $provider "cloudhsm") (ne $lib "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so") -}}
+{{- fail "global.hsm.provider 'cloudhsm' requires libraryPath /opt/cloudhsm/lib/libcloudhsm_pkcs11.so" -}}
+{{- end -}}
+{{- $installRoot := .Values.global.hsm.client.installRoot | default "" | trimSuffix "/" -}}
+{{- if or (eq $installRoot "") (not (hasPrefix (printf "%s/" $installRoot) $lib)) -}}
+{{- fail (printf "global.hsm.libraryPath '%s' must live under global.hsm.client.installRoot '%s'" $lib $installRoot) -}}
+{{- end -}}
+{{- $slotNames := dict -}}
+{{- range $name, $svc := .Values.services -}}
+{{- if and $svc.enabled $svc.hsmAccess -}}
+{{- $cluster := $svc.hsmCluster | default "main" -}}
+{{- if not (has $cluster (list "main" "witness")) -}}
+{{- fail (printf "Service %s hsmCluster must be 'main' or 'witness' (got '%s')" $name $cluster) -}}
+{{- end -}}
+{{- if and (eq $name "witness-service") (ne $cluster "witness") (eq $provider "cloudhsm") -}}
+{{- fail "witness-service must use the independent witness HSM cluster (hsmCluster: witness) with AWS CloudHSM v2" -}}
+{{- end -}}
+{{- if and (ne $name "witness-service") (eq $cluster "witness") -}}
+{{- fail (printf "Service %s may not use the independent witness HSM cluster" $name) -}}
+{{- end -}}
+{{- if eq $provider "partitioned" -}}
+{{- range $slot := $svc.hsmSlots -}}
+{{- if not (hasKey $slot "slotIndex") -}}
+{{- fail (printf "Service %s HSM slot %s must declare slotIndex for the partitioned HSM provider" $name $slot.name) -}}
+{{- end -}}
+{{- $idx := toString $slot.slotIndex -}}
+{{- if not (regexMatch "^[0-8]$" $idx) -}}
+{{- fail (printf "Service %s HSM slot %s slotIndex must be a partition 0..8 per hsm-slots.yaml (got %s)" $name $slot.name $idx) -}}
+{{- end -}}
+{{- if and (hasKey $slotNames $idx) (ne (get $slotNames $idx) $slot.name) -}}
+{{- fail (printf "HSM partition %s is assigned to both %s and %s" $idx (get $slotNames $idx) $slot.name) -}}
+{{- end -}}
+{{- $_ := set $slotNames $idx $slot.name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}

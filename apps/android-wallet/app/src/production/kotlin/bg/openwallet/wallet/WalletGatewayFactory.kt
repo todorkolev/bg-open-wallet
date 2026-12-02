@@ -14,6 +14,7 @@ import bg.openwallet.wallet.net.ConnectionMode
 import bg.openwallet.wallet.net.EncryptedLiveActivationStateStore
 import bg.openwallet.wallet.net.InMemoryLiveActivationStateStore
 import bg.openwallet.wallet.net.LiveActivationStateStore
+import bg.openwallet.wallet.net.LiveCredentialWiring
 import bg.openwallet.wallet.net.LiveDeferredMembership
 import bg.openwallet.wallet.net.LiveIssue
 import bg.openwallet.wallet.net.LivePreferences
@@ -43,6 +44,7 @@ internal class WalletGatewayFactory(
     }
 
     val physicalKeyLane = true
+    val credentialHooks = bg.openwallet.wallet.net.LiveCredentialHooks()
     private val walletKeys by lazy { AndroidHardwareKeyStore(application, prompt) }
     private val signingKeys by lazy { AndroidKeystorePhysicalBridge(application, prompt) }
     private val ageProver by lazy { LongfellowAndroidProver(LongfellowAndroidProver.installedAbi(application)) }
@@ -86,6 +88,7 @@ internal class WalletGatewayFactory(
         val resolvedCheckpoints = checkpointStore ?: checkpoints.scope(settings.runId, releasePin)
         val resolvedWalletKeys = physicalWalletKeys ?: scope?.let(walletKeys::scoped) ?: walletKeys
         val resolvedActivationStore = activationStore ?: activationStoreForScope(scope)
+        val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys()
         return LiveWalletHttpGateway(
             settings, ProductionTransport, resolvedCheckpoints,
             physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
@@ -93,8 +96,15 @@ internal class WalletGatewayFactory(
             fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
             fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
             activationStore = resolvedActivationStore,
+            credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport),
+            credentialKeys = credentialKeys,
+            credentialVault = (scope ?: configuration { keyScope(settings) })?.let { credentialHooks.vault(credentialStorage(it)) },
         )
     }
+
+    private fun credentialStorage(scope: String) = EncryptedWalletStorage.android(
+        application, "live-credentials-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(scope)}", "bgow.wallet.credentials.v1",
+    )
 
     private inline fun <T> configuration(block: () -> T): T = try {
         block()

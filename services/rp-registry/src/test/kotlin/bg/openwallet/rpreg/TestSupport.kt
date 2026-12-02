@@ -200,11 +200,13 @@ internal data class TestEnvironment(
     val auditStore: ProtectedSecurityAuditStore = InMemoryProtectedSecurityAuditStore(),
     val auditCounterpart: TestAuditCounterpart = TestAuditCounterpart(),
     val access: List<AccessArtifact> = accessArtifacts(oracle, clock),
+    val commitJournal: RegistryCommitJournal = InMemoryRegistryCommitJournal(),
 ) {
     val context = RunContext(profile.profileId, RUN_ID, RUN_START, TEARDOWN)
     val namespace = ProjectionNamespace(profile.projectionArtifactId, profile.profileId, RUN_ID)
     fun inputs() = RegistryRuntimeInputs(
         context, signer, keys.authorities, access, registryPersistence, auditStore, auditCounterpart.route(namespace), clock,
+        commitJournal,
     )
     fun persisted(): PersistedRegistry? = registryPersistence.loadRegistry(namespace)
     fun persistedAudit(): PersistedSecurityAudit? = auditStore.loadAudit(namespace)
@@ -337,6 +339,22 @@ internal data class PreparedLifecycle(
     val body: ByteArray,
     val headers: Map<String, String>,
 )
+
+/** Simulates the process dying after the protected-audit append and before the registry write. */
+internal class CrashingRegistryPersistence(private val delegate: RegistryPersistence) : RegistryPersistence {
+    @Volatile var crash: Boolean = false
+
+    override fun loadRegistry(namespace: ProjectionNamespace): PersistedRegistry? = delegate.loadRegistry(namespace)
+    override fun compareAndSwapRegistry(
+        namespace: ProjectionNamespace,
+        expectedPriorDigest: String?,
+        expectedRegistry: PersistedRegistry?,
+        nextRegistry: PersistedRegistry,
+    ): Boolean {
+        if (crash) error("simulated crash between protected-audit and registry writes")
+        return delegate.compareAndSwapRegistry(namespace, expectedPriorDigest, expectedRegistry, nextRegistry)
+    }
+}
 
 internal class FailNextPersistence : RegistryPersistence {
     private val delegate = InMemoryRegistryPersistence()

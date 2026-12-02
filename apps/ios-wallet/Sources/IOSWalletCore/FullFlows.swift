@@ -51,7 +51,7 @@ public enum FullIssuer: String, CaseIterable, Codable, Sendable {
     case crossBorder = "synthetic-foreign-issuer"
 
     public var authority: String {
-        self == .crossBorder ? "matching.source.bg-open-wallet.test" : "membership.issuer.bg-open-wallet.test"
+        LiveServiceDomains.current.authority(self == .crossBorder ? "matching.source" : LiveWalletService.membership.rawValue)
     }
 
     public var country: String { self == .crossBorder ? "EU" : "BG" }

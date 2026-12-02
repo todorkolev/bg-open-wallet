@@ -5,8 +5,11 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.EstablishedMdocSession
+import bg.openwallet.androidwallet.MdocRefusalReason
+import bg.openwallet.androidwallet.MdocRequestRefused
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.wallet.proximity.CameraQrEngagementScanner
+import bg.openwallet.wallet.proximity.EngagementMode
 import bg.openwallet.wallet.proximity.EngagementUriParser
 import bg.openwallet.wallet.proximity.Iso18013BleFramer
 import bg.openwallet.wallet.proximity.Iso18013BlePeripheralTransport
@@ -15,6 +18,7 @@ import bg.openwallet.wallet.proximity.Iso18013NdefHandoverBuilder
 import bg.openwallet.wallet.proximity.Iso18013NfcHandoverService
 import bg.openwallet.wallet.proximity.MdocDeviceRequestParser
 import bg.openwallet.wallet.proximity.ParsedEngagementUri
+import bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest
 import bg.openwallet.wallet.proximity.ProximityRadioController
 import bg.openwallet.wallet.proximity.PureKotlinQrDecoder
 import bg.openwallet.wallet.proximity.RadioChannelStatus
@@ -285,14 +289,28 @@ class ProximityAndPidBatchTest {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
 
+        val roots = listOf(TestReaderPki().root)
+
         assertFalse(Iso18013NfcHandoverService.hasActiveHandover())
-        controller.startPresentation(engagement, hasBlePermissions = false)
-        assertTrue(Iso18013NfcHandoverService.hasActiveHandover())
+        // QR engagement (the default) never arms NFC HCE.
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots)
+        assertEquals(EngagementMode.QR, controller.state.value.engagementMode)
+        assertFalse("QR mode must not arm NFC handover", Iso18013NfcHandoverService.hasActiveHandover())
+        assertEquals(RadioChannelStatus.IDLE, controller.state.value.nfcStatus)
         assertEquals(RadioChannelStatus.PERMISSION_REQUIRED, controller.state.value.bleStatus)
 
-        controller.startPresentation(engagement, hasBlePermissions = true)
+        // NFC engagement is an explicit holder choice.
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots, engagementMode = EngagementMode.NFC)
+        assertEquals(EngagementMode.NFC, controller.state.value.engagementMode)
+        assertTrue(Iso18013NfcHandoverService.hasActiveHandover())
+
+        controller.startPresentation(engagement, hasBlePermissions = true, trustedReaderRoots = roots, engagementMode = EngagementMode.NFC)
         assertTrue(Iso18013NfcHandoverService.hasActiveHandover())
         assertEquals(RadioChannelStatus.UNAVAILABLE, controller.state.value.bleStatus)
+
+        // Switching back to QR clears any armed NFC handover.
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots)
+        assertFalse(Iso18013NfcHandoverService.hasActiveHandover())
 
         controller.startQrScan(hasCameraPermission = false) {}
         assertEquals(RadioChannelStatus.PERMISSION_REQUIRED, controller.state.value.cameraStatus)
@@ -526,141 +544,74 @@ class ProximityAndPidBatchTest {
 
     @Test
     fun proximityRadioControllerHandlesIncomingSessionEstablishmentAndReplies() {
+        val pki = TestReaderPki()
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false)
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
 
-        // Simulate verifier establishing ECDH session and building SessionEstablishment
-        val readerKey = KeyPairGenerator.getInstance("EC").run {
-            initialize(ECGenParameterSpec("secp256r1"))
-            generateKeyPair()
-        }
-        val verifierCopy = WalletOwnedMdocEngagement.start()
-        // Build a valid SessionEstablishment targeting `engagement`:
-        // Derive matching SKReader using a separate test helper via engagement's own public key
-        val requestPlaintext = CborEncoding.map(CborEncoding.text("version") to CborEncoding.text("1.0"))
-        val secret = javax.crypto.KeyAgreement.getInstance("ECDH").run {
-            init(readerKey.private)
-            doPhase(engagement.walletSessionPublicKey, true)
-            generateSecret()
-        }
-        val readerCose = CborEncoding.map(
-            CborEncoding.integer(1L) to CborEncoding.integer(2L),
-            CborEncoding.integer(-1L) to CborEncoding.integer(1L),
-            CborEncoding.integer(-2L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineX)),
-            CborEncoding.integer(-3L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineY)),
-        )
-        val transcript = CborEncoding.array(
-            byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(engagement.encodedDeviceEngagement),
-            byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(readerCose),
-            CborEncoding.nullValue(),
-        )
-        val salt = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(transcript))
-        val prk = Mac.getInstance("HmacSHA256").run {
-            init(SecretKeySpec(salt, "HmacSHA256"))
-            doFinal(secret)
-        }
-        val skReader = Mac.getInstance("HmacSHA256").run {
-            init(SecretKeySpec(prk, "HmacSHA256"))
-            doFinal("SKReader\u0001".toByteArray(Charsets.US_ASCII))
-        }
-        val nonce = ByteBuffer.allocate(12).putInt(0).putInt(0).putInt(1).array()
-        val encryptedReq = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(javax.crypto.Cipher.ENCRYPT_MODE, SecretKeySpec(skReader, "AES"), javax.crypto.spec.GCMParameterSpec(128, nonce))
-            doFinal(requestPlaintext)
-        }
-        val sessionEstablishment = WalletOwnedMdocEngagement.encodeSessionEstablishment(readerKey.public, encryptedReq)
-
-        var receivedRequest: ByteArray? = null
-        val responseSessionData = controller.handleIncomingSessionEstablishment(sessionEstablishment) { req ->
-            receivedRequest = req.copyOf()
+        val reader = TestReaderSession(engagement)
+        val requestPlaintext = reader.signedRequest(pki)
+        var receivedRequest: ParsedMdocDeviceRequest? = null
+        var receivedTranscript: ByteArray? = null
+        val responseSessionData = controller.handleIncomingSessionEstablishment(
+            reader.establishment(requestPlaintext),
+            trustedReaderRoots = listOf(pki.root),
+        ) { transcript, req ->
+            receivedRequest = req
+            receivedTranscript = transcript.copyOf()
             CborEncoding.map(CborEncoding.text("status") to CborEncoding.integer(0L))
         }
-        assertArrayEquals(requestPlaintext, receivedRequest)
+        assertArrayEquals(reader.transcript, receivedTranscript)
+        assertTrue(requireNotNull(receivedRequest).readerAuthVerified)
+        assertEquals(pki.readerName, receivedRequest?.readerIdentity)
         assertTrue(responseSessionData.isNotEmpty())
-        assertNotNull(verifierCopy.eDeviceKeyBytes)
+
+        // An unsigned request is refused before any response builder runs.
+        val engagement2 = WalletOwnedMdocEngagement.start()
+        controller.startPresentation(engagement2, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val reader2 = TestReaderSession(engagement2)
+        var builderInvoked = false
+        val refused = assertThrows(MdocRequestRefused::class.java) {
+            controller.handleIncomingSessionEstablishment(
+                reader2.establishment(reader2.unsignedRequest()),
+                trustedReaderRoots = listOf(pki.root),
+            ) { _, _ ->
+                builderInvoked = true
+                ByteArray(0)
+            }
+        }
+        assertEquals(MdocRefusalReason.READER_AUTH_ABSENT, refused.reason)
+        assertFalse(builderInvoked)
         controller.stopAll()
     }
 
     @Test
     fun incomingBleSessionEstablishmentRequiresExplicitConsentAndDenyLeavesPidPoolUntouched() {
+        val pki = TestReaderPki()
+        val roots = listOf(pki.root)
         val pool = PidBatchPool(lowWaterMark = 1)
         pool.addBatch(
             listOf(
-                SingleUsePidInstance("pid-consent-1", "alias-consent-1", 1, "cred-1".toByteArray()),
-                SingleUsePidInstance("pid-consent-2", "alias-consent-2", 2, "cred-2".toByteArray()),
+                SingleUsePidInstance("pid-consent-1", "alias-consent-1", 1, TestReaderSession.issuerSigned()),
+                SingleUsePidInstance("pid-consent-2", "alias-consent-2", 2, TestReaderSession.issuerSigned()),
             ),
         )
-
-        fun buildSessionEstablishmentFor(engagement: WalletOwnedMdocEngagement): ByteArray {
-            val readerKey = KeyPairGenerator.getInstance("EC").run {
-                initialize(ECGenParameterSpec("secp256r1"))
-                generateKeyPair()
-            }
-            val itemsRequest = CborEncoding.map(
-                CborEncoding.text("docType") to CborEncoding.text("eu.europa.ec.av.1"),
-                CborEncoding.text("nameSpaces") to CborEncoding.map(
-                    CborEncoding.text("eu.europa.ec.av.1") to CborEncoding.map(
-                        CborEncoding.text("age_over_18") to byteArrayOf(0xF4.toByte()),
-                    ),
-                ),
-            )
-            val deviceRequest = CborEncoding.map(
-                CborEncoding.text("version") to CborEncoding.text("1.0"),
-                CborEncoding.text("docRequests") to CborEncoding.array(
-                    CborEncoding.map(
-                        CborEncoding.text("itemsRequest") to (byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(itemsRequest)),
-                    ),
-                ),
-            )
-            val secret = javax.crypto.KeyAgreement.getInstance("ECDH").run {
-                init(readerKey.private)
-                doPhase(engagement.walletSessionPublicKey, true)
-                generateSecret()
-            }
-            val readerCose = CborEncoding.map(
-                CborEncoding.integer(1L) to CborEncoding.integer(2L),
-                CborEncoding.integer(-1L) to CborEncoding.integer(1L),
-                CborEncoding.integer(-2L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineX)),
-                CborEncoding.integer(-3L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineY)),
-            )
-            val transcript = CborEncoding.array(
-                byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(engagement.encodedDeviceEngagement),
-                byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(readerCose),
-                CborEncoding.nullValue(),
-            )
-            val salt = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(transcript))
-            val prk = Mac.getInstance("HmacSHA256").run {
-                init(SecretKeySpec(salt, "HmacSHA256"))
-                doFinal(secret)
-            }
-            val skReader = Mac.getInstance("HmacSHA256").run {
-                init(SecretKeySpec(prk, "HmacSHA256"))
-                doFinal("SKReader\u0001".toByteArray(Charsets.US_ASCII))
-            }
-            val nonce = ByteBuffer.allocate(12).putInt(0).putInt(0).putInt(1).array()
-            val encrypted = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(javax.crypto.Cipher.ENCRYPT_MODE, SecretKeySpec(skReader, "AES"), javax.crypto.spec.GCMParameterSpec(128, nonce))
-                doFinal(deviceRequest)
-            }
-            return WalletOwnedMdocEngagement.encodeSessionEstablishment(readerKey.public, encrypted)
-        }
-
         val controller = ProximityRadioController(Application())
         val transmitted = mutableListOf<ByteArray>()
 
         // 1. Incoming SessionEstablishment -> awaits consent; ZERO PIDs consumed, ZERO SessionData transmitted!
         val eng1 = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(eng1, hasBlePermissions = false)
+        controller.startPresentation(eng1, hasBlePermissions = false, trustedReaderRoots = roots)
+        val reader1 = TestReaderSession(eng1)
         val parsed = controller.receiveIncomingSessionEstablishment(
-            sessionEstablishmentCbor = buildSessionEstablishmentFor(eng1),
+            sessionEstablishmentCbor = reader1.establishment(reader1.signedRequest(pki)),
+            trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
         )
         assertEquals("eu.europa.ec.av.1", parsed.docType)
         assertEquals(listOf("age_over_18"), parsed.allElementIdentifiers)
-        assertFalse(parsed.readerAuthVerified)
+        assertTrue(parsed.readerAuthVerified)
+        assertEquals(pki.readerName, parsed.readerIdentity)
         assertTrue(controller.hasPendingConsentRequest)
         assertEquals("PID pool must NOT be consumed before user Allow", 2, pool.remainingCount)
         assertTrue("SessionData must NOT be transmitted before user Allow", transmitted.isEmpty())
@@ -674,21 +625,25 @@ class ProximityAndPidBatchTest {
 
         // 3. Explicit Allow -> consumes exactly 1 PID inside scoped block and transmits encrypted SessionData!
         val eng2 = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(eng2, hasBlePermissions = false)
+        controller.startPresentation(eng2, hasBlePermissions = false, trustedReaderRoots = roots)
+        val reader2 = TestReaderSession(eng2)
         controller.receiveIncomingSessionEstablishment(
-            sessionEstablishmentCbor = buildSessionEstablishmentFor(eng2),
+            sessionEstablishmentCbor = reader2.establishment(reader2.signedRequest(pki)),
+            trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
         )
         assertEquals(2, pool.remainingCount)
         assertTrue(transmitted.isEmpty())
-        val approved = controller.approvePendingPresentation { _, req ->
+        val holderKey = testP256()
+        val approved = controller.approvePendingPresentation { transcript, req ->
             pool.withNextForPresentation { pid ->
-                CborEncoding.map(
-                    CborEncoding.text("version") to CborEncoding.text("1.0"),
-                    CborEncoding.text("docType") to CborEncoding.text(req.docType),
-                    CborEncoding.text("status") to CborEncoding.integer(0L),
-                    CborEncoding.text("pid") to CborEncoding.bytes(pid.encodedCredential),
-                )
+                buildSignedPidDeviceResponse(transcript, req, pid) { _, sig ->
+                    java.security.Signature.getInstance("SHA256withECDSA").run {
+                        initSign(holderKey.private)
+                        update(sig)
+                        sign()
+                    }
+                }
             }
         }
         assertTrue(approved)
@@ -890,74 +845,20 @@ class ProximityAndPidBatchTest {
 
     @Test
     fun deviceAuthenticationSigningFailureTransmitsTerminationAndNeverEmitsEmptyDeviceAuth() {
+        val pki = TestReaderPki()
+        val roots = listOf(pki.root)
         val pool = PidBatchPool(lowWaterMark = 1)
-        val fakeIssuerSigned = CborEncoding.map(
-            CborEncoding.text("issuerAuth") to CborEncoding.bytes("secret-issuer-signed-marker".toByteArray()),
-        )
+        val issuerSigned = TestReaderSession.issuerSigned(marker = "secret-issuer-signed-marker")
         pool.addBatch(
             listOf(
-                SingleUsePidInstance("pid-fail-sign", "alias-fail-sign", 1, fakeIssuerSigned),
-                SingleUsePidInstance("pid-ok-sign", "alias-ok-sign", 2, fakeIssuerSigned),
+                SingleUsePidInstance("pid-fail-sign", "alias-fail-sign", 1, issuerSigned),
+                SingleUsePidInstance("pid-ok-sign", "alias-ok-sign", 2, issuerSigned),
             ),
         )
 
-        fun makeEstablishment(engagement: WalletOwnedMdocEngagement): Pair<ByteArray, ByteArray> {
-            val readerKey = KeyPairGenerator.getInstance("EC").run {
-                initialize(ECGenParameterSpec("secp256r1"))
-                generateKeyPair()
-            }
-            val itemsRequest = CborEncoding.map(
-                CborEncoding.text("docType") to CborEncoding.text("eu.europa.ec.av.1"),
-                CborEncoding.text("nameSpaces") to CborEncoding.map(
-                    CborEncoding.text("eu.europa.ec.av.1") to CborEncoding.map(
-                        CborEncoding.text("age_over_18") to byteArrayOf(0xF4.toByte()),
-                    ),
-                ),
-            )
-            val deviceRequest = CborEncoding.map(
-                CborEncoding.text("version") to CborEncoding.text("1.0"),
-                CborEncoding.text("docRequests") to CborEncoding.array(
-                    CborEncoding.map(
-                        CborEncoding.text("itemsRequest") to (byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(itemsRequest)),
-                    ),
-                ),
-            )
-            val secret = javax.crypto.KeyAgreement.getInstance("ECDH").run {
-                init(readerKey.private)
-                doPhase(engagement.walletSessionPublicKey, true)
-                generateSecret()
-            }
-            val readerCose = CborEncoding.map(
-                CborEncoding.integer(1L) to CborEncoding.integer(2L),
-                CborEncoding.integer(-1L) to CborEncoding.integer(1L),
-                CborEncoding.integer(-2L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineX)),
-                CborEncoding.integer(-3L) to CborEncoding.bytes(fixedCoord((readerKey.public as java.security.interfaces.ECPublicKey).w.affineY)),
-            )
-            val transcript = CborEncoding.array(
-                byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(engagement.encodedDeviceEngagement),
-                byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(readerCose),
-                CborEncoding.nullValue(),
-            )
-            val salt = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(transcript))
-            val prk = Mac.getInstance("HmacSHA256").run {
-                init(SecretKeySpec(salt, "HmacSHA256"))
-                doFinal(secret)
-            }
-            val skReader = Mac.getInstance("HmacSHA256").run {
-                init(SecretKeySpec(prk, "HmacSHA256"))
-                doFinal("SKReader\u0001".toByteArray(Charsets.US_ASCII))
-            }
-            val skDevice = Mac.getInstance("HmacSHA256").run {
-                init(SecretKeySpec(prk, "HmacSHA256"))
-                doFinal("SKDevice\u0001".toByteArray(Charsets.US_ASCII))
-            }
-            val nonce = ByteBuffer.allocate(12).putInt(0).putInt(0).putInt(1).array()
-            val encrypted = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(javax.crypto.Cipher.ENCRYPT_MODE, SecretKeySpec(skReader, "AES"), javax.crypto.spec.GCMParameterSpec(128, nonce))
-                doFinal(deviceRequest)
-            }
-            return WalletOwnedMdocEngagement.encodeSessionEstablishment(readerKey.public, encrypted) to skDevice
+        fun makeEstablishment(engagement: WalletOwnedMdocEngagement): Pair<ByteArray, TestReaderSession> {
+            val reader = TestReaderSession(engagement)
+            return reader.establishment(reader.signedRequest(pki)) to reader
         }
 
         val controller = ProximityRadioController(Application())
@@ -967,22 +868,24 @@ class ProximityAndPidBatchTest {
         val engFail = WalletOwnedMdocEngagement.start()
         val (estFail, _) = makeEstablishment(engFail)
         val sentFail = mutableListOf<ByteArray>()
-        controller.startPresentation(engFail, hasBlePermissions = false)
+        controller.startPresentation(engFail, hasBlePermissions = false, trustedReaderRoots = roots)
         controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = estFail,
+            trustedReaderRoots = roots,
             sendOverTransport = { sentFail += it.copyOf(); true },
         )
         val failOutcome = controller.approvePendingPresentation { transcript, req ->
             pool.withNextForPresentation { pid ->
                 buildSignedPidDeviceResponse(
                     sessionTranscript = transcript,
-                    docType = req.docType,
+                    request = req,
                     singleUsePid = pid,
                     signDeviceAuthentication = { _, _ -> null },
                 )
             }
         }
         assertFalse("Signing failure must abort presentation", failOutcome)
+        assertEquals(MdocRefusalReason.SIGNING_FAILED, controller.state.value.refusalReason)
         assertEquals(1, sentFail.size)
         assertArrayEquals(
             "Signing failure must transmit ISO 18013-5 termination (status = 20)",
@@ -1000,18 +903,19 @@ class ProximityAndPidBatchTest {
             generateKeyPair()
         }
         val engOk = WalletOwnedMdocEngagement.start()
-        val (estOk, skDeviceOk) = makeEstablishment(engOk)
+        val (estOk, readerOk) = makeEstablishment(engOk)
         val sentOk = mutableListOf<ByteArray>()
-        controller.startPresentation(engOk, hasBlePermissions = false)
+        controller.startPresentation(engOk, hasBlePermissions = false, trustedReaderRoots = roots)
         controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = estOk,
+            trustedReaderRoots = roots,
             sendOverTransport = { sentOk += it.copyOf(); true },
         )
         val okOutcome = controller.approvePendingPresentation { transcript, req ->
             pool.withNextForPresentation { pid ->
                 buildSignedPidDeviceResponse(
                     sessionTranscript = transcript,
-                    docType = req.docType,
+                    request = req,
                     singleUsePid = pid,
                     signDeviceAuthentication = { _, sigStructure ->
                         java.security.Signature.getInstance("SHA256withECDSA").run {
@@ -1041,12 +945,13 @@ class ProximityAndPidBatchTest {
             else -> error("Unexpected CBOR length")
         }
         val ciphertext = rawSessionData.copyOfRange(p, p + cipherLen)
-        val deviceNonce = ByteBuffer.allocate(12).putInt(0).putInt(1).putInt(1).array()
-        val decrypted = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(javax.crypto.Cipher.DECRYPT_MODE, SecretKeySpec(skDeviceOk, "AES"), javax.crypto.spec.GCMParameterSpec(128, deviceNonce))
-            doFinal(ciphertext)
-        }
-        assertTrue(String(decrypted, Charsets.ISO_8859_1).contains("deviceSignature"))
+        val decrypted = readerOk.decryptDeviceData(ciphertext)
+        val decryptedText = String(decrypted, Charsets.ISO_8859_1)
+        assertTrue(decryptedText.contains("deviceSignature"))
+        // H2: issuerSigned.nameSpaces is filtered to the requested+consented element only.
+        assertTrue(decryptedText.contains("age_over_18"))
+        assertFalse("Unrequested issuer items must never be released", decryptedText.contains("secret-issuer-signed-marker"))
+        assertFalse(decryptedText.contains("resident_marker"))
         controller.stopAll()
     }
 
@@ -1266,9 +1171,13 @@ class ProximityAndPidBatchTest {
         // 1. Root with pathLenConstraint = 0 MUST reject [leaf, intermediate, root] and [leaf, intermediate]
         val rootPathLen0 = issueCert("Reader Root", "Reader Root", rootKey.public, rootKey.private, 1, isCa = true, pathLen = 0)
         val intermediate = issueCert("Reader Intermediate", "Reader Root", intKey.public, rootKey.private, 2, isCa = true, pathLen = 0)
-        val leaf = issueCert("Verified Reader", "Reader Intermediate", leafKey.public, intKey.private, 3, isCa = false)
+        val readerEku = derExt("2.5.29.37", false, derSeq(derOid("1.0.18013.5.1.6")))
+        val leaf = issueCert(
+            "Verified Reader", "Reader Intermediate", leafKey.public, intKey.private, 3, isCa = false,
+            extraExtensions = listOf(readerEku),
+        )
 
-        val parsedIncluded = MdocDeviceRequestParser.parse(
+        val parsedIncluded = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate, rootPathLen0)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen0),
@@ -1276,7 +1185,7 @@ class ProximityAndPidBatchTest {
         )
         assertFalse("[leaf, intermediate, root(pathLen=0)] must be rejected", parsedIncluded.readerAuthVerified)
 
-        val parsedOmitted = MdocDeviceRequestParser.parse(
+        val parsedOmitted = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen0),
@@ -1286,7 +1195,7 @@ class ProximityAndPidBatchTest {
 
         // 2. Control: Root with pathLenConstraint = 1 ACCEPTS the exact same [leaf, intermediate] chain!
         val rootPathLen1 = issueCert("Reader Root", "Reader Root", rootKey.public, rootKey.private, 10, isCa = true, pathLen = 1)
-        val parsedValid = MdocDeviceRequestParser.parse(
+        val parsedValid = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
@@ -1300,7 +1209,7 @@ class ProximityAndPidBatchTest {
             "Reader Intermediate", "Reader Root", intKey.public, rootKey.private, 11, isCa = true, pathLen = 0,
             extraExtensions = listOf(derExt("1.2.3.4.5.6.7.8.9", true, derOctet(byteArrayOf(0x01)))),
         )
-        val parsedBadInt = MdocDeviceRequestParser.parse(
+        val parsedBadInt = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leaf, badIntermediate)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
@@ -1312,8 +1221,9 @@ class ProximityAndPidBatchTest {
         val leafNoDigitalSig = issueCert(
             "Verified Reader", "Reader Intermediate", leafKey.public, intKey.private, 12,
             isCa = false, keyUsageBits = 0x20, keyUsageUnused = 5, // keyEncipherment only
+            extraExtensions = listOf(readerEku),
         )
-        val parsedNoDigitalSig = MdocDeviceRequestParser.parse(
+        val parsedNoDigitalSig = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leafNoDigitalSig, intermediate)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
@@ -1323,13 +1233,62 @@ class ProximityAndPidBatchTest {
 
         // 5. Leaf using non-P-256 curve (P-384) MUST be rejected
         val p384Key = genEc("secp384r1")
-        val p384Leaf = issueCert("P384 Reader", "Reader Intermediate", p384Key.public, intKey.private, 13, isCa = false)
-        val parsedP384 = MdocDeviceRequestParser.parse(
+        val p384Leaf = issueCert(
+            "P384 Reader", "Reader Intermediate", p384Key.public, intKey.private, 13, isCa = false,
+            extraExtensions = listOf(readerEku),
+        )
+        val parsedP384 = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(p384Key.private, listOf(p384Leaf, intermediate), rawSigOverride = ByteArray(64) { 1 }),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
         )
         assertFalse("Non-P-256 leaf key must be rejected", parsedP384.readerAuthVerified)
+
+        // 6. Leaf without the mdoc ReaderAuth EKU (or with a different EKU) MUST be rejected
+        val leafNoEku = issueCert("Verified Reader", "Reader Intermediate", leafKey.public, intKey.private, 14, isCa = false)
+        val parsedNoEku = MdocDeviceRequestParser.inspect(
+            deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leafNoEku, intermediate)),
+            sessionTranscript = transcript,
+            trustedReaderRoots = listOf(rootPathLen1),
+            now = now,
+        )
+        assertFalse("Leaf without ReaderAuth EKU must be rejected", parsedNoEku.readerAuthVerified)
+        assertEquals(MdocRefusalReason.READER_AUTH_INVALID, parsedNoEku.readerAuthFailure)
+        val leafDsEku = issueCert(
+            "Verified Reader", "Reader Intermediate", leafKey.public, intKey.private, 15, isCa = false,
+            extraExtensions = listOf(derExt("2.5.29.37", false, derSeq(derOid("1.0.18013.5.1.2")))),
+        )
+        assertFalse(
+            "A Document Signer EKU is not a reader EKU",
+            MdocDeviceRequestParser.inspect(
+                deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leafDsEku, intermediate)),
+                sessionTranscript = transcript,
+                trustedReaderRoots = listOf(rootPathLen1),
+                now = now,
+            ).readerAuthVerified,
+        )
+
+        // 7. Fail-closed parse: a valid chain parses; an invalid one throws READER_AUTH_INVALID.
+        assertEquals(
+            "Verified Reader",
+            MdocDeviceRequestParser.parse(
+                buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate)),
+                transcript,
+                listOf(rootPathLen1),
+                now,
+            ).readerIdentity,
+        )
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestParser.parse(
+                    buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate)),
+                    transcript,
+                    listOf(rootPathLen0),
+                    now,
+                )
+            }.reason,
+        )
     }
 }

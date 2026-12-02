@@ -1,0 +1,341 @@
+package bg.openwallet.androidwallet.testing
+
+import bg.openwallet.androidwallet.CborEncoding
+import java.io.ByteArrayInputStream
+import java.math.BigInteger
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+
+/** Test-only DER/X.509 helpers (public APIs only, so every test source set can share them). */
+object TestX509 {
+    const val DS_EKU = "1.0.18013.5.1.2"
+    const val READER_EKU = "1.0.18013.5.1.6"
+
+    fun p256(): KeyPair = KeyPairGenerator.getInstance("EC").run {
+        initialize(ECGenParameterSpec("secp256r1"))
+        generateKeyPair()
+    }
+
+    fun tlv(tag: Int, body: ByteArray): ByteArray {
+        val n = body.size
+        val len = when {
+            n < 0x80 -> byteArrayOf(n.toByte())
+            n < 0x100 -> byteArrayOf(0x81.toByte(), n.toByte())
+            else -> byteArrayOf(0x82.toByte(), (n shr 8).toByte(), n.toByte())
+        }
+        return byteArrayOf(tag.toByte()) + len + body
+    }
+
+    fun seq(vararg items: ByteArray) = tlv(0x30, items.fold(ByteArray(0), ByteArray::plus))
+    fun set(vararg items: ByteArray) = tlv(0x31, items.fold(ByteArray(0), ByteArray::plus))
+    fun int(v: BigInteger) = tlv(0x02, v.toByteArray())
+    fun bool(v: Boolean) = tlv(0x01, byteArrayOf(if (v) 0xFF.toByte() else 0))
+    fun octet(v: ByteArray) = tlv(0x04, v)
+    fun bits(v: ByteArray, unused: Int = 0) = tlv(0x03, byteArrayOf(unused.toByte()) + v)
+    fun utf8(s: String) = tlv(0x0C, s.toByteArray(Charsets.UTF_8))
+    fun utc(i: Instant) = tlv(
+        0x17,
+        DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC).format(i).toByteArray(Charsets.US_ASCII),
+    )
+
+    fun oid(dotted: String): ByteArray {
+        val arcs = dotted.split('.').map(String::toLong)
+        val out = java.io.ByteArrayOutputStream()
+        fun base128(value: Long) {
+            val stack = ArrayList<Int>()
+            var v = value
+            do {
+                stack += (v and 0x7f).toInt()
+                v = v shr 7
+            } while (v > 0)
+            for (i in stack.indices.reversed()) out.write(if (i > 0) stack[i] or 0x80 else stack[i])
+        }
+        base128(arcs[0] * 40 + arcs[1])
+        arcs.drop(2).forEach(::base128)
+        return tlv(0x06, out.toByteArray())
+    }
+
+    fun name(cn: String, organization: String? = null): ByteArray {
+        val rdns = buildList {
+            organization?.let { add(set(seq(oid("2.5.4.10"), utf8(it)))) }
+            add(set(seq(oid("2.5.4.3"), utf8(cn))))
+        }
+        return seq(*rdns.toTypedArray())
+    }
+
+    private fun ext(oid: String, critical: Boolean, inner: ByteArray) =
+        if (critical) seq(oid(oid), bool(true), octet(inner)) else seq(oid(oid), octet(inner))
+
+    fun issue(
+        subject: ByteArray,
+        issuer: ByteArray,
+        publicKey: PublicKey,
+        signingKey: PrivateKey,
+        serial: Long,
+        notBefore: Instant,
+        notAfter: Instant,
+        ca: Boolean,
+        pathLen: Int? = null,
+        ekus: List<String>? = null,
+    ): X509Certificate {
+        val extensions = buildList {
+            add(ext("2.5.29.19", true, if (ca) seq(*listOfNotNull(bool(true), pathLen?.let { int(BigInteger.valueOf(it.toLong())) }).toTypedArray()) else seq()))
+            add(ext("2.5.29.15", true, if (ca) bits(byteArrayOf(0x06), 1) else bits(byteArrayOf(0x80.toByte()), 7)))
+            ekus?.let { add(ext("2.5.29.37", false, seq(*it.map(::oid).toTypedArray()))) }
+        }
+        val algorithm = seq(oid("1.2.840.10045.4.3.2"))
+        val tbs = seq(
+            tlv(0xA0, int(BigInteger.valueOf(2))),
+            int(BigInteger.valueOf(serial)),
+            algorithm,
+            issuer,
+            seq(utc(notBefore), utc(notAfter)),
+            subject,
+            publicKey.encoded,
+            tlv(0xA3, seq(*extensions.toTypedArray())),
+        )
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(signingKey)
+            update(tbs)
+            sign()
+        }
+        return parse(seq(tbs, algorithm, bits(signature)))
+    }
+
+    fun parse(der: ByteArray): X509Certificate =
+        CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+
+    /** Splits DER [content] into its top-level TLVs as (tag, full TLV, value). */
+    fun elements(content: ByteArray): List<Triple<Int, ByteArray, ByteArray>> {
+        val out = ArrayList<Triple<Int, ByteArray, ByteArray>>()
+        var pos = 0
+        while (pos < content.size) {
+            val start = pos
+            val tag = content[pos++].toInt() and 0xff
+            var len = content[pos++].toInt() and 0xff
+            if (len and 0x80 != 0) {
+                val n = len and 0x7f
+                len = 0
+                repeat(n) { len = (len shl 8) or (content[pos++].toInt() and 0xff) }
+            }
+            out += Triple(tag, content.copyOfRange(start, pos + len), content.copyOfRange(pos, pos + len))
+            pos += len
+        }
+        return out
+    }
+
+    /** Verifies a PKCS#10 request's ES256 self-signature and returns its subject public key. */
+    fun verifiedCsrPublicKey(csr: ByteArray): PublicKey {
+        val (_, _, body) = elements(csr).single()
+        val (info, algorithm, signature) = elements(body)
+        require(algorithm.second.contentEquals(seq(oid("1.2.840.10045.4.3.2")))) { "CSR is not ES256" }
+        val infoFields = elements(info.third)
+        val spki = infoFields[2].second
+        val key = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(spki))
+        val sig = signature.third.copyOfRange(1, signature.third.size)
+        val ok = Signature.getInstance("SHA256withECDSA").run {
+            initVerify(key)
+            update(info.second)
+            verify(sig)
+        }
+        require(ok) { "CSR self-signature is invalid" }
+        return key
+    }
+
+    fun fixed32(v: BigInteger): ByteArray {
+        val raw = v.toByteArray()
+        return when {
+            raw.size == 32 -> raw
+            raw.size > 32 -> raw.copyOfRange(raw.size - 32, raw.size)
+            else -> ByteArray(32 - raw.size) + raw
+        }
+    }
+
+    fun derToP1363(der: ByteArray): ByteArray {
+        var pos = 2
+        if (der[1].toInt() and 0x80 != 0) pos += der[1].toInt() and 0x7f
+        fun next(): BigInteger {
+            require(der[pos].toInt() == 0x02)
+            val len = der[pos + 1].toInt()
+            val value = BigInteger(1, der.copyOfRange(pos + 2, pos + 2 + len))
+            pos += 2 + len
+            return value
+        }
+        return fixed32(next()) + fixed32(next())
+    }
+}
+
+/** A self-signed IACA root and one Document Signer (with the mdoc DS EKU unless disabled). */
+class MdocTestPki private constructor(
+    val iacaKey: KeyPair,
+    val iaca: X509Certificate,
+    val dsKey: KeyPair,
+    val ds: X509Certificate,
+) {
+    companion object {
+        fun create(now: Instant = Instant.now(), dsEku: Boolean = true, name: String = "Test IACA"): MdocTestPki {
+            val iacaKey = TestX509.p256()
+            val dsKey = TestX509.p256()
+            val iacaName = TestX509.name(name)
+            val iaca = TestX509.issue(iacaName, iacaName, iacaKey.public, iacaKey.private, 1, now.minusSeconds(86_400), now.plusSeconds(365L * 86_400), ca = true, pathLen = 0)
+            val ds = TestX509.issue(
+                TestX509.name("$name Document Signer"), iacaName, dsKey.public, iacaKey.private, 2,
+                now.minusSeconds(3_600), now.plusSeconds(180L * 86_400), ca = false,
+                ekus = if (dsEku) listOf(TestX509.DS_EKU) else null,
+            )
+            return MdocTestPki(iacaKey, iaca, dsKey, ds)
+        }
+    }
+}
+
+/** Builds genuinely signed ISO/IEC 18013-5 `IssuerSigned` structures for tests. */
+object MdocTestIssuer {
+    fun tag24(bstr: ByteArray): ByteArray = byteArrayOf(0xD8.toByte(), 0x18) + bstr
+    private fun tdate(instant: Instant): ByteArray = byteArrayOf(0xC0.toByte()) + CborEncoding.text(instant.toString())
+    val TRUE: ByteArray = byteArrayOf(0xF5.toByte())
+    val FALSE: ByteArray = byteArrayOf(0xF4.toByte())
+
+    fun coseKey(pub: ECPublicKey): ByteArray = CborEncoding.map(
+        CborEncoding.integer(1) to CborEncoding.integer(2),
+        CborEncoding.integer(-1) to CborEncoding.integer(1),
+        CborEncoding.integer(-2) to CborEncoding.bytes(TestX509.fixed32(pub.w.affineX)),
+        CborEncoding.integer(-3) to CborEncoding.bytes(TestX509.fixed32(pub.w.affineY)),
+    )
+
+    fun issuerSigned(
+        pki: MdocTestPki,
+        docType: String,
+        namespace: String,
+        elements: List<Pair<String, ByteArray>>,
+        deviceKey: ECPublicKey,
+        validFrom: Instant,
+        validUntil: Instant,
+        status: Pair<Long, String>? = null,
+        corruptDigestOf: String? = null,
+    ): ByteArray {
+        val items = elements.mapIndexed { index, (name, value) ->
+            tag24(
+                CborEncoding.bytes(
+                    CborEncoding.map(
+                        CborEncoding.text("digestID") to CborEncoding.integer(index.toLong()),
+                        CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (31 * index + it).toByte() }),
+                        CborEncoding.text("elementIdentifier") to CborEncoding.text(name),
+                        CborEncoding.text("elementValue") to value,
+                    ),
+                ),
+            )
+        }
+        val digests = items.mapIndexed { index, item ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(item)
+            if (elements[index].first == corruptDigestOf) digest[0] = (digest[0].toInt() xor 0x01).toByte()
+            CborEncoding.integer(index.toLong()) to CborEncoding.bytes(digest)
+        }
+        val msoEntries = mutableListOf(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("valueDigests") to CborEncoding.map(CborEncoding.text(namespace) to CborEncoding.map(*digests.toTypedArray())),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to coseKey(deviceKey)),
+            CborEncoding.text("docType") to CborEncoding.text(docType),
+            CborEncoding.text("validityInfo") to CborEncoding.map(
+                CborEncoding.text("signed") to tdate(validFrom),
+                CborEncoding.text("validFrom") to tdate(validFrom),
+                CborEncoding.text("validUntil") to tdate(validUntil),
+            ),
+        )
+        status?.let { (idx, uri) ->
+            msoEntries += CborEncoding.text("status") to CborEncoding.map(
+                CborEncoding.text("status_list") to CborEncoding.map(
+                    CborEncoding.text("idx") to CborEncoding.integer(idx),
+                    CborEncoding.text("uri") to CborEncoding.text(uri),
+                ),
+            )
+        }
+        val payload = tag24(CborEncoding.bytes(CborEncoding.map(*msoEntries.toTypedArray())))
+        val protectedHeader = CborEncoding.map(CborEncoding.integer(1) to CborEncoding.integer(-7))
+        val sigStructure = CborEncoding.array(
+            CborEncoding.text("Signature1"),
+            CborEncoding.bytes(protectedHeader),
+            CborEncoding.bytes(ByteArray(0)),
+            CborEncoding.bytes(payload),
+        )
+        val signature = TestX509.derToP1363(
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.dsKey.private)
+                update(sigStructure)
+                sign()
+            },
+        )
+        val issuerAuth = CborEncoding.array(
+            CborEncoding.bytes(protectedHeader),
+            CborEncoding.map(CborEncoding.integer(33) to CborEncoding.bytes(pki.ds.encoded)),
+            CborEncoding.bytes(payload),
+            CborEncoding.bytes(signature),
+        )
+        return CborEncoding.map(
+            CborEncoding.text("nameSpaces") to CborEncoding.map(CborEncoding.text(namespace) to CborEncoding.array(*items.toTypedArray())),
+            CborEncoding.text("issuerAuth") to issuerAuth,
+        )
+    }
+}
+
+/** Builds signed ETSI LoTE compact JWS documents for tests. */
+object TestLote {
+    const val GRANTED = "http" + "://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
+    const val WITHDRAWN = "http" + "://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn"
+    const val EAA_PUB = "http" + "://uri.etsi.org/TrstSvc/Svctype/EAA/Pub"
+    const val PID = "http" + "://uri.etsi.org/TrstSvc/Svctype/PID/Issuance"
+    const val WRPAC = "http" + "://uri.etsi.org/TrstSvc/Svctype/WRPAC/Issuance"
+
+    data class Entity(val id: String, val serviceType: String, val certificates: List<X509Certificate>, val status: String = GRANTED)
+
+    class Operator(now: Instant = Instant.now()) {
+        private val anchorKey = TestX509.p256()
+        val signerKey = TestX509.p256()
+        val anchor: X509Certificate = TestX509.name("Test LoTE Operator").let {
+            TestX509.issue(it, it, anchorKey.public, anchorKey.private, 10, now.minusSeconds(86_400), now.plusSeconds(365L * 86_400), ca = true, pathLen = 0)
+        }
+        val signer: X509Certificate = TestX509.issue(
+            TestX509.name("Test LoTE Signer"), TestX509.name("Test LoTE Operator"), signerKey.public, anchorKey.private, 11,
+            now.minusSeconds(3_600), now.plusSeconds(90L * 86_400), ca = false,
+        )
+
+        fun sign(
+            entities: List<Entity>,
+            issuedAt: Instant,
+            nextUpdate: Instant,
+            sequence: Long,
+            typ: String = "application/lote+jwt",
+            signingKey: PrivateKey = signerKey.private,
+        ): String {
+            val b64 = Base64.getEncoder()
+            val url = Base64.getUrlEncoder().withoutPadding()
+            val header = """{"alg":"ES256","typ":"$typ","x5c":["${b64.encodeToString(signer.encoded)}"],"sigT":"$issuedAt"}"""
+            val entityJson = entities.joinToString(",") { e ->
+                val certs = e.certificates.joinToString(",") { "\"${b64.encodeToString(it.encoded)}\"" }
+                """{"entity_id":"${e.id}","entity_name":"${e.id}","service_type":"${e.serviceType}","service_status":"${e.status}","status_starting_time":"${issuedAt.minusSeconds(60)}","certificates":[$certs]}"""
+            }
+            val payload = """{"list_and_scheme_information":{"list_type":"EUDI","scheme_territory":"BG","scheme_operator_name":"Test Operator","list_issue_date_time":"$issuedAt","next_update":"$nextUpdate","sequence_number":$sequence,"pointers_to_other_lotes":[]},"trusted_entities":[$entityJson]}"""
+            val input = url.encodeToString(header.toByteArray()) + "." + url.encodeToString(payload.toByteArray())
+            val signature = TestX509.derToP1363(
+                Signature.getInstance("SHA256withECDSA").run {
+                    initSign(signingKey)
+                    update(input.toByteArray(Charsets.US_ASCII))
+                    sign()
+                },
+            )
+            return input + "." + url.encodeToString(signature)
+        }
+    }
+}

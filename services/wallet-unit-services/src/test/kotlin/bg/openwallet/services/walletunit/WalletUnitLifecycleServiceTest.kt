@@ -19,6 +19,8 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -29,6 +31,11 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.time.Instant
 import java.util.Date
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 private val testRandom = SecureRandom()
 
@@ -105,8 +112,42 @@ private fun buildAndroidKeyDescription(
     return DERSequence(v)
 }
 
-private fun buildAppleAppAttestExtension(challenge: ByteArray): DERSequence {
-    val nonce = WalletUnitLifecycleService.expectedAppleAttestNonce(challenge)
+private const val TEST_APPLE_APP_ID = "ABCDE12345.bg.openwallet.wallet"
+private const val TEST_REQUESTER_BINDING = "wallet-session-0001"
+
+private fun sha256(bytes: ByteArray): ByteArray = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+
+private fun uncompressedPoint(key: PublicKey): ByteArray {
+    val ec = key as ECPublicKey
+    return byteArrayOf(0x04) +
+        WalletUnitLifecycleService.fixedWidthCoordinate(ec.w.affineX) +
+        WalletUnitLifecycleService.fixedWidthCoordinate(ec.w.affineY)
+}
+
+/** Builds App Attest attestation authData: rpIdHash | flags | signCount | AAGUID | credIdLen | credId | COSE key. */
+private fun buildAppleAuthenticatorData(
+    leafKey: PublicKey,
+    appId: String = TEST_APPLE_APP_ID,
+    flags: Int = 0x40,
+    signCount: Int = 0,
+    aaguid: ByteArray = AppleAppAttestEnvironment.PRODUCTION.aaguid,
+    credentialId: ByteArray = sha256(uncompressedPoint(leafKey)),
+    coseKey: PublicKey = leafKey,
+): ByteArray {
+    val point = uncompressedPoint(coseKey)
+    val cose = byteArrayOf(0xa5.toByte(), 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20) +
+        point.copyOfRange(1, 33) + byteArrayOf(0x22, 0x58, 0x20) + point.copyOfRange(33, 65)
+    return sha256(appId.toByteArray(Charsets.UTF_8)) +
+        byteArrayOf(flags.toByte()) +
+        java.nio.ByteBuffer.allocate(4).putInt(signCount).array() +
+        aaguid +
+        byteArrayOf((credentialId.size shr 8).toByte(), credentialId.size.toByte()) +
+        credentialId +
+        cose
+}
+
+private fun buildAppleAppAttestExtension(authenticatorData: ByteArray, challenge: ByteArray): DERSequence {
+    val nonce = WalletUnitLifecycleService.expectedAppleAttestNonce(authenticatorData, challenge)
     return DERSequence(DERTaggedObject(true, 1, DEROctetString(nonce)))
 }
 
@@ -300,6 +341,12 @@ private fun newService(
     allowedAndroidPackageNames: Set<String> = setOf(TEST_WALLET_PACKAGE),
     allowedAndroidSigningCertDigestsSha256: Set<ByteArray> = setOf(TEST_WALLET_SIGNING_DIGEST),
     revokedAttestationSerials: Set<BigInteger> = emptySet(),
+    allowedAppleAppIds: Set<String> = setOf(TEST_APPLE_APP_ID),
+    allowedAppleAppAttestEnvironments: Set<AppleAppAttestEnvironment> = setOf(AppleAppAttestEnvironment.PRODUCTION),
+    maxOutstandingChallenges: Int = 4_096,
+    maxPendingChallengesPerSubject: Int = 8,
+    stateStore: WalletUnitStateStore = InMemoryWalletUnitStateStore(),
+    maxKeyRotationsPerUnit: Int = 256,
 ): WalletUnitLifecycleService =
     WalletUnitLifecycleService(
         pinnedPlatformRoots = mapOf(
@@ -325,6 +372,12 @@ private fun newService(
         allowedAndroidPackageNames = allowedAndroidPackageNames,
         allowedAndroidSigningCertDigestsSha256 = allowedAndroidSigningCertDigestsSha256,
         revokedAttestationSerials = revokedAttestationSerials,
+        allowedAppleAppIds = allowedAppleAppIds,
+        allowedAppleAppAttestEnvironments = allowedAppleAppAttestEnvironments,
+        maxOutstandingChallenges = maxOutstandingChallenges,
+        maxPendingChallengesPerSubject = maxPendingChallengesPerSubject,
+        stateStore = stateStore,
+        maxKeyRotationsPerUnit = maxKeyRotationsPerUnit,
     )
 
 private fun issueAndroidDeviceChain(
@@ -374,12 +427,13 @@ private fun issueIosDeviceChain(
     pki: TestPki,
     leafKp: KeyPair,
     challenge: ByteArray,
+    authenticatorData: ByteArray = buildAppleAuthenticatorData(leafKp.public),
     includeExtension: Boolean = true,
 ): List<X509Certificate> {
     val exts = if (includeExtension) {
         listOf(
             WalletUnitLifecycleService.APPLE_APP_ATTEST_OID to
-                buildAppleAppAttestExtension(challenge).encoded,
+                buildAppleAppAttestExtension(authenticatorData, challenge).encoded,
         )
     } else emptyList()
     val leaf = issueX509Cert(
@@ -403,7 +457,7 @@ private fun registerValidAndroidUnit(
     platform: WalletPlatform = WalletPlatform.ANDROID_STRONGBOX,
     walletVersion: String = "1.4.0",
 ): WalletUnitRecord {
-    val regChallenge = service.issueRegistrationChallenge(now)
+    val regChallenge = service.issueRegistrationChallenge(now, TEST_REQUESTER_BINDING)
     val secLevel = if (platform == WalletPlatform.ANDROID_STRONGBOX) {
         WalletUnitLifecycleService.ANDROID_SECURITY_LEVEL_STRONGBOX
     } else {
@@ -422,6 +476,7 @@ private fun registerValidAndroidUnit(
     )
     return service.registerWalletUnit(
         challengeId = regChallenge.challengeId,
+        requesterBinding = TEST_REQUESTER_BINDING,
         deviceAttestationCertChain = chain,
         platform = platform,
         walletVersion = walletVersion,
@@ -586,6 +641,7 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     assertThrows<InvalidChallengeException>("unknown registration challenge") {
         service.registerWalletUnit(
             challengeId = "reg-unknown",
+            requesterBinding = TEST_REQUESTER_BINDING,
             deviceAttestationCertChain = fakeChain,
             platform = WalletPlatform.ANDROID_STRONGBOX,
             walletVersion = "1.4.0",
@@ -596,7 +652,7 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     }
 
     // 2. Expired registration challenge rejected
-    val expChallenge = service.issueRegistrationChallenge(t0, ttlSeconds = 10)
+    val expChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING, ttlSeconds = 10)
     val expChain = issueAndroidDeviceChain(pki, kp1, expChallenge.challenge)
     val expPop = signEcLowS(
         kp1,
@@ -606,12 +662,12 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<InvalidChallengeException>("expired registration challenge") {
         service.registerWalletUnit(
-            expChallenge.challengeId, expChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, expPop, t0.plusSeconds(11),
+            expChallenge.challengeId, TEST_REQUESTER_BINDING, expChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, expPop, t0.plusSeconds(11),
         )
     }
 
     // 3. Key binding mismatch: initialKeyPublicDer != leafCert.publicKey -> rejected
-    val mismatchChallenge = service.issueRegistrationChallenge(t0)
+    val mismatchChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val otherKp = generateEcP256KeyPair()
     val mismatchChain = issueAndroidDeviceChain(pki, kp1, mismatchChallenge.challenge)
     val mismatchPop = signEcLowS(
@@ -622,19 +678,19 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("initial key != leaf cert public key") {
         service.registerWalletUnit(
-            mismatchChallenge.challengeId, mismatchChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", otherKp.public.encoded, mismatchPop, t0,
+            mismatchChallenge.challengeId, TEST_REQUESTER_BINDING, mismatchChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", otherKp.public.encoded, mismatchPop, t0,
         )
     }
 
     // 4. Replayed registration challenge rejected (even after failed attempt!)
     assertThrows<InvalidChallengeException>("replayed registration challenge") {
         service.registerWalletUnit(
-            mismatchChallenge.challengeId, mismatchChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, mismatchPop, t0,
+            mismatchChallenge.challengeId, TEST_REQUESTER_BINDING, mismatchChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, mismatchPop, t0,
         )
     }
 
     // 5. TEE / Software security level masquerading as StrongBox -> rejected
-    val teeChallenge = service.issueRegistrationChallenge(t0)
+    val teeChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val teeChain = issueAndroidDeviceChain(
         pki, kp1, teeChallenge.challenge,
         securityLevel = WalletUnitLifecycleService.ANDROID_SECURITY_LEVEL_TEE,
@@ -647,12 +703,12 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("TEE masquerading as StrongBox") {
         service.registerWalletUnit(
-            teeChallenge.challengeId, teeChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, teePop, t0,
+            teeChallenge.challengeId, TEST_REQUESTER_BINDING, teeChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, teePop, t0,
         )
     }
 
     // 6. Missing Android Key Attestation extension -> rejected
-    val noExtChallenge = service.issueRegistrationChallenge(t0)
+    val noExtChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val noExtChain = issueAndroidDeviceChain(pki, kp1, noExtChallenge.challenge, includeExtension = false)
     val noExtPop = signEcLowS(
         kp1,
@@ -662,12 +718,12 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("missing Android Key Attestation extension") {
         service.registerWalletUnit(
-            noExtChallenge.challengeId, noExtChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, noExtPop, t0,
+            noExtChallenge.challengeId, TEST_REQUESTER_BINDING, noExtChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, noExtPop, t0,
         )
     }
 
     // 7. Wrong challenge embedded in Android Key Attestation extension -> rejected
-    val wrongExtChallenge = service.issueRegistrationChallenge(t0)
+    val wrongExtChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val wrongExtChain = issueAndroidDeviceChain(pki, kp1, ByteArray(32) { 0x55 })
     val wrongExtPop = signEcLowS(
         kp1,
@@ -677,12 +733,12 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("mismatched Android extension challenge") {
         service.registerWalletUnit(
-            wrongExtChallenge.challengeId, wrongExtChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, wrongExtPop, t0,
+            wrongExtChallenge.challengeId, TEST_REQUESTER_BINDING, wrongExtChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, wrongExtPop, t0,
         )
     }
 
     // 8. Leaf missing digitalSignature KeyUsage -> rejected
-    val badKuChallenge = service.issueRegistrationChallenge(t0)
+    val badKuChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val badKuChain = issueAndroidDeviceChain(pki, kp1, badKuChallenge.challenge, keyUsageBits = KeyUsage.keyEncipherment)
     val badKuPop = signEcLowS(
         kp1,
@@ -692,12 +748,12 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("leaf without digitalSignature KeyUsage") {
         service.registerWalletUnit(
-            badKuChallenge.challengeId, badKuChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, badKuPop, t0,
+            badKuChallenge.challengeId, TEST_REQUESTER_BINDING, badKuChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, badKuPop, t0,
         )
     }
 
     // 9. High-S malleable registration PoP signature -> rejected
-    val highSChallenge = service.issueRegistrationChallenge(t0)
+    val highSChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
     val highSChain = issueAndroidDeviceChain(pki, kp1, highSChallenge.challenge)
     val lowSPop = signEcLowS(
         kp1,
@@ -708,15 +764,16 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     val highSPop = toHighSDer(lowSPop, kp1.public)
     assertThrows<InvalidProofOfPossessionException>("high-S registration PoP") {
         service.registerWalletUnit(
-            highSChallenge.challengeId, highSChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, highSPop, t0,
+            highSChallenge.challengeId, TEST_REQUESTER_BINDING, highSChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp1.public.encoded, highSPop, t0,
         )
     }
 
     // 10. Valid iOS Secure Enclave registration with Apple App Attest extension succeeds,
     //     and replaying the same key or leaf cert fails!
     val iosKp = generateEcP256KeyPair()
-    val iosChallenge = service.issueRegistrationChallenge(t0)
-    val iosChain = issueIosDeviceChain(pki, iosKp, iosChallenge.challenge)
+    val iosChallenge = service.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
+    val iosAuthData = buildAppleAuthenticatorData(iosKp.public)
+    val iosChain = issueIosDeviceChain(pki, iosKp, iosChallenge.challenge, iosAuthData)
     val iosPop = signEcLowS(
         iosKp,
         WalletUnitLifecycleService.buildRegistrationPopPayload(
@@ -724,13 +781,15 @@ private fun testC3RegistrationHardening(pki: TestPki) {
         ),
     )
     val iosUnit = service.registerWalletUnit(
-        iosChallenge.challengeId, iosChain, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", iosKp.public.encoded, iosPop, t0,
+        iosChallenge.challengeId, TEST_REQUESTER_BINDING, iosChain, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", iosKp.public.encoded, iosPop, t0,
+        appleAuthenticatorData = iosAuthData,
     )
     check(iosUnit.state == WalletUnitState.ACTIVE)
 
     // Reusing the same key with a fresh cert + fresh challenge -> KeyReuseException
-    val reuseChallenge = service.issueRegistrationChallenge(t0.plusSeconds(1))
-    val reuseChain = issueIosDeviceChain(pki, iosKp, reuseChallenge.challenge)
+    val reuseChallenge = service.issueRegistrationChallenge(t0.plusSeconds(1), TEST_REQUESTER_BINDING)
+    val reuseAuthData = buildAppleAuthenticatorData(iosKp.public)
+    val reuseChain = issueIosDeviceChain(pki, iosKp, reuseChallenge.challenge, reuseAuthData)
     val reusePop = signEcLowS(
         iosKp,
         WalletUnitLifecycleService.buildRegistrationPopPayload(
@@ -739,7 +798,8 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<KeyReuseException>("double-registration of same initial key") {
         service.registerWalletUnit(
-            reuseChallenge.challengeId, reuseChain, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", iosKp.public.encoded, reusePop, t0.plusSeconds(1),
+            reuseChallenge.challengeId, TEST_REQUESTER_BINDING, reuseChain, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", iosKp.public.encoded, reusePop, t0.plusSeconds(1),
+            appleAuthenticatorData = reuseAuthData,
         )
     }
 
@@ -757,7 +817,7 @@ private fun testC3RegistrationHardening(pki: TestPki) {
         allowedAndroidSigningCertDigestsSha256 = setOf(TEST_WALLET_SIGNING_DIGEST),
     )
     val futureNow = pki.baseNow.plusSeconds(86400 * 400)
-    val futureChallenge = expiredRootService.issueRegistrationChallenge(futureNow)
+    val futureChallenge = expiredRootService.issueRegistrationChallenge(futureNow, TEST_REQUESTER_BINDING)
     val futureKp = generateEcP256KeyPair()
     val futureChain = issueAndroidDeviceChain(pki, futureKp, futureChallenge.challenge)
     val futurePop = signEcLowS(
@@ -768,7 +828,7 @@ private fun testC3RegistrationHardening(pki: TestPki) {
     )
     assertThrows<UntrustedAttestationException>("expired pinned root at now") {
         expiredRootService.registerWalletUnit(
-            futureChallenge.challengeId, futureChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", futureKp.public.encoded, futurePop, futureNow,
+            futureChallenge.challengeId, TEST_REQUESTER_BINDING, futureChain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", futureKp.public.encoded, futurePop, futureNow,
         )
     }
 }
@@ -958,7 +1018,7 @@ private fun testHigh5AndroidTeeEnforcedAndRevokedSerial(pki: TestPki) {
         buildChain: (KeyPair, ByteArray) -> List<X509Certificate>,
     ) {
         val kp = generateEcP256KeyPair()
-        val ch = targetService.issueRegistrationChallenge(t0)
+        val ch = targetService.issueRegistrationChallenge(t0, TEST_REQUESTER_BINDING)
         val chain = buildChain(kp, ch.challenge)
         val pop = signEcLowS(
             kp,
@@ -967,7 +1027,7 @@ private fun testHigh5AndroidTeeEnforcedAndRevokedSerial(pki: TestPki) {
             ),
         )
         targetService.registerWalletUnit(
-            ch.challengeId, chain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded, pop, t0,
+            ch.challengeId, TEST_REQUESTER_BINDING, chain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded, pop, t0,
         )
     }
 
@@ -1050,7 +1110,15 @@ private fun testHigh5AndroidTeeEnforcedAndRevokedSerial(pki: TestPki) {
     val iosOnlyService = WalletUnitLifecycleService(
         pinnedPlatformRoots = mapOf(WalletPlatform.IOS_SECURE_ENCLAVE to setOf(pki.iosRootCert)),
         serviceSigningKeyPair = pki.serviceKp,
+        allowedAppleAppIds = setOf(TEST_APPLE_APP_ID),
     )
+    // M6: iOS roots MUST fail closed without an App ID allowlist (rpIdHash pinning).
+    assertThrows<IllegalArgumentException>("IOS_SECURE_ENCLAVE root with empty allowedAppleAppIds") {
+        WalletUnitLifecycleService(
+            pinnedPlatformRoots = mapOf(WalletPlatform.IOS_SECURE_ENCLAVE to setOf(pki.iosRootCert)),
+            serviceSigningKeyPair = pki.serviceKp,
+        )
+    }
     check(iosOnlyService.servicePublicKey == pki.serviceKp.public)
 }
 
@@ -1098,6 +1166,555 @@ private fun testHigh6FailClosedActorNonceCapacity(pki: TestPki) {
     check(suspended.record.state == WalletUnitState.SUSPENDED)
 }
 
+private fun testM6AppleAppAttestFullVerification(pki: TestPki) {
+    val service = newService(pki)
+    var t = pki.baseNow
+
+    fun attempt(
+        target: WalletUnitLifecycleService = service,
+        keyPair: KeyPair = generateEcP256KeyPair(),
+        authData: (KeyPair) -> ByteArray = { buildAppleAuthenticatorData(it.public) },
+        submittedAuthData: ((ByteArray) -> ByteArray?)? = null,
+        platform: WalletPlatform = WalletPlatform.IOS_SECURE_ENCLAVE,
+    ): WalletUnitRecord {
+        t = t.plusSeconds(1)
+        val challenge = target.issueRegistrationChallenge(t, TEST_REQUESTER_BINDING)
+        val signedAuthData = authData(keyPair)
+        val chain = issueIosDeviceChain(pki, keyPair, challenge.challenge, signedAuthData)
+        val pop = signEcLowS(
+            keyPair,
+            WalletUnitLifecycleService.buildRegistrationPopPayload(
+                challenge.challengeId, challenge.challengeHex, platform, "1.4.0", keyPair.public.encoded,
+            ),
+        )
+        return target.registerWalletUnit(
+            challenge.challengeId, TEST_REQUESTER_BINDING, chain, platform, "1.4.0", keyPair.public.encoded, pop, t,
+            appleAuthenticatorData = submittedAuthData?.invoke(signedAuthData) ?: signedAuthData,
+        )
+    }
+
+    // Valid production attestation is accepted.
+    check(attempt().state == WalletUnitState.ACTIVE)
+
+    // rpIdHash for a different App ID is rejected even though the certificate nonce covers it.
+    assertThrows<UntrustedAttestationException>("rpIdHash outside the App ID allowlist") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, appId = "ZZZZZ99999.evil.wallet") })
+    }
+    // AAGUID: development attestations are rejected unless explicitly allowed; unknown AAGUIDs always are.
+    assertThrows<UntrustedAttestationException>("appattestdevelop AAGUID in production-only service") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, aaguid = AppleAppAttestEnvironment.DEVELOPMENT.aaguid) })
+    }
+    assertThrows<UntrustedAttestationException>("non-appattest AAGUID") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, aaguid = ByteArray(16)) })
+    }
+    val devService = newService(
+        pki,
+        allowedAppleAppAttestEnvironments = setOf(AppleAppAttestEnvironment.PRODUCTION, AppleAppAttestEnvironment.DEVELOPMENT),
+    )
+    check(
+        attempt(target = devService, authData = {
+            buildAppleAuthenticatorData(it.public, aaguid = AppleAppAttestEnvironment.DEVELOPMENT.aaguid)
+        }).state == WalletUnitState.ACTIVE,
+    )
+    // signCount must be exactly zero for an attestation.
+    assertThrows<UntrustedAttestationException>("attestation signCount != 0") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, signCount = 1) })
+    }
+    // credentialId must be SHA-256 of the attested public key.
+    assertThrows<UntrustedAttestationException>("credentialId != SHA-256(publicKey)") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, credentialId = sha256(byteArrayOf(1, 2, 3))) })
+    }
+    assertThrows<UntrustedAttestationException>("credentialId of a different key") {
+        attempt(authData = {
+            buildAppleAuthenticatorData(it.public, credentialId = sha256(uncompressedPoint(generateEcP256KeyPair().public)))
+        })
+    }
+    // COSE key in authData must be the attested leaf key.
+    assertThrows<UntrustedAttestationException>("COSE key differs from leaf key") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, coseKey = generateEcP256KeyPair().public) })
+    }
+    // Attested-credential flag is required.
+    assertThrows<UntrustedAttestationException>("missing AT flag") {
+        attempt(authData = { buildAppleAuthenticatorData(it.public, flags = 0x00) })
+    }
+    // nonce = SHA-256(authData || clientDataHash): submitting different authData than the certificate covers fails.
+    assertThrows<UntrustedAttestationException>("authData not covered by certificate nonce") {
+        attempt(submittedAuthData = { signed -> signed.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() } })
+    }
+    // Missing authData for iOS fails closed; authData on an Android platform is rejected.
+    assertThrows<UntrustedAttestationException>("missing App Attest authData") {
+        t = t.plusSeconds(1)
+        val kp = generateEcP256KeyPair()
+        val challenge = service.issueRegistrationChallenge(t, TEST_REQUESTER_BINDING)
+        val chain = issueIosDeviceChain(pki, kp, challenge.challenge)
+        val pop = signEcLowS(
+            kp,
+            WalletUnitLifecycleService.buildRegistrationPopPayload(
+                challenge.challengeId, challenge.challengeHex, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", kp.public.encoded,
+            ),
+        )
+        service.registerWalletUnit(challenge.challengeId, TEST_REQUESTER_BINDING, chain, WalletPlatform.IOS_SECURE_ENCLAVE, "1.4.0", kp.public.encoded, pop, t)
+    }
+    assertThrows<UntrustedAttestationException>("App Attest authData for Android platform") {
+        t = t.plusSeconds(1)
+        val kp = generateEcP256KeyPair()
+        val challenge = service.issueRegistrationChallenge(t, TEST_REQUESTER_BINDING)
+        val chain = issueAndroidDeviceChain(pki, kp, challenge.challenge)
+        val pop = signEcLowS(
+            kp,
+            WalletUnitLifecycleService.buildRegistrationPopPayload(
+                challenge.challengeId, challenge.challengeHex, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded,
+            ),
+        )
+        service.registerWalletUnit(
+            challenge.challengeId, TEST_REQUESTER_BINDING, chain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded, pop, t,
+            appleAuthenticatorData = buildAppleAuthenticatorData(kp.public),
+        )
+    }
+}
+
+private fun testM8ChallengeCapacityFailsClosed(pki: TestPki) {
+    val store = InMemoryWalletUnitStateStore()
+    val capacity = 4
+    val service = WalletUnitLifecycleService(
+        pinnedPlatformRoots = mapOf(
+            WalletPlatform.ANDROID_STRONGBOX to setOf(pki.androidRootCert),
+            WalletPlatform.ANDROID_TEE to setOf(pki.androidRootCert),
+        ),
+        serviceSigningKeyPair = pki.serviceKp,
+        maxOutstandingChallenges = capacity,
+        maxPendingChallengesPerSubject = 2,
+        allowedAndroidPackageNames = setOf(TEST_WALLET_PACKAGE),
+        allowedAndroidSigningCertDigestsSha256 = setOf(TEST_WALLET_SIGNING_DIGEST),
+        stateStore = store,
+    )
+    val t0 = pki.baseNow
+    val live = (0 until capacity).map { service.issueRegistrationChallenge(t0, "requester-$it", ttlSeconds = 60) }
+    check(store.pendingRegistrationChallengeIds().size == capacity) { "state store seam does not hold issued challenges" }
+    // At capacity with only live challenges: fail closed instead of evicting the oldest live challenge.
+    assertThrows<ChallengeCapacityExceededException>("registration challenge capacity") {
+        service.issueRegistrationChallenge(t0.plusSeconds(1), "requester-overflow", ttlSeconds = 60)
+    }
+    check(live.all { it.challengeId in store.pendingRegistrationChallengeIds() }) { "a live challenge was evicted at capacity" }
+    // The oldest live challenge is still redeemable.
+    val kp = generateEcP256KeyPair()
+    val oldest = live.first()
+    val chain = issueAndroidDeviceChain(pki, kp, oldest.challenge)
+    val pop = signEcLowS(
+        kp,
+        WalletUnitLifecycleService.buildRegistrationPopPayload(
+            oldest.challengeId, oldest.challengeHex, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded,
+        ),
+    )
+    val unit = service.registerWalletUnit(
+        oldest.challengeId, "requester-0", chain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", kp.public.encoded, pop, t0.plusSeconds(2),
+    )
+    // Pruning expired challenges frees capacity.
+    val afterExpiry = t0.plusSeconds(61)
+    service.issueRegistrationChallenge(afterExpiry, "requester-after-expiry", ttlSeconds = 60)
+    check(store.pendingRegistrationChallengeIds().size == 1)
+
+    // Per-requester bound on pending registration challenges.
+    service.issueRegistrationChallenge(afterExpiry, requesterBinding = "device-a")
+    service.issueRegistrationChallenge(afterExpiry, requesterBinding = "device-a")
+    assertThrows<ChallengeCapacityExceededException>("per-requester registration challenge bound") {
+        service.issueRegistrationChallenge(afterExpiry, requesterBinding = "device-a")
+    }
+    service.issueRegistrationChallenge(afterExpiry, requesterBinding = "device-b")
+
+    // Per-unit bound on pending rotation challenges, then global fail-closed capacity.
+    val r1 = service.issueKeyRotationChallenge(unit.walletUnitId, afterExpiry, ttlSeconds = 60)
+    service.issueKeyRotationChallenge(unit.walletUnitId, afterExpiry, ttlSeconds = 60)
+    assertThrows<ChallengeCapacityExceededException>("per-unit rotation challenge bound") {
+        service.issueKeyRotationChallenge(unit.walletUnitId, afterExpiry, ttlSeconds = 60)
+    }
+    check(r1.challengeId in store.pendingRotationChallengeIds()) { "live rotation challenge evicted" }
+    check(service.issueKeyRotationChallenge(unit.walletUnitId, afterExpiry.plusSeconds(61)).walletUnitId == unit.walletUnitId)
+}
+
+private class AndroidRegistrationAttempt(
+    val challenge: RegistrationChallenge,
+    val keyPair: KeyPair,
+    val chain: List<X509Certificate>,
+    val pop: ByteArray,
+)
+
+private fun prepareAndroidRegistration(
+    service: WalletUnitLifecycleService,
+    pki: TestPki,
+    requesterBinding: String,
+    now: Instant,
+    keyPair: KeyPair = generateEcP256KeyPair(),
+): AndroidRegistrationAttempt {
+    val challenge = service.issueRegistrationChallenge(now, requesterBinding)
+    val chain = issueAndroidDeviceChain(pki, keyPair, challenge.challenge)
+    val pop = signEcLowS(
+        keyPair,
+        WalletUnitLifecycleService.buildRegistrationPopPayload(
+            challenge.challengeId, challenge.challengeHex, WalletPlatform.ANDROID_STRONGBOX, "1.4.0", keyPair.public.encoded,
+        ),
+    )
+    return AndroidRegistrationAttempt(challenge, keyPair, chain, pop)
+}
+
+private fun WalletUnitLifecycleService.redeem(
+    attempt: AndroidRegistrationAttempt,
+    requesterBinding: String,
+    now: Instant,
+): WalletUnitRecord = registerWalletUnit(
+    attempt.challenge.challengeId, requesterBinding, attempt.chain, WalletPlatform.ANDROID_STRONGBOX, "1.4.0",
+    attempt.keyPair.public.encoded, attempt.pop, now,
+)
+
+private fun <T> withTempDirectory(block: (Path) -> T): T {
+    val dir = Files.createTempDirectory("wus-state-")
+    try {
+        return block(dir)
+    } finally {
+        Files.walk(dir).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+    }
+}
+
+/** Runs [attempt] on [threads] threads released together; returns (successes, InvalidChallengeException count). */
+private fun raceSingleUse(threads: Int, attempt: () -> Unit): Pair<Int, Int> {
+    val pool = Executors.newFixedThreadPool(threads)
+    try {
+        val ready = CountDownLatch(threads)
+        val start = CountDownLatch(1)
+        val successes = AtomicInteger()
+        val rejections = AtomicInteger()
+        val unexpected = ConcurrentLinkedQueue<Throwable>()
+        val futures = (0 until threads).map {
+            pool.submit(
+                Runnable {
+                    ready.countDown()
+                    start.await()
+                    try {
+                        attempt()
+                        successes.incrementAndGet()
+                    } catch (_: InvalidChallengeException) {
+                        rejections.incrementAndGet()
+                    } catch (t: Throwable) {
+                        unexpected.add(t)
+                    }
+                },
+            )
+        }
+        check(ready.await(30, TimeUnit.SECONDS)) { "race threads did not start" }
+        start.countDown()
+        futures.forEach { it.get(60, TimeUnit.SECONDS) }
+        check(unexpected.isEmpty()) { "unexpected failures during race: ${unexpected.map { "${it::class.simpleName}: ${it.message}" }}" }
+        return successes.get() to rejections.get()
+    } finally {
+        pool.shutdownNow()
+    }
+}
+
+private fun testAM12MandatoryRequesterBinding(pki: TestPki) {
+    val service = newService(pki)
+    val t0 = pki.baseNow
+    // Issuance refuses blank or malformed requester bindings.
+    for (bad in listOf("", " ", "has space", "line\nbreak", "tab\tbinding", "x".repeat(257), "non-ascii-ü")) {
+        assertThrows<IllegalArgumentException>("invalid requester binding '${bad.take(16)}'") {
+            service.issueRegistrationChallenge(t0, bad)
+        }
+    }
+    // The store contract itself refuses an unbound reservation.
+    assertThrows<IllegalArgumentException>("store reservation without binding") {
+        InMemoryWalletUnitStateStore().reserveRegistrationChallenge(
+            RegistrationChallenge("reg-direct", ByteArray(32), t0, t0.plusSeconds(60)), " ", t0, 4, 4,
+        )
+    }
+
+    val attempt = prepareAndroidRegistration(service, pki, "session-alice", t0)
+    // Redeeming under another binding is refused WITHOUT consuming the challenge (no third-party burn).
+    assertThrows<InvalidChallengeException>("challenge redeemed under another requester binding") {
+        service.redeem(attempt, "session-mallory", t0)
+    }
+    assertThrows<IllegalArgumentException>("blank requester binding on redemption") {
+        service.redeem(attempt, "", t0)
+    }
+    val unit = service.redeem(attempt, "session-alice", t0.plusSeconds(1))
+    check(unit.state == WalletUnitState.ACTIVE) { "bound challenge must be redeemable by its requester" }
+    assertThrows<InvalidChallengeException>("bound challenge is single-use") {
+        service.redeem(attempt, "session-alice", t0.plusSeconds(2))
+    }
+}
+
+private fun testAM12ConcurrentSingleUseConsume(pki: TestPki) {
+    val t0 = pki.baseNow
+    val threads = 16
+
+    fun raceStore(store: WalletUnitStateStore, label: String) {
+        repeat(10) { round ->
+            val challenge = RegistrationChallenge("reg-race-$label-$round", ByteArray(32) { it.toByte() }, t0, t0.plusSeconds(60))
+            store.reserveRegistrationChallenge(challenge, "racer", t0, 64, 64)
+            val (successes, rejections) = raceSingleUse(threads) {
+                store.consumeRegistrationChallenge(challenge.challengeId, "racer", t0.plusSeconds(1))
+            }
+            check(successes == 1 && rejections == threads - 1) {
+                "$label round $round: registration challenge consumed $successes times ($rejections rejections)"
+            }
+        }
+    }
+
+    raceStore(InMemoryWalletUnitStateStore(), "memory")
+    withTempDirectory { dir ->
+        FileWalletUnitStateStore(dir.resolve("race.state")).use { raceStore(it, "file") }
+    }
+
+    // Service level: concurrent registrations racing on one challenge produce exactly one unit.
+    val store = InMemoryWalletUnitStateStore()
+    val service = newService(pki, stateStore = store)
+    val attempt = prepareAndroidRegistration(service, pki, TEST_REQUESTER_BINDING, t0)
+    val units = ConcurrentLinkedQueue<WalletUnitRecord>()
+    val (successes, rejections) = raceSingleUse(8) {
+        units.add(service.redeem(attempt, TEST_REQUESTER_BINDING, t0.plusSeconds(1)))
+    }
+    check(successes == 1 && rejections == 7 && units.size == 1) {
+        "registration challenge redeemed $successes times concurrently ($rejections rejections)"
+    }
+
+    // Rotation challenges are equally single-use under concurrency.
+    val unitId = units.single().walletUnitId
+    val rotation = service.issueKeyRotationChallenge(unitId, t0.plusSeconds(2))
+    val (rotSuccesses, rotRejections) = raceSingleUse(threads) {
+        store.consumeRotationChallenge(rotation.challengeId, unitId, t0.plusSeconds(3)) { }
+    }
+    check(rotSuccesses == 1 && rotRejections == threads - 1) {
+        "rotation challenge consumed $rotSuccesses times concurrently ($rotRejections rejections)"
+    }
+}
+
+private fun testAM12FileStoreRestartDurability(pki: TestPki) {
+    val t0 = pki.baseNow
+    withTempDirectory { dir ->
+        val file = dir.resolve("wallet-units.state")
+        val key1 = generateEcP256KeyPair()
+
+        // Session 1: register, suspend (consumes an actor nonce), leave a bound challenge pending.
+        lateinit var unitBefore: WalletUnitRecord
+        lateinit var auditBefore: List<LifecycleAuditEntry>
+        lateinit var auth: ActorAuthorization
+        lateinit var pending: AndroidRegistrationAttempt
+        FileWalletUnitStateStore(file).use { store ->
+            val service = newService(pki, stateStore = store)
+            val unit = registerValidAndroidUnit(service, pki, key1, t0)
+            auth = makeActorAuth(
+                "operator-sofia-01", pki.operatorKp, LifecycleOperatorRole.OPERATOR,
+                "SUSPEND_WALLET_UNIT", unit.walletUnitId, "durability check", t0.plusSeconds(1),
+            )
+            unitBefore = service.suspendWalletUnit(unit.walletUnitId, "durability check", auth, t0.plusSeconds(1)).record
+            auditBefore = service.getAuditLog(unit.walletUnitId)
+            pending = prepareAndroidRegistration(service, pki, "session-restart", t0.plusSeconds(2))
+        }
+        check(Files.isRegularFile(file)) { "state file must exist after commits" }
+        Files.list(dir).use { entries ->
+            check(entries.noneMatch { it.fileName.toString().endsWith(".tmp") }) { "temporary state files must not linger" }
+        }
+
+        // Session 2: everything survives the restart.
+        lateinit var secondUnit: WalletUnitRecord
+        FileWalletUnitStateStore(file).use { store ->
+            val service = newService(pki, stateStore = store)
+            val reloaded = service.getWalletUnit(unitBefore.walletUnitId)
+            check(reloaded == unitBefore) { "unit record changed across restart: $reloaded vs $unitBefore" }
+            check(service.getAuditLog(unitBefore.walletUnitId) == auditBefore) { "audit log changed across restart" }
+            // Actor nonce replay protection is durable.
+            assertThrows<UnauthorizedActorException>("actor nonce replay after restart") {
+                service.suspendWalletUnit(unitBefore.walletUnitId, "durability check", auth, t0.plusSeconds(3))
+            }
+            // Key fingerprints are durable.
+            assertThrows<KeyReuseException>("initial key reuse after restart") {
+                registerValidAndroidUnit(service, pki, key1, t0.plusSeconds(4))
+            }
+            // The pending challenge survives, stays bound, and is redeemable exactly once.
+            check(pending.challenge.challengeId in store.pendingRegistrationChallengeIds()) { "pending challenge lost on restart" }
+            assertThrows<InvalidChallengeException>("binding still enforced after restart") {
+                service.redeem(pending, "session-other", t0.plusSeconds(5))
+            }
+            secondUnit = service.redeem(pending, "session-restart", t0.plusSeconds(5))
+            check(secondUnit.statusListIndex != unitBefore.statusListIndex) { "status index reused after restart" }
+        }
+
+        // Session 3: the consumed challenge stays consumed; the second unit persisted.
+        FileWalletUnitStateStore(file).use { store ->
+            check(pending.challenge.challengeId !in store.pendingRegistrationChallengeIds()) { "consumed challenge resurrected" }
+            val service = newService(pki, stateStore = store)
+            assertThrows<InvalidChallengeException>("challenge replay after restart") {
+                service.redeem(pending, "session-restart", t0.plusSeconds(6))
+            }
+            check(service.getWalletUnit(secondUnit.walletUnitId) == secondUnit) { "second unit not durable" }
+            // A second writer on the same state file is refused while the first is open.
+            assertThrows<IllegalStateException>("second writer on the same state file") {
+                FileWalletUnitStateStore(file).close()
+            }
+        }
+    }
+}
+
+private fun testAM12FileStoreCorruptionFailsClosed(pki: TestPki) {
+    withTempDirectory { dir ->
+        val file = dir.resolve("wallet-units.state")
+        lateinit var unitId: String
+        FileWalletUnitStateStore(file).use { store ->
+            unitId = registerValidAndroidUnit(newService(pki, stateStore = store), pki, generateEcP256KeyPair(), pki.baseNow).walletUnitId
+        }
+        val good = Files.readAllBytes(file)
+        val goodText = String(good, Charsets.US_ASCII)
+
+        fun reseal(body: String): ByteArray =
+            (body + "END\t" + WalletUnitLifecycleService.sha256Hex(body.toByteArray(Charsets.US_ASCII)) + "\n").toByteArray(Charsets.US_ASCII)
+
+        val goodBody = goodText.substring(0, goodText.lastIndexOf("END\t"))
+
+        fun expectCorrupt(description: String, bytes: ByteArray) {
+            Files.write(file, bytes)
+            assertThrows<WalletUnitStateCorruptedException>(description) {
+                FileWalletUnitStateStore(file).close()
+            }
+            check(Files.readAllBytes(file).contentEquals(bytes)) { "$description: corrupt state must not be overwritten" }
+        }
+
+        expectCorrupt("empty file", ByteArray(0))
+        expectCorrupt("garbage", "not a wallet unit state file\n".toByteArray(Charsets.US_ASCII))
+        expectCorrupt("truncated", good.copyOf(good.size - 10))
+        val flipAt = (good.size / 2 until good.size).first { good[it].toInt().toChar().isLetter() }
+        expectCorrupt("flipped byte", good.copyOf().also { it[flipAt] = if (it[flipAt] == 'A'.code.toByte()) 'B'.code.toByte() else 'A'.code.toByte() })
+        expectCorrupt("unknown version", goodText.replaceFirst("BGOW-WUS-STATE\t1\n", "BGOW-WUS-STATE\t2\n").toByteArray(Charsets.US_ASCII))
+        expectCorrupt("unknown record type (resealed)", reseal(goodBody + "BOGUS\tAA\n"))
+        expectCorrupt(
+            "inconsistent status allocations (resealed)",
+            reseal(goodBody.lines().filterNot { it.startsWith("IDX\t") }.joinToString("\n")),
+        )
+
+        // Restoring the intact file loads cleanly again.
+        Files.write(file, good)
+        FileWalletUnitStateStore(file).use { store ->
+            check(newService(pki, stateStore = store).getWalletUnit(unitId).state == WalletUnitState.ACTIVE)
+        }
+    }
+}
+
+private fun rotateKey(
+    service: WalletUnitLifecycleService,
+    pki: TestPki,
+    unit: WalletUnitRecord,
+    oldKey: KeyPair,
+    newKey: KeyPair,
+    now: Instant,
+): WalletUnitRecord {
+    val challenge = service.issueKeyRotationChallenge(unit.walletUnitId, now)
+    val payload = WalletUnitLifecycleService.buildKeyRotationPopPayload(
+        unit.walletUnitId, challenge.challengeId, challenge.challengeHex, unit.activeKey.publicKeySha256Hex, newKey.public.encoded,
+    )
+    return service.rotateUnitKey(
+        unit.walletUnitId, challenge.challengeId, newKey.public.encoded, issueAndroidDeviceChain(pki, newKey, challenge.challenge),
+        proofOfPossessionByOldKey = signEcLowS(oldKey, payload),
+        proofOfPossessionByNewKey = signEcLowS(newKey, payload),
+        now = now,
+    )
+}
+
+private fun testL5KeyRotationsAreBounded(pki: TestPki) {
+    val service = newService(pki, maxKeyRotationsPerUnit = 2)
+    val t0 = pki.baseNow
+    val keys = List(3) { generateEcP256KeyPair() }
+    var unit = registerValidAndroidUnit(service, pki, keys[0], t0)
+    // A challenge issued below the limit cannot be redeemed past it either.
+    val early = service.issueKeyRotationChallenge(unit.walletUnitId, t0.plusSeconds(1))
+    repeat(2) { i -> unit = rotateKey(service, pki, unit, keys[i], keys[i + 1], t0.plusSeconds(2L + i)) }
+    check(unit.retiredKeys.size == 2)
+    assertThrows<InvalidStateTransitionException>("challenge past the rotation limit") {
+        service.issueKeyRotationChallenge(unit.walletUnitId, t0.plusSeconds(10))
+    }
+    val extra = generateEcP256KeyPair()
+    assertThrows<InvalidStateTransitionException>("rotation past the rotation limit") {
+        service.rotateUnitKey(
+            unit.walletUnitId, early.challengeId, extra.public.encoded, issueAndroidDeviceChain(pki, extra, early.challenge),
+            ByteArray(8), ByteArray(8), t0.plusSeconds(10),
+        )
+    }
+    check(service.getWalletUnit(unit.walletUnitId) == unit) { "a refused rotation must change nothing" }
+}
+
+private fun testL5RevocationHeadroom(pki: TestPki) {
+    val t0 = pki.baseNow
+    fun auth(action: String, unit: WalletUnitRecord, reason: String) = makeActorAuth(
+        "operator-sofia-01", pki.operatorKp, LifecycleOperatorRole.OPERATOR, action, unit.walletUnitId, reason, t0.plusSeconds(5),
+    )
+    withTempDirectory { dir ->
+        val file = dir.resolve("wallet-units.state")
+        val maxBytes = 64L * 1024
+        val units = mutableListOf<WalletUnitRecord>()
+        val keys = mutableListOf<KeyPair>()
+        FileWalletUnitStateStore(file, maxBytes, minimumHeadroomBytes = 8L * 1024).use { store ->
+            val service = newService(pki, stateStore = store)
+            var refused = false
+            while (!refused) {
+                val key = generateEcP256KeyPair()
+                try {
+                    units += registerValidAndroidUnit(service, pki, key, t0)
+                    keys += key
+                } catch (_: WalletUnitStateCapacityException) {
+                    refused = true
+                }
+                check(units.size < 100) { "the soft cap never refused a registration" }
+            }
+            check(units.size >= 2) { "expected several units below the soft cap, got ${units.size}" }
+            // Fill what is left below the soft cap, then every other growing mutation fails closed.
+            var filled = 0
+            assertThrows<WalletUnitStateCapacityException>("challenge growth at the soft cap") {
+                while (true) {
+                    service.issueRegistrationChallenge(t0, "filler-${filled++}")
+                }
+            }
+            val before = Files.readAllBytes(file)
+            val full = units.first()
+            assertThrows<WalletUnitStateCapacityException>("rotation at the soft cap") {
+                rotateKey(service, pki, full, keys.first(), generateEcP256KeyPair(), t0.plusSeconds(5))
+            }
+            assertThrows<WalletUnitStateCapacityException>("suspension at the soft cap") {
+                service.suspendWalletUnit(full.walletUnitId, "full", auth("SUSPEND_WALLET_UNIT", full, "full"), t0.plusSeconds(5))
+            }
+            check(Files.readAllBytes(file).contentEquals(before)) { "a refused mutation must not change durable state" }
+
+            // Every unit can still be revoked, each with the largest admitted reason.
+            val longest = "\"".repeat(WalletUnitLifecycleService.MAX_REVOCATION_REASON_BYTES)
+            assertThrows<IllegalArgumentException>("oversized revocation reason") {
+                service.revokeAndRequestRemoteWipe(
+                    full.walletUnitId, longest + "x", auth("REVOKE_AND_REQUEST_REMOTE_WIPE", full, longest + "x"), t0.plusSeconds(5),
+                )
+            }
+            units.forEach { unit ->
+                val previous = Files.size(file)
+                val result = service.revokeAndRequestRemoteWipe(
+                    unit.walletUnitId, longest, auth("REVOKE_AND_REQUEST_REMOTE_WIPE", unit, longest), t0.plusSeconds(5),
+                )
+                check(result.record.state == WalletUnitState.REVOKED)
+                val growth = Files.size(file) - previous
+                check(growth <= 3_072) { "one revocation grew the state by $growth bytes, above its reserve" }
+            }
+            check(Files.size(file) <= maxBytes)
+            // A repeated revocation is no revocation: it must not spend the reserve on nonces.
+            val atEnd = Files.size(file)
+            repeat(3) {
+                val repeated = runCatching {
+                    service.revokeAndRequestRemoteWipe(
+                        full.walletUnitId, "again", auth("REVOKE_AND_REQUEST_REMOTE_WIPE", full, "again"), t0.plusSeconds(5),
+                    )
+                }.exceptionOrNull()
+                check(repeated is WalletUnitStateCapacityException || repeated is InvalidStateTransitionException) { "got $repeated" }
+            }
+            check(Files.size(file) == atEnd || Files.size(file) <= maxBytes - 8L * 1024)
+        }
+        FileWalletUnitStateStore(file, maxBytes, minimumHeadroomBytes = 8L * 1024).use { store ->
+            val service = newService(pki, stateStore = store)
+            check(units.all { service.getWalletUnit(it.walletUnitId).state == WalletUnitState.REVOKED }) { "revocations not durable" }
+        }
+    }
+}
+
 fun main() {
     val pki = createTestPki()
     testFullLifecyclePositiveFlow(pki)
@@ -1106,5 +1723,13 @@ fun main() {
     testRandomizedStatusIndexAllocation(pki)
     testHigh5AndroidTeeEnforcedAndRevokedSerial(pki)
     testHigh6FailClosedActorNonceCapacity(pki)
+    testM6AppleAppAttestFullVerification(pki)
+    testM8ChallengeCapacityFailsClosed(pki)
+    testAM12MandatoryRequesterBinding(pki)
+    testAM12ConcurrentSingleUseConsume(pki)
+    testAM12FileStoreRestartDurability(pki)
+    testAM12FileStoreCorruptionFailsClosed(pki)
+    testL5KeyRotationsAreBounded(pki)
+    testL5RevocationHeadroom(pki)
     println("WalletUnitLifecycleServiceTest: ALL PASSED")
 }

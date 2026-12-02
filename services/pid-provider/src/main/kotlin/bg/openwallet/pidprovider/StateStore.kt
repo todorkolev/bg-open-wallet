@@ -14,6 +14,32 @@ private const val MAX_OUTSTANDING_ISSUER_NONCES = 4096
 internal const val MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE = 64
 private const val ISSUER_NONCE_PURGE_BATCH = 256
 private const val MAX_MEMORY_REPLAY_ADMISSIONS = 16_384
+private const val DPOP_REPLAY_PURGE_BATCH = 256
+
+/**
+ * Nonce admission bucket for a client address: an exact IPv4 address, or the IPv6 /64 prefix (one
+ * subscriber allocation can rotate interface identifiers freely). IPv4-mapped IPv6 collapses to IPv4.
+ * Values that are not IP literals (for example "unknown") are kept verbatim.
+ */
+internal fun normalizedNonceSource(source: String?): String? {
+    if (source == null) return null
+    val literal = source.substringBefore('%')
+    if (literal.isEmpty() || !literal.all { it in "0123456789abcdefABCDEF:." } || ':' !in literal && literal.count { it == '.' } != 3) {
+        return source
+    }
+    val address = try {
+        java.net.InetAddress.ofLiteral(literal)
+    } catch (_: IllegalArgumentException) {
+        return source
+    }
+    return when (address) {
+        is java.net.Inet6Address -> {
+            val prefix = address.address.copyOf(16).also { it.fill(0, 8, 16) }
+            java.net.InetAddress.getByAddress(prefix).hostAddress + "/64"
+        }
+        else -> address.hostAddress
+    }
+}
 
 data class StoredReceipt(
     val issuanceId: String,
@@ -1189,7 +1215,17 @@ internal class R2dbcPidPersistence(
     private fun insertReplays(reservations: List<ReplayReservation>): Mono<Void> {
         val identities = reservations.map { it.keyThumbprint to it.jti }
         if (identities.distinct().size != identities.size) return Mono.error(IdentifiedConstraint(PersistenceOutcome.REPLAY_EXISTS))
-        return reservations.fold(Mono.empty()) { chain, reservation ->
+        if (reservations.isEmpty()) return Mono.empty()
+        // L1: retire a bounded batch of DPoP replay rows whose retention elapsed. A retired jti is no longer
+        // presentable because its proof window (validUntil < retainUntil) has closed.
+        val purge = database.sql("""
+            WITH expired AS (
+                SELECT key_thumbprint,jti FROM pid_dpop_replay WHERE retain_until <= clock_timestamp()
+                ORDER BY retain_until LIMIT :batch FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM pid_dpop_replay r USING expired e WHERE r.key_thumbprint=e.key_thumbprint AND r.jti=e.jti
+        """.trimIndent()).bind("batch", DPOP_REPLAY_PURGE_BATCH).fetch().rowsUpdated().then()
+        return reservations.fold(purge) { chain, reservation ->
             chain.then(database.sql(
                 "INSERT INTO pid_dpop_replay(key_thumbprint,jti,retain_until) VALUES(:jkt,:jti,:until) ON CONFLICT (key_thumbprint,jti) DO NOTHING",
             ).bind("jkt", reservation.keyThumbprint).bind("jti", reservation.jti).bind("until", reservation.retainUntil)

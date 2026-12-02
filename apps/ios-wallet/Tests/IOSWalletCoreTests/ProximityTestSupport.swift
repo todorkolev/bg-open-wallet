@@ -1,0 +1,306 @@
+import Foundation
+@testable import IOSWalletCore
+
+/// Test reader PKI: an ephemeral reader-auth root and leaf (EKU 1.0.18013.5.1.6) plus its key.
+struct TestReaderPKI {
+    let key: WalletECDSAKey
+    let chain: SyntheticCertificateChain
+    var rootDER: Data { chain.root.der }
+    var leafDER: Data { chain.leaf.der }
+    var identity: String { chain.leaf.subjectCommonName }
+
+    init(purpose: SyntheticLeafPurpose = .readerAuth, validityDays: Int = 30, now: Date = Date()) throws {
+        key = try WalletECDSA.generate()
+        chain = try X509SyntheticIssuer.issue(
+            publicKey: key.publicKey,
+            options: SyntheticLeafOptions(purpose: purpose, validityDays: validityDays),
+            now: now
+        )
+    }
+
+    func signRaw(_ data: Data) throws -> Data { try WalletECDSA.signRaw(data, with: key) }
+}
+
+func testTag24(_ value: Data) -> Data { Data([0xD8, 0x18]) + CborEncoding.bytes(value) }
+
+/// Reader side of one wallet-owned engagement: derives the SessionTranscript and session keys and
+/// encodes reader-signed `DeviceRequest`s inside a `SessionEstablishment`.
+struct TestReaderSession {
+    let readerKey: WalletECDSAKey
+    let readerKeyBytes: Data
+    let transcript: Data
+    let skReader: Data
+    let skDevice: Data
+
+    init(engagement: WalletOwnedMdocEngagement, handoverCBOR: Data? = nil, coseKeyPairs: ((WalletECPublicKey) -> [(Data, Data)])? = nil) throws {
+        readerKey = try WalletECDSA.generate()
+        let pairs = coseKeyPairs?(readerKey.publicKey) ?? TestReaderSession.coseKeyPairs(readerKey.publicKey)
+        readerKeyBytes = testTag24(CborEncoding.map(pairs))
+        transcript = CborEncoding.array(
+            testTag24(engagement.encodedDeviceEngagement), readerKeyBytes, handoverCBOR ?? CborEncoding.null)
+        let secret = try WalletECDSA.sharedSecret(privateKey: readerKey, peerPublicKey: engagement.walletSessionPublicKey)
+        let salt = try WalletCrypto.sha256(testTag24(transcript))
+        let prk = try WalletCrypto.hmacSHA256(key: salt, data: secret)
+        skReader = try WalletCrypto.hmacSHA256(key: prk, data: Data("SKReader".utf8) + Data([0x01]))
+        skDevice = try WalletCrypto.hmacSHA256(key: prk, data: Data("SKDevice".utf8) + Data([0x01]))
+    }
+
+    static func coseKeyPairs(_ key: WalletECPublicKey) -> [(Data, Data)] {
+        [
+            (CborEncoding.integer(1), CborEncoding.integer(2)),
+            (CborEncoding.integer(-1), CborEncoding.integer(1)),
+            (CborEncoding.integer(-2), CborEncoding.bytes(key.x)),
+            (CborEncoding.integer(-3), CborEncoding.bytes(key.y)),
+        ]
+    }
+
+    static func ageItems(
+        docType: String = DisclosureMinimizer.ageDocumentType,
+        namespace: String? = nil,
+        elements: [String] = [DisclosureMinimizer.ageAttribute],
+        intentToRetain: Bool = false
+    ) -> Data {
+        MdocReaderRequestBuilder.itemsRequestBytes(
+            docType: docType, elements: [(namespace: namespace ?? docType, names: elements)], intentToRetain: intentToRetain)
+    }
+
+    func signedRequest(_ pki: TestReaderPKI, items: Data = TestReaderSession.ageItems(), transcriptOverride: Data? = nil) throws -> Data {
+        try MdocReaderRequestBuilder.signedDeviceRequest(
+            sessionTranscript: transcriptOverride ?? transcript, itemsRequestBytes: items,
+            x5chainDER: [pki.leafDER], signRaw: pki.signRaw)
+    }
+
+    static func unsignedRequest(items: Data = TestReaderSession.ageItems()) -> Data {
+        CborEncoding.map([
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("docRequests"), CborEncoding.array(
+                CborEncoding.map([(CborEncoding.text("itemsRequest"), items)])
+            )),
+        ])
+    }
+
+    /// Two individually signed DocRequests in one DeviceRequest.
+    func twoDocRequests(_ pki: TestReaderPKI) throws -> Data {
+        let single = try signedRequest(pki)
+        var cursor = CoseReader(single)
+        _ = try cursor.readHead(major: 5)
+        var docRequest = Data()
+        for _ in 0..<2 {
+            let key = try cursor.readText()
+            let value = try cursor.readRawItem()
+            if key == "docRequests" {
+                var array = CoseReader(value)
+                _ = try array.readHead(major: 4)
+                docRequest = try array.readRawItem()
+            }
+        }
+        return CborEncoding.map([
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("docRequests"), CborEncoding.array(docRequest, docRequest)),
+        ])
+    }
+
+    func establishment(_ deviceRequest: Data) throws -> Data {
+        let nonce = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+        let (cipher, tag) = try WalletCrypto.aesGCMEncrypt(key: skReader, iv: nonce, aad: Data(), plaintext: deviceRequest)
+        return CborEncoding.map([
+            (CborEncoding.text("eReaderKey"), readerKeyBytes),
+            (CborEncoding.text("data"), CborEncoding.bytes(cipher + tag)),
+        ])
+    }
+
+    /// Decrypts the wallet's terminal `SessionData`, which must be exactly `{data, status: 20}`.
+    func decryptDeviceResponse(_ sessionData: Data) throws -> Data {
+        var reader = CoseReader(sessionData)
+        let count = try reader.readHead(major: 5)
+        guard count == 2 else { throw WalletContractError.rejected("SessionData must be {data, status}") }
+        var encrypted: Data?
+        var status: Int64?
+        for _ in 0..<count {
+            switch try reader.readText() {
+            case "data": encrypted = try reader.readBytes()
+            case "status": status = try reader.readInteger()
+            default: throw WalletContractError.rejected("unexpected SessionData key")
+            }
+        }
+        guard let encrypted, status == 20 else { throw WalletContractError.rejected("terminal SessionData lacks status 20") }
+        return try WalletCrypto.aesGCMDecrypt(
+            key: skDevice,
+            iv: Data([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]),
+            aad: Data(),
+            ciphertext: Data(encrypted.dropLast(16)),
+            tag: Data(encrypted.suffix(16))
+        )
+    }
+}
+
+/// `IssuerSigned` with an MSO carrying `docType` and one Tag 24 `IssuerSignedItem` per element.
+/// `marker` is embedded in the issuerAuth signature bytes so tests can track issuer material.
+func testIssuerSigned(
+    docType: String = DisclosureMinimizer.ageDocumentType,
+    elements: [(String, Data)] = [(DisclosureMinimizer.ageAttribute, Data([0xF5]))],
+    marker: String = "issuer-auth-marker"
+) -> Data {
+    let items = elements.enumerated().map { index, element in
+        testTag24(CborEncoding.map([
+            (CborEncoding.text("digestID"), CborEncoding.integer(Int64(index))),
+            (CborEncoding.text("random"), CborEncoding.bytes(Data(repeating: UInt8(index + 1), count: 16))),
+            (CborEncoding.text("elementIdentifier"), CborEncoding.text(element.0)),
+            (CborEncoding.text("elementValue"), element.1),
+        ]))
+    }
+    let mso = CborEncoding.map([
+        (CborEncoding.text("version"), CborEncoding.text("1.0")),
+        (CborEncoding.text("digestAlgorithm"), CborEncoding.text("SHA-256")),
+        (CborEncoding.text("docType"), CborEncoding.text(docType)),
+    ])
+    var signature = Data(marker.utf8)
+    signature.append(Data(repeating: 0, count: max(0, 64 - signature.count)))
+    let issuerAuth = CborEncoding.array(
+        CborEncoding.bytes(CborEncoding.map([(CborEncoding.integer(1), CborEncoding.integer(-7))])),
+        CborEncoding.map(),
+        CborEncoding.bytes(testTag24(mso)),
+        CborEncoding.bytes(signature)
+    )
+    return CborEncoding.map([
+        (CborEncoding.text("nameSpaces"), CborEncoding.map([
+            (CborEncoding.text(docType), CborEncoding.array(items)),
+        ])),
+        (CborEncoding.text("issuerAuth"), issuerAuth),
+    ])
+}
+
+final class SentMessages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Data] = []
+    func append(_ message: Data) { lock.withLock { stored.append(message) } }
+    var values: [Data] { lock.withLock { stored } }
+}
+
+/// Test mdoc issuer: an IACA root plus a Document Signer leaf (mdoc DS EKU by default) whose key
+/// signs real ES256 `issuerAuth` COSE_Sign1 structures over an MSO with value digests and deviceKey.
+struct TestMdocIssuer {
+    let key: WalletECDSAKey
+    let chain: SyntheticCertificateChain
+    var rootDER: Data { chain.root.der }
+    var leafDER: Data { chain.leaf.der }
+
+    init(documentSignerEKU: Bool = true, now: Date = Date()) throws {
+        key = try WalletECDSA.generate()
+        chain = try X509SyntheticIssuer.issue(
+            publicKey: key.publicKey,
+            options: SyntheticLeafOptions(purpose: .documentSigning, validityDays: 30, documentSignerEKU: documentSignerEKU),
+            now: now
+        )
+    }
+
+    static func tdate(_ date: Date) -> Data {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return CborEncoding.tag(0, CborEncoding.text(formatter.string(from: date)))
+    }
+
+    static func coseKey(_ key: WalletECPublicKey) -> Data {
+        CborEncoding.map([
+            (CborEncoding.integer(1), CborEncoding.integer(2)),
+            (CborEncoding.integer(-1), CborEncoding.integer(1)),
+            (CborEncoding.integer(-2), CborEncoding.bytes(key.x)),
+            (CborEncoding.integer(-3), CborEncoding.bytes(key.y)),
+        ])
+    }
+
+    /// `tamperElement` re-encodes the first item's value after the digest was computed.
+    func issuerSigned(
+        docType: String = DisclosureMinimizer.ageDocumentType,
+        namespace: String? = nil,
+        elements: [(String, Data)] = [(DisclosureMinimizer.ageAttribute, Data([0xF5]))],
+        deviceKey: WalletECPublicKey,
+        validFrom: Date = Date().addingTimeInterval(-60),
+        validUntil: Date = Date().addingTimeInterval(86_400),
+        status: (index: Int64, uri: String)? = nil,
+        tamperElement: Bool = false
+    ) throws -> Data {
+        let namespace = namespace ?? docType
+        func item(_ index: Int, _ element: (String, Data)) -> Data {
+            testTag24(CborEncoding.map([
+                (CborEncoding.text("digestID"), CborEncoding.integer(Int64(index))),
+                (CborEncoding.text("random"), CborEncoding.bytes(Data(repeating: UInt8(index + 1), count: 16))),
+                (CborEncoding.text("elementIdentifier"), CborEncoding.text(element.0)),
+                (CborEncoding.text("elementValue"), element.1),
+            ]))
+        }
+        let items = elements.enumerated().map { item($0.offset, $0.element) }
+        let digests = try CborEncoding.map(items.enumerated().map {
+            (CborEncoding.integer(Int64($0.offset)), CborEncoding.bytes(try WalletCrypto.sha256($0.element)))
+        })
+        var msoFields: [(Data, Data)] = [
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("digestAlgorithm"), CborEncoding.text("SHA-256")),
+            (CborEncoding.text("docType"), CborEncoding.text(docType)),
+            (CborEncoding.text("valueDigests"), CborEncoding.map([(CborEncoding.text(namespace), digests)])),
+            (CborEncoding.text("deviceKeyInfo"), CborEncoding.map([(CborEncoding.text("deviceKey"), Self.coseKey(deviceKey))])),
+            (CborEncoding.text("validityInfo"), CborEncoding.map([
+                (CborEncoding.text("signed"), Self.tdate(validFrom)),
+                (CborEncoding.text("validFrom"), Self.tdate(validFrom)),
+                (CborEncoding.text("validUntil"), Self.tdate(validUntil)),
+            ])),
+        ]
+        if let status {
+            msoFields.append((CborEncoding.text("status"), CborEncoding.map([
+                (CborEncoding.text("status_list"), CborEncoding.map([
+                    (CborEncoding.text("idx"), CborEncoding.integer(status.index)),
+                    (CborEncoding.text("uri"), CborEncoding.text(status.uri)),
+                ])),
+            ])))
+        }
+        let payload = testTag24(CborEncoding.map(msoFields))
+        let protected = CborEncoding.map([(CborEncoding.integer(1), CborEncoding.integer(-7))])
+        let sigStructure = CborEncoding.array(
+            CborEncoding.text("Signature1"), CborEncoding.bytes(protected), CborEncoding.bytes(Data()), CborEncoding.bytes(payload))
+        let signature = try WalletECDSA.signRaw(sigStructure, with: key)
+        let issuerAuth = CborEncoding.array(
+            CborEncoding.bytes(protected),
+            CborEncoding.map([(CborEncoding.integer(33), CborEncoding.bytes(leafDER))]),
+            CborEncoding.bytes(payload),
+            CborEncoding.bytes(signature)
+        )
+        var presented = items
+        if tamperElement, let first = elements.first {
+            presented[0] = item(0, (first.0, Data([0xF4])))
+        }
+        return CborEncoding.map([
+            (CborEncoding.text("nameSpaces"), CborEncoding.map([(CborEncoding.text(namespace), CborEncoding.array(presented))])),
+            (CborEncoding.text("issuerAuth"), issuerAuth),
+        ])
+    }
+}
+
+/// In-memory holder keys keyed by alias; records deletions.
+final class MemoryCredentialKeys: LiveCredentialKeys, @unchecked Sendable {
+    private let lock = NSLock()
+    private var keys: [String: WalletECDSAKey] = [:]
+    private var deleted: [String] = []
+
+    func generate(alias: String) throws -> WalletECPublicKey {
+        let key = try WalletECDSA.generate()
+        lock.withLock { keys[alias] = key }
+        return key.publicKey
+    }
+
+    func publicKey(alias: String) -> WalletECPublicKey? { lock.withLock { keys[alias]?.publicKey } }
+
+    func sign(alias: String, payload: Data) throws -> Data {
+        guard let key = lock.withLock({ keys[alias] }) else { throw WalletIssue.reauthentication }
+        return try WalletECDSA.signRaw(payload, with: key)
+    }
+
+    func delete(alias: String) {
+        lock.withLock {
+            keys.removeValue(forKey: alias)
+            deleted.append(alias)
+        }
+    }
+
+    var liveAliases: Set<String> { lock.withLock { Set(keys.keys) } }
+    var deletedAliases: [String] { lock.withLock { deleted } }
+}

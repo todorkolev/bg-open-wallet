@@ -31,6 +31,16 @@ class RpRegistryHttpHandler(
             .bodyValue(head.compact.bytes())
     }
 
+    /** Readiness exposes an unreconciled persistence failure instead of hiding it behind per-request refusals. */
+    fun readiness(request: ServerRequest): Mono<ServerResponse> = guarded {
+        requireMethod(request, HttpMethod.GET)
+        requireNoQuery(request)
+        val readiness = service.readiness()
+        val body = JSON.createObjectNode().put("ready", readiness.ready)
+        readiness.reason?.let { body.put("code", it) }
+        jsonResponse(if (readiness.ready) HttpStatus.OK else HttpStatus.SERVICE_UNAVAILABLE, body)
+    }
+
     fun chain(request: ServerRequest): Mono<ServerResponse> = guarded {
         requireRetrievalRequest(request)
         if (request.pathVariable("run_id") != context.runId) throw RegistryRefusal(RefusalCode.WRONG_RP)

@@ -101,7 +101,7 @@ private class LifecycleLab(val domain: String, moduleRoot: Path) {
         val broker = try {
             Pkcs11KeyBroker(catalogue, domain, token, root, SecureRandom(), Instant::now,
                 lifecycleClock = { clockRefusal.get()?.let { throw it }; now.get() },
-                operatorApprovalKeys = approver.publicKeys)
+                operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = approver.roles)
         } catch (failure: Throwable) {
             token.close()  // a start that fails closed must not leave the token logged in
             session = null

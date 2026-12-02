@@ -771,7 +771,7 @@ func livePhysicalActivationAndAssertionSendWalletProviderContracts(fullSelfCareE
     try #require(requests.count == 4)
     #expect(requests.map { $0.url?.path } == ["/v1/bootstrap", "/v1/bootstrap/activate", assertionPath + "/challenge", assertionPath])
     #expect(requests.allSatisfy {
-        $0.url?.scheme == "https" && $0.url?.host == LiveWalletService.walletProvider.rawValue &&
+        $0.url?.scheme == "https" && $0.url?.host == LiveWalletService.walletProvider.authority &&
         $0.method == "POST" && $0.type == "application/json"
     })
     #expect(requests.map(\.bearer) == [nil, nil, "Bearer token", "Bearer token"])
@@ -1079,7 +1079,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     let provisioned = try X509SyntheticIssuer.issue(publicKey: key.publicKey, options: .init(purpose: .readerAuth)).rootDER
     let encoded = provisioned.base64EncodedString(options: .lineLength64Characters)
     let pem = "-----BEGIN CERTIFICATE-----\n" + encoded + "\n-----END CERTIFICATE-----\n"
-    let authority = LiveWalletService.walletProvider.rawValue
+    let authority = LiveWalletService.walletProvider.authority
     let provisionedStore = try LiveTrustStore(pinnedRootPEM: pem)
     let defaultPlan = try SyntheticTransportTrust.plan(for: authority)
     let plan = try provisionedStore.plan(for: authority)

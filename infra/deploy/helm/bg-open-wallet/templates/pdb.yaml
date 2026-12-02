@@ -1,5 +1,5 @@
 {{- range $serviceName, $svc := .Values.services }}
-{{- if and $svc.enabled $svc.pdb }}
+{{- if and $svc.enabled (not $svc.statefulSet) $svc.pdb }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

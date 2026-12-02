@@ -30,6 +30,10 @@ fun main(args: Array<String>) {
         "KOT07_MDOC_CRL_EXACT_DER_AND_CRITICAL_EXTENSIONS" to ::kot07MdocCrlExactDerAndCriticalExtensions,
         "KOT08_NETTY_IDLE_TIMEOUT_CUSTOMIZER" to ::kot08NettyIdleTimeoutCustomizer,
         "SVC03_IN_MEMORY_DUE_STALEST_FIRST_UNDER_LIMIT" to ::svc03InMemoryDueStalestFirstUnderLimit,
+        "M1_SNAPSHOT_CAS_CONFLICT_LOSER_RESYNCS_VERIFIED_WINNER" to ::m1SnapshotCasConflictLoserResyncs,
+        "M2_TRANSIENT_UNVERIFIABLE_DOES_NOT_CASCADE_BEFORE_DEADLINE" to ::m2TransientUnverifiableBeforeDeadline,
+        "M3_HANGING_LIST_NEVER_STARVES_HEALTHY_ASSOCIATIONS" to ::m3HangingListNeverStarvesHealthyAssociations,
+        "PRODUCTION_RUNTIME_ENVIRONMENT_AND_VERIFIED_UPSTREAM" to ::productionRuntimeEnvironmentAndVerifiedUpstream,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -137,7 +141,8 @@ private fun ac2() {
     val objects = InMemoryPublishedObjectStore()
     objects.putIfAbsent(sha256Hex(mdoc.compact.bytes()), mdoc.compact)
     val persistence = InMemorySnapshotPersistence()
-    val chain = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock)
+    val headVerifier = SignedSnapshotHeadVerifier("onboarding-synthetic-v1", "run", listOf(signer))
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock, headVerifier)
     val publisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, chain, PrivateOperationSeal.inMemoryForTest())
     expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) { publisher.publish(at, listOf(mdoc), listOf(sd), null) }
     objects.putIfAbsent(sha256Hex(sd.compact.bytes()), sd.compact)
@@ -164,7 +169,7 @@ private fun ac2() {
         listOf(StatusListSource(lists[0], mdoc.uri)), listOf(StatusListSource(lists[1], sd.uri)),
     ).publish(clock.instant())
     check(chain.current().sequence == 1L && chain.chainPage(0, 1)["objects"].size() == 2)
-    val recovered = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock)
+    val recovered = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock, headVerifier)
     check(recovered.current().compact == chain.current().compact)
     println("PROOF AC#2 attack=missing-list,mixed-epoch,digest-vs-epoch,partial-cdn red=SNAPSHOT_INCOMPLETE+SNAPSHOT_EPOCH_MISMATCH+prior-retained")
     println("PROOF AC#2-chain heartbeat=exact-15m sequence=1 recover=byte-identical pagination=bounded")
@@ -464,7 +469,7 @@ private fun kot05HttpGetOnlyCacheControlAndChainPage() {
     val now = Instant.parse("2026-08-01T00:00:00Z")
     val clock = MutableClock(now)
     val runId = "run-kot05"
-    val chain = PairSnapshotChain("onboarding-synthetic-v1", runId, InMemorySnapshotPersistence(), clock)
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", runId, InMemorySnapshotPersistence(), clock, UNSIGNED_TEST_HEADS)
     var previousDigest = "0".repeat(64)
     for (seq in 0L until 125L) {
         val compactBytes = ascii("hdr.payload-$seq.sig")
@@ -624,4 +629,295 @@ private fun svc03InMemoryDueStalestFirstUnderLimit() {
     )) {
         "expected stalest-first deadline ordering with id tie-breaker, got ${all.map { it.association.associationId }}"
     }
+}
+
+private fun m1SnapshotCasConflictLoserResyncs() {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at)
+    val signer = TestSigner("pid-status-signer")
+    val authority = TestAuthority()
+    val profile = "onboarding-synthetic-v1"
+    val run = "run-m1"
+    val shared = InMemorySnapshotPersistence()
+    val objects = InMemoryPublishedObjectStore()
+    val listPublisher = StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
+    val mdocList = StatusList.create("m", StatusListType.PID_MDOC, SecureRandom())
+    val sdList = StatusList.create("s", StatusListType.PID_SD_JWT_VC, SecureRandom())
+    val mdocUri = "https://status.bg-open-wallet.test/pid-mdoc/$run/m"
+    val sdUri = "https://status.bg-open-wallet.test/pid-sd-jwt/$run/s"
+    fun lists(epoch: Long, instant: Instant): Pair<PublishedStatusList, PublishedStatusList> {
+        val mdoc = listPublisher.publish(mdocList, mdocUri, instant, epoch)
+        val sd = listPublisher.publish(sdList, sdUri, instant, epoch)
+        listOf(mdoc, sd).forEach { objects.putIfAbsent(sha256Hex(it.compact.bytes()), it.compact) }
+        return mdoc to sd
+    }
+    val verifier = SignedSnapshotHeadVerifier(profile, run, listOf(signer))
+    val winnerChain = PairSnapshotChain(profile, run, shared, clock, verifier)
+    val loserChain = PairSnapshotChain(profile, run, shared, clock, verifier)
+    val winner = PairSnapshotPublisher(profile, run, signer, authority, objects, winnerChain, PrivateOperationSeal.inMemoryForTest())
+    val loser = PairSnapshotPublisher(profile, run, signer, authority, objects, loserChain, PrivateOperationSeal.inMemoryForTest())
+    val (m0, s0) = lists(0, at)
+    val head0 = winner.publish(at, listOf(m0), listOf(s0), null)
+    // The loser still believes the chain is empty: its CAS loses the race, and instead of
+    // keeping a stale (here: absent) head it converges on the verified durable winner.
+    check(loserChain.currentOrNull() == null)
+    expectRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT) { loser.publish(at, listOf(m0), listOf(s0), null) }
+    check(loserChain.current().compact == head0.compact && loserChain.nextSequence() == 1L)
+    check(!loserChain.heartbeatDue()) { "a converged loser must not re-contend every tick" }
+    // Advance the winner again while the loser is stale; a later heartbeat on the loser
+    // loses once, resyncs, and the following attempt extends the shared chain cleanly.
+    clock.advanceSeconds(900)
+    val (m1, s1) = lists(1, clock.instant())
+    val head1 = winner.publish(clock.instant(), listOf(m1), listOf(s1), sha256Hex(head0.compact.bytes()))
+    val seal = PrivateOperationSeal.inMemoryForTest()
+    var heartbeatAttempts = 0
+    val heartbeat = StatusHeartbeat(loserChain, PairSnapshotHeartbeatPublisher { instant ->
+        heartbeatAttempts++
+        val epoch = loserChain.nextSequence()
+        val (m, s) = lists(epoch, instant)
+        loser.publish(instant, listOf(m), listOf(s), loserChain.currentOrNull()?.compact?.bytes()?.let(::sha256Hex))
+    }, clock, seal)
+    // The loser's stale head (sequence 0) is due; it re-signs epoch 1 and loses the CAS once.
+    check(loserChain.heartbeatDue())
+    heartbeat.observeDue()
+    check(heartbeatAttempts == 1 && loserChain.current().compact == head1.compact)
+    heartbeat.observeDue()
+    check(heartbeatAttempts == 1) { "after resync the winner's fresh head makes the heartbeat not due" }
+    clock.advanceSeconds(900)
+    heartbeat.observeDue()
+    check(heartbeatAttempts == 2 && loserChain.current().sequence == 2L && shared.load().size == 3)
+    check(winnerChain.resync() && winnerChain.current().compact == loserChain.current().compact)
+    // A forged or forked durable head is never adopted: CHAIN_INVALID and the verified chain stays.
+    val forgedPersistence = InMemorySnapshotPersistence()
+    shared.load().forEach { check(forgedPersistence.compareAndSwap(it.previousDigest.takeIf { d -> d != "0".repeat(64) }, it)) }
+    val guarded = PairSnapshotChain(profile, run, forgedPersistence, clock, verifier)
+    val tip = guarded.current()
+    val forged = PairSnapshotHead(tip.sequence + 1, tip.issuedAt.plusSeconds(900), tip.issuedAt.plusSeconds(900 + 86_400),
+        sha256Hex(tip.compact.bytes()), ExactBytes(ascii("forged.head.sig")))
+    check(forgedPersistence.compareAndSwap(sha256Hex(tip.compact.bytes()), forged))
+    expectRefusal(RefusalCode.CHAIN_INVALID) { guarded.resync() }
+    check(guarded.current().compact == tip.compact)
+    // A cold-starting replica verifies every persisted head too: the forged tip refuses construction.
+    expectRefusal(RefusalCode.CHAIN_INVALID) { PairSnapshotChain(profile, run, forgedPersistence, clock, verifier) }
+    // A CAS conflict that does not converge backs off instead of re-contending on every 250 ms tick.
+    val stuckChain = PairSnapshotChain(profile, run, shared, clock, verifier)
+    clock.advanceSeconds(900)
+    var stuckAttempts = 0
+    val stuck = StatusHeartbeat(stuckChain, PairSnapshotHeartbeatPublisher {
+        stuckAttempts++
+        throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+    }, clock, PrivateOperationSeal.inMemoryForTest())
+    repeat(8) { stuck.observeDue(); clock.advanceMillis(250) }
+    // Eight 250 ms ticks over 2 s: attempts only at 0 s and after the 1 s backoff (next one waits 2 s).
+    check(stuckAttempts == 2) { "CAS conflict hot-looped: $stuckAttempts attempts in 2s" }
+    stuck.observeDue()
+    check(stuckAttempts == 2)
+    clock.advanceSeconds(1)
+    stuck.observeDue()
+    check(stuckAttempts == 3)
+    println("PROOF M1 attack=cas-race-loser,forged-durable-head red=SNAPSHOT_CAS_CONFLICT-once+resync-verified-winner+CHAIN_INVALID+cold-start-verified+conflict-backoff")
+}
+
+private fun m2TransientUnverifiableBeforeDeadline() {
+    val created = Instant.parse("2026-08-01T00:00:00Z")
+    var state = UpstreamState.UNVERIFIABLE
+    var reads = 0
+    val repository = InMemoryAssociationRepository()
+    val service = LifecycleCascadeService(repository, UpstreamStatusReader { reads++; state }, PrivateOperationSeal.inMemoryForTest())
+    val item = service.register(association(created))
+    val firstCheck = created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusSeconds(1)
+    // Transient unverifiable before the deadline: no cascade, last check (deadline) untouched, and the
+    // association is durably deferred out of the due window until the backoff elapses.
+    check(service.checkDue(firstCheck).isEmpty())
+    check(repository.due(firstCheck).isEmpty())
+    val stillDue = repository.due(firstCheck.plus(UNVERIFIABLE_RETRY_BACKOFF)).single()
+    check(stillDue.association.associationId == item.associationId && stillDue.deadline == created.plus(LIFECYCLE_CASCADE_SLA))
+    // Retry is bounded by the backoff, then re-read on a later tick.
+    val readsAfterFirst = reads
+    check(service.checkDue(firstCheck.plusSeconds(1)).isEmpty() && reads == readsAfterFirst)
+    check(service.checkDue(firstCheck.plus(UNVERIFIABLE_RETRY_BACKOFF)).isEmpty() && reads > readsAfterFirst)
+    // Recovery to VALID records the check normally.
+    state = UpstreamState.VALID
+    // The second consecutive failure doubled the backoff.
+    val validAt = firstCheck.plus(UNVERIFIABLE_RETRY_BACKOFF.multipliedBy(3))
+    check(repository.due(validAt.minusSeconds(1)).isEmpty())
+    check(service.checkDue(validAt).isEmpty())
+    check(repository.due(validAt).isEmpty())
+    // Unverifiable persisting until exactly the deadline (lastCheck + 24h) cascades all 30.
+    state = UpstreamState.UNVERIFIABLE
+    val deadline = validAt.plus(LIFECYCLE_CASCADE_SLA)
+    check(service.checkDue(deadline.minusSeconds(1)).isEmpty())
+    val atDeadline = service.checkDue(deadline).single()
+    check(atDeadline.newlyCommitted && atDeadline.invalidated.size == 30)
+    // Unverifiable past the deadline cascades AND reports LIFECYCLE_DEADLINE_MISSED.
+    val lateRepository = InMemoryAssociationRepository()
+    val late = LifecycleCascadeService(lateRepository, UpstreamStatusReader { UpstreamState.UNVERIFIABLE }, PrivateOperationSeal.inMemoryForTest())
+    val lateItem = late.register(association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 12 })))
+    expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { late.checkDue(created.plus(LIFECYCLE_CASCADE_SLA).plusSeconds(1)) }
+    check(!lateRepository.cascade(lateItem, created.plusSeconds(90_000)).newlyCommitted)
+    // Confirmed INVALID of a single source cascades immediately, well before the deadline.
+    val invalidRepository = InMemoryAssociationRepository()
+    val invalidItem = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 13 }))
+    val invalid = LifecycleCascadeService(invalidRepository, UpstreamStatusReader { reference ->
+        if (reference == invalidItem.ka) UpstreamState.INVALID else UpstreamState.UNVERIFIABLE
+    }, PrivateOperationSeal.inMemoryForTest())
+    invalid.register(invalidItem)
+    check(invalid.checkDue(firstCheck).single().invalidated.size == 30)
+    // A full due window of stuck (unverifiable) associations never starves a confirmed-invalid one:
+    // the stuck ones are deferred durably, so the next tick reaches the revoked association.
+    val crowdedRepository = InMemoryAssociationRepository()
+    val stuck = (0 until AssociationRepository.DEFAULT_DUE_LIMIT).map { index ->
+        association(created).copy(associationId = B64.encodeToString(ByteArray(16).also { it[0] = 1; it[15] = index.toByte(); it[14] = (index shr 8).toByte() }))
+    }
+    val revoked = association(created).copy(
+        associationId = B64.encodeToString(ByteArray(16) { 0x7f }),
+        ka = StatusReference("https://status.bg-open-wallet.test/ka/run/list", 6),
+    )
+    var crowdedReads = 0
+    val crowded = LifecycleCascadeService(crowdedRepository, UpstreamStatusReader { reference ->
+        crowdedReads++
+        if (reference == revoked.ka) UpstreamState.INVALID else UpstreamState.UNVERIFIABLE
+    }, PrivateOperationSeal.inMemoryForTest())
+    (stuck + revoked).forEach(crowded::register)
+    val crowdedFirst = crowded.checkDue(firstCheck)
+    val crowdedSecond = crowded.checkDue(firstCheck.plusSeconds(1))
+    check((crowdedFirst + crowdedSecond).single().associationId == revoked.associationId)
+    // Further ticks inside the backoff do no upstream reads at all (no hot spin).
+    val readsBeforeQuiet = crowdedReads
+    repeat(4) { tick -> check(crowded.checkDue(firstCheck.plusSeconds(2L + tick)).isEmpty()) }
+    check(crowdedReads == readsBeforeQuiet)
+    println("PROOF M2 attack=transient-unverifiable red=no-cascade-before-deadline+cascade-at-deadline+DEADLINE_MISSED+confirmed-invalid-cascades+durable-backoff-no-starvation")
+}
+
+/** One hanging list shared by many associations: one fetch per sweep, bounded sweep, healthy lists served promptly. */
+private fun m3HangingListNeverStarvesHealthyAssociations() {
+    val created = Instant.parse("2026-08-01T00:00:00Z")
+    val due = created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusSeconds(1)
+    fun id(kind: Int, index: Int) = B64.encodeToString(ByteArray(16).also { it[0] = kind.toByte(); it[14] = (index shr 8).toByte(); it[15] = index.toByte() })
+    val clock = MutableClock(due)
+    val signer = TestSigner("wia-status-signer")
+    val authority = TestAuthority()
+    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test",
+        listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
+    val hanging = "https://status.bg-open-wallet.test/wia/run/hanging"
+    val healthy = "https://status.bg-open-wallet.test/wia/run/healthy"
+    val list = StatusList.create(healthy, StatusListType.WIA_CLIENT_STATUS, SecureRandom())
+    val random = SecureRandom()
+    val valid = list.allocate { bound -> random.nextInt(bound) }
+    val revoked = list.allocate { bound -> random.nextInt(bound) }
+    list.set(revoked, StatusCode.INVALID)
+    val compact = publisher.publish(list, healthy, due).compact.bytes()
+    // A hanging fetch costs its full 10 s deadline on this monotonic clock.
+    var nanos = 0L
+    val fetches = linkedMapOf<String, Int>()
+    val reader = VerifiedHttpStatusListReader(listOf(signer), clock) { uri ->
+        fetches.merge(uri.toString(), 1, Int::plus)
+        if (uri.toString() == healthy) compact else { nanos += 10_000_000_000L; null }
+    }
+    val repository = InMemoryAssociationRepository()
+    val service = LifecycleCascadeService(repository, reader, PrivateOperationSeal.inMemoryForTest(), nanoTime = { nanos })
+    val stuckCount = AssociationRepository.DEFAULT_DUE_LIMIT - 2
+    repeat(stuckCount) { index ->
+        service.register(association(created).copy(associationId = id(1, index), wia = StatusReference(hanging, 4), ka = StatusReference(hanging, 5)))
+    }
+    val good = service.register(association(created).copy(associationId = id(2, 0), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, valid)))
+    val bad = service.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, revoked)))
+    val first = service.checkDue(due)
+    check(fetches == mapOf(hanging to 1, healthy to 1)) { "one fetch per list per sweep, got $fetches" }
+    check(first.single().associationId == bad.associationId && first.single().invalidated.size == 30)
+    check(repository.due(due).isEmpty()) { "healthy checked and stuck deferred in the first sweep" }
+    check(nanos == 10_000_000_000L)
+    // Backoff is counted from the read (due+10s), doubles per failure and is capped below the deadline.
+    val firstRetry = due.plusSeconds(10).plus(UNVERIFIABLE_RETRY_BACKOFF)
+    check(repository.due(firstRetry.minusSeconds(1), limit = 1000).isEmpty() && repository.due(firstRetry, limit = 1000).size == stuckCount)
+    check((0..12).map { unverifiableBackoff(it).toMinutes() } == listOf(1L, 2, 4, 8, 16, 32, 32, 32, 32, 32, 32, 32, 32))
+    check(repository.due(firstRetry).first().consecutiveFailures == 1)
+    // After a verified check the failure count starts over.
+    repository.completeValidCheck(id(1, 0), firstRetry)
+    check(repository.due(firstRetry.plus(DEFAULT_CASCADE_CHECK_INTERVAL), limit = 1000)
+        .single { it.association.associationId == id(1, 0) }.consecutiveFailures == 0)
+    // Deferred associations sort behind a healthy one that became due later than their first check.
+    repository.completeValidCheck(good.associationId, due.plusSeconds(1))
+    val window = due.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusSeconds(1)
+    check(repository.due(window, limit = 1).single().association.associationId == good.associationId)
+
+    // Many distinct hanging lists: the sweep stops at its budget, the healthy revoked association leads the next sweep.
+    nanos = 0
+    val crowded = InMemoryAssociationRepository()
+    val bounded = LifecycleCascadeService(crowded, reader, PrivateOperationSeal.inMemoryForTest(), nanoTime = { nanos })
+    repeat(20) { index ->
+        bounded.register(association(created).copy(associationId = id(1, index),
+            wia = StatusReference("$hanging-$index", 4), ka = StatusReference("$hanging-$index", 5)))
+    }
+    bounded.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, revoked)))
+    check(bounded.checkDue(due).isEmpty() && nanos == DEFAULT_CASCADE_SWEEP_BUDGET.toNanos()) { "sweep budget bounds the first sweep" }
+    var cascaded = emptyList<CascadeResult>()
+    var sweeps = 1
+    while (cascaded.isEmpty() && sweeps < 4) { cascaded = bounded.checkDue(due.plusSeconds(61L * sweeps)); sweeps++ }
+    check(cascaded.single().associationId == id(2, 1)) { "healthy association reached within bounded sweeps" }
+
+    // The HTTP fetch deadline is total: a body that drips forever is abandoned.
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    server.createContext("/") { exchange ->
+        exchange.sendResponseHeaders(200, 0)
+        runCatching { while (true) { exchange.responseBody.write(65); exchange.responseBody.flush(); Thread.sleep(50) } }
+    }
+    server.start()
+    try {
+        val started = System.nanoTime()
+        val client = java.net.http.HttpClient.newHttpClient()
+        val outcome = runCatching {
+            VerifiedHttpStatusListReader.fetchBounded(client, java.net.URI("http://127.0.0.1:${server.address.port}/"), Duration.ofSeconds(1))
+        }
+        check(outcome.exceptionOrNull() is java.util.concurrent.TimeoutException)
+        check(System.nanoTime() - started < 5_000_000_000L)
+    } finally {
+        server.stop(0)
+    }
+    println("PROOF M3 hanging-list=one-fetch-per-sweep budget=bounded backoff=exponential-capped healthy=checked-and-cascaded body-deadline=total")
+}
+
+private fun productionRuntimeEnvironmentAndVerifiedUpstream() {
+    // Missing production configuration fails closed and names every absent variable.
+    check(ProductionStatusRuntime.missing(emptyMap()) == ProductionStatusRuntime.REQUIRED_ENVIRONMENT)
+    val partial = ProductionStatusRuntime.REQUIRED_ENVIRONMENT.associateWith { "x" } - "BGOW_STATUS_UPSTREAM_SIGNERS"
+    val refusal = runCatching { ProductionStatusRuntime.requireComplete(partial) }.exceptionOrNull()
+    check(refusal is IllegalStateException && refusal.message ==
+        "${ProductionStatusRuntime.FAIL_CLOSED_MESSAGE}: missing BGOW_STATUS_UPSTREAM_SIGNERS")
+    ProductionStatusRuntime.requireComplete(ProductionStatusRuntime.REQUIRED_ENVIRONMENT.associateWith { "x" })
+    check(ProductionStatusRuntime.brokerAddress("127.0.0.1:8443").port == 8443)
+    check(runCatching { ProductionStatusRuntime.brokerAddress("no-port") }.isFailure)
+    check(runCatching { ProductionStatusRuntime.parseUpstreamSigners("pid-status-signer=/nonexistent") }.isFailure)
+    // The pinned authority admits only the exact configured key versions.
+    val wia = TestSigner("wia-status-signer")
+    val pinned = PinnedTrustProjectionAuthority(setOf(wia.keyVersionId))
+    pinned.requireCurrent(wia.logicalKeyId, wia.keyVersionId)
+    expectRefusal(RefusalCode.AUTHORITY_UNAVAILABLE) { pinned.requireCurrent("ka-status-signer", wia.keyVersionId) }
+    expectRefusal(RefusalCode.AUTHORITY_UNAVAILABLE) { pinned.requireCurrent(wia.logicalKeyId, "${wia.logicalKeyId}.other") }
+    // The upstream reader vouches only for exactly verified, fresh, subject-bound lists.
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at)
+    val uri = "https://status.bg-open-wallet.test/wia/run/list-1"
+    val list = StatusList.create(uri, StatusListType.WIA_CLIENT_STATUS, SecureRandom())
+    val indices = SecureRandom()
+    val valid = list.allocate { bound -> indices.nextInt(bound) }
+    val revoked = list.allocate { bound -> indices.nextInt(bound) }
+    list.set(revoked, StatusCode.INVALID)
+    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test",
+        listOf(wia), pinned, PrivateOperationSeal.inMemoryForTest())
+    val compact = publisher.publish(list, uri, at).compact.bytes()
+    val reader = VerifiedHttpStatusListReader(listOf(wia), java.net.http.HttpClient.newHttpClient(), clock)
+    check(reader.classify(compact, StatusReference(uri, valid)) == UpstreamState.VALID)
+    check(reader.classify(compact, StatusReference(uri, revoked)) == UpstreamState.INVALID)
+    check(reader.classify(compact, StatusReference("https://status.bg-open-wallet.test/wia/run/list-2", valid)) == UpstreamState.UNVERIFIABLE)
+    val tampered = compact.copyOf().also { it[it.size - 3] = (if (it[it.size - 3] == 'A'.code.toByte()) 'B' else 'A').code.toByte() }
+    check(reader.classify(tampered, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
+    val stranger = VerifiedHttpStatusListReader(listOf(TestSigner("wia-status-signer")), java.net.http.HttpClient.newHttpClient(), clock)
+    check(stranger.classify(compact, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
+    clock.advanceSeconds(STATUS_EXPIRY_SECONDS + 1)
+    check(reader.classify(compact, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
+    // A non-HTTPS upstream URI is never fetched and is unverifiable.
+    check(reader.status(StatusReference("http://status.bg-open-wallet.test/wia/run/list-1", valid)) == UpstreamState.UNVERIFIABLE)
+    println("PROOF production-runtime env=fail-closed-named authority=pinned upstream=verified-fresh-subject-bound tamper/unknown-signer/expired=UNVERIFIABLE")
 }

@@ -483,8 +483,62 @@ private fun testAuthenticationPrecedesIdempotencyAndFabricationFails() {
             limited.service.issueChallenge(limited.account, limited.unit, "one-source")
         } == LifecycleRejection.RATE_LIMITED)
     }
+    // Unknown and expired challenge ids are refused but never count toward the account lockout.
+    lifecycleFixture().let { junk ->
+        repeat(canon.accountFailureLimit + 2) { index ->
+            val genuine = junk.service.issueChallenge(junk.account, junk.unit, "198.51.100.77")
+            val forged = LifecycleChallengeResult("unknown-challenge-$index", genuine.challenge, genuine.expiresAt)
+            check(lifecycleRefusedReason {
+                junk.service.applyUserRequestedHold(
+                    UserHoldCommand("junk-$index", junk.assertionForChallenge("junk-$index", forged, source = "198.51.100.77")),
+                )
+            } == LifecycleRejection.UNAUTHENTICATED)
+        }
+        repeat(canon.accountFailureLimit + 2) { index ->
+            val stale = junk.service.issueChallenge(junk.account, junk.unit, "198.51.100.78")
+            junk.clock.advance(WalletLifecycleService.CHALLENGE_LIFETIME.plusSeconds(1))
+            check(lifecycleRefusedReason {
+                junk.service.applyUserRequestedHold(
+                    UserHoldCommand("stale-$index", junk.assertionForChallenge("stale-$index", stale, source = "198.51.100.78")),
+                )
+            } == LifecycleRejection.UNAUTHENTICATED)
+        }
+        val live = junk.service.issueChallenge(junk.account, junk.unit, "198.51.100.79")
+        junk.service.applyUserRequestedHold(
+            UserHoldCommand("after-junk", junk.assertionForChallenge("after-junk", live, source = "198.51.100.79")),
+        )
+    }
+    // At live-challenge capacity issuance fails closed; no live challenge is ever evicted to make room.
+    // Each unit keeps at most MAX_LIVE_CHALLENGES_PER_UNIT live challenges, so filling the global capacity
+    // takes many distinct real units.
+    lifecycleFixture().let { full ->
+        val perUnit = WalletLifecycleService.MAX_LIVE_CHALLENGES_PER_UNIT
+        val first = full.service.issueChallenge(full.account, full.unit, "198.18.0.1")
+        for (unitIndex in 0..(WalletLifecycleService.MAX_LIVE_CHALLENGES - 1) / perUnit) {
+            full.service.registerUnit(
+                LifecycleUnit(
+                    "cap-account-$unitIndex", "cap-unit-$unitIndex", "cap-device-$unitIndex", UnitState.OPERATIONAL,
+                    setOf(AccountApprovedPublicKey("cap-key-$unitIndex", "cap-public-jwk")),
+                    setOf(AccountApprovedAttestation("cap-attestation-$unitIndex", "cap-key-$unitIndex")), null,
+                ),
+            )
+        }
+        for (index in 1 until WalletLifecycleService.MAX_LIVE_CHALLENGES) {
+            full.service.issueChallenge(
+                "cap-account-${index / perUnit}", "cap-unit-${index / perUnit}",
+                "198.19.${index / 20 / 256}.${(index / 20) % 256}",
+            )
+        }
+        check(lifecycleRefusedReason {
+            full.service.issueChallenge(full.account, full.unit, "198.20.0.1")
+        } == LifecycleRejection.RATE_LIMITED)
+        full.service.applyUserRequestedHold(
+            UserHoldCommand("capacity-first", full.assertionForChallenge("capacity-first", first, source = "198.18.0.1")),
+        )
+    }
     println(
         "PROOF authentication fabricated=refused wrong-account=refused unknown-unit=refused " +
+            "unknown-or-expired-challenge-lockout=not-counted live-challenge-capacity=fail-closed-no-eviction " +
             "valid-fresh-idempotency=accepted account-lockout=${canon.accountFailureLimit} source-limit=${canon.sourceAttemptLimit}",
     )
 }
@@ -1062,6 +1116,251 @@ private fun dummyWalletProvider(clock: Clock): WalletProviderService {
     )
 }
 
+private fun testLifecycleClientPrefixRateLimitAndTrustedProxy() {
+    // Normalization: exact IPv4, IPv6 /64 prefix, IPv4-mapped collapse, opaque handles verbatim.
+    check(normalizedClientPrefix("192.0.2.7") == "192.0.2.7")
+    check(normalizedClientPrefix("2001:db8:1:2:aaaa::1") == normalizedClientPrefix("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+    check(normalizedClientPrefix("2001:db8:1:2::1") != normalizedClientPrefix("2001:db8:1:3::1"))
+    check(normalizedClientPrefix("::ffff:192.0.2.7") == "192.0.2.7")
+    check(normalizedClientPrefix("source-opaque") == "source-opaque")
+    val limit = WalletLifecycleService.SOURCE_ATTEMPT_LIMIT
+
+    // One IPv6 /64 cannot rotate interface identifiers to escape its bucket.
+    lifecycleFixture().let { fixture ->
+        repeat(limit) { index -> fixture.service.issueChallenge(fixture.account, fixture.unit, "2001:db8:5:6::${index + 1}") }
+        check(lifecycleRefusedReason {
+            fixture.service.issueChallenge(fixture.account, fixture.unit, "2001:db8:5:6:ffff::9")
+        } == LifecycleRejection.RATE_LIMITED)
+        fixture.service.issueChallenge(fixture.account, fixture.unit, "2001:db8:5:7::1")
+    }
+
+    // Two IPv4 clients that collided in the former 256-bucket (2-hex) scheme no longer share a limit.
+    fun legacyBucket(source: String) = Encoding.sha256Hex(source.toByteArray(StandardCharsets.UTF_8)).take(2)
+    val first = "198.51.100.1"
+    val colliding = (0 until 65_536).asSequence().map { "10.${it / 256}.${it % 256}.1" }
+        .first { it != first && legacyBucket(it) == legacyBucket(first) }
+    lifecycleFixture().let { fixture ->
+        repeat(limit) { fixture.service.issueChallenge(fixture.account, fixture.unit, first) }
+        check(lifecycleRefusedReason { fixture.service.issueChallenge(fixture.account, fixture.unit, first) } == LifecycleRejection.RATE_LIMITED)
+        fixture.service.issueChallenge(fixture.account, fixture.unit, colliding)
+    }
+
+    // A source mismatch (e.g. a different ingress pod) is refused but never counts toward lockout.
+    lifecycleFixture().let { fixture ->
+        val canon = LifecycleCanon.load()
+        repeat(canon.accountFailureLimit + 2) { index ->
+            val challenge = fixture.service.issueChallenge(fixture.account, fixture.unit, "203.0.113.${index + 1}")
+            val moved = fixture.assertionForChallenge("moved-$index", challenge, source = "203.0.113.200")
+            check(lifecycleRefusedReason {
+                fixture.service.applyUserRequestedHold(UserHoldCommand("moved-$index", moved))
+            } == LifecycleRejection.UNAUTHENTICATED)
+        }
+        // Same /64 (privacy-address rotation) is still the same client.
+        val challenge = fixture.service.issueChallenge(fixture.account, fixture.unit, "2001:db8:9:9::1")
+        fixture.service.applyUserRequestedHold(
+            UserHoldCommand("rotated", fixture.assertionForChallenge("rotated", challenge, source = "2001:db8:9:9::abcd")),
+        )
+    }
+
+    // HTTP: behind a trusted ingress the forwarded client address keys the bucket; an untrusted peer's
+    // forwarding header is ignored (fails closed to the peer address).
+    fun challenge(base: URI, forwardedFor: String?): Int {
+        val builder = HttpRequest.newBuilder(base.resolve("/v1/lifecycle/challenges"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"account_handle\":\"a\",\"unit_handle\":\"u\"}"))
+        forwardedFor?.let { builder.header("X-Forwarded-For", it) }
+        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+            .send(builder.build(), HttpResponse.BodyHandlers.ofString()).statusCode()
+    }
+    fun withApi(trusted: List<String>, block: (URI) -> Unit) {
+        val fixture = lifecycleFixture()
+        val port = ServerSocket(0).use { it.localPort }
+        val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+            walletProviderApi(dummyWalletProvider(fixture.clock), fixture.service, trustedProxyCidrs = trusted)
+        }.start(wait = false)
+        try { block(URI("http://127.0.0.1:$port")) } finally { server.stop(100, 500) }
+    }
+    withApi(listOf("127.0.0.1/32")) { base ->
+        repeat(limit) { check(challenge(base, "192.0.2.10") == 200) }
+        check(challenge(base, "192.0.2.10") != 200) { "forwarded client escaped its bucket" }
+        check(challenge(base, "192.0.2.11") == 200) { "distinct forwarded clients behind one ingress shared a bucket" }
+        check(challenge(base, "192.0.2.10, 198.51.100.9") != 200) { "multi-valued forwarding header was accepted" }
+    }
+    // ingress-nginx adds its full header set; behind a configured trusted proxy it is admitted on strict routes.
+    // The realistic ingress-nginx default proxy template header set, including X-Forwarded-Scheme and
+    // X-Original-Forwarded-For (set whenever the edge already carried a forwarding header).
+    fun ingressChallenge(base: URI, extra: Pair<String, String>? = null): HttpResponse<String> {
+        val builder = HttpRequest.newBuilder(base.resolve("/v1/lifecycle/challenges"))
+            .header("Content-Type", "application/json")
+            .header("X-Request-ID", "0123456789abcdef0123456789abcdef").header("X-Real-IP", "192.0.2.60")
+            .header("X-Forwarded-For", "192.0.2.60").header("X-Forwarded-Host", "wallet-provider.bg-open-wallet.test")
+            .header("X-Forwarded-Port", "443").header("X-Forwarded-Proto", "https")
+            .header("X-Forwarded-Scheme", "https").header("X-Scheme", "https")
+            .header("X-Original-Forwarded-For", "203.0.113.7")
+        extra?.let { (name, value) -> builder.header(name, value) }
+        val request = builder.POST(HttpRequest.BodyPublishers.ofString("{\"account_handle\":\"a\",\"unit_handle\":\"u\"}")).build()
+        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+            .send(request, HttpResponse.BodyHandlers.ofString())
+    }
+    withApi(listOf("127.0.0.1/32")) { base ->
+        check(ingressChallenge(base).statusCode() == 200) { "ingress-nginx default header set was refused" }
+        val unlisted = ingressChallenge(base, "X-Unlisted-Proxy-Header" to "1")
+        // WUA_REQUEST_INVALID is surfaced publicly through its stable code WUA_BINDING_FAILED (HTTP 401); the
+        // same request without the unlisted header is accepted, so the refusal is the header allowlist.
+        check(unlisted.statusCode() == 401 && unlisted.body() == "{\"code\":\"WUA_BINDING_FAILED\"}") {
+            "an unlisted header was admitted behind the trusted ingress: ${unlisted.statusCode()} ${unlisted.body()}"
+        }
+    }
+    withApi(emptyList()) { base ->
+        check(ingressChallenge(base).statusCode() != 200) { "ingress headers admitted without a trusted proxy" }
+    }
+    withApi(emptyList()) { base ->
+        repeat(limit) { index -> check(challenge(base, "192.0.2.${index + 1}") == 200) }
+        check(challenge(base, "192.0.2.250") != 200) { "untrusted peer's forwarding header was honoured" }
+    }
+    println("PROOF lifecycle source buckets=/64-or-exact-ipv4 legacy-256-collision=separated source-mismatch-lockout=not-counted trusted-proxy=forwarded untrusted=peer")
+}
+
+private fun testPreChallengeFailuresNeverLockTheAccount() {
+    val canon = LifecycleCanon.load()
+    val fixture = lifecycleFixture()
+    // A second, unrelated account and unit: presenting its unit handle with the victim's account is a mismatch.
+    fixture.service.registerUnit(
+        LifecycleUnit(
+            "opaque-account-b", "opaque-unit-b", "device-b", UnitState.OPERATIONAL,
+            setOf(AccountApprovedPublicKey("key-b", "public-jwk-b")), setOf(AccountApprovedAttestation("attestation-b", "key-b")),
+            WebAuthnCredential("independent-factor-b", ecKeyPair().public.toJwk(), 0),
+        ),
+    )
+    val attempts = canon.accountFailureLimit * 3
+    fun junk(kind: String, index: Int, build: (LifecycleChallengeResult, String) -> HolderAssertion): LifecycleRejection {
+        val source = "198.51.$kind.${index + 1}"
+        val genuine = fixture.service.issueChallenge(fixture.account, fixture.unit, source)
+        return lifecycleRefusedReason {
+            fixture.service.applyUserRequestedHold(UserHoldCommand("$kind-$index", build(genuine, source)))
+        }
+    }
+    repeat(attempts) { index ->
+        check(junk("10", index) { challenge, source ->
+            fixture.assertionForChallenge("junk-unit-$index", challenge, source = source, unitHandle = "junk-unit-$index")
+        } == LifecycleRejection.WRONG_ACCOUNT)
+        check(junk("11", index) { challenge, source ->
+            fixture.assertionForChallenge("foreign-unit-$index", challenge, source = source, unitHandle = "opaque-unit-b")
+        } == LifecycleRejection.WRONG_ACCOUNT)
+        check(junk("12", index) { challenge, source ->
+            fixture.assertionForChallenge("junk-credential-$index", challenge, source = source, credential = "junk-credential-$index")
+        } == LifecycleRejection.UNAUTHENTICATED)
+    }
+    // None of the pre-challenge failures (3 x attempts) counted: the genuine holder is not locked out.
+    val live = fixture.service.issueChallenge(fixture.account, fixture.unit, "198.51.13.1")
+    fixture.service.applyUserRequestedHold(
+        UserHoldCommand("after-pre-challenge-junk", fixture.assertionForChallenge("after-pre-challenge-junk", live, source = "198.51.13.1")),
+    )
+    // Pre-challenge failures are charged to the requesting source instead: one source is throttled, the account is not.
+    lifecycleFixture().let { throttled ->
+        repeat(WalletLifecycleService.SOURCE_ATTEMPT_LIMIT) { index ->
+            val genuine = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.${index + 1}")
+            check(lifecycleRefusedReason {
+                throttled.service.applyUserRequestedHold(UserHoldCommand(
+                    "one-source-$index",
+                    throttled.assertionForChallenge("one-source-$index", genuine, source = "203.0.113.66", unitHandle = "junk-$index"),
+                ))
+            } == LifecycleRejection.WRONG_ACCOUNT)
+        }
+        val genuine = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.200")
+        check(lifecycleRefusedReason {
+            throttled.service.applyUserRequestedHold(UserHoldCommand(
+                "one-source-over", throttled.assertionForChallenge("one-source-over", genuine, source = "203.0.113.66", unitHandle = "junk-x"),
+            ))
+        } == LifecycleRejection.RATE_LIMITED)
+        val fresh = throttled.service.issueChallenge(throttled.account, throttled.unit, "192.0.2.201")
+        throttled.service.applyUserRequestedHold(
+            UserHoldCommand("other-source-ok", throttled.assertionForChallenge("other-source-ok", fresh, source = "192.0.2.201")),
+        )
+    }
+    // Five genuine cryptographic assertion failures on live, bound challenges still lock the account for 30 minutes.
+    lifecycleFixture().let { locked ->
+        repeat(canon.accountFailureLimit) { index ->
+            check(lifecycleRefusedReason {
+                locked.service.applyUserRequestedHold(UserHoldCommand("crypto-$index", locked.assertion("crypto-$index", corruptSignature = true)))
+            } == LifecycleRejection.UNAUTHENTICATED)
+        }
+        check(lifecycleRefusedReason {
+            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-locked", locked.assertion("crypto-locked")))
+        } == LifecycleRejection.RATE_LIMITED)
+        locked.clock.advance(WalletLifecycleService.ACCOUNT_LOCKOUT.minusSeconds(1))
+        check(lifecycleRefusedReason {
+            locked.service.applyUserRequestedHold(UserHoldCommand("crypto-still-locked", locked.assertion("crypto-still-locked")))
+        } == LifecycleRejection.RATE_LIMITED)
+        locked.clock.advance(Duration.ofSeconds(2))
+        locked.service.applyUserRequestedHold(UserHoldCommand("crypto-unlocked", locked.assertion("crypto-unlocked")))
+    }
+    println(
+        "PROOF pre-challenge junk-unit=not-counted foreign-unit=not-counted junk-credential=not-counted " +
+            "source-charged=throttled crypto-failures=${canon.accountFailureLimit}->lockout-30m",
+    )
+}
+
+private fun testPerUnitChallengeCapAndIpv6AggregateTiers() {
+    val perUnit = WalletLifecycleService.MAX_LIVE_CHALLENGES_PER_UNIT
+    val store = InMemoryLifecycleStore()
+    val fixture = lifecycleFixture(store = store, registerInitialObligations = false)
+    fun liveForUnit(): Int = store.load().challenges.values.count { it.unitHandle == fixture.unit && fixture.clock.instant().isBefore(it.expiresAt) }
+    // The holder's own challenge survives an actor flooding the same unit from one network path: the actor only
+    // displaces its own challenges, and the unit never holds more than the per-unit cap.
+    val holder = fixture.service.issueChallenge(fixture.account, fixture.unit, "198.51.100.10")
+    repeat(perUnit * 2) { fixture.service.issueChallenge(fixture.account, fixture.unit, "203.0.113.5") }
+    check(liveForUnit() == perUnit) { "per-unit live challenge cap exceeded: ${liveForUnit()}" }
+    fixture.service.applyUserRequestedHold(
+        UserHoldCommand("holder-survives", fixture.assertionForChallenge("holder-survives", holder, source = "198.51.100.10")),
+    )
+    // Many sources still cannot push one unit past the cap.
+    repeat(perUnit * 3) { index -> fixture.service.issueChallenge(fixture.account, fixture.unit, "192.0.2.${index + 1}") }
+    check(liveForUnit() <= perUnit)
+    // Challenges requested for an unknown unit are never stored at all.
+    repeat(5) { fixture.service.issueChallenge(fixture.account, "unknown-unit-$it", "192.0.2.240") }
+    check(store.load().challenges.values.none { it.unitHandle.startsWith("unknown-unit-") })
+
+    // IPv6 aggregates: rotating /64 prefixes inside one /56 exhausts the /56 tier, and inside one /48 the /48 tier.
+    check(ipv6AggregatePrefix("2001:db8:1:2ff:aaaa::1", 56) == ipv6AggregatePrefix("2001:db8:1:200::9", 56))
+    check(ipv6AggregatePrefix("2001:db8:1:2ff::1", 56) != ipv6AggregatePrefix("2001:db8:1:300::1", 56))
+    check(ipv6AggregatePrefix("2001:db8:1:ffff::1", 48) == ipv6AggregatePrefix("2001:db8:1::1", 48))
+    check(ipv6AggregatePrefix("192.0.2.1", 48) == null && ipv6AggregatePrefix("opaque", 56) == null)
+    lifecycleFixture(registerInitialObligations = false).let { site ->
+        val limit56 = LifecycleSourceTier.SITE_56.attemptLimit
+        // Each /64 stays well under its own limit, but the /56 aggregate is exhausted.
+        repeat(limit56) { index -> site.service.issueChallenge(site.account, site.unit, "2001:db8:a:${"%x".format(index / 4)}::${index % 4 + 1}") }
+        check(lifecycleRefusedReason {
+            site.service.issueChallenge(site.account, site.unit, "2001:db8:a:ff::1")
+        } == LifecycleRejection.RATE_LIMITED) { "a /56 rotated /64 prefixes past its aggregate tier" }
+        // A neighbouring /56 in the same /48 is still served until the /48 tier is exhausted.
+        site.service.issueChallenge(site.account, site.unit, "2001:db8:a:100::1")
+    }
+    lifecycleFixture(registerInitialObligations = false).let { site ->
+        val limit48 = LifecycleSourceTier.SITE_48.attemptLimit
+        val limit56 = LifecycleSourceTier.SITE_56.attemptLimit
+        var issued = 0
+        var block56 = 0
+        while (issued < limit48) {
+            val batch = minOf(limit56, limit48 - issued)
+            repeat(batch) { index ->
+                site.service.issueChallenge(site.account, site.unit, "2001:db8:b:${"%x".format(block56 * 256 + index)}::1")
+            }
+            issued += batch
+            block56++
+        }
+        check(lifecycleRefusedReason {
+            site.service.issueChallenge(site.account, site.unit, "2001:db8:b:${"%x".format(block56 * 256)}::1")
+        } == LifecycleRejection.RATE_LIMITED) { "a /48 rotated /56 prefixes past its aggregate tier" }
+        // Another /48 and IPv4 clients are unaffected.
+        site.service.issueChallenge(site.account, site.unit, "2001:db8:c::1")
+        site.service.issueChallenge(site.account, site.unit, "192.0.2.77")
+        // The /48 actor claimed at most limit48 /64 buckets — a bounded share of MAX_SOURCE_BUCKETS.
+        check(limit48 < WalletLifecycleService.MAX_SOURCE_BUCKETS / 4)
+    }
+    println("PROOF per-unit-challenge-cap=$perUnit holder-challenge=survives ipv6-tiers=/64,/56,/48 unknown-unit=not-stored")
+}
+
 internal fun lifecycleTests(): Map<String, () -> Unit> = linkedMapOf(
     "lifecycle-canonical-transitions" to ::testCanonicalLifecycleAndTerminalTransitions,
     "lifecycle-omitted-historical-row" to ::testOmittedHistoricalRowRemainsPendingRetryable,
@@ -1078,6 +1377,9 @@ internal fun lifecycleTests(): Map<String, () -> Unit> = linkedMapOf(
     "lifecycle-late-obligation" to ::testLateObligationsAreRefusedAfterTerminalCommit,
     "lifecycle-recipient-audience" to ::testLifecycleAudienceIsAnchoredToWalletProviderRecipient,
     "lifecycle-api-reachability" to ::testApiReachabilityAndMainApplicationModule,
+    "lifecycle-client-prefix-rate-limit" to ::testLifecycleClientPrefixRateLimitAndTrustedProxy,
+    "lifecycle-pre-challenge-no-lockout" to ::testPreChallengeFailuresNeverLockTheAccount,
+    "lifecycle-per-unit-challenge-cap" to ::testPerUnitChallengeCapAndIpv6AggregateTiers,
     "lifecycle-obligation-map" to {
         val mapped = Files.readAllLines(lifecycleComponentRoot().resolve("lifecycle-obligations.tsv"))
             .drop(1).filter(String::isNotBlank).map { it.split('\t') }

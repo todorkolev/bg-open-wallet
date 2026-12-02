@@ -543,11 +543,15 @@ public struct SyntheticLeafOptions: Sendable {
     public var digitalSignatureOnly: Bool
     public var includeQCStatements: Bool
     public var serialOctets: Int
+    /// Adds the ISO/IEC 18013-5 mdoc Document Signer EKU (`1.0.18013.5.1.2`) to a signing leaf.
+    public var documentSignerEKU: Bool = false
 
     public init(
         purpose: SyntheticLeafPurpose, validityDays: Int = 30, identityFreeSubject: Bool = true,
-        digitalSignatureOnly: Bool = true, includeQCStatements: Bool = false, serialOctets: Int = 16
+        digitalSignatureOnly: Bool = true, includeQCStatements: Bool = false, serialOctets: Int = 16,
+        documentSignerEKU: Bool = false
     ) {
+        self.documentSignerEKU = documentSignerEKU
         self.purpose = purpose
         self.validityDays = validityDays
         self.identityFreeSubject = identityFreeSubject
@@ -583,6 +587,7 @@ public struct SyntheticCertificateChain: Sendable {
 public enum X509SyntheticIssuer {
     public static let ecdsaSHA256OID = "1.2.840.10045.4.3.2"
     public static let readerAuthEKUOID = "1.0.18013.5.1.6"
+    public static let documentSignerEKUOID = "1.0.18013.5.1.2"
     public static let qcStatementsOID = "1.3.6.1.5.5.7.1.3"
 
     public static func issue(
@@ -607,7 +612,8 @@ public enum X509SyntheticIssuer {
             notAfter: notBefore.addingTimeInterval(TimeInterval(options.validityDays * 86_400)),
             digitalSignatureOnly: options.digitalSignatureOnly,
             readerAuthEKU: options.purpose == .readerAuth,
-            includeQCStatements: options.includeQCStatements, isCA: false
+            includeQCStatements: options.includeQCStatements, isCA: false,
+            documentSignerEKU: options.purpose == .documentSigning && options.documentSignerEKU
         )
         return SyntheticCertificateChain(leaf: leaf, root: root)
     }
@@ -627,7 +633,7 @@ public enum X509SyntheticIssuer {
         publicKey: WalletECPublicKey, signingKey: WalletECDSAKey,
         issuerName: String, subjectName: String, serial: Data,
         notBefore: Date, notAfter: Date, digitalSignatureOnly: Bool,
-        readerAuthEKU: Bool, includeQCStatements: Bool, isCA: Bool
+        readerAuthEKU: Bool, includeQCStatements: Bool, isCA: Bool, documentSignerEKU: Bool = false
     ) throws -> SyntheticCertificate {
         let algorithm = DerEncoding.sequence(DerEncoding.oid(ecdsaSHA256OID))
         var extensions = [Data]()
@@ -643,6 +649,12 @@ public enum X509SyntheticIssuer {
             extensions.append(extensionValue(
                 oid: "2.5.29.37", critical: false,
                 inner: DerEncoding.sequence(DerEncoding.oid(readerAuthEKUOID))
+            ))
+        }
+        if documentSignerEKU {
+            extensions.append(extensionValue(
+                oid: "2.5.29.37", critical: false,
+                inner: DerEncoding.sequence(DerEncoding.oid(documentSignerEKUOID))
             ))
         }
         if includeQCStatements {

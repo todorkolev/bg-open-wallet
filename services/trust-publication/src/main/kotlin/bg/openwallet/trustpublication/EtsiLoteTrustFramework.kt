@@ -18,6 +18,7 @@ import java.security.cert.CertStore
 import java.security.cert.CertificateFactory
 import java.security.cert.CollectionCertStoreParameters
 import java.security.cert.PKIXBuilderParameters
+import java.security.cert.PKIXCertPathBuilderResult
 import java.security.cert.TrustAnchor
 import java.security.cert.X509CertSelector
 import java.security.cert.X509Certificate
@@ -210,6 +211,10 @@ data class VerifiedLote(
 data class CrossBorderResolutionResult(
     val lotl: VerifiedLote,
     val memberStateLotes: Map<String, VerifiedLote>,
+    /** Territories whose fresh LoTE failed to fetch/verify in this resolution, with the refusal reason. */
+    val failedTerritories: Map<String, LoteRefusalReason> = emptyMap(),
+    /** Territories served from their re-verified last-good LoTE because the fresh fetch/verify failed. */
+    val lastGoodTerritories: Set<String> = emptySet(),
 )
 
 data class VerifiedEntityTrust(
@@ -240,6 +245,8 @@ enum class LoteRefusalReason {
     RESPONSE_TOO_LARGE,
     HTTP_CLIENT_UNCONFIGURED,
     HTTP_FETCH_FAILED,
+    SIGNER_REVOKED,
+    SEQUENCE_STATE_UNAVAILABLE,
 }
 
 class LoteVerificationException(
@@ -291,10 +298,17 @@ class EtsiLoteCodec(
         return "$headerB64.$payloadB64.${B64.encodeToString(signatureBytes)}"
     }
 
+    /**
+     * Verifies a LoTE / LoTL JWS. A signer accepted through CA chaining (rather than an exact pin)
+     * must carry the ETSI `id-tsl-kp-tslSigning` EKU and a path of at most [maxSignerPathLength]
+     * intermediates; every non-anchor path certificate is checked against [revocationPolicy].
+     */
     fun verifyLote(
         jwsCompact: String,
         pinnedOperatorRoots: Collection<X509Certificate>,
         now: Instant,
+        revocationPolicy: TrustRevocationPolicy = TrustRevocationPolicy.NONE,
+        maxSignerPathLength: Int = DEFAULT_TSL_SIGNER_MAX_PATH_LENGTH,
     ): VerifiedLote {
         if (pinnedOperatorRoots.isEmpty()) {
             throw LoteVerificationException(LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN, "no pinned operator roots configured")
@@ -334,7 +348,7 @@ class EtsiLoteCodec(
             parseX509Certificate(decodeStdBase64(entry.asString(), LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN))
         }
 
-        verifyX5cChain(x5cChain, pinnedOperatorRoots, now)
+        verifyX5cChain(x5cChain, pinnedOperatorRoots, now, revocationPolicy, maxSignerPathLength)
 
         val leafCert = x5cChain.first()
         if (signingTime != null) {
@@ -385,6 +399,8 @@ class EtsiLoteCodec(
         chain: List<X509Certificate>,
         pinnedRoots: Collection<X509Certificate>,
         now: Instant,
+        revocationPolicy: TrustRevocationPolicy,
+        maxSignerPathLength: Int,
     ) {
         val leaf = chain.first()
         try {
@@ -407,16 +423,34 @@ class EtsiLoteCodec(
 
         // Case 1: The leaf certificate itself is directly pinned as the scheme operator certificate.
         if (pinnedRoots.any { it.encoded.contentEquals(leaf.encoded) }) {
+            try {
+                TrustPathRevocation.checkPinnedCertificate(leaf, chain.drop(1) + pinnedRoots, revocationPolicy, now)
+            } catch (failure: TrustRevocationFailure) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.SIGNER_REVOKED,
+                    failure.message ?: "pinned LoTE signer certificate is revoked",
+                    failure,
+                )
+            }
             return
         }
 
         // Case 2: Validate X.509 certificate path up to one of the pinned operator roots via PKIX.
+        // A CA-chained signer must be a dedicated trusted-list signer (id-tsl-kp-tslSigning EKU).
+        if (!hasTslSigningEku(leaf)) {
+            throw LoteVerificationException(
+                LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN,
+                "CA-chained LoTE signer certificate lacks the id-tsl-kp-tslSigning EKU ($TSL_SIGNING_EKU_OID)",
+            )
+        }
         validatePkixPath(
             leaf = leaf,
             intermediates = chain.drop(1),
             trustAnchors = pinnedRoots,
             now = now,
             refusalReason = LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN,
+            revocationPolicy = revocationPolicy,
+            maxPathLength = maxSignerPathLength,
         )
     }
 
@@ -481,8 +515,9 @@ class EtsiLoteCodec(
             LoteRefusalReason.INVALID_PAYLOAD,
         )
         val seqNode = schemeNode["sequence_number"]
-        if (seqNode == null || !seqNode.isIntegralNumber) {
-            throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "sequence_number must be an integer")
+        // L1: an out-of-range integral (e.g. a BigInteger) must be refused, not silently truncated by asLong().
+        if (seqNode == null || !seqNode.isIntegralNumber || !seqNode.canConvertToLong()) {
+            throw LoteVerificationException(LoteRefusalReason.INVALID_PAYLOAD, "sequence_number must be a 64-bit integer")
         }
         val sequenceNumber = seqNode.asLong()
 
@@ -737,6 +772,8 @@ class EtsiLoteCodec(
 class CrossBorderTrustFramework(
     private val codec: EtsiLoteCodec = EtsiLoteCodec(),
     private val httpClient: LoteHttpClient? = null,
+    private val sequenceStore: LoteSequenceStore = InMemoryLoteSequenceStore(),
+    private val revocationPolicy: TrustRevocationPolicy = TrustRevocationPolicy.NONE,
 ) {
     private data class SequenceState(val sequenceNumber: Long, val sha256DigestHex: String)
 
@@ -746,6 +783,22 @@ class CrossBorderTrustFramework(
     private var verifiedLotesByTerritory: Map<String, VerifiedLote> = emptyMap()
     private var highestLotlState: SequenceState? = null
     private val highestSequenceByTerritory = mutableMapOf<String, SequenceState>()
+
+    init {
+        val persisted = try {
+            sequenceStore.load()
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.SEQUENCE_STATE_UNAVAILABLE,
+                "persisted LoTE sequence high-water marks could not be loaded (fail-closed)",
+                failure,
+            )
+        }
+        highestLotlState = persisted.lotl?.let { SequenceState(it.sequenceNumber, it.sha256DigestHex) }
+        for ((territory, mark) in persisted.territories) {
+            highestSequenceByTerritory[territory.uppercase()] = SequenceState(mark.sequenceNumber, mark.sha256DigestHex)
+        }
+    }
 
     fun loadedTerritories(): Set<String> = verifiedLotesByTerritory.keys
 
@@ -781,6 +834,12 @@ class CrossBorderTrustFramework(
     /**
      * Resolves an EU LoTL -> PointersToOtherTSL -> Member State LoTEs using a custom loader
      * (e.g., cached store, HTTP client, or deterministic test resolver).
+     *
+     * EU LoTL failures (signature, list type, territory, sequence rollback, duplicate pointers) abort
+     * the whole resolution. A single Member State fetch/verify failure does NOT abort the other
+     * territories: the territory keeps its last-good LoTE when that LoTE still re-verifies against
+     * the new pointer's pinned operator certificates and is still fresh, and is otherwise omitted.
+     * Failures are reported in [CrossBorderResolutionResult.failedTerritories].
      */
     fun resolveFromLotl(
         lotlJws: String,
@@ -788,7 +847,7 @@ class CrossBorderTrustFramework(
         now: Instant,
         fetchLote: (LotePointer) -> String,
     ): CrossBorderResolutionResult {
-        val verifiedLotl = codec.verifyLote(lotlJws, pinnedEuLotlRoots, now)
+        val verifiedLotl = codec.verifyLote(lotlJws, pinnedEuLotlRoots, now, revocationPolicy)
         val lotlInfo = verifiedLotl.document.schemeInformation
         if (lotlInfo.listType != LoteListTypes.EU_LOTL) {
             throw LoteVerificationException(
@@ -802,12 +861,23 @@ class CrossBorderTrustFramework(
                 "EU LoTL scheme_territory must be EU, got ${lotlInfo.schemeTerritory}",
             )
         }
+        val seenTerritories = mutableSetOf<String>()
+        for (pointer in lotlInfo.pointersToOtherLotes) {
+            if (!seenTerritories.add(pointer.schemeTerritory.uppercase())) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.INVALID_PAYLOAD,
+                    "duplicate LoTE pointer in EU LoTL for territory ${pointer.schemeTerritory.uppercase()}",
+                )
+            }
+        }
 
         val snapshotLotlState: SequenceState?
         val snapshotTerritoryStates: Map<String, SequenceState>
+        val snapshotLoaded: Map<String, VerifiedLote>
         synchronized(stateLock) {
             snapshotLotlState = highestLotlState
             snapshotTerritoryStates = highestSequenceByTerritory.toMap()
+            snapshotLoaded = verifiedLotesByTerritory
         }
         checkSequenceMonotonicity(
             label = "EU LoTL",
@@ -817,51 +887,39 @@ class CrossBorderTrustFramework(
         )
 
         val resolved = linkedMapOf<String, VerifiedLote>()
+        val freshlyVerified = mutableSetOf<String>()
+        val failed = linkedMapOf<String, LoteRefusalReason>()
+        val lastGoodUsed = linkedSetOf<String>()
+        val pinnedByTerritory = mutableMapOf<String, List<X509Certificate>>()
         for (pointer in lotlInfo.pointersToOtherLotes) {
             val expectedTerritory = pointer.schemeTerritory.uppercase()
-            if (expectedTerritory in resolved) {
-                throw LoteVerificationException(
-                    LoteRefusalReason.INVALID_PAYLOAD,
-                    "duplicate LoTE pointer in EU LoTL for territory $expectedTerritory",
+            // A-M1: pointer certificate parsing happens inside the per-territory isolation boundary so
+            // one malformed Member State pointer never aborts resolution of every other territory.
+            var pinnedOperatorCerts: List<X509Certificate> = emptyList()
+            try {
+                pinnedOperatorCerts = pointer.schemeOperatorCertificatesDer.map(::parseX509Certificate)
+                val verifiedMsLote = fetchAndVerifyMemberStateLote(
+                    pointer = pointer,
+                    expectedTerritory = expectedTerritory,
+                    pinnedOperatorCerts = pinnedOperatorCerts,
+                    previous = snapshotTerritoryStates[expectedTerritory],
+                    now = now,
+                    fetchLote = fetchLote,
                 )
-            }
-            val pinnedOperatorCerts = pointer.schemeOperatorCertificatesDer.map(::parseX509Certificate)
-            val msLoteJws = try {
-                fetchLote(pointer)
-            } catch (failure: LoteVerificationException) {
-                throw failure
+                resolved[expectedTerritory] = verifiedMsLote
+                freshlyVerified += expectedTerritory
             } catch (failure: Exception) {
-                throw LoteVerificationException(
-                    LoteRefusalReason.POINTER_RESOLUTION_FAILED,
-                    "failed to fetch LoTE for ${pointer.schemeTerritory} from ${pointer.location}",
-                    failure,
-                )
+                // L1: any unexpected parse/runtime failure is isolated to its territory as INVALID_PAYLOAD.
+                failed[expectedTerritory] = (failure as? LoteVerificationException)?.reason ?: LoteRefusalReason.INVALID_PAYLOAD
+                val lastGood = reverifyLastGood(snapshotLoaded[expectedTerritory], pinnedOperatorCerts, now)
+                if (lastGood != null) {
+                    resolved[expectedTerritory] = lastGood
+                    lastGoodUsed += expectedTerritory
+                }
             }
-            val verifiedMsLote = codec.verifyLote(msLoteJws, pinnedOperatorCerts, now)
-            val msInfo = verifiedMsLote.document.schemeInformation
-            if (msInfo.listType != LoteListTypes.MEMBER_STATE_LOTE) {
-                throw LoteVerificationException(
-                    LoteRefusalReason.INVALID_PAYLOAD,
-                    "Member State LoTE for $expectedTerritory must have list_type ${LoteListTypes.MEMBER_STATE_LOTE}, got ${msInfo.listType}",
-                )
-            }
-            val declaredTerritory = msInfo.schemeTerritory.uppercase()
-            if (declaredTerritory != expectedTerritory) {
-                throw LoteVerificationException(
-                    LoteRefusalReason.TERRITORY_MISMATCH,
-                    "LoTE schemeTerritory $declaredTerritory does not match pointer territory $expectedTerritory",
-                )
-            }
-            checkSequenceMonotonicity(
-                label = "Member State LoTE ($expectedTerritory)",
-                previous = snapshotTerritoryStates[expectedTerritory],
-                currentSeq = msInfo.sequenceNumber,
-                currentDigest = verifiedMsLote.sha256DigestHex,
-            )
-            resolved[expectedTerritory] = verifiedMsLote
+            pinnedByTerritory[expectedTerritory] = pinnedOperatorCerts
         }
 
-        val committedMap = resolved.toMap()
         synchronized(stateLock) {
             // Re-check under lock in case of concurrent updates
             checkSequenceMonotonicity(
@@ -870,25 +928,162 @@ class CrossBorderTrustFramework(
                 currentSeq = lotlInfo.sequenceNumber,
                 currentDigest = verifiedLotl.sha256DigestHex,
             )
-            for ((territory, lote) in committedMap) {
-                checkSequenceMonotonicity(
-                    label = "Member State LoTE ($territory)",
-                    previous = highestSequenceByTerritory[territory],
-                    currentSeq = lote.document.schemeInformation.sequenceNumber,
-                    currentDigest = lote.sha256DigestHex,
-                )
+            // L2: a territory whose mark was advanced concurrently (in-memory here, durably below) is moved to
+            // `failed` alone, keeps its last-good list, and never aborts the commit of the other territories.
+            fun isolateRollback(territory: String) {
+                freshlyVerified -= territory
+                failed[territory] = LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK
+                val lastGood = reverifyLastGood(verifiedLotesByTerritory[territory], pinnedByTerritory[territory].orEmpty(), now)
+                if (lastGood != null) {
+                    resolved[territory] = lastGood
+                    lastGoodUsed += territory
+                } else {
+                    resolved.remove(territory)
+                    lastGoodUsed -= territory
+                }
             }
-            highestLotlState = SequenceState(lotlInfo.sequenceNumber, verifiedLotl.sha256DigestHex)
-            for ((territory, lote) in committedMap) {
-                highestSequenceByTerritory[territory] = SequenceState(
+            for (territory in freshlyVerified.toList()) {
+                val lote = resolved.getValue(territory)
+                try {
+                    checkSequenceMonotonicity(
+                        label = "Member State LoTE ($territory)",
+                        previous = highestSequenceByTerritory[territory],
+                        currentSeq = lote.document.schemeInformation.sequenceNumber,
+                        currentDigest = lote.sha256DigestHex,
+                    )
+                } catch (failure: LoteVerificationException) {
+                    if (failure.reason != LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) throw failure
+                    isolateRollback(territory)
+                }
+            }
+            val newLotlState = SequenceState(lotlInfo.sequenceNumber, verifiedLotl.sha256DigestHex)
+            val newTerritoryStates = highestSequenceByTerritory.toMutableMap()
+            for (territory in freshlyVerified) {
+                val lote = resolved.getValue(territory)
+                newTerritoryStates[territory] = SequenceState(
                     lote.document.schemeInformation.sequenceNumber,
                     lote.sha256DigestHex,
                 )
             }
+            val durableRollbacks = persistState(
+                newLotlState, newTerritoryStates, freshlyVerified.toSet(), advancedLotl = true, isolateTerritoryRollbacks = true,
+            )
+            durableRollbacks.forEach(::isolateRollback)
             // Atomically replace active Member State LoTEs so removed Member States are evicted.
-            verifiedLotesByTerritory = committedMap
+            verifiedLotesByTerritory = resolved.toMap()
         }
-        return CrossBorderResolutionResult(verifiedLotl, committedMap)
+        val committedMap = resolved.toMap()
+        return CrossBorderResolutionResult(verifiedLotl, committedMap, failed.toMap(), lastGoodUsed.toSet())
+    }
+
+    /** Re-verifies a previously accepted LoTE against the current pointer's pinned certificates; `null` when unusable. */
+    private fun reverifyLastGood(previous: VerifiedLote?, pinnedOperatorCerts: List<X509Certificate>, now: Instant): VerifiedLote? {
+        if (previous == null || pinnedOperatorCerts.isEmpty()) return null
+        return runCatching { codec.verifyLote(previous.rawJws, pinnedOperatorCerts, now, revocationPolicy) }.getOrNull()
+    }
+
+    private fun fetchAndVerifyMemberStateLote(
+        pointer: LotePointer,
+        expectedTerritory: String,
+        pinnedOperatorCerts: List<X509Certificate>,
+        previous: SequenceState?,
+        now: Instant,
+        fetchLote: (LotePointer) -> String,
+    ): VerifiedLote {
+        val msLoteJws = try {
+            fetchLote(pointer)
+        } catch (failure: LoteVerificationException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.POINTER_RESOLUTION_FAILED,
+                "failed to fetch LoTE for ${pointer.schemeTerritory} from ${pointer.location}",
+                failure,
+            )
+        }
+        val verifiedMsLote = codec.verifyLote(msLoteJws, pinnedOperatorCerts, now, revocationPolicy)
+        val msInfo = verifiedMsLote.document.schemeInformation
+        if (msInfo.listType != LoteListTypes.MEMBER_STATE_LOTE) {
+            throw LoteVerificationException(
+                LoteRefusalReason.INVALID_PAYLOAD,
+                "Member State LoTE for $expectedTerritory must have list_type ${LoteListTypes.MEMBER_STATE_LOTE}, got ${msInfo.listType}",
+            )
+        }
+        val declaredTerritory = msInfo.schemeTerritory.uppercase()
+        if (declaredTerritory != expectedTerritory) {
+            throw LoteVerificationException(
+                LoteRefusalReason.TERRITORY_MISMATCH,
+                "LoTE schemeTerritory $declaredTerritory does not match pointer territory $expectedTerritory",
+            )
+        }
+        checkSequenceMonotonicity(
+            label = "Member State LoTE ($expectedTerritory)",
+            previous = previous,
+            currentSeq = msInfo.sequenceNumber,
+            currentDigest = verifiedMsLote.sha256DigestHex,
+        )
+        return verifiedMsLote
+    }
+
+    /**
+     * A-M2: atomically re-checks monotonicity against the DURABLE high-water marks (another process
+     * sharing the store may have advanced them), merges and commits under the store's lock, then
+     * adopts the committed marks in memory. Rollback findings propagate as
+     * [LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK]; storage failures as SEQUENCE_STATE_UNAVAILABLE.
+     */
+    private fun persistState(
+        lotl: SequenceState?,
+        territories: Map<String, SequenceState>,
+        advancedTerritories: Set<String>,
+        advancedLotl: Boolean,
+        isolateTerritoryRollbacks: Boolean = false,
+    ): Set<String> {
+        var rolledBack: Set<String> = emptySet()
+        fun SequenceState.mark() = LoteSequenceHighWaterMark(sequenceNumber, sha256DigestHex)
+        fun LoteSequenceHighWaterMark.state() = SequenceState(sequenceNumber, sha256DigestHex)
+        fun newer(a: LoteSequenceHighWaterMark?, b: LoteSequenceHighWaterMark?) =
+            if (a == null) b else if (b == null || a.sequenceNumber >= b.sequenceNumber) a else b
+        val committed = try {
+            sequenceStore.update { persisted ->
+                if (advancedLotl && lotl != null) {
+                    checkSequenceMonotonicity("EU LoTL", persisted.lotl?.state(), lotl.sequenceNumber, lotl.sha256DigestHex)
+                }
+                val rejected = linkedSetOf<String>()
+                for (territory in advancedTerritories) {
+                    val mine = territories.getValue(territory)
+                    try {
+                        checkSequenceMonotonicity(
+                            "Member State LoTE ($territory)",
+                            persisted.territories[territory]?.state(),
+                            mine.sequenceNumber,
+                            mine.sha256DigestHex,
+                        )
+                    } catch (failure: LoteVerificationException) {
+                        // L2: another process advanced this territory; drop only it from this commit.
+                        if (!isolateTerritoryRollbacks || failure.reason != LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) throw failure
+                        rejected += territory
+                    }
+                }
+                rolledBack = rejected
+                val merged = (persisted.territories.keys + territories.keys).associateWith { territory ->
+                    val mine = territories[territory]?.mark()?.takeIf { territory !in rejected }
+                    requireNotNull(newer(mine, persisted.territories[territory]))
+                }
+                LoteSequenceSnapshot(lotl = newer(lotl?.mark(), persisted.lotl), territories = merged, version = persisted.version)
+            }
+        } catch (failure: LoteVerificationException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw LoteVerificationException(
+                LoteRefusalReason.SEQUENCE_STATE_UNAVAILABLE,
+                "LoTE sequence high-water marks could not be persisted (fail-closed)",
+                failure,
+            )
+        }
+        highestLotlState = committed.lotl?.state()
+        highestSequenceByTerritory.clear()
+        committed.territories.forEach { (territory, mark) -> highestSequenceByTerritory[territory] = mark.state() }
+        return rolledBack
     }
 
     fun loadMemberStateLote(
@@ -896,7 +1091,7 @@ class CrossBorderTrustFramework(
         pinnedOperatorRoots: Collection<X509Certificate>,
         now: Instant,
     ): VerifiedLote {
-        val verified = codec.verifyLote(loteJws, pinnedOperatorRoots, now)
+        val verified = codec.verifyLote(loteJws, pinnedOperatorRoots, now, revocationPolicy)
         val info = verified.document.schemeInformation
         if (info.listType != LoteListTypes.MEMBER_STATE_LOTE) {
             throw LoteVerificationException(
@@ -912,7 +1107,9 @@ class CrossBorderTrustFramework(
                 currentSeq = info.sequenceNumber,
                 currentDigest = verified.sha256DigestHex,
             )
-            highestSequenceByTerritory[territory] = SequenceState(info.sequenceNumber, verified.sha256DigestHex)
+            val newTerritoryStates = highestSequenceByTerritory.toMutableMap()
+            newTerritoryStates[territory] = SequenceState(info.sequenceNumber, verified.sha256DigestHex)
+            persistState(highestLotlState, newTerritoryStates, setOf(territory), advancedLotl = false)
             verifiedLotesByTerritory = verifiedLotesByTerritory + (territory to verified)
         }
         return verified
@@ -1006,7 +1203,8 @@ class CrossBorderTrustFramework(
                 continue
             }
             for (entity in lote.document.trustedEntities) {
-                val anchorCerts = entity.certificatesDer.map(::parseX509Certificate)
+                // A-M1: one malformed entity certificate must not abort the evaluation of the others.
+                val anchorCerts = runCatching { entity.certificatesDer.map(::parseX509Certificate) }.getOrNull() ?: continue
                 if (!matchesEntityAnchors(leafCert, intermediateCerts, anchorCerts, now)) {
                     continue
                 }
@@ -1053,8 +1251,19 @@ class CrossBorderTrustFramework(
         anchors: List<X509Certificate>,
         now: Instant,
     ): Boolean {
-        // Direct certificate match (leaf cert itself published in the LoTE).
+        // Direct certificate match (leaf cert itself published in the LoTE). A-H2: a directly
+        // published leaf is still subject to the revocation policy (its issuer may be supplied as an
+        // intermediate, another published certificate or a policy issuer certificate).
         if (anchors.any { it.encoded.contentEquals(leafCert.encoded) }) {
+            try {
+                TrustPathRevocation.checkPinnedCertificate(leafCert, intermediates + anchors, revocationPolicy, now)
+            } catch (failure: TrustRevocationFailure) {
+                throw LoteVerificationException(
+                    LoteRefusalReason.SIGNER_REVOKED,
+                    failure.message ?: "published entity certificate is revoked or lacks revocation evidence",
+                    failure,
+                )
+            }
             return true
         }
         // Full X.509 PKIX path validation against the entity's published CA/trust-anchor certificates.
@@ -1065,6 +1274,7 @@ class CrossBorderTrustFramework(
                 trustAnchors = anchors,
                 now = now,
                 refusalReason = LoteRefusalReason.UNTRUSTED_ENTITY_CERTIFICATE,
+                revocationPolicy = revocationPolicy,
             )
             true
         } catch (_: LoteVerificationException) {
@@ -1160,7 +1370,9 @@ class LoteHttpClient private constructor(
         }
 
         val response = try {
-            client.send(requestBuilder.build(), boundedByteArrayBodyHandler(maxResponseBytes))
+            sendWithTotalDeadline(client, requestBuilder.build(), requestTimeout) { deadline ->
+                boundedByteArrayBodyHandler(maxResponseBytes, deadline)
+            }
         } catch (failure: Exception) {
             evictCache(uri)
             val oversized = findCause<XmlResponseTooLargeException>(failure)
@@ -1307,6 +1519,8 @@ private fun validatePkixPath(
     trustAnchors: Collection<X509Certificate>,
     now: Instant,
     refusalReason: LoteRefusalReason,
+    revocationPolicy: TrustRevocationPolicy = TrustRevocationPolicy.NONE,
+    maxPathLength: Int = DEFAULT_ENTITY_MAX_PATH_LENGTH,
 ) {
     val anchorEncodedSet = trustAnchors.map { it.encoded.contentHashCode() to it.encoded }
     val isAnchor: (X509Certificate) -> Boolean = { candidate ->
@@ -1344,17 +1558,30 @@ private fun validatePkixPath(
         "Collection",
         CollectionCertStoreParameters(listOf(leaf) + filteredIntermediates),
     )
+    val builder = CertPathBuilder.getInstance("PKIX")
     val pkixParams = PKIXBuilderParameters(validAnchors.map { TrustAnchor(it, null) }.toSet(), selector).apply {
-        isRevocationEnabled = false
         date = Date.from(now)
+        this.maxPathLength = maxPathLength
         addCertStore(certStore)
     }
-    try {
-        CertPathBuilder.getInstance("PKIX").build(pkixParams)
+    TrustPathRevocation.configure(pkixParams, builder, revocationPolicy)
+    val built = try {
+        builder.build(pkixParams) as PKIXCertPathBuilderResult
     } catch (failure: Exception) {
         throw LoteVerificationException(refusalReason, "PKIX certificate path validation failed", failure)
     }
+    try {
+        TrustPathRevocation.checkBuiltPath(built, revocationPolicy, now)
+    } catch (failure: TrustRevocationFailure) {
+        throw LoteVerificationException(
+            if (refusalReason == LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN) LoteRefusalReason.SIGNER_REVOKED else refusalReason,
+            failure.message ?: "certificate path contains a revoked certificate",
+            failure,
+        )
+    }
 }
+
+private const val DEFAULT_ENTITY_MAX_PATH_LENGTH: Int = 5
 
 private fun decodeJwsSegment(segment: String, reason: LoteRefusalReason): ByteArray = try {
     decodeB64(segment)
@@ -1411,7 +1638,18 @@ private fun decodeCertArray(array: ArrayNode, reason: LoteRefusalReason): List<B
         if (!item.isString) {
             throw LoteVerificationException(reason, "certificate[$idx] must be a base64 string")
         }
-        decodeStdBase64(item.asString(), reason)
+        val der = decodeStdBase64(item.asString(), reason)
+        // A-M1: strict DER: the bytes must parse as exactly one X.509 certificate whose canonical
+        // re-encoding is byte-identical (no trailing garbage, no BER/indefinite lengths).
+        val parsed = try {
+            CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der.copyOf())) as X509Certificate
+        } catch (failure: Exception) {
+            throw LoteVerificationException(reason, "certificate[$idx] is not a valid X.509 certificate", failure)
+        }
+        if (!parsed.encoded.contentEquals(der)) {
+            throw LoteVerificationException(reason, "certificate[$idx] is not strict DER")
+        }
+        der
     }
 }
 

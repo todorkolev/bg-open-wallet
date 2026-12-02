@@ -277,7 +277,8 @@ fun main() {
         hardwareDeviceEvidenceVerifier = hardwareVerifier,
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
-    val trustedProxyCidrs = environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"].orEmpty()
+    // Ingress peers allowed to supply X-Forwarded-For for self-care and lifecycle client resolution.
+    val trustedProxyCidrs = (environment["BGOW_WP_TRUSTED_PROXY_CIDRS"] ?: environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"]).orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty)
     embeddedServer(CIO, port = port, host = "0.0.0.0") {
         walletProviderMainApplication(service, lifecycle, HttpSyntheticNotificationSink(), trustedProxyCidrs = trustedProxyCidrs)

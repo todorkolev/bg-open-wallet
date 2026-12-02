@@ -8,12 +8,13 @@ class ValidationService private constructor(
     private val statusKeyResolver: ((String, String) -> StatusVerificationKey?)?,
     private val pidSdJwtIssuerTrust: PidSdJwtIssuerTrust?,
     private val minimumKeyAssurance: MinimumKeyAssurance,
+    private val extendedTrust: ExtendedCredentialTrust?,
 ) {
     private val crlHeads = CrlHeads()
 
-    constructor() : this(null, null, MinimumKeyAssurance.HIGH)
+    constructor() : this(null, null, MinimumKeyAssurance.HIGH, null)
 
-    constructor(minimumKeyAssurance: MinimumKeyAssurance) : this(null, null, minimumKeyAssurance)
+    constructor(minimumKeyAssurance: MinimumKeyAssurance) : this(null, null, minimumKeyAssurance, null)
 
     /** Read-only OPS-KEYS adapter for the broker's immutable signing key versions. */
     constructor(
@@ -24,12 +25,18 @@ class ValidationService private constructor(
             // This broker provisions one immutable signing version per logical ID.
             broker.status(logicalId)?.let { StatusVerificationKey(spki, it) }
         }
-    }, null, minimumKeyAssurance)
+    }, null, minimumKeyAssurance, null)
 
     constructor(
         pidSdJwtIssuerTrust: PidSdJwtIssuerTrust,
         minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
-    ) : this(null, pidSdJwtIssuerTrust, minimumKeyAssurance)
+    ) : this(null, pidSdJwtIssuerTrust, minimumKeyAssurance, null)
+
+    /** Server-pinned mDL/EHIC trust; extended credential requests never carry their own anchors. */
+    constructor(
+        extendedTrust: ExtendedCredentialTrust,
+        minimumKeyAssurance: MinimumKeyAssurance = MinimumKeyAssurance.HIGH,
+    ) : this(null, null, minimumKeyAssurance, extendedTrust)
 
     fun validate(request: ValidationRequest): ValidationReport {
         val context = request.context
@@ -55,6 +62,8 @@ class ValidationService private constructor(
                 is SdJwtRequest -> SdJwtEngine.validate(request, budget, resolvePidIssuerTrust(request.issuerTrust))
                 is PadesRequest -> PadesEngine.validate(request, budget, crlHeads)
                 is ReleaseRequest -> ReleaseEngine.validate(request, budget)
+                is MdlValidationRequest -> MdlEngine.validate(request, budget, extendedTrust?.mdl)
+                is EhicValidationRequest -> EhicEngine.validate(request, budget, extendedTrust?.ehic)
                 is UnsupportedRequest -> listOf(unsupported(request))
             }
             report(context, policy, artefactType, findings)
@@ -142,6 +151,8 @@ class ValidationService private constructor(
         is SdJwtRequest -> "PID SD-JWT VC"
         is PadesRequest -> "PAdES B-B synthetic device signing"
         is ReleaseRequest -> "release capsule/transparency"
+        is MdlValidationRequest -> "mDL mdoc"
+        is EhicValidationRequest -> "EHIC SD-JWT VC"
         is UnsupportedRequest -> request.capability.name
     }
 
@@ -161,6 +172,9 @@ class ValidationService private constructor(
             request.closureObjects.values + listOfNotNull(request.predecessorManifestJws,
                 request.rollbackOrigin?.manifestJws, request.rollbackOrigin?.transparencyBundle,
                 request.rollbackOrigin?.predecessorManifestJws)
+        is MdlValidationRequest -> listOfNotNull(request.deviceResponse, request.statusListJwt,
+            request.documentSignerCrlDer, (request.session as? ExactSessionTranscript)?.sessionTranscript)
+        is EhicValidationRequest -> listOf(request.presentation, request.statusListJwt)
         is UnsupportedRequest -> emptyList()
     }
 
@@ -169,7 +183,9 @@ class ValidationService private constructor(
     private data class ValidationPolicy(val id: PolicyId, val requestType: Class<out ValidationRequest>? = null)
 
     companion object {
-        private const val ACTIVE_PROFILE = "onboarding-synthetic-v1"
+        internal const val ACTIVE_PROFILE = "onboarding-synthetic-v1"
+        internal const val MDL_POLICY_ID = "mdl-presentation-policy-v1"
+        internal const val EHIC_POLICY_ID = "ehic-presentation-policy-v1"
 
         // Exact tuples supported by the compiled onboarding release and its in-process consumers.
         private val policies = listOf(
@@ -180,6 +196,8 @@ class ValidationService private constructor(
                 PadesRequest::class.java),
             ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", "disabled-capabilities-v1", "1"),
                 UnsupportedRequest::class.java),
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", MDL_POLICY_ID, "1"), MdlValidationRequest::class.java),
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", EHIC_POLICY_ID, "1"), EhicValidationRequest::class.java),
         ).associateBy(ValidationPolicy::id)
     }
 }

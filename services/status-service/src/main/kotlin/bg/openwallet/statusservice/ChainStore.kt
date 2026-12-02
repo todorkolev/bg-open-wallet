@@ -21,13 +21,50 @@ class InMemorySnapshotPersistence : SnapshotPersistence {
     }
 }
 
+/** Verifies a head committed by another replica before this replica serves it. */
+fun interface SnapshotHeadVerifier {
+    fun verify(head: PairSnapshotHead)
+}
+
+/**
+ * Verifies the exact OPS-KEYS signature and the signed chain fields of a head
+ * reloaded from shared persistence after this replica lost a publication race.
+ */
+class SignedSnapshotHeadVerifier(
+    private val profileId: String,
+    private val runId: String,
+    signers: List<ProjectionSigner>,
+) : SnapshotHeadVerifier {
+    private val codecs = signers.filter { it.logicalKeyId == "pid-status-signer" }.map(::CompactJwsCodec)
+
+    override fun verify(head: PairSnapshotHead) {
+        // With no pid-status-signer configured nothing can be verified: fail closed.
+        val payload = codecs.firstNotNullOfOrNull { codec ->
+            runCatching {
+                codec.verify(
+                    head.compact.bytes(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+                    setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"),
+                    statusHeader = false,
+                )
+            }.getOrNull()
+        } ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        if (payload["profile_id"]?.asString() != profileId || payload["run_id"]?.asString() != runId ||
+            payload["sequence"]?.asLong() != head.sequence || payload["issued_at"]?.asString() != head.issuedAt.toString() ||
+            payload["expires_at"]?.asString() != head.expiresAt.toString() || payload["previous_digest"]?.asString() != head.previousDigest
+        ) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+    }
+}
+
 class PairSnapshotChain(
     private val profileId: String,
     private val runId: String,
     private val persistence: SnapshotPersistence,
     private val clock: Clock,
+    private val headVerifier: SnapshotHeadVerifier,
 ) {
-    private var heads: List<PairSnapshotHead> = recover(persistence.load())
+    // Every persisted head is verified before this replica serves it, including on cold start:
+    // shared persistence is not trusted to hold only heads this deployment signed.
+    private var heads: List<PairSnapshotHead> = recover(persistence.load()).onEach(headVerifier::verify)
 
     @Synchronized fun nextSequence(): Long = heads.size.toLong()
     @Synchronized fun currentOrNull(): PairSnapshotHead? = heads.lastOrNull()?.copied()
@@ -41,9 +78,42 @@ class PairSnapshotChain(
     @Synchronized fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean {
         val actual = heads.lastOrNull()?.compact?.bytes()?.let(::sha256Hex)
         if (actual != expectedPriorDigest || next.sequence != heads.size.toLong() || next.previousDigest != (actual ?: "0".repeat(64))) return false
-        if (!persistence.compareAndSwap(expectedPriorDigest, next)) return false
+        if (!persistence.compareAndSwap(expectedPriorDigest, next)) {
+            // Another replica won the publication race (or the write failed). Converge on the
+            // durable winner immediately instead of serving a stale head and re-contending.
+            resyncAfterConflict()
+            return false
+        }
         heads = heads + next.copied()
         return true
+    }
+
+    /**
+     * Reloads the durable chain and adopts it only when it is a verified extension of the
+     * locally served prefix. A fork or an unverifiable new head fails closed with
+     * CHAIN_INVALID and leaves the previously verified chain in place.
+     *
+     * @return true when a newer durable head was adopted.
+     */
+    @Synchronized fun resync(): Boolean {
+        val reloaded = recover(persistence.load())
+        if (reloaded.size < heads.size ||
+            heads.indices.any { !heads[it].compact.bytes().contentEquals(reloaded[it].compact.bytes()) }
+        ) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        if (reloaded.size == heads.size) return false
+        reloaded.drop(heads.size).forEach(headVerifier::verify)
+        heads = reloaded
+        return true
+    }
+
+    private fun resyncAfterConflict() {
+        try {
+            resync()
+        } catch (failure: StatusRefusal) {
+            throw failure
+        } catch (_: Exception) {
+            // Transient persistence failure: keep the verified local chain; the next attempt retries.
+        }
     }
 
     @Synchronized fun chainPage(first: Long, target: Long): ObjectNode {

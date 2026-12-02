@@ -78,14 +78,14 @@ internal class WorkloadIdentityVerifier(
 
 internal fun authorisedSpiffeId(definition: StaticKeyDefinition): String = when (definition.keyId) {
         "transparency-log-signer", "transparency-log-c2sp-note-signer" ->
-            "spiffe://bg-open-wallet.test/transparency/log"
+            SpiffeTrustDomain.id("transparency/log")
         "witness-release-operator", "witness-release-operator-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/release-operator"
+            SpiffeTrustDomain.id("witness/release-operator")
         "witness-independent-review", "witness-independent-review-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/independent-review"
+            SpiffeTrustDomain.id("witness/independent-review")
         "witness-audit", "witness-audit-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/audit"
-        else -> "spiffe://bg-open-wallet.test/${definition.serviceOwner.lowercase()}"
+            SpiffeTrustDomain.id("witness/audit")
+        else -> SpiffeTrustDomain.id(definition.serviceOwner.lowercase())
     }
 
 

@@ -8,6 +8,8 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
+import org.bouncycastle.asn1.ASN1String
+import org.bouncycastle.asn1.DERPrintableString
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
@@ -65,16 +67,27 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
-/** Official ETSI / eIDAS WRPRC Extended Key Usage OID per EU 2025/848 & ETSI TS 119 411-8. */
+/**
+ * Profile identifier placed in the WRPRC ExtendedKeyUsage. This is a CONFIGURABLE profile OID of
+ * this deployment, not an officially registered "WRPRC EKU": `0.4.0.194112.1.4` is the
+ * ETSI EN 319 411-2 QCP-w certificate-policy arc and must not be presented as a standardised
+ * WRPRC key purpose. Replace it with the officially assigned identifier once ETSI TS 119 411-8 /
+ * the Commission implementing acts publish one.
+ */
 const val WRPRC_EKU_OID: String = "0.4.0.194112.1.4"
 
-/** ETSI QC type OID identifying a Wallet Relying Party Registration Certificate (WRPRC). */
+/**
+ * Profile identifier carried in the ETSI EN 319 412-5 `id-etsi-qcs-QcType` statement to mark a
+ * WRPRC. CONFIGURABLE deployment profile OID under the ETSI QcType arc; it is not an officially
+ * registered QcType value.
+ */
 const val WRPRC_QC_TYPE_OID: String = "0.4.0.1862.1.6.4"
 
-/** Custom WRPRC extension encoding RP identifier, entitlements, and intended uses. */
+/**
+ * Private-arc (PEN placeholder) extension OID encoding RP identifier, entitlements, and intended
+ * uses. CONFIGURABLE deployment profile identifier; not a standardised extension.
+ */
 const val WRPRC_ENTITLEMENTS_EXTENSION_OID: String = "1.3.6.1.4.1.55555.25.1"
 
 private const val EC_PUBLIC_KEY_OID = "1.2.840.10045.2.1"
@@ -83,6 +96,7 @@ private const val RSASSA_PSS_OID = "1.2.840.113549.1.1.10"
 private const val ID_MGF1_OID = "1.2.840.113549.1.1.8"
 private const val MIN_RSA_KEY_BITS = 3072
 private const val MAX_VALIDITY_DAYS = 365L
+private val MAX_REVOCATION_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
 private const val MAX_CSR_DER_BYTES = 32 * 1024
 private const val DEFAULT_CRL_DISTRIBUTION_POINT = "https://ca.rpreg.bg-open-wallet.eu/wrprc/crl.der"
 
@@ -264,6 +278,8 @@ enum class RpCaRefusal {
     INVALID_CRL,
     INVALID_EXTENSIONS,
     MISSING_WRPRC_DATA,
+    STATE_PERSISTENCE_FAILED,
+    CRL_REQUIRED,
 }
 
 class RpRegistrationCaException(
@@ -302,21 +318,25 @@ data class VerifiedWrprc(
 /**
  * X.509 v3 Relying Party Registration Certificate Authority (WRPRC CA)
  * implementing Commission Implementing Regulation (EU) 2025/848 & ETSI EN 319 412-1.
+ *
+ * Issued certificates, revocations and the CRL number are persisted through [stateStore]. Every
+ * mutating operation loads the persisted state, computes the successor state and commits it
+ * atomically BEFORE the in-memory view changes; any load/commit failure refuses the operation
+ * with [RpCaRefusal.STATE_PERSISTENCE_FAILED]. The CRL number is committed before the CRL is
+ * signed, so a CRLNumber is never reused across restarts.
+ *
+ * `id-etsi-qcs-QcCompliance` is only asserted when [isQualifiedCa] is explicitly true.
  */
 class RpRegistrationCa(
     private val backend: CaSigningBackend,
     private val crlDistributionPointUri: String = DEFAULT_CRL_DISTRIBUTION_POINT,
     private val clock: () -> Instant = Instant::now,
     private val random: SecureRandom = SecureRandom(),
+    private val stateStore: RpCaStateStore = InMemoryRpCaStateStore(),
+    private val isQualifiedCa: Boolean = false,
 ) {
-    private data class RevocationEntry(
-        val reason: RevocationReason,
-        val revokedAt: Instant,
-    )
-
-    private val issuedRegistry = ConcurrentHashMap<BigInteger, IssuedWrprc>()
-    private val revocations = ConcurrentHashMap<BigInteger, RevocationEntry>()
-    private val crlNumberCounter = AtomicLong(0L)
+    @Volatile
+    private var cachedState: RpCaState = RpCaState.EMPTY
     private val extensionUtils = JcaX509ExtensionUtils()
 
     val caCertificate: X509Certificate
@@ -340,157 +360,257 @@ class RpRegistrationCa(
         caSpki = SubjectPublicKeyInfo.getInstance(caCertificate.publicKey.encoded)
         caSpkiSha256 = sha256Hex(caCertificate.publicKey.encoded)
         issuerX500Name = X500Name.getInstance(caCertificate.subjectX500Principal.encoded)
+        // A-H1: never swallow a load failure into the empty state (that would reset CRLNumber to 1
+        // and forget every revocation). Corrupt, unreadable, foreign or missing state fails closed.
+        cachedState = loadValidatedState()
     }
 
-    fun issuedCertificate(serial: BigInteger): IssuedWrprc? = issuedRegistry[serial]
+    fun issuedCertificate(serial: BigInteger): IssuedWrprc? = cachedState.issued[serial]
 
-    fun isRevoked(serial: BigInteger): Boolean = revocations.containsKey(serial)
+    fun isRevoked(serial: BigInteger): Boolean = cachedState.revocations.containsKey(serial)
+
+    /** Last committed CRL number (0 when no CRL has been issued). */
+    fun currentCrlNumber(): Long = cachedState.crlNumber
+
+    private fun loadValidatedState(): RpCaState {
+        val state = try {
+            stateStore.load()
+        } catch (failure: Exception) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.STATE_PERSISTENCE_FAILED,
+                "persisted WRPRC CA state could not be loaded (fail-closed)",
+                failure,
+            )
+        }
+        validateState(state)
+        return state
+    }
+
+    /**
+     * Verifies that [state] belongs to THIS CA: bound to this CA's SPKI hash, every persisted
+     * certificate is issued by and cryptographically signed with this CA key, its stored hash matches
+     * its DER, and every revocation names a known serial.
+     */
+    private fun validateState(state: RpCaState) {
+        fun refuse(message: String, cause: Throwable? = null): Nothing =
+            throw RpRegistrationCaException(RpCaRefusal.STATE_PERSISTENCE_FAILED, message, cause)
+        when (val binding = state.caSpkiSha256Hex) {
+            null -> if (!state.isPristine) refuse("persisted WRPRC CA state is not bound to a CA key")
+            caSpkiSha256 -> Unit
+            else -> refuse("persisted WRPRC CA state is bound to a different CA key (${binding.take(16)}...)")
+        }
+        for ((serial, issued) in state.issued) {
+            if (issued.serialNumber != serial || issued.certificate.serialNumber != serial ||
+                issued.certificate.issuerX500Principal != caCertificate.subjectX500Principal
+            ) {
+                refuse("persisted WRPRC CA state contains a certificate not issued by this CA (serial=$serial)")
+            }
+            try {
+                issued.certificate.verify(caCertificate.publicKey)
+            } catch (failure: Exception) {
+                refuse("persisted WRPRC certificate serial=$serial is not signed by this CA key", failure)
+            }
+            if (issued.certificateSha256Hex != sha256Hex(issued.certificate.encoded)) {
+                refuse("persisted WRPRC certificate serial=$serial has an inconsistent digest")
+            }
+        }
+        for (serial in state.revocations.keys) {
+            if (serial !in state.issued) refuse("persisted WRPRC CA state revokes unknown serial $serial")
+        }
+    }
+
+    /** Signals a business/computation failure raised inside a state transform (not a storage error). */
+    private class TransformFailure(val failure: Exception) : RuntimeException(null, null, false, false)
+
+    /**
+     * Atomically loads, validates and transforms the persisted state under the store's lock, then
+     * durably commits it BEFORE the in-memory view changes. Store failures map to
+     * [RpCaRefusal.STATE_PERSISTENCE_FAILED]; failures raised by [transform] propagate unchanged.
+     */
+    private fun mutateState(transform: (RpCaState) -> RpCaState): RpCaState {
+        val committed = try {
+            stateStore.update { current ->
+                validateState(current)
+                val next = try {
+                    transform(current)
+                } catch (failure: Exception) {
+                    throw TransformFailure(failure)
+                }
+                if (next === current) current else next.copy(caSpkiSha256Hex = caSpkiSha256)
+            }
+        } catch (wrapped: TransformFailure) {
+            throw wrapped.failure
+        } catch (failure: RpRegistrationCaException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw RpRegistrationCaException(
+                RpCaRefusal.STATE_PERSISTENCE_FAILED,
+                "WRPRC CA state could not be committed (fail-closed)",
+                failure,
+            )
+        }
+        cachedState = committed
+        return committed
+    }
 
     @Synchronized
     fun issueRegistrationCertificate(request: RpRegistrationRequest): IssuedWrprc {
         val now = clock().truncatedTo(ChronoUnit.SECONDS)
         validateRequestFields(request)
-        val csr = parseAndVerifyCsr(request.pkcs10CsrDer)
-        val subjectSpki = csr.subjectPublicKeyInfo
-        if (sha256Hex(subjectSpki.encoded) == caSpkiSha256) {
-            throw RpRegistrationCaException(RpCaRefusal.CA_KEY_REUSE, "RP CSR public key must not match CA key")
-        }
+        var result: IssuedWrprc? = null
+        mutateState { state ->
+            val csr = parseAndVerifyCsr(request.pkcs10CsrDer)
+            val subjectSpki = csr.subjectPublicKeyInfo
+            if (sha256Hex(subjectSpki.encoded) == caSpkiSha256) {
+                throw RpRegistrationCaException(RpCaRefusal.CA_KEY_REUSE, "RP CSR public key must not match CA key")
+            }
 
-        val caNotBefore = caCertificate.notBefore.toInstant()
-        val caNotAfter = caCertificate.notAfter.toInstant()
-        if (now.isBefore(caNotBefore) || !now.isBefore(caNotAfter)) {
-            throw RpRegistrationCaException(RpCaRefusal.INVALID_VALIDITY_PERIOD, "CA certificate is not valid at $now")
-        }
-        val requestedNotAfter = now.plus(Duration.ofDays(request.validityDays))
-        val notAfter = minOf(requestedNotAfter, caNotAfter)
-        if (!now.isBefore(notAfter)) {
-            throw RpRegistrationCaException(RpCaRefusal.INVALID_VALIDITY_PERIOD, "computed WRPRC validity window is empty")
-        }
+            val caNotBefore = caCertificate.notBefore.toInstant()
+            val caNotAfter = caCertificate.notAfter.toInstant()
+            if (now.isBefore(caNotBefore) || !now.isBefore(caNotAfter)) {
+                throw RpRegistrationCaException(RpCaRefusal.INVALID_VALIDITY_PERIOD, "CA certificate is not valid at $now")
+            }
+            val requestedNotAfter = now.plus(Duration.ofDays(request.validityDays))
+            val notAfter = minOf(requestedNotAfter, caNotAfter)
+            if (!now.isBefore(notAfter)) {
+                throw RpRegistrationCaException(RpCaRefusal.INVALID_VALIDITY_PERIOD, "computed WRPRC validity window is empty")
+            }
 
-        val serial = nextUniqueSerial()
-        val subjectName = X500NameBuilder(BCStyle.INSTANCE)
-            .addRDN(BCStyle.CN, request.legalName)
-            .addRDN(BCStyle.O, request.legalName)
-            .addRDN(BCStyle.ORGANIZATION_IDENTIFIER, request.rpIdentifier)
-            .addRDN(BCStyle.C, request.countryCode)
-            .build()
+            val serial = nextUniqueSerial(state)
+            // M3: RDN values are encoded explicitly (never via X500NameBuilder.addRDN(oid, String), which
+            // interprets a leading '#' as hex-encoded raw ASN.1).
+            val subjectName = X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.CN, DERUTF8String(request.legalName))
+                .addRDN(BCStyle.O, DERUTF8String(request.legalName))
+                .addRDN(BCStyle.ORGANIZATION_IDENTIFIER, DERUTF8String(request.rpIdentifier))
+                .addRDN(BCStyle.C, DERPrintableString(request.countryCode))
+                .build()
 
-        val builder = X509v3CertificateBuilder(
-            issuerX500Name,
-            serial,
-            Date.from(now),
-            Date.from(notAfter),
-            subjectName,
-            subjectSpki,
-        )
+            val builder = X509v3CertificateBuilder(
+                issuerX500Name,
+                serial,
+                Date.from(now),
+                Date.from(notAfter),
+                subjectName,
+                subjectSpki,
+            )
 
-        val issuerSki = extensionUtils.createSubjectKeyIdentifier(caSpki)
-        val subjectSki = extensionUtils.createSubjectKeyIdentifier(subjectSpki)
+            val issuerSki = extensionUtils.createSubjectKeyIdentifier(caSpki)
+            val subjectSki = extensionUtils.createSubjectKeyIdentifier(subjectSpki)
 
-        // Critical extensions per EU 2025/848 & RFC 5280
-        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
-        builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+            // Critical extensions per EU 2025/848 & RFC 5280
+            builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+            builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
 
-        // Non-critical standard extensions
-        builder.addExtension(
-            Extension.extendedKeyUsage,
-            false,
-            ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(WRPRC_EKU_OID))),
-        )
-        builder.addExtension(Extension.subjectKeyIdentifier, false, subjectSki)
-        builder.addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(issuerSki.keyIdentifier))
+            // Non-critical standard extensions
+            builder.addExtension(
+                Extension.extendedKeyUsage,
+                false,
+                ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(WRPRC_EKU_OID))),
+            )
+            builder.addExtension(Extension.subjectKeyIdentifier, false, subjectSki)
+            builder.addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(issuerSki.keyIdentifier))
 
-        val distPointName = DistributionPointName(
-            DistributionPointName.FULL_NAME,
-            GeneralNames(GeneralName(GeneralName.uniformResourceIdentifier, crlDistributionPointUri)),
-        )
-        builder.addExtension(
-            Extension.cRLDistributionPoints,
-            false,
-            CRLDistPoint(arrayOf(DistributionPoint(distPointName, null, null))),
-        )
+            val distPointName = DistributionPointName(
+                DistributionPointName.FULL_NAME,
+                GeneralNames(GeneralName(GeneralName.uniformResourceIdentifier, crlDistributionPointUri)),
+            )
+            builder.addExtension(
+                Extension.cRLDistributionPoints,
+                false,
+                CRLDistPoint(arrayOf(DistributionPoint(distPointName, null, null))),
+            )
 
-        // ETSI EN 319 412-5 / EU 2025/848 qcStatements (QcCompliance + QcType=WRPRC)
-        val qcCompliance = QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance)
-        val qcType = QCStatement(
-            ETSIQCObjectIdentifiers.id_etsi_qcs_QcType,
-            DERSequence(ASN1ObjectIdentifier(WRPRC_QC_TYPE_OID)),
-        )
-        builder.addExtension(
-            Extension.qCStatements,
-            false,
-            DERSequence(arrayOf<ASN1Encodable>(qcCompliance, qcType)),
-        )
+            // ETSI EN 319 412-5 qcStatements: QcType=WRPRC profile identifier always; QcCompliance ONLY when
+            // this CA is explicitly configured as a qualified CA (never asserted by default).
+            val qcType = QCStatement(
+                ETSIQCObjectIdentifiers.id_etsi_qcs_QcType,
+                DERSequence(ASN1ObjectIdentifier(WRPRC_QC_TYPE_OID)),
+            )
+            val qcStatements = if (isQualifiedCa) {
+                arrayOf<ASN1Encodable>(QCStatement(ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance), qcType)
+            } else {
+                arrayOf<ASN1Encodable>(qcType)
+            }
+            builder.addExtension(Extension.qCStatements, false, DERSequence(qcStatements))
 
-        // Custom WRPRC entitlement & intended-use extension
-        builder.addExtension(
-            ASN1ObjectIdentifier(WRPRC_ENTITLEMENTS_EXTENSION_OID),
-            false,
-            encodeWrprcEntitlementsExtension(
+            // Custom WRPRC entitlement & intended-use extension
+            builder.addExtension(
+                ASN1ObjectIdentifier(WRPRC_ENTITLEMENTS_EXTENSION_OID),
+                false,
+                encodeWrprcEntitlementsExtension(
+                    rpIdentifier = request.rpIdentifier,
+                    entitlements = request.entitlements,
+                    intendedUses = request.intendedUses,
+                ),
+            )
+
+            val der = builder.build(BackendContentSigner(backend, caSignatureAlgorithm)).encoded
+            val cert = parseCertificate(der)
+            cert.verify(caCertificate.publicKey)
+
+            val issued = IssuedWrprc(
+                certificate = cert,
+                serialNumber = serial,
                 rpIdentifier = request.rpIdentifier,
-                entitlements = request.entitlements,
-                intendedUses = request.intendedUses,
-            ),
-        )
-
-        val der = builder.build(BackendContentSigner(backend, caSignatureAlgorithm)).encoded
-        val cert = parseCertificate(der)
-        cert.verify(caCertificate.publicKey)
-
-        val issued = IssuedWrprc(
-            certificate = cert,
-            serialNumber = serial,
-            rpIdentifier = request.rpIdentifier,
-            legalName = request.legalName,
-            countryCode = request.countryCode,
-            entitlements = request.entitlements.toList(),
-            intendedUses = request.intendedUses.toList(),
-            notBefore = cert.notBefore.toInstant(),
-            notAfter = cert.notAfter.toInstant(),
-            certificateSha256Hex = sha256Hex(der),
-        )
-        issuedRegistry[serial] = issued
-        return issued
+                legalName = request.legalName,
+                countryCode = request.countryCode,
+                entitlements = request.entitlements.toList(),
+                intendedUses = request.intendedUses.toList(),
+                notBefore = cert.notBefore.toInstant(),
+                notAfter = cert.notAfter.toInstant(),
+                certificateSha256Hex = sha256Hex(der),
+            )
+            result = issued
+            state.copy(issued = state.issued + (serial to issued))
+        }
+        return checkNotNull(result)
     }
 
     @Synchronized
     fun revoke(serial: BigInteger, reason: RevocationReason, revokedAt: Instant = clock()) {
-        if (!issuedRegistry.containsKey(serial)) {
-            throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
-        }
         val normalizedTime = revokedAt.truncatedTo(ChronoUnit.SECONDS)
-        val existing = revocations[serial]
-        if (existing == null) {
-            revocations[serial] = RevocationEntry(reason, normalizedTime)
-            return
+        mutateState { state ->
+            val issued = state.issued[serial]
+                ?: throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
+            // L5: revocationDate must lie within [certificate notBefore, now + skew] (and never before the epoch),
+            // so a CRL never back-dates or pre-dates revocation and the persisted state stays decodable.
+            val latest = clock().plus(MAX_REVOCATION_CLOCK_SKEW)
+            if (normalizedTime.epochSecond < 0L || normalizedTime.isBefore(issued.notBefore) || normalizedTime.isAfter(latest)) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.INVALID_REQUEST,
+                    "revokedAt must be within [certificate notBefore, now + ${MAX_REVOCATION_CLOCK_SKEW.toSeconds()}s]",
+                )
+            }
+            val existing = state.revocations[serial]
+            when {
+                existing == null || existing.reason == RevocationReason.CERTIFICATE_HOLD && existing.reason != reason ->
+                    state.copy(revocations = state.revocations + (serial to RpCaRevocationRecord(reason, normalizedTime)))
+                existing.reason == reason -> state
+                else -> throw RpRegistrationCaException(
+                    RpCaRefusal.ALREADY_REVOKED,
+                    "WRPRC serial $serial is already permanently revoked with reason ${existing.reason}; cannot change to $reason",
+                )
+            }
         }
-        if (existing.reason == reason) {
-            return
-        }
-        if (existing.reason == RevocationReason.CERTIFICATE_HOLD) {
-            revocations[serial] = RevocationEntry(reason, normalizedTime)
-            return
-        }
-        throw RpRegistrationCaException(
-            RpCaRefusal.ALREADY_REVOKED,
-            "WRPRC serial $serial is already permanently revoked with reason ${existing.reason}; cannot change to $reason",
-        )
     }
 
     @Synchronized
     fun releaseHold(serial: BigInteger) {
-        if (!issuedRegistry.containsKey(serial)) {
-            throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
+        mutateState { state ->
+            if (!state.issued.containsKey(serial)) {
+                throw RpRegistrationCaException(RpCaRefusal.UNKNOWN_SERIAL, "unknown WRPRC serial number: $serial")
+            }
+            val existing = state.revocations[serial]
+                ?: throw RpRegistrationCaException(RpCaRefusal.INVALID_REQUEST, "WRPRC serial $serial is not on hold")
+            if (existing.reason != RevocationReason.CERTIFICATE_HOLD) {
+                throw RpRegistrationCaException(
+                    RpCaRefusal.ALREADY_REVOKED,
+                    "WRPRC serial $serial is permanently revoked (${existing.reason}) and cannot be released from hold",
+                )
+            }
+            state.copy(revocations = state.revocations - serial)
         }
-        val existing = revocations[serial]
-            ?: throw RpRegistrationCaException(RpCaRefusal.INVALID_REQUEST, "WRPRC serial $serial is not on hold")
-        if (existing.reason != RevocationReason.CERTIFICATE_HOLD) {
-            throw RpRegistrationCaException(
-                RpCaRefusal.ALREADY_REVOKED,
-                "WRPRC serial $serial is permanently revoked (${existing.reason}) and cannot be released from hold",
-            )
-        }
-        revocations.remove(serial)
     }
 
     @Synchronized
@@ -500,11 +620,15 @@ class RpRegistrationCa(
         if (!normalizedNextUpdate.isAfter(thisUpdate)) {
             throw RpRegistrationCaException(RpCaRefusal.INVALID_CRL, "CRL nextUpdate must be after thisUpdate")
         }
-        val crlNumber = BigInteger.valueOf(crlNumberCounter.incrementAndGet())
+        // H2: load persisted state (refuse on failure) and durably commit the incremented CRLNumber
+        // BEFORE signing, so a CRLNumber can never be reissued after a restart.
+        // A-H1: the read-increment-commit runs atomically under the store's inter-process lock.
+        val state = mutateState { current -> current.copy(crlNumber = Math.addExact(current.crlNumber, 1L)) }
+        val crlNumber = BigInteger.valueOf(state.crlNumber)
         val builder = X509v2CRLBuilder(issuerX500Name, Date.from(thisUpdate))
         builder.setNextUpdate(Date.from(normalizedNextUpdate))
 
-        revocations.entries.sortedBy { it.key }.forEach { (serial, entry) ->
+        state.revocations.entries.sortedBy { it.key }.forEach { (serial, entry) ->
             builder.addCRLEntry(serial, Date.from(entry.revokedAt), entry.reason.code)
         }
 
@@ -528,6 +652,9 @@ class RpRegistrationCa(
         if (request.legalName.isBlank() || request.legalName.length > 128) {
             throw RpRegistrationCaException(RpCaRefusal.INVALID_REQUEST, "legalName must be 1..128 non-blank chars")
         }
+        rejectUnsafeDnValue("legalName", request.legalName, RpCaRefusal.INVALID_REQUEST)
+        rejectUnsafeDnValue("rpIdentifier", request.rpIdentifier, RpCaRefusal.INVALID_REQUEST)
+        rejectUnsafeDnValue("countryCode", request.countryCode, RpCaRefusal.INVALID_COUNTRY_CODE)
         if (request.countryCode.length != 2 || request.countryCode != request.countryCode.uppercase() ||
             request.countryCode !in ISO_COUNTRIES
         ) {
@@ -597,27 +724,50 @@ class RpRegistrationCa(
         return csr
     }
 
-    private fun nextUniqueSerial(): BigInteger {
+    private fun nextUniqueSerial(state: RpCaState): BigInteger {
         var serial: BigInteger
         do {
             serial = generateSerial(random)
-        } while (issuedRegistry.containsKey(serial))
+        } while (state.issued.containsKey(serial))
         return serial
     }
 
     companion object {
         /**
-         * Independently verifies a WRPRC against its issuing CA certificate and optional CRL at [now],
+         * Independently verifies a WRPRC against its issuing CA certificate and a REQUIRED CRL at [now],
          * checking CA authority constraints, cryptographic signature, validity window, non-revocation,
-         * critical extensions, WRPRC EKU, qcStatements (QcCompliance + QcType=WRPRC), and extracting
-         * the embedded entitlements and intended uses.
+         * critical extensions, WRPRC EKU profile identifier, qcStatements (QcType=WRPRC, plus
+         * QcCompliance when [requireQcCompliance]), and extracting the embedded entitlements and
+         * intended uses. Verification without revocation status requires the explicitly named
+         * [verifyRegistrationCertificateWithoutRevocationCheck].
          */
         fun verifyRegistrationCertificate(
             cert: X509Certificate,
             caCert: X509Certificate,
-            crlOrNull: X509CRL?,
+            crl: X509CRL,
             now: Instant,
             minCrlNumber: BigInteger? = null,
+            requireQcCompliance: Boolean = false,
+        ): VerifiedWrprc = verifyInternal(cert, caCert, crl, now, minCrlNumber, requireQcCompliance)
+
+        /**
+         * Explicit opt-out variant: verifies a WRPRC WITHOUT any revocation status. Callers must use
+         * this only where revocation is established by other means (e.g. freshly issued in-process).
+         */
+        fun verifyRegistrationCertificateWithoutRevocationCheck(
+            cert: X509Certificate,
+            caCert: X509Certificate,
+            now: Instant,
+            requireQcCompliance: Boolean = false,
+        ): VerifiedWrprc = verifyInternal(cert, caCert, null, now, null, requireQcCompliance)
+
+        private fun verifyInternal(
+            cert: X509Certificate,
+            caCert: X509Certificate,
+            crlOrNull: X509CRL?,
+            now: Instant,
+            minCrlNumber: BigInteger?,
+            requireQcCompliance: Boolean,
         ): VerifiedWrprc {
             // H-6: Verify CA certificate itself has BasicConstraints CA=true and keyCertSign KeyUsage
             if (caCert.basicConstraints < 0) {
@@ -726,7 +876,7 @@ class RpRegistrationCa(
                     RpCaRefusal.INVALID_EXTENSIONS,
                     "WRPRC missing required qcStatements extension",
                 )
-            verifyWrprcQcStatements(qcExtValue)
+            verifyWrprcQcStatements(qcExtValue, requireQcCompliance)
 
             // Optional CRL verification & revocation check
             if (crlOrNull != null) {
@@ -768,7 +918,7 @@ class RpRegistrationCa(
             )
         }
 
-        private fun verifyWrprcQcStatements(extValue: ByteArray) {
+        private fun verifyWrprcQcStatements(extValue: ByteArray, requireQcCompliance: Boolean) {
             try {
                 val outerOctet = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(extValue))
                 val statements = ASN1Sequence.getInstance(ASN1Primitive.fromByteArray(outerOctet.octets))
@@ -789,7 +939,7 @@ class RpRegistrationCa(
                         }
                     }
                 }
-                if (!hasQcCompliance) {
+                if (requireQcCompliance && !hasQcCompliance) {
                     throw RpRegistrationCaException(
                         RpCaRefusal.INVALID_EXTENSIONS,
                         "WRPRC qcStatements missing id-etsi-qcs-QcCompliance (${ETSIQCObjectIdentifiers.id_etsi_qcs_QcCompliance.id})",
@@ -1140,7 +1290,24 @@ private fun decodeWrprcEntitlementsExtension(extValue: ByteArray): Triple<String
 private fun extractRdnValue(name: X500Name, oid: ASN1ObjectIdentifier): String? {
     val rdns = name.getRDNs(oid)
     if (rdns.isEmpty()) return null
-    return IETFUtils.valueToString(rdns[0].first.value)
+    val value = rdns[0].first.value
+    return (value as? ASN1String)?.string ?: IETFUtils.valueToString(value)
+}
+
+/**
+ * M3: rejects DN attribute values that could be reinterpreted by string-based X.500 builders/parsers
+ * (leading `#` = raw hex ASN.1, backslash escapes) or that contain control characters.
+ */
+private fun rejectUnsafeDnValue(field: String, value: String, refusal: RpCaRefusal) {
+    if (value.startsWith("#")) {
+        throw RpRegistrationCaException(refusal, "$field must not start with '#'")
+    }
+    if ('\\' in value) {
+        throw RpRegistrationCaException(refusal, "$field must not contain backslash")
+    }
+    if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+        throw RpRegistrationCaException(refusal, "$field must not contain control characters")
+    }
 }
 
 private fun generateSerial(random: SecureRandom): BigInteger {

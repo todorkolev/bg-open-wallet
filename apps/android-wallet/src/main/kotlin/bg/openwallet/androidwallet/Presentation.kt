@@ -105,6 +105,14 @@ data class PresentationFetchResult(
 object DisclosureMinimizer {
     const val AGE_ATTRIBUTE = "age_over_18"
     const val AGE_DOCUMENT_TYPE = "eu.europa.ec.av.1"
+    const val PID_DOCUMENT_TYPE = "eu.europa.ec.eudi.pid.1"
+
+    /**
+     * Proximity age checks may be answered from a dedicated age-verification attestation or from a
+     * PID instance; in both cases only `age_over_18` from the namespace equal to the docType is
+     * ever disclosed.
+     */
+    val AGE_PRESENTABLE_DOCUMENT_TYPES: Set<String> = setOf(AGE_DOCUMENT_TYPE, PID_DOCUMENT_TYPE)
 
     fun authorize(
         cache: LocalDisclosureCache,
@@ -268,9 +276,10 @@ class ProximitySessionBinding(
 }
 
 /**
- * Executable synthetic ISO 18013-5 transport profile. This models the bytes exchanged over BLE GATT;
- * it does not claim to operate a platform radio. Only the forward QR, wallet-peripheral shape can be
- * constructed, which removes NFC, Wi-Fi Aware, L2CAP, reverse and server-retrieval entry points.
+ * Wallet-owned ISO/IEC 18013-5 device engagement and session establishment for the mdoc
+ * (BLE GATT peripheral) role. The engagement is offered by QR code or NFC static handover; the
+ * platform radios carry the exact SessionEstablishment/SessionData bytes produced here. Wi-Fi Aware,
+ * L2CAP, reverse engagement and server retrieval are not supported.
  */
 class WalletOwnedMdocEngagement private constructor(
     private val walletSessionKey: KeyPair,
@@ -294,6 +303,22 @@ class WalletOwnedMdocEngagement private constructor(
     fun establish(
         readerSessionPublicKey: PublicKey,
         handoverCbor: ByteArray? = null,
+    ): EstablishedMdocSession = establishWithReaderKeyBytes(
+        readerSessionPublicKey,
+        tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey))),
+        handoverCbor,
+    )
+
+    /**
+     * Establishes the session using the exact `EReaderKeyBytes` (Tag 24) received from the reader so
+     * the SessionTranscript is byte-identical to the reader's, even when its COSE_Key carries
+     * additional labels (for example `kid` or `alg`) or a different label order.
+     */
+    @Synchronized
+    private fun establishWithReaderKeyBytes(
+        readerSessionPublicKey: PublicKey,
+        readerKeyBytes: ByteArray,
+        handoverCbor: ByteArray?,
     ): EstablishedMdocSession {
         check(!established) { "Engagement was already used" }
         X509Certificates.requireP256(readerSessionPublicKey)
@@ -307,7 +332,6 @@ class WalletOwnedMdocEngagement private constructor(
             handoverCbor.copyOf()
         }
         established = true
-        val readerKeyBytes = tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey)))
         val transcript = CborEncoding.array(
             tag24(CborEncoding.bytes(engagementBytes)),
             readerKeyBytes,
@@ -347,7 +371,7 @@ class WalletOwnedMdocEngagement private constructor(
     ): IncomingMdocSessionRequest {
         val parsed = parseSessionEstablishment(sessionEstablishmentCbor)
         return try {
-            val session = establish(parsed.readerPublicKey, handoverCbor)
+            val session = establishWithReaderKeyBytes(parsed.readerPublicKey, parsed.readerKeyBytes, handoverCbor)
             try {
                 val plaintextRequest = session.decryptReaderCiphertext(parsed.encryptedData)
                 try {
@@ -596,8 +620,10 @@ class EstablishedMdocSession internal constructor(
     }
 }
 
-private data class ParsedSessionEstablishment(
+private class ParsedSessionEstablishment(
     val readerPublicKey: PublicKey,
+    /** Exact received `EReaderKeyBytes = #6.24(bstr .cbor COSE_Key)` encoding. */
+    val readerKeyBytes: ByteArray,
     val encryptedData: ByteArray,
 )
 
@@ -606,13 +632,16 @@ private fun parseSessionEstablishment(bytes: ByteArray): ParsedSessionEstablishm
     val count = cursor.readHead(5)
     require(count == 2) { "SessionEstablishment must be a 2-entry CBOR map" }
     var readerKeyTag24: ByteArray? = null
+    var readerKeyRaw: ByteArray? = null
     var data: ByteArray? = null
     repeat(count) {
         when (val key = cursor.readText()) {
             "eReaderKey" -> {
                 require(readerKeyTag24 == null) { "Duplicate eReaderKey" }
+                val start = cursor.position
                 cursor.expect(0xd8, 0x18)
                 readerKeyTag24 = cursor.readBytes()
+                readerKeyRaw = cursor.slice(start)
             }
             "data" -> {
                 require(data == null) { "Duplicate data" }
@@ -625,7 +654,7 @@ private fun parseSessionEstablishment(bytes: ByteArray): ParsedSessionEstablishm
     val rawKey = requireNotNull(readerKeyTag24) { "SessionEstablishment missing eReaderKey" }
     val encrypted = requireNotNull(data) { "SessionEstablishment missing data" }
     require(encrypted.isNotEmpty()) { "SessionEstablishment data is empty" }
-    return ParsedSessionEstablishment(decodeCoseP256PublicKey(rawKey), encrypted)
+    return ParsedSessionEstablishment(decodeCoseP256PublicKey(rawKey), requireNotNull(readerKeyRaw), encrypted)
 }
 
 private fun extractSessionDataBytes(bytes: ByteArray): ByteArray {
@@ -655,17 +684,22 @@ private fun extractSessionDataBytes(bytes: ByteArray): ByteArray {
 private fun decodeCoseP256PublicKey(coseBytes: ByteArray): PublicKey {
     val cursor = MdocCborCursor(coseBytes)
     val count = cursor.readHead(5)
-    require(count == 4) { "COSE_Key must have 4 entries" }
+    require(count in 4..6) { "COSE_Key must have 4 to 6 entries" }
     var kty: Int? = null
     var crv: Int? = null
     var x: ByteArray? = null
     var y: ByteArray? = null
+    val seen = HashSet<Int>()
     repeat(count) {
-        when (val key = cursor.readInt()) {
+        val key = cursor.readInt()
+        require(seen.add(key)) { "Duplicate COSE_Key parameter: $key" }
+        when (key) {
             1 -> kty = cursor.readInt()
             -1 -> crv = cursor.readInt()
             -2 -> x = cursor.readBytes()
             -3 -> y = cursor.readBytes()
+            2 -> cursor.readBytes() // kid
+            3 -> cursor.readInt() // alg
             else -> throw IllegalArgumentException("Unexpected COSE_Key parameter: $key")
         }
     }
@@ -685,6 +719,10 @@ private fun decodeCoseP256PublicKey(coseBytes: ByteArray): PublicKey {
 
 private class MdocCborCursor(private val source: ByteArray) {
     private var offset = 0
+
+    val position: Int get() = offset
+
+    fun slice(from: Int): ByteArray = source.copyOfRange(from, offset)
 
     fun expect(vararg bytes: Int) {
         bytes.forEach { require(next() == it) { "Unexpected CBOR byte" } }

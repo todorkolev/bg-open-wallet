@@ -600,7 +600,7 @@ private fun walletResponse(jar: ByteArray, mode: String, now: Instant, issuer: K
         "vp_token" to mapOf("pid" to listOf(disclosed + kb)))))
 }
 
-private fun registryProjection(
+internal fun registryProjection(
     binding: ProjectionBinding, signer: KeyPair, now: Instant, status: String, sequence: Long = 0,
     previousDigest: String = "0".repeat(64),
 ): ByteArray {

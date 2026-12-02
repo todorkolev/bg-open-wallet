@@ -211,7 +211,7 @@ private final class InMemoryPidPoolStore: PidBatchPoolPersistence, @unchecked Se
     }
 }
 
-private final class DestroyedAliasRecorder: @unchecked Sendable {
+final class DestroyedAliasRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var aliases: [String] = []
 
@@ -330,150 +330,83 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
 
 @Test func walletEngagementOpensIncomingSessionEstablishmentAndEncryptsSessionDataOnConsent() throws {
     let engagement = try WalletOwnedMdocEngagement.start()
-    let readerKey = try WalletECDSA.generate()
+    let pki = try TestReaderPKI()
+    let reader = try TestReaderSession(engagement: engagement)
+    let establishment = try reader.establishment(reader.signedRequest(pki))
 
-    // Build an ISO/IEC 18013-5 DeviceRequest requesting age_over_18
-    let itemsRequest = CborEncoding.map([
-        (CborEncoding.text("docType"), CborEncoding.text(DisclosureMinimizer.ageDocumentType)),
-        (CborEncoding.text("nameSpaces"), CborEncoding.map([
-            (CborEncoding.text(DisclosureMinimizer.ageDocumentType), CborEncoding.map([
-                (CborEncoding.text(DisclosureMinimizer.ageAttribute), Data([0xF4])),
-            ])),
-        ])),
-    ])
-    let deviceRequest = CborEncoding.map([
-        (CborEncoding.text("version"), CborEncoding.text("1.0")),
-        (CborEncoding.text("docRequests"), CborEncoding.array(
-            CborEncoding.map([
-                (CborEncoding.text("itemsRequest"), Data([0xD8, 0x18]) + CborEncoding.bytes(itemsRequest)),
-            ])
-        )),
-    ])
-
-    // Reader derives SKReader matching WalletOwnedMdocEngagement
-    let readerCoseKey = CborEncoding.map([
-        (CborEncoding.integer(1), CborEncoding.integer(2)),
-        (CborEncoding.integer(-1), CborEncoding.integer(1)),
-        (CborEncoding.integer(-2), CborEncoding.bytes(readerKey.publicKey.x)),
-        (CborEncoding.integer(-3), CborEncoding.bytes(readerKey.publicKey.y)),
-    ])
-    let transcript = CborEncoding.array(
-        Data([0xD8, 0x18]) + CborEncoding.bytes(engagement.encodedDeviceEngagement),
-        Data([0xD8, 0x18]) + CborEncoding.bytes(readerCoseKey),
-        CborEncoding.null
-    )
-    let secret = try WalletECDSA.sharedSecret(privateKey: readerKey, peerPublicKey: engagement.walletSessionPublicKey)
-    let salt = try WalletCrypto.sha256(Data([0xD8, 0x18]) + CborEncoding.bytes(transcript))
-    let prk = try WalletCrypto.hmacSHA256(key: salt, data: secret)
-    let skReader = try WalletCrypto.hmacSHA256(key: prk, data: Data("SKReader".utf8) + Data([0x01]))
-    let nonce = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
-    let (cipher, tag) = try WalletCrypto.aesGCMEncrypt(key: skReader, iv: nonce, aad: Data(), plaintext: deviceRequest)
-    let sessionEstablishment = try WalletOwnedMdocEngagement.encodeSessionEstablishment(
-        readerSessionPublicKey: readerKey.publicKey,
-        encryptedData: cipher + tag
-    )
-
-    // Opening SessionEstablishment parses request for user consent WITHOUT consuming PID pool
+    // Opening SessionEstablishment verifies ReaderAuth and parses the request for user consent
+    // WITHOUT consuming the PID pool.
     let pool = PidBatchPool(lowWaterMark: 1)
     try pool.addBatch([
-        SingleUsePidInstance(instanceID: "pid-ble-1", keyAlias: "alias-ble-1", statusIndex: 1, encodedCredential: Data("cred".utf8)),
+        SingleUsePidInstance(instanceID: "pid-ble-1", keyAlias: "alias-ble-1", statusIndex: 1, encodedCredential: testIssuerSigned()),
     ])
-    let pending = try engagement.openIncomingSessionEstablishment(sessionEstablishment)
+    let pending = try engagement.openIncomingSessionEstablishment(establishment, trustedReaderRoots: [pki.rootDER])
     #expect(pending.parsedRequest.docType == DisclosureMinimizer.ageDocumentType)
     #expect(pending.parsedRequest.allElementIdentifiers == [DisclosureMinimizer.ageAttribute])
+    #expect(pending.parsedRequest.readerAuthPresent && pending.parsedRequest.readerAuthVerified)
+    #expect(pending.parsedRequest.readerIdentity == pki.identity)
+    #expect(!pending.parsedRequest.anyIntentToRetain)
+    #expect(pending.sessionTranscript == reader.transcript)
     #expect(pool.remainingCount == 1)
 
-    // Only after explicit consent encrypt SessionData
-    let replyPayload = CborEncoding.map([
-        (CborEncoding.text("version"), CborEncoding.text("1.0")),
-        (CborEncoding.text("status"), CborEncoding.integer(0)),
-    ])
-    let sessionData = try pending.encryptResponse(replyPayload)
-    #expect(!sessionData.isEmpty)
+    // Only after explicit consent is a signed DeviceResponse encrypted into terminal SessionData.
+    let holderKey = try WalletECDSA.generate()
+    let response = try pending.buildSignedDeviceResponse(issuerSigned: testIssuerSigned()) {
+        try WalletECDSA.signRaw($0, with: holderKey)
+    }
+    let sessionData = try pending.encryptResponse(response)
+    #expect(try reader.decryptDeviceResponse(sessionData) == response)
     pending.close()
 }
 
 @Test @MainActor func blePresentationSignsRealDeviceAuthenticationAndFailsClosedOnSigningFailure() async throws {
-    let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
+    let baseDate = Date()
     let gateway = try SyntheticDemoGateway(clock: { baseDate })
     let destroyed = DestroyedAliasRecorder()
     let pool = PidBatchPool(lowWaterMark: 1, onDestroyKeyAlias: { destroyed.record($0) })
-    let fakeIssuerSigned = CborEncoding.map([
-        (CborEncoding.text("nameSpaces"), CborEncoding.map([])),
-        (CborEncoding.text("issuerAuth"), CborEncoding.bytes(Data("issuer-auth-marker".utf8))),
-    ])
+    let issuerSigned = testIssuerSigned()
     try pool.addBatch([
         SingleUsePidInstance(
             instanceID: "pid-sign-ok",
             keyAlias: "alias-sign-ok",
             statusIndex: 1,
-            encodedCredential: fakeIssuerSigned,
+            encodedCredential: issuerSigned,
             validUntil: baseDate.addingTimeInterval(3600)
         ),
         SingleUsePidInstance(
             instanceID: "pid-sign-fail",
             keyAlias: "alias-sign-fail",
             statusIndex: 2,
-            encodedCredential: fakeIssuerSigned,
+            encodedCredential: issuerSigned,
             validUntil: baseDate.addingTimeInterval(3600)
         ),
     ])
-    let model = WalletViewModel(demo: gateway, live: gateway, locale: .en, clock: { baseDate }, pidBatchPool: pool)
+    let pki = try TestReaderPKI(now: baseDate)
+    let model = WalletViewModel(
+        demo: gateway, live: gateway, locale: .en, clock: { baseDate }, pidBatchPool: pool,
+        readerTrustRoots: [pki.rootDER])
 
-    func makeIncoming() throws -> (pending: IncomingMdocSessionRequest, skDevice: Data) {
+    func makeIncoming() throws -> (pending: IncomingMdocSessionRequest, reader: TestReaderSession) {
         let engagement = try WalletOwnedMdocEngagement.start()
-        let readerKey = try WalletECDSA.generate()
-        let itemsRequest = CborEncoding.map([
-            (CborEncoding.text("docType"), CborEncoding.text(DisclosureMinimizer.ageDocumentType)),
-            (CborEncoding.text("nameSpaces"), CborEncoding.map([
-                (CborEncoding.text(DisclosureMinimizer.ageDocumentType), CborEncoding.map([
-                    (CborEncoding.text(DisclosureMinimizer.ageAttribute), Data([0xF4])),
-                ])),
-            ])),
-        ])
-        let deviceRequest = CborEncoding.map([
-            (CborEncoding.text("version"), CborEncoding.text("1.0")),
-            (CborEncoding.text("docRequests"), CborEncoding.array(
-                CborEncoding.map([
-                    (CborEncoding.text("itemsRequest"), Data([0xD8, 0x18]) + CborEncoding.bytes(itemsRequest)),
-                ])
-            )),
-        ])
-        let readerCoseKey = CborEncoding.map([
-            (CborEncoding.integer(1), CborEncoding.integer(2)),
-            (CborEncoding.integer(-1), CborEncoding.integer(1)),
-            (CborEncoding.integer(-2), CborEncoding.bytes(readerKey.publicKey.x)),
-            (CborEncoding.integer(-3), CborEncoding.bytes(readerKey.publicKey.y)),
-        ])
-        let transcript = CborEncoding.array(
-            Data([0xD8, 0x18]) + CborEncoding.bytes(engagement.encodedDeviceEngagement),
-            Data([0xD8, 0x18]) + CborEncoding.bytes(readerCoseKey),
-            CborEncoding.null
-        )
-        let secret = try WalletECDSA.sharedSecret(privateKey: readerKey, peerPublicKey: engagement.walletSessionPublicKey)
-        let salt = try WalletCrypto.sha256(Data([0xD8, 0x18]) + CborEncoding.bytes(transcript))
-        let prk = try WalletCrypto.hmacSHA256(key: salt, data: secret)
-        let skReader = try WalletCrypto.hmacSHA256(key: prk, data: Data("SKReader".utf8) + Data([0x01]))
-        let skDevice = try WalletCrypto.hmacSHA256(key: prk, data: Data("SKDevice".utf8) + Data([0x01]))
-        let nonce = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
-        let (cipher, tag) = try WalletCrypto.aesGCMEncrypt(key: skReader, iv: nonce, aad: Data(), plaintext: deviceRequest)
-        let establishment = try WalletOwnedMdocEngagement.encodeSessionEstablishment(
-            readerSessionPublicKey: readerKey.publicKey,
-            encryptedData: cipher + tag
-        )
-        let pending = try engagement.openIncomingSessionEstablishment(establishment)
-        return (pending, skDevice)
+        let reader = try TestReaderSession(engagement: engagement)
+        let sent = SentMessages()
+        let pending = try model.openIncomingBlePresentation(
+            engagement, sessionEstablishment: try reader.establishment(reader.signedRequest(pki)),
+            sendMessage: sent.append)
+        #expect(sent.values.isEmpty)
+        return (pending, reader)
     }
 
     // 1. Happy path: signs real DeviceAuthentication COSE_Sign1 (ES256 low-S) and never emits empty deviceAuth: {}
     let holderKey = try WalletECDSA.generate()
-    let (pending1, skDevice1) = try makeIncoming()
+    let (pending1, reader1) = try makeIncoming()
     defer { pending1.close() }
     let transcript1 = pending1.sessionTranscript
     var sentMessages1: [Data] = []
     var signedAliases: [String] = []
     try model.approveIncomingBlePresentation(
         pending1,
+        deviceSecured: true,
         signDeviceAuth: { alias, sigStructure in
             signedAliases.append(alias)
             let der = try WalletECDSA.signDER(sigStructure, with: holderKey)
@@ -484,30 +417,9 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     #expect(signedAliases == ["alias-sign-ok"])
     #expect(sentMessages1.count == 1)
 
-    // Reader decrypts SessionData with SKDevice and verifies detached deviceSignature over DeviceAuthenticationBytes
-    var sessionDataReader = CoseReader(sentMessages1[0])
-    let sdMapCount = try sessionDataReader.readHead(major: 5)
-    var encryptedPayload: Data?
-    for _ in 0..<sdMapCount {
-        let key = try sessionDataReader.readText()
-        if key == "data" {
-            encryptedPayload = try sessionDataReader.readBytes()
-        } else {
-            _ = try sessionDataReader.readRawItem()
-        }
-    }
-    let encryptedData = try #require(encryptedPayload)
-    #expect(encryptedData.count > 16)
-    let deviceNonce = Data([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1])
-    let deviceResponse = try WalletCrypto.aesGCMDecrypt(
-        key: skDevice1,
-        iv: deviceNonce,
-        aad: Data(),
-        ciphertext: Data(encryptedData.dropLast(16)),
-        tag: Data(encryptedData.suffix(16))
-    )
-
-    // Parse DeviceResponse -> documents[0].deviceSigned.deviceAuth.deviceSignature
+    // Reader decrypts SessionData {data, status: 20} with SKDevice and verifies the detached
+    // deviceSignature over DeviceAuthenticationBytes bound to the MSO docType.
+    let deviceResponse = try reader1.decryptDeviceResponse(sentMessages1[0])
     var drReader = CoseReader(deviceResponse)
     let drCount = try drReader.readHead(major: 5)
     var docsBytes: Data?
@@ -520,11 +432,14 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     #expect(try docsReader.readHead(major: 4) == 1)
     let docCount = try docsReader.readHead(major: 5)
     var deviceSignedBytes: Data?
+    var responseDocType: String?
     for _ in 0..<docCount {
         let k = try docsReader.readText()
         let v = try docsReader.readRawItem()
         if k == "deviceSigned" { deviceSignedBytes = v }
+        if k == "docType" { var t = CoseReader(v); responseDocType = try t.readText() }
     }
+    #expect(responseDocType == DisclosureMinimizer.ageDocumentType)
     var dsReader = CoseReader(try #require(deviceSignedBytes))
     let dsCount = try dsReader.readHead(major: 5)
     var nameSpacesBytes: Data?
@@ -562,6 +477,7 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     #expect(throws: WalletIssue.reauthentication) {
         try model.approveIncomingBlePresentation(
             pending2,
+            deviceSecured: true,
             signDeviceAuth: { _, _ in throw WalletIssue.reauthentication },
             sendMessage: { sentMessages2.append($0) }
         )

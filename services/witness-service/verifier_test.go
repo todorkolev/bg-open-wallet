@@ -223,13 +223,19 @@ func runtimeWithAcceptedPredecessors(t *testing.T, fixture verificationFixture) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = archive.Close() })
-	runtime := NewRuntimeVerifier(archive, func() time.Time { return fixture.input.DurableAt }, testTrustPins(t, fixture.input))
+	// Each first observation must assert a durable_at within MaximumDurableAtSkew
+	// of the witness clock, so the clock follows each seeded predecessor and then
+	// settles on the candidate's durable_at.
+	clock := fixture.input.DurableAt
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return clock }, testTrustPins(t, fixture.input))
 	for sequence, predecessor := range fixture.predecessorInputs {
 		predecessor.Previous = nil
+		clock = predecessor.DurableAt
 		if _, err := runtime.VerifyAndArchive(predecessor); err != nil {
 			t.Fatalf("production runtime did not accept signed predecessor sequence %d: %v", sequence, err)
 		}
 	}
+	clock = fixture.input.DurableAt
 	return runtime
 }
 

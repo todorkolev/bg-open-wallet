@@ -14,7 +14,99 @@ internal enum class BatchPhase { PREPARED, ASSOCIATED, COMMITTED, TERMINAL }
 
 internal data class NonceState(
     val value: String, val issuedAt: Instant, val expiresAt: Instant, var requestDigest: String? = null,
+    /** Normalized admission bucket (exact IPv4 or IPv6 /64) that requested this nonce, if known. */
+    val source: String? = null,
 )
+
+/**
+ * Per-source nonce admission bucket for a connecting peer: the exact IPv4 address, or the IPv6 /64 prefix
+ * so one subscriber allocation cannot rotate interface identifiers to escape its cap.
+ */
+internal fun attestationNonceSource(address: java.net.InetAddress?): String? = when (address) {
+    null -> null
+    is java.net.Inet6Address -> {
+        val raw = address.address
+        val mapped = raw.copyOfRange(0, 10).all { it == 0.toByte() } && raw[10] == 0xff.toByte() && raw[11] == 0xff.toByte()
+        if (mapped) {
+            java.net.InetAddress.getByAddress(raw.copyOfRange(12, 16)).hostAddress
+        } else {
+            java.net.InetAddress.getByAddress(raw.copyOf().also { it.fill(0, 8, 16) }).hostAddress + "/64"
+        }
+    }
+    else -> address.hostAddress
+}
+
+/** One CIDR block; the literal must be an IP address and the prefix length must fit its family. */
+private class NonceSourceCidr(value: String) {
+    private val network: ByteArray
+    private val prefix: Int
+
+    init {
+        val parts = value.split('/')
+        require(parts.size == 2 && parts[1].matches(Regex("^(0|[1-9][0-9]{0,2})$"))) { "not a CIDR block: $value" }
+        network = try {
+            java.net.InetAddress.ofLiteral(parts[0]).address
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException("not a CIDR block: $value", failure)
+        }
+        prefix = parts[1].toInt()
+        require(prefix in 0..network.size * 8) { "CIDR prefix length is out of range: $value" }
+    }
+
+    fun contains(address: ByteArray): Boolean {
+        if (address.size != network.size) return false
+        val whole = prefix / 8
+        if ((0 until whole).any { address[it] != network[it] }) return false
+        val remaining = prefix % 8
+        if (remaining == 0) return true
+        val mask = (0xff shl (8 - remaining)) and 0xff
+        return (address[whole].toInt() and mask) == (network[whole].toInt() and mask)
+    }
+}
+
+/**
+ * Decides whether the connecting peer is the real client. TLS is terminated here on a raw stream, so behind an L4
+ * proxy, load balancer or SNAT every wallet arrives from the proxy's address; a per-source cap keyed on that address
+ * would let one actor exhaust nonce issuance for everybody. For such peers [source] is `null`, which leaves only the
+ * global capacity. Any other peer is a direct client and gets its own bucket.
+ */
+internal class NonceSourcePolicy private constructor(private val proxies: List<NonceSourceCidr>) {
+    fun source(peer: java.net.InetAddress?): String? {
+        val address = peer?.address ?: return null
+        return if (proxies.any { it.contains(address) }) null else attestationNonceSource(peer)
+    }
+
+    companion object {
+        /** Peers that cannot be told apart from an in-cluster proxy: loopback, private, CGNAT, link-local and ULA. */
+        private val NON_PUBLIC = listOf(
+            "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+            "::1/128", "fc00::/7", "fe80::/10",
+        )
+        val DEFAULT = NonceSourcePolicy(NON_PUBLIC.map(::NonceSourceCidr))
+
+        /** Every peer is a direct client (no proxy in front of this listener). */
+        val DIRECT = NonceSourcePolicy(emptyList())
+
+        /** `BGOW_ATTEST_TRUSTED_PROXY_CIDRS`: unset means [DEFAULT], `none` means [DIRECT], else a CIDR list. */
+        fun fromEnvironment(value: String?): NonceSourcePolicy {
+            val text = value?.trim() ?: return DEFAULT
+            if (text == "none") return DIRECT
+            val blocks = text.split(',').map(String::trim)
+            require(blocks.size <= 64 && blocks.none(String::isEmpty)) {
+                "BGOW_ATTEST_TRUSTED_PROXY_CIDRS must be 'none' or 1..64 comma-separated CIDR blocks"
+            }
+            return NonceSourcePolicy(blocks.map(::NonceSourceCidr))
+        }
+    }
+}
+
+/** `BGOW_ATTEST_MAX_NONCES_PER_SOURCE`: live nonces per direct client, within 1..global capacity. */
+internal fun maxNoncesPerSourceFromEnvironment(value: String?): Int {
+    if (value == null) return MAX_LIVE_NONCES_PER_SOURCE
+    return requireNotNull(value.trim().takeIf { it.matches(Regex("^[1-9][0-9]{0,3}$")) }?.toInt()?.takeIf { it <= MAX_LIVE_NONCES }) {
+        "BGOW_ATTEST_MAX_NONCES_PER_SOURCE must be an integer within 1..$MAX_LIVE_NONCES"
+    }
+}
 
 internal data class AllocationIntent(val grantJti: String, val requestDigest: String, val associationId: String)
 
@@ -49,13 +141,16 @@ internal data class BatchRecord(
 }
 
 private const val MAX_LIVE_NONCES = 4096
+internal const val MAX_LIVE_NONCES_PER_SOURCE = 64
 private const val MAX_DPOP_REPLAY = 4096
+private const val RETAINED_NONCE_FACTOR = 4
 
 internal class AttestationStateStore(
     private val path: Path,
     private val clock: Clock = Clock.systemUTC(),
     private val maxLiveNonces: Int = MAX_LIVE_NONCES,
     private val maxDpopReplay: Int = MAX_DPOP_REPLAY,
+    private val maxLiveNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
 ) {
     private val nonces = linkedMapOf<String, NonceState>()
     private val batches = linkedMapOf<String, BatchRecord>()
@@ -65,6 +160,7 @@ internal class AttestationStateStore(
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
+        require(maxLiveNoncesPerSource in 1..MAX_LIVE_NONCES)
         load()
     }
 
@@ -72,7 +168,16 @@ internal class AttestationStateStore(
         val now = clock.instant()
         val live = nonces.filterTo(linkedMapOf()) { now.isBefore(it.value.expiresAt) }
         if (!now.isBefore(nonce.expiresAt) || nonce.value in live) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (live.size >= maxLiveNonces) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+        // Only unconsumed, unexpired nonces occupy admission capacity. Consumed (or request-bound) nonces are
+        // retained until expiry purely for replay detection and must not block new issuance.
+        val outstanding = live.values.filter { it.requestDigest == null }
+        if (outstanding.size >= maxLiveNonces) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+        if (nonce.source != null && outstanding.count { it.source == nonce.source } >= maxLiveNoncesPerSource) {
+            throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+        }
+        // Defence-in-depth memory ceiling for retained replay rows; unreachable without completing that many
+        // authenticated, DPoP-reserved issuance requests inside a single nonce lifetime.
+        if (live.size >= maxLiveNonces * RETAINED_NONCE_FACTOR) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
 
         live[nonce.value] = nonce.copy()
         persist(nonceRows = live.values)
@@ -81,6 +186,24 @@ internal class AttestationStateStore(
     }
 
     @Synchronized fun nonce(value: String): NonceState? = nonces[value]?.copy()
+
+    /** Read-only precondition: the nonce exists, is unexpired and has not been consumed or bound. */
+    @Synchronized fun requireConsumableNonce(value: String, now: Instant) {
+        val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.requestDigest != null || !now.isBefore(state.expiresAt)) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+    }
+
+    /** Read-only precondition: the DPoP proof identifier has not been reserved by a live entry. */
+    @Synchronized fun requireUnreservedDpop(jkt: String, jti: String, now: Instant) {
+        val expiry = dpopReplay["$jkt:$jti"]
+        if (expiry != null && now.isBefore(expiry)) throw ProtocolFailure(FailureReason.REPLAY)
+    }
+
+    /** Number of unexpired nonces that still occupy admission capacity (issued, neither consumed nor bound). */
+    @Synchronized fun outstandingNonceCount(now: Instant = clock.instant()): Int =
+        nonces.values.count { it.requestDigest == null && now.isBefore(it.expiresAt) }
+
+    @Synchronized fun dpopReserved(jkt: String, jti: String): Boolean = dpopReplay.containsKey("$jkt:$jti")
 
     @Synchronized fun bindNonce(value: String, requestDigest: String) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
@@ -255,7 +378,8 @@ internal class AttestationStateStore(
         Jcs.requireExact(bytes, root)
         root["nonces"].forEach { row ->
             val nonce = NonceState(row["value"].asString(), instant(row["issued_at"]), instant(row["expires_at"]),
-                row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString())
+                row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString(),
+                row["source"]?.takeUnless(JsonNodeNull::isNull)?.asString())
             nonces[nonce.value] = nonce
         }
         root["dpop_replay"].forEach { row -> dpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
@@ -306,8 +430,12 @@ internal class AttestationStateStore(
         storedBatches: Map<String, BatchRecord>,
     ): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
-        storedNonces.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
-            .put("request_digest", it.requestDigest).put("value", it.value)) }
+        storedNonces.forEach { nonce ->
+            val row = JSON.createObjectNode().put("expires_at", nonce.expiresAt.epochSecond).put("issued_at", nonce.issuedAt.epochSecond)
+                .put("request_digest", nonce.requestDigest)
+            nonce.source?.let { row.put("source", it) }
+            nonceRows.add(row.put("value", nonce.value))
+        }
         root.set("nonces", nonceRows)
         val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
         root.set("dpop_replay", replayRows)

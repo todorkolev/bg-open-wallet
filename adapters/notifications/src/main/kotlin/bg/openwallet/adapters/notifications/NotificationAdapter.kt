@@ -11,6 +11,7 @@ import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
@@ -28,7 +29,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLContext
@@ -60,7 +64,10 @@ class NotificationDeliveryException(
  */
 object PrivacyGuard {
     private val opaqueTokenRegex = Regex("^[A-Za-z0-9_-]{8,128}$")
-    private val tenDigitPersonalIdRegex = Regex("(?<!\\d)\\d{10}(?!\\d)")
+    private val digitRunRegex = Regex("\\d{10,}")
+
+    /** L13: separators that may split a personal identifier into digit groups (`evt_75_23_16_9263`, `752316-9263`). */
+    private val personalIdSeparatorRegex = Regex("[-_.]+")
     private val segmentedPersonalIdRegex = Regex("\\b\\d{2}[-.\\s]\\d{2}[-.\\s]\\d{2}[-.\\s]\\d{4}\\b")
     private val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
     private val cyrillicRegex = Regex("\\p{IsCyrillic}")
@@ -84,6 +91,11 @@ object PrivacyGuard {
             throw PrivacyPolicyViolationException("$fieldName must not be blank")
         }
         assertNoPiiPatterns(fieldName, value)
+        if (value.all { it in '0'..'9' }) {
+            // An all-digit "identifier" is indistinguishable from a phone number (e.g. 0888123456),
+            // EGN, LNCh or account number; opaque identifiers must carry non-digit characters.
+            throw PrivacyPolicyViolationException("$fieldName must not be an all-digit value (phone number / personal identifier risk)")
+        }
         if (!opaqueTokenRegex.matches(value)) {
             throw PrivacyPolicyViolationException(
                 "$fieldName must be an opaque ASCII identifier matching [A-Za-z0-9_-]{8,128} (free-form names or punctuation rejected)",
@@ -101,8 +113,19 @@ object PrivacyGuard {
         if (emailRegex.containsMatchIn(value)) {
             throw PrivacyPolicyViolationException("$fieldName contains an email address (PII forbidden)")
         }
-        if (tenDigitPersonalIdRegex.containsMatchIn(value) || segmentedPersonalIdRegex.containsMatchIn(value)) {
-            throw PrivacyPolicyViolationException("$fieldName contains a 10-digit EGN/LNCh personal identifier pattern (PII forbidden)")
+        // Every 10-digit sliding window of every digit run (an EGN/LNCh embedded in a longer run is
+        // still a personal identifier), plus segmented dd-dd-dd-dddd renderings, plus (L13) every 10-digit
+        // window of consecutive whole numeric tokens collapsed across `-` / `_` / `.` in any grouping.
+        val personalIdCandidates = digitRunRegex.findAll(value).flatMap { run -> run.value.windowedSequence(10) } +
+            segmentedPersonalIdRegex.findAll(value).map { match -> match.value.filter(Char::isDigit) } +
+            collapsedDigitTokenRuns(value).asSequence().flatMap { collapsed -> collapsed.windowedSequence(10) }
+        for (candidate in personalIdCandidates) {
+            if (isValidBulgarianEgn(candidate)) {
+                throw PrivacyPolicyViolationException("$fieldName contains a valid 10-digit Bulgarian EGN personal identifier (PII forbidden)")
+            }
+            if (isValidBulgarianLnch(candidate)) {
+                throw PrivacyPolicyViolationException("$fieldName contains a valid 10-digit Bulgarian LNCh personal identifier (PII forbidden)")
+            }
         }
         if (humanNameRegex.matches(value)) {
             throw PrivacyPolicyViolationException("$fieldName matches a free-form personal name pattern (PII forbidden)")
@@ -120,6 +143,68 @@ object PrivacyGuard {
             }
         }
     }
+
+    /**
+     * True only for a 10-digit string that is a structurally valid Bulgarian EGN: a real calendar
+     * date of birth (month 1-12 = 1900s, 21-32 = 1800s, 41-52 = 2000s) and a matching mod-11
+     * check digit (weights 2,4,8,5,10,9,7,3,6; remainder 10 maps to 0). Random 10-digit runs in
+     * opaque hex identifiers or UUIDs therefore do not trigger the PII guard.
+     */
+    /**
+     * L13: concatenations (≥ 10 digits) of two or more consecutive all-digit tokens of [value] split on `-` / `_` /
+     * `.`. Only whole numeric tokens are joined, so the hex groups of a random UUID rarely combine (a flag still
+     * requires a valid EGN/LNCh window).
+     */
+    internal fun collapsedDigitTokenRuns(value: String): List<String> {
+        val result = mutableListOf<String>()
+        val run = mutableListOf<String>()
+        fun flush() {
+            if (run.size >= 2) {
+                val collapsed = run.joinToString("")
+                if (collapsed.length >= 10) result += collapsed
+            }
+            run.clear()
+        }
+        for (token in value.split(personalIdSeparatorRegex)) {
+            if (token.isNotEmpty() && token.all { it in '0'..'9' }) run += token else flush()
+        }
+        flush()
+        return result
+    }
+
+    fun isValidBulgarianEgn(candidate: String): Boolean {
+        if (candidate.length != 10 || !candidate.all { it in '0'..'9' }) return false
+        val digits = candidate.map { it - '0' }
+        val yy = digits[0] * 10 + digits[1]
+        val mm = digits[2] * 10 + digits[3]
+        val dd = digits[4] * 10 + digits[5]
+        val (year, month) = when (mm) {
+            in 1..12 -> 1900 + yy to mm
+            in 21..32 -> 1800 + yy to mm - 20
+            in 41..52 -> 2000 + yy to mm - 40
+            else -> return false
+        }
+        if (dd < 1 || dd > java.time.YearMonth.of(year, month).lengthOfMonth()) return false
+        val sum = EGN_WEIGHTS.indices.sumOf { EGN_WEIGHTS[it] * digits[it] }
+        val check = (sum % 11).let { if (it == 10) 0 else it }
+        return check == digits[9]
+    }
+
+    private val EGN_WEIGHTS = intArrayOf(2, 4, 8, 5, 10, 9, 7, 3, 6)
+
+    /**
+     * True for a 10-digit string whose last digit equals the Bulgarian LNCh (personal number of a
+     * foreigner) check digit: sum of the first nine digits weighted 21,19,17,13,11,9,7,3,1, mod 10.
+     * The degenerate all-zero value is never a valid LNCh.
+     */
+    fun isValidBulgarianLnch(candidate: String): Boolean {
+        if (candidate.length != 10 || !candidate.all { it in '0'..'9' }) return false
+        if (candidate == "0000000000") return false
+        val sum = LNCH_WEIGHTS.indices.sumOf { LNCH_WEIGHTS[it] * (candidate[it] - '0') }
+        return sum % 10 == candidate[9] - '0'
+    }
+
+    private val LNCH_WEIGHTS = intArrayOf(21, 19, 17, 13, 11, 9, 7, 3, 1)
 
     fun validatePayload(payload: PrivacySafePayload) {
         validateOpaqueIdentifier("eventId", payload.eventId)
@@ -163,9 +248,19 @@ data class NotificationDeliveryResult(
 )
 
 sealed interface NotificationTarget {
-    data class FcmDevice(val registrationToken: String) : NotificationTarget
-    data class ApnsDevice(val deviceTokenHex: String) : NotificationTarget
-    data object SignedWebhook : NotificationTarget
+    data class FcmDevice(val registrationToken: String) : NotificationTarget {
+        /** Device push tokens are stable per-holder identifiers; never render them in logs. */
+        override fun toString(): String = "FcmDevice(registrationToken=[REDACTED])"
+    }
+
+    data class ApnsDevice(val deviceTokenHex: String) : NotificationTarget {
+        /** Device push tokens are stable per-holder identifiers; never render them in logs. */
+        override fun toString(): String = "ApnsDevice(deviceTokenHex=[REDACTED])"
+    }
+
+    data object SignedWebhook : NotificationTarget {
+        override fun toString(): String = "SignedWebhook"
+    }
 }
 
 internal object TransportSecurity {
@@ -316,7 +411,43 @@ internal object TransportSecurity {
         return null
     }
 
-    fun boundedBodyHandler(maxBytes: Int = MAX_RESPONSE_BYTES): HttpResponse.BodyHandler<ByteArray> =
+    /**
+     * Sends [request] with a TOTAL deadline covering connect, headers and the complete response
+     * body. [HttpRequest.timeout] alone only bounds the wait for response headers, so a peer that
+     * drips the body byte-by-byte could otherwise hold the caller indefinitely. On expiry the
+     * exchange is cancelled and an [HttpTimeoutException] is thrown.
+     */
+    fun sendWithTotalDeadline(
+        client: HttpClient,
+        request: HttpRequest,
+        timeout: Duration,
+        maxBytes: Int = MAX_RESPONSE_BYTES,
+    ): HttpResponse<ByteArray> {
+        val deadlineNanos = System.nanoTime() + timeout.toNanos()
+        val future = client.sendAsync(request, boundedBodyHandler(maxBytes, deadlineNanos))
+        try {
+            return future.get(timeout.toNanos(), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            throw HttpTimeoutException("Notification exchange exceeded total deadline of $timeout")
+        } catch (interrupted: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw IOException("Notification exchange interrupted", interrupted)
+        } catch (failure: ExecutionException) {
+            val cause = failure.cause ?: failure
+            if (cause is IOException) throw cause
+            throw IOException("Notification exchange failed", cause)
+        }
+    }
+
+    internal fun timeoutMessage(label: String, failure: Throwable): String? =
+        findCause<HttpTimeoutException>(failure)?.let { "$label exceeded total response deadline" }
+
+    fun boundedBodyHandler(
+        maxBytes: Int = MAX_RESPONSE_BYTES,
+        deadlineNanos: Long? = null,
+    ): HttpResponse.BodyHandler<ByteArray> =
         HttpResponse.BodyHandler { responseInfo ->
             val declared = responseInfo.headers().firstValueAsLong("content-length")
             val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
@@ -344,6 +475,14 @@ internal object TransportSecurity {
 
                 override fun onNext(items: List<ByteBuffer>) {
                     if (failed) return
+                    if (deadlineNanos != null && System.nanoTime() - deadlineNanos > 0) {
+                        failed = true
+                        subscription?.cancel()
+                        result.completeExceptionally(
+                            HttpTimeoutException("Notification response body exceeded total deadline"),
+                        )
+                        return
+                    }
                     for (buf in items) {
                         val rem = buf.remaining()
                         if (total + rem > maxBytes.toLong()) {
@@ -756,11 +895,15 @@ class FcmV1Sender(
             .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
             .build()
         val response = try {
-            httpClient.send(request, TransportSecurity.boundedBodyHandler())
+            TransportSecurity.sendWithTotalDeadline(httpClient, request, config.requestTimeout)
         } catch (ex: Exception) {
             val oversized = TransportSecurity.findCause<TransportSecurity.NotificationResponseTooLargeException>(ex)
             if (oversized != null) {
                 throw NotificationDeliveryException("FCM OAuth2 token response too large", cause = oversized)
+            }
+            val timedOut = TransportSecurity.timeoutMessage("FCM OAuth2 token exchange", ex)
+            if (timedOut != null) {
+                throw NotificationDeliveryException(timedOut, cause = ex)
             }
             throw NotificationDeliveryException("FCM OAuth2 token exchange transport failure", cause = ex)
         }
@@ -867,11 +1010,15 @@ class FcmV1Sender(
             .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
             .build()
         val response = try {
-            httpClient.send(request, TransportSecurity.boundedBodyHandler())
+            TransportSecurity.sendWithTotalDeadline(httpClient, request, config.requestTimeout)
         } catch (ex: Exception) {
             val oversized = TransportSecurity.findCause<TransportSecurity.NotificationResponseTooLargeException>(ex)
             if (oversized != null) {
                 throw NotificationDeliveryException("FCM v1 response too large", cause = oversized)
+            }
+            val timedOut = TransportSecurity.timeoutMessage("FCM v1 delivery", ex)
+            if (timedOut != null) {
+                throw NotificationDeliveryException(timedOut, cause = ex)
             }
             throw NotificationDeliveryException("FCM v1 delivery transport failure", cause = ex)
         }
@@ -1004,11 +1151,15 @@ class ApnsHttp2Sender(
             .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
             .build()
         val response = try {
-            httpClient.send(request, TransportSecurity.boundedBodyHandler())
+            TransportSecurity.sendWithTotalDeadline(httpClient, request, config.requestTimeout)
         } catch (ex: Exception) {
             val oversized = TransportSecurity.findCause<TransportSecurity.NotificationResponseTooLargeException>(ex)
             if (oversized != null) {
                 throw NotificationDeliveryException("APNs HTTP/2 response too large", cause = oversized)
+            }
+            val timedOut = TransportSecurity.timeoutMessage("APNs HTTP/2 delivery", ex)
+            if (timedOut != null) {
+                throw NotificationDeliveryException(timedOut, cause = ex)
             }
             throw NotificationDeliveryException("APNs HTTP/2 delivery transport failure", cause = ex)
         }
@@ -1139,11 +1290,15 @@ class SignedWebhookSender(
             .POST(HttpRequest.BodyPublishers.ofByteArray(bodyBytes))
             .build()
         val response = try {
-            httpClient.send(request, TransportSecurity.boundedBodyHandler())
+            TransportSecurity.sendWithTotalDeadline(httpClient, request, config.requestTimeout)
         } catch (ex: Exception) {
             val oversized = TransportSecurity.findCause<TransportSecurity.NotificationResponseTooLargeException>(ex)
             if (oversized != null) {
                 throw NotificationDeliveryException("Signed webhook response too large", cause = oversized)
+            }
+            val timedOut = TransportSecurity.timeoutMessage("Signed webhook delivery", ex)
+            if (timedOut != null) {
+                throw NotificationDeliveryException(timedOut, cause = ex)
             }
             throw NotificationDeliveryException("Signed webhook delivery transport failure", cause = ex)
         }

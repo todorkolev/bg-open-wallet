@@ -22,11 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import android.view.Surface
-import bg.openwallet.androidwallet.CborEncoding
-import bg.openwallet.androidwallet.ProximityPresentationClient
+import bg.openwallet.androidwallet.MdocDeviceResponseBuilder
+import bg.openwallet.androidwallet.MdocRefusalReason
+import bg.openwallet.androidwallet.MdocRequestRefused
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
-import bg.openwallet.wallet.proximity.MdocDeviceRequestParser
+import bg.openwallet.wallet.proximity.EngagementMode
+import bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest
 import bg.openwallet.wallet.proximity.ParsedEngagementUri
 import bg.openwallet.wallet.proximity.ProximityRadioController
 import bg.openwallet.wallet.proximity.ProximityRadioState
@@ -54,9 +56,20 @@ class MainActivity : ComponentActivity() {
 
     private fun startHolderRadio(engagement: WalletOwnedMdocEngagement, hasBle: Boolean) {
         if (engagement.isConsumed) return
+        session.peer.refusal = null
         proximityController.startPresentation(
             engagement = engagement,
             hasBlePermissions = hasBle,
+            // Real reader trust anchors from the wallet's authenticated trust store; empty fails closed.
+            trustedReaderRoots = session.admittedReaderTrustRoots(),
+            engagementMode = session.peer.engagementMode,
+            requestGate = { request -> session.requireProximityRequestSatisfiable(request) },
+            onRequestRefused = { reason ->
+                runOnUiThread {
+                    session.peer.pendingIncomingRequest = null
+                    session.peer.refusal = reason
+                }
+            },
             onIncomingRequestAwaitingConsent = { parsedRequest ->
                 // NEVER auto-consume PID or auto-transmit SessionData; surface for explicit user consent!
                 runOnUiThread {
@@ -67,6 +80,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearPeerPresentationState() {
+        proximityController.clearRefusal()
         session.peer.engagement = null
         session.peer.uri = null
         session.peer.pendingIncomingRequest = null
@@ -91,32 +105,42 @@ class MainActivity : ComponentActivity() {
 
         override fun onApproveIncomingRequest(onComplete: (Boolean) -> Unit) {
             val sent = proximityController.approvePendingPresentation { sessionTranscript, request ->
-                val signedResponse = session.withSingleUsePidForPresentation { singleUsePid ->
+                // Fail closed: an empty pool or failed signing throws, so the controller sends
+                // status 20 termination and never emits a document-less DeviceResponse.
+                session.withSingleUsePidForPresentation(docType = request.docType) { singleUsePid ->
                     buildSignedPidDeviceResponse(
                         sessionTranscript = sessionTranscript,
-                        docType = request.docType,
+                        request = request,
                         singleUsePid = singleUsePid,
                         signDeviceAuthentication = session::signDeviceAuthenticationWithAlias,
                     )
-                }
-                signedResponse ?: CborEncoding.map(
-                    CborEncoding.text("version") to CborEncoding.text("1.0"),
-                    CborEncoding.text("status") to CborEncoding.integer(
-                        ProximityPresentationClient.DEVICE_RESPONSE_STATUS.toLong(),
-                    ),
-                )
+                } ?: throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "No single-use PID is available")
             }
             if (!sent) {
+                session.peer.refusal = proximityController.state.value.refusalReason ?: MdocRefusalReason.SIGNING_FAILED
                 session.reportError(R.string.operation_failed)
             }
             clearPeerPresentationState()
             onComplete(sent)
         }
 
+        override fun onRefuseIncomingRequest(reason: MdocRefusalReason) {
+            proximityController.refusePendingPresentation(reason)
+            clearPeerPresentationState()
+            session.peer.refusal = reason
+        }
+
         override fun onDenyIncomingRequest(onComplete: () -> Unit) {
             proximityController.denyPendingPresentation()
             clearPeerPresentationState()
             onComplete()
+        }
+
+        override fun onSelectEngagementMode(mode: EngagementMode) {
+            if (session.peer.engagementMode == mode) return
+            session.peer.engagementMode = mode
+            val engagement = session.peer.engagement ?: return
+            if (!engagement.isConsumed && session.peer.pendingIncomingRequest == null) onStartHolderPresentation(engagement)
         }
 
         override fun onStopPresentation() {
@@ -284,44 +308,19 @@ private val WalletLocale.languageTag: String
 
 /**
  * Builds an ISO/IEC 18013-5 §8.3.2.1.2.2 `DeviceResponse` carrying a real detached ES256
- * `COSE_Sign1` `deviceSignature` over `DeviceAuthenticationBytes`. Fails closed by throwing
- * if signing returns `null` (never emits `issuerSigned` with empty `deviceAuth: {}`).
+ * `COSE_Sign1` `deviceSignature` over `DeviceAuthenticationBytes`. The response docType is the
+ * issuer-signed MSO docType (never the reader's echo), `issuerSigned.nameSpaces` contains only the
+ * requested-and-consented items, and signing failure throws (no document-less response).
  */
 internal fun buildSignedPidDeviceResponse(
     sessionTranscript: ByteArray,
-    docType: String,
+    request: ParsedMdocDeviceRequest,
     singleUsePid: SingleUsePidInstance,
+    consentedElements: Map<String, Set<String>> = request.requestedElements.mapValues { it.value.toSet() },
     signDeviceAuthentication: (keyAlias: String, sigStructure: ByteArray) -> ByteArray?,
-): ByteArray {
-    val deviceNameSpacesBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(CborEncoding.map())
-    val deviceAuthBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
-        CborEncoding.array(
-            CborEncoding.text("DeviceAuthentication"),
-            sessionTranscript,
-            CborEncoding.text(docType),
-            deviceNameSpacesBytes,
-        ),
-    )
-    val sigStructure = MdocDeviceRequestParser.es256DetachedSigStructure(deviceAuthBytes)
-    val derSig = signDeviceAuthentication(singleUsePid.keyAlias, sigStructure)
-        ?: throw IllegalStateException("DeviceAuthentication signing failed for single-use PID key")
-    val p1363 = MdocDeviceRequestParser.derToP1363(derSig)
-    val coseSign1 = MdocDeviceRequestParser.encodeDetachedEs256CoseSign1(p1363)
-    val deviceAuthMap = CborEncoding.map(CborEncoding.text("deviceSignature") to coseSign1)
-    return CborEncoding.map(
-        CborEncoding.text("version") to CborEncoding.text("1.0"),
-        CborEncoding.text("documents") to CborEncoding.array(
-            CborEncoding.map(
-                CborEncoding.text("docType") to CborEncoding.text(docType),
-                CborEncoding.text("issuerSigned") to singleUsePid.encodedCredential,
-                CborEncoding.text("deviceSigned") to CborEncoding.map(
-                    CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
-                    CborEncoding.text("deviceAuth") to deviceAuthMap,
-                ),
-            ),
-        ),
-        CborEncoding.text("status") to CborEncoding.integer(
-            ProximityPresentationClient.DEVICE_RESPONSE_STATUS.toLong(),
-        ),
-    )
-}
+): ByteArray = MdocDeviceResponseBuilder.build(
+    request = request,
+    issuerSigned = singleUsePid.encodedCredential,
+    sessionTranscript = sessionTranscript,
+    consentedElements = consentedElements,
+) { sigStructure -> signDeviceAuthentication(singleUsePid.keyAlias, sigStructure) }

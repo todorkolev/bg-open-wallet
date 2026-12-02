@@ -1206,6 +1206,128 @@ private fun testLiveNonceCapacity() {
     }
 }
 
+private fun testConsumedNoncesExcludedFromCapacity() {
+    val directory = Files.createTempDirectory("attestation-consumed-nonce-capacity")
+    try {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = MutableClock(now)
+        val path = directory.resolve("state.jcs")
+        val store = AttestationStateStore(path, clock, maxLiveNonces = 2, maxLiveNoncesPerSource = 2)
+        store.createNonce(NonceState("first", now, now.plusSeconds(300), source = "192.0.2.1"))
+        store.createNonce(NonceState("second", now, now.plusSeconds(300), source = "192.0.2.1"))
+        val full = runCatching { store.createNonce(NonceState("third", now, now.plusSeconds(300), source = "192.0.2.1")) }
+            .exceptionOrNull() as? ProtocolFailure
+        check(full?.reason == FailureReason.NONCE_CAPACITY && store.outstandingNonceCount(now) == 2)
+        // Consuming (extended issuance) and binding (PoA) a nonce releases both its global and per-source slots ...
+        store.consumeSingleUseNonce("first", now)
+        store.bindNonce("second", "a".repeat(64))
+        check(store.outstandingNonceCount(now) == 0)
+        store.createNonce(NonceState("third", now, now.plusSeconds(300), source = "192.0.2.1"))
+        store.createNonce(NonceState("fourth", now, now.plusSeconds(300), source = "192.0.2.1"))
+        // ... while the consumed rows stay retained until expiry so a replay is still refused.
+        check(store.nonce("first")?.requestDigest != null && store.nonceCount() == 4)
+        check((runCatching { store.consumeSingleUseNonce("first", now) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
+        check((runCatching { store.requireConsumableNonce("first", now) }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
+        // Unconsumed live nonces still enforce both caps, also after a restart.
+        val reopened = AttestationStateStore(path, clock, maxLiveNonces = 2, maxLiveNoncesPerSource = 2)
+        check(reopened.outstandingNonceCount(now) == 2)
+        check((runCatching { reopened.createNonce(NonceState("fifth", now, now.plusSeconds(300), source = "192.0.2.9")) }
+            .exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.NONCE_CAPACITY)
+        // An expired unconsumed nonce no longer counts either.
+        clock.advance(Duration.ofSeconds(300))
+        reopened.createNonce(NonceState("after-expiry", clock.instant(), clock.instant().plusSeconds(300), source = "192.0.2.1"))
+        check(reopened.outstandingNonceCount() == 1)
+    } finally {
+        deleteTree(directory)
+    }
+}
+
+private fun testNonceSourcePolicy() {
+    fun ip(literal: String) = java.net.InetAddress.ofLiteral(literal)
+    // Default: public peers are direct clients; peers that may be an in-cluster proxy have no client address.
+    val default = NonceSourcePolicy.fromEnvironment(null)
+    check(default.source(ip("198.51.100.7")) == "198.51.100.7" && default.source(ip("2001:db8:1:2::1"))!!.endsWith("/64"))
+    listOf("127.0.0.1", "10.42.0.9", "172.31.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1", "::1", "fd00::1", "fe80::1").forEach {
+        check(default.source(ip(it)) == null) { "$it must fall back to the global cap" }
+    }
+    check(default.source(ip("172.32.0.1")) != null && default.source(ip("100.128.0.1")) != null && default.source(null) == null)
+    // Explicit configuration: only the listed proxies are exempt; `none` caps every peer.
+    val explicit = NonceSourcePolicy.fromEnvironment("203.0.113.0/24, 2001:db8:ffff::/48")
+    check(explicit.source(ip("203.0.113.200")) == null && explicit.source(ip("2001:db8:ffff:1::1")) == null)
+    check(explicit.source(ip("10.0.0.1")) == "10.0.0.1" && explicit.source(ip("203.0.114.1")) == "203.0.114.1")
+    check(NonceSourcePolicy.fromEnvironment("none").source(ip("127.0.0.1")) == "127.0.0.1")
+    listOf("", "10.0.0.0", "10.0.0.0/33", "::/129", "proxy.example/8", "10.0.0.0/8,", "10.0.0.0/08").forEach {
+        check(runCatching { NonceSourcePolicy.fromEnvironment(it) }.exceptionOrNull() is IllegalArgumentException) { "accepted CIDRs '$it'" }
+    }
+    check(maxNoncesPerSourceFromEnvironment(null) == MAX_LIVE_NONCES_PER_SOURCE && maxNoncesPerSourceFromEnvironment("4096") == 4096)
+    listOf("", "0", "4097", "-1", "x").forEach {
+        check(runCatching { maxNoncesPerSourceFromEnvironment(it) }.exceptionOrNull() is IllegalArgumentException) { "accepted limit '$it'" }
+    }
+
+    val directory = Files.createTempDirectory("attestation-nonce-source-policy")
+    try {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val store = AttestationStateStore(directory.resolve("state.jcs"), MutableClock(now), maxLiveNonces = 5, maxLiveNoncesPerSource = 2)
+        fun issue(value: String, policy: NonceSourcePolicy, peer: String) = runCatching {
+            store.createNonce(NonceState(value, now, now.plusSeconds(300), source = policy.source(ip(peer))))
+        }.exceptionOrNull()
+        // Direct client: capped. Proxied: every wallet shares the proxy address, so only the global cap applies.
+        check(issue("d1", default, "198.51.100.7") == null && issue("d2", default, "198.51.100.7") == null)
+        check((issue("d3", default, "198.51.100.7") as? ProtocolFailure)?.reason == FailureReason.NONCE_CAPACITY)
+        (1..3).forEach { check(issue("p$it", default, "10.42.0.9") == null) { "a proxied client hit the per-source cap" } }
+        check((issue("p4", default, "10.42.0.9") as? ProtocolFailure)?.reason == FailureReason.NONCE_CAPACITY) { "the global cap must hold" }
+    } finally {
+        deleteTree(directory)
+    }
+
+    // Over the real ingress: the connecting peer is loopback, i.e. a possible proxy unless configured as direct.
+    Fixture("nonce-source-policy").use { fixture ->
+        listOf(NonceSourcePolicy.DEFAULT to null, NonceSourcePolicy.DIRECT to "127.0.0.1").forEach { (policy, expected) ->
+            CanonicalH2Server(fixture.service, fixture.tls.material, nonceSources = policy).use { server ->
+                val response = RawH2Client(server.localPort, fixture.tls.root).exchange(nonceHeaders(fixture.runId),
+                    BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()).bytes())
+                check(response.status == 200)
+                val nonce = JSON.readTree(BgowPad.decode(ExactBytes(response.body), CanonicalAttestationProfile.nonceResponseBytes))["c_nonce"].asString()
+                check(fixture.service.nonceState(nonce)!!.source == expected) { "ingress nonce source under policy" }
+            }
+        }
+    }
+}
+
+private fun testPerSourceNonceCapacity() {
+    val directory = Files.createTempDirectory("attestation-nonce-source-capacity")
+    try {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = MutableClock(now)
+        val path = directory.resolve("state.jcs")
+        val store = AttestationStateStore(path, clock, maxLiveNoncesPerSource = 3)
+        fun source(literal: String) = attestationNonceSource(java.net.InetAddress.ofLiteral(literal))
+        check(source("192.0.2.7") == "192.0.2.7" && source("::ffff:192.0.2.7") == "192.0.2.7")
+        check(source("2001:db8:1:2::1") == source("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+        check(source("2001:db8:1:2::1") != source("2001:db8:1:3::1") && source("2001:db8:1:2::1")!!.endsWith("/64"))
+        // Interface-identifier rotation inside one /64 shares a bucket.
+        repeat(3) { store.createNonce(NonceState("v6-$it", now, now.plusSeconds(300), source = source("2001:db8:1:2::${it + 1}"))) }
+        val rejected = runCatching {
+            store.createNonce(NonceState("v6-excess", now, now.plusSeconds(300), source = source("2001:db8:1:2:ffff::1")))
+        }.exceptionOrNull() as? ProtocolFailure
+        check(rejected?.reason == FailureReason.NONCE_CAPACITY && store.nonce("v6-excess") == null)
+        // Other prefixes and exact IPv4 sources are independent; the global cap is unchanged.
+        store.createNonce(NonceState("v6-other", now, now.plusSeconds(300), source = source("2001:db8:1:3::1")))
+        store.createNonce(NonceState("v4", now, now.plusSeconds(300), source = source("192.0.2.7")))
+        // Persisted source buckets survive restart and keep enforcing the cap.
+        val reopened = AttestationStateStore(path, clock, maxLiveNoncesPerSource = 3)
+        check(reopened.nonce("v6-0")?.source == source("2001:db8:1:2::1"))
+        check((runCatching {
+            reopened.createNonce(NonceState("v6-after-restart", now, now.plusSeconds(300), source = source("2001:db8:1:2::9")))
+        }.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.NONCE_CAPACITY)
+        // Expiry frees the bucket.
+        clock.advance(Duration.ofSeconds(300))
+        reopened.createNonce(NonceState("v6-after-expiry", clock.instant(), clock.instant().plusSeconds(300), source = source("2001:db8:1:2::9")))
+    } finally {
+        deleteTree(directory)
+    }
+}
+
 private fun testObligationMap() {
     val rows = Files.readAllLines(Path.of("services/attestation-provider/verification-obligations.tsv")).drop(1)
     val mapped = rows.map { it.substringAfter('\t') }.toSet()
@@ -1239,6 +1361,9 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "nonce-expiry-on-insertion" to ::testNonceExpiryOnInsertion,
     "nonce-expiry-on-restart" to ::testNonceExpiryOnRestart,
     "live-nonce-capacity" to ::testLiveNonceCapacity,
+    "per-source-nonce-capacity" to ::testPerSourceNonceCapacity,
+    "nonce-source-policy" to ::testNonceSourcePolicy,
+    "consumed-nonce-capacity" to ::testConsumedNoncesExcludedFromCapacity,
     "ka-signer-pin-and-status-list-verification" to ::testKaSignerPinAndUpstreamStatusLists,
     "dpop-replay-ordering-and-capacity" to ::testDpopReplayOrderingAndCapacity,
     "h2-control-frame-flood-limit" to ::testH2ControlFrameFloodLimit,
@@ -1640,6 +1765,97 @@ private fun testEnvironmentCounterpartWiring() = Fixture("env-counterpart-wiring
         val pidEv = configured.terminalizer.terminalizePid(termCmd)
         val walletEv = configured.terminalizer.invalidateWalletAttestations(termCmd)
         check(pidEv.commandDigest == oracleTerminalizationDigest(termCmd) && walletEv.commandDigest == pidEv.commandDigest)
+
+        // 4. Extended mDL / EHIC wiring: signers, record source, status origin, authority (B-C2 breaks 2, 3 and 5).
+        check(unconfigured.mdlSigner == null && unconfigured.ehicSigner == null && unconfigured.extendedStatusSigner == null)
+        check(unconfigured.nonceSources === NonceSourcePolicy.DEFAULT && unconfigured.maxNoncesPerSource == MAX_LIVE_NONCES_PER_SOURCE)
+        val sourced = attestationConfigurationFromEnvironment(baseEnv + mapOf(
+            "BGOW_ATTEST_TRUSTED_PROXY_CIDRS" to "none", "BGOW_ATTEST_MAX_NONCES_PER_SOURCE" to "7"), fixture.clock, client)
+        check(sourced.nonceSources === NonceSourcePolicy.DIRECT && sourced.maxNoncesPerSource == 7)
+        check(unconfigured.extendedRecordProvider === UnavailableAuthoritativeExtendedRecordProvider)
+        check(unconfigured.authority == DEFAULT_ATTESTATION_AUTHORITY && unconfigured.statusBaseUri == null && unconfigured.extendedStatusPath == null)
+        fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+        fun signerEnv(prefix: String, pki: IssuerCertPair) = mapOf(
+            "BGOW_ATTEST_${prefix}_SIGNER_PUBLIC_KEY_X509" to b64(pki.leafKey.public.encoded),
+            "BGOW_ATTEST_${prefix}_SIGNER_PRIVATE_KEY_PKCS8" to b64(pki.leafKey.private.encoded),
+            "BGOW_ATTEST_${prefix}_SIGNER_CERTIFICATE_DER" to b64(pki.leafCert.encoded),
+            "BGOW_ATTEST_${prefix}_IACA_CERTIFICATE_DER" to b64(pki.rootCert.encoded),
+            "BGOW_ATTEST_${prefix}_SIGNER_CRL_DER" to b64(pki.crl.encoded),
+        )
+        val mdlPki = buildIssuerCertPair("Env-mDL", now, ekuOid = MDL_DS_EKU_OID)
+        val ehicPki = buildIssuerCertPair("Env-EHIC", now)
+        val statusPki = buildIssuerCertPair("Env-Status", now)
+        val extendedEnv = baseEnv + signerEnv("MDL", mdlPki) + signerEnv("EHIC", ehicPki) + mapOf(
+            "BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FIXTURE",
+            "BGOW_ATTEST_STATUS_BASE_URI" to "https://status.example.test",
+            "BGOW_ATTEST_AUTHORITY" to "attest.example.test:8443",
+            "BGOW_ATTEST_EXTENDED_STATUS_PATH" to dir.resolve("extended-status.jcs").toString(),
+            "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PUBLIC_KEY_X509" to b64(statusPki.leafKey.public.encoded),
+            "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PRIVATE_KEY_PKCS8" to b64(statusPki.leafKey.private.encoded),
+            "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_CERTIFICATE_DER" to b64(statusPki.leafCert.encoded),
+        )
+        val extended = attestationConfigurationFromEnvironment(extendedEnv, fixture.clock, client)
+        check(extended.mdlSigner?.purpose == ExtendedSignerPurpose.MDL && extended.ehicSigner?.purpose == ExtendedSignerPurpose.EHIC)
+        check(checkNotNull(extended.mdlSigner).signer().encoded.contentEquals(mdlPki.leafCert.encoded))
+        check(extended.extendedRecordProvider is FixtureAuthoritativeExtendedRecordProvider)
+        check(extended.statusBaseUri == "https://status.example.test" && extended.authority == "attest.example.test:8443")
+        check(extended.extendedStatusPath == dir.resolve("extended-status.jcs"))
+        check(extended.extendedStatusSigner?.leaf()?.encoded?.contentEquals(statusPki.leafCert.encoded) == true)
+        fun refused(environment: Map<String, String>): Boolean =
+            runCatching { attestationConfigurationFromEnvironment(environment, fixture.clock, client) }.exceptionOrNull() is IllegalArgumentException
+        check(refused(extendedEnv - "BGOW_ATTEST_MDL_SIGNER_CRL_DER")) { "partial mDL signer group must fail closed" }
+        check(refused(extendedEnv - "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_CERTIFICATE_DER"))
+        check(refused(extendedEnv + ("BGOW_ATTEST_MDL_SIGNER_PUBLIC_KEY_X509" to "%%%")))
+        check(refused(extendedEnv + ("BGOW_ATTEST_EHIC_SIGNER_CERTIFICATE_DER" to b64(byteArrayOf(1, 2, 3)))))
+        check(refused(extendedEnv + signerEnv("MDL", buildIssuerCertPair("Env-no-DS-EKU", now)))) { "mDL signer without DS EKU must fail closed" }
+        check(refused(extendedEnv + signerEnv("EHIC", buildIssuerCertPair("Env-revoked", now, revokeLeaf = true))))
+        check(refused(extendedEnv + ("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "BOGUS")))
+        check(refused(extendedEnv + ("BGOW_ENVIRONMENT" to "production"))) { "FIXTURE records must be refused in production" }
+        check(refused(extendedEnv - "BGOW_ATTEST_EXTENDED_RECORD_MODE" + ("BGOW_ENVIRONMENT" to "production"))) {
+            "production signers without an authoritative record source must fail closed"
+        }
+        check(refused(extendedEnv + ("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FILE")))
+        check(refused(extendedEnv + mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP", "BGOW_ATTEST_EXTENDED_RECORD_URL" to "http://127.0.0.1/records")))
+        for (origin in listOf("http://status.example.test", "https://status.example.test/", "https://status.example.test/x")) {
+            check(refused(extendedEnv + ("BGOW_ATTEST_STATUS_BASE_URI" to origin))) { "status origin $origin must be refused" }
+        }
+        for (authority in listOf("127.0.0.1", "Attest.Example.Test", "attest.example.test:0", "attest.example.test/x", "")) {
+            check(refused(extendedEnv + ("BGOW_ATTEST_AUTHORITY" to authority))) { "authority '$authority' must be refused" }
+        }
+        check(refused(extendedEnv + ("BGOW_ATTEST_EXTENDED_STATUS_PATH" to " ")))
+        check(refused(extendedEnv + ("BGOW_PLANNED_TEARDOWN" to "tomorrow")))
+
+        // Production with an HTTPS authoritative record source: 200 -> record, 404 -> no record, other -> unavailable.
+        val today = java.time.LocalDate.ofInstant(now, java.time.ZoneOffset.UTC)
+        val sourceRecord = EhicSourceRecord("9002031234", documentNumber = "80100000000000000001",
+            dateOfIssuance = today.minusDays(3), dateOfExpiry = today.plusYears(2))
+        var lastRecordRequest: tools.jackson.databind.JsonNode? = null
+        server.createContext("/records/ehic-record") { ex ->
+            val request = JSON.readTree(ex.requestBody.readAllBytes())
+            lastRecordRequest = request
+            check(ex.requestHeaders.getFirst("Authorization") == "Bearer record-token")
+            val reply = when (request["subject"].asString()) {
+                "known" -> Jcs.encode(ExtendedRecordJson.encodeEhic(sourceRecord))
+                "malformed" -> Jcs.encode(JSON.createObjectNode().put("document_number", "x"))
+                else -> null
+            }
+            if (reply == null) ex.sendResponseHeaders(404, -1) else { ex.sendResponseHeaders(200, reply.size.toLong()); ex.responseBody.use { it.write(reply) } }
+            ex.close()
+        }
+        server.createContext("/records/mdl-record") { ex -> ex.requestBody.readAllBytes(); ex.sendResponseHeaders(502, -1); ex.close() }
+        val production = attestationConfigurationFromEnvironment(extendedEnv + mapOf(
+            "BGOW_ENVIRONMENT" to "production",
+            "BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP",
+            "BGOW_ATTEST_EXTENDED_RECORD_URL" to "https://127.0.0.1:${server.address.port}/records",
+            "BGOW_ATTEST_EXTENDED_RECORD_BEARER_TOKEN" to "record-token",
+        ), fixture.clock, client)
+        val httpSource = production.extendedRecordProvider
+        check(httpSource is HttpAuthoritativeExtendedRecordProvider)
+        check(httpSource.resolveEhicRecord("known", "jti-1", fixture.runId) == sourceRecord)
+        check(lastRecordRequest?.let { it["access_token_jti"].asString() == "jti-1" && it["run_id"].asString() == fixture.runId } == true)
+        check(httpSource.resolveEhicRecord("unknown", "jti-2", fixture.runId) == null)
+        check(runCatching { httpSource.resolveEhicRecord("malformed", "jti-3", fixture.runId) }.exceptionOrNull() is ExtendedRecordSourceUnavailable)
+        check(runCatching { httpSource.resolveMdlRecord("known", "jti-4", fixture.runId) }.exceptionOrNull() is ExtendedRecordSourceUnavailable)
     } finally {
         server.stop(0)
         deleteTree(dir)
@@ -1792,6 +2008,10 @@ fun main(args: Array<String>) {
                 TESTS.forEach { (name, test) -> test(); println("PASS $name") }
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")
                 runKeyAssurancePolicyTests(); println("PASS key-assurance-policy")
+                runExtendedIssuanceTests(); println("PASS extended-issuance-status-e2e")
+            }
+            "extended-issuance-status-e2e" -> {
+                runExtendedIssuanceTests(); println("PASS extended-issuance-status-e2e")
             }
             "mdl-and-ehic-backend-issuance" -> {
                 runMdlAndEhicIssuerTests(); println("PASS mdl-and-ehic-backend-issuance")

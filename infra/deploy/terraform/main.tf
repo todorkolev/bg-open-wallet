@@ -34,6 +34,12 @@ module "kubernetes" {
   cluster_security_grp     = module.network.kubernetes_security_group_id
   worker_network_ready_ids = module.network.worker_network_ready_ids
   workload_namespace       = var.workload_namespace
+  vpc_cni_addon_version    = var.vpc_cni_addon_version
+
+  ebs_csi_addon_version            = var.ebs_csi_addon_version
+  pod_identity_agent_addon_version = var.pod_identity_agent_addon_version
+
+  platform_network_policies_installed = var.platform_network_policies_installed
 }
 
 module "postgres_ha" {
@@ -58,13 +64,14 @@ module "hsm_pkcs11" {
   eks_cluster_security_group_id = module.kubernetes.cluster_security_group_id
   hsm_type                      = var.hsm_vendor_type
   hsm_node_count                = var.hsm_node_count
+  witness_hsm_node_count        = var.witness_hsm_node_count
   spiffe_trust_domain           = var.environment == "production" ? "prod.bgow.eudi.bg" : "staging.bgow.eudi.bg"
   workload_namespace            = var.workload_namespace
   release_fullname              = var.helm_release_fullname
 }
 
 # Permit the EKS cluster-managed security group in addition to the launch-template
-# worker security group so pods and control-plane ENIs can reach PostgreSQL and HSM tiers.
+# worker security group so pods and control-plane ENIs can reach the PostgreSQL tier.
 resource "aws_security_group_rule" "data_ingress_from_eks_cluster_sg" {
   type                     = "ingress"
   description              = "PostgreSQL TLS 1.3 from EKS cluster-managed security group"
@@ -75,25 +82,8 @@ resource "aws_security_group_rule" "data_ingress_from_eks_cluster_sg" {
   source_security_group_id = module.kubernetes.cluster_security_group_id
 }
 
-resource "aws_security_group_rule" "hsm_cloudhsm_ingress_from_eks_cluster_sg" {
-  type                     = "ingress"
-  description              = "AWS CloudHSM v2 PKCS#11 mTLS from EKS cluster-managed security group"
-  from_port                = 2223
-  to_port                  = 2225
-  protocol                 = "tcp"
-  security_group_id        = module.network.hsm_security_group_id
-  source_security_group_id = module.kubernetes.cluster_security_group_id
-}
-
-resource "aws_security_group_rule" "hsm_luna_ingress_from_eks_cluster_sg" {
-  type                     = "ingress"
-  description              = "On-premises sovereign HSM PKCS#11 mTLS (TCP 1792) from EKS cluster-managed security group"
-  from_port                = 1792
-  to_port                  = 1792
-  protocol                 = "tcp"
-  security_group_id        = module.network.hsm_security_group_id
-  source_security_group_id = module.kubernetes.cluster_security_group_id
-}
+# HSM client ingress is granted only on the CloudHSM cluster-managed security groups (main and
+# witness) inside module.hsm_pkcs11; the network module creates no separate HSM security group.
 
 resource "aws_security_group_rule" "vpc_endpoints_ingress_from_eks_cluster_sg" {
   type                     = "ingress"

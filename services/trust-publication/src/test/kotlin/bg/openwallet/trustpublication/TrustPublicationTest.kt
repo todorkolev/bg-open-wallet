@@ -25,6 +25,7 @@ fun main(args: Array<String>) {
         "trusted-time-consumer-accepted-challenges-bounded" to ::trustedTimeConsumerAcceptedChallengesBounded,
         "trusted-time-refresh-source-admission" to ::trustedTimeRefreshSourceAdmission,
         "trusted-time-refresh-http-source-admission" to ::trustedTimeRefreshHttpSourceAdmission,
+        "trusted-time-refresh-ipv6-64-bucketing" to ::trustedTimeRefreshIpv6PrefixBucketing,
         "delayed-trusted-time-verification" to ::delayedTrustedTimeVerification,
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
         "refresh-trusted-time-catch-up" to ::refreshTrustedTimeCatchUp,
@@ -41,6 +42,10 @@ fun main(args: Array<String>) {
         "obligation-map-completeness" to ::obligationMapCompleteness,
         "etsi-lote-trust-framework" to ::runEtsiLoteTrustFrameworkTests,
         "etsi-ts119612-xml-lotl" to ::runEtsiTs119612XmlLotlTests,
+        "trust-hardening-round1" to ::runTrustHardeningRound1Tests,
+        "trusted-time-refresh-ipv6-56-48-budgets" to ::trustedTimeRefreshIpv6Slash56And48Budgets,
+        "trust-round2" to ::runTrustRound2Tests,
+        "trust-round3" to ::runTrustRound3Tests,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
@@ -120,6 +125,72 @@ private fun trustedTimeRefreshSourceAdmission() {
     check(runCatching { refresh.refresh(newRequest, noisy) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
     refresh.refresh(newRequest, independent)
     refresh.refresh(numberedRefreshRequest(env, 3), independent)
+}
+
+private fun trustedTimeRefreshIpv6PrefixBucketing() {
+    // Bucket identity: same /64 -> same bucket; different /64 -> different; v4-mapped == v4.
+    val a = refreshSourceBucket(InetAddress.ofLiteral("2001:db8:1:2::1"))
+    val b = refreshSourceBucket(InetAddress.ofLiteral("2001:db8:1:2:ffff:eeee:dddd:9"))
+    val c = refreshSourceBucket(InetAddress.ofLiteral("2001:db8:1:3::1"))
+    check(a == b && a != c)
+    check(refreshSourceBucket(InetAddress.ofLiteral("::ffff:192.0.2.7")) == refreshSourceBucket(InetAddress.ofLiteral("192.0.2.7")))
+    check(refreshSourceBucket(InetAddress.ofLiteral("192.0.2.7")) != refreshSourceBucket(InetAddress.ofLiteral("192.0.2.8")))
+    check(refreshSourceBucket(null) == null)
+
+    // A single /64 rotating addresses cannot exceed the per-source cap or exhaust the global cap.
+    val env = TestEnvironment.create()
+    val refresh = TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+        maxActiveChallenges = 4, maxActiveChallengesPerSource = 2)
+    refresh.refresh(numberedRefreshRequest(env, 0), InetAddress.ofLiteral("2001:db8:aa:bb::1"))
+    refresh.refresh(numberedRefreshRequest(env, 1), InetAddress.ofLiteral("2001:db8:aa:bb::2"))
+    for (suffix in 3..20) {
+        check(runCatching { refresh.refresh(numberedRefreshRequest(env, 100 + suffix), InetAddress.ofLiteral("2001:db8:aa:bb::$suffix")) }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
+    }
+    // Capacity is rejected before parsing: even a malformed body from the saturated /64 gets CAPACITY.
+    check(runCatching { refresh.refresh("{".toByteArray(), InetAddress.ofLiteral("2001:db8:aa:bb::99")) }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
+    // Another /64 is admitted independently.
+    refresh.refresh(numberedRefreshRequest(env, 2), InetAddress.ofLiteral("2001:db8:aa:bc::1"))
+    refresh.refresh(numberedRefreshRequest(env, 3), InetAddress.ofLiteral("2001:db8:aa:bc::2"))
+}
+
+private fun trustedTimeRefreshIpv6Slash56And48Budgets() {
+    // A-M3: every native IPv6 source is charged against its /64, /56 and /48.
+    check(refreshSourceBuckets(InetAddress.ofLiteral("2001:db8:aa:1::1")) ==
+        listOf("v6/64:20010db800aa0001", "v6/56:20010db800aa00", "v6/48:20010db800aa"))
+    check(refreshSourceBuckets(InetAddress.ofLiteral("192.0.2.7")) == listOf("v4:192.0.2.7"))
+    check(refreshSourceBuckets(InetAddress.ofLiteral("::ffff:192.0.2.7")) == listOf("v4:192.0.2.7"))
+    check(refreshSourceBuckets(null) == listOf(null))
+
+    val env = TestEnvironment.create()
+    check(runCatching {
+        TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+            maxActiveChallenges = 64, maxActiveChallengesPerSource = 4, maxActiveChallengesPerIpv6Slash56 = 3)
+    }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching {
+        TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+            maxActiveChallenges = 64, maxActiveChallengesPerSource = 2, maxActiveChallengesPerIpv6Slash56 = 8, maxActiveChallengesPerIpv6Slash48 = 4)
+    }.exceptionOrNull() is IllegalArgumentException)
+
+    val refresh = TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+        maxActiveChallenges = 64, maxActiveChallengesPerSource = 2, maxActiveChallengesPerIpv6Slash56 = 4, maxActiveChallengesPerIpv6Slash48 = 6)
+    var number = 0
+    fun admit(source: String) { refresh.refresh(numberedRefreshRequest(env, number++), InetAddress.ofLiteral(source)) }
+    fun refused(source: String) = runCatching { refresh.refresh(numberedRefreshRequest(env, number++), InetAddress.ofLiteral(source)) }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY)
+    // Two /64s fill their /56 (budget 4); a third /64 of the same /56 is refused although its /64 is empty.
+    admit("2001:db8:aa:1::1"); admit("2001:db8:aa:1::2")
+    admit("2001:db8:aa:2::1"); admit("2001:db8:aa:2::2")
+    check(refused("2001:db8:aa:3::1"))
+    check(refused("2001:db8:aa:ff::1"))
+    // Another /56 of the same /48 gets 2 more until the /48 budget (6) is exhausted.
+    admit("2001:db8:aa:100::1"); admit("2001:db8:aa:101::1")
+    check(refused("2001:db8:aa:200::1"))
+    check(refused("2001:db8:aa:ff00::1"))
+    // A different /48 and IPv4 sources are unaffected.
+    admit("2001:db8:ab:1::1")
+    admit("192.0.2.10")
 }
 
 private fun trustedTimeRefreshHttpSourceAdmission() {

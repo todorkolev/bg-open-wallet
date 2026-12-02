@@ -39,6 +39,7 @@ internal class MutableClock(private var now: Instant) : Clock() {
     override fun withZone(zone: ZoneId): Clock = this
     override fun instant(): Instant = now
     fun advanceSeconds(seconds: Long) { now = now.plusSeconds(seconds) }
+    fun advanceMillis(millis: Long) { now = now.plusMillis(millis) }
 }
 
 internal fun selfSignedCa(keyPair: KeyPair, notBefore: Instant, notAfter: Instant): X509Certificate {
@@ -65,3 +66,9 @@ internal fun association(created: Instant, rows: Int = 30): LifecycleAssociation
         poa, created, poa.maxOfOrNull(PoaStatusReference::credentialValidUntil) ?: created,
     )
 }
+
+/**
+ * Test-only head verifier for chain mechanics tests whose heads are synthetic, unsigned byte strings.
+ * Production composition always wires [SignedSnapshotHeadVerifier].
+ */
+internal val UNSIGNED_TEST_HEADS = SnapshotHeadVerifier { }

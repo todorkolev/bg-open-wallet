@@ -86,6 +86,8 @@ class WalletProviderService(
     private val lifecycle: WalletLifecycleService? = null,
     private val statusCandidates: WalletStatusCandidates = defaultWalletStatusCandidates(statusCandidate),
     private val hardwareDeviceEvidenceVerifier: HardwareDeviceEvidenceVerifier? = null,
+    hsmChallengeReplayStore: EvidenceReplayStore? = null,
+    appleAppAttestReplayStore: EvidenceReplayStore? = null,
 ) {
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
     val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
@@ -102,8 +104,8 @@ class WalletProviderService(
 
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
-    private val hsmChallengeReplayGuard = HsmChallengeReplayGuard()
-    private val appleAppAttestReplayGuard = HsmChallengeReplayGuard()
+    private val hsmChallengeReplayGuard: EvidenceReplayStore = hsmChallengeReplayStore ?: HsmChallengeReplayGuard(clock = clock)
+    private val appleAppAttestReplayGuard: EvidenceReplayStore = appleAppAttestReplayStore ?: HsmChallengeReplayGuard(clock = clock)
 
     init {
         require(!fullSelfCareEnabled || lifecycle != null)
@@ -506,7 +508,7 @@ class WalletProviderService(
     }
 
     private data class ReplayReservation(
-        val guard: HsmChallengeReplayGuard,
+        val guard: EvidenceReplayStore,
         val keys: List<String>,
         val errorCode: String,
     )
@@ -878,7 +880,13 @@ class WalletProviderService(
         val consumedReplayKeys = mutableListOf<String>()
         if (replayReservation != null) {
             for (key in replayReservation.keys) {
-                if (!replayReservation.guard.consume(key)) {
+                val admitted = try {
+                    replayReservation.guard.consume(key)
+                } catch (failure: Throwable) {
+                    consumedReplayKeys.forEach(replayReservation.guard::release)
+                    throw failure
+                }
+                if (!admitted) {
                     consumedReplayKeys.forEach(replayReservation.guard::release)
                     throw WalletProviderException(replayReservation.errorCode)
                 }

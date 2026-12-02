@@ -316,7 +316,11 @@ object PureKotlinQrDecoder {
         val totalDataBytes = blockSizes.sum()
         if (rawCodewords.size < totalDataBytes) return null
 
-        val dataBytes = deinterleaveDataCodewords(rawCodewords, blockSizes)
+        // Every block is Reed-Solomon corrected (or refused) before the payload is parsed.
+        val dataBytes = bg.openwallet.androidwallet.QrReedSolomon.correctedData(
+            rawCodewords, version, blockSizes,
+            bg.openwallet.androidwallet.QrReedSolomon.misdecodeProtection(version, ecBits),
+        ) ?: return null
         return parseByteModePayload(dataBytes, version)
     }
 
@@ -398,27 +402,6 @@ object PureKotlinQrDecoder {
             right -= 2
         }
         return out.toByteArray()
-    }
-
-    private fun deinterleaveDataCodewords(raw: ByteArray, blockSizes: IntArray): ByteArray {
-        val numBlocks = blockSizes.size
-        val maxLen = blockSizes.max()
-        val blocks = Array(numBlocks) { ByteArray(blockSizes[it]) }
-        var cursor = 0
-        for (i in 0 until maxLen) {
-            for (b in 0 until numBlocks) {
-                if (i < blockSizes[b] && cursor < raw.size) {
-                    blocks[b][i] = raw[cursor++]
-                }
-            }
-        }
-        val result = ByteArray(blockSizes.sum())
-        var outOffset = 0
-        for (block in blocks) {
-            System.arraycopy(block, 0, result, outOffset, block.size)
-            outOffset += block.size
-        }
-        return result
     }
 
     private fun parseByteModePayload(data: ByteArray, version: Int): String? {

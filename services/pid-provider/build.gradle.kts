@@ -18,6 +18,12 @@ val componentRuntime by configurations.creating
 val databaseTestRuntime by configurations.creating
 val matchingClasses = files(project(":adp-match").layout.buildDirectory.dir("classes/main"))
     .builtBy(":adp-match:compileKotlin")
+// BGOW_PID_IDENTITY_MODE=EAUTH_REGIX composes the real eAuth 2.0 and RegiX adapters (class directories only,
+// plus the catalogue runtime ADP-REG is compiled against); no new external coordinates are introduced.
+val identityProofingClasses = files(project(":adp-idproof").layout.buildDirectory.dir("classes/main"))
+    .builtBy(":adp-idproof:compileKotlin")
+val authenticSourceClasses = files(project(":adp-reg").layout.buildDirectory.dir("classes/main"))
+    .builtBy(":adp-reg:compileKotlin")
 
 val processResources by tasks.registering(Sync::class) {
     from(componentRoot.resolve("src/main/resources"))
@@ -29,6 +35,9 @@ val processResources by tasks.registering(Sync::class) {
 
 dependencies {
     componentRuntime(matchingClasses)
+    componentRuntime(identityProofingClasses)
+    componentRuntime(authenticSourceClasses)
+    componentRuntime(project(path = ":svc-catalog", configuration = "catalogueRuntime"))
     componentRuntime(project(path = ":svc-status", configuration = "membershipStatusRuntime"))
     componentRuntime(libs.kotlin.stdlib)
     componentRuntime(libs.spring.boot.starter.webflux)

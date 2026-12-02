@@ -269,6 +269,9 @@ public struct PresentationFetchResult: Equatable, Sendable {
 public enum DisclosureMinimizer {
     public static let ageAttribute = "age_over_18"
     public static let ageDocumentType = "eu.europa.ec.av.1"
+    public static let pidDocumentType = "eu.europa.ec.eudi.pid.1"
+    /// DocTypes whose own namespace may answer the proximity `age_over_18` profile.
+    public static let agePresentableDocumentTypes: Set<String> = [ageDocumentType, pidDocumentType]
 
     public static func authorize(
         cache: LocalDisclosureCache,
@@ -438,10 +441,11 @@ public struct ProximitySessionBinding: Sendable {
     }
 }
 
-/// Executable bytes for the synthetic ISO 18013-5 transport profile. This models a BLE-GATT
-/// exchange and does not operate or claim a platform radio. The constructor exposes only the
-/// forward wallet-owned QR/peripheral shape, so NFC, Wi-Fi Aware, L2CAP, reverse and server
-/// retrieval cannot be selected.
+/// Wallet-owned ISO/IEC 18013-5 device engagement: a fresh ephemeral session key, the QR
+/// `mdoc:` DeviceEngagement and the BLE service UUID. This type produces and consumes bytes only;
+/// the platform radio is operated by `Iso18013BlePeripheralController` (CoreBluetooth GATT
+/// peripheral server mode). The constructor exposes only the forward wallet-owned QR/peripheral
+/// shape, so NFC, Wi-Fi Aware, L2CAP, reverse and server retrieval cannot be selected.
 public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     public static let deviceEngagementVersion = "1.0"
     public static let cipherSuite = 1
@@ -518,6 +522,20 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
         readerSessionPublicKey: WalletECPublicKey,
         handoverCBOR: Data? = nil
     ) throws -> EstablishedMdocSession {
+        try establish(
+            readerSessionPublicKey: readerSessionPublicKey,
+            eReaderKeyBytes: mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey))),
+            handoverCBOR: handoverCBOR
+        )
+    }
+
+    /// Establishes the session from the EXACT received Tag 24 `EReaderKeyBytes`; the
+    /// SessionTranscript never re-encodes the reader's COSE_Key (extra kid/alg labels survive).
+    private func establish(
+        readerSessionPublicKey: WalletECPublicKey,
+        eReaderKeyBytes readerKeyBytes: Data,
+        handoverCBOR: Data?
+    ) throws -> EstablishedMdocSession {
         try requireContract(
             readerSessionPublicKey.spkiDER != walletSessionKey.publicKey.spkiDER,
             "reader and wallet session keys are not distinct")
@@ -532,7 +550,6 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
             try requireContract(!consumed, "device engagement was already consumed")
             consumed = true
         }
-        let readerKeyBytes = mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey)))
         let transcript = CborEncoding.array(
             mdocTag24(CborEncoding.bytes(encodedDeviceEngagement)), readerKeyBytes, handover)
         var secret = try WalletECDSA.sharedSecret(
@@ -548,17 +565,43 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     /// Opens an incoming ISO/IEC 18013-5 `SessionEstablishment` CBOR message, decrypts the reader's
     /// `DeviceRequest` with `SKReader`, and returns a pending consent session WITHOUT releasing any
     /// credential or transmitting `SessionData` until the user explicitly taps Allow.
+    ///
+    /// ReaderAuth is always enforced against `trustedReaderRoots` (DER): an absent, invalid or
+    /// untrusted ReaderAuth, more than one `DocRequest`, or `intentToRetain = true` throws
+    /// `MdocRequestRefused`, wipes the session keys, and the caller must send
+    /// `EstablishedMdocSession.encodeSessionTermination()` (`status = 20`).
     public func openIncomingSessionEstablishment(
         _ sessionEstablishmentCBOR: Data,
-        handoverCBOR: Data? = nil
+        handoverCBOR: Data? = nil,
+        trustedReaderRoots: [Data],
+        now: Date = Date()
     ) throws -> IncomingMdocSessionRequest {
-        var parsed = try parseMdocSessionEstablishment(sessionEstablishmentCBOR)
-        defer { parsed.encryptedData.resetBytes(in: parsed.encryptedData.indices) }
-        let session = try establish(readerSessionPublicKey: parsed.readerPublicKey, handoverCBOR: handoverCBOR)
+        var parsed: ParsedMdocSessionEstablishment
         do {
-            var plaintextRequest = try session.decryptReaderCiphertext(parsed.encryptedData)
+            parsed = try parseMdocSessionEstablishment(sessionEstablishmentCBOR)
+        } catch {
+            throw MdocRequestRefused(.malformed, "SessionEstablishment is malformed")
+        }
+        defer { parsed.encryptedData.resetBytes(in: parsed.encryptedData.indices) }
+        let session = try establish(
+            readerSessionPublicKey: parsed.readerPublicKey,
+            eReaderKeyBytes: parsed.eReaderKeyBytes,
+            handoverCBOR: handoverCBOR
+        )
+        do {
+            var plaintextRequest: Data
+            do {
+                plaintextRequest = try session.decryptReaderCiphertext(parsed.encryptedData)
+            } catch {
+                throw MdocRequestRefused(.malformed, "DeviceRequest could not be decrypted")
+            }
             defer { plaintextRequest.resetBytes(in: plaintextRequest.indices) }
-            let parsedRequest = try parseMdocDeviceRequest(plaintextRequest)
+            let parsedRequest = try MdocDeviceRequestVerifier.parse(
+                plaintextRequest,
+                sessionTranscript: session.sessionTranscript,
+                trustedReaderRoots: trustedReaderRoots,
+                now: now
+            )
             return IncomingMdocSessionRequest(session: session, parsedRequest: parsedRequest)
         } catch {
             session.close()
@@ -570,9 +613,13 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     public func handleIncomingSessionEstablishment(
         _ sessionEstablishmentCBOR: Data,
         handoverCBOR: Data? = nil,
+        trustedReaderRoots: [Data],
+        now: Date = Date(),
         buildDeviceResponse: (ParsedMdocDeviceRequest, Data) throws -> Data
     ) throws -> Data {
-        let pending = try openIncomingSessionEstablishment(sessionEstablishmentCBOR, handoverCBOR: handoverCBOR)
+        let pending = try openIncomingSessionEstablishment(
+            sessionEstablishmentCBOR, handoverCBOR: handoverCBOR,
+            trustedReaderRoots: trustedReaderRoots, now: now)
         defer { pending.close() }
         var responsePlaintext = try buildDeviceResponse(pending.parsedRequest, pending.sessionTranscript)
         defer { responsePlaintext.resetBytes(in: responsePlaintext.indices) }
@@ -580,12 +627,63 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     }
 }
 
+/// Fail-closed refusal reasons for an incoming ISO/IEC 18013-5 proximity request. Every refusal
+/// terminates the session with `status = 20`; no consent screen is shown and nothing is released.
+public enum MdocRefusalReason: String, CaseIterable, Sendable {
+    case malformed = "MALFORMED"
+    case multipleDocRequests = "MULTIPLE_DOC_REQUESTS"
+    case intentToRetain = "INTENT_TO_RETAIN"
+    case readerAuthAbsent = "READER_AUTH_ABSENT"
+    case readerAuthInvalid = "READER_AUTH_INVALID"
+    case readerTrustUnconfigured = "READER_TRUST_UNCONFIGURED"
+    case docTypeMismatch = "DOCTYPE_MISMATCH"
+    case elementNotAvailable = "ELEMENT_NOT_AVAILABLE"
+    case credentialUnavailable = "CREDENTIAL_UNAVAILABLE"
+    case signingFailed = "SIGNING_FAILED"
+    case screenLockRequired = "SCREEN_LOCK_REQUIRED"
+}
+
+public struct MdocRequestRefused: Error, Equatable, Sendable, CustomStringConvertible {
+    public let reason: MdocRefusalReason
+    public let detail: String
+
+    public init(_ reason: MdocRefusalReason, _ detail: String) {
+        self.reason = reason
+        self.detail = detail
+    }
+
+    public var description: String { "\(reason.rawValue): \(detail)" }
+}
+
+/// Parsed ISO/IEC 18013-5 §8.3.2.1.2.1 `DeviceRequest` with exactly one `DocRequest`.
 public struct ParsedMdocDeviceRequest: Equatable, Sendable {
     public let version: String
     public let docType: String
     public let requestedElements: [String: [String]]
     public let readerAuthPresent: Bool
     public let readerAuthVerified: Bool
+    public let readerIdentity: String?
+    public let intentToRetain: [String: [String: Bool]]
+    public let readerAuthFailure: MdocRefusalReason?
+
+    public init(
+        version: String, docType: String, requestedElements: [String: [String]],
+        readerAuthPresent: Bool, readerAuthVerified: Bool, readerIdentity: String? = nil,
+        intentToRetain: [String: [String: Bool]] = [:], readerAuthFailure: MdocRefusalReason? = nil
+    ) {
+        self.version = version
+        self.docType = docType
+        self.requestedElements = requestedElements
+        self.readerAuthPresent = readerAuthPresent
+        self.readerAuthVerified = readerAuthVerified
+        self.readerIdentity = readerIdentity
+        self.intentToRetain = intentToRetain
+        self.readerAuthFailure = readerAuthFailure
+    }
+
+    public var anyIntentToRetain: Bool {
+        intentToRetain.values.contains { $0.values.contains(true) }
+    }
 
     public var allElementIdentifiers: [String] {
         var seen: Set<String> = []
@@ -615,42 +713,22 @@ public final class IncomingMdocSessionRequest: @unchecked Sendable {
     }
 
     /// Builds an ISO/IEC 18013-5 §8.3.2.1.2.2 `DeviceResponse` with a real detached ES256
-    /// `COSE_Sign1` `deviceSignature` over `DeviceAuthenticationBytes`. Fails closed if signing
-    /// throws or returns anything other than a 64-byte raw P1363 signature (never emits `deviceAuth: {}`).
+    /// `COSE_Sign1` `deviceSignature` over `DeviceAuthenticationBytes`. The response docType is the
+    /// issuer-signed MSO docType (never the reader's echo), and only requested-and-consented
+    /// `IssuerSignedItem`s are released. Fails closed if signing throws or returns anything other
+    /// than a 64-byte raw P1363 signature (never emits `deviceAuth: {}`).
     public func buildSignedDeviceResponse(
         issuerSigned: Data,
+        consentedElements: [String: Set<String>]? = nil,
         signDeviceAuth: (Data) throws -> Data
     ) throws -> Data {
-        try requireContract(!issuerSigned.isEmpty, "issuerSigned is absent")
-        let deviceNameSpacesBytes = CborEncoding.tag(24, CborEncoding.bytes(CborEncoding.map([])))
-        let deviceAuthBytes = CborEncoding.tag(
-            24,
-            CborEncoding.bytes(
-                CborEncoding.array(
-                    CborEncoding.text("DeviceAuthentication"),
-                    sessionTranscript,
-                    CborEncoding.text(parsedRequest.docType),
-                    deviceNameSpacesBytes
-                )
-            )
+        try MdocDeviceResponseBuilder.build(
+            request: parsedRequest,
+            issuerSigned: issuerSigned,
+            sessionTranscript: sessionTranscript,
+            consentedElements: consentedElements,
+            signRaw: signDeviceAuth
         )
-        let deviceSignature = try CoseSign1.signDetached(deviceAuthBytes, signRaw: signDeviceAuth)
-        return CborEncoding.map([
-            (CborEncoding.text("version"), CborEncoding.text("1.0")),
-            (CborEncoding.text("documents"), CborEncoding.array(
-                CborEncoding.map([
-                    (CborEncoding.text("docType"), CborEncoding.text(parsedRequest.docType)),
-                    (CborEncoding.text("issuerSigned"), issuerSigned),
-                    (CborEncoding.text("deviceSigned"), CborEncoding.map([
-                        (CborEncoding.text("nameSpaces"), deviceNameSpacesBytes),
-                        (CborEncoding.text("deviceAuth"), CborEncoding.map([
-                            (CborEncoding.text("deviceSignature"), deviceSignature),
-                        ])),
-                    ])),
-                ])
-            )),
-            (CborEncoding.text("status"), CborEncoding.integer(Int64(ProximityPresentationClient.deviceResponseStatus))),
-        ])
     }
 
     public func close() {
@@ -791,6 +869,8 @@ public final class EstablishedMdocSession: @unchecked Sendable {
 
 private struct ParsedMdocSessionEstablishment {
     let readerPublicKey: WalletECPublicKey
+    /// The exact received Tag 24 `EReaderKeyBytes` item (used verbatim in the SessionTranscript).
+    let eReaderKeyBytes: Data
     var encryptedData: Data
 }
 
@@ -798,14 +878,14 @@ private func parseMdocSessionEstablishment(_ data: Data) throws -> ParsedMdocSes
     var cursor = MdocCBORCursor(data)
     let count = try cursor.readHead(major: 5)
     try requireContract(count == 2, "SessionEstablishment must be a 2-entry CBOR map")
-    var rawReaderKey: Data?
+    var rawReaderKeyItem: Data?
     var encrypted: Data?
     for _ in 0..<count {
         let key = try cursor.readText()
         switch key {
         case "eReaderKey":
-            try requireContract(rawReaderKey == nil, "Duplicate eReaderKey")
-            rawReaderKey = try cursor.readTag24Bytes()
+            try requireContract(rawReaderKeyItem == nil, "Duplicate eReaderKey")
+            rawReaderKeyItem = try cursor.readEncoded()
         case "data":
             try requireContract(encrypted == nil, "Duplicate data")
             encrypted = try cursor.readBytes()
@@ -814,25 +894,37 @@ private func parseMdocSessionEstablishment(_ data: Data) throws -> ParsedMdocSes
         }
     }
     try cursor.requireEnd()
-    guard let keyBytes = rawReaderKey, let cipherBytes = encrypted, !cipherBytes.isEmpty else {
+    guard let readerKeyItem = rawReaderKeyItem, let cipherBytes = encrypted, !cipherBytes.isEmpty else {
         throw WalletContractError.rejected("SessionEstablishment missing required fields")
     }
+    var tagCursor = MdocCBORCursor(readerKeyItem)
+    let keyBytes = try tagCursor.readTag24Bytes()
+    try tagCursor.requireEnd()
     let publicKey = try decodeMdocCoseP256PublicKey(keyBytes)
-    return ParsedMdocSessionEstablishment(readerPublicKey: publicKey, encryptedData: cipherBytes)
+    return ParsedMdocSessionEstablishment(
+        readerPublicKey: publicKey, eReaderKeyBytes: readerKeyItem, encryptedData: cipherBytes)
 }
 
-private func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicKey {
+/// Decodes an EC2 P-256 `COSE_Key`. The optional `kid` (2) and `alg` (3) labels are accepted;
+/// every label may appear only once and any other label is refused.
+func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicKey {
     var cursor = MdocCBORCursor(data)
     let count = try cursor.readHead(major: 5)
-    try requireContract(count == 4, "COSE_Key must have 4 entries")
+    try requireContract((4...6).contains(count), "COSE_Key must have 4 to 6 entries")
+    var seen: Set<Int64> = []
     var kty: Int64?
     var crv: Int64?
     var x: Data?
     var y: Data?
     for _ in 0..<count {
         let key = try cursor.readInt()
+        try requireContract(seen.insert(key).inserted, "Duplicate COSE_Key parameter")
         switch key {
         case 1: kty = try cursor.readInt()
+        case 2:
+            let kid = try cursor.readBytes()
+            try requireContract(!kid.isEmpty, "COSE_Key kid must not be empty")
+        case 3: _ = try cursor.readInt()
         case -1: crv = try cursor.readInt()
         case -2: x = try cursor.readBytes()
         case -3: y = try cursor.readBytes()
@@ -846,74 +938,547 @@ private func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicK
     return try WalletECDSA.publicKey(x: xBytes, y: yBytes)
 }
 
-private func parseMdocDeviceRequest(_ data: Data) throws -> ParsedMdocDeviceRequest {
-    var cursor = MdocCBORCursor(data)
-    let top = try cursor.readStringMap()
-    guard let versionBytes = top["version"] else {
-        throw WalletContractError.rejected("DeviceRequest missing version")
-    }
-    var versionCursor = MdocCBORCursor(versionBytes)
-    let version = try versionCursor.readText()
-    try versionCursor.requireEnd()
-    try requireContract(version == "1.0", "Unsupported DeviceRequest version")
+/// Strict holder-side `DeviceRequest` parser and ReaderAuth verifier.
+///
+/// ReaderAuth is always required: an ES256 `COSE_Sign1` over
+/// `ReaderAuthenticationBytes = #6.24(bstr .cbor ["ReaderAuthentication", SessionTranscript, ItemsRequestBytes])`
+/// whose `x5chain` validates (EKU `1.0.18013.5.1.6`, validity, digitalSignature, CA path) to one
+/// of the configured reader roots, and whose leaf names a non-blank relying-party identity.
+public enum MdocDeviceRequestVerifier {
+    public static let maxRequestBytes = 64 * 1024
+    static let coseHeaderAlgorithm: Int64 = 1
+    static let coseHeaderX5Chain: Int64 = 33
+    static let coseES256: Int64 = -7
+    private static let deviceRequestKeys: Set<String> = ["version", "docRequests"]
+    private static let docRequestKeys: Set<String> = ["itemsRequest", "readerAuth"]
+    private static let itemsRequestKeys: Set<String> = ["docType", "nameSpaces", "requestInfo"]
 
-    guard let docRequestsBytes = top["docRequests"] else {
-        throw WalletContractError.rejected("DeviceRequest missing docRequests")
-    }
-    var docRequestsCursor = MdocCBORCursor(docRequestsBytes)
-    let docRequests = try docRequestsCursor.readEncodedArray()
-    try requireContract(!docRequests.isEmpty, "DeviceRequest contains no docRequests")
-
-    var firstDocCursor = MdocCBORCursor(docRequests[0])
-    let firstDoc = try firstDocCursor.readStringMap()
-    guard let itemsTag24 = firstDoc["itemsRequest"] else {
-        throw WalletContractError.rejected("DocRequest missing itemsRequest")
-    }
-    var itemsTagCursor = MdocCBORCursor(itemsTag24)
-    let itemsCBOR = try itemsTagCursor.readTag24Bytes()
-    try itemsTagCursor.requireEnd()
-
-    var itemsCursor = MdocCBORCursor(itemsCBOR)
-    let itemsMap = try itemsCursor.readStringMap()
-    guard let docTypeBytes = itemsMap["docType"], let nsBytes = itemsMap["nameSpaces"] else {
-        throw WalletContractError.rejected("ItemsRequest missing docType or nameSpaces")
-    }
-    var docTypeCursor = MdocCBORCursor(docTypeBytes)
-    let docType = try docTypeCursor.readText()
-    try docTypeCursor.requireEnd()
-    try requireContract(!docType.isEmpty, "ItemsRequest docType must not be empty")
-
-    var nsCursor = MdocCBORCursor(nsBytes)
-    let nsMap = try nsCursor.readStringMap()
-    var requestedElements: [String: [String]] = [:]
-    for (ns, elementsBytes) in nsMap {
-        var elemCursor = MdocCBORCursor(elementsBytes)
-        let elemMap = try elemCursor.readStringMap()
-        var names: [String] = []
-        for (elemName, flagBytes) in elemMap {
-            var flagCursor = MdocCBORCursor(flagBytes)
-            _ = try flagCursor.readBool()
-            try flagCursor.requireEnd()
-            names.append(elemName)
+    /// Structural parse plus ReaderAuth evaluation without enforcement. Structural problems
+    /// (malformed CBOR, more than one `DocRequest`) are refused immediately.
+    public static func inspect(
+        _ deviceRequest: Data,
+        sessionTranscript: Data,
+        trustedReaderRoots: [Data],
+        now: Date = Date()
+    ) throws -> ParsedMdocDeviceRequest {
+        let structure: RequestStructure
+        do {
+            structure = try parseStructure(deviceRequest)
+        } catch let refused as MdocRequestRefused {
+            throw refused
+        } catch {
+            throw MdocRequestRefused(.malformed, "DeviceRequest is malformed")
         }
-        requestedElements[ns] = names.sorted()
+        var identity: String?
+        let failure: MdocRefusalReason?
+        if let readerAuth = structure.readerAuth {
+            if trustedReaderRoots.isEmpty {
+                failure = .readerTrustUnconfigured
+            } else {
+                identity = verifyReaderAuth(
+                    readerAuth, sessionTranscript: sessionTranscript,
+                    itemsRequestBytes: structure.itemsRequestBytes,
+                    trustedReaderRoots: trustedReaderRoots, now: now)
+                failure = identity == nil ? .readerAuthInvalid : nil
+            }
+        } else {
+            failure = .readerAuthAbsent
+        }
+        return ParsedMdocDeviceRequest(
+            version: structure.version,
+            docType: structure.docType,
+            requestedElements: structure.elements.mapValues { $0.keys.sorted() },
+            readerAuthPresent: structure.readerAuth != nil,
+            readerAuthVerified: failure == nil,
+            readerIdentity: identity,
+            intentToRetain: structure.elements,
+            readerAuthFailure: failure
+        )
     }
-    let readerAuthPresent = firstDoc["readerAuth"] != nil
-    return ParsedMdocDeviceRequest(
-        version: version,
-        docType: docType,
-        requestedElements: requestedElements,
-        readerAuthPresent: readerAuthPresent,
-        readerAuthVerified: false
-    )
+
+    /// `inspect` followed by fail-closed enforcement of retention and ReaderAuth policy.
+    public static func parse(
+        _ deviceRequest: Data,
+        sessionTranscript: Data,
+        trustedReaderRoots: [Data],
+        now: Date = Date()
+    ) throws -> ParsedMdocDeviceRequest {
+        let parsed = try inspect(
+            deviceRequest, sessionTranscript: sessionTranscript,
+            trustedReaderRoots: trustedReaderRoots, now: now)
+        try enforce(parsed)
+        return parsed
+    }
+
+    public static func enforce(_ parsed: ParsedMdocDeviceRequest) throws {
+        if parsed.anyIntentToRetain {
+            throw MdocRequestRefused(.intentToRetain, "Reader requested intentToRetain=true")
+        }
+        if let failure = parsed.readerAuthFailure {
+            throw MdocRequestRefused(failure, "ReaderAuth refused")
+        }
+        guard parsed.readerAuthVerified,
+              let identity = parsed.readerIdentity,
+              !identity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw MdocRequestRefused(.readerAuthInvalid, "ReaderAuth not verified")
+        }
+    }
+
+    /// Exact proximity age-check profile: one DocRequest for only `age_over_18`, from either the
+    /// age-verification docType (`eu.europa.ec.av.1`) or the PID (`eu.europa.ec.eudi.pid.1`), in
+    /// the namespace equal to that docType. Retention is never admitted.
+    public static func requireAgeProfile(_ parsed: ParsedMdocDeviceRequest) throws {
+        guard DisclosureMinimizer.agePresentableDocumentTypes.contains(parsed.docType) else {
+            throw MdocRequestRefused(.docTypeMismatch, "Only the age-verification or PID docType is admitted")
+        }
+        guard parsed.requestedElements == [parsed.docType: [DisclosureMinimizer.ageAttribute]] else {
+            throw MdocRequestRefused(.elementNotAvailable, "Only age_over_18 may be requested")
+        }
+        guard !parsed.anyIntentToRetain else {
+            throw MdocRequestRefused(.intentToRetain, "Reader requested intentToRetain=true")
+        }
+    }
+
+    private struct RequestStructure {
+        let version: String
+        let docType: String
+        let itemsRequestBytes: Data
+        let elements: [String: [String: Bool]]
+        let readerAuth: Data?
+    }
+
+    private static func parseStructure(_ data: Data) throws -> RequestStructure {
+        try requireContract(!data.isEmpty && data.count <= maxRequestBytes, "DeviceRequest size out of bounds")
+        var cursor = MdocCBORCursor(data)
+        let top = try cursor.readStringMap()
+        try requireContract(Set(top.keys).isSubset(of: deviceRequestKeys), "DeviceRequest has unsupported keys")
+        let version = try MdocCBORCursor.onlyText(try required(top["version"]))
+        try requireContract(version == "1.0", "Unsupported DeviceRequest version")
+        var docRequestsCursor = MdocCBORCursor(try required(top["docRequests"]))
+        let docRequests = try docRequestsCursor.readEncodedArray()
+        try requireContract(!docRequests.isEmpty, "DeviceRequest contains no docRequests")
+        guard docRequests.count == 1 else {
+            throw MdocRequestRefused(
+                .multipleDocRequests, "DeviceRequest must contain exactly one DocRequest (got \(docRequests.count))")
+        }
+        var docCursor = MdocCBORCursor(docRequests[0])
+        let docRequest = try docCursor.readStringMap()
+        try requireContract(Set(docRequest.keys).isSubset(of: docRequestKeys), "DocRequest has unsupported keys")
+        let itemsRequestBytes = try required(docRequest["itemsRequest"])
+        var itemsTagCursor = MdocCBORCursor(itemsRequestBytes)
+        let itemsCBOR = try itemsTagCursor.readTag24Bytes()
+        try itemsTagCursor.requireEnd()
+        var itemsCursor = MdocCBORCursor(itemsCBOR)
+        let items = try itemsCursor.readStringMap()
+        try requireContract(Set(items.keys).isSubset(of: itemsRequestKeys), "ItemsRequest has unsupported keys")
+        let docType = try MdocCBORCursor.onlyText(try required(items["docType"]))
+        try requireContract(!docType.trimmingCharacters(in: .whitespaces).isEmpty, "ItemsRequest docType must not be empty")
+        var nsCursor = MdocCBORCursor(try required(items["nameSpaces"]))
+        let namespaces = try nsCursor.readStringMap()
+        try requireContract(!namespaces.isEmpty, "ItemsRequest nameSpaces must not be empty")
+        var elements: [String: [String: Bool]] = [:]
+        for (namespace, encoded) in namespaces {
+            try requireContract(!namespace.isEmpty, "Blank namespace")
+            var elementCursor = MdocCBORCursor(encoded)
+            let perElement = try elementCursor.readStringMap()
+            try requireContract(!perElement.isEmpty, "Namespace without elements")
+            var intents: [String: Bool] = [:]
+            for (name, intentBytes) in perElement {
+                try requireContract(!name.isEmpty, "Blank element identifier")
+                var intentCursor = MdocCBORCursor(intentBytes)
+                intents[name] = try intentCursor.readBool()
+                try intentCursor.requireEnd()
+            }
+            elements[namespace] = intents
+        }
+        return RequestStructure(
+            version: version, docType: docType, itemsRequestBytes: itemsRequestBytes,
+            elements: elements, readerAuth: docRequest["readerAuth"])
+    }
+
+    /// Returns the verified reader identity, or `nil` when any ReaderAuth check fails.
+    private static func verifyReaderAuth(
+        _ coseSign1: Data,
+        sessionTranscript: Data,
+        itemsRequestBytes: Data,
+        trustedReaderRoots: [Data],
+        now: Date
+    ) -> String? {
+        guard !sessionTranscript.isEmpty else { return nil }
+        do {
+            var cursor = MdocCBORCursor(coseSign1)
+            try cursor.skipOptionalTag(18)
+            let elementCount = try cursor.readHead(major: 4)
+            try requireContract(elementCount == 4, "ReaderAuth must be a 4-element COSE_Sign1")
+            let protectedHeader = try cursor.readBytes()
+            let unprotectedHeader = try cursor.readEncoded()
+            try cursor.readNull()
+            let signature = try cursor.readBytes()
+            try cursor.requireEnd()
+            var protectedCursor = MdocCBORCursor(protectedHeader)
+            let protectedMap = try protectedCursor.readIntMap()
+            var algCursor = MdocCBORCursor(try required(protectedMap[coseHeaderAlgorithm]))
+            let algorithm = try algCursor.readInt()
+            try requireContract(algorithm == coseES256, "ReaderAuth must use ES256")
+            try algCursor.requireEnd()
+            var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
+            let unprotectedMap = try unprotectedCursor.readIntMap()
+            let chain = try parseX5Chain(try required(unprotectedMap[coseHeaderX5Chain] ?? protectedMap[coseHeaderX5Chain]))
+            try requireContract(signature.count == 64, "ReaderAuth signature must be 64 bytes")
+            let leafSPKI = try validateReaderChain(chain, trustedReaderRoots: trustedReaderRoots, now: now)
+            let leafKey = try WalletECDSA.publicKey(fromSPKI: leafSPKI)
+            let sigStructure = CborEncoding.array(
+                CborEncoding.text("Signature1"),
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.bytes(Data()),
+                CborEncoding.bytes(MdocReaderRequestBuilder.readerAuthenticationBytes(
+                    sessionTranscript: sessionTranscript, itemsRequestBytes: itemsRequestBytes))
+            )
+            guard WalletECDSA.verifyRaw(signature, data: sigStructure, publicKey: leafKey) else { return nil }
+            return try MdocCertificateNames.readerIdentity(chain[0])
+        } catch {
+            return nil
+        }
+    }
+
+    /// Validates the presented `x5chain` against each configured root and returns the leaf SPKI.
+    /// A trailing copy of the trusted root is tolerated and stripped.
+    private static func validateReaderChain(_ presented: [Data], trustedReaderRoots: [Data], now: Date) throws -> Data {
+        let at = Int64(now.timeIntervalSince1970)
+        for root in trustedReaderRoots where !root.isEmpty {
+            var chain = presented
+            if chain.count >= 2, chain.last == root { chain.removeLast() }
+            guard !chain.contains(root) else { continue }
+            if let spki = try? OpenID4VPX509.validate(
+                chainWithoutRoot: chain, acceptedRootDER: root, intervalStart: at, intervalEnd: at) {
+                return spki
+            }
+        }
+        throw MdocRequestRefused(.readerAuthInvalid, "Reader certificate chain is untrusted")
+    }
+
+    static func parseX5Chain(_ encoded: Data) throws -> [Data] {
+        var cursor = MdocCBORCursor(encoded)
+        switch try cursor.peekMajor() {
+        case 2:
+            let single = try cursor.readBytes()
+            try cursor.requireEnd()
+            try requireContract(!single.isEmpty, "x5chain certificate is empty")
+            return [single]
+        case 4:
+            let count = try cursor.readHead(major: 4)
+            try requireContract((1...8).contains(count), "x5chain length out of bounds")
+            var certificates: [Data] = []
+            for _ in 0..<count {
+                let der = try cursor.readBytes()
+                try requireContract(!der.isEmpty, "x5chain certificate is empty")
+                certificates.append(der)
+            }
+            try cursor.requireEnd()
+            return certificates
+        default:
+            throw WalletContractError.rejected("x5chain must be a bstr or an array of bstr")
+        }
+    }
+
+    private static func required(_ value: Data?) throws -> Data {
+        guard let value else { throw WalletContractError.rejected("Required CBOR field is absent") }
+        return value
+    }
 }
 
-private struct MdocCBORCursor {
+/// Minimal X.509 subject-name reader for the relying-party identity shown on the consent screen.
+enum MdocCertificateNames {
+    private static let commonName = DerEncoding.oid("2.5.4.3")
+    private static let organization = DerEncoding.oid("2.5.4.10")
+
+    static func readerIdentity(_ certificateDER: Data) throws -> String? {
+        var envelope = DERReader(certificateDER)
+        var certificate = DERReader(try envelope.read(tag: 0x30))
+        var body = DERReader(try certificate.read(tag: 0x30))
+        if body.nextTag == 0xa0 { _ = try body.read(tag: 0xa0) }
+        _ = try body.read(tag: 0x02)
+        _ = try body.read(tag: 0x30) // signature algorithm
+        _ = try body.read(tag: 0x30) // issuer
+        _ = try body.read(tag: 0x30) // validity
+        var subject = DERReader(try body.read(tag: 0x30))
+        var attributes: [Data: String] = [:]
+        while !subject.isAtEnd {
+            var set = DERReader(try subject.read(tag: 0x31))
+            while !set.isAtEnd {
+                var pair = DERReader(try set.read(tag: 0x30))
+                let oid = DerEncoding.value(tag: 0x06, try pair.read(tag: 0x06))
+                guard let tag = pair.nextTag, [0x0c, 0x13, 0x16].contains(tag) else { continue }
+                let value = String(decoding: try pair.read(tag: tag), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if attributes[oid] == nil, !value.isEmpty { attributes[oid] = value }
+            }
+        }
+        return attributes[commonName] ?? attributes[organization]
+    }
+}
+
+/// Reader-side construction of a signed ISO/IEC 18013-5 `DeviceRequest` (tests and interop).
+public enum MdocReaderRequestBuilder {
+    private static let protectedHeader = CborEncoding.map([(CborEncoding.integer(1), CborEncoding.integer(-7))])
+
+    /// `ItemsRequestBytes = #6.24(bstr .cbor ItemsRequest)`.
+    public static func itemsRequestBytes(
+        docType: String, elements: [(namespace: String, names: [String])], intentToRetain: Bool = false
+    ) -> Data {
+        let namespaces = elements.map { entry in
+            (CborEncoding.text(entry.namespace), CborEncoding.map(entry.names.map {
+                (CborEncoding.text($0), mdocCBORBoolean(intentToRetain))
+            }))
+        }
+        let items = CborEncoding.map([
+            (CborEncoding.text("docType"), CborEncoding.text(docType)),
+            (CborEncoding.text("nameSpaces"), CborEncoding.map(namespaces)),
+        ])
+        return mdocTag24(CborEncoding.bytes(items))
+    }
+
+    /// `ReaderAuthenticationBytes = #6.24(bstr .cbor ["ReaderAuthentication", SessionTranscript, ItemsRequestBytes])`.
+    public static func readerAuthenticationBytes(sessionTranscript: Data, itemsRequestBytes: Data) -> Data {
+        mdocTag24(CborEncoding.bytes(CborEncoding.array(
+            CborEncoding.text("ReaderAuthentication"), sessionTranscript, itemsRequestBytes)))
+    }
+
+    /// COSE `Sig_structure` the reader key signs (ES256, detached payload).
+    public static func readerAuthSigStructure(sessionTranscript: Data, itemsRequestBytes: Data) -> Data {
+        CborEncoding.array(
+            CborEncoding.text("Signature1"), CborEncoding.bytes(protectedHeader), CborEncoding.bytes(Data()),
+            CborEncoding.bytes(readerAuthenticationBytes(
+                sessionTranscript: sessionTranscript, itemsRequestBytes: itemsRequestBytes)))
+    }
+
+    /// Builds `{version: "1.0", docRequests: [{itemsRequest, readerAuth}]}` with a detached ES256
+    /// `COSE_Sign1` carrying `x5chain` (label 33) in the unprotected header.
+    public static func signedDeviceRequest(
+        sessionTranscript: Data, itemsRequestBytes: Data, x5chainDER: [Data],
+        signRaw: (Data) throws -> Data
+    ) throws -> Data {
+        try requireContract(!x5chainDER.isEmpty && x5chainDER.allSatisfy { !$0.isEmpty }, "x5chain is required")
+        let signature = try signRaw(readerAuthSigStructure(
+            sessionTranscript: sessionTranscript, itemsRequestBytes: itemsRequestBytes))
+        try requireContract(signature.count == 64, "ES256 signature must be 64 bytes")
+        let chain = x5chainDER.count == 1
+            ? CborEncoding.bytes(x5chainDER[0])
+            : CborEncoding.array(x5chainDER.map { CborEncoding.bytes($0) })
+        let readerAuth = CborEncoding.array(
+            CborEncoding.bytes(protectedHeader),
+            CborEncoding.map([(CborEncoding.integer(33), chain)]),
+            CborEncoding.null,
+            CborEncoding.bytes(signature)
+        )
+        return CborEncoding.map([
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("docRequests"), CborEncoding.array(CborEncoding.map([
+                (CborEncoding.text("itemsRequest"), itemsRequestBytes),
+                (CborEncoding.text("readerAuth"), readerAuth),
+            ]))),
+        ])
+    }
+}
+
+/// Holder-side selective-disclosure `DeviceResponse` builder. It never echoes the reader's
+/// docType: the response docType is the issuer-signed MSO docType, which must equal the requested
+/// docType. Only requested-and-consented `IssuerSignedItem`s (exact Tag 24 bytes) are released.
+public enum MdocDeviceResponseBuilder {
+    /// Reads the MSO docType from an `IssuerSigned` structure's `issuerAuth` payload.
+    public static func issuerSignedDocType(_ issuerSigned: Data) throws -> String {
+        do {
+            var cursor = MdocCBORCursor(issuerSigned)
+            let map = try cursor.readStringMap()
+            guard let issuerAuth = map["issuerAuth"] else { throw WalletContractError.rejected("missing issuerAuth") }
+            var auth = MdocCBORCursor(issuerAuth)
+            try auth.skipOptionalTag(18)
+            let elementCount = try auth.readHead(major: 4)
+            try requireContract(elementCount == 4, "issuerAuth is not a COSE_Sign1")
+            _ = try auth.readBytes()
+            _ = try auth.readEncoded()
+            let payload = try auth.readBytes()
+            _ = try auth.readBytes()
+            try auth.requireEnd()
+            var outer = MdocCBORCursor(payload)
+            let msoBytes: Data
+            if outer.isTag24 {
+                msoBytes = try outer.readTag24Bytes()
+                try outer.requireEnd()
+            } else {
+                msoBytes = payload
+            }
+            var msoCursor = MdocCBORCursor(msoBytes)
+            let mso = try msoCursor.readStringMap()
+            guard let docTypeBytes = mso["docType"] else { throw WalletContractError.rejected("MSO missing docType") }
+            let docType = try MdocCBORCursor.onlyText(docTypeBytes)
+            try requireContract(!docType.isEmpty, "MSO docType is blank")
+            return docType
+        } catch {
+            throw MdocRequestRefused(.credentialUnavailable, "IssuerSigned is unusable")
+        }
+    }
+
+    /// Fails closed unless the credential can satisfy every requested element of `request`.
+    public static func requireSatisfiable(_ request: ParsedMdocDeviceRequest, issuerSigned: Data) throws {
+        guard try issuerSignedDocType(issuerSigned) == request.docType else {
+            throw MdocRequestRefused(.docTypeMismatch, "Requested docType does not match the credential")
+        }
+        let available = try availableElements(issuerSigned)
+        for (namespace, names) in request.requestedElements {
+            for name in names where available[namespace]?.contains(name) != true {
+                throw MdocRequestRefused(.elementNotAvailable, "Requested element is unavailable")
+            }
+        }
+    }
+
+    public static func build(
+        request: ParsedMdocDeviceRequest,
+        issuerSigned: Data,
+        sessionTranscript: Data,
+        consentedElements: [String: Set<String>]? = nil,
+        signRaw: (Data) throws -> Data
+    ) throws -> Data {
+        try MdocDeviceRequestVerifier.enforce(request)
+        try requireSatisfiable(request, issuerSigned: issuerSigned)
+        let docType = try issuerSignedDocType(issuerSigned)
+        let consent = consentedElements ?? request.requestedElements.mapValues { Set($0) }
+        var released: [(String, Set<String>)] = []
+        for namespace in request.requestedElements.keys.sorted() {
+            let names = Set((request.requestedElements[namespace] ?? []).filter { consent[namespace]?.contains($0) == true })
+            if !names.isEmpty { released.append((namespace, names)) }
+        }
+        guard !released.isEmpty else {
+            throw MdocRequestRefused(.elementNotAvailable, "No consented element to release")
+        }
+        var issuerCursor = MdocCBORCursor(issuerSigned)
+        let issuerMap = try issuerCursor.readStringMap()
+        guard let issuerAuth = issuerMap["issuerAuth"], let namespacesBytes = issuerMap["nameSpaces"] else {
+            throw MdocRequestRefused(.credentialUnavailable, "IssuerSigned is unusable")
+        }
+        var namespacesCursor = MdocCBORCursor(namespacesBytes)
+        let namespaces = try namespacesCursor.readStringMap()
+        var filtered: [(Data, Data)] = []
+        for (namespace, names) in released {
+            guard let itemsBytes = namespaces[namespace] else {
+                throw MdocRequestRefused(.elementNotAvailable, "Requested namespace is unavailable")
+            }
+            var itemsCursor = MdocCBORCursor(itemsBytes)
+            let items = try itemsCursor.readEncodedArray().filter { names.contains((try? elementIdentifier($0)) ?? "") }
+            guard Set(try items.map(elementIdentifier)) == names, items.count == names.count else {
+                throw MdocRequestRefused(.elementNotAvailable, "Released items do not match consent")
+            }
+            filtered.append((CborEncoding.text(namespace), CborEncoding.array(items)))
+        }
+        let deviceNameSpacesBytes = mdocTag24(CborEncoding.bytes(CborEncoding.map([])))
+        let deviceAuthBytes = mdocTag24(CborEncoding.bytes(CborEncoding.array(
+            CborEncoding.text("DeviceAuthentication"),
+            sessionTranscript,
+            CborEncoding.text(docType),
+            deviceNameSpacesBytes
+        )))
+        let deviceSignature: Data
+        do {
+            deviceSignature = try CoseSign1.signDetached(deviceAuthBytes, signRaw: signRaw)
+        } catch is WalletContractError {
+            throw MdocRequestRefused(.signingFailed, "DeviceAuthentication signature is malformed")
+        }
+        return CborEncoding.map([
+            (CborEncoding.text("version"), CborEncoding.text("1.0")),
+            (CborEncoding.text("documents"), CborEncoding.array(
+                CborEncoding.map([
+                    (CborEncoding.text("docType"), CborEncoding.text(docType)),
+                    (CborEncoding.text("issuerSigned"), CborEncoding.map([
+                        (CborEncoding.text("nameSpaces"), CborEncoding.map(filtered)),
+                        (CborEncoding.text("issuerAuth"), issuerAuth),
+                    ])),
+                    (CborEncoding.text("deviceSigned"), CborEncoding.map([
+                        (CborEncoding.text("nameSpaces"), deviceNameSpacesBytes),
+                        (CborEncoding.text("deviceAuth"), CborEncoding.map([
+                            (CborEncoding.text("deviceSignature"), deviceSignature),
+                        ])),
+                    ])),
+                ])
+            )),
+            (CborEncoding.text("status"), CborEncoding.integer(Int64(ProximityPresentationClient.deviceResponseStatus))),
+        ])
+    }
+
+    private static func availableElements(_ issuerSigned: Data) throws -> [String: Set<String>] {
+        do {
+            var cursor = MdocCBORCursor(issuerSigned)
+            let map = try cursor.readStringMap()
+            guard let namespacesBytes = map["nameSpaces"] else { throw WalletContractError.rejected("missing nameSpaces") }
+            var namespacesCursor = MdocCBORCursor(namespacesBytes)
+            var result: [String: Set<String>] = [:]
+            for (namespace, itemsBytes) in try namespacesCursor.readStringMap() {
+                var itemsCursor = MdocCBORCursor(itemsBytes)
+                result[namespace] = Set(try itemsCursor.readEncodedArray().map(elementIdentifier))
+            }
+            return result
+        } catch {
+            throw MdocRequestRefused(.credentialUnavailable, "IssuerSigned nameSpaces are unusable")
+        }
+    }
+
+    private static func elementIdentifier(_ itemTag24: Data) throws -> String {
+        var cursor = MdocCBORCursor(itemTag24)
+        let inner = try cursor.readTag24Bytes()
+        try cursor.requireEnd()
+        var itemCursor = MdocCBORCursor(inner)
+        let item = try itemCursor.readStringMap()
+        guard let identifier = item["elementIdentifier"] else {
+            throw WalletContractError.rejected("IssuerSignedItem missing elementIdentifier")
+        }
+        return try MdocCBORCursor.onlyText(identifier)
+    }
+}
+
+struct MdocCBORCursor {
     private let bytes: [UInt8]
     private var offset = 0
 
     init(_ data: Data) {
         self.bytes = Array(data)
+    }
+
+    static func onlyText(_ data: Data) throws -> String {
+        var cursor = MdocCBORCursor(data)
+        let text = try cursor.readText()
+        try cursor.requireEnd()
+        return text
+    }
+
+    func peekMajor() throws -> UInt8 {
+        try peek() >> 5
+    }
+
+    var isTag24: Bool {
+        offset + 1 < bytes.count && bytes[offset] == 0xd8 && bytes[offset + 1] == 0x18
+    }
+
+    mutating func skipOptionalTag(_ tag: Int) throws {
+        guard try peekMajor() == 6 else { return }
+        let found = try readHead(major: 6)
+        try requireContract(found == tag, "Unexpected CBOR tag")
+    }
+
+    mutating func readNull() throws {
+        let marker = try next()
+        try requireContract(marker == 0xf6, "Expected CBOR null")
+    }
+
+    mutating func readIntMap() throws -> [Int64: Data] {
+        let count = try readHead(major: 5)
+        try requireContract(count >= 0 && count <= 16, "CBOR map length out of bounds")
+        var map: [Int64: Data] = [:]
+        for _ in 0..<count {
+            let key = try readInt()
+            try requireContract(map[key] == nil, "Duplicate CBOR map key")
+            map[key] = try readEncoded()
+        }
+        try requireEnd()
+        return map
     }
 
     mutating func readTag24Bytes() throws -> Data {

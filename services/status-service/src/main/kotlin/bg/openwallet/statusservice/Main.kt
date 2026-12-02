@@ -66,12 +66,28 @@ class StatusServiceConfiguration {
         StatusStateStore(repository, seal)
 
     @ConditionalOnMissingBean(StatusRuntimeInputs::class)
-    @Bean fun statusRuntimeInputs(): StatusRuntimeInputs = ProductionStatusRuntime.load()
+    @Bean fun statusRuntimeInputs(
+        databaseClient: DatabaseClient,
+        transactions: TransactionalOperator,
+        pidStatusListReader: PidStatusListReader,
+    ): StatusRuntimeInputs = ProductionStatusRuntime.load(databaseClient, transactions, pidStatusListReader)
+
+    /** Binds the production heartbeat to the verified chain and durable seal, then ensures a genesis head. */
+    @Bean fun productionHeartbeatBinding(
+        inputs: StatusRuntimeInputs,
+        chain: PairSnapshotChain,
+        seal: PrivateOperationSeal,
+    ): SmartInitializingSingleton = SmartInitializingSingleton {
+        val heartbeat = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat ?: return@SmartInitializingSingleton
+        heartbeat.bind(chain, seal)
+        if (seal.isOpen()) heartbeat.publishGenesisIfAbsent(inputs.clock.instant())
+    }
 
     @DependsOn("migrations")
     @Bean
     fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
         inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
+        SignedSnapshotHeadVerifier(inputs.profileId, inputs.runId, inputs.signers),
     )
     @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
         StatusHttpHandler(chain, inputs.runId)
@@ -131,15 +147,50 @@ class StatusHeartbeat(
     private val clock: Clock,
     private val seal: PrivateOperationSeal,
 ) {
+    private var retryNotBefore: Instant? = null
+    private var consecutiveConflicts = 0
+
     @Scheduled(fixedDelay = 250)
     fun observeDue() = synchronized(chain) {
-        if (!seal.isOpen() || !chain.heartbeatDue()) return@synchronized
+        if (!seal.isOpen()) return@synchronized
+        val now = clock.instant()
+        if (retryNotBefore?.let(now::isBefore) == true || !chain.heartbeatDue()) return@synchronized
         try {
-            seal.withOpenPublication { publisher.publish(clock.instant()) }
+            seal.withOpenPublication { publisher.publish(now) }
+            consecutiveConflicts = 0
+            retryNotBefore = null
         } catch (failure: StatusRefusal) {
-            if (failure.code != RefusalCode.TEARDOWN_SEALED) throw failure
-            seal.seal()
+            when (failure.code) {
+                RefusalCode.TEARDOWN_SEALED -> seal.seal()
+                // Another replica won this epoch (or the prior digest moved under us). Reload the
+                // verified durable chain explicitly, then back off exponentially so a conflict that
+                // does not converge can never become a silent 4 Hz hot loop against shared storage.
+                RefusalCode.SNAPSHOT_CAS_CONFLICT -> {
+                    reloadAfterConflict()
+                    consecutiveConflicts = minOf(consecutiveConflicts + 1, MAX_CONFLICT_EXPONENT)
+                    retryNotBefore = now.plus(CONFLICT_BACKOFF_BASE.multipliedBy(1L shl (consecutiveConflicts - 1)))
+                        .let { minOf(it, now.plus(CONFLICT_BACKOFF_MAX)) }
+                }
+                else -> throw failure
+            }
         }
+    }
+
+    private fun reloadAfterConflict() {
+        try {
+            chain.resync()
+        } catch (failure: StatusRefusal) {
+            // A forked or unverifiable durable head is a fail-closed integrity failure, not contention.
+            throw failure
+        } catch (_: RuntimeException) {
+            // Transient persistence failure: the verified local chain stays served; backoff retries.
+        }
+    }
+
+    private companion object {
+        val CONFLICT_BACKOFF_BASE: Duration = Duration.ofSeconds(1)
+        val CONFLICT_BACKOFF_MAX: Duration = Duration.ofSeconds(60)
+        const val MAX_CONFLICT_EXPONENT = 7
     }
 }
 

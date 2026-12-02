@@ -565,12 +565,38 @@ public final class PidBatchPool: @unchecked Sendable {
         lock.withLock { available.count }
     }
 
+    /// Latest `validUntil` among queued instances, or `nil` when the pool is empty.
+    public var latestValidUntil: Date? {
+        lock.withLock { available.map(\.validUntil).max() }
+    }
+
     public var consumedCount: Int {
         lock.withLock { consumedInstanceIDs.count }
     }
 
     public var needsReplenishment: Bool {
         lock.withLock { available.count <= lowWaterMark }
+    }
+
+    /// `true` when at least one queued instance is still valid at `now`. Callers MUST check this
+    /// before consuming so that an empty or fully expired pool fails closed with status 20.
+    public func hasAvailable(at now: Date) -> Bool {
+        lock.withLock { available.contains { $0.validUntil > now } }
+    }
+
+    /// Non-consuming look at the instance `withNextForPresentation(now:matching:)` would select, used
+    /// to refuse an unsatisfiable request before consent. The detached copy is wiped afterwards.
+    public func peekNextAvailable<T>(
+        at now: Date, matching: ((Data) -> Bool)? = nil, _ body: (SingleUsePidInstance) throws -> T
+    ) throws -> T? {
+        guard let stored = lock.withLock({
+            available.first { $0.validUntil > now && (matching?($0.encodedCredential) ?? true) }
+        }) else { return nil }
+        var copy = stored.encodedCredential.withUnsafeBytes { Data($0) }
+        defer { copy.resetBytes(in: copy.indices) }
+        return try body(SingleUsePidInstance(
+            instanceID: stored.instanceID, keyAlias: stored.keyAlias, statusIndex: stored.statusIndex,
+            encodedCredential: copy, validUntil: stored.validUntil))
     }
 
     public func snapshot() -> PidBatchPoolSnapshot {
@@ -637,43 +663,50 @@ public final class PidBatchPool: @unchecked Sendable {
     /// bytes and destroys `instance.keyAlias` in `defer` immediately after `body` completes.
     public func withNextForPresentation<T>(
         now: Date = Date(),
+        matching: ((Data) -> Bool)? = nil,
         _ body: (SingleUsePidInstance) throws -> T
     ) throws -> T {
-        let lease = try consumeNextForPresentation(now: now)
+        let lease = try consumeNextForPresentation(now: now, matching: matching)
         defer { lease.finish() }
         return try body(lease.instance)
     }
 
     /// Atomically burns the next non-expired single-use PID instance, immediately destroys skipped
     /// expired key aliases, and returns a `ConsumedSingleUsePid` lease whose `finish()` / `deinit`
-    /// wipes bytes and destroys `selected.keyAlias` after signing.
-    public func consumeNextForPresentation(now: Date = Date()) throws -> ConsumedSingleUsePid {
+    /// wipes bytes and destroys `selected.keyAlias` after signing. With `matching`, valid instances
+    /// whose credential does not match (e.g. another docType) are skipped and stay queued.
+    public func consumeNextForPresentation(
+        now: Date = Date(), matching: ((Data) -> Bool)? = nil
+    ) throws -> ConsumedSingleUsePid {
         var expiredAliases: [String] = []
         let selected: SingleUsePidInstance? = try lock.withLock {
-            var consumedFromHead = 0
+            var burned: [Int] = []
             var chosen: SingleUsePidInstance?
             var nextConsumedIDs = consumedInstanceIDs
             var nextConsumedAliases = consumedKeyAliases
-            for candidate in available {
-                consumedFromHead += 1
+            for (index, candidate) in available.enumerated() {
+                let expired = candidate.validUntil <= now
+                if !expired, let matching, !matching(candidate.encodedCredential) { continue }
+                burned.append(index)
                 nextConsumedIDs.insert(candidate.instanceID)
                 nextConsumedAliases.insert(candidate.keyAlias)
-                if candidate.validUntil <= now {
+                if expired {
                     expiredAliases.append(candidate.keyAlias)
                 } else {
                     chosen = candidate.detachedCopy()
                     break
                 }
             }
-            if consumedFromHead > 0 {
-                let remainingAfter = Array(available.dropFirst(consumedFromHead))
+            if !burned.isEmpty {
+                let burnedSet = Set(burned)
+                let remainingAfter = available.enumerated().filter { !burnedSet.contains($0.offset) }.map(\.element)
                 try persistSnapshotLocked(
                     availableItems: remainingAfter,
                     consumedIDs: nextConsumedIDs,
                     consumedAliases: nextConsumedAliases
                 )
-                for _ in 0..<consumedFromHead {
-                    var removed = available.removeFirst()
+                for index in burned.reversed() {
+                    var removed = available.remove(at: index)
                     queuedInstanceIDs.remove(removed.instanceID)
                     queuedKeyAliases.remove(removed.keyAlias)
                     consumedInstanceIDs.insert(removed.instanceID)
@@ -894,6 +927,7 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
     private var sessionState = Iso18013BlePeripheralSessionState()
     private var pendingChunks: [Data] = []
     private var stopped = false
+    private var stopWhenFlushed = false
 
     public init(
         serviceUUID: UUID,
@@ -940,25 +974,49 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
 
     public func stop() {
         queue.async { [weak self] in
-            guard let self else { return }
-            self.stopped = true
-            if let manager = self.peripheralManager {
-                if let stateChar = self.stateCharacteristic, let central = self.activeCentral {
-                    _ = manager.updateValue(Data([Iso18013BleConstants.stateEnd]), for: stateChar, onSubscribedCentrals: [central])
-                }
-                manager.stopAdvertising()
-                manager.removeAllServices()
+            self?.stopNow()
+        }
+    }
+
+    /// Stops once every queued outbound chunk (for example a `SessionData` termination) has been
+    /// handed to CoreBluetooth, or after `timeout` seconds at the latest, so a final status message
+    /// is not discarded by an immediate teardown.
+    public func stopAfterFlush(timeout: TimeInterval = 2) {
+        queue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.flushPendingChunks()
+            guard !self.pendingChunks.isEmpty, self.activeCentral != nil else {
+                self.stopNow()
+                return
             }
-            self.wipePendingChunks()
-            self.sessionState.reset()
-            self.subscribedCentrals.removeAll()
-            self.activeCentral = nil
-            self.stateCharacteristic = nil
-            self.server2ClientCharacteristic = nil
-            self.peripheralManager = nil
-            if !self.identValue.isEmpty {
-                self.identValue.resetBytes(in: self.identValue.indices)
+            self.stopWhenFlushed = true
+            self.queue.asyncAfter(deadline: .now() + max(0, timeout)) { [weak self] in
+                self?.stopNow()
             }
+        }
+    }
+
+    /// Must run on `queue`.
+    private func stopNow() {
+        guard !stopped else { return }
+        stopped = true
+        stopWhenFlushed = false
+        if let manager = peripheralManager {
+            if let stateChar = stateCharacteristic, let central = activeCentral {
+                _ = manager.updateValue(Data([Iso18013BleConstants.stateEnd]), for: stateChar, onSubscribedCentrals: [central])
+            }
+            manager.stopAdvertising()
+            manager.removeAllServices()
+        }
+        wipePendingChunks()
+        sessionState.reset()
+        subscribedCentrals.removeAll()
+        activeCentral = nil
+        stateCharacteristic = nil
+        server2ClientCharacteristic = nil
+        peripheralManager = nil
+        if !identValue.isEmpty {
+            identValue.resetBytes(in: identValue.indices)
         }
     }
 
@@ -1126,114 +1184,47 @@ public final class Iso18013BlePeripheralController: NSObject, @unchecked Sendabl
                 break
             }
         }
+        if stopWhenFlushed, pendingChunks.isEmpty { stopNow() }
     }
 }
 #endif
 
-#if canImport(CoreNFC)
-@preconcurrency import CoreNFC
+/// PID issuance helper: admits a freshly issued single-use PID batch into the presentation pool
+/// only when every instance is cryptographically valid — an ES256 `issuerAuth` over a Document
+/// Signer chaining to a trusted issuer (IACA) root with the mdoc DS EKU, a current MSO validity
+/// window, matching value digests, an admitted docType, and an MSO deviceKey equal to the Secure
+/// Enclave key at the instance's alias. Each expiry is clamped to the MSO `validUntil`. Any
+/// failure rejects the whole batch.
+public enum PidBatchIssuance {
+    public static let pidMdocDocType = DisclosureMinimizer.ageDocumentType
+    /// Single-use proximity PID instances may carry the full PID or the age-verification docType.
+    public static let admittedDocTypes: Set<String> = [MdocIssuerSignedVerifier.pidDocType, MdocIssuerSignedVerifier.ageDocType]
 
-/// iOS CoreNFC NDEF reader session controller for ISO/IEC 18013-5 NFC handover.
-public final class Iso18013NfcHandoverController: NSObject, @unchecked Sendable, NFCNDEFReaderSessionDelegate {
-    private let alertMessage: String
-    private let onHandover: @Sendable (Iso18013NdefHandover.HandoverSelectPayload) -> Void
-    private let onError: @Sendable (Error) -> Void
-    private let lock = NSLock()
-    private var session: NFCNDEFReaderSession?
-
-    public init(
-        alertMessage: String,
-        onHandover: @escaping @Sendable (Iso18013NdefHandover.HandoverSelectPayload) -> Void,
-        onError: @escaping @Sendable (Error) -> Void
-    ) {
-        self.alertMessage = alertMessage
-        self.onHandover = onHandover
-        self.onError = onError
-        super.init()
-    }
-
-    public func start() {
-        guard NFCNDEFReaderSession.readingAvailable else {
-            onError(Iso18013ProximityError.malformedNdef("NFC reading unavailable on this device"))
-            return
+    @discardableResult
+    public static func admit(
+        _ instances: [SingleUsePidInstance],
+        into pool: PidBatchPool,
+        trustedIssuerRoots: [Data],
+        deviceKeyFor: (String) -> WalletECPublicKey?,
+        admittedDocTypes: Set<String> = admittedDocTypes,
+        now: Date = Date()
+    ) throws -> Int {
+        guard !instances.isEmpty else { throw PidBatchPoolError.emptyBatch }
+        var instanceIDs: Set<String> = []
+        var aliases: Set<String> = []
+        var admitted: [SingleUsePidInstance] = []
+        for instance in instances {
+            guard instanceIDs.insert(instance.instanceID).inserted, aliases.insert(instance.keyAlias).inserted,
+                  !instance.isExpired(at: now), let deviceKey = deviceKeyFor(instance.keyAlias),
+                  let verified = try? MdocIssuerSignedVerifier.verify(
+                      instance.encodedCredential, trustedIssuerRoots: trustedIssuerRoots,
+                      expectedDeviceKey: deviceKey, admittedDocTypes: admittedDocTypes, now: now)
+            else { throw PidBatchPoolError.invalidInstance(instance.instanceID) }
+            admitted.append(SingleUsePidInstance(
+                instanceID: instance.instanceID, keyAlias: instance.keyAlias, statusIndex: instance.statusIndex,
+                encodedCredential: instance.encodedCredential, validUntil: min(instance.validUntil, verified.validUntil)
+            ))
         }
-        let reader = NFCNDEFReaderSession(delegate: self, queue: nil, invalidateAfterFirstRead: true)
-        reader.alertMessage = alertMessage
-        let previous = lock.withLock { () -> NFCNDEFReaderSession? in
-            let old = session
-            session = reader
-            return old
-        }
-        previous?.invalidate()
-        reader.begin()
-    }
-
-    public func stop() {
-        let current = lock.withLock { () -> NFCNDEFReaderSession? in
-            let active = session
-            session = nil
-            return active
-        }
-        current?.invalidate()
-    }
-
-    public func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
-        lock.withLock {
-            if self.session === session {
-                self.session = nil
-            }
-        }
-        if let nfcError = error as? NFCReaderError {
-            switch nfcError.code {
-            case .readerSessionInvalidationErrorFirstNDEFTagRead,
-                 .readerSessionInvalidationErrorUserCanceled:
-                return
-            default:
-                break
-            }
-        }
-        let nsError = error as NSError
-        if nsError.domain == NFCErrorDomain && (nsError.code == 200 || nsError.code == 204) {
-            return
-        }
-        onError(error)
-    }
-
-    public func readerSession(_ session: NFCNDEFReaderSession, didDetectNDEFs messages: [NFCNDEFMessage]) {
-        guard let first = messages.first else {
-            onError(Iso18013ProximityError.malformedNdef("No NDEF messages detected"))
-            return
-        }
-        do {
-            var encoded = Data()
-            for (index, record) in first.records.enumerated() {
-                let mb: UInt8 = index == 0 ? 0x80 : 0x00
-                let me: UInt8 = index == first.records.count - 1 ? 0x40 : 0x00
-                let sr: UInt8 = record.payload.count <= 0xFF ? 0x10 : 0x00
-                let il: UInt8 = record.identifier.isEmpty ? 0x00 : 0x08
-                encoded.append(mb | me | sr | il | (record.typeNameFormat.rawValue & 0x07))
-                encoded.append(UInt8(record.type.count))
-                if sr != 0 {
-                    encoded.append(UInt8(record.payload.count))
-                } else {
-                    let count = UInt32(record.payload.count)
-                    encoded.append(UInt8((count >> 24) & 0xFF))
-                    encoded.append(UInt8((count >> 16) & 0xFF))
-                    encoded.append(UInt8((count >> 8) & 0xFF))
-                    encoded.append(UInt8(count & 0xFF))
-                }
-                if il != 0 {
-                    encoded.append(UInt8(record.identifier.count))
-                }
-                encoded.append(record.type)
-                encoded.append(record.identifier)
-                encoded.append(record.payload)
-            }
-            let payload = try Iso18013NdefHandover.decodeHandoverSelect(encoded)
-            onHandover(payload)
-        } catch {
-            onError(error)
-        }
+        return try pool.addBatch(admitted)
     }
 }
-#endif

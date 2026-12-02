@@ -257,6 +257,12 @@ private fun ConnectionSettings(session: WalletSession) {
                     session.run(onDone = { verified = true }) { full.issuerCatalogue() }
                 }
                 if (verified) BodyText(R.string.connection_verified)
+                var trustRefresh by remember { mutableStateOf<Boolean?>(null) }
+                ActionButton(R.string.trust_list_refresh, "trust_list_refresh", !session.busy, secondary = true) {
+                    trustRefresh = null
+                    session.refreshTrustList { trustRefresh = it }
+                }
+                trustRefresh?.let { BodyText(if (it) R.string.trust_list_refreshed else R.string.trust_list_refresh_failed) }
             }
         }
     }
@@ -313,6 +319,13 @@ private fun LiveEndpointEditor(
             OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) onChange(draft.copy(tlsRoot = it)) },
                 Modifier.fillMaxWidth().testTag("connection_tls_root"),
                 label = { Text(stringResource(R.string.connection_tls_root)) }, minLines = 2, maxLines = 3, enabled = !busy,
+            )
+        }
+        // Production reader trust anchors come only from the signed trust cache; free-text roots are synthetic-only.
+        if (SYNTHETIC_UI) {
+            OutlinedTextField(draft.readerRoots, { if (it.length <= 16384) onChange(draft.copy(readerRoots = it)) },
+                Modifier.fillMaxWidth().testTag("connection_reader_roots"),
+                label = { Text(stringResource(R.string.connection_reader_roots)) }, minLines = 2, maxLines = 4, enabled = !busy,
             )
         }
         ActionButton(R.string.connection_save, "connection_save", !busy, onClick = onSave)

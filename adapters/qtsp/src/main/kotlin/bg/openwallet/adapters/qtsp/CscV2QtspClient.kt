@@ -12,41 +12,58 @@ import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Signature
 import java.security.cert.CertPathBuilder
 import java.security.cert.CertPathValidator
 import java.security.cert.CertStore
 import java.security.cert.CertificateFactory
 import java.security.cert.CollectionCertStoreParameters
 import java.security.cert.PKIXBuilderParameters
+import java.security.cert.PKIXCertPathBuilderResult
 import java.security.cert.PKIXParameters
+import java.security.cert.PKIXRevocationChecker
 import java.security.cert.TrustAnchor
+import java.security.cert.X509CRL
 import java.security.cert.X509CertSelector
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.PSSParameterSpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.TrustManagerFactory
 import org.bouncycastle.asn1.ASN1InputStream
 import org.bouncycastle.asn1.ASN1Null
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.ASN1Primitive
+import org.bouncycastle.asn1.DERNull
 import org.bouncycastle.asn1.cms.ContentInfo
 import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.DigestInfo
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cms.CMSSignedData
@@ -69,40 +86,138 @@ class CscV2Exception(
 ) : RuntimeException("$code: $message", cause)
 
 /**
- * Real Bulgarian Qualified Trust Service Provider (QTSP) metadata profiles
- * supporting Cloud Signature Consortium (CSC) API v2.0.
+ * Bulgarian Qualified Trust Service Providers listed with granted `CA/QC` services in the live
+ * Bulgarian trusted list (`https://crc.bg/files/_en/TSL_BG.xml`, scheme operator: Communications
+ * Regulation Commission) that may expose a Cloud Signature Consortium (CSC) API v2.0 endpoint.
+ *
+ * - [providerOid] is the IANA Private Enterprise Number arc (`1.3.6.1.4.1.<PEN>`) under which the
+ *   provider publishes its certificate policies, as observed in its TSL-published CA certificates
+ *   (e.g. BORICA `1.3.6.1.4.1.15862.1.6.1`, InfoNotary `1.3.6.1.4.1.22144.3.1`, StampIT
+ *   `1.3.6.1.4.1.11290.1.2.1`, eDocs `1.3.6.1.4.1.61227.1.1.1`).
+ * - [organizationIdentifier] is the ETSI EN 319 412-1 `organizationIdentifier` (2.5.4.97,
+ *   `NTRBG-<EIK>`) carried in the provider's CA certificate subjects, and [tslVatIdentifier] the
+ *   `TSPTradeName` VAT identifier in `TSL_BG.xml`.
  */
 enum class BgQtspProvider(
     val canonicalName: String,
     val countryCode: String,
     val providerOid: String,
+    val organizationIdentifier: String,
+    val tslVatIdentifier: String,
+    val tslTradeName: String,
     val defaultCscBasePath: String = "/csc/v2",
 ) {
     EVROTRUST(
-        canonicalName = "Evrotrust Technologies AD",
+        canonicalName = "Evrotrust Technologies JSC",
         countryCode = "BG",
-        providerOid = "1.3.6.1.4.1.48414",
+        providerOid = "1.3.6.1.4.1.47272",
+        organizationIdentifier = "NTRBG-203397356",
+        tslVatIdentifier = "VATBG-203397356",
+        tslTradeName = "Evrotrust",
     ),
     B_TRUST_BORICA(
-        canonicalName = "BORICA AD (B-Trust)",
+        canonicalName = "BORICA AD",
         countryCode = "BG",
-        providerOid = "1.3.6.1.4.1.19866",
+        providerOid = "1.3.6.1.4.1.15862",
+        organizationIdentifier = "NTRBG-201230426",
+        tslVatIdentifier = "VATBG-201230426",
+        tslTradeName = "B-Trust",
     ),
     INFONOTARY(
         canonicalName = "InfoNotary PLC",
         countryCode = "BG",
-        providerOid = "1.3.6.1.4.1.24285",
+        providerOid = "1.3.6.1.4.1.22144",
+        organizationIdentifier = "NTRBG-131276827",
+        tslVatIdentifier = "VATBG-131276827",
+        tslTradeName = "InfoNotary PLC",
     ),
     STAMPIT(
-        canonicalName = "Information Services AD (StampIT)",
+        canonicalName = "Information Services JSC",
         countryCode = "BG",
-        providerOid = "1.3.6.1.4.1.18762",
+        providerOid = "1.3.6.1.4.1.11290",
+        organizationIdentifier = "NTRBG-831641791",
+        tslVatIdentifier = "VATBG-831641791",
+        tslTradeName = "StampIT",
     ),
-    EUROTRUST(
-        canonicalName = "Eurotrust Qualified Trust Service",
+    EDOCS_BULGARIA(
+        canonicalName = "eDocs Bulgaria EOOD",
         countryCode = "BG",
-        providerOid = "1.3.6.1.4.1.48414.1",
+        providerOid = "1.3.6.1.4.1.61227",
+        organizationIdentifier = "NTRBG-202970828",
+        tslVatIdentifier = "VATBG-202970828",
+        tslTradeName = "eDocs",
     ),
+}
+
+/**
+ * One trust service taken from an ALREADY signature-verified ETSI TS 119 612 trusted list (for
+ * example the Bulgarian `TSL_BG.xml` reached through the EU LOTL). This module deliberately has no
+ * dependency on the trust-publication service: the caller verifies the list and maps each service
+ * into this neutral snapshot.
+ */
+data class VerifiedTslServiceSnapshot(
+    val tspName: String,
+    val tspTradeNames: List<String>,
+    val serviceTypeIdentifier: String,
+    val serviceStatus: String,
+    val serviceDigitalIdentities: List<X509Certificate>,
+    /**
+     * L11: `ServiceInformationExtensions/AdditionalServiceInformation/URI` values of the service (e.g.
+     * [BgTslQesAnchors.ASI_FOR_ESIGNATURES], `.../ForeSeals`, `.../ForWebSiteAuthentication`).
+     */
+    val additionalServiceInformationUris: List<String> = emptyList(),
+)
+
+/** Derives QES signing-CA trust anchors from verified trusted-list content. */
+object BgTslQesAnchors {
+    const val SERVICE_TYPE_CA_QC: String = "http://uri.etsi.org/TrstSvc/Svctype/CA/QC"
+    const val STATUS_GRANTED: String = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
+
+    /** ETSI TS 119 612 AdditionalServiceInformation: the CA/QC service issues qualified certificates for e-signatures. */
+    const val ASI_FOR_ESIGNATURES: String = "http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/ForeSignatures"
+
+    /** ETSI TS 119 612 AdditionalServiceInformation: qualified certificates for e-seals (never a QES anchor). */
+    const val ASI_FOR_ESEALS: String = "http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/ForeSeals"
+
+    /**
+     * Returns the distinct certificates of every currently `granted` `CA/QC` service whose
+     * AdditionalServiceInformation declares [ASI_FOR_ESIGNATURES] (L11: e-seal-only or unqualified-purpose
+     * services never anchor a QES signing chain), optionally
+     * restricted to [provider] (matched by TSL VAT trade name identifier, trade name or the
+     * certificate subject `organizationIdentifier`). The result is suitable for
+     * [QtspClientConfig.signingCaTrustedRootCerts]. Fails closed (throws) when nothing qualifies.
+     */
+    fun signingCaTrustedRootCerts(
+        services: List<VerifiedTslServiceSnapshot>,
+        provider: BgQtspProvider? = null,
+    ): List<X509Certificate> {
+        val selected = services
+            .filter { it.serviceTypeIdentifier == SERVICE_TYPE_CA_QC && it.serviceStatus == STATUS_GRANTED }
+            .filter { service -> service.additionalServiceInformationUris.any { it.trim() == ASI_FOR_ESIGNATURES } }
+            .filter { provider == null || matchesProvider(it, provider) }
+            .flatMap { it.serviceDigitalIdentities }
+            .filter { it.basicConstraints >= 0 }
+            .distinctBy { it.encoded.toList() }
+        if (selected.isEmpty()) {
+            throw IllegalArgumentException(
+                "verified trusted list has no granted CA/QC ForeSignatures service" + (provider?.let { " for ${it.canonicalName}" } ?: ""),
+            )
+        }
+        return selected
+    }
+
+    private fun matchesProvider(service: VerifiedTslServiceSnapshot, provider: BgQtspProvider): Boolean {
+        val names = service.tspTradeNames.map { it.trim() } + service.tspName.trim()
+        if (provider.tslVatIdentifier in names || provider.tslTradeName in names || provider.canonicalName in names) {
+            return true
+        }
+        return service.serviceDigitalIdentities.any { organizationIdentifierOf(it) == provider.organizationIdentifier }
+    }
+
+    internal fun organizationIdentifierOf(cert: X509Certificate): String? = runCatching {
+        val name = org.bouncycastle.asn1.x500.X500Name.getInstance(cert.subjectX500Principal.encoded)
+        name.getRDNs(ASN1ObjectIdentifier("2.5.4.97")).firstOrNull()?.first?.value?.toString()
+    }.getOrNull()
 }
 
 /**
@@ -111,15 +226,50 @@ enum class BgQtspProvider(
  * Rejects non-HTTPS endpoints, blank tokens, header-injection characters,
  * loopback hosts unless [allowLoopbackTlsForTest] is explicitly enabled,
  * and non-positive timeouts.
+ *
+ * Trust is split into three isolated domains; a root in one domain never anchors another:
+ * - [tlsTrustedRootCerts]: anchors the QTSP HTTPS server certificate (TLS server authentication).
+ * - [signingCaTrustedRootCerts]: anchors the QES signing-certificate chain from `credentials/info`.
+ * - [tsaTrustedRootCerts]: anchors the RFC 3161 TSA signer chain of `signatures/timestamp`.
+ *
+ * mTLS: prefer [mtlsKeyManagersOrNull]; the client then builds its own TLS 1.3 SSLContext from the
+ * client key managers and trust managers derived ONLY from [tlsTrustedRootCerts], so TLS trust is
+ * aligned by construction. A caller-built [mtlsSslContextOrNull] is still accepted, but because the
+ * JDK cannot introspect its trust managers, every response's server certificate chain is
+ * additionally PKIX-validated against [tlsTrustedRootCerts] and refused with
+ * `TRANSPORT_TRUST_MISALIGNED` otherwise. A supplied context MUST be built over the same TLS roots;
+ * otherwise a request (including the bearer token) may reach a server the context trusts before
+ * the response is refused.
+ *
+ * Revocation: [revocationCrls] are checked for every non-anchor certificate of the QES signing and
+ * TSA chains (a verified revocation entry always fails closed). With [requireRevocationEvidence],
+ * every such certificate must be covered by a verified, fresh CRL. With [onlineRevocationChecking],
+ * the JDK PKIX revocation checker runs in hard-fail mode (no SOFT_FAIL).
  */
 data class QtspClientConfig(
     val provider: BgQtspProvider,
     val baseUrl: String,
     val oauthBearerToken: String,
     val mtlsSslContextOrNull: SSLContext? = null,
-    val trustedRootCerts: List<X509Certificate> = emptyList(),
+    val tlsTrustedRootCerts: List<X509Certificate> = emptyList(),
+    val signingCaTrustedRootCerts: List<X509Certificate> = emptyList(),
+    val tsaTrustedRootCerts: List<X509Certificate> = emptyList(),
     val timeout: Duration = Duration.ofSeconds(15),
     val allowLoopbackTlsForTest: Boolean = false,
+    val mtlsKeyManagersOrNull: List<KeyManager>? = null,
+    val revocationCrls: List<X509CRL> = emptyList(),
+    val requireRevocationEvidence: Boolean = false,
+    val onlineRevocationChecking: Boolean = false,
+    /**
+     * When true (default) the QES leaf returned by `credentials/info` must carry the ETSI EN 319
+     * 412-5 `QcCompliance` (0.4.0.1862.1.1) AND `QcSSCD` (0.4.0.1862.1.4, key held in a QSCD)
+     * statements. Only synthetic test fixtures may switch this off.
+     */
+    val requireQualifiedQesLeaf: Boolean = true,
+    /** L12: how long a `credentials/info` chain verification may back `signHash` before it must be repeated. */
+    val verifiedCredentialTtl: Duration = Duration.ofMinutes(15),
+    /** L12: upper bound on cached verified credentials (oldest verification is evicted first). */
+    val maxVerifiedCredentials: Int = 256,
 ) {
     val normalizedEndpointBase: String
 
@@ -145,10 +295,26 @@ data class QtspClientConfig(
         require(oauthBearerToken.none { it.isISOControl() || it.isWhitespace() }) {
             "QTSP oauthBearerToken must not contain whitespace or control characters"
         }
-        require(trustedRootCerts.isNotEmpty()) {
-            "QTSP trustedRootCerts must not be empty (fail-closed PKIX root anchoring required)"
+        require(tlsTrustedRootCerts.isNotEmpty()) {
+            "QTSP tlsTrustedRootCerts must not be empty (fail-closed TLS server anchoring required)"
+        }
+        require(signingCaTrustedRootCerts.isNotEmpty()) {
+            "QTSP signingCaTrustedRootCerts must not be empty (fail-closed PKIX root anchoring required)"
+        }
+        require(tsaTrustedRootCerts.isNotEmpty()) {
+            "QTSP tsaTrustedRootCerts must not be empty (fail-closed TSA root anchoring required)"
+        }
+        require(mtlsSslContextOrNull == null || mtlsKeyManagersOrNull == null) {
+            "Configure either mtlsKeyManagersOrNull or mtlsSslContextOrNull, not both"
+        }
+        require(mtlsKeyManagersOrNull == null || mtlsKeyManagersOrNull.isNotEmpty()) {
+            "mtlsKeyManagersOrNull must not be empty when set"
         }
         require(!timeout.isZero && !timeout.isNegative) { "QTSP timeout must be positive" }
+        require(!verifiedCredentialTtl.isZero && !verifiedCredentialTtl.isNegative && verifiedCredentialTtl <= Duration.ofHours(24)) {
+            "QTSP verifiedCredentialTtl must be positive and at most 24h"
+        }
+        require(maxVerifiedCredentials in 1..100_000) { "QTSP maxVerifiedCredentials must be between 1 and 100000" }
 
         val trimmedBase = baseUrl.trim().trimEnd('/')
         val basePath = provider.defaultCscBasePath.trimEnd('/')
@@ -161,8 +327,12 @@ data class QtspClientConfig(
 
     override fun toString(): String =
         "QtspClientConfig(provider=$provider, baseUrl='$baseUrl', oauthBearerToken=[REDACTED], " +
-            "mtlsConfigured=${mtlsSslContextOrNull != null}, trustedRootCertsCount=${trustedRootCerts.size}, " +
-            "timeout=$timeout, allowLoopbackTlsForTest=$allowLoopbackTlsForTest)"
+            "mtlsConfigured=${mtlsSslContextOrNull != null || mtlsKeyManagersOrNull != null}, " +
+            "tlsRoots=${tlsTrustedRootCerts.size}, signingCaRoots=${signingCaTrustedRootCerts.size}, " +
+            "tsaRoots=${tsaTrustedRootCerts.size}, crls=${revocationCrls.size}, " +
+            "requireRevocationEvidence=$requireRevocationEvidence, onlineRevocationChecking=$onlineRevocationChecking, " +
+            "requireQualifiedQesLeaf=$requireQualifiedQesLeaf, verifiedCredentialTtl=$verifiedCredentialTtl, " +
+            "maxVerifiedCredentials=$maxVerifiedCredentials, timeout=$timeout, allowLoopbackTlsForTest=$allowLoopbackTlsForTest)"
 
     companion object {
         internal fun validateQtspHost(
@@ -269,13 +439,18 @@ data class CscCredentialInfo(
 
 /**
  * Signature Activation Data (SAD) authorization returned by `POST /csc/v2/credentials/authorize`.
+ *
+ * Deliberately NOT a data class: a `copy()` would create a fresh, unconsumed instance and defeat
+ * the single-use consumption guard.
  */
-data class CscSadAuthorization(
+class CscSadAuthorization(
     val sad: String,
     val expiresIn: Int,
     val issuedAt: Instant = Instant.now(),
     val boundCredentialId: String? = null,
     val boundHashesBase64: List<String>? = null,
+    /** CSC v2.0 `hashAlgorithmOID` the SAD was authorized for; signHash must use the same OID. */
+    val boundHashAlgorithmOid: String? = null,
 ) {
     val expiresAt: Instant = issuedAt.plusSeconds(expiresIn.toLong())
     private val consumed = AtomicBoolean(false)
@@ -287,7 +462,7 @@ data class CscSadAuthorization(
     override fun toString(): String =
         "CscSadAuthorization(sad=[REDACTED], expiresIn=$expiresIn, issuedAt=$issuedAt, " +
             "expiresAt=$expiresAt, boundCredentialId=$boundCredentialId, " +
-            "boundHashesCount=${boundHashesBase64?.size ?: 0})"
+            "boundHashesCount=${boundHashesBase64?.size ?: 0}, boundHashAlgorithmOid=$boundHashAlgorithmOid)"
 }
 
 /**
@@ -300,6 +475,9 @@ class CscV2QtspClient(
     private val clock: () -> Instant = { Instant.now() },
     private val bearerTokenSupplier: (() -> String)? = null,
 ) : AutoCloseable {
+    private class VerifiedCredential(val leaf: X509Certificate, val scal: String, val verifiedAt: Instant)
+
+    private val verifiedCredentials = ConcurrentHashMap<String, VerifiedCredential>()
     private val sslContext: SSLContext = buildSslContext(config)
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .sslContext(sslContext)
@@ -452,13 +630,24 @@ class CscV2QtspClient(
         }
 
         if (parsedCerts.isNotEmpty()) {
-            verifyCertificateChain(parsedCerts, config.trustedRootCerts)
+            verifyCertificateChain(parsedCerts, config.signingCaTrustedRootCerts)
             validateLeafCertificateKeyStrength(parsedCerts.first(), keyLength)
         }
 
         val authObj = responseObj["auth"] as? Map<*, *>
         val authMode = authObj?.get("mode") as? String ?: responseObj["authMode"] as? String
         val scal = responseObj["SCAL"] as? String
+        // QES requires Sole Control Assurance Level 2 (hash-bound SAD); CSC defaults an absent SCAL to "1".
+        if (scal != "2") {
+            verifiedCredentials.remove(credentialId)
+            throw CscV2Exception(
+                code = "SCAL2_REQUIRED",
+                message = "QES credential '$credentialId' must declare SCAL=2 (got '${scal ?: "absent (=1)"}')",
+            )
+        }
+        if (parsedCerts.isNotEmpty()) {
+            rememberVerifiedCredential(credentialId, VerifiedCredential(parsedCerts.first(), scal, clock()))
+        }
 
         return CscCredentialInfo(
             credentialId = credentialId,
@@ -473,7 +662,10 @@ class CscV2QtspClient(
     }
 
     /**
-     * `POST /csc/v2/credentials/authorize`
+     * `POST /csc/v2/credentials/authorize` (CSC API v2.0): sends `credentialID`, `numSignatures`,
+     * `hashes`, `hashAlgorithmOID` (inferred from the digest length when [hashAlgorithmOid] is
+     * null) and the explicit authentication data as `authData: [{"id":"PIN"|"OTP","value":...}]`
+     * (the v1 top-level `PIN`/`OTP` members are not sent).
      */
     fun authorize(
         credentialId: String,
@@ -482,6 +674,7 @@ class CscV2QtspClient(
         pinOrNull: String? = null,
         otpOrNull: String? = null,
         description: String = "BG Open Wallet Qualified Electronic Signature",
+        hashAlgorithmOid: String? = null,
     ): CscSadAuthorization {
         if (credentialId.isBlank()) {
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "credentialId must not be blank")
@@ -499,18 +692,36 @@ class CscV2QtspClient(
             throw CscV2Exception(code = "INVALID_ARGUMENT", message = "hashes must not contain empty byte arrays")
         }
 
+        val hashOid = hashAlgorithmOid ?: when (hashes.first().size) {
+            32 -> OID_SHA256
+            48 -> OID_SHA384
+            64 -> OID_SHA512
+            else -> throw CscV2Exception(
+                code = "INVALID_HASH_LENGTH",
+                message = "cannot infer hashAlgorithmOID from a ${hashes.first().size}-byte digest",
+            )
+        }
+        val expectedHashBytes = expectedHashLengthForOid(hashOid)
+        if (hashes.any { it.size != expectedHashBytes }) {
+            throw CscV2Exception(
+                code = "INVALID_HASH_LENGTH",
+                message = "every hash must be $expectedHashBytes bytes for hashAlgorithmOID $hashOid",
+            )
+        }
         val encodedHashes = hashes.map { Base64.getEncoder().encodeToString(it) }
         val payload = linkedMapOf<String, Any>(
             "credentialID" to credentialId,
             "numSignatures" to numSignatures,
             "hashes" to encodedHashes,
+            "hashAlgorithmOID" to hashOid,
             "description" to description,
         )
-        if (!pinOrNull.isNullOrBlank()) {
-            payload["PIN"] = pinOrNull
+        val authData = buildList {
+            if (!pinOrNull.isNullOrBlank()) add(linkedMapOf("id" to "PIN", "value" to pinOrNull))
+            if (!otpOrNull.isNullOrBlank()) add(linkedMapOf("id" to "OTP", "value" to otpOrNull))
         }
-        if (!otpOrNull.isNullOrBlank()) {
-            payload["OTP"] = otpOrNull
+        if (authData.isNotEmpty()) {
+            payload["authData"] = authData
         }
 
         val responseObj = postJson("/credentials/authorize", payload)
@@ -546,6 +757,7 @@ class CscV2QtspClient(
             issuedAt = clock(),
             boundCredentialId = credentialId,
             boundHashesBase64 = encodedHashes,
+            boundHashAlgorithmOid = hashOid,
         )
     }
 
@@ -567,23 +779,37 @@ class CscV2QtspClient(
                 message = "SAD authorization expired at ${authorization.expiresAt}",
             )
         }
-        authorization.boundCredentialId?.let { boundCred ->
-            if (boundCred != credentialId) {
+        // SCAL2: the SAD must be bound to exactly this credential and these hashes.
+        val boundCred = authorization.boundCredentialId
+        val boundHashes = authorization.boundHashesBase64
+        if (boundCred == null || boundHashes == null) {
+            throw CscV2Exception(
+                code = "SCAL2_BINDING_REQUIRED",
+                message = "SCAL2 signHash requires a SAD bound to a credentialId and hash list",
+            )
+        }
+        if (boundCred != credentialId) {
+            throw CscV2Exception(
+                code = "SAD_BINDING_MISMATCH",
+                message = "SAD authorization is bound to a different credentialId",
+            )
+        }
+        val actualHashes = hashes.map { Base64.getEncoder().encodeToString(it) }
+        if (actualHashes != boundHashes) {
+            throw CscV2Exception(
+                code = "SAD_BINDING_MISMATCH",
+                message = "SAD authorization hashes do not match signHash request hashes",
+            )
+        }
+        authorization.boundHashAlgorithmOid?.let { bound ->
+            if (bound != hashAlgoOid) {
                 throw CscV2Exception(
                     code = "SAD_BINDING_MISMATCH",
-                    message = "SAD authorization is bound to a different credentialId",
+                    message = "SAD authorization was issued for hashAlgorithmOID $bound, not $hashAlgoOid",
                 )
             }
         }
-        authorization.boundHashesBase64?.let { boundHashes ->
-            val actualHashes = hashes.map { Base64.getEncoder().encodeToString(it) }
-            if (actualHashes != boundHashes) {
-                throw CscV2Exception(
-                    code = "SAD_BINDING_MISMATCH",
-                    message = "SAD authorization hashes do not match signHash request hashes",
-                )
-            }
-        }
+        requireVerifiedScal2Credential(credentialId)
         if (!authorization.consumeOnce()) {
             throw CscV2Exception(
                 code = "SAD_ALREADY_CONSUMED",
@@ -600,10 +826,64 @@ class CscV2QtspClient(
         )
     }
 
+    private fun requireVerifiedScal2Credential(credentialId: String): VerifiedCredential {
+        val verified = verifiedCredentials[credentialId]
+            ?: throw CscV2Exception(
+                code = "CREDENTIAL_NOT_VERIFIED",
+                message = "credentialInfo(certificates=single|chain) must verify credential '$credentialId' before signHash",
+            )
+        val now = clock()
+        // L12: a cached verification is bounded in time and never outlives the leaf's validity period.
+        if (!now.isBefore(verified.verifiedAt.plus(config.verifiedCredentialTtl)) || now.isBefore(verified.verifiedAt)) {
+            verifiedCredentials.remove(credentialId, verified)
+            throw CscV2Exception(
+                code = "CREDENTIAL_NOT_VERIFIED",
+                message = "Verification of credential '$credentialId' is older than ${config.verifiedCredentialTtl}; call credentialInfo again",
+            )
+        }
+        try {
+            verified.leaf.checkValidity(Date.from(now))
+        } catch (failure: java.security.cert.CertificateException) {
+            verifiedCredentials.remove(credentialId, verified)
+            throw CscV2Exception(
+                code = "CERTIFICATE_NOT_VALID",
+                message = "QES credential '$credentialId' leaf certificate is not within its validity period",
+                cause = failure,
+            )
+        }
+        if (verified.scal != "2") {
+            throw CscV2Exception(code = "SCAL2_REQUIRED", message = "QES credential '$credentialId' is not SCAL2")
+        }
+        return verified
+    }
+
+    /** L12: inserts [entry], first dropping stale entries and then the oldest ones beyond the size bound. */
+    private fun rememberVerifiedCredential(credentialId: String, entry: VerifiedCredential) {
+        synchronized(verifiedCredentials) {
+            val now = entry.verifiedAt
+            verifiedCredentials.entries.removeIf { (_, cached) ->
+                !now.isBefore(cached.verifiedAt.plus(config.verifiedCredentialTtl)) ||
+                    runCatching { cached.leaf.checkValidity(Date.from(now)) }.isFailure
+            }
+            verifiedCredentials.remove(credentialId)
+            while (verifiedCredentials.size >= config.maxVerifiedCredentials) {
+                val oldest = verifiedCredentials.entries.minByOrNull { it.value.verifiedAt } ?: break
+                verifiedCredentials.remove(oldest.key, oldest.value)
+            }
+            verifiedCredentials[credentialId] = entry
+        }
+    }
+
+    /** Number of cached credential verifications (test visibility for the L12 bound). */
+    internal fun verifiedCredentialCount(): Int = verifiedCredentials.size
+
     /**
-     * `POST /csc/v2/signatures/signHash`
+     * Raw-SAD `POST /csc/v2/signatures/signHash`. Internal: it bypasses the single-use, expiry and
+     * credential/hash binding enforcement of [CscSadAuthorization]; external callers must use the
+     * authorization overload. Returned signatures are still verified locally against the verified
+     * credential leaf certificate.
      */
-    fun signHash(
+    internal fun signHash(
         credentialId: String,
         sad: String,
         hashes: List<ByteArray>,
@@ -632,12 +912,20 @@ class CscV2QtspClient(
         if (signAlgoOid !in APPROVED_QES_SIGN_ALGO_OIDS) {
             throw CscV2Exception(code = "UNSUPPORTED_SIGN_ALGORITHM", message = "Unsupported signAlgo OID '$signAlgoOid'")
         }
+        SIGN_ALGO_HASH_OIDS[signAlgoOid]?.let { requiredHash ->
+            if (requiredHash != hashAlgoOid) {
+                throw CscV2Exception(
+                    code = "SIGN_ALGORITHM_HASH_MISMATCH",
+                    message = "signAlgo $signAlgoOid requires hashAlgo $requiredHash, got $hashAlgoOid",
+                )
+            }
+        }
 
         val payload = linkedMapOf<String, Any>(
             "credentialID" to credentialId,
             "SAD" to sad,
             "hashes" to hashes.map { Base64.getEncoder().encodeToString(it) },
-            "hashAlgo" to hashAlgoOid,
+            "hashAlgorithmOID" to hashAlgoOid,
             "signAlgo" to signAlgoOid,
         )
         if (!signAlgoParamsOrNull.isNullOrBlank()) {
@@ -652,12 +940,108 @@ class CscV2QtspClient(
                 message = "Expected ${hashes.size} signatures from QTSP, got ${encodedSigs.size}",
             )
         }
-        return encodedSigs.mapIndexed { idx, b64 ->
+        val signatures = encodedSigs.mapIndexed { idx, b64 ->
             if (b64.isBlank()) {
                 throw CscV2Exception(code = "EMPTY_SIGNATURE", message = "Signature at index $idx is blank")
             }
             decodeBase64Strict(b64, "signatures[$idx]")
         }
+        // L6: never return a QTSP signature that does not verify under the credential's verified leaf.
+        val leaf = requireVerifiedScal2Credential(credentialId).leaf
+        for ((idx, signature) in signatures.withIndex()) {
+            verifyReturnedSignature(leaf, hashes[idx], signature, hashAlgoOid, signAlgoOid, signAlgoParamsOrNull, idx)
+        }
+        return signatures
+    }
+
+    private fun verifyReturnedSignature(
+        leaf: X509Certificate,
+        hash: ByteArray,
+        signature: ByteArray,
+        hashAlgoOid: String,
+        signAlgoOid: String,
+        signAlgoParamsOrNull: String?,
+        index: Int,
+    ) {
+        val expectedHashForAlgo = SIGN_ALGO_HASH_OIDS[signAlgoOid]
+        if (expectedHashForAlgo != null && expectedHashForAlgo != hashAlgoOid) {
+            throw CscV2Exception(
+                code = "SIGN_ALGORITHM_HASH_MISMATCH",
+                message = "signAlgo $signAlgoOid requires hashAlgo $expectedHashForAlgo, got $hashAlgoOid",
+            )
+        }
+        val publicKey = leaf.publicKey
+        val valid = try {
+            when (signAlgoOid) {
+                in EC_SIGN_ALGO_OIDS -> {
+                    if (publicKey !is ECPublicKey) throw keyMismatch(signAlgoOid)
+                    Signature.getInstance("NONEwithECDSA").run {
+                        initVerify(publicKey)
+                        update(hash)
+                        verify(signature)
+                    }
+                }
+                OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512 -> {
+                    if (publicKey !is RSAPublicKey) throw keyMismatch(signAlgoOid)
+                    val digestInfo = DigestInfo(
+                        AlgorithmIdentifier(ASN1ObjectIdentifier(hashAlgoOid), DERNull.INSTANCE),
+                        hash,
+                    ).encoded
+                    Signature.getInstance("NONEwithRSA").run {
+                        initVerify(publicKey)
+                        update(digestInfo)
+                        verify(signature)
+                    }
+                }
+                OID_RSASSA_PSS -> {
+                    if (publicKey !is RSAPublicKey) throw keyMismatch(signAlgoOid)
+                    val spec = pssSpecFromSignAlgoParams(signAlgoParamsOrNull, hashAlgoOid)
+                    Signature.getInstance("NONEWITHRSAPSS", BC_PROVIDER).run {
+                        setParameter(spec)
+                        initVerify(publicKey)
+                        update(hash)
+                        verify(signature)
+                    }
+                }
+                else -> throw CscV2Exception(
+                    code = "UNSUPPORTED_SIGN_ALGORITHM",
+                    message = "Cannot locally verify signAlgo '$signAlgoOid'",
+                )
+            }
+        } catch (ex: CscV2Exception) {
+            throw ex
+        } catch (ex: Exception) {
+            throw CscV2Exception(
+                code = "SIGNATURE_VERIFICATION_FAILED",
+                message = "QTSP signature[$index] could not be verified: ${ex.message}",
+                cause = ex,
+            )
+        }
+        if (!valid) {
+            throw CscV2Exception(
+                code = "SIGNATURE_VERIFICATION_FAILED",
+                message = "QTSP signature[$index] does not verify under the credential leaf certificate",
+            )
+        }
+    }
+
+    private fun keyMismatch(signAlgoOid: String): CscV2Exception = CscV2Exception(
+        code = "SIGN_ALGORITHM_KEY_MISMATCH",
+        message = "signAlgo $signAlgoOid does not match the credential leaf public key type",
+    )
+
+    private fun pssSpecFromSignAlgoParams(rawParams: String?, hashAlgoOid: String): PSSParameterSpec {
+        if (rawParams.isNullOrBlank()) {
+            throw CscV2Exception(
+                code = "UNSUPPORTED_SIGN_ALGORITHM",
+                message = "RSASSA-PSS signHash requires signAlgoParams for local verification",
+            )
+        }
+        val der = decodeBase64Strict(rawParams, "signAlgoParams")
+        validateCmsRsaSsaPssParams(der, hashAlgoOid)
+        val params = RSASSAPSSparams.getInstance(ASN1Primitive.fromByteArray(der))
+        val hashName = JCA_HASH_NAMES.getValue(hashAlgoOid)
+        return PSSParameterSpec(hashName, "MGF1", MGF1ParameterSpec(hashName), params.saltLength.intValueExact(), 1)
     }
 
     /**
@@ -724,8 +1108,18 @@ class CscV2QtspClient(
             .build()
 
         val response = try {
-            httpClient.send(request, boundedQtspBodyHandler(MAX_RESPONSE_BYTES))
+            sendWithTotalDeadline(httpClient, request, config.timeout) { deadline ->
+                boundedQtspBodyHandler(MAX_RESPONSE_BYTES, deadline)
+            }
         } catch (ex: Exception) {
+            val timedOut = findQtspCause<HttpTimeoutException>(ex)
+            if (timedOut != null) {
+                throw CscV2Exception(
+                    code = "TRANSPORT_TIMEOUT",
+                    message = "CSC v2 HTTPS call to $path exceeded total deadline ${config.timeout}",
+                    cause = timedOut,
+                )
+            }
             val oversized = findQtspCause<QtspResponseTooLargeException>(ex)
             if (oversized != null) {
                 throw CscV2Exception(
@@ -748,6 +1142,7 @@ class CscV2QtspClient(
                 message = "QTSP server negotiated non-TLSv1.3 protocol: $negotiatedProtocol",
             )
         }
+        verifyTlsPeerAlignment(response)
 
         val responseBody = response.body().decodeToString()
         val parsed = if (responseBody.isNotBlank()) {
@@ -803,6 +1198,40 @@ class CscV2QtspClient(
         return parsed
     }
 
+    /**
+     * M4: the server certificate chain of every response must anchor in [QtspClientConfig.tlsTrustedRootCerts],
+     * independent of which SSLContext performed the handshake.
+     */
+    private fun verifyTlsPeerAlignment(response: HttpResponse<*>) {
+        val peerChain = try {
+            response.sslSession().orElse(null)?.peerCertificates?.map { it as X509Certificate }.orEmpty()
+        } catch (ex: Exception) {
+            emptyList()
+        }
+        if (peerChain.isEmpty()) {
+            throw CscV2Exception(
+                code = "TRANSPORT_TRUST_MISALIGNED",
+                message = "QTSP TLS session exposes no server certificate chain",
+            )
+        }
+        try {
+            validatePkixChain(
+                leaf = peerChain.first(),
+                intermediates = peerChain.drop(1),
+                trustedRoots = config.tlsTrustedRootCerts,
+                validationDate = Date.from(clock()),
+                errorCode = "TRANSPORT_TRUST_MISALIGNED",
+                label = "QTSP TLS server",
+            )
+        } catch (ex: CscV2Exception) {
+            throw CscV2Exception(
+                code = "TRANSPORT_TRUST_MISALIGNED",
+                message = "QTSP TLS server certificate does not anchor in tlsTrustedRootCerts: ${ex.message}",
+                cause = ex,
+            )
+        }
+    }
+
     private fun extractSignAlgorithms(responseObj: Map<String, Any?>): List<String> {
         val nested = responseObj["signAlgorithms"] as? Map<*, *>
         if (nested != null) {
@@ -855,7 +1284,7 @@ class CscV2QtspClient(
         if (trustedRoots.isEmpty()) {
             throw CscV2Exception(
                 code = "UNTRUSTED_CERTIFICATE_CHAIN",
-                message = "QTSP trustedRootCerts must not be empty",
+                message = "QTSP signingCaTrustedRootCerts must not be empty",
             )
         }
         val leaf = chain.first()
@@ -872,6 +1301,24 @@ class CscV2QtspClient(
                 message = "QES leaf certificate must assert contentCommitment/nonRepudiation KeyUsage without CA bits",
             )
         }
+        if (config.requireQualifiedQesLeaf) {
+            val statements = qcStatements(leaf)
+            if (OID_QC_COMPLIANCE !in statements || OID_QC_SSCD !in statements) {
+                throw CscV2Exception(
+                    code = "NOT_QUALIFIED_CERTIFICATE",
+                    message = "QES leaf certificate must carry QcCompliance and QcSSCD (QSCD) qcStatements",
+                )
+            }
+            // L11: ETSI EN 319 412-5 QcType must be id-etsi-qct-esign only; an e-seal or web certificate (or one
+            // without a QcType) is not a qualified certificate for electronic signatures.
+            val qcTypes = qcTypeIds(statements[OID_QC_TYPE])
+            if (qcTypes == null || OID_QCT_ESIGN !in qcTypes || OID_QCT_ESEAL in qcTypes || OID_QCT_WEB in qcTypes) {
+                throw CscV2Exception(
+                    code = "NOT_QUALIFIED_CERTIFICATE",
+                    message = "QES leaf certificate must carry QcType id-etsi-qct-esign (not e-seal / web)",
+                )
+            }
+        }
         validatePkixChain(
             leaf = leaf,
             intermediates = chain.drop(1),
@@ -879,7 +1326,42 @@ class CscV2QtspClient(
             validationDate = Date.from(clock()),
             errorCode = "UNTRUSTED_CERTIFICATE_CHAIN",
             label = "QTSP credential",
+            checkRevocation = true,
         )
+    }
+
+    /** statementId -> statementInfo (null when absent); a duplicated statementId is malformed. */
+    private fun qcStatements(cert: X509Certificate): Map<String, org.bouncycastle.asn1.ASN1Encodable?> {
+        val raw = cert.getExtensionValue(Extension.qCStatements.id) ?: return emptyMap()
+        return try {
+            val sequence = org.bouncycastle.asn1.ASN1Sequence.getInstance(
+                org.bouncycastle.asn1.ASN1OctetString.getInstance(raw).octets,
+            )
+            val result = LinkedHashMap<String, org.bouncycastle.asn1.ASN1Encodable?>()
+            for (element in sequence) {
+                val statement = org.bouncycastle.asn1.x509.qualified.QCStatement.getInstance(element)
+                require(!result.containsKey(statement.statementId.id)) { "duplicate qcStatement" }
+                result[statement.statementId.id] = statement.statementInfo
+            }
+            result
+        } catch (failure: Exception) {
+            throw CscV2Exception(
+                code = "INVALID_CERTIFICATE_PROFILE",
+                message = "QES leaf certificate has a malformed qcStatements extension",
+                cause = failure,
+            )
+        }
+    }
+
+    /** QcType statementInfo (`SEQUENCE OF OBJECT IDENTIFIER`) as OIDs; null when absent, empty or malformed. */
+    private fun qcTypeIds(statementInfo: org.bouncycastle.asn1.ASN1Encodable?): Set<String>? {
+        if (statementInfo == null) return null
+        return try {
+            val ids = org.bouncycastle.asn1.ASN1Sequence.getInstance(statementInfo).map { ASN1ObjectIdentifier.getInstance(it).id }
+            ids.toSet().takeIf { it.isNotEmpty() && it.size == ids.size }
+        } catch (ignored: Exception) {
+            null
+        }
     }
 
     private fun validatePkixChain(
@@ -889,6 +1371,7 @@ class CscV2QtspClient(
         validationDate: Date,
         errorCode: String,
         label: String,
+        checkRevocation: Boolean = false,
     ) {
         if (trustedRoots.isEmpty()) {
             throw CscV2Exception(code = errorCode, message = "$label trustedRootCerts must not be empty")
@@ -937,12 +1420,28 @@ class CscV2QtspClient(
                 date = validationDate
                 addCertStore(certStore)
             }
-            val builtPath = CertPathBuilder.getInstance("PKIX").build(builderParams).certPath
+            val built = CertPathBuilder.getInstance("PKIX").build(builderParams) as PKIXCertPathBuilderResult
+            val builtPath = built.certPath
+            val validator = CertPathValidator.getInstance("PKIX")
             val pkixParams = PKIXParameters(trustAnchors).apply {
                 isRevocationEnabled = false
                 date = validationDate
+                if (checkRevocation && config.revocationCrls.isNotEmpty()) {
+                    addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(config.revocationCrls)))
+                }
+                if (checkRevocation && config.onlineRevocationChecking) {
+                    // Hard-fail: no SOFT_FAIL option, so unavailable OCSP/CRL status fails validation closed.
+                    val checker = validator.revocationChecker as PKIXRevocationChecker
+                    checker.options = emptySet()
+                    addCertPathChecker(checker)
+                }
             }
-            CertPathValidator.getInstance("PKIX").validate(builtPath, pkixParams)
+            validator.validate(builtPath, pkixParams)
+            if (checkRevocation) {
+                checkSuppliedRevocation(built, validationDate.toInstant(), label)
+            }
+        } catch (ex: CscV2Exception) {
+            throw ex
         } catch (ex: Exception) {
             throw CscV2Exception(
                 code = errorCode,
@@ -951,6 +1450,85 @@ class CscV2QtspClient(
             )
         }
     }
+
+    /**
+     * M1: checks every non-anchor certificate of a validated path against [QtspClientConfig.revocationCrls]
+     * whose signature verifies under the issuer key. A revoked certificate always fails closed; with
+     * `requireRevocationEvidence` each certificate must also be covered by a verified, fresh CRL.
+     */
+    private fun checkSuppliedRevocation(result: PKIXCertPathBuilderResult, now: Instant, label: String) {
+        val crls = config.revocationCrls
+        if (crls.isEmpty() && !config.requireRevocationEvidence) return
+        val certs = result.certPath.certificates.map { it as X509Certificate }
+        val anchor = result.trustAnchor
+        for ((index, cert) in certs.withIndex()) {
+            val issuer: X509Certificate? = certs.getOrNull(index + 1) ?: anchor.trustedCert
+            val issuerKey = issuer?.publicKey ?: anchor.caPublicKey
+            val issuerPrincipal = issuer?.subjectX500Principal ?: anchor.ca
+            var covered = false
+            for (crl in crls) {
+                if (crl.issuerX500Principal != issuerPrincipal || cert.issuerX500Principal != issuerPrincipal) continue
+                if (runCatching { crl.verify(issuerKey) }.isFailure) continue
+                if (crl.isRevoked(cert)) {
+                    throw CscV2Exception(
+                        code = "CERTIFICATE_REVOKED",
+                        message = "$label certificate ${cert.subjectX500Principal} serial=${cert.serialNumber.toString(16)} is revoked",
+                    )
+                }
+                val issuerMayIssueCrl = issuer?.keyUsage?.let { it.size > 6 && it[6] } ?: true
+                val nextUpdate = crl.nextUpdate?.toInstant()
+                val fresh = !crl.thisUpdate.toInstant().isAfter(now.plus(MAX_CRL_CLOCK_SKEW)) &&
+                    nextUpdate != null && now.isBefore(nextUpdate)
+                if (fresh && issuerMayIssueCrl && crlScopeCovers(crl, cert)) covered = true
+            }
+            if (config.requireRevocationEvidence && !covered) {
+                throw CscV2Exception(
+                    code = "REVOCATION_STATUS_UNAVAILABLE",
+                    message = "$label certificate ${cert.subjectX500Principal} has no verified fresh CRL coverage at $now",
+                )
+            }
+        }
+    }
+
+    /**
+     * A-M4: a complete (non-delta, non-indirect, all-reasons) CRL whose scope includes [cert]. The
+     * only accepted critical extension is `IssuingDistributionPoint` (2.5.29.28), which qualified
+     * CAs routinely mark critical (RFC 5280 §5.2.5); its scope flags and distribution point must
+     * match the certificate.
+     */
+    private fun crlScopeCovers(crl: X509CRL, cert: X509Certificate): Boolean {
+        val idpOid = Extension.issuingDistributionPoint.id
+        if (crl.criticalExtensionOIDs.orEmpty().any { it != idpOid }) return false
+        if (crl.getExtensionValue(Extension.deltaCRLIndicator.id) != null) return false
+        val rawIdp = crl.getExtensionValue(idpOid) ?: return true
+        val idp = runCatching {
+            org.bouncycastle.asn1.x509.IssuingDistributionPoint.getInstance(
+                org.bouncycastle.asn1.ASN1OctetString.getInstance(rawIdp).octets,
+            )
+        }.getOrNull() ?: return false
+        val isCa = cert.basicConstraints >= 0
+        if (idp.onlyContainsUserCerts() && isCa) return false
+        if (idp.onlyContainsCACerts() && !isCa) return false
+        if (idp.onlyContainsAttributeCerts() || idp.isIndirectCRL || idp.onlySomeReasons != null) return false
+        val idpName = idp.distributionPoint ?: return true
+        if (idpName.type != org.bouncycastle.asn1.x509.DistributionPointName.FULL_NAME) return false
+        val idpUris = generalNameUris(org.bouncycastle.asn1.x509.GeneralNames.getInstance(idpName.name))
+        val rawCdp = cert.getExtensionValue(Extension.cRLDistributionPoints.id) ?: return false
+        val certUris = runCatching {
+            org.bouncycastle.asn1.x509.CRLDistPoint.getInstance(
+                org.bouncycastle.asn1.ASN1OctetString.getInstance(rawCdp).octets,
+            ).distributionPoints
+                .mapNotNull { it.distributionPoint }
+                .filter { it.type == org.bouncycastle.asn1.x509.DistributionPointName.FULL_NAME }
+                .flatMap { generalNameUris(org.bouncycastle.asn1.x509.GeneralNames.getInstance(it.name)) }
+        }.getOrDefault(emptyList())
+        return idpUris.isNotEmpty() && certUris.any { it in idpUris }
+    }
+
+    private fun generalNameUris(names: org.bouncycastle.asn1.x509.GeneralNames): Set<String> = names.names
+        .filter { it.tagNo == org.bouncycastle.asn1.x509.GeneralName.uniformResourceIdentifier }
+        .map { it.name.toString() }
+        .toSet()
 
     private fun verifyRfc3161TimeStampToken(
         derBytes: ByteArray,
@@ -1082,10 +1660,11 @@ class CscV2QtspClient(
             validatePkixChain(
                 leaf = tsaCert,
                 intermediates = otherCerts,
-                trustedRoots = config.trustedRootCerts,
+                trustedRoots = config.tsaTrustedRootCerts,
                 validationDate = nowDate,
                 errorCode = "INVALID_TIMESTAMP_SIGNER",
                 label = "RFC 3161 TSA",
+                checkRevocation = true,
             )
             try {
                 tsaCert.checkValidity(genTime)
@@ -1325,6 +1904,12 @@ class CscV2QtspClient(
     }
 
     companion object {
+        const val OID_QC_COMPLIANCE: String = "0.4.0.1862.1.1"
+        const val OID_QC_SSCD: String = "0.4.0.1862.1.4"
+        const val OID_QC_TYPE: String = "0.4.0.1862.1.6"
+        const val OID_QCT_ESIGN: String = "0.4.0.1862.1.6.1"
+        const val OID_QCT_ESEAL: String = "0.4.0.1862.1.6.2"
+        const val OID_QCT_WEB: String = "0.4.0.1862.1.6.3"
         const val OID_SHA256: String = "2.16.840.1.101.3.4.2.1"
         const val OID_SHA384: String = "2.16.840.1.101.3.4.2.2"
         const val OID_SHA512: String = "2.16.840.1.101.3.4.2.3"
@@ -1347,6 +1932,20 @@ class CscV2QtspClient(
         private val ALLOWED_CERT_MODES = setOf("none", "single", "chain")
         private val EC_SIGN_ALGO_OIDS = setOf(OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512)
         private val RSA_SIGN_ALGO_OIDS = setOf(OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512, OID_RSASSA_PSS)
+        private val SIGN_ALGO_HASH_OIDS: Map<String, String> = mapOf(
+            OID_ECDSA_SHA256 to OID_SHA256,
+            OID_ECDSA_SHA384 to OID_SHA384,
+            OID_ECDSA_SHA512 to OID_SHA512,
+            OID_RSA_SHA256 to OID_SHA256,
+            OID_RSA_SHA384 to OID_SHA384,
+            OID_RSA_SHA512 to OID_SHA512,
+        )
+        private val JCA_HASH_NAMES: Map<String, String> = mapOf(
+            OID_SHA256 to "SHA-256",
+            OID_SHA384 to "SHA-384",
+            OID_SHA512 to "SHA-512",
+        )
+        private val MAX_CRL_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
 
         private val NIST_P256_SPEC: ECParameterSpec = loadQtspEcCurve("secp256r1")
         private val NIST_P384_SPEC: ECParameterSpec = loadQtspEcCurve("secp384r1")
@@ -1377,7 +1976,39 @@ class CscV2QtspClient(
             return null
         }
 
-        private fun boundedQtspBodyHandler(maxBytes: Int): HttpResponse.BodyHandler<ByteArray> =
+        /**
+         * H1: sends with a hard total deadline covering connect, headers AND the full body
+         * (`HttpRequest.timeout` stops applying once headers arrive). On expiry the exchange is
+         * cancelled and an [HttpTimeoutException] is thrown.
+         */
+        private fun <T> sendWithTotalDeadline(
+            client: HttpClient,
+            request: HttpRequest,
+            totalTimeout: Duration,
+            handlerFactory: (deadlineNanos: Long) -> HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> {
+            val deadlineNanos = System.nanoTime() + totalTimeout.toNanos()
+            val future = client.sendAsync(request, handlerFactory(deadlineNanos))
+            try {
+                return future.get(totalTimeout.toMillis().coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                future.cancel(true)
+                throw HttpTimeoutException("QTSP HTTP exchange exceeded total deadline of $totalTimeout")
+            } catch (ex: InterruptedException) {
+                future.cancel(true)
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException("QTSP HTTP exchange interrupted").apply { initCause(ex) }
+            } catch (ex: CancellationException) {
+                throw IOException("QTSP HTTP exchange cancelled", ex)
+            } catch (ex: ExecutionException) {
+                future.cancel(true)
+                val cause = ex.cause ?: ex
+                if (cause is IOException) throw cause
+                throw IOException(cause.message ?: "QTSP HTTP exchange failed", cause)
+            }
+        }
+
+        private fun boundedQtspBodyHandler(maxBytes: Int, deadlineNanos: Long): HttpResponse.BodyHandler<ByteArray> =
             HttpResponse.BodyHandler { responseInfo ->
                 val declared = responseInfo.headers().firstValueAsLong("content-length")
                 val declaredTooLarge = declared.isPresent && declared.asLong > maxBytes.toLong()
@@ -1405,6 +2036,12 @@ class CscV2QtspClient(
 
                     override fun onNext(items: List<ByteBuffer>) {
                         if (failed) return
+                        if (System.nanoTime() - deadlineNanos > 0) {
+                            failed = true
+                            subscription?.cancel()
+                            result.completeExceptionally(HttpTimeoutException("QTSP response body exceeded total deadline"))
+                            return
+                        }
                         for (buf in items) {
                             val rem = buf.remaining()
                             if (total + rem > maxBytes.toLong()) {
@@ -1460,25 +2097,26 @@ class CscV2QtspClient(
             OID_RSASSA_PSS,
         )
 
+        /**
+         * Builds the TLS 1.3 context. Trust managers derive ONLY from the TLS trust domain
+         * ([QtspClientConfig.tlsTrustedRootCerts]); signing-CA and TSA roots never anchor TLS.
+         */
         private fun buildSslContext(config: QtspClientConfig): SSLContext {
             if (config.mtlsSslContextOrNull != null) {
                 return config.mtlsSslContextOrNull
             }
-            if (config.trustedRootCerts.isNotEmpty()) {
-                val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-                    load(null, null)
-                    config.trustedRootCerts.forEachIndexed { index, cert ->
-                        setCertificateEntry("qtsp-root-$index", cert)
-                    }
-                }
-                val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
-                    init(trustStore)
-                }
-                return SSLContext.getInstance("TLSv1.3").apply {
-                    init(null, tmf.trustManagers, null)
+            val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                config.tlsTrustedRootCerts.forEachIndexed { index, cert ->
+                    setCertificateEntry("qtsp-tls-root-$index", cert)
                 }
             }
-            return SSLContext.getDefault()
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(trustStore)
+            }
+            return SSLContext.getInstance("TLSv1.3").apply {
+                init(config.mtlsKeyManagersOrNull?.toTypedArray(), tmf.trustManagers, null)
+            }
         }
     }
 }

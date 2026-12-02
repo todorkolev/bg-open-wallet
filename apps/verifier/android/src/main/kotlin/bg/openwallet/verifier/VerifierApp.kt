@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import bg.openwallet.verifier.proximity.AgeCheckProfile
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.ExchangeStage
@@ -82,8 +83,13 @@ internal fun VerifierApp(
     radioState: VerifierRadioState = VerifierRadioState(),
     onStartRadioScan: () -> Unit = {},
     onStopRadioScan: () -> Unit = {},
+    setup: VerifierSetupState = VerifierSetupState(),
+    onImportTrustList: () -> Unit = {},
+    onExportReaderRequest: () -> Unit = {},
+    onImportReaderCertificate: () -> Unit = {},
 ) {
     val screen by session.screen.collectAsState()
+    val ageProfile by session.ageProfile.collectAsState()
     BackHandler(enabled = screen !is VerifierScreen.Home, onBack = session::reset)
 
     Scaffold(
@@ -104,7 +110,17 @@ internal fun VerifierApp(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when (val page = screen) {
-                        is VerifierScreen.Home -> Home(page.fixture, session::select, session::start)
+                        is VerifierScreen.Home -> Home(
+                            fixture = page.fixture,
+                            onSelect = session::select,
+                            ageProfile = ageProfile,
+                            onSelectAgeProfile = session::selectAgeProfile,
+                            onStart = session::start,
+                            setup = setup,
+                            onImportTrustList = onImportTrustList,
+                            onExportReaderRequest = onExportReaderRequest,
+                            onImportReaderCertificate = onImportReaderCertificate,
+                        )
                         is VerifierScreen.Exchange -> Exchange(
                             screen = page,
                             radioState = radioState,
@@ -192,7 +208,17 @@ private fun LocaleOption(
 }
 
 @Composable
-private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit, onStart: () -> Unit) {
+private fun Home(
+    fixture: ProximityFixture,
+    onSelect: (ProximityFixture) -> Unit,
+    ageProfile: AgeCheckProfile,
+    onSelectAgeProfile: (AgeCheckProfile) -> Unit,
+    onStart: () -> Unit,
+    setup: VerifierSetupState,
+    onImportTrustList: () -> Unit,
+    onExportReaderRequest: () -> Unit,
+    onImportReaderCertificate: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().testTag("verifier_home"), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ScreenHeading(R.string.verifier_title, R.string.verifier_intro)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,16 +259,36 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
-        }
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            Box(Modifier.padding(16.dp)) {
-                FixturePicker(fixture, onSelect)
+            // Which credential the wallet answers from: a dedicated age attestation or a PID instance.
+            // Either way only age_over_18 is requested, with intentToRetain=false.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AgeCheckProfile.entries.forEach { option ->
+                    val chosen = option == ageProfile
+                    OutlinedButton(
+                        onClick = { onSelectAgeProfile(option) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .testTag("verifier_profile_${option.name.lowercase(java.util.Locale.ROOT)}")
+                            .semantics { selected = chosen },
+                    ) {
+                        if (chosen) Glyph(Symbol.CHECK, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
+                        Text(stringResource(option.label()))
+                    }
+                }
             }
         }
+        // The synthetic fixture picker exists only in debug builds; release builds never offer it.
+        if (SyntheticDemo.enabled) {
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Box(Modifier.padding(16.dp)) {
+                    FixturePicker(fixture, onSelect)
+                }
+            }
+        }
+        SetupPanel(setup, onImportTrustList, onExportReaderRequest, onImportReaderCertificate)
         Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
             Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
         }
@@ -309,7 +355,7 @@ private fun Exchange(
     }
     Column(Modifier.fillMaxWidth().testTag("verifier_exchange"), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         ScreenHeading(R.string.exchange_title, R.string.exchange_intro)
-        Surface(
+        if (SyntheticDemo.enabled) Surface(
             Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -339,8 +385,11 @@ private fun Exchange(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         } else {
-            Button(onExchange, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_exchange_confirm")) {
-                Text(stringResource(R.string.exchange_start))
+            // The in-process synthetic exchange is a debug-only demo; release uses the radios only.
+            if (SyntheticDemo.enabled) {
+                Button(onExchange, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_exchange_confirm")) {
+                    Text(stringResource(R.string.exchange_start))
+                }
             }
             OutlinedButton(
                 onClick = if (radioState.scanningActive) onStopRadioScan else onStartRadioScan,
@@ -362,6 +411,40 @@ private fun Exchange(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                radioState.cameraLabel()?.let { cameraLabel ->
+                    Text(
+                        stringResource(cameraLabel),
+                        Modifier.testTag("verifier_camera_status"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (radioState.handoverDetected) {
+                    Text(
+                        stringResource(R.string.radio_handover_detected),
+                        Modifier.testTag("verifier_handover_detected"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            // A refusal from the live radio exchange (no reader key, holder declined, transport
+            // failure) is always shown, even after scanning stopped, so the operator knows why.
+            radioState.refusal?.let { code ->
+                Surface(
+                    Modifier.fillMaxWidth().testTag("verifier_radio_refusal"),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Column(
+                        Modifier.padding(16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Assertive },
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(stringResource(R.string.refused), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(code.label()), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
             TextButton(onBack, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.back)) }
         }
@@ -568,7 +651,22 @@ private fun ProximityFixture.label() = when (this) {
 }
 
 @StringRes
-private fun RefusalCode.label() = when (this) {
+internal fun AgeCheckProfile.label(): Int = when (this) {
+    AgeCheckProfile.AGE_VERIFICATION -> R.string.profile_age_attestation
+    AgeCheckProfile.PID -> R.string.profile_pid
+}
+
+/** Camera/QR status for the live scan; `null` while the camera is idle. */
+@StringRes
+internal fun VerifierRadioState.cameraLabel(): Int? = when (cameraStatus) {
+    VerifierRadioStatus.IDLE -> null
+    VerifierRadioStatus.SCANNING, VerifierRadioStatus.CONNECTED -> R.string.radio_camera_scanning
+    VerifierRadioStatus.PERMISSION_REQUIRED -> R.string.radio_camera_permission
+    VerifierRadioStatus.UNAVAILABLE -> R.string.radio_camera_unavailable
+}
+
+@StringRes
+internal fun RefusalCode.label(): Int = when (this) {
     RefusalCode.READER_AUTH_UNSET -> R.string.refusal_unset
     RefusalCode.READER_CERTIFICATE_MISSING -> R.string.refusal_missing
     RefusalCode.READER_CERTIFICATE_FOREIGN_ROOT -> R.string.refusal_foreign
@@ -578,5 +676,67 @@ private fun RefusalCode.label() = when (this) {
     RefusalCode.READER_KEY_UNAVAILABLE -> R.string.refusal_no_key
     RefusalCode.READER_KEY_MISMATCH -> R.string.refusal_wrong_key
     RefusalCode.READER_AUTH_INVALID -> R.string.refusal_invalid
+    RefusalCode.HOLDER_DECLINED -> R.string.refusal_holder_declined
+    RefusalCode.CREDENTIAL_REVOKED -> R.string.refusal_revoked
+    RefusalCode.CREDENTIAL_STATUS_UNKNOWN -> R.string.refusal_status_unknown
+    RefusalCode.TRUST_UNCONFIGURED -> R.string.refusal_trust_unconfigured
     RefusalCode.EXCHANGE_FAILED -> R.string.refusal_exchange
+}
+
+/** Display-safe trust/provisioning status; only public configuration metadata is shown. */
+internal data class VerifierSetupState(
+    val trustListSequence: Long? = null,
+    val trustListNextUpdate: String? = null,
+    val readerValidUntil: String? = null,
+    @StringRes val message: Int? = null,
+)
+
+@Composable
+private fun SetupPanel(
+    setup: VerifierSetupState,
+    onImportTrustList: () -> Unit,
+    onExportReaderRequest: () -> Unit,
+    onImportReaderCertificate: () -> Unit,
+) {
+    Surface(
+        Modifier.fillMaxWidth().testTag("verifier_setup"),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeading(R.string.setup_title)
+            Text(
+                if (setup.trustListSequence != null && setup.trustListNextUpdate != null) {
+                    stringResource(R.string.setup_trust_loaded, setup.trustListSequence, setup.trustListNextUpdate)
+                } else {
+                    stringResource(R.string.setup_trust_missing)
+                },
+                Modifier.testTag("verifier_setup_trust"),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                setup.readerValidUntil?.let { stringResource(R.string.setup_reader_ready, it) }
+                    ?: stringResource(R.string.setup_reader_missing),
+                Modifier.testTag("verifier_setup_reader"),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            setup.message?.let {
+                Text(
+                    stringResource(it),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(onImportTrustList, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_trust_list")) {
+                Text(stringResource(R.string.setup_import_trust))
+            }
+            OutlinedButton(onExportReaderRequest, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_export_csr")) {
+                Text(stringResource(R.string.setup_export_request))
+            }
+            OutlinedButton(onImportReaderCertificate, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_reader")) {
+                Text(stringResource(R.string.setup_import_reader))
+            }
+        }
+    }
 }

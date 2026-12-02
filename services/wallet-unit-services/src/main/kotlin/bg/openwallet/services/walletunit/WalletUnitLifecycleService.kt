@@ -32,8 +32,6 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Date
 import java.util.UUID
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 enum class WalletPlatform {
     ANDROID_STRONGBOX,
@@ -80,6 +78,22 @@ class WalletUnitNotFoundException(message: String) : WalletUnitLifecycleExceptio
 class UnauthorizedActorException(message: String) : WalletUnitLifecycleException(message)
 
 class InvalidChallengeException(message: String) : WalletUnitLifecycleException(message)
+
+/** Raised when live challenges fill the bounded store; live challenges are never evicted to make room. */
+class ChallengeCapacityExceededException(message: String) : WalletUnitLifecycleException(message)
+
+/** Apple App Attest AAGUID environments ("appattest" padded with NULs, or "appattestdevelop"). */
+enum class AppleAppAttestEnvironment(aaguid: String) {
+    PRODUCTION("appattest\u0000\u0000\u0000\u0000\u0000\u0000\u0000"),
+    DEVELOPMENT("appattestdevelop"),
+    ;
+
+    private val identifier: ByteArray = aaguid.toByteArray(StandardCharsets.US_ASCII).also { check(it.size == 16) }
+
+    internal fun matches(candidate: ByteArray): Boolean = MessageDigest.isEqual(identifier, candidate)
+
+    val aaguid: ByteArray get() = identifier.copyOf()
+}
 
 class AuthorizedActor(
     val actorId: String,
@@ -363,6 +377,11 @@ class WalletUnitLifecycleService(
     allowedAndroidPackageNames: Set<String> = emptySet(),
     allowedAndroidSigningCertDigestsSha256: Set<ByteArray> = emptySet(),
     revokedAttestationSerials: Set<BigInteger> = emptySet(),
+    allowedAppleAppIds: Set<String> = emptySet(),
+    allowedAppleAppAttestEnvironments: Set<AppleAppAttestEnvironment> = setOf(AppleAppAttestEnvironment.PRODUCTION),
+    private val maxPendingChallengesPerSubject: Int = DEFAULT_MAX_PENDING_CHALLENGES_PER_SUBJECT,
+    private val stateStore: WalletUnitStateStore = InMemoryWalletUnitStateStore(),
+    private val maxKeyRotationsPerUnit: Int = DEFAULT_MAX_KEY_ROTATIONS_PER_UNIT,
 ) {
     private val trustAnchorsByPlatform: Map<WalletPlatform, Set<X509Certificate>> =
         pinnedPlatformRoots.mapValues { (_, roots) -> roots.toSet() }
@@ -370,17 +389,13 @@ class WalletUnitLifecycleService(
     private val allowedAndroidPackages: Set<String> = allowedAndroidPackageNames.toSet()
     private val allowedAndroidSigningDigests: List<ByteArray> = allowedAndroidSigningCertDigestsSha256.map(ByteArray::copyOf)
     private val revokedSerials: Set<BigInteger> = revokedAttestationSerials.toSet()
+    private val allowedAppleRpIdHashes: List<ByteArray> =
+        allowedAppleAppIds.map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray(StandardCharsets.UTF_8)) }
+    private val appleEnvironments: Set<AppleAppAttestEnvironment> = allowedAppleAppAttestEnvironments.toSet()
 
-    private val lock = ReentrantLock()
-    private val units = LinkedHashMap<String, WalletUnitRecord>()
-    private val allSeenKeyFingerprints = HashSet<String>()
-    private val allSeenAttestationLeafFingerprints = HashSet<String>()
-    private val allocatedStatusIndices = HashSet<Int>()
-    private val registrationChallenges = LinkedHashMap<String, RegistrationChallenge>()
-    private val rotationChallenges = LinkedHashMap<String, KeyRotationChallenge>()
-    private val seenActorNonces = LinkedHashMap<String, Instant>()
-    private val auditEntries = ArrayDeque<LifecycleAuditEntry>()
-    private var nextAuditSequence: Long = 1L
+    private val statusIndexAllocator = StatusIndexAllocator { isAllocated, allocatedCount ->
+        allocateRandomizedStatusIndex(isAllocated, allocatedCount)
+    }
 
     init {
         require(trustAnchorsByPlatform.isNotEmpty() && trustAnchorsByPlatform.values.any { it.isNotEmpty() }) {
@@ -390,6 +405,20 @@ class WalletUnitLifecycleService(
         require(maxAuditEntries > 0) { "maxAuditEntries must be positive" }
         require(maxOutstandingChallenges > 0) { "maxOutstandingChallenges must be positive" }
         require(maxSeenActorNonces > 0) { "maxSeenActorNonces must be positive" }
+        require(maxKeyRotationsPerUnit > 0) { "maxKeyRotationsPerUnit must be positive" }
+        require(maxPendingChallengesPerSubject > 0) { "maxPendingChallengesPerSubject must be positive" }
+        require(allowedAppleAppIds.all { id ->
+            id.length in 3..255 && id.substringBefore('.').isNotBlank() &&
+                id.substringAfter('.', "").isNotBlank() && id.none(Char::isWhitespace)
+        }) { "allowedAppleAppIds entries must be TEAMID.bundle.identifier App IDs" }
+        if (WalletPlatform.IOS_SECURE_ENCLAVE in trustAnchorsByPlatform) {
+            require(allowedAppleRpIdHashes.isNotEmpty()) {
+                "allowedAppleAppIds must not be empty when iOS platform roots are configured"
+            }
+            require(appleEnvironments.isNotEmpty()) {
+                "allowedAppleAppAttestEnvironments must not be empty when iOS platform roots are configured"
+            }
+        }
         require(allowedAndroidPackages.all(String::isNotBlank)) { "allowedAndroidPackageNames entries must not be blank" }
         require(allowedAndroidSigningDigests.all { it.size == 32 }) { "allowedAndroidSigningCertDigestsSha256 entries must be 32-byte SHA-256 digests" }
         if (WalletPlatform.ANDROID_STRONGBOX in trustAnchorsByPlatform || WalletPlatform.ANDROID_TEE in trustAnchorsByPlatform) {
@@ -410,32 +439,33 @@ class WalletUnitLifecycleService(
         get() = serviceSigningKeyPair.public
 
     /**
-     * Issues a fresh server-generated single-use registration challenge bound to an expiry window.
+     * Issues a fresh server-generated single-use registration challenge bound to an expiry window and to the
+     * mandatory [requesterBinding] (an opaque requester identifier such as a session id or DPoP/key
+     * thumbprint). The same binding must be presented when the challenge is redeemed.
      */
     fun issueRegistrationChallenge(
         now: Instant,
+        requesterBinding: String,
         ttlSeconds: Long = DEFAULT_CHALLENGE_TTL_SECONDS,
     ): RegistrationChallenge {
+        requireValidRequesterBinding(requesterBinding)
         require(ttlSeconds in 1L..MAX_CHALLENGE_TTL_SECONDS) {
             "Challenge TTL must be between 1 and $MAX_CHALLENGE_TTL_SECONDS seconds"
         }
-        val challengeId = "reg-${UUID.randomUUID()}"
-        val challengeBytes = ByteArray(32).also { secureRandom.nextBytes(it) }
         val challenge = RegistrationChallenge(
-            challengeId = challengeId,
-            challenge = challengeBytes,
+            challengeId = "reg-${UUID.randomUUID()}",
+            challenge = ByteArray(32).also { secureRandom.nextBytes(it) },
             issuedAt = now,
             expiresAt = now.plusSeconds(ttlSeconds),
         )
-        return lock.withLock {
-            pruneExpiredChallengesLocked(registrationChallenges, now) { it.expiresAt }
-            while (registrationChallenges.size >= maxOutstandingChallenges) {
-                val oldestKey = registrationChallenges.keys.first()
-                registrationChallenges.remove(oldestKey)
-            }
-            registrationChallenges[challengeId] = challenge
-            RegistrationChallenge(challenge.challengeId, challenge.challenge, challenge.issuedAt, challenge.expiresAt)
-        }
+        stateStore.reserveRegistrationChallenge(
+            challenge = challenge,
+            requesterBinding = requesterBinding,
+            now = now,
+            maxOutstanding = maxOutstandingChallenges,
+            maxPerRequester = maxPendingChallengesPerSubject,
+        )
+        return RegistrationChallenge(challenge.challengeId, challenge.challenge, challenge.issuedAt, challenge.expiresAt)
     }
 
     /**
@@ -449,56 +479,56 @@ class WalletUnitLifecycleService(
         require(ttlSeconds in 1L..MAX_CHALLENGE_TTL_SECONDS) {
             "Challenge TTL must be between 1 and $MAX_CHALLENGE_TTL_SECONDS seconds"
         }
-        return lock.withLock {
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
+        val challenge = KeyRotationChallenge(
+            challengeId = "rot-${UUID.randomUUID()}",
+            walletUnitId = walletUnitId,
+            challenge = ByteArray(32).also { secureRandom.nextBytes(it) },
+            issuedAt = now,
+            expiresAt = now.plusSeconds(ttlSeconds),
+        )
+        stateStore.reserveRotationChallenge(
+            challenge = challenge,
+            now = now,
+            maxOutstanding = maxOutstandingChallenges,
+            maxPerUnit = maxPendingChallengesPerSubject,
+        ) { current ->
             if (current.state != WalletUnitState.ACTIVE) {
                 throw InvalidStateTransitionException(
                     "Cannot issue rotation challenge for wallet unit '$walletUnitId' in state ${current.state}; must be ACTIVE",
                 )
             }
-            pruneExpiredChallengesLocked(rotationChallenges, now) { it.expiresAt }
-            while (rotationChallenges.size >= maxOutstandingChallenges) {
-                val oldestKey = rotationChallenges.keys.first()
-                rotationChallenges.remove(oldestKey)
-            }
-            val challengeId = "rot-${UUID.randomUUID()}"
-            val challengeBytes = ByteArray(32).also { secureRandom.nextBytes(it) }
-            val challenge = KeyRotationChallenge(
-                challengeId = challengeId,
-                walletUnitId = walletUnitId,
-                challenge = challengeBytes,
-                issuedAt = now,
-                expiresAt = now.plusSeconds(ttlSeconds),
-            )
-            rotationChallenges[challengeId] = challenge
-            KeyRotationChallenge(
-                challenge.challengeId,
-                challenge.walletUnitId,
-                challenge.challenge,
-                challenge.issuedAt,
-                challenge.expiresAt,
-            )
+            requireRotationCapacity(current)
         }
+        return KeyRotationChallenge(
+            challenge.challengeId,
+            challenge.walletUnitId,
+            challenge.challenge,
+            challenge.issuedAt,
+            challenge.expiresAt,
+        )
     }
 
     /**
-     * Verifies a single-use registration challenge, platform hardware attestation certificate chain
-     * and platform security extension (Android Key Attestation or Apple App Attest), exact key binding
-     * between initialKeyPublicDer and attestation leaf public key, and holder PoP over the challenge.
-     * Assigns a randomized status-list index and transitions the unit through REGISTERED -> ACTIVE.
+     * Verifies a single-use registration challenge (redeemed only by the requester it was issued to),
+     * platform hardware attestation certificate chain and platform security extension (Android Key
+     * Attestation or Apple App Attest), exact key binding between initialKeyPublicDer and attestation leaf
+     * public key, and holder PoP over the challenge. Assigns a randomized status-list index and transitions
+     * the unit through REGISTERED -> ACTIVE.
      */
     fun registerWalletUnit(
         challengeId: String,
+        requesterBinding: String,
         deviceAttestationCertChain: List<X509Certificate>,
         platform: WalletPlatform,
         walletVersion: String,
         initialKeyPublicDer: ByteArray,
         proofOfPossession: ByteArray,
         now: Instant,
+        appleAuthenticatorData: ByteArray? = null,
     ): WalletUnitRecord {
         require(walletVersion.isNotBlank()) { "walletVersion must not be blank" }
         require(challengeId.isNotBlank()) { "challengeId must not be blank" }
+        requireValidRequesterBinding(requesterBinding)
 
         val initialPublicKey = parseAndValidatePublicKey(initialKeyPublicDer)
         val canonicalKeyDer = initialPublicKey.encoded
@@ -506,18 +536,10 @@ class WalletUnitLifecycleService(
 
         // Atomically consume the single-use registration challenge before verification so failed
         // attempts cannot replay a challenge.
-        val challenge = lock.withLock {
-            pruneExpiredChallengesLocked(registrationChallenges, now) { it.expiresAt }
-            val stored = registrationChallenges.remove(challengeId)
-                ?: throw InvalidChallengeException("Registration challenge '$challengeId' is unknown, expired, or already consumed")
-            if (!now.isBefore(stored.expiresAt) || now.isBefore(stored.issuedAt)) {
-                throw InvalidChallengeException("Registration challenge '$challengeId' is outside its validity window")
-            }
-            stored
-        }
+        val challenge = stateStore.consumeRegistrationChallenge(challengeId, requesterBinding, now)
 
         val challengeBytes = challenge.challenge
-        verifyAttestationChain(deviceAttestationCertChain, platform, challengeBytes, now)
+        verifyAttestationChain(deviceAttestationCertChain, platform, challengeBytes, now, appleAuthenticatorData)
 
         val leafCert = deviceAttestationCertChain.first()
         if (!canonicalKeyDer.contentEquals(leafCert.publicKey.encoded)) {
@@ -540,49 +562,15 @@ class WalletUnitLifecycleService(
         }
 
         val leafCertFingerprint = sha256Hex(leafCert.encoded)
+        val walletUnitId = "wua-${UUID.randomUUID()}"
+        val initialKeyRecord = WalletUnitKeyRecord(
+            keyId = "key-1-${keyFingerprint.take(12)}",
+            publicKeyDer = canonicalKeyDer.copyOf(),
+            publicKeySha256Hex = keyFingerprint,
+            registeredAt = now,
+        )
 
-        return lock.withLock {
-            if (allSeenAttestationLeafFingerprints.contains(leafCertFingerprint)) {
-                throw UntrustedAttestationException(
-                    "Attestation leaf certificate ($leafCertFingerprint) has already been used and cannot be replayed",
-                )
-            }
-            if (allSeenKeyFingerprints.contains(keyFingerprint)) {
-                throw KeyReuseException(
-                    "Initial WUA public key ($keyFingerprint) is already registered or retired and cannot be reused",
-                )
-            }
-
-            val statusListIndex = allocateRandomizedStatusIndexLocked()
-            val walletUnitId = "wua-${UUID.randomUUID()}"
-            val initialKeyRecord = WalletUnitKeyRecord(
-                keyId = "key-1-${keyFingerprint.take(12)}",
-                publicKeyDer = canonicalKeyDer.copyOf(),
-                publicKeySha256Hex = keyFingerprint,
-                registeredAt = now,
-            )
-
-            allSeenKeyFingerprints.add(keyFingerprint)
-            allSeenAttestationLeafFingerprints.add(leafCertFingerprint)
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = null,
-                toState = WalletUnitState.REGISTERED,
-                action = "REGISTER_ATTESTED_UNIT",
-                actorId = "wallet-unit-service",
-                reason = "Hardware attestation verified for $platform ($walletVersion)",
-                timestamp = now,
-            )
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = WalletUnitState.REGISTERED,
-                toState = WalletUnitState.ACTIVE,
-                action = "ACTIVATE_INITIAL_WUA_KEY",
-                actorId = "wallet-unit-service",
-                reason = "Initial WUA key ${initialKeyRecord.keyId} bound at status index $statusListIndex",
-                timestamp = now,
-            )
-
+        return stateStore.registerUnit(statusIndexAllocator, maxAuditEntries) { statusListIndex ->
             val record = WalletUnitRecord(
                 walletUnitId = walletUnitId,
                 platform = platform,
@@ -595,8 +583,32 @@ class WalletUnitLifecycleService(
                 registeredAt = now,
                 updatedAt = now,
             )
-            units[walletUnitId] = record
-            record.defensiveCopy()
+            WalletUnitWrite(
+                record = record,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = null,
+                        toState = WalletUnitState.REGISTERED,
+                        action = "REGISTER_ATTESTED_UNIT",
+                        actorId = "wallet-unit-service",
+                        reason = "Hardware attestation verified for $platform ($walletVersion)",
+                        timestamp = now,
+                    ),
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = WalletUnitState.REGISTERED,
+                        toState = WalletUnitState.ACTIVE,
+                        action = "ACTIVATE_INITIAL_WUA_KEY",
+                        actorId = "wallet-unit-service",
+                        reason = "Initial WUA key ${initialKeyRecord.keyId} bound at status index $statusListIndex",
+                        timestamp = now,
+                    ),
+                ),
+                result = record.defensiveCopy(),
+                claimedKeyFingerprint = keyFingerprint,
+                claimedAttestationLeafFingerprint = leafCertFingerprint,
+            )
         }
     }
 
@@ -616,6 +628,7 @@ class WalletUnitLifecycleService(
         proofOfPossessionByOldKey: ByteArray,
         proofOfPossessionByNewKey: ByteArray,
         now: Instant,
+        appleAuthenticatorData: ByteArray? = null,
     ): WalletUnitRecord {
         require(challengeId.isNotBlank()) { "challengeId must not be blank" }
         val newPublicKey = parseAndValidatePublicKey(newKeyPublicDer)
@@ -623,29 +636,15 @@ class WalletUnitLifecycleService(
         val newKeyFingerprint = sha256Hex(canonicalNewKeyDer)
 
         // Validate unit state and consume single-use rotation challenge atomically.
-        val (platform, challenge, activeKeyRecord) = lock.withLock {
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
-            if (current.state != WalletUnitState.ACTIVE) {
-                throw InvalidStateTransitionException(
-                    "Cannot rotate key for wallet unit '$walletUnitId' in state ${current.state}; must be ACTIVE",
-                )
-            }
-            pruneExpiredChallengesLocked(rotationChallenges, now) { it.expiresAt }
-            val stored = rotationChallenges[challengeId]
-                ?: throw InvalidChallengeException("Key rotation challenge '$challengeId' is unknown, expired, or already consumed")
-            if (stored.walletUnitId != walletUnitId) {
-                throw InvalidChallengeException("Key rotation challenge '$challengeId' is not bound to wallet unit '$walletUnitId'")
-            }
-            rotationChallenges.remove(challengeId)
-            if (!now.isBefore(stored.expiresAt) || now.isBefore(stored.issuedAt)) {
-                throw InvalidChallengeException("Key rotation challenge '$challengeId' is outside its validity window")
-            }
-            Triple(current.platform, stored, current.activeKey.copy())
+        val redemption = stateStore.consumeRotationChallenge(challengeId, walletUnitId, now) { current ->
+            requireActiveForRotation(walletUnitId, current)
         }
+        val platform = redemption.unit.platform
+        val challenge = redemption.challenge
+        val activeKeyRecord = redemption.unit.activeKey.copy()
 
         // Verify fresh platform hardware attestation chain for the replacement key bound to the challenge.
-        verifyAttestationChain(newKeyAttestationCertChain, platform, challenge.challenge, now)
+        verifyAttestationChain(newKeyAttestationCertChain, platform, challenge.challenge, now, appleAuthenticatorData)
         val newLeafCert = newKeyAttestationCertChain.first()
         if (!canonicalNewKeyDer.contentEquals(newLeafCert.publicKey.encoded)) {
             throw UntrustedAttestationException(
@@ -673,30 +672,13 @@ class WalletUnitLifecycleService(
             )
         }
 
-        return lock.withLock {
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
-            if (current.state != WalletUnitState.ACTIVE) {
-                throw InvalidStateTransitionException(
-                    "Cannot rotate key for wallet unit '$walletUnitId' in state ${current.state}; must be ACTIVE",
-                )
-            }
+        return stateStore.updateUnit(walletUnitId, maxAuditEntries) { current ->
+            requireActiveForRotation(walletUnitId, current)
             if (current.activeKey.publicKeySha256Hex != activeKeyRecord.publicKeySha256Hex) {
                 throw InvalidStateTransitionException(
                     "Active key for wallet unit '$walletUnitId' changed concurrently during rotation",
                 )
             }
-            if (allSeenAttestationLeafFingerprints.contains(newLeafFingerprint)) {
-                throw UntrustedAttestationException(
-                    "Replacement attestation leaf certificate ($newLeafFingerprint) has already been used and cannot be replayed",
-                )
-            }
-            if (allSeenKeyFingerprints.contains(newKeyFingerprint)) {
-                throw KeyReuseException(
-                    "Replacement key ($newKeyFingerprint) was previously used or retired and cannot be reused",
-                )
-            }
-
             val retiredKey = current.activeKey.copy(retiredAt = now)
             val keyGeneration = current.retiredKeys.size + 2
             val promotedKey = WalletUnitKeyRecord(
@@ -705,26 +687,29 @@ class WalletUnitLifecycleService(
                 publicKeySha256Hex = newKeyFingerprint,
                 registeredAt = now,
             )
-            allSeenKeyFingerprints.add(newKeyFingerprint)
-            allSeenAttestationLeafFingerprints.add(newLeafFingerprint)
-
             val updated = current.copy(
                 activeKey = promotedKey,
                 retiredKeys = current.retiredKeys + retiredKey,
                 attestationLeafSha256Hex = newLeafFingerprint,
                 updatedAt = now,
             )
-            units[walletUnitId] = updated
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = WalletUnitState.ACTIVE,
-                toState = WalletUnitState.ACTIVE,
-                action = "ROTATE_WUA_KEY",
-                actorId = walletUnitId,
-                reason = "Retired ${retiredKey.keyId}, promoted ${promotedKey.keyId}",
-                timestamp = now,
+            WalletUnitWrite(
+                record = updated,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = WalletUnitState.ACTIVE,
+                        toState = WalletUnitState.ACTIVE,
+                        action = "ROTATE_WUA_KEY",
+                        actorId = walletUnitId,
+                        reason = "Retired ${retiredKey.keyId}, promoted ${promotedKey.keyId}",
+                        timestamp = now,
+                    ),
+                ),
+                result = updated.defensiveCopy(),
+                claimedKeyFingerprint = newKeyFingerprint,
+                claimedAttestationLeafFingerprint = newLeafFingerprint,
             )
-            updated.defensiveCopy()
         }
     }
 
@@ -739,18 +724,15 @@ class WalletUnitLifecycleService(
         now: Instant,
     ): LifecycleStatusTransitionResult {
         require(reason.isNotBlank()) { "Suspension reason must not be blank" }
-
-        return lock.withLock {
-            verifyActorAuthorizationLocked(
-                action = "SUSPEND_WALLET_UNIT",
-                walletUnitId = walletUnitId,
-                reason = reason,
-                authorization = authorization,
-                allowedRoles = setOf(LifecycleOperatorRole.OPERATOR, LifecycleOperatorRole.INCIDENT_RESPONDER),
-                now = now,
-            )
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
+        verifyActorAuthorization(
+            action = "SUSPEND_WALLET_UNIT",
+            walletUnitId = walletUnitId,
+            reason = reason,
+            authorization = authorization,
+            allowedRoles = setOf(LifecycleOperatorRole.OPERATOR, LifecycleOperatorRole.INCIDENT_RESPONDER),
+            now = now,
+        )
+        return stateStore.updateUnit(walletUnitId, maxAuditEntries) { current ->
             if (current.state != WalletUnitState.ACTIVE) {
                 throw InvalidStateTransitionException(
                     "Cannot suspend wallet unit '$walletUnitId' from state ${current.state}; must be ACTIVE",
@@ -769,19 +751,23 @@ class WalletUnitLifecycleService(
                 issuedAt = now,
                 targetState = StatusListEntryState.SUSPENDED,
             )
-            units[walletUnitId] = updated
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = WalletUnitState.ACTIVE,
-                toState = WalletUnitState.SUSPENDED,
-                action = "SUSPEND_WALLET_UNIT",
-                actorId = authorization.actorId,
-                reason = reason,
-                timestamp = now,
-            )
-            LifecycleStatusTransitionResult(
-                record = updated.defensiveCopy(),
-                statusListInstruction = statusInstruction,
+            WalletUnitWrite(
+                record = updated,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = WalletUnitState.ACTIVE,
+                        toState = WalletUnitState.SUSPENDED,
+                        action = "SUSPEND_WALLET_UNIT",
+                        actorId = authorization.actorId,
+                        reason = reason,
+                        timestamp = now,
+                    ),
+                ),
+                result = LifecycleStatusTransitionResult(
+                    record = updated.defensiveCopy(),
+                    statusListInstruction = statusInstruction,
+                ),
             )
         }
     }
@@ -796,17 +782,15 @@ class WalletUnitLifecycleService(
         authorization: ActorAuthorization,
         now: Instant,
     ): LifecycleStatusTransitionResult {
-        return lock.withLock {
-            verifyActorAuthorizationLocked(
-                action = "REINSTATE_WALLET_UNIT",
-                walletUnitId = walletUnitId,
-                reason = "Reinstated from suspension",
-                authorization = authorization,
-                allowedRoles = setOf(LifecycleOperatorRole.OPERATOR),
-                now = now,
-            )
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
+        verifyActorAuthorization(
+            action = "REINSTATE_WALLET_UNIT",
+            walletUnitId = walletUnitId,
+            reason = "Reinstated from suspension",
+            authorization = authorization,
+            allowedRoles = setOf(LifecycleOperatorRole.OPERATOR),
+            now = now,
+        )
+        return stateStore.updateUnit(walletUnitId, maxAuditEntries) { current ->
             if (current.state != WalletUnitState.SUSPENDED) {
                 throw InvalidStateTransitionException(
                     "Cannot reinstate wallet unit '$walletUnitId' from state ${current.state}; only SUSPENDED units may be reinstated",
@@ -825,19 +809,23 @@ class WalletUnitLifecycleService(
                 issuedAt = now,
                 targetState = StatusListEntryState.VALID,
             )
-            units[walletUnitId] = updated
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = WalletUnitState.SUSPENDED,
-                toState = WalletUnitState.ACTIVE,
-                action = "REINSTATE_WALLET_UNIT",
-                actorId = authorization.actorId,
-                reason = "Reinstated from suspension",
-                timestamp = now,
-            )
-            LifecycleStatusTransitionResult(
-                record = updated.defensiveCopy(),
-                statusListInstruction = statusInstruction,
+            WalletUnitWrite(
+                record = updated,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = WalletUnitState.SUSPENDED,
+                        toState = WalletUnitState.ACTIVE,
+                        action = "REINSTATE_WALLET_UNIT",
+                        actorId = authorization.actorId,
+                        reason = "Reinstated from suspension",
+                        timestamp = now,
+                    ),
+                ),
+                result = LifecycleStatusTransitionResult(
+                    record = updated.defensiveCopy(),
+                    statusListInstruction = statusInstruction,
+                ),
             )
         }
     }
@@ -854,18 +842,21 @@ class WalletUnitLifecycleService(
         now: Instant,
     ): RevocationAndWipeResult {
         require(reason.isNotBlank()) { "Revocation reason must not be blank" }
-
-        return lock.withLock {
-            verifyActorAuthorizationLocked(
-                action = "REVOKE_AND_REQUEST_REMOTE_WIPE",
-                walletUnitId = walletUnitId,
-                reason = reason,
-                authorization = authorization,
-                allowedRoles = setOf(LifecycleOperatorRole.OPERATOR, LifecycleOperatorRole.INCIDENT_RESPONDER),
-                now = now,
-            )
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
+        require(reason.toByteArray(Charsets.UTF_8).size <= MAX_REVOCATION_REASON_BYTES && reason.none(Char::isISOControl)) {
+            "Revocation reason must not exceed $MAX_REVOCATION_REASON_BYTES UTF-8 bytes or contain control characters"
+        }
+        val revocable = stateStore.findUnit(walletUnitId)
+            ?.let { it.state != WalletUnitState.REVOKED && it.state != WalletUnitState.WIPED } == true
+        verifyActorAuthorization(
+            action = "REVOKE_AND_REQUEST_REMOTE_WIPE",
+            walletUnitId = walletUnitId,
+            reason = reason,
+            authorization = authorization,
+            allowedRoles = setOf(LifecycleOperatorRole.OPERATOR, LifecycleOperatorRole.INCIDENT_RESPONDER),
+            now = now,
+            revocation = revocable,
+        )
+        return stateStore.updateUnit(walletUnitId, maxAuditEntries) { current ->
             if (current.state == WalletUnitState.REVOKED || current.state == WalletUnitState.WIPED) {
                 throw InvalidStateTransitionException(
                     "Wallet unit '$walletUnitId' is already in terminal/revoked state ${current.state}",
@@ -907,20 +898,24 @@ class WalletUnitLifecycleService(
                 pendingWipeDirective = wipeDirective,
                 updatedAt = now,
             )
-            units[walletUnitId] = updated
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = current.state,
-                toState = WalletUnitState.REVOKED,
-                action = "REVOKE_AND_REQUEST_REMOTE_WIPE",
-                actorId = authorization.actorId,
-                reason = "$reason (directive=$directiveId, statusIndex=${current.statusListIndex})",
-                timestamp = now,
-            )
-            RevocationAndWipeResult(
-                record = updated.defensiveCopy(),
-                statusListInstruction = statusListInstruction,
-                wipeDirective = wipeDirective.copy(),
+            WalletUnitWrite(
+                record = updated,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = current.state,
+                        toState = WalletUnitState.REVOKED,
+                        action = "REVOKE_AND_REQUEST_REMOTE_WIPE",
+                        actorId = authorization.actorId,
+                        reason = "$reason (directive=$directiveId, statusIndex=${current.statusListIndex})",
+                        timestamp = now,
+                    ),
+                ),
+                result = RevocationAndWipeResult(
+                    record = updated.defensiveCopy(),
+                    statusListInstruction = statusListInstruction,
+                    wipeDirective = wipeDirective.copy(),
+                ),
             )
         }
     }
@@ -933,16 +928,14 @@ class WalletUnitLifecycleService(
         walletUnitId: String,
         wipeReceiptSignature: ByteArray,
         now: Instant,
-    ): WalletUnitRecord {
-        return lock.withLock {
-            val current = units[walletUnitId]
-                ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")
-            if (current.state != WalletUnitState.REVOKED || current.pendingWipeDirective == null) {
+    ): WalletUnitRecord =
+        stateStore.updateUnit(walletUnitId, maxAuditEntries) { current ->
+            val directive = current.pendingWipeDirective
+            if (current.state != WalletUnitState.REVOKED || directive == null) {
                 throw InvalidStateTransitionException(
                     "Cannot confirm remote wipe for wallet unit '$walletUnitId' in state ${current.state}; must be REVOKED with pending wipe directive",
                 )
             }
-            val directive = current.pendingWipeDirective
             val activePublicKey = parseAndValidatePublicKey(current.activeKey.publicKeyDer)
             val receiptPayload = buildWipeReceiptPayload(
                 walletUnitId = walletUnitId,
@@ -964,29 +957,28 @@ class WalletUnitLifecycleService(
                 wipedAt = now,
                 updatedAt = now,
             )
-            units[walletUnitId] = updated
-            recordAuditLocked(
-                walletUnitId = walletUnitId,
-                fromState = WalletUnitState.REVOKED,
-                toState = WalletUnitState.WIPED,
-                action = "CONFIRM_REMOTE_WIPE",
-                actorId = walletUnitId,
-                reason = "Verified signed wipe receipt for directive ${directive.directiveId}",
-                timestamp = now,
+            WalletUnitWrite(
+                record = updated,
+                audit = listOf(
+                    LifecycleAuditDraft(
+                        walletUnitId = walletUnitId,
+                        fromState = WalletUnitState.REVOKED,
+                        toState = WalletUnitState.WIPED,
+                        action = "CONFIRM_REMOTE_WIPE",
+                        actorId = walletUnitId,
+                        reason = "Verified signed wipe receipt for directive ${directive.directiveId}",
+                        timestamp = now,
+                    ),
+                ),
+                result = updated.defensiveCopy(),
             )
-            updated.defensiveCopy()
         }
-    }
 
     fun getWalletUnit(walletUnitId: String): WalletUnitRecord =
-        lock.withLock {
-            (units[walletUnitId] ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found")).defensiveCopy()
-        }
+        (stateStore.findUnit(walletUnitId) ?: throw WalletUnitNotFoundException("Wallet unit '$walletUnitId' not found"))
+            .defensiveCopy()
 
-    fun getAuditLog(walletUnitId: String): List<LifecycleAuditEntry> =
-        lock.withLock {
-            auditEntries.filter { it.walletUnitId == walletUnitId }
-        }
+    fun getAuditLog(walletUnitId: String): List<LifecycleAuditEntry> = stateStore.auditLog(walletUnitId)
 
     fun verifyWipeDirectiveSignature(directive: RemoteWipeDirective): Boolean {
         if (directive.directiveId.isBlank() ||
@@ -1012,13 +1004,30 @@ class WalletUnitLifecycleService(
         return verifySignature(serviceSigningKeyPair.public, directive.canonicalPayload, directive.serviceSignature)
     }
 
-    private fun allocateRandomizedStatusIndexLocked(): Int {
-        if (allocatedStatusIndices.size >= statusListCapacity) {
+    private fun requireActiveForRotation(walletUnitId: String, current: WalletUnitRecord) {
+        if (current.state != WalletUnitState.ACTIVE) {
+            throw InvalidStateTransitionException(
+                "Cannot rotate key for wallet unit '$walletUnitId' in state ${current.state}; must be ACTIVE",
+            )
+        }
+        requireRotationCapacity(current)
+    }
+
+    private fun requireRotationCapacity(current: WalletUnitRecord) {
+        if (current.retiredKeys.size >= maxKeyRotationsPerUnit) {
+            throw InvalidStateTransitionException(
+                "Wallet unit '${current.walletUnitId}' reached its limit of $maxKeyRotationsPerUnit key rotations; re-register it",
+            )
+        }
+    }
+
+    private fun allocateRandomizedStatusIndex(isAllocated: (Int) -> Boolean, allocatedCount: Int): Int {
+        if (allocatedCount >= statusListCapacity) {
             throw InvalidStateTransitionException("Status list capacity ($statusListCapacity) exhausted")
         }
         repeat(MAX_STATUS_ALLOCATION_ATTEMPTS) {
             val candidate = secureRandom.nextInt(statusListCapacity)
-            if (allocatedStatusIndices.add(candidate)) {
+            if (!isAllocated(candidate)) {
                 return candidate
             }
         }
@@ -1026,20 +1035,21 @@ class WalletUnitLifecycleService(
         val start = secureRandom.nextInt(statusListCapacity)
         for (offset in 0 until statusListCapacity) {
             val candidate = (start + offset) % statusListCapacity
-            if (allocatedStatusIndices.add(candidate)) {
+            if (!isAllocated(candidate)) {
                 return candidate
             }
         }
         throw InvalidStateTransitionException("Status list capacity ($statusListCapacity) exhausted")
     }
 
-    private fun verifyActorAuthorizationLocked(
+    private fun verifyActorAuthorization(
         action: String,
         walletUnitId: String,
         reason: String,
         authorization: ActorAuthorization,
         allowedRoles: Set<LifecycleOperatorRole>,
         now: Instant,
+        revocation: Boolean = false,
     ) {
         val registered = actorsById[authorization.actorId]
             ?: throw UnauthorizedActorException("Actor '${authorization.actorId}' is not authorized")
@@ -1065,21 +1075,22 @@ class WalletUnitLifecycleService(
         if (!verifySignature(registered.publicKey, payload, authorization.signature)) {
             throw UnauthorizedActorException("Actor authorization signature failed for '${authorization.actorId}'")
         }
-        val replayKey = "${authorization.actorId}:${authorization.nonceHex}"
-        val cutoff = now.minusSeconds(ACTOR_AUTH_WINDOW_SECONDS + ACTOR_AUTH_CLOCK_SKEW_SECONDS)
-        val iter = seenActorNonces.entries.iterator()
-        while (iter.hasNext()) {
-            if (iter.next().value.isBefore(cutoff)) iter.remove()
-        }
-        if (replayKey in seenActorNonces) {
-            throw UnauthorizedActorException("Replayed actor authorization nonce for '${authorization.actorId}'")
-        }
-        if (seenActorNonces.size >= maxSeenActorNonces) {
-            throw UnauthorizedActorException(
+        val result = stateStore.recordActorNonce(
+            actorId = authorization.actorId,
+            nonceHex = authorization.nonceHex,
+            issuedAt = authorization.issuedAt,
+            pruneBefore = now.minusSeconds(ACTOR_AUTH_WINDOW_SECONDS + ACTOR_AUTH_CLOCK_SKEW_SECONDS),
+            maxNonces = maxSeenActorNonces,
+            revocation = revocation,
+        )
+        when (result) {
+            ActorNonceRecordResult.RECORDED -> Unit
+            ActorNonceRecordResult.REPLAYED ->
+                throw UnauthorizedActorException("Replayed actor authorization nonce for '${authorization.actorId}'")
+            ActorNonceRecordResult.CAPACITY_EXHAUSTED -> throw UnauthorizedActorException(
                 "Actor authorization nonce replay cache capacity ($maxSeenActorNonces) exhausted; refusing to evict live nonces",
             )
         }
-        seenActorNonces[replayKey] = authorization.issuedAt
     }
 
     private fun verifyAttestationChain(
@@ -1087,7 +1098,11 @@ class WalletUnitLifecycleService(
         platform: WalletPlatform,
         expectedChallenge: ByteArray,
         now: Instant,
+        appleAuthenticatorData: ByteArray?,
     ) {
+        if (platform != WalletPlatform.IOS_SECURE_ENCLAVE && appleAuthenticatorData != null) {
+            throw UntrustedAttestationException("Apple App Attest authenticator data is only accepted for $platform=IOS_SECURE_ENCLAVE")
+        }
         if (chain.isEmpty()) {
             throw UntrustedAttestationException("Device attestation certificate chain must not be empty")
         }
@@ -1153,13 +1168,14 @@ class WalletUnitLifecycleService(
             )
         }
 
-        verifyPlatformHardwareExtension(leaf, platform, expectedChallenge)
+        verifyPlatformHardwareExtension(leaf, platform, expectedChallenge, appleAuthenticatorData)
     }
 
     private fun verifyPlatformHardwareExtension(
         leaf: X509Certificate,
         platform: WalletPlatform,
         expectedChallenge: ByteArray,
+        appleAuthenticatorData: ByteArray?,
     ) {
         when (platform) {
             WalletPlatform.ANDROID_STRONGBOX -> verifyAndroidKeyAttestationExtension(
@@ -1175,6 +1191,8 @@ class WalletUnitLifecycleService(
             WalletPlatform.IOS_SECURE_ENCLAVE -> verifyAppleAppAttestExtension(
                 leaf = leaf,
                 expectedChallenge = expectedChallenge,
+                authenticatorData = appleAuthenticatorData
+                    ?: throw UntrustedAttestationException("Apple App Attest authenticator data is required"),
             )
         }
     }
@@ -1371,10 +1389,18 @@ class WalletUnitLifecycleService(
         }
     }
 
+    /**
+     * Full Apple App Attest attestation check (mirrors the Wallet Provider verifier): parses authData,
+     * pins rpIdHash to an allowed App ID, requires the attested-credential flag, signCount == 0, an allowed
+     * AAGUID environment, credentialId == SHA-256(uncompressed leaf public key), a COSE key equal to the
+     * leaf key, and the leaf nonce extension == SHA-256(authData || SHA-256(challenge)).
+     */
     private fun verifyAppleAppAttestExtension(
         leaf: X509Certificate,
         expectedChallenge: ByteArray,
+        authenticatorData: ByteArray,
     ) {
+        verifyAppleAuthenticatorData(leaf, authenticatorData)
         val extDer = leaf.getExtensionValue(APPLE_APP_ATTEST_OID)
             ?: throw UntrustedAttestationException("Missing Apple App Attest extension ($APPLE_APP_ATTEST_OID)")
         try {
@@ -1391,7 +1417,7 @@ class WalletUnitLifecycleService(
                 throw UntrustedAttestationException("Apple App Attest extension expected tag [1], got [${tagged.tagNo}]")
             }
             val nonceOctet = ASN1OctetString.getInstance(tagged, true)
-            val expectedNonce = expectedAppleAttestNonce(expectedChallenge)
+            val expectedNonce = expectedAppleAttestNonce(authenticatorData, expectedChallenge)
             if (!MessageDigest.isEqual(nonceOctet.octets, expectedNonce)) {
                 throw UntrustedAttestationException("Apple App Attest extension nonce mismatch")
             }
@@ -1402,43 +1428,52 @@ class WalletUnitLifecycleService(
         }
     }
 
-    private fun <T> pruneExpiredChallengesLocked(
-        map: LinkedHashMap<String, T>,
-        now: Instant,
-        expiresAt: (T) -> Instant,
-    ) {
-        val iter = map.entries.iterator()
-        while (iter.hasNext()) {
-            if (!now.isBefore(expiresAt(iter.next().value))) {
-                iter.remove()
-            }
+    private fun verifyAppleAuthenticatorData(leaf: X509Certificate, authData: ByteArray) {
+        if (authData.size !in APPLE_AUTH_DATA_MIN_BYTES..APPLE_AUTH_DATA_MAX_BYTES) {
+            throw UntrustedAttestationException("Apple App Attest authenticator data has invalid length ${authData.size}")
         }
-    }
-
-    private fun recordAuditLocked(
-        walletUnitId: String,
-        fromState: WalletUnitState?,
-        toState: WalletUnitState,
-        action: String,
-        actorId: String,
-        reason: String?,
-        timestamp: Instant,
-    ) {
-        while (auditEntries.size >= maxAuditEntries) {
-            auditEntries.removeFirst()
+        val rpIdHash = authData.copyOfRange(0, 32)
+        if (allowedAppleRpIdHashes.none { MessageDigest.isEqual(it, rpIdHash) }) {
+            throw UntrustedAttestationException("Apple App Attest rpIdHash does not match an allowed App ID")
         }
-        auditEntries.addLast(
-            LifecycleAuditEntry(
-                sequence = nextAuditSequence++,
-                walletUnitId = walletUnitId,
-                fromState = fromState,
-                toState = toState,
-                action = action,
-                actorId = actorId,
-                reason = reason,
-                timestamp = timestamp,
-            ),
-        )
+        val flags = authData[32].toInt() and 0xff
+        if (flags and APPLE_FLAG_ATTESTED_CREDENTIAL_DATA == 0) {
+            throw UntrustedAttestationException("Apple App Attest authenticator data lacks attested credential data")
+        }
+        val signCount = ((authData[33].toLong() and 0xff) shl 24) or ((authData[34].toLong() and 0xff) shl 16) or
+            ((authData[35].toLong() and 0xff) shl 8) or (authData[36].toLong() and 0xff)
+        if (signCount != 0L) {
+            throw UntrustedAttestationException("Apple App Attest attestation signCount must be 0, got $signCount")
+        }
+        val aaguid = authData.copyOfRange(37, 53)
+        if (appleEnvironments.none { it.matches(aaguid) }) {
+            throw UntrustedAttestationException("Apple App Attest AAGUID is not an allowed appattest environment")
+        }
+        val credentialIdLength = ((authData[53].toInt() and 0xff) shl 8) or (authData[54].toInt() and 0xff)
+        if (credentialIdLength != 32) {
+            throw UntrustedAttestationException("Apple App Attest credentialId must be 32 bytes, got $credentialIdLength")
+        }
+        val credentialId = authData.copyOfRange(55, 87)
+        val leafKey = leaf.publicKey as? ECPublicKey
+            ?: throw UntrustedAttestationException("Apple App Attest leaf key must be EC P-256")
+        if (leafKey.params.curve.field.fieldSize != 256 || leafKey.params.order != P256_N) {
+            throw UntrustedAttestationException("Apple App Attest leaf key must be EC P-256")
+        }
+        val x = fixedWidthCoordinate(leafKey.w.affineX)
+        val y = fixedWidthCoordinate(leafKey.w.affineY)
+        val uncompressedPoint = byteArrayOf(0x04) + x + y
+        if (!MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(uncompressedPoint), credentialId)) {
+            throw UntrustedAttestationException("Apple App Attest credentialId does not equal SHA-256 of the attested public key")
+        }
+        // CTAP2 canonical COSE_Key {1:2(EC2), 3:-7(ES256), -1:1(P-256), -2:x, -3:y}.
+        val expectedCose = APPLE_COSE_KEY_PREFIX + x + APPLE_COSE_KEY_Y_LABEL + y
+        val coseEnd = 87 + expectedCose.size
+        if (authData.size < coseEnd || !MessageDigest.isEqual(authData.copyOfRange(87, coseEnd), expectedCose)) {
+            throw UntrustedAttestationException("Apple App Attest COSE credential key does not match the attested leaf key")
+        }
+        if (authData.size > coseEnd && flags and APPLE_FLAG_EXTENSION_DATA == 0) {
+            throw UntrustedAttestationException("Apple App Attest authenticator data has unexpected trailing bytes")
+        }
     }
 
     companion object {
@@ -1460,8 +1495,23 @@ class WalletUnitLifecycleService(
         const val MAX_CHALLENGE_TTL_SECONDS = 900L
         private const val DEFAULT_MAX_AUDIT_ENTRIES = 10_000
         private const val DEFAULT_MAX_OUTSTANDING_CHALLENGES = 4_096
+        private const val DEFAULT_MAX_PENDING_CHALLENGES_PER_SUBJECT = 8
+        private const val APPLE_FLAG_ATTESTED_CREDENTIAL_DATA = 0x40
+        private const val APPLE_FLAG_EXTENSION_DATA = 0x80
+        private const val APPLE_AUTH_DATA_MIN_BYTES = 87
+        private const val APPLE_AUTH_DATA_MAX_BYTES = 4_096
+        private val APPLE_COSE_KEY_PREFIX = byteArrayOf(
+            0xa5.toByte(), 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20,
+        )
+        private val APPLE_COSE_KEY_Y_LABEL = byteArrayOf(0x22, 0x58, 0x20)
         private const val DEFAULT_MAX_SEEN_ACTOR_NONCES = 16_384
         private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 256
+
+        /** Retired keys stay on record for good (reuse protection), so each unit's rotations are bounded. */
+        private const val DEFAULT_MAX_KEY_ROTATIONS_PER_UNIT = 256
+
+        /** Bounds the durable size of one revocation, so a bounded store can reserve room for it. */
+        const val MAX_REVOCATION_REASON_BYTES = 200
         private const val ACTOR_AUTH_WINDOW_SECONDS = 60L
         private const val ACTOR_AUTH_CLOCK_SKEW_SECONDS = 5L
 
@@ -1505,8 +1555,20 @@ class WalletUnitLifecycleService(
             16,
         )
 
-        fun expectedAppleAttestNonce(challenge: ByteArray): ByteArray =
+        /** The App Attest clientDataHash a wallet must pass to attestKey: SHA-256 of the server challenge. */
+        fun appleClientDataHash(challenge: ByteArray): ByteArray =
             MessageDigest.getInstance("SHA-256").digest(challenge)
+
+        /** Apple's credential-certificate nonce: SHA-256(authData || clientDataHash). */
+        fun expectedAppleAttestNonce(authenticatorData: ByteArray, challenge: ByteArray): ByteArray =
+            MessageDigest.getInstance("SHA-256").digest(authenticatorData + appleClientDataHash(challenge))
+
+        internal fun fixedWidthCoordinate(value: BigInteger): ByteArray {
+            val raw = value.toByteArray()
+            val trimmed = if (raw.size > 32 && raw[0] == 0.toByte()) raw.copyOfRange(raw.size - 32, raw.size) else raw
+            require(trimmed.size <= 32) { "P-256 coordinate exceeds 32 bytes" }
+            return trimmed.copyInto(ByteArray(32), destinationOffset = 32 - trimmed.size)
+        }
 
         fun buildRegistrationPopPayload(
             challengeId: String,

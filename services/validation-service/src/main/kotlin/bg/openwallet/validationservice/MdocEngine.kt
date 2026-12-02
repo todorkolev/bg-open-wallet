@@ -175,7 +175,7 @@ internal object MdocEngine {
         }
     }
 
-    private fun authorityKeyIdentifier(certificate: java.security.cert.X509Certificate): ByteArray = try {
+    internal fun authorityKeyIdentifier(certificate: java.security.cert.X509Certificate): ByteArray = try {
         val wrapped = certificate.getExtensionValue(Extension.authorityKeyIdentifier.id) ?: throw IllegalArgumentException()
         AuthorityKeyIdentifier.getInstance(ASN1OctetString.getInstance(wrapped).octets).keyIdentifierOctets
             ?: throw IllegalArgumentException()
@@ -184,7 +184,7 @@ internal object MdocEngine {
             ValidationObservation.BINDING_INVALID, "DS authorityKeyIdentifier is absent or malformed")
     }
 
-    private fun subjectKeyIdentifier(certificate: java.security.cert.X509Certificate): ByteArray = try {
+    internal fun subjectKeyIdentifier(certificate: java.security.cert.X509Certificate): ByteArray = try {
         val wrapped = certificate.getExtensionValue(Extension.subjectKeyIdentifier.id) ?: throw IllegalArgumentException()
         SubjectKeyIdentifier.getInstance(ASN1OctetString.getInstance(wrapped).octets).keyIdentifier
     } catch (_: Exception) {
@@ -192,7 +192,7 @@ internal object MdocEngine {
             ValidationObservation.BINDING_INVALID, "subjectKeyIdentifier is absent or malformed")
     }
 
-    private fun validateCoseHeaders(node: CBORObject) {
+    internal fun validateCoseHeaders(node: CBORObject) {
         val array = if (node.HasMostOuterTag(18)) node.UntagOne() else node
         requireRule(array.size() == 4, FindingDimension.SYNTAX, FindingCode.MDOC_PROFILE,
             ValidationObservation.SYNTAX_INVALID, "COSE_Sign1 array cardinality")
@@ -206,7 +206,7 @@ internal object MdocEngine {
             "COSE unprotected header must contain only x5chain")
     }
 
-    private fun coseX5Chain(node: CBORObject): ByteArray {
+    internal fun coseX5Chain(node: CBORObject): ByteArray {
         val array = if (node.HasMostOuterTag(18)) node.UntagOne() else node
         val value = array[1][33]
         return try { value.GetByteString() } catch (_: Exception) {
@@ -271,7 +271,7 @@ internal object MdocEngine {
             FindingDimension.TIME, FindingCode.EXPIRED, ValidationObservation.TIME_INVALID, "mdoc outside validity")
     }
 
-    private fun exactTextKeys(value: CBORObject, expected: Set<String>, label: String) {
+    internal fun exactTextKeys(value: CBORObject, expected: Set<String>, label: String) {
         val keys = try { value.keys.map { it.AsString() }.toSet() } catch (_: Exception) {
             refuse(FindingDimension.SYNTAX, FindingCode.MDOC_PROFILE, ValidationObservation.SYNTAX_INVALID,
                 "$label is not a text-key map")
@@ -280,7 +280,7 @@ internal object MdocEngine {
             ValidationObservation.SYNTAX_INVALID, "$label members are not exact")
     }
 
-    private fun decode(bytes: ByteArray, label: String): CBORObject = try { CBORObject.DecodeFromBytes(bytes.copyOf()) }
+    internal fun decode(bytes: ByteArray, label: String): CBORObject = try { CBORObject.DecodeFromBytes(bytes.copyOf()) }
     catch (_: Exception) { refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING,
         ValidationObservation.SYNTAX_INVALID, "$label CBOR invalid") }
 }

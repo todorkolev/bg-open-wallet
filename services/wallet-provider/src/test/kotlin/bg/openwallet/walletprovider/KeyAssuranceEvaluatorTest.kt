@@ -32,6 +32,55 @@ internal fun runKeyAssuranceEvaluatorTests() {
     testCertifiedRemoteHsmWscdAssurance()
     testWalletProviderConfigFailClosedDefaults()
     testEndToEndWalletProviderKaAssuranceLevels()
+    testReplayStoreFailsClosedAndHighRequiresCrl()
+}
+
+private class ReplayTestClock(var now: Instant) : java.time.Clock() {
+    override fun getZone(): java.time.ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+    override fun instant(): Instant = now
+}
+
+/** L5: replay stores never evict live entries (fail closed at capacity) and HIGH defaults to requiring CRLs. */
+private fun testReplayStoreFailsClosedAndHighRequiresCrl() {
+    val clock = ReplayTestClock(evalNow)
+    val guard = HsmChallengeReplayGuard(maxEntries = 2, retention = Duration.ofSeconds(60), clock = clock)
+    check(guard.consume("a") && guard.consume("b"))
+    check(!guard.consume("a")) { "replay must be refused" }
+    expectWpError("WUA_RATE_LIMITED") { guard.consume("c") }
+    check(guard.isSeen("a") && guard.isSeen("b") && !guard.isSeen("c")) { "a live replay entry was evicted at capacity" }
+    clock.now = evalNow.plusSeconds(60)
+    check(guard.consume("c")) { "retention expiry must free capacity" }
+    check(guard.size() == 1 && !guard.isSeen("a"))
+    guard.release("c")
+    check(!guard.isSeen("c"))
+    val seam: EvidenceReplayStore = guard
+    check(seam.consume("d"))
+
+    val bundle = generateWscdCertBundle(evalNow, extensionOid = WSCD_CERT_OID)
+    val defaultPolicy = RemoteHsmWscdPolicy(listOf(bundle.anchorCert), setOf(WSCD_CERT_OID))
+    check(defaultPolicy.requireCrl) { "RemoteHsmWscdPolicy must default to requireCrl=true for HIGH" }
+    val targetKeys = listOf(generateP256().public.toTestJwk())
+    val challenge = KeyAssuranceEvaluator.canonicalHsmChallenge(
+        runId = "BBBBBBBBBBBBBBBBBBBBBB",
+        unitHandle = "unit-handle-l5",
+        processId = "process-id-l5",
+        nonce = "nonce-l5",
+        targetKeys = targetKeys,
+    )
+    expectWpError("WUA_WSCD_CRL_UNAVAILABLE") {
+        KeyAssuranceEvaluator.evaluate(
+            evidence = HardwareKeyEvidence.CertifiedRemoteHsmWscdEvidence(
+                wscdCertificate = bundle.wscdCert,
+                hsmAttestationSignature = signLowSDer(bundle.wscdKey.private, challenge),
+                signedChallenge = challenge,
+            ),
+            now = evalNow,
+            remoteHsmPolicy = defaultPolicy,
+            expectedHsmChallenge = challenge,
+        )
+    }
+    println("PROOF replay-store capacity=fail-closed retention=expiring seam=EvidenceReplayStore remote-hsm-crl-default=required")
 }
 
 private const val WSCD_CERT_OID = "1.3.6.1.4.1.58442.1.1"
@@ -745,6 +794,7 @@ private fun testEndToEndWalletProviderKaAssuranceLevels() {
     val wscdPolicy = RemoteHsmWscdPolicy(
         hsmTrustAnchors = listOf(wscdBundle.anchorCert),
         allowlistedCertificationOids = setOf(WSCD_CERT_OID),
+        crls = listOf(buildCrl(wscdBundle.anchorCert, wscdBundle.anchorKey, evalNow, revokedSerials = emptyList())),
     )
     val prodConfig = WalletProviderService.productionConfig(
         profileId = "bg-open-wallet-production-v1",

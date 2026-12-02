@@ -3,11 +3,14 @@ package bg.openwallet.trustpublication
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
@@ -817,6 +820,7 @@ private fun issueXmlTestCert(
     isCa: Boolean,
     sigAlg: String,
     sanIp: String? = null,
+    tslSigningEku: Boolean = !isCa && sanIp == null,
 ): X509Certificate {
     val subjectName = X500Name(subject)
     val issuerName = issuerCert?.let { X500Name.getInstance(it.subjectX500Principal.encoded) } ?: subjectName
@@ -843,6 +847,13 @@ private fun issueXmlTestCert(
             Extension.subjectAlternativeName,
             false,
             GeneralNames(GeneralName(GeneralName.iPAddress, sanIp)),
+        )
+    }
+    if (tslSigningEku) {
+        builder.addExtension(
+            Extension.extendedKeyUsage,
+            false,
+            ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(TSL_SIGNING_EKU_OID))),
         )
     }
     val signer = JcaContentSignerBuilder(sigAlg).build(issuerKey.private)

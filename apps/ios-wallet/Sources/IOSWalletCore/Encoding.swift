@@ -12,8 +12,8 @@ public enum WalletContractError: Error, Equatable, CustomStringConvertible {
 }
 
 @inline(__always)
-func requireContract(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    guard condition() else { throw WalletContractError.rejected(message) }
+func requireContract(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+    guard try condition() else { throw WalletContractError.rejected(message) }
 }
 
 public enum WalletEncoding {

@@ -383,6 +383,9 @@
     <string name="connection_edit">Edit connection</string>
     <string name="connection_verify">Verify catalogue connection</string>
     <string name="connection_verified">Catalogue signature and contents verified.</string>
+    <string name="trust_list_refresh">Refresh trust list</string>
+    <string name="trust_list_refreshed">Trust list verified and updated.</string>
+    <string name="trust_list_refresh_failed">Trust list could not be refreshed; the current verified list stays in force.</string>
     <string name="connection_tls_hosts">HTTPS verifies the configured services against the selected root certificate.</string>
     <string name="connection_run">Environment identifier</string>
     <string name="connection_release_key">Release signing public key (Base64 SPKI)</string>
@@ -547,6 +550,9 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="full_peer_qr_hint">Show this QR code to the other wallet to scan, then allow or deny sharing.</string>
+    <string name="full_peer_mode_qr">QR code</string>
+    <string name="full_peer_mode_nfc">NFC tap</string>
+    <string name="full_peer_nfc_hint">Hold the back of this phone to the reader, then allow or deny sharing.</string>
     <string name="full_peer_shared_body">Only confirmation that you are 18 or older was shared.</string>
     <string name="full_peer_switch_mode">Switch mode</string>
     <string name="full_predicate_result_body">Only confirmation that you are 18 or older was shared. Your date of birth stayed private.</string>
@@ -638,4 +644,10 @@
     <string name="full_peer_incoming_unverified_reader">Unverified nearby verifier</string>
     <string name="full_peer_incoming_doctype">Document type</string>
     <string name="full_peer_incoming_consent_hint">Review the requested details. Nothing is shared until you choose Allow.</string>
+    <string name="connection_reader_roots">Trusted in-person reader roots (Base64 DER, one per line)</string>
+    <string name="full_peer_refused_reader_auth">Request refused: the reader could not be authenticated.</string>
+    <string name="full_peer_refused_trust_unconfigured">Request refused: no trusted reader roots are configured.</string>
+    <string name="full_peer_refused_request">Request refused: the reader asked for retention, several documents, or data this wallet does not share.</string>
+    <string name="full_peer_refused_unavailable">Request refused: no single-use proof of age is available.</string>
+    <string name="full_peer_screen_lock_required">A screen lock is required before sharing in person. Set one in device settings.</string>
 </resources>

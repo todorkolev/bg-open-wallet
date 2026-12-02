@@ -1,0 +1,305 @@
+import CoreFoundation
+import Foundation
+
+/// Authorization material for live OpenID4VCI credential requests, supplied by the live
+/// authorization flow. Without a granted authorizer the live gateway issues nothing.
+public protocol LiveCredentialAuthorizer: Sendable {
+    /// The transport and Wallet Provider session the live gateway lends to the authorizer.
+    func bind(channel: any LiveCredentialAuthorizationChannel) async
+    /// Refuses before any request is sent or key generated when no token is held for `configurationID`.
+    func requireAuthorized(configurationID: String) async throws
+    /// Opaque run identifier of the granted OpenID4VCI authorization (one URL path segment).
+    func runID() async throws -> String
+    /// DPoP-bound access token and a fresh DPoP proof (`htm=POST`, `htu=destination`) for `configurationID`.
+    func headers(configurationID: String, destination: String) async throws -> (accessToken: String, dpop: String)
+    /// Wallet Instance Attestation of the grant for `configurationID`, sent as `OAuth-Client-Attestation`.
+    func clientAttestation(configurationID: String) async throws -> String
+    /// `OAuth-Client-Attestation-PoP` by the attested instance key for `audience`; nil when unavailable.
+    func clientAttestationPoP(configurationID: String, audience: String) async throws -> String?
+    /// Wallet-Provider key attestation JWT covering exactly `publicKeys` (hardware keys), bound to `nonce`.
+    func keyAttestation(publicKeys: [WalletECPublicKey], nonce: String) async throws -> String
+}
+
+public extension LiveCredentialAuthorizer {
+    func bind(channel: any LiveCredentialAuthorizationChannel) async {}
+    func requireAuthorized(configurationID: String) async throws {}
+    func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? { nil }
+}
+
+/// Non-exportable holder keys: one fresh key per issued credential instance.
+public protocol LiveCredentialKeys: Sendable {
+    func generate(alias: String) throws -> WalletECPublicKey
+    func publicKey(alias: String) -> WalletECPublicKey?
+    /// Raw 64-byte IEEE P1363 ES256 signature over `payload`.
+    func sign(alias: String, payload: Data) throws -> Data
+    func delete(alias: String)
+}
+
+/// A verified, holder-bound extended credential (mDL or EHIC) kept in the encrypted wallet partition.
+public struct StoredLiveCredential: Codable, Equatable, Sendable {
+    public let id: String
+    public let kind: CredentialKind
+    public let issuer: String
+    public let validFrom: Date
+    public let validUntil: Date
+    public let keyAlias: String
+    public let format: String
+    public let credential: String
+    public let statusIndex: Int64
+    public let statusURI: String
+
+    public var document: WalletDocument {
+        WalletDocument(id: id, kind: kind, issuer: issuer, issuedAt: validFrom, expires: validUntil,
+                       formats: [format], receipt: nil, count: 1)
+    }
+}
+
+/// Encrypted (via the injected `DemoWalletStorage`) store of verified extended credentials and the
+/// receipt of the last admitted single-use PID batch (the instances themselves live in `PidBatchPool`).
+struct LiveCredentialVault: Sendable {
+    struct Contents: Codable, Equatable {
+        var credentials: [StoredLiveCredential] = []
+        var pidIssuer: String?
+        var pidIssuedAt: Date?
+    }
+
+    let storage: any DemoWalletStorage
+
+    func load() throws -> Contents {
+        guard var bytes = try storage.load(.liveCredentials) else { return Contents() }
+        defer { bytes.resetBytes(in: bytes.indices) }
+        do { return try JSONDecoder().decode(Contents.self, from: bytes) }
+        catch { throw DemoWalletStorageError.corruptPartition }
+    }
+
+    func append(_ credential: StoredLiveCredential) throws {
+        var contents = try load()
+        try requireContract(!contents.credentials.contains { $0.id == credential.id || $0.keyAlias == credential.keyAlias },
+                            "Credential is already stored")
+        contents.credentials.append(credential)
+        try save(contents)
+    }
+
+    func recordPIDBatch(issuer: String, at date: Date) throws {
+        var contents = try load()
+        contents.pidIssuer = issuer
+        contents.pidIssuedAt = date
+        try save(contents)
+    }
+
+    private func save(_ contents: Contents) throws {
+        var encoded = try JSONEncoder().encode(contents)
+        defer { encoded.resetBytes(in: encoded.indices) }
+        try storage.save(encoded, partition: .liveCredentials)
+    }
+}
+
+/// Builds OpenID4VCI requests and verifies credential responses before anything is stored.
+enum LiveCredentialWire {
+    static let pidConfiguration = "bgow_pid_mdoc"
+    static let mdlConfiguration = MdocIssuerSignedVerifier.mdlDocType
+    static let ehicConfiguration = "eu.europa.ec.eudi.ehic.1"
+    static let ehicFormat = "dc+sd-jwt"
+    static let proofType = "openid4vci-proof+jwt"
+    static let maxCredentialChars = 512 * 1024
+    /// Upper bound before admission clamps each instance to its MSO `validUntil`.
+    static let maxInstanceSeconds: TimeInterval = 400 * 86_400
+
+    /// `openid4vci-proof+jwt` signed by the fresh hardware key it presents.
+    static func proof(keys: any LiveCredentialKeys, alias: String, publicKey: WalletECPublicKey,
+                      keyAttestation: String, audience: String, nonce: String, issuedAt: Date) throws -> String {
+        let header = try CanonicalJSON.encode([
+            "alg": "ES256", "typ": proofType, "jwk": jwk(publicKey), "key_attestation": keyAttestation,
+        ] as [String: Any])
+        let payload = try CanonicalJSON.encode([
+            "aud": audience, "iat": Int(issuedAt.timeIntervalSince1970), "nonce": nonce,
+        ] as [String: Any])
+        let input = WalletEncoding.base64URL(header) + "." + WalletEncoding.base64URL(payload)
+        let signature = try keys.sign(alias: alias, payload: Data(input.utf8))
+        guard signature.count == 64, WalletECDSA.verifyRaw(signature, data: Data(input.utf8), publicKey: publicKey)
+        else { throw LiveWalletError.authorizationRequired }
+        return input + "." + WalletEncoding.base64URL(signature)
+    }
+
+    static func jwk(_ key: WalletECPublicKey) -> [String: String] {
+        ["kty": "EC", "crv": "P-256", "x": WalletEncoding.base64URL(key.x), "y": WalletEncoding.base64URL(key.y)]
+    }
+
+    /// `{batch_id, format, single_use, issued_count, credentials:[{instance_id, max_uses, credential, status_index, status_uri}]}`.
+    /// Instances map to the fresh keys in request order; admission then proves each MSO binds its key.
+    static func pidBatch(_ body: [String: Any], aliases: [String], now: Date) throws -> [SingleUsePidInstance] {
+        try refuseUnless(Set(body.keys) == ["batch_id", "format", "single_use", "issued_count", "credentials"])
+        try refuseUnless(body["format"] as? String == "mso_mdoc" && isTrue(body["single_use"]))
+        guard let credentials = body["credentials"] as? [[String: Any]] else { throw LiveWalletError.unexpectedResponse }
+        try refuseUnless(credentials.count == aliases.count && integer(body["issued_count"]) == Int64(aliases.count))
+        return try credentials.enumerated().map { index, item in
+            try refuseUnless(Set(item.keys) == ["instance_id", "max_uses", "credential", "status_index", "status_uri"])
+            try refuseUnless(integer(item["max_uses"]) == 1)
+            guard let instanceID = item["instance_id"] as? String,
+                  fullyMatches(instanceID, "[A-Za-z0-9_.:-]{1,128}") else { throw LiveWalletError.unexpectedResponse }
+            let statusIndex = try integer(item["status_index"])
+            try refuseUnless((0...Int64(Int32.max)).contains(statusIndex))
+            _ = try httpsURI(item["status_uri"])
+            return SingleUsePidInstance(
+                instanceID: instanceID, keyAlias: aliases[index], statusIndex: Int(statusIndex),
+                encodedCredential: try decodeBase64(item["credential"]),
+                validUntil: now.addingTimeInterval(maxInstanceSeconds)
+            )
+        }
+    }
+
+    /// mDL: `{format: mso_mdoc, doctype, credential, status:{idx, uri}}`, verified against `roots` and `deviceKey`.
+    static func mdl(_ body: [String: Any], id: String, issuer: String, keyAlias: String, deviceKey: WalletECPublicKey,
+                    roots: [Data], now: Date) throws -> StoredLiveCredential {
+        try refuseUnless(Set(body.keys) == ["format", "doctype", "credential", "status"])
+        try refuseUnless(body["format"] as? String == "mso_mdoc" && body["doctype"] as? String == mdlConfiguration)
+        let (index, uri) = try status(body["status"])
+        var encoded = try decodeBase64(body["credential"])
+        defer { encoded.resetBytes(in: encoded.indices) }
+        let verified: VerifiedIssuerSigned
+        do {
+            verified = try MdocIssuerSignedVerifier.verify(
+                encoded, trustedIssuerRoots: roots, expectedDeviceKey: deviceKey,
+                admittedDocTypes: [mdlConfiguration], now: now)
+        } catch { throw WalletIssue.invalidSignature }
+        try refuseUnless(verified.statusIndex == index && verified.statusURI == uri)
+        return StoredLiveCredential(
+            id: id, kind: .mdl, issuer: issuer, validFrom: verified.validFrom, validUntil: verified.validUntil,
+            keyAlias: keyAlias, format: "mso_mdoc", credential: encoded.base64EncodedString(),
+            statusIndex: index, statusURI: uri)
+    }
+
+    /// EHIC: `{format: dc+sd-jwt, vct, credential, status:{idx, uri}}`, verified as an issuer-signed SD-JWT VC.
+    static func ehic(_ body: [String: Any], id: String, issuer: String, keyAlias: String, deviceKey: WalletECPublicKey,
+                     roots: [Data], now: Date) throws -> StoredLiveCredential {
+        try refuseUnless(Set(body.keys) == ["format", "vct", "credential", "status"])
+        try refuseUnless(body["format"] as? String == ehicFormat && body["vct"] as? String == ehicConfiguration)
+        let (index, uri) = try status(body["status"])
+        guard let sdJWT = body["credential"] as? String, (1...maxCredentialChars).contains(sdJWT.utf8.count)
+        else { throw LiveWalletError.unexpectedResponse }
+        let verified = try HolderSdJwtVerifier.verify(
+            sdJWT, expectedVCT: ehicConfiguration, expectedIssuer: issuer, deviceKey: deviceKey, roots: roots, now: now)
+        try refuseUnless(verified.statusIndex == index && verified.statusURI == uri)
+        return StoredLiveCredential(
+            id: id, kind: .ehic, issuer: issuer, validFrom: verified.validFrom, validUntil: verified.validUntil,
+            keyAlias: keyAlias, format: ehicFormat, credential: sdJWT, statusIndex: index, statusURI: uri)
+    }
+
+    private static func status(_ value: Any?) throws -> (Int64, String) {
+        guard let status = value as? [String: Any], Set(status.keys) == ["idx", "uri"]
+        else { throw LiveWalletError.unexpectedResponse }
+        let index = try integer(status["idx"])
+        try refuseUnless(index >= 0)
+        return (index, try httpsURI(status["uri"]))
+    }
+
+    static func httpsURI(_ value: Any?) throws -> String {
+        guard let text = value as? String, (1...2_048).contains(text.utf8.count),
+              let components = URLComponents(string: text), components.scheme == "https",
+              let host = components.host, !host.isEmpty, components.user == nil, components.password == nil,
+              components.fragment == nil
+        else { throw LiveWalletError.unexpectedResponse }
+        return text
+    }
+
+    static func decodeBase64(_ value: Any?) throws -> Data {
+        guard let text = value as? String, (1...maxCredentialChars).contains(text.utf8.count)
+        else { throw LiveWalletError.unexpectedResponse }
+        if text.contains("-") || text.contains("_") || !text.hasSuffix("=") && text.utf8.count % 4 != 0 {
+            guard let decoded = try? WalletEncoding.decodeBase64URL(text, field: "credential")
+            else { throw LiveWalletError.unexpectedResponse }
+            return decoded
+        }
+        guard let decoded = Data(base64Encoded: text), !decoded.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        return decoded
+    }
+
+    static func integer(_ value: Any?) throws -> Int64 {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              NSNumber(value: number.int64Value) == number
+        else { throw LiveWalletError.unexpectedResponse }
+        return number.int64Value
+    }
+
+    static func isTrue(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
+        return number.boolValue
+    }
+
+    static func refuseUnless(_ condition: Bool) throws {
+        guard condition else { throw LiveWalletError.unexpectedResponse }
+    }
+}
+
+/// Holder-side verification of an issuer-signed SD-JWT VC (`dc+sd-jwt`, ES256, `x5c`) before storage:
+/// the issuer chain reaches a trusted root at `now`, the signature verifies, `vct`/`iss`/validity match,
+/// `cnf.jwk` is exactly the fresh holder key, and every disclosure digest is committed in `_sd`.
+enum HolderSdJwtVerifier {
+    struct Verified: Equatable {
+        let validFrom: Date
+        let validUntil: Date
+        let claims: Set<String>
+        let statusIndex: Int64?
+        let statusURI: String?
+    }
+
+    static func verify(_ sdJWT: String, expectedVCT: String, expectedIssuer: String, deviceKey: WalletECPublicKey,
+                       roots: [Data], now: Date) throws -> Verified {
+        let refused = WalletIssue.invalidSignature
+        let trusted = roots.filter { !$0.isEmpty }
+        guard !trusted.isEmpty else { throw LiveWalletError.trustRequired }
+        guard sdJWT.hasSuffix("~") else { throw refused }
+        let parts = sdJWT.split(separator: "~", omittingEmptySubsequences: false).map(String.init)
+        let jws = parts[0].split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        let disclosures = Array(parts.dropFirst().dropLast())
+        guard jws.count == 3, disclosures.allSatisfy({ !$0.isEmpty }), disclosures.count <= 128 else { throw refused }
+        guard let headerBytes = try? WalletEncoding.decodeBase64URL(jws[0], field: "SD-JWT header"),
+              let payloadBytes = try? WalletEncoding.decodeBase64URL(jws[1], field: "SD-JWT payload"),
+              let signature = try? WalletEncoding.decodeBase64URL(jws[2], field: "SD-JWT signature"),
+              let header = (try? JSONSerialization.jsonObject(with: headerBytes)) as? [String: Any],
+              let payload = (try? JSONSerialization.jsonObject(with: payloadBytes)) as? [String: Any]
+        else { throw refused }
+        guard header["alg"] as? String == "ES256", header["typ"] as? String == LiveCredentialWire.ehicFormat,
+              let x5c = header["x5c"] as? [String], (1...4).contains(x5c.count)
+        else { throw refused }
+        let chain = try x5c.map { entry -> Data in
+            guard let der = Data(base64Encoded: entry), !der.isEmpty else { throw refused }
+            return der
+        }
+        guard let spki = try? MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: trusted, now: now, leafEKU: nil),
+              let signer = try? WalletECDSA.publicKey(fromSPKI: spki),
+              signature.count == 64,
+              WalletECDSA.verifyRaw(signature, data: Data("\(jws[0]).\(jws[1])".utf8), publicKey: signer)
+        else { throw refused }
+        guard payload["vct"] as? String == expectedVCT, payload["iss"] as? String == expectedIssuer,
+              payload["_sd_alg"] as? String == "sha-256"
+        else { throw refused }
+        guard let notBefore = try? LiveCredentialWire.integer(payload["nbf"] ?? payload["iat"]),
+              let expiry = try? LiveCredentialWire.integer(payload["exp"])
+        else { throw refused }
+        let validFrom = Date(timeIntervalSince1970: TimeInterval(notBefore))
+        let validUntil = Date(timeIntervalSince1970: TimeInterval(expiry))
+        guard validFrom <= now, now < validUntil else { throw refused }
+        guard let jwk = (payload["cnf"] as? [String: Any])?["jwk"] as? [String: Any] else { throw refused }
+        let expected = LiveCredentialWire.jwk(deviceKey)
+        guard jwk["kty"] as? String == "EC", jwk["crv"] as? String == "P-256",
+              jwk["x"] as? String == expected["x"], jwk["y"] as? String == expected["y"]
+        else { throw refused }
+        guard let committed = payload["_sd"] as? [String], Set(committed).count == committed.count else { throw refused }
+        var claims: [String] = []
+        for disclosure in disclosures {
+            guard let digest = try? WalletCrypto.sha256(Data(disclosure.utf8)),
+                  committed.contains(WalletEncoding.base64URL(digest)),
+                  let decoded = try? WalletEncoding.decodeBase64URL(disclosure, field: "SD-JWT disclosure"),
+                  let array = (try? JSONSerialization.jsonObject(with: decoded)) as? [Any], array.count == 3,
+                  array[0] is String, let name = array[1] as? String
+            else { throw refused }
+            claims.append(name)
+        }
+        guard Set(claims).count == claims.count else { throw refused }
+        let statusList = (payload["status"] as? [String: Any])?["status_list"] as? [String: Any]
+        return Verified(validFrom: validFrom, validUntil: validUntil, claims: Set(claims),
+                        statusIndex: try? LiveCredentialWire.integer(statusList?["idx"]),
+                        statusURI: statusList?["uri"] as? String)
+    }
+}

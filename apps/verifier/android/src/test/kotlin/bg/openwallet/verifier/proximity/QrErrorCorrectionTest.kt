@@ -1,0 +1,57 @@
+package bg.openwallet.verifier.proximity
+
+import bg.openwallet.androidwallet.QrReedSolomon
+import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import bg.openwallet.androidwallet.testing.TestQrEncoder
+import java.util.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Round-2 B-M2: the verifier's QR decoder Reed-Solomon-corrects every block before parsing. */
+class QrErrorCorrectionTest {
+    @Test
+    fun version8And9EngagementQrSurvivesMaximumCorrectableCodewordErrors() {
+        val uri = WalletOwnedMdocEngagement.start().qrUri
+        var tested = 0
+        for (version in 8..9) for (ecBits in 0..3) {
+            val counts = VerifierQrDecoder.BLOCK_DATA_COUNTS[ecBits][version - 1]
+            if (counts.sum() < uri.length + 3) continue
+            val ec = TestQrEncoder.ecPerBlock(version, counts)
+            val map = TestQrEncoder.streamIndices(counts, ec)
+            val random = Random(31L * version + ecBits)
+            assertEquals(uri, VerifierQrDecoder.decodeModules(TestQrEncoder.encode(uri, version, ecBits, counts)))
+
+            val corrected = TestQrEncoder.encode(uri, version, ecBits, counts) { stream ->
+                for (block in counts.indices) TestQrEncoder.corruptBlock(stream, map, block, ec / 2, random)
+            }
+            val decoded = VerifierQrDecoder.decodeModules(corrected)
+            assertEquals("v$version ec=$ecBits", uri, decoded)
+            assertEquals(VerifierMdocQrParser.parse(uri), VerifierMdocQrParser.parse(requireNotNull(decoded)))
+
+            val beyond = TestQrEncoder.encode(uri, version, ecBits, counts) { stream ->
+                TestQrEncoder.corruptBlock(stream, map, counts.lastIndex, ec / 2 + 1, random)
+            }
+            assertNull("v$version ec=$ecBits beyond capacity", VerifierQrDecoder.decodeModules(beyond))
+            tested++
+        }
+        assertTrue("at least two version 8/9 levels fit the engagement URI", tested >= 2)
+    }
+
+    @Test
+    fun reedSolomonBlockCorrectionIsBoundedAndVerified() {
+        val counts = intArrayOf(19)
+        val ec = TestQrEncoder.ecPerBlock(1, counts) // version 1-L: 7 EC codewords
+        val map = TestQrEncoder.streamIndices(counts, ec)
+        val clean = IntArray(counts[0] + ec)
+        TestQrEncoder.encode("mdoc:ABC", 1, 1, counts) { it.copyInto(clean) }
+        val damaged = clean.copyOf().also { TestQrEncoder.corruptBlock(it, map, 0, 2, Random(5)) }
+        // Version 1-L reserves p = 3 codewords for misdecode protection: at most 2 corrections.
+        assertEquals(2, QrReedSolomon.correct(damaged, ec, maxErrors = (ec - QrReedSolomon.misdecodeProtection(1, 1)) / 2))
+        assertTrue(damaged.contentEquals(clean))
+        val worse = clean.copyOf().also { TestQrEncoder.corruptBlock(it, map, 0, 3, Random(6)) }
+        assertEquals(-1, QrReedSolomon.correct(worse, ec, maxErrors = 2))
+        assertEquals(0, QrReedSolomon.correct(clean.copyOf(), ec))
+    }
+}

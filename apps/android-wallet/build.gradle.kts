@@ -84,6 +84,9 @@ val androidWalletCheck = tasks.named("check") {
     dependsOn(androidWalletTest)
 }
 
-rootProject.tasks.named("check") {
-    dependsOn(androidWalletCheck)
+// When this build is the root project, `check` already is androidWalletCheck; wiring it to itself would cycle.
+if (project != rootProject) {
+    rootProject.tasks.named("check") {
+        dependsOn(androidWalletCheck)
+    }
 }

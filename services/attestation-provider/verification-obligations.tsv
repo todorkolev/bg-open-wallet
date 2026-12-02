@@ -23,6 +23,9 @@ FAULT_STATE_PERSISTENCE_FAILURE	commit-and-replay-persistence-failure
 EXPIRED_NONCES_PURGED_ON_INSERTION	nonce-expiry-on-insertion
 EXPIRED_NONCES_PURGED_ON_RESTART	nonce-expiry-on-restart
 LIVE_NONCE_CAPACITY	live-nonce-capacity
+PER_SOURCE_NONCE_CAPACITY	per-source-nonce-capacity
+NONCE_SOURCE_POLICY	nonce-source-policy
+CONSUMED_NONCES_EXCLUDED_FROM_CAPACITY	consumed-nonce-capacity
 KA_SIGNER_PIN_AND_UPSTREAM_STATUS_LISTS	ka-signer-pin-and-status-list-verification
 DPOP_REPLAY_ORDERING_AND_CAPACITY	dpop-replay-ordering-and-capacity
 H2_CONTROL_FRAME_FLOOD_LIMIT	h2-control-frame-flood-limit

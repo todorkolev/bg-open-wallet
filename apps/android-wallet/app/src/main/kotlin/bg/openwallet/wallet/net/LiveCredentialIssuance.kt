@@ -1,0 +1,503 @@
+package bg.openwallet.wallet.net
+
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import bg.openwallet.androidwallet.MdocIssuerSignedVerifier
+import bg.openwallet.wallet.SingleUsePidInstance
+import bg.openwallet.wallet.gateway.CredentialKind
+import bg.openwallet.wallet.gateway.WalletCredential
+import bg.openwallet.wallet.json
+import bg.openwallet.wallet.objectOf
+import bg.openwallet.wallet.storage.EncryptedWalletStorage
+import java.math.BigInteger
+import java.net.URI
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.time.Instant
+import java.util.Base64
+import java.util.Date
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Authorization material for OpenID4VCI credential requests, supplied by the live authorization flow. */
+internal interface LiveCredentialAuthorization {
+    /** Origin of the extended (mDL / EHIC) credential issuer bound to the current extended-scope grant. */
+    suspend fun extendedIssuer(): URI
+
+    /** DPoP-bound access token and a fresh DPoP proof (`htm=POST`, `htu=[destination]`) for [scope]. */
+    suspend fun headers(scope: String, destination: URI): LiveMembershipHeaders
+
+    /** Wallet Instance Attestation sent as `OAuth-Client-Attestation`. */
+    suspend fun clientAttestation(scope: String): String
+
+    /** `OAuth-Client-Attestation-PoP` JWT for [audience], signed by the attested instance key. */
+    suspend fun clientAttestationPop(scope: String, audience: String): String
+
+    /** Wallet-Provider key attestation JWT covering exactly [publicKeys] (secure-hardware keys), bound to [nonce]. */
+    suspend fun keyAttestation(publicKeys: List<PublicKey>, nonce: String): String
+
+    /**
+     * Fails with `AUTHORIZATION_REQUIRED` before any key is generated or attested when no current
+     * grant exists for [scope]; [headers] remains the authoritative check.
+     */
+    fun requireAuthorized(scope: String) = Unit
+}
+
+/** Non-exportable holder keys: one fresh key per issued credential instance. */
+internal interface LiveCredentialKeys {
+    fun generate(alias: String): PublicKey
+    fun publicKey(alias: String): PublicKey?
+    fun signDer(alias: String, payload: ByteArray): ByteArray
+    fun destroy(alias: String)
+}
+
+/** Holder-side storage of verified issued credentials. */
+internal interface LiveIssuedCredentialVault {
+    /** Verifies and pools a single-use mdoc PID batch; returns the number admitted. */
+    suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int
+
+    suspend fun storeExtended(credential: StoredLiveCredential)
+
+    suspend fun credentials(): List<WalletCredential>
+
+    /** Trusted PID/EAA issuer CA roots from the signed trust list. */
+    fun issuerRoots(): List<X509Certificate>
+}
+
+internal data class StoredLiveCredential(
+    val kind: CredentialKind,
+    val issuer: String,
+    val validFrom: Instant,
+    val validUntil: Instant,
+    val keyAlias: String,
+    val format: String,
+    val credential: String,
+    val statusIndex: Long?,
+    val statusUri: String?,
+)
+
+/** `openid4vci-proof+jwt` key proofs signed by the hardware key they present. */
+internal object LiveCredentialProofs {
+    const val PROOF_TYP = "openid4vci-proof+jwt"
+    private val url = Base64.getUrlEncoder().withoutPadding()
+
+    fun proof(keys: LiveCredentialKeys, alias: String, keyAttestation: String, audience: String, nonce: String, issuedAt: Instant): String {
+        val key = keys.publicKey(alias) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val header = json(
+            mapOf(
+                "alg" to "ES256",
+                "typ" to PROOF_TYP,
+                "jwk" to jwk(key),
+                "key_attestation" to keyAttestation,
+            ),
+        )
+        val payload = json(mapOf("aud" to audience, "iat" to issuedAt.epochSecond, "nonce" to nonce))
+        val input = url.encodeToString(header) + "." + url.encodeToString(payload)
+        val signature = derToP1363(keys.signDer(alias, input.toByteArray(Charsets.US_ASCII)))
+        return input + "." + url.encodeToString(signature)
+    }
+
+    fun jwk(key: ECPublicKey): Map<String, Any> = mapOf(
+        "kty" to "EC",
+        "crv" to "P-256",
+        "x" to url.encodeToString(fixed32(key.w.affineX)),
+        "y" to url.encodeToString(fixed32(key.w.affineY)),
+    )
+
+    internal fun fixed32(value: BigInteger): ByteArray {
+        val raw = value.toByteArray()
+        return when {
+            raw.size == 32 -> raw
+            raw.size == 33 && raw[0].toInt() == 0 -> raw.copyOfRange(1, 33)
+            raw.size < 32 -> ByteArray(32 - raw.size) + raw
+            else -> throw IllegalArgumentException("coordinate exceeds 32 bytes")
+        }
+    }
+
+    internal fun derToP1363(der: ByteArray): ByteArray {
+        require(der.size >= 8 && der[0].toInt() == 0x30) { "ECDSA signature is not DER" }
+        var pos = 2
+        if (der[1].toInt() and 0x80 != 0) pos += der[1].toInt() and 0x7f
+        fun next(): BigInteger {
+            require(der[pos].toInt() == 0x02) { "ECDSA signature is not DER" }
+            val length = der[pos + 1].toInt()
+            val value = BigInteger(1, der.copyOfRange(pos + 2, pos + 2 + length))
+            pos += 2 + length
+            return value
+        }
+        return fixed32(next()) + fixed32(next())
+    }
+
+    internal fun p1363ToDer(signature: ByteArray): ByteArray {
+        require(signature.size == 64) { "ES256 signature must be 64 bytes" }
+        fun integer(bytes: ByteArray): ByteArray {
+            val value = BigInteger(1, bytes).toByteArray()
+            return byteArrayOf(0x02, value.size.toByte()) + value
+        }
+        val body = integer(signature.copyOfRange(0, 32)) + integer(signature.copyOfRange(32, 64))
+        return byteArrayOf(0x30, body.size.toByte()) + body
+    }
+}
+
+/** Parses and verifies OpenID4VCI credential responses before anything is stored. */
+internal object LiveCredentialWire {
+    const val PID_MDOC_CONFIGURATION = "bgow_pid_mdoc"
+    const val MDL_CONFIGURATION = MdocIssuerSignedVerifier.MDL_DOC_TYPE
+    const val EHIC_CONFIGURATION = "eu.europa.ec.eudi.ehic.1"
+    const val EHIC_FORMAT = "dc+sd-jwt"
+    private const val MAX_CREDENTIAL_CHARS = 512 * 1024
+
+    /** `{batch_id, format, single_use, issued_count, credentials:[{instance_id, max_uses, credential, status_index, status_uri}]}`. */
+    fun pidBatch(body: Map<String, Any>, keyAliases: List<String>, now: Instant): List<SingleUsePidInstance> {
+        refuseUnless(body.keys == setOf("batch_id", "format", "single_use", "issued_count", "credentials"))
+        refuseUnless(body["format"] == "mso_mdoc" && body["single_use"] == true)
+        val credentials = (body["credentials"] as? List<*>) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        refuseUnless(credentials.size == keyAliases.size && (body["issued_count"] as? Long) == keyAliases.size.toLong())
+        return credentials.mapIndexed { index, entry ->
+            val item = entry as? Map<*, *> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            refuseUnless(item.keys == setOf("instance_id", "max_uses", "credential", "status_index", "status_uri"))
+            refuseUnless(item["max_uses"] == 1L)
+            val instanceId = (item["instance_id"] as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,128}")) }
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val statusIndex = (item["status_index"] as? Long)?.takeIf { it in 0..Int.MAX_VALUE }
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            httpsUri(item["status_uri"])
+            SingleUsePidInstance(
+                instanceId = instanceId,
+                keyAlias = keyAliases[index],
+                statusIndex = statusIndex.toInt(),
+                encodedCredential = decodeBase64(item["credential"]),
+                validUntil = now.plusSeconds(MAX_INSTANCE_SECONDS),
+            )
+        }
+    }
+
+    /** mDL: `{format: mso_mdoc, doctype, credential, status:{idx, uri}}`, verified against [roots] and [deviceKey]. */
+    fun mdl(body: Map<String, Any>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
+        refuseUnless(body.keys == setOf("format", "doctype", "credential", "status"))
+        refuseUnless(body["format"] == "mso_mdoc" && body["doctype"] == MDL_CONFIGURATION)
+        val (index, uri) = status(body["status"])
+        val encoded = decodeBase64(body["credential"])
+        val verified = try {
+            MdocIssuerSignedVerifier.verify(encoded, roots, deviceKey, setOf(MDL_CONFIGURATION), now)
+        } catch (_: IllegalArgumentException) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        } catch (_: java.security.GeneralSecurityException) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        }
+        refuseUnless(verified.statusIndex == index && verified.statusUri == uri)
+        return StoredLiveCredential(
+            CredentialKind.MDL, issuer, verified.validFrom, verified.validUntil, keyAlias, "mso_mdoc",
+            Base64.getEncoder().encodeToString(encoded), index, uri,
+        ).also { encoded.fill(0) }
+    }
+
+    /** EHIC: `{format: dc+sd-jwt, vct, credential, status:{idx, uri}}`, verified as an issuer-signed SD-JWT VC. */
+    fun ehic(body: Map<String, Any>, issuer: String, keyAlias: String, deviceKey: PublicKey, roots: List<X509Certificate>, now: Instant): StoredLiveCredential {
+        refuseUnless(body.keys == setOf("format", "vct", "credential", "status"))
+        refuseUnless(body["format"] == EHIC_FORMAT && body["vct"] == EHIC_CONFIGURATION)
+        val (index, uri) = status(body["status"])
+        val sdJwt = (body["credential"] as? String)?.takeIf { it.length <= MAX_CREDENTIAL_CHARS } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val verified = HolderSdJwtVerifier.verify(sdJwt, EHIC_CONFIGURATION, issuer, deviceKey, roots, now)
+        refuseUnless(verified.statusIndex == index && verified.statusUri == uri)
+        return StoredLiveCredential(CredentialKind.EHIC, issuer, verified.validFrom, verified.validUntil, keyAlias, EHIC_FORMAT, sdJwt, index, uri)
+    }
+
+    private fun status(value: Any?): Pair<Long, String> {
+        val status = value as? Map<*, *> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        refuseUnless(status.keys == setOf("idx", "uri"))
+        val index = (status["idx"] as? Long)?.takeIf { it >= 0 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        return index to httpsUri(status["uri"])
+    }
+
+    private fun httpsUri(value: Any?): String {
+        val text = (value as? String)?.takeIf { it.length in 1..2_048 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val uri = try {
+            URI(text)
+        } catch (_: java.net.URISyntaxException) {
+            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        }
+        refuseUnless(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawFragment == null)
+        return text
+    }
+
+    internal fun decodeBase64(value: Any?): ByteArray {
+        val text = (value as? String)?.takeIf { it.isNotEmpty() && it.length <= MAX_CREDENTIAL_CHARS } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        return try {
+            if ('-' in text || '_' in text) Base64.getUrlDecoder().decode(text) else Base64.getDecoder().decode(text)
+        } catch (_: IllegalArgumentException) {
+            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        }
+    }
+
+    internal fun refuseUnless(condition: Boolean) {
+        if (!condition) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    }
+
+    /** Upper bound before the MSO validity clamps it during admission. */
+    private const val MAX_INSTANCE_SECONDS = 400L * 86_400
+}
+
+/** Holder-side verification of an issuer-signed SD-JWT VC (`dc+sd-jwt`, ES256, `x5c`) before storage. */
+internal object HolderSdJwtVerifier {
+    data class Verified(val validFrom: Instant, val validUntil: Instant, val claims: Set<String>, val statusIndex: Long?, val statusUri: String?)
+
+    fun verify(
+        sdJwt: String,
+        expectedVct: String,
+        expectedIssuer: String,
+        deviceKey: PublicKey,
+        roots: List<X509Certificate>,
+        now: Instant,
+    ): Verified {
+        fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+        if (!sdJwt.endsWith("~")) refuse()
+        val parts = sdJwt.split('~')
+        val jws = parts.first().split('.')
+        val disclosures = parts.subList(1, parts.size - 1)
+        if (jws.size != 3 || disclosures.any(String::isEmpty)) refuse()
+        val decoder = Base64.getUrlDecoder()
+        val header = runCatching { objectOf(decoder.decode(jws[0])) }.getOrElse { refuse() }
+        val payload = runCatching { objectOf(decoder.decode(jws[1])) }.getOrElse { refuse() }
+        if (header["alg"] != "ES256" || header["typ"] != LiveCredentialWire.EHIC_FORMAT) refuse()
+        val chain = (header["x5c"] as? List<*>)?.takeIf { it.size in 1..4 }?.map { encoded ->
+            runCatching {
+                CertificateFactory.getInstance("X.509")
+                    .generateCertificate(Base64.getDecoder().decode(encoded as String).inputStream()) as X509Certificate
+            }.getOrElse { refuse() }
+        } ?: refuse()
+        if (!chainsToRoot(chain, roots, now)) refuse()
+        val signatureOk = runCatching {
+            Signature.getInstance("SHA256withECDSA").run {
+                initVerify(chain.first().publicKey)
+                update("${jws[0]}.${jws[1]}".toByteArray(Charsets.US_ASCII))
+                verify(LiveCredentialProofs.p1363ToDer(decoder.decode(jws[2])))
+            }
+        }.getOrDefault(false)
+        if (!signatureOk) refuse()
+        if (payload["vct"] != expectedVct || payload["iss"] != expectedIssuer || payload["_sd_alg"] != "sha-256") refuse()
+        val notBefore = Instant.ofEpochSecond((payload["nbf"] ?: payload["iat"]) as? Long ?: refuse())
+        val expiry = Instant.ofEpochSecond(payload["exp"] as? Long ?: refuse())
+        if (now.isBefore(notBefore) || !now.isBefore(expiry)) refuse()
+        val jwk = ((payload["cnf"] as? Map<*, *>)?.get("jwk") as? Map<*, *>) ?: refuse()
+        val expected = LiveCredentialProofs.jwk(deviceKey as? ECPublicKey ?: refuse())
+        if (jwk["kty"] != "EC" || jwk["crv"] != "P-256" || jwk["x"] != expected["x"] || jwk["y"] != expected["y"]) refuse()
+        val digests = (payload["_sd"] as? List<*>)?.map { it as? String ?: refuse() }?.toSet() ?: refuse()
+        val claims = disclosures.map { disclosure ->
+            val digest = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(MessageDigest.getInstance("SHA-256").digest(disclosure.toByteArray(Charsets.US_ASCII)))
+            if (digest !in digests) refuse()
+            val array = runCatching { bg.openwallet.androidwallet.WalletWireJson.decode(decoder.decode(disclosure)) as List<*> }.getOrElse { refuse() }
+            if (array.size != 3) refuse()
+            array[1] as? String ?: refuse()
+        }
+        if (claims.toSet().size != claims.size) refuse()
+        val statusList = ((payload["status"] as? Map<*, *>)?.get("status_list") as? Map<*, *>)
+        return Verified(notBefore, expiry, claims.toSet(), statusList?.get("idx") as? Long, statusList?.get("uri") as? String)
+    }
+
+    private fun chainsToRoot(chain: List<X509Certificate>, roots: List<X509Certificate>, now: Instant): Boolean = runCatching {
+        val at = Date.from(now)
+        val leaf = chain.first()
+        leaf.checkValidity(at)
+        require(leaf.basicConstraints < 0 && leaf.keyUsage?.getOrNull(0) == true && !leaf.hasUnsupportedCriticalExtension())
+        roots.any { root ->
+            runCatching {
+                root.checkValidity(at)
+                require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
+                val path = if (chain.size >= 2 && chain.last().encoded.contentEquals(root.encoded)) chain.dropLast(1) else chain
+                for (i in 0 until path.lastIndex) {
+                    path[i + 1].checkValidity(at)
+                    require(path[i + 1].basicConstraints >= i && path[i + 1].keyUsage?.getOrNull(5) == true)
+                    require(path[i].issuerX500Principal == path[i + 1].subjectX500Principal)
+                    path[i].verify(path[i + 1].publicKey)
+                }
+                require(path.last().issuerX500Principal == root.subjectX500Principal)
+                path.last().verify(root.publicKey)
+                true
+            }.getOrDefault(false)
+        }
+    }.getOrDefault(false)
+}
+
+/** Encrypted (AES-GCM, no-backup) vault for live mDL/EHIC credentials plus the PID batch summary. */
+internal class EncryptedLiveCredentialVault(
+    private val storage: EncryptedWalletStorage,
+    private val admitPid: (List<SingleUsePidInstance>) -> Int,
+    private val pidRemaining: () -> Int,
+    private val roots: () -> List<X509Certificate>,
+) : LiveIssuedCredentialVault {
+    private val lock = Mutex()
+
+    override fun issuerRoots(): List<X509Certificate> = roots()
+
+    override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int = lock.withLock {
+        val admitted = try {
+            admitPid(instances)
+        } catch (_: IllegalArgumentException) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        } catch (_: java.security.GeneralSecurityException) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        }
+        // The instances are pooled (and own their keys) from here on. The display summary is
+        // best-effort: a storage failure must never make the caller destroy already-pooled keys.
+        runCatching {
+            val state = load()
+            save(state.copy(pid = PidSummary(issuer, (state.pid?.batchCount ?: 0) + admitted, Instant.now().toEpochMilli())))
+        }
+        admitted
+    }
+
+    override suspend fun storeExtended(credential: StoredLiveCredential) = lock.withLock {
+        val state = load()
+        save(state.copy(extended = state.extended.filterNot { it.kind == credential.kind } + credential))
+    }
+
+    override suspend fun credentials(): List<WalletCredential> = lock.withLock {
+        val state = load()
+        buildList {
+            state.pid?.let { pid ->
+                add(
+                    WalletCredential(
+                        kind = CredentialKind.PID, issuer = pid.issuer, validFrom = pid.issuedAt, validUntil = Long.MAX_VALUE,
+                        claims = emptyMap(), batchCount = pid.batchCount, remainingCount = pidRemaining(),
+                    ),
+                )
+            }
+            state.extended.forEach { stored ->
+                add(
+                    WalletCredential(
+                        kind = stored.kind, issuer = stored.issuer, validFrom = stored.validFrom.toEpochMilli(),
+                        validUntil = stored.validUntil.toEpochMilli(), claims = emptyMap(), id = "${stored.kind.name}-${stored.keyAlias}",
+                    ),
+                )
+            }
+        }
+    }
+
+    private data class PidSummary(val issuer: String, val batchCount: Int, val issuedAt: Long)
+    private data class State(val pid: PidSummary? = null, val extended: List<StoredLiveCredential> = emptyList())
+
+    private fun load(): State {
+        val sealed = storage.read() ?: return State()
+        val plain = storage.open(sealed, AAD)
+        return try {
+            val root = objectOf(plain)
+            val pid = (root["pid"] as? Map<*, *>)?.let {
+                PidSummary(it["issuer"] as String, (it["batch_count"] as Long).toInt(), it["issued_at"] as Long)
+            }
+            val extended = (root["extended"] as? List<*>).orEmpty().map { entry ->
+                val item = entry as Map<*, *>
+                StoredLiveCredential(
+                    kind = CredentialKind.valueOf(item["kind"] as String),
+                    issuer = item["issuer"] as String,
+                    validFrom = Instant.ofEpochMilli(item["valid_from"] as Long),
+                    validUntil = Instant.ofEpochMilli(item["valid_until"] as Long),
+                    keyAlias = item["key_alias"] as String,
+                    format = item["format"] as String,
+                    credential = item["credential"] as String,
+                    statusIndex = item["status_idx"] as? Long,
+                    statusUri = item["status_uri"] as? String,
+                )
+            }
+            State(pid, extended)
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun save(state: State) {
+        val document = buildMap<String, Any> {
+            put("v", 1L)
+            state.pid?.let { put("pid", mapOf("issuer" to it.issuer, "batch_count" to it.batchCount.toLong(), "issued_at" to it.issuedAt)) }
+            put(
+                "extended",
+                state.extended.map { item ->
+                    buildMap<String, Any> {
+                        put("kind", item.kind.name)
+                        put("issuer", item.issuer)
+                        put("valid_from", item.validFrom.toEpochMilli())
+                        put("valid_until", item.validUntil.toEpochMilli())
+                        put("key_alias", item.keyAlias)
+                        put("format", item.format)
+                        put("credential", item.credential)
+                        item.statusIndex?.let { put("status_idx", it) }
+                        item.statusUri?.let { put("status_uri", it) }
+                    }
+                },
+            )
+        }
+        storage.write(storage.seal(json(document), AAD))
+    }
+
+    private companion object {
+        val AAD = "bg.openwallet.wallet.live.credentials.v1".toByteArray(Charsets.US_ASCII)
+    }
+}
+
+/** Android Keystore credential keys: P-256, StrongBox when available, otherwise TEE. */
+internal class AndroidKeystoreCredentialKeys : LiveCredentialKeys {
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    override fun generate(alias: String): PublicKey {
+        require(alias.startsWith(ALIAS_PREFIX))
+        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .apply { if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setIsStrongBoxBacked(true) }
+            .build()
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+        return try {
+            generator.initialize(spec(strongBox = true))
+            generator.generateKeyPair().public
+        } catch (_: StrongBoxUnavailableException) {
+            generator.initialize(spec(strongBox = false))
+            generator.generateKeyPair().public
+        }
+    }
+
+    override fun publicKey(alias: String): PublicKey? = keyStore().getCertificate(alias)?.publicKey
+
+    override fun signDer(alias: String, payload: ByteArray): ByteArray {
+        val key = keyStore().getKey(alias, null) as? PrivateKey ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        return Signature.getInstance("SHA256withECDSA").run {
+            initSign(key)
+            update(payload)
+            sign()
+        }
+    }
+
+    override fun destroy(alias: String) {
+        keyStore().deleteEntry(alias)
+    }
+
+    companion object {
+        const val ALIAS_PREFIX = "bgow.wallet.credential."
+    }
+}
+
+/** Session-owned hooks the gateway factory uses to build the live credential vault. */
+internal class LiveCredentialHooks {
+    @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
+    @Volatile var pidRemaining: () -> Int = { 0 }
+    @Volatile var issuerRoots: () -> List<X509Certificate> = { emptyList() }
+
+    fun vault(storage: EncryptedWalletStorage): LiveIssuedCredentialVault =
+        EncryptedLiveCredentialVault(storage, { admitPid(it) }, { pidRemaining() }, { issuerRoots() })
+
+    companion object {
+        fun storageId(scope: String): String = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8)))
+    }
+}

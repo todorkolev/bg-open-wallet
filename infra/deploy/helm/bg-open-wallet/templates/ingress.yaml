@@ -1,4 +1,4 @@
-{{- if .Values.global.ingress.enabled }}
+{{- if and .Values.global.ingress.enabled (not (and .Values.global.ingress.gatewayApi .Values.global.ingress.gatewayApi.enabled)) }}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
 {{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
@@ -15,6 +15,9 @@ metadata:
     cert-manager.io/cluster-issuer: {{ $.Values.global.ingress.clusterIssuer | quote }}
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- if eq ($svc.ingress.backendProtocol | default "HTTP") "HTTPS" }}
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    {{- end }}
 spec:
   ingressClassName: {{ $.Values.global.ingress.className }}
   tls:

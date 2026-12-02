@@ -234,39 +234,132 @@ public final class WalletViewModel {
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var backgroundClearTask: Task<Void, Never>?
 
+    /// DER trust anchors for proximity ReaderAuth. Empty means "not configured": every incoming
+    /// request is refused with `READER_TRUST_UNCONFIGURED`.
+    @ObservationIgnored public let readerTrustRoots: [Data]
+
+    /// Whether the synthetic demo gateway may ever be selected. The app target injects `false` for
+    /// Release (`PRODUCTION_BUILD`) builds: this package is compiled without the app's conditions,
+    /// so the runtime flag, not `#if`, is the production boundary inside IOSWalletCore.
+    @ObservationIgnored public let allowsDemoMode: Bool
+
+    /// DER issuer (IACA) roots from the signed trust list; issued PID batches must chain to one.
+    @ObservationIgnored public let issuerTrustRoots: [Data]
+    @ObservationIgnored private let pidDeviceKey: @Sendable (String) -> WalletECPublicKey?
+
     public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en,
                 clock: @escaping @Sendable () -> Date = Date.init,
-                pidBatchPool: PidBatchPool = PidBatchPool()) {
-        self.demo = demo
+                pidBatchPool: PidBatchPool = PidBatchPool(),
+                readerTrustRoots: [Data] = [],
+                issuerTrustRoots: [Data] = [],
+                pidDeviceKey: @escaping @Sendable (String) -> WalletECPublicKey? = { _ in nil },
+                allowsDemoMode: Bool = WalletAppState.defaultMode == .demo) {
+        #if PRODUCTION_BUILD
+        let demoAllowed = false
+        #else
+        let demoAllowed = allowsDemoMode
+        #endif
+        self.allowsDemoMode = demoAllowed
+        self.demo = demoAllowed ? demo : live
         self.live = live
         self.clock = clock
         self.pidBatchPool = pidBatchPool
-        self.state = WalletAppState(locale: locale)
+        self.readerTrustRoots = readerTrustRoots.filter { !$0.isEmpty }
+        self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
+        self.pidDeviceKey = pidDeviceKey
+        self.state = WalletAppState(locale: locale, mode: demoAllowed ? WalletAppState.defaultMode : .live)
     }
 
-    public func withSingleUsePidForPresentation<T>(_ body: (SingleUsePidInstance) throws -> T) throws -> T? {
-        guard pidBatchPool.remainingCount > 0 else { return nil }
-        return try pidBatchPool.withNextForPresentation(now: clock(), body)
+    public func withSingleUsePidForPresentation<T>(
+        docType: String? = nil, _ body: (SingleUsePidInstance) throws -> T
+    ) throws -> T? {
+        let now = clock()
+        let matching = docType.map(Self.credentialMatching(docType:))
+        guard (try pidBatchPool.peekNextAvailable(at: now, matching: matching) { _ in () }) != nil else { return nil }
+        return try pidBatchPool.withNextForPresentation(now: now, matching: matching, body)
+    }
+
+    /// Selects pool instances whose issuer-signed MSO docType equals the requested docType, so a
+    /// PID request is answered from a PID instance and an av.1 request from an av.1 instance.
+    static func credentialMatching(docType: String) -> (Data) -> Bool {
+        { (try? MdocDeviceResponseBuilder.issuerSignedDocType($0)) == docType }
+    }
+
+    /// Admits a newly issued single-use PID batch into the presentation pool after verifying every
+    /// instance against `issuerTrustRoots` and its Secure Enclave device key.
+    @discardableResult
+    public func storeIssuedPidBatch(_ instances: [SingleUsePidInstance]) throws -> Int {
+        try PidBatchIssuance.admit(
+            instances, into: pidBatchPool, trustedIssuerRoots: issuerTrustRoots, deviceKeyFor: pidDeviceKey, now: clock())
+    }
+
+    /// Fails closed unless the request is the exact age profile and the next valid single-use PID
+    /// can satisfy it (MSO docType and every requested element) — checked BEFORE any consent.
+    public func requireProximityRequestSatisfiable(_ request: ParsedMdocDeviceRequest) throws {
+        try MdocDeviceRequestVerifier.requireAgeProfile(request)
+        let matching = Self.credentialMatching(docType: request.docType)
+        let checked: Void? = try pidBatchPool.peekNextAvailable(at: clock(), matching: matching) { next in
+            try MdocDeviceResponseBuilder.requireSatisfiable(request, issuerSigned: next.encodedCredential)
+        }
+        guard checked != nil else {
+            throw MdocRequestRefused(.credentialUnavailable, "No single-use PID is available")
+        }
+    }
+
+    /// Opens an incoming `SessionEstablishment` with mandatory ReaderAuth against
+    /// `readerTrustRoots`, then checks the request against the PID pool. On ANY refusal the
+    /// session keys are wiped, ISO/IEC 18013-5 termination (`status = 20`) is sent, and a typed
+    /// `MdocRequestRefused` is thrown so the UI can show the reason without a consent screen.
+    public func openIncomingBlePresentation(
+        _ engagement: WalletOwnedMdocEngagement,
+        sessionEstablishment: Data,
+        handoverCBOR: Data? = nil,
+        sendMessage: (Data) -> Void
+    ) throws -> IncomingMdocSessionRequest {
+        var pending: IncomingMdocSessionRequest?
+        do {
+            let opened = try engagement.openIncomingSessionEstablishment(
+                sessionEstablishment, handoverCBOR: handoverCBOR,
+                trustedReaderRoots: readerTrustRoots, now: clock())
+            pending = opened
+            try requireProximityRequestSatisfiable(opened.parsedRequest)
+            return opened
+        } catch {
+            pending?.close()
+            var termination = EstablishedMdocSession.encodeSessionTermination()
+            defer { termination.resetBytes(in: termination.indices) }
+            sendMessage(termination)
+            throw (error as? MdocRequestRefused) ?? MdocRequestRefused(.malformed, "Incoming request was refused")
+        }
     }
 
     /// Approves a pending incoming ISO/IEC 18013-5 BLE presentation using a single-use PID and
     /// real ES256 `DeviceAuthentication` signing. Fails closed by transmitting ISO 18013-5
     /// session termination (`status = 20`) and rethrowing if signing fails; never transmits
     /// `issuerSigned` with an empty `deviceAuth: {}`.
+    ///
+    /// Allow is refused (`SCREEN_LOCK_REQUIRED`) unless the device has a passcode / biometric
+    /// owner authentication, and refused (`CREDENTIAL_UNAVAILABLE`) when the pool is empty or
+    /// cannot satisfy the request; a response without documents is never sent.
     public func approveIncomingBlePresentation(
         _ pending: IncomingMdocSessionRequest,
+        deviceSecured: Bool,
         signDeviceAuth: (_ keyAlias: String, _ sigStructure: Data) throws -> Data,
         sendMessage: (Data) -> Void
     ) throws {
         do {
-            var deviceResponse: Data = try withSingleUsePidForPresentation { pid in
+            guard deviceSecured else {
+                throw MdocRequestRefused(.screenLockRequired, "A device passcode is required to share nearby")
+            }
+            try requireProximityRequestSatisfiable(pending.parsedRequest)
+            guard var deviceResponse: Data = try withSingleUsePidForPresentation(
+                docType: pending.parsedRequest.docType, { pid in
                 try pending.buildSignedDeviceResponse(issuerSigned: pid.encodedCredential) { sigStructure in
                     try signDeviceAuth(pid.keyAlias, sigStructure)
                 }
-            } ?? CborEncoding.map([
-                (CborEncoding.text("version"), CborEncoding.text("1.0")),
-                (CborEncoding.text("status"), CborEncoding.integer(Int64(ProximityPresentationClient.deviceResponseStatus))),
-            ])
+            }) else {
+                throw MdocRequestRefused(.credentialUnavailable, "No single-use PID is available")
+            }
             defer { deviceResponse.resetBytes(in: deviceResponse.indices) }
             var encryptedSessionData = try pending.encryptResponse(deviceResponse)
             defer { encryptedSessionData.resetBytes(in: encryptedSessionData.indices) }
@@ -301,6 +394,7 @@ public final class WalletViewModel {
         #if PRODUCTION_BUILD
         guard mode == .live else { return }
         #endif
+        guard mode == .live || allowsDemoMode else { return }
         guard state.mode != mode else { return }
         let previous = gateway
         revision += 1
@@ -512,7 +606,7 @@ public final class WalletViewModel {
     #if PRODUCTION_BUILD
     private var gateway: any WalletFlowGateway { live }
     #else
-    private var gateway: any WalletFlowGateway { state.mode == .demo ? demo : live }
+    private var gateway: any WalletFlowGateway { allowsDemoMode && state.mode == .demo ? demo : live }
     #endif
 
     private func clearConsent(keepIssue: Bool = false) {

@@ -1,0 +1,34 @@
+{{- /*
+Encrypted EBS gp3 StorageClass for StatefulSet volumeClaimTemplates (EBS CSI driver managed
+add-on provisioned by Terraform). Production requires the customer-managed KMS key
+(terraform output kubernetes_pv_kms_key_arn); staging falls back to the account EBS key.
+*/ -}}
+{{- $p := .Values.global.persistence | default dict }}
+{{- $sc := $p.storageClass | default dict }}
+{{- if $sc.create }}
+{{- $prod := eq (.Values.global.environment | default "") "production" }}
+{{- $kms := $sc.kmsKeyId | default "" }}
+{{- if and $prod (not (regexMatch "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$" $kms)) }}
+{{- fail (printf "global.persistence.storageClass.kmsKeyId must be a customer-managed KMS key ARN in production (terraform output kubernetes_pv_kms_key_arn); got '%s'" $kms) }}
+{{- end }}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ required "global.persistence.storageClassName is required" $p.storageClassName }}
+  labels:
+    app.kubernetes.io/part-of: bg-open-wallet
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/resource-policy: keep
+provisioner: {{ $sc.provisioner | default "ebs.csi.aws.com" }}
+parameters:
+  type: {{ $sc.type | default "gp3" | quote }}
+  encrypted: "true"
+  {{- if $kms }}
+  kmsKeyId: {{ $kms | quote }}
+  {{- end }}
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+{{- end }}

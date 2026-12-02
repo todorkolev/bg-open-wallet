@@ -3,15 +3,32 @@
 # - Digest-pinned OCI images ONLY (no floating tags, no :latest, no synthetic placeholder digests).
 #   Pass immutable release-verified digests from the signed release manifest at deploy time, e.g.:
 #     helm upgrade --install bgow infra/deploy/helm/bg-open-wallet \
-#       -n bg-open-wallet --create-namespace \
+#       -n bg-open-wallet \
 #       -f infra/deploy/helm/bg-open-wallet/values-production.yaml \
-#       -f /path/to/release-image-digests.yaml
+#       -f /path/to/release-image-digests.yaml \
+#       -f /path/to/terraform-outputs.yaml
 #   (or via --set services.<name>.image.digest=sha256:<64-lowercase-hex>).
-#   Rendering fails closed if any service lacks a real sha256 digest.
+#   Do NOT pass --create-namespace: the chart renders the Namespace with PodSecurity labels
+#   (pre-create and annotate it for Helm adoption on first install, see README.md).
+#   Rendering fails closed if any enabled service (or the PKCS#11 client image) lacks a real
+#   sha256 digest, or if any Terraform-derived value below is left empty.
 # - Hardware FIPS 140-3 Level 3 / CC EAL4+ PKCS#11 HSM ONLY (SoftHSM explicitly forbidden).
-# - TLS 1.3 forced on ingress controller ConfigMap and PostgreSQL (verify-full).
+# - TLS 1.3 on ingress and PostgreSQL (verify-full).
 # - SPIFFE/SPIRE mTLS workload identities enabled across all namespaces; fullnameOverride: bgow
 #   aligns ServiceAccount names (bgow-<service>) with authorized_spiffe_ids in hsm-slots.yaml.
+# - Services whose current main is not production-ready are disabled here; rendering fails if
+#   one is enabled in production (see services.<name>.pendingReason and README.md).
+#
+# Terraform-derived values that MUST be supplied (terraform-outputs.yaml):
+#   global.postgres.host                    <- postgres_endpoint (hostname only, no ":5432")
+#   global.persistence.storageClass.kmsKeyId <- kubernetes_pv_kms_key_arn
+#   global.hsm.endpoints                    <- hsm_pkcs11_endpoints
+#   global.hsm.witness.endpoints            <- witness_hsm_pkcs11_endpoints
+#   global.hsm.witness.clusterCidrs         <- witness_hsm_pkcs11_endpoints as /32 CIDRs
+#   global.hsm.client.image.digest          <- release-verified PKCS#11 client image digest
+#   global.ingress.trustedProxyCidrs        <- CIDRs of the ingress data plane that sets X-Forwarded-For
+#                                              (left empty here: rendering fails closed while an exposed
+#                                              service resolves client addresses, and /0 is refused)
 
 fullnameOverride: bgow
 
@@ -19,17 +36,28 @@ global:
   environment: production
   imageRegistry: registry.wallet.egov.bg/bgow-release
   imagePullPolicy: IfNotPresent
+  namespace:
+    create: true
   podSecurity:
     enforce: restricted
-    enforceVersion: v1.30
+    enforceVersion: v1.33
+    audit: restricted
+    auditVersion: v1.33
+    warn: restricted
+    warnVersion: v1.33
   spire:
     enabled: true
     trustDomain: prod.bgow.eudi.bg
     csiDriver: csi.spiffe.io
     socketDir: /run/spire/sockets
     socketPath: /run/spire/sockets/agent.sock
+  persistence:
+    storageClassName: bgow-encrypted-gp3
+    storageClass:
+      create: true
+      kmsKeyId: ""
   postgres:
-    host: postgres-ha-primary.bgow-prod-data.internal
+    host: ""
     port: 5432
     databasePrefix: bgow_prod_
     tlsMode: verify-full
@@ -41,14 +69,21 @@ global:
       - 10.50.22.0/24
   hsm:
     mode: pkcs11
-    provider: aws-cloudhsm-v2-fips140-3-l3
+    # Terraform-provisioned AWS CloudHSM v2 (FIPS 140-3 Level 3): single slot per cluster,
+    # slotListIndex 0, per-service Crypto User credentials; witness-service on the witness cluster.
+    # For on-premises partitioned HSMs set provider: partitioned and override libraryPath,
+    # client.installRoot and clusterPorts (e.g. Thales Luna: /opt/hsm/lib/libCryptoki2_64.so, /opt/hsm, [1792]).
+    provider: cloudhsm
     softHsmEnabled: false
     forbidSoftHsm: true
-    # Matches Terraform-provisioned AWS CloudHSM v2 by default.
-    # For on-premises sovereign clusters override libraryPath, libraryMountPath, and clusterPorts
-    # (e.g. Thales Luna: /opt/hsm/lib/libCryptoki2_64.so, /opt/hsm/lib, [1792]).
     libraryPath: /opt/cloudhsm/lib/libcloudhsm_pkcs11.so
-    libraryMountPath: /opt/cloudhsm/lib
+    client:
+      image:
+        repository: hsm-pkcs11-client
+        digest: ""
+      installRoot: /opt/cloudhsm
+    clusterCaSecretName: bgow-prod-hsm-main-cluster-ca
+    endpoints: []
     clusterCidrs:
       - 10.50.30.0/24
       - 10.50.31.0/24
@@ -57,6 +92,10 @@ global:
       - 2223
       - 2224
       - 2225
+    witness:
+      clusterCaSecretName: bgow-prod-hsm-witness-cluster-ca
+      endpoints: []
+      clusterCidrs: []
   networkPolicy:
     enabled: true
     defaultDenyAll: true
@@ -65,7 +104,7 @@ global:
       app.kubernetes.io/name: prometheus
   ingress:
     enabled: true
-    manageControllerConfigMap: true
+    manageControllerConfigMap: false
     controllerNamespace: ingress-nginx
     controllerConfigMapName: ingress-nginx-controller
     className: nginx
@@ -73,13 +112,22 @@ global:
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
     hstsMaxAge: 63072000
     clusterIssuer: bgow-prod-qca
+    trustedProxyCidrs: []
+    gatewayApi:
+      enabled: false
 
+# Services disabled below are not production-ready in the current tree (see values.yaml
+# services.<name>.pendingReason). transparency-service, witness-service and rp-registry are
+# single-writer file stores: StatefulSets with one replica and encrypted PVCs, no HPA/PDB.
 services:
+
+  # Pending (services.wallet-provider.pendingReason): HTTP /v1/sign client vs the ops-keys mTLS broker RPC.
   wallet-provider:
+    enabled: false
     replicaCount: 3
     image:
       repository: wallet-provider
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 16
@@ -90,10 +138,11 @@ services:
       tlsSecretName: prod-wallet-provider-tls
 
   pid-provider:
+    enabled: false
     replicaCount: 3
     image:
       repository: pid-provider
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -104,10 +153,11 @@ services:
       tlsSecretName: prod-pid-provider-tls
 
   attestation-provider:
+    enabled: false
     replicaCount: 3
     image:
       repository: attestation-provider
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -121,7 +171,7 @@ services:
     replicaCount: 3
     image:
       repository: trust-publication
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 12
@@ -132,10 +182,11 @@ services:
       tlsSecretName: prod-trust-publication-tls
 
   status-service:
+    enabled: false
     replicaCount: 3
     image:
       repository: status-service
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -146,24 +197,24 @@ services:
       tlsSecretName: prod-status-service-tls
 
   rp-registry:
-    replicaCount: 3
+    replicaCount: 1
     image:
       repository: rp-registry
-      digest: ""
+      digest: ''
     hpa:
-      minReplicas: 3
-      maxReplicas: 10
-    pdb:
-      minAvailable: 2
+      enabled: false
     ingress:
       host: rp-registry.wallet.egov.bg
       tlsSecretName: prod-rp-registry-tls
+    persistence:
+      size: 50Gi
 
   validation-service:
+    enabled: false
     replicaCount: 3
     image:
       repository: validation-service
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 16
@@ -171,10 +222,11 @@ services:
       minAvailable: 2
 
   verifier:
+    enabled: false
     replicaCount: 3
     image:
       repository: verifier
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 20
@@ -185,35 +237,34 @@ services:
       tlsSecretName: prod-verifier-tls
 
   transparency-service:
-    replicaCount: 3
+    replicaCount: 1
     image:
       repository: transparency-service
-      digest: ""
+      digest: ''
     hpa:
-      minReplicas: 3
-      maxReplicas: 10
-    pdb:
-      minAvailable: 2
+      enabled: false
     ingress:
       host: transparency.wallet.egov.bg
       tlsSecretName: prod-transparency-service-tls
+    persistence:
+      size: 50Gi
 
   witness-service:
-    replicaCount: 3
+    replicaCount: 1
     image:
       repository: witness-service
-      digest: ""
+      digest: ''
     hpa:
-      minReplicas: 3
-      maxReplicas: 6
-    pdb:
-      minAvailable: 2
+      enabled: false
+    persistence:
+      size: 50Gi
 
   catalogue:
+    enabled: false
     replicaCount: 3
     image:
       repository: catalogue
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -224,10 +275,11 @@ services:
       tlsSecretName: prod-catalogue-tls
 
   provider-registry:
+    enabled: false
     replicaCount: 3
     image:
       repository: provider-registry
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 10
@@ -238,7 +290,7 @@ services:
     replicaCount: 2
     image:
       repository: operator-portal
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 2
       maxReplicas: 6
@@ -248,11 +300,26 @@ services:
       host: ops.wallet.egov.bg
       tlsSecretName: prod-operator-portal-tls
 
+  # OPS-KEYS broker: sole crypto user of the WUA/KA signer key domain (hsm-slots.yaml slot 2).
+  # Pending (services.ops-keys.pendingReason): caller RPC alignment, bootstrap-retired init step,
+  # SPIFFE ID layout alignment and automated <24h SVID rotation.
+  ops-keys:
+    enabled: false
+    replicaCount: 1
+    image:
+      repository: ops-keys
+      digest: ''
+    hpa:
+      enabled: false
+    persistence:
+      size: 20Gi
+
   wallet-unit-services:
+    enabled: false
     replicaCount: 3
     image:
       repository: wallet-unit-services
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 16
@@ -260,10 +327,11 @@ services:
       minAvailable: 2
 
   incident-orchestration:
+    enabled: false
     replicaCount: 2
     image:
       repository: incident-orchestration
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 2
       maxReplicas: 8
@@ -274,7 +342,7 @@ services:
     replicaCount: 3
     image:
       repository: selfcare-portal
-      digest: ""
+      digest: ''
     hpa:
       minReplicas: 3
       maxReplicas: 12

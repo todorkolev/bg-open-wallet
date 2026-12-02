@@ -51,6 +51,7 @@ import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.postgresql.PostgresqlConnectionConfiguration
 import io.r2dbc.postgresql.PostgresqlConnectionFactory
 import java.math.BigInteger
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -309,6 +310,19 @@ private data class Flow(
     val token: TokenResult,
 )
 
+private data class ExtendedFlow(
+    val issuanceId: String,
+    val requestUri: String,
+    val wia: String,
+    val wiaKey: KeyPair,
+    val ordinaryDpop: KeyPair,
+    val tokenCommand: TokenCommand,
+    val pendingResponse: tools.jackson.databind.node.ObjectNode?,
+) {
+    val response: tools.jackson.databind.node.ObjectNode get() = checkNotNull(pendingResponse)
+    val accessToken: String get() = response["access_token"].asString()
+}
+
 private fun canonicalScopes() = listOf(BaselineOracle.mdocScope, BaselineOracle.sdScope, BaselineOracle.proofOfAgeScope)
 private fun canonicalStatusUri(template: String, runId: String) =
     template.replace("{run_id}", runId).replace("{list_id}", "list-1")
@@ -409,6 +423,8 @@ private class Fixture(
     plannedTeardown: Instant? = null,
     private val runtimeEnvironment: Map<String, String> = emptyMap(),
     runtimeCleanup: ((KeyPair, Clock) -> WalletCleanupCounterpart)? = null,
+    private val extendedScopes: Set<ExtendedCredentialScope> = emptySet(),
+    pidSourceOverride: ((Clock) -> CanonicalPidSource)? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -470,7 +486,7 @@ private class Fixture(
             reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
             lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
     }
-    private val issuanceSource = if (matchingFixture == null) canonicalSource else {
+    private val issuanceSource = if (pidSourceOverride != null) pidSourceOverride(clock) else if (matchingFixture == null) canonicalSource else {
         val generated = GeneratedCountryPairSource(clock) { matchingFixture }
         val source = MatchingFixtureSource { endpoint, binding ->
             beforeMatchingRead(binding)
@@ -497,7 +513,9 @@ private class Fixture(
             cleanupKey.public, deployedCleanup, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
             environment = runtimeEnvironment,
-            canonicalSource = canonicalSource.takeIf { deployedCleanup !== cleanupCounterpart || runtimeEnvironment.isNotEmpty() },
+            // EAUTH_REGIX composes its own adapter-backed source: an injected source would be refused.
+            canonicalSource = canonicalSource.takeIf { runtimeEnvironment[PidIdentityMode.ENVIRONMENT] != "EAUTH_REGIX" &&
+                (deployedCleanup !== cleanupCounterpart || runtimeEnvironment.isNotEmpty()) },
         )
 
     val service = if (deployedComposition) configuredService() else {
@@ -515,6 +533,7 @@ private class Fixture(
             unitInvalidationAuthority = invalidationAuthority,
             poaReleaseDelay = poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
+            extendedScopes = extendedScopes,
         )
     }
     val http = HttpContractHarness(service)
@@ -557,6 +576,36 @@ private class Fixture(
         val token = http.token(TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
             dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = poaDpop(poa, ordinary, tokenEndpoint)))
         return Flow(par.issuanceId, wia, wiaKey, ordinary, poa, token)
+    }
+
+    /** B-C2: a complete extended (mDL/EHIC) PAR -> authorize -> token flow over HTTP. */
+    fun beginExtended(scope: String, redeem: Boolean = true): ExtendedFlow {
+        val wiaKey = ecKey()
+        val ordinary = ecKey()
+        val wia = wia(wiaKey, runId)
+        val parEndpoint = service.oauthEndpoint(runId, "par")
+        val verifier = fresh("verifier") + B64.encodeToString(ByteArray(24) { 7 })
+        val par = http.parExtended(ParCommand(runId, "unused", parEndpoint, wia, wiaPop(wiaKey, parEndpoint),
+            jwk(ordinary).thumbprint(), "", "", listOf(scope), codeChallenge = oracleSha256B64(verifier),
+            stateValue = B64.encodeToString(ByteArray(32) { 8 })))
+        val authorized = http.authorizeExtended(runId, par.requestUri, BaselineOracle.clientId)
+        val tokenEndpoint = service.oauthEndpoint(runId, "token")
+        val command = TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
+            dpop(ordinary, tokenEndpoint), verifier)
+        return ExtendedFlow(par.issuanceId, par.requestUri, wia, wiaKey, ordinary, command,
+            if (redeem) http.tokenExtended(command) else null)
+    }
+
+    fun extendedPar(scopes: List<String>, poaFields: Boolean = false): ParResult {
+        val wiaKey = ecKey()
+        val ordinary = ecKey()
+        val poa = ecKey()
+        val parEndpoint = service.oauthEndpoint(runId, "par")
+        val command = ParCommand(runId, "unused", parEndpoint, wia(wiaKey, runId), wiaPop(wiaKey, parEndpoint),
+            jwk(ordinary).thumbprint(), if (poaFields) jwk(poa).thumbprint() else "",
+            if (poaFields) poaDpop(poa, ordinary, parEndpoint) else "", scopes,
+            codeChallenge = oracleSha256B64("v".repeat(43)), stateValue = B64.encodeToString(ByteArray(32) { 8 }))
+        return if (poaFields) http.par(command) else http.parExtended(command)
     }
 
     fun issue(flow: Flow, configuration: PidConfiguration, target: KeyPair, nonce: String = http.nonce(runId).nonce): IssuedCredential {
@@ -2216,6 +2265,7 @@ private fun testPostgresNonceCapacityAndExpiry() {
         check(issued.all { adapter.loadNonce(it) == null })
         check((0..1).all { adapter.loadNonce("concurrent-$it") == null })
         check(adapter.loadNonce(fresh)?.expiresAt == f.now.plusSeconds(600))
+        verifyPostgresDpopReplayPurge(database, adapter)
         database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated().block()
         val sharedPool = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)),
             Clock.systemUTC(), testSagaCipher)
@@ -2226,6 +2276,30 @@ private fun testPostgresNonceCapacityAndExpiry() {
 }
 
 private fun testNonceSourceAdmission() = verifyNonceSourceAdmission(Fixture())
+
+/** L1: committing a DPoP replay reservation retires replay rows whose retention elapsed and keeps live rows. */
+private fun verifyPostgresDpopReplayPurge(database: DatabaseClient, persistence: R2dbcPidPersistence) {
+    fun insertRow(jti: String, until: Instant) = check(
+        database.sql("INSERT INTO pid_dpop_replay(key_thumbprint,jti,retain_until) VALUES ('l1-key',:jti,:until)")
+            .bind("jti", jti).bind("until", until).fetch().rowsUpdated().block() == 1L,
+    )
+    fun present(jti: String) = database.sql("SELECT EXISTS(SELECT 1 FROM pid_dpop_replay WHERE key_thumbprint='l1-key' AND jti=:jti) AS p")
+        .bind("jti", jti).map { row, _ -> row.get("p") as Boolean }.one().block() == true
+    val transaction = persistenceTransaction("l1-dpop-replay-purge")
+    try {
+        insertRow("expired", Instant.now().minusSeconds(3600))
+        insertRow("live", persistenceResult.expiresAt.plusSeconds(5))
+        val reservation = ReplayReservation("l1-key", "fresh", persistenceResult.expiresAt, persistenceResult.expiresAt.plusSeconds(5))
+        check(persistence.createWithWia(transaction, persistencePremises(replays = listOf(reservation))) == PersistenceOutcome.APPLIED)
+        check(!present("expired")) { "expired DPoP replay row was not purged" }
+        check(present("live") && present("fresh")) { "purge removed a live DPoP replay row" }
+        check(persistence.replaySeen(reservation))
+    } finally {
+        database.sql("DELETE FROM pid_dpop_replay WHERE key_thumbprint='l1-key'").fetch().rowsUpdated().block()
+        persistence.purgeIdentityMaterial()
+    }
+    println("PROOF dpop-replay-retention expired=purged live=retained")
+}
 
 private fun verifyNonceSourceAdmission(f: Fixture) {
     fun forwarded(ip: String) = mapOf("X-Forwarded-For" to ip)
@@ -2243,7 +2317,41 @@ private fun verifyNonceSourceAdmission(f: Fixture) {
         expectReason(FailureReason.WRONG_BODY) { trusted.nonce(f.runId, forwarded("192.0.2.2, 192.0.2.3")) }
         f.clock.advance(Duration.ofSeconds(300))
         check(trusted.nonce(f.runId, noisySource).nonce != independent.nonce)
+
+        // M7: one IPv6 /64 is a single admission source, however many interface identifiers it rotates.
+        f.clock.advance(Duration.ofSeconds(300))
+        repeat(MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE) {
+            trusted.nonce(f.runId, forwarded("2001:db8:1:2:${Integer.toHexString(it + 1)}::1"))
+        }
+        expectReason(FailureReason.NONCE_CAPACITY) { trusted.nonce(f.runId, forwarded("2001:db8:1:2:ffff:ffff:ffff:ffff")) }
+        check(decodeBase64UrlNoPadding(trusted.nonce(f.runId, forwarded("2001:db8:1:3::1")).nonce).size == 32)
     }
+    // A-M7: BGOW_PID_TRUSTED_PROXY_CIDRS admits a whole ingress network; the forwarded header is then authoritative.
+    HttpContractHarness(f.service, nonceTrustedProxyCidrs = "10.0.0.0/8, 127.0.0.0/8").use { cidrTrusted ->
+        check(decodeBase64UrlNoPadding(cidrTrusted.nonce(f.runId, forwarded("198.51.100.9")).nonce).size == 32)
+        expectReason(FailureReason.WRONG_BODY) { cidrTrusted.nonce(f.runId, forwarded("198.51.100.9, 198.51.100.10")) }
+    }
+    f.clock.advance(Duration.ofSeconds(300))
+    HttpContractHarness(f.service, nonceTrustedProxyCidrs = "10.0.0.0/8").use { untrusted ->
+        // A loopback peer outside the configured networks cannot assert a forwarded address.
+        check(decodeBase64UrlNoPadding(untrusted.nonce(f.runId, forwarded("198.51.100.9, 198.51.100.10")).nonce).size == 32)
+    }
+    val networks = TrustedProxyNetworks.parse("192.0.2.0/25,2001:db8::/32", legacyIp = "203.0.113.7")
+    check(networks.trusts(InetAddress.ofLiteral("192.0.2.127")) && !networks.trusts(InetAddress.ofLiteral("192.0.2.128")))
+    check(networks.trusts(InetAddress.ofLiteral("2001:db8:ffff::1")) && !networks.trusts(InetAddress.ofLiteral("2001:db9::1")))
+    check(networks.trusts(InetAddress.ofLiteral("203.0.113.7")) && !networks.trusts(InetAddress.ofLiteral("203.0.113.8")))
+    check(!networks.trusts(null) && TrustedProxyNetworks.parse("", "").isEmpty)
+    listOf("192.0.2.1", "192.0.2.0/0", "192.0.2.0/33", "192.0.2.0/+8", "host.example/8", "::/129").forEach { invalid ->
+        check(runCatching { TrustedProxyNetworks.parse(invalid) }.exceptionOrNull() is IllegalArgumentException) {
+            "invalid trusted proxy CIDR accepted: $invalid"
+        }
+    }
+    check(normalizedNonceSource("2001:db8:1:2:aaaa:bbbb:cccc:dddd") == normalizedNonceSource("2001:db8:1:2::1"))
+    check(normalizedNonceSource("2001:db8:1:2::1")!!.endsWith("/64"))
+    check(normalizedNonceSource("2001:db8:1:2::1") != normalizedNonceSource("2001:db8:1:3::1"))
+    check(normalizedNonceSource("::ffff:192.0.2.7") == "192.0.2.7")
+    check(normalizedNonceSource("192.0.2.7") == "192.0.2.7")
+    check(normalizedNonceSource("unknown") == "unknown" && normalizedNonceSource(null) == null)
 }
 
 private fun testPostgresStatusListRollover() {
@@ -2313,14 +2421,15 @@ private fun testPostgresBatchThenReserveStatus() {
         testSagaCipher,
     )
     val tx = persistenceTransaction("postgres-batch-then-reserve").apply {
-        state = PairState.READY_TO_ISSUE
+        // M5: batch issuance is admitted only for an activated pair.
+        state = PairState.ACTIVE
         pairStatus = PairStatus.VALID
     }
     persistence.purgeIdentityMaterial()
     database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     try {
         check(persistence.create(tx) == PersistenceOutcome.APPLIED)
-        // 1. Reserve and commit a 3-credential batch while in READY_TO_ISSUE
+        // 1. Reserve and commit a 3-credential batch for the ACTIVE pair
         val batchAllocations = persistence.reserveBatchStatuses(tx, PidConfiguration.MDOC, 3, SecureRandom())
         check(batchAllocations.size == 3)
         val batchNonce = "pg-batch-nonce-01"
@@ -4307,6 +4416,13 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "wallet-status-list-uri-canonical-list-1" to ::testWalletStatusListUriCanonicalList1,
     "kot08-error-hardening-strict-activation-zero-nonce-and-netty-timeout" to ::testKot08ErrorHardeningStrictActivationZeroNonceAndNettyTimeout,
     "pid-batch-single-use-issuance" to ::runPidBatchIssuanceTests,
+    "extended-scope-token-contract" to ::testExtendedScopeTokenContract,
+    "extended-scope-allowlist" to ::testExtendedScopeAllowlist,
+    "issuer-metadata-batch-advertisement" to ::testIssuerMetadataBatchAdvertisement,
+    "eauth-regix-configuration-fail-fast" to ::testEAuthRegiXConfigurationFailFast,
+    "eauth-regix-record-translation" to ::testEAuthRegiXRecordTranslation,
+    "eauth-regix-adapter-bridges" to ::testEAuthRegiXAdapterBridges,
+    "eauth-regix-credential-validity" to ::testEAuthRegiXCredentialValidity,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -4837,4 +4953,520 @@ fun main(args: Array<String>) {
             execute()
         }
     } finally { HttpContractHarness.closeAll() }
+}
+
+private fun expectAnyProtocolFailure(block: () -> Unit) {
+    val failed = try { block(); false } catch (_: ProtocolFailure) { true }
+    check(failed) { "expected a protocol refusal" }
+}
+
+private fun expectStartupRefusal(fragment: String, block: () -> Unit) {
+    val failure = try { block(); error("expected startup refusal: $fragment") } catch (failure: IllegalStateException) { failure }
+    check(failure.message.orEmpty().contains(fragment)) { "expected refusal containing '$fragment' but got '${failure.message}'" }
+}
+
+/** B-C2: the extended token is exactly the access token the attestation provider's mDL/EHIC endpoints verify. */
+private fun testExtendedScopeTokenContract() {
+    val f = Fixture(extendedScopes = setOf(ExtendedCredentialScope.MDL, ExtendedCredentialScope.EHIC))
+    ExtendedCredentialScope.entries.forEach { scope ->
+        val flow = f.beginExtended(scope.wire)
+        check(flow.response["scope"].asString() == scope.wire && flow.response["token_type"].asString() == "DPoP")
+        val expiresIn = flow.response["expires_in"].asLong()
+        check(expiresIn in 1..900) { "extended expires_in=$expiresIn" }
+        val parts = flow.accessToken.split('.')
+        check(parts.size == 3)
+        val headerBytes = B64D.decode(parts[0])
+        val payloadBytes = B64D.decode(parts[1])
+        val header = JSON.readTree(headerBytes) as tools.jackson.databind.node.ObjectNode
+        val payload = JSON.readTree(payloadBytes) as tools.jackson.databind.node.ObjectNode
+        Jcs.requireExact(headerBytes, header)
+        Jcs.requireExact(payloadBytes, payload)
+        check(header.propertyNames().toSet() == setOf("alg", "kid", "typ") && header["alg"].asString() == "ES256")
+        check(header["typ"].asString() == CanonicalPidProfile.poaAccessTokenType)
+        check(header["kid"].asString() == deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, f.poaTokenKey.public))
+        Jose.verify(Jose.decode(flow.accessToken), f.poaTokenKey.public)
+        check(payload.propertyNames().toSet() == setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id",
+            "run_id", "scope", "sub")) { "extended claims=${payload.propertyNames().toSet()}" }
+        check((0 until payload["aud"].size()).map { payload["aud"][it].asString() } == listOf("SVC-ATTEST", "SVC-PID"))
+        val cnf = payload["cnf"] as tools.jackson.databind.node.ObjectNode
+        check(cnf.propertyNames().toSet() == setOf("jkt") && cnf["jkt"].asString() == jwk(flow.ordinaryDpop).thumbprint())
+        check(payload["scope"].asString() == scope.wire && payload["run_id"].asString() == f.runId)
+        check(payload["iss"].asString() == CanonicalPidProfile.authorizationServerIssuer)
+        check(payload["profile_id"].asString() == CanonicalPidProfile.poaProfileId)
+        check(payload["epoch_id"].isString && payload["epoch_id"].asString().isNotBlank())
+        check(isB64(payload["jti"].asString(), 16) && payload["sub"].asString().isNotBlank())
+        val iat = payload["iat"].asLong()
+        val exp = payload["exp"].asLong()
+        check(iat == f.clock.instant().epochSecond && exp - iat in 1..900 && exp - iat == expiresIn)
+        // Neither a PoA access token (no subject) nor a PID access token: the saga is terminal and stores no record.
+        check(payload.propertyNames().toSet() != CanonicalPidProfile.poaAccessTokenClaims)
+        val view = f.service.storeView(flow.issuanceId)
+        check(view.state == PairState.CANCELLED && view.grantedScope == scope.wire && view.accessToken == null &&
+            view.record == null && view.authorizationCode == null && view.poaDpopJkt.isEmpty() && view.poaCurrentRefreshTokenSha256 == null)
+        check(Transaction.fromNode(view.toNode()).grantedScope == scope.wire)
+        // The PID credential, batch and PoA endpoints refuse the extended token.
+        val credentialEndpoint = f.service.credentialEndpoint(f.runId)
+        expectReason(FailureReason.WRONG_BODY) {
+            f.service.credential(CredentialCommand(f.runId, flow.issuanceId, credentialEndpoint, flow.accessToken,
+                f.dpop(flow.ordinaryDpop, credentialEndpoint, flow.accessToken), listOf(PidConfiguration.SD_JWT.wireId), "proof"))
+        }
+        expectAnyProtocolFailure {
+            f.http.credential(CredentialCommand(f.runId, flow.issuanceId, credentialEndpoint, flow.accessToken,
+                f.dpop(flow.ordinaryDpop, credentialEndpoint, flow.accessToken), listOf(PidConfiguration.MDOC.wireId),
+                f.credentialProof(ecKey(), f.http.nonce(f.runId).nonce)))
+        }
+        val batchEndpoint = f.service.batchCredentialEndpoint(f.runId)
+        expectReason(FailureReason.WRONG_ATH) {
+            f.service.issueBatchCredential(BatchCredentialCommand(f.runId, batchEndpoint, flow.accessToken,
+                f.dpop(flow.ordinaryDpop, batchEndpoint, flow.accessToken), flow.wia, PidConfiguration.SD_JWT, listOf("proof")))
+        }
+        expectReason(FailureReason.WRONG_BODY) { f.service.issuanceIdForToken(flow.accessToken) }
+        // The authorization code is single use.
+        expectReason(FailureReason.WRONG_BODY) {
+            f.http.tokenExtended(flow.tokenCommand.copy(dpop = f.dpop(flow.ordinaryDpop, flow.tokenCommand.endpoint),
+                wiaPop = f.wiaPop(flow.wiaKey, flow.tokenCommand.endpoint)))
+        }
+    }
+    // The canonical PID pair flow is unchanged in the same deployment.
+    val (pair, mdoc, sd) = f.issuePair()
+    f.activation(pair, mdoc, sd)
+    check(f.service.storeView(pair.issuanceId).grantedScope == null)
+    println("PROOF extended-scope-token scopes=${ExtendedCredentialScope.entries.map { it.wire }} claims=exact pid_endpoints=refused canonical_pair=active")
+}
+
+/** B-C2: only the canonical PID scope list or exactly one enabled extended scope is admitted. */
+private fun testExtendedScopeAllowlist() {
+    val core = Fixture()
+    expectReason(FailureReason.WRONG_BODY) { core.extendedPar(listOf(ExtendedCredentialScope.MDL.wire)) }
+    expectReason(FailureReason.WRONG_BODY) { core.extendedPar(listOf(ExtendedCredentialScope.EHIC.wire)) }
+    val f = Fixture(extendedScopes = setOf(ExtendedCredentialScope.MDL))
+    val mdl = ExtendedCredentialScope.MDL.wire
+    val ehic = ExtendedCredentialScope.EHIC.wire
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(ehic)) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(mdl, ehic)) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(mdl, mdl)) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(canonicalScopes() + mdl, poaFields = true) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(mdl) + canonicalScopes(), poaFields = true) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(canonicalScopes().reversed(), poaFields = true) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(BaselineOracle.mdocScope)) }
+    // Shape confusion: the extended form cannot carry the canonical list and vice versa.
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(canonicalScopes()) }
+    expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(mdl), poaFields = true) }
+    // An extended authorization refuses a PoA consent parameter; a canonical one requires it.
+    val extended = f.extendedPar(listOf(mdl))
+    expectReason(FailureReason.WRONG_BODY) { f.http.authorize(f.runId, extended.requestUri, BaselineOracle.clientId, "consent") }
+    val canonical = f.extendedPar(canonicalScopes(), poaFields = true)
+    expectAnyProtocolFailure { f.http.authorizeExtended(f.runId, canonical.requestUri, BaselineOracle.clientId) }
+    // An extended token request refuses proof-of-age material.
+    val flow = f.beginExtended(mdl)
+    check(flow.response["scope"].asString() == mdl)
+    val pending = f.beginExtended(mdl, redeem = false)
+    expectReason(FailureReason.WRONG_BODY) { f.service.token(pending.tokenCommand.copy(poaDpopProof = "proof")) }
+    expectReason(FailureReason.WRONG_BODY) { f.http.token(pending.tokenCommand.copy(poaDpopProof = "proof")) }
+    check(f.http.tokenExtended(pending.tokenCommand)["scope"].asString() == mdl)
+    // BGOW_PID_EXTENDED_SCOPES parsing is strict.
+    check(ExtendedCredentialScope.parseEnabled(null).isEmpty() && ExtendedCredentialScope.parseEnabled(" ").isEmpty())
+    check(ExtendedCredentialScope.parseEnabled("$mdl, EHIC") == setOf(ExtendedCredentialScope.MDL, ExtendedCredentialScope.EHIC))
+    listOf("pid_mdoc", "$mdl,$mdl", "$mdl,", "org.iso.18013.5.1.mdl").forEach { raw ->
+        val refused = try { ExtendedCredentialScope.parseEnabled(raw); false } catch (_: IllegalArgumentException) { true }
+        check(refused) { "BGOW_PID_EXTENDED_SCOPES accepted '$raw'" }
+    }
+    println("PROOF extended-scope-allowlist canonical=exact extended=single_enabled combined=refused shape_confusion=refused")
+}
+
+/** B-M1: batch issuance metadata is advertised only when explicitly configured; the CORE bytes are unchanged. */
+private fun testIssuerMetadataBatchAdvertisement() {
+    val f = Fixture()
+    val core = f.http.issuerMetadata()
+    check("batch_credential_issuance" !in core.propertyNames() && "batch_credential_endpoint" !in core.propertyNames())
+    val advertised = HttpContractHarness(f.service, advertiseBatchMetadata = "true").use { it.issuerMetadata() }
+    check(advertised.propertyNames().toSet() == core.propertyNames().toSet() + setOf("batch_credential_endpoint", "batch_credential_issuance"))
+    check(advertised["batch_credential_endpoint"].asString() == f.service.batchCredentialEndpoint(f.runId))
+    check(advertised["batch_credential_endpoint"].asString() == "https://pid.bg-open-wallet.test/openid4vci/${f.runId}/pid-batch-credential")
+    val batch = advertised["batch_credential_issuance"]
+    check(batch.propertyNames().toSet() == setOf("batch_size") && batch["batch_size"].asInt() == 30)
+    core.propertyNames().forEach { name -> check(advertised[name] == core[name]) { "metadata member $name changed" } }
+    val refused = try { PidController(f.service, emptyMap(), "", "", "yes"); false } catch (_: IllegalArgumentException) { true }
+    check(refused)
+    println("PROOF issuer-metadata-batch default=absent opt_in=batch_size_30+endpoint")
+}
+
+private class EAuthRegiXEnvironment(val directory: Path, val now: Instant) {
+    val idp = attestationCertificates(now, label = "eAuth IdP")
+    val regixClient = attestationCertificates(now, label = "RegiX Client")
+    val regixServer = attestationCertificates(now, label = "RegiX Server")
+    val resultSigner = attestationCertificates(now, label = "RegiX Result")
+    val serviceProvider = attestationCertificates(now, label = "eAuth SP")
+    private val password = "changeit-${now.epochSecond}"
+    val values = linkedMapOf<String, String>()
+
+    init {
+        values[PidIdentityMode.ENVIRONMENT] = "EAUTH_REGIX"
+        values[EAuthRegiXConfiguration.IDP_METADATA_FILE] = writeSignedMetadata("idp-metadata.xml").toString()
+        values[EAuthRegiXConfiguration.IDP_SIGNING_CERT_DER] = Base64.getEncoder().encodeToString(idp.leaf.encoded)
+        values[EAuthRegiXConfiguration.REGIX_ENDPOINT] = "https://regix-service.egov.bg/RegiX/RegiXEntryPoint.svc/basic"
+        values[EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE] = keyStore("client.p12") {
+            setKeyEntry("regix-client", regixClient.leafKey.private, password.toCharArray(), arrayOf(regixClient.leaf, regixClient.root))
+        }.toString()
+        values[EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE_PASSWORD_FILE] = secret("client.password", "$password\n".toByteArray()).toString()
+        values[EAuthRegiXConfiguration.REGIX_TRUSTSTORE] = keyStore("trust.p12") {
+            setCertificateEntry("regix-root", regixServer.root)
+        }.toString()
+        values[EAuthRegiXConfiguration.REGIX_TRUSTSTORE_PASSWORD_FILE] = secret("trust.password", password.toByteArray()).toString()
+        values[EAuthRegiXConfiguration.REGIX_RESULT_SIGNER_CERT_DER] = Base64.getEncoder().encodeToString(resultSigner.leaf.encoded)
+        values[EAuthRegiXConfiguration.ISSUING_AUTHORITY] = "Ministry of e-Government of the Republic of Bulgaria"
+        values[EAuthRegiXConfiguration.SUBJECT_PSEUDONYM_KEY_FILE] = secret("pseudonym.key", ByteArray(32) { (it * 7 + 1).toByte() }).toString()
+        // L1: settings of the real adapter bridges.
+        values[EAuthRegiXAdapterEnvironment.SP_ENTITY_ID] = "https://pid.bgow.invalid/saml"
+        values[EAuthRegiXAdapterEnvironment.ACS_URL] = "https://pid.bgow.invalid/saml/acs"
+        values[EAuthRegiXAdapterEnvironment.SERVICE_OID] = "2.16.100.1.1.1.1.1"
+        values[EAuthRegiXAdapterEnvironment.PROVIDER_OID] = "2.16.100.1.1.1.1.2"
+        values[EAuthRegiXAdapterEnvironment.SP_KEYSTORE] = keyStore("sp.p12") {
+            setKeyEntry("sp", serviceProvider.leafKey.private, password.toCharArray(), arrayOf(serviceProvider.leaf, serviceProvider.root))
+        }.toString()
+        values[EAuthRegiXAdapterEnvironment.SP_KEYSTORE_PASSWORD_FILE] = secret("sp.password", password.toByteArray()).toString()
+        values[EAuthRegiXAdapterEnvironment.ADMINISTRATION_OID] = "2.16.100.1.1.1"
+        values[EAuthRegiXAdapterEnvironment.ADMINISTRATION_NAME] = "Synthetic Administration"
+        values[EAuthRegiXAdapterEnvironment.SERVICE_URI] = "urn:bgow:pid:issuance"
+        values[EAuthRegiXAdapterEnvironment.EMPLOYEE_IDENTIFIER] = "pid-provider"
+        values[EAuthRegiXAdapterEnvironment.LAW_REASON] = "Synthetic PID issuance"
+    }
+
+    /** Signed metadata (enveloped exc-c14n, ECDSA-SHA256) as the eAuth IdP publishes it. */
+    fun writeSignedMetadata(name: String, key: PrivateKey = idp.leafKey.private): Path {
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(Files.readAllBytes(writeMetadata("unsigned-$name", idp.leaf)).inputStream())
+        val root = document.documentElement
+        root.setIdAttribute("ID", true)
+        val factory = javax.xml.crypto.dsig.XMLSignatureFactory.getInstance("DOM")
+        val none = null as javax.xml.crypto.dsig.spec.C14NMethodParameterSpec?
+        val reference = factory.newReference("#" + root.getAttribute("ID"),
+            factory.newDigestMethod(javax.xml.crypto.dsig.DigestMethod.SHA256, null),
+            listOf(factory.newTransform(javax.xml.crypto.dsig.Transform.ENVELOPED, none as javax.xml.crypto.dsig.spec.TransformParameterSpec?),
+                factory.newTransform(javax.xml.crypto.dsig.CanonicalizationMethod.EXCLUSIVE, none as javax.xml.crypto.dsig.spec.TransformParameterSpec?)),
+            null, null)
+        val signedInfo = factory.newSignedInfo(
+            factory.newCanonicalizationMethod(javax.xml.crypto.dsig.CanonicalizationMethod.EXCLUSIVE, none),
+            factory.newSignatureMethod(javax.xml.crypto.dsig.SignatureMethod.ECDSA_SHA256, null), listOf(reference))
+        factory.newXMLSignature(signedInfo, null)
+            .sign(javax.xml.crypto.dsig.dom.DOMSignContext(key, root, root.firstChild))
+        return directory.resolve(name).also { path ->
+            Files.newOutputStream(path).use { out ->
+                javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+                    .transform(javax.xml.transform.dom.DOMSource(document), javax.xml.transform.stream.StreamResult(out))
+            }
+        }
+    }
+
+    fun writeMetadata(name: String, signing: X509Certificate, entityId: String = "https://eauth.egov.bg/idp",
+        prologue: String = "", ssoLocation: String = "https://eauth.egov.bg/SingleSignOnService"): Path =
+        directory.resolve(name).also { path ->
+            Files.writeString(path, """<?xml version="1.0" encoding="UTF-8"?>$prologue
+                <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" ID="_bgow-idp" entityID="$entityId" validUntil="${now.plus(Duration.ofDays(7))}">
+                  <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+                    <md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>${Base64.getEncoder().encodeToString(signing.encoded)}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>
+                    <md:NameIDFormat>urn:oasis:names:tc:SAML:2.0:nameid-format:persistent</md:NameIDFormat>
+                    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="$ssoLocation"/>
+                  </md:IDPSSODescriptor>
+                </md:EntityDescriptor>
+            """.trimIndent())
+        }
+
+    fun keyStore(name: String, fill: KeyStore.() -> Unit): Path = directory.resolve(name).also { path ->
+        val store = KeyStore.getInstance("PKCS12").apply { load(null, null); fill() }
+        Files.newOutputStream(path).use { store.store(it, password.toCharArray()) }
+    }
+
+    fun secret(name: String, bytes: ByteArray): Path = directory.resolve(name).also { Files.write(it, bytes) }
+
+    fun configuration(clock: Clock): EAuthRegiXConfiguration = EAuthRegiXConfiguration.fromEnvironment(values, clock)
+}
+
+private fun withEAuthRegiXEnvironment(now: Instant, block: (EAuthRegiXEnvironment) -> Unit) {
+    val directory = Files.createTempDirectory(
+        Path.of(requireNotNull(System.getProperty("bgow.pid-provider.test-scratch"))).also(Files::createDirectories), "eauth-regix-")
+    try {
+        block(EAuthRegiXEnvironment(directory, now))
+    } finally {
+        Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+    }
+}
+
+/** B-C1: EAUTH_REGIX refuses to start on any missing or malformed eAuth/RegiX configuration. */
+private fun testEAuthRegiXConfigurationFailFast() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock = Clock.fixed(now, ZoneOffset.UTC)
+    check(PidIdentityMode.fromEnvironment(emptyMap()) == PidIdentityMode.SYNTHETIC)
+    check(PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "SYNTHETIC")) == PidIdentityMode.SYNTHETIC)
+    check(PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX")) == PidIdentityMode.EAUTH_REGIX)
+    expectStartupRefusal(PidIdentityMode.ENVIRONMENT) { PidIdentityMode.fromEnvironment(mapOf(PidIdentityMode.ENVIRONMENT to "eauth_regix")) }
+    val lineage = CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null)
+    val synthetic = CanonicalPidSource { error("unused") }
+    check(configuredNationalSource(emptyMap(), clock, lineage, null) { synthetic } === synthetic)
+    expectStartupRefusal(EAuthRegiXConfiguration.IDP_METADATA_FILE) {
+        configuredNationalSource(mapOf(PidIdentityMode.ENVIRONMENT to "EAUTH_REGIX"), clock, lineage, null) { synthetic }
+    }
+    withEAuthRegiXEnvironment(now) { env ->
+        val configuration = env.configuration(clock)
+        check(configuration.idpEntityId == "https://eauth.egov.bg/idp" && configuration.regixSslContext.protocol == "TLSv1.3")
+        check(!configuration.toString().contains(env.values.getValue(EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE)))
+        val bridges = EAuthRegiXBridges({ null }, { emptyList() })
+        check(configuredNationalSource(env.values, clock, lineage, bridges) { synthetic } is EAuthRegiXPidSource)
+        // L1: without injected bridges the real adapter bridges are composed from configuration.
+        check(configuredNationalSource(env.values, clock, lineage, null) { synthetic } is EAuthRegiXPidSource)
+        expectStartupRefusal("bridges require") { configuredNationalSource(emptyMap(), clock, lineage, bridges) { synthetic } }
+        val required = listOf(EAuthRegiXConfiguration.IDP_METADATA_FILE, EAuthRegiXConfiguration.IDP_SIGNING_CERT_DER,
+            EAuthRegiXConfiguration.REGIX_ENDPOINT, EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE,
+            EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE_PASSWORD_FILE, EAuthRegiXConfiguration.REGIX_TRUSTSTORE,
+            EAuthRegiXConfiguration.REGIX_TRUSTSTORE_PASSWORD_FILE, EAuthRegiXConfiguration.REGIX_RESULT_SIGNER_CERT_DER,
+            EAuthRegiXConfiguration.ISSUING_AUTHORITY, EAuthRegiXConfiguration.SUBJECT_PSEUDONYM_KEY_FILE)
+        required.forEach { name ->
+            expectStartupRefusal(name) { EAuthRegiXConfiguration.fromEnvironment(env.values - name, clock) }
+            expectStartupRefusal(name) { EAuthRegiXConfiguration.fromEnvironment(env.values + (name to "  "), clock) }
+        }
+        fun refusedWith(name: String, value: String, fragment: String = name) =
+            expectStartupRefusal(fragment) { EAuthRegiXConfiguration.fromEnvironment(env.values + (name to value), clock) }
+        // RegiX endpoint: https only, no credentials, query or fragment.
+        listOf("http://regix-service.egov.bg/RegiX/RegiXEntryPoint.svc", "regix-service.egov.bg",
+            "https://user:pw@regix-service.egov.bg/RegiX", "https://regix-service.egov.bg/RegiX?x=1",
+            "https://regix-service.egov.bg/RegiX#f", "https:///RegiX", "https://regix service").forEach {
+            refusedWith(EAuthRegiXConfiguration.REGIX_ENDPOINT, it)
+        }
+        // IdP metadata: secure parsing, entity id, HTTPS SSO and the pinned signing key must agree.
+        val metadata = EAuthRegiXConfiguration.IDP_METADATA_FILE
+        refusedWith(metadata, env.directory.resolve("missing.xml").toString())
+        refusedWith(metadata, env.writeMetadata("xxe.xml", env.idp.leaf,
+            prologue = "<!DOCTYPE md:EntityDescriptor [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>").toString())
+        refusedWith(metadata, env.writeMetadata("no-entity.xml", env.idp.leaf, entityId = "").toString())
+        refusedWith(metadata, env.writeMetadata("http-sso.xml", env.idp.leaf, ssoLocation = "http://eauth.egov.bg/sso").toString())
+        refusedWith(metadata, env.secret("not-xml.xml", "not xml".toByteArray()).toString())
+        refusedWith(metadata, env.writeMetadata("other-key.xml", env.resultSigner.leaf).toString(),
+            EAuthRegiXConfiguration.IDP_SIGNING_CERT_DER)
+        refusedWith(EAuthRegiXConfiguration.IDP_SIGNING_CERT_DER, "bm90LWEtY2VydA==")
+        refusedWith(EAuthRegiXConfiguration.REGIX_RESULT_SIGNER_CERT_DER, "%%%")
+        // mTLS material: wrong password, no key entry, empty trust store.
+        refusedWith(EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE_PASSWORD_FILE, env.secret("wrong.password", "wrong".toByteArray()).toString(),
+            EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE)
+        refusedWith(EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE,
+            env.keyStore("no-key.p12") { setCertificateEntry("only-cert", env.regixClient.leaf) }.toString())
+        refusedWith(EAuthRegiXConfiguration.REGIX_TRUSTSTORE, env.keyStore("empty-trust.p12") {}.toString())
+        refusedWith(EAuthRegiXConfiguration.REGIX_CLIENT_KEYSTORE, env.directory.resolve("absent.p12").toString())
+        refusedWith(EAuthRegiXConfiguration.SUBJECT_PSEUDONYM_KEY_FILE, env.secret("short.key", ByteArray(16)).toString())
+        refusedWith(EAuthRegiXConfiguration.ISSUING_AUTHORITY, "line\nbreak")
+        refusedWith(EAuthRegiXConfiguration.MAX_AUTHENTICATION_AGE_SECONDS, "0")
+        refusedWith(EAuthRegiXConfiguration.RECORD_VALIDITY_SECONDS, "forever")
+        refusedWith(EAuthRegiXConfiguration.RECORD_VALIDITY_SECONDS, "3601")
+        listOf("0", "-1", "91", "30d").forEach { refusedWith(EAuthRegiXConfiguration.CREDENTIAL_VALIDITY_DAYS, it) }
+        // Certificates must be currently valid at startup.
+        expectStartupRefusal("not currently valid") {
+            EAuthRegiXConfiguration.fromEnvironment(env.values, Clock.fixed(now.plus(Duration.ofDays(400)), ZoneOffset.UTC))
+        }
+    }
+    println("PROOF eauth-regix-config mode_default=SYNTHETIC missing_or_malformed=startup_refused bridges=real_or_injected")
+}
+
+/** L1: EAUTH_REGIX without injected doubles composes the real eAuth/RegiX adapters and fails closed on bad settings. */
+private fun testEAuthRegiXAdapterBridges() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock = MutableClock(now)
+    withEAuthRegiXEnvironment(now) { env ->
+        val configuration = env.configuration(clock)
+        val bridges = configuredEAuthRegiXBridges(env.values, configuration, clock)
+        val registry = bridges.registry as RegiXGraoPersonRegistry
+        val resolver = bridges.identities as EAuthSamlIdentityResolver
+        try {
+            check(resolver.verifiedIdentity("issuance-1") == null)
+            val request = String(Base64.getDecoder().decode(resolver.authnRequest("issuance-1")), StandardCharsets.UTF_8)
+            check("https://pid.bgow.invalid/saml/acs" in request && "Signature" in request && "https://eauth.egov.bg/SingleSignOnService" in request)
+            // No outstanding request, an unsigned response and an expired request all leave no identity behind.
+            expectReason(FailureReason.MATCHING_INSUFFICIENT) { resolver.accept("issuance-2", "<x/>") }
+            val refused = try { resolver.accept("issuance-1", "<x/>"); false } catch (_: RuntimeException) { true }
+            check(refused && resolver.verifiedIdentity("issuance-1") == null)
+            clock.advance(Duration.ofMinutes(15))
+            expectReason(FailureReason.MATCHING_INSUFFICIENT) { resolver.accept("issuance-1", "<x/>") }
+            clock.advance(Duration.ofMinutes(-15))
+            // No egress in this environment: the real adapter reports an unavailable registry, never "no match".
+            val unavailable = try { registry.personsByEgn(validEgn("900203123")); false } catch (_: RegiXUnavailable) { true }
+            check(unavailable)
+        } finally {
+            registry.close()
+        }
+        EAuthRegiXAdapterEnvironment.REQUIRED.forEach { name ->
+            expectStartupRefusal(name) { configuredEAuthRegiXBridges(env.values - name, configuration, clock) }
+            expectStartupRefusal(name) { configuredEAuthRegiXBridges(env.values + (name to " "), configuration, clock) }
+        }
+        fun refused(fragment: String, vararg changes: Pair<String, String>) =
+            expectStartupRefusal(fragment) { configuredEAuthRegiXBridges(env.values + changes, configuration, clock) }
+        refused("BGOW_EAUTH_", EAuthRegiXAdapterEnvironment.ACS_URL to "http://pid.bgow.invalid/saml/acs")
+        refused("METADATA_UNSIGNED", EAuthRegiXConfiguration.IDP_METADATA_FILE to env.writeMetadata("unsigned.xml", env.idp.leaf).toString())
+        refused("METADATA_SIGNATURE_INVALID", EAuthRegiXConfiguration.IDP_METADATA_FILE to
+            env.writeSignedMetadata("wrong-signer.xml", env.resultSigner.leafKey.private).toString())
+        refused(EAuthRegiXAdapterEnvironment.TLS_POLICY, EAuthRegiXAdapterEnvironment.TLS_POLICY to "TLS_1_0")
+        refused(EAuthRegiXAdapterEnvironment.ALLOW_STATE_PRIVATE_NETWORK, EAuthRegiXAdapterEnvironment.ALLOW_STATE_PRIVATE_NETWORK to "yes")
+        refused(EAuthRegiXAdapterEnvironment.SP_KEYSTORE,
+            EAuthRegiXAdapterEnvironment.SP_KEYSTORE to env.keyStore("sp-no-key.p12") { setCertificateEntry("c", env.idp.leaf) }.toString())
+        expectStartupRefusal("not a RegiXEntryPoint") {
+            val other = env.values + (EAuthRegiXConfiguration.REGIX_ENDPOINT to "https://regix-service.egov.bg/other")
+            configuredEAuthRegiXBridges(other, EAuthRegiXConfiguration.fromEnvironment(other, clock), clock)
+        }
+        // The deployed composition seam starts and runs on these bridges; without a verified identity it refuses, never synthesises.
+        val f = Fixture(initialNow = now, deployedComposition = true, runtimeEnvironment = env.values)
+        expectReason(FailureReason.MATCHING_INSUFFICIENT) { f.issuePair() }
+    }
+    println("PROOF eauth-regix-bridges adapters=real injected_doubles=none missing_or_malformed=startup_refused")
+}
+
+/** M2: the source decision stays fresh for at most one hour while `exp` follows the bounded, day-granular credential validity. */
+private fun testEAuthRegiXCredentialValidity() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock = MutableClock(now)
+    val day = 86_400L
+    fun floorDay(value: Instant) = value.epochSecond - Math.floorMod(value.epochSecond, day)
+    val egn = validEgn("900203123")
+    withEAuthRegiXEnvironment(now) { env ->
+        val signer = attestationCertificates(now, label = "PID SD-JWT")
+        val issuer = SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+            deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, signer.leafKey.public), signer.leafKey, listOf(signer.leaf.encoded)))
+        fun record(days: String?, recordSeconds: String? = null, teardown: Instant? = null): CanonicalPidRecord {
+            val values = LinkedHashMap(env.values)
+            days?.let { values[EAuthRegiXConfiguration.CREDENTIAL_VALIDITY_DAYS] = it }
+            recordSeconds?.let { values[EAuthRegiXConfiguration.RECORD_VALIDITY_SECONDS] = it }
+            val configuration = EAuthRegiXConfiguration.fromEnvironment(values, clock)
+            val identity = EAuthPidIdentity(configuration.idpEntityId, "_a", EAuthRegiXPidSource.EIDAS_LOA_HIGH, "EGN", egn, null,
+                LocalDate.of(1990, 2, 3), now.minusSeconds(30), now.minusSeconds(60), now.plusSeconds(300),
+                configuration.idpSigningCertificateSha256, fullName = "Иван Петров Иванов")
+            val person = RegiXPersonRecord(egn, "Иван", "Петров", "ИВАНОВ", LocalDate.of(1990, 2, 3), "BG", null, "София", listOf("BG"),
+                null, "v1", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 2, 0xff.toByte(), 0xd9.toByte()))
+            return EAuthRegiXPidSource(configuration, EAuthRegiXBridges({ identity }, { listOf(person) }), clock,
+                credentialNotAfter = teardown).exactDecision("issuance").record
+        }
+        fun exp(record: CanonicalPidRecord): Long {
+            val encoded = issuer.issue(record, PublicJwk.fromKey(ecKey().public), StatusReference(1, "https://status.invalid/1"), now)
+            return Jose.decode(String(encoded.bytes(), StandardCharsets.US_ASCII).substringBefore('~')).payload["exp"].longValue()
+        }
+        val leafNotAfter = signer.leaf.notAfter.toInstant()
+        val defaults = record(null)
+        check(defaults.validUntil == now.plusSeconds(900)) { "premises freshness stays minutes" }
+        check(defaults.credentialValidUntil == now.plus(Duration.ofDays(30)))
+        check(record("10", "3600").let { it.validUntil == now.plusSeconds(3600) && it.credentialValidUntil == now.plus(Duration.ofDays(10)) })
+        check(exp(record("10")) == floorDay(now.plus(Duration.ofDays(10)))) { "configured validity" }
+        check(exp(record("90")) == floorDay(leafNotAfter)) { "signer certificate bound" }
+        check(exp(record("90", teardown = now.plus(Duration.ofDays(3)))) == floorDay(now.plus(Duration.ofDays(3)))) { "teardown bound" }
+        listOf(exp(defaults), exp(record("10")), exp(record("90", teardown = now.plus(Duration.ofDays(3))))).forEach { check(it % day == 0L) }
+        val mismatch = try { EAuthRegiXPidSource(env.configuration(clock), EAuthRegiXBridges({
+            EAuthPidIdentity(env.configuration(clock).idpEntityId, "_a", EAuthRegiXPidSource.EIDAS_LOA_HIGH, "EGN", egn, null, null,
+                now.minusSeconds(30), now.minusSeconds(60), now.plusSeconds(300), env.configuration(clock).idpSigningCertificateSha256,
+                fullName = "Иван Петров Георгиев") }, { listOf(RegiXPersonRecord(egn, "Иван", "Петров", "ИВАНОВ", LocalDate.of(1990, 2, 3),
+                "BG", null, "София", listOf("BG"), null, "v1", null)) }), clock).exactDecision("i"); null } catch (failure: ProtocolFailure) { failure }
+        check(mismatch?.reason == FailureReason.MATCHING_NO_MATCH) { "asserted full name must carry the registry family name" }
+        // Persisted transactions keep the credential validity distinct from the premises freshness.
+        val persistence = MemoryPidPersistence()
+        val f = Fixture(stateStore = PidStateStore(persistence), initialNow = now, pidSourceOverride = { fixtureClock ->
+            CanonicalPidSource { CanonicalPidDecision(record("10"), null, ReissuanceKind.INITIAL, null, null).also { check(fixtureClock.instant() == now) } }
+        })
+        val (pair, _, _) = f.issuePair()
+        val reloaded = requireNotNull(requireNotNull(PidStateStore(persistence).load(pair.issuanceId)).record)
+        check(reloaded.credentialValidUntil == now.plus(Duration.ofDays(10)) && reloaded.validUntil == now.plusSeconds(900))
+    }
+    println("PROOF eauth-regix-credential-validity premises<=1h exp=day_granular bounds=[configured,signer_cert,teardown]")
+}
+
+private fun validEgn(firstNine: String): String {
+    val weights = intArrayOf(2, 4, 8, 5, 10, 9, 7, 3, 6)
+    val sum = firstNine.indices.sumOf { (firstNine[it] - '0') * weights[it] }
+    return firstNine + ((sum % 11).let { if (it == 10) 0 else it })
+}
+
+/** B-C1: a verified eAuth identity plus exactly one consistent GRAO record becomes an EXACT_MATCH canonical record. */
+private fun testEAuthRegiXRecordTranslation() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock = MutableClock(now)
+    val egn = validEgn("900203123")
+    check(BulgarianPersonalId.parseEgn(egn)?.birthDate == LocalDate.of(1990, 2, 3))
+    withEAuthRegiXEnvironment(now) { env ->
+        val configuration = env.configuration(clock)
+        fun identity(
+            issuer: String = configuration.idpEntityId, certificate: String = configuration.idpSigningCertificateSha256,
+            loa: String = EAuthRegiXPidSource.EIDAS_LOA_HIGH, type: String = "EGN", identifier: String = egn,
+            familyName: String? = "Иванов", dateOfBirth: LocalDate? = LocalDate.of(1990, 2, 3),
+            authenticatedAt: Instant = now.minusSeconds(30), notOnOrAfter: Instant = now.plusSeconds(300),
+        ) = EAuthPidIdentity(issuer, "_assertion-1", loa, type, identifier, familyName, dateOfBirth, authenticatedAt,
+            now.minusSeconds(60), notOnOrAfter, certificate)
+        fun person(
+            recordEgn: String = egn, birthDate: LocalDate = LocalDate.of(1990, 2, 3), familyName: String = "ИВАНОВ",
+            birthCountry: String? = "BG", birthLocality: String? = "София", nationalities: List<String> = listOf("BG"),
+            deathDate: LocalDate? = null,
+            portrait: ByteArray? = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 2, 0xff.toByte(), 0xd9.toByte()),
+        ) = RegiXPersonRecord(recordEgn, "Иван", "Петров", familyName, birthDate, birthCountry, "София-град", birthLocality,
+            nationalities, deathDate, "grao-2026-11-30", portrait)
+        fun source(identity: EAuthPidIdentity? = identity(), persons: List<RegiXPersonRecord> = listOf(person())) =
+            EAuthRegiXPidSource(configuration, EAuthRegiXBridges({ identity }, { requested ->
+                check(requested == egn) { "RegiX was queried with an unexpected identifier" }
+                persons
+            }), clock)
+
+        val decision = source().exactDecision("issuance-1")
+        val record = decision.record
+        check(decision.predecessorPairReference == null && decision.reissuanceKind == ReissuanceKind.INITIAL)
+        check(record.matchResult == "EXACT_MATCH" && record.claims.keys == CanonicalPidProfile.claimMapping.keys &&
+            record.provenance.keys == record.claims.keys)
+        check(record.claims["family_name"] == "ИВАНОВ" && record.claims["given_name"] == "Иван Петров")
+        check(record.claims["birth_date"] == "1990-02-03" && record.claims["nationality"] == listOf("BG"))
+        check(record.claims["birth_place"] == mapOf("country" to "BG", "region" to "София-град", "locality" to "София"))
+        check(record.claims["personal_administrative_number"] == egn && record.claims["issuing_country"] == "BG")
+        check(record.claims["issuing_authority"] == "Ministry of e-Government of the Republic of Bulgaria")
+        check(record.sourceId.startsWith("EAUTH-REGIX-") && egn !in record.sourceId)
+        check(record.sourceId == source().exactDecision("issuance-2").record.sourceId) { "subject pseudonym must be stable" }
+        check(record.retrievedAt == now && record.validFrom == now && record.validUntil == now.plusSeconds(900))
+        check(record.provenance.values.all { it.keys == setOf("source_field", "source_record_version") })
+        check(!identity().toString().contains(egn) && !person().toString().contains(egn))
+
+        val cases = listOf(
+            FailureReason.MATCHING_INSUFFICIENT to source(identity = null),
+            FailureReason.MATCHING_SOURCE_NOT_ALLOWLISTED to source(identity(issuer = "https://other.idp")),
+            FailureReason.MATCHING_SOURCE_NOT_ALLOWLISTED to source(identity(certificate = "0".repeat(64))),
+            FailureReason.MATCHING_INSUFFICIENT to source(identity(loa = "http://eidas.europa.eu/LoA/substantial")),
+            FailureReason.MATCHING_STALE to source(identity(notOnOrAfter = now)),
+            FailureReason.MATCHING_STALE to source(identity(authenticatedAt = now.minus(Duration.ofMinutes(16)))),
+            FailureReason.MATCHING_STALE to source(identity(authenticatedAt = now.plusSeconds(1))),
+            FailureReason.MATCHING_INSUFFICIENT to source(identity(type = "LNCH")),
+            FailureReason.MATCHING_INSUFFICIENT to source(identity(identifier = egn.dropLast(1) + ((egn.last() - '0' + 1) % 10))),
+            FailureReason.MATCHING_NO_MATCH to source(identity(dateOfBirth = LocalDate.of(1990, 2, 4))),
+            FailureReason.MATCHING_NO_MATCH to source(persons = emptyList()),
+            FailureReason.MATCHING_AMBIGUOUS to source(persons = listOf(person(), person())),
+            FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(recordEgn = validEgn("900203124")))),
+            FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(birthDate = LocalDate.of(1990, 3, 2)))),
+            FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(deathDate = LocalDate.of(2020, 1, 1)))),
+            FailureReason.MATCHING_NO_MATCH to source(persons = listOf(person(familyName = "Петров"))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(portrait = null))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(portrait = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(nationalities = listOf("BGR")))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(nationalities = emptyList()))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(birthCountry = null))),
+            FailureReason.MATCHING_INSUFFICIENT to source(persons = listOf(person(birthLocality = " "))),
+        )
+        cases.forEachIndexed { index, (reason, candidate) ->
+            val failure = try { candidate.exactDecision("issuance-$index"); null } catch (failure: ProtocolFailure) { failure }
+            check(failure?.reason == reason) { "case $index expected=$reason actual=${failure?.reason}" }
+        }
+        val unavailableIdentity = EAuthRegiXPidSource(configuration, EAuthRegiXBridges({ error("eAuth down") }, { listOf(person()) }), clock)
+        expectReason(FailureReason.MATCHING_SOURCE_UNAVAILABLE) { unavailableIdentity.exactDecision("issuance-x") }
+        val unavailableRegistry = EAuthRegiXPidSource(configuration,
+            EAuthRegiXBridges({ identity() }, { throw RegiXUnavailable("RegiX down") }), clock)
+        expectReason(FailureReason.MATCHING_SOURCE_UNAVAILABLE) { unavailableRegistry.exactDecision("issuance-y") }
+
+        // The translated record drives a real PID pair issuance and an extended-scope subject.
+        val f = Fixture(initialNow = now, extendedScopes = setOf(ExtendedCredentialScope.MDL), pidSourceOverride = { fixtureClock ->
+            EAuthRegiXPidSource(configuration, EAuthRegiXBridges({ identity() }, { listOf(person()) }), fixtureClock)
+        })
+        val (pair, mdoc, sd) = f.issuePair()
+        f.activation(pair, mdoc, sd)
+        val sdJwt = String(f.service.storeView(pair.issuanceId).issued.getValue(PidConfiguration.SD_JWT).encoded.bytes(), StandardCharsets.US_ASCII)
+        val disclosed = sdJwt.split('~').drop(1).filter(String::isNotEmpty).map { JSON.readTree(B64D.decode(it)) }
+        check(disclosed.any { it[1].asString() == "personal_administrative_number" && it[2].asString() == egn })
+        val extended = f.beginExtended(ExtendedCredentialScope.MDL.wire)
+        val subject = JSON.readTree(B64D.decode(extended.accessToken.split('.')[1]))["sub"].asString()
+        check(subject == record.sourceId && egn !in subject)
+    }
+    println("PROOF eauth-regix-translation exact_match=true refusals=fail_closed pid_pair=active extended_sub=pseudonymous")
 }

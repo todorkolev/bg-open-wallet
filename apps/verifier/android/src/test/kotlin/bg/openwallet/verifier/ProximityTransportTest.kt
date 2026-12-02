@@ -11,6 +11,9 @@ import bg.openwallet.verifier.proximity.Iso18013BleCentralTransport
 import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
 import bg.openwallet.verifier.proximity.Iso18013HandoverSelect
 import bg.openwallet.verifier.proximity.Iso18013NfcApduExchange
+import bg.openwallet.verifier.proximity.ReaderAuthKey
+import bg.openwallet.verifier.proximity.ReaderAuthKeyStore
+import bg.openwallet.verifier.proximity.ReaderRequestSigner
 import bg.openwallet.verifier.proximity.RefusalCode
 import bg.openwallet.verifier.proximity.VerifierEphemeralMdocSession
 import bg.openwallet.verifier.proximity.VerifierMdocQrParser
@@ -32,6 +35,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProximityTransportTest {
+    /** Software stand-in for the Android Keystore reader key (only public key + sign cross the boundary). */
+    private class SoftwareReaderKeys : ReaderAuthKeyStore {
+        private val pair = java.security.KeyPairGenerator.getInstance("EC").run {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+            generateKeyPair()
+        }
+
+        override fun open(alias: String): ReaderAuthKey = object : ReaderAuthKey {
+            override val publicKey: java.security.PublicKey = pair.public
+            override fun signEs256Der(message: ByteArray): ByteArray =
+                java.security.Signature.getInstance("SHA256withECDSA").run {
+                    initSign(pair.private)
+                    update(message)
+                    sign()
+                }
+        }
+    }
+
+    private val readerSigner = ReaderRequestSigner.synthetic(SoftwareReaderKeys(), "test-reader")
+    private val signRequest: (ByteArray) -> ByteArray = { transcript -> readerSigner.signedAgeDeviceRequest(transcript) }
+
     @Test
     fun bleCentralFramerChunksReassemblesAndVerifiesIdent() {
         val payload = ByteArray(1111) { ((it * 19 + 7) and 0xFF).toByte() }
@@ -134,7 +158,7 @@ class ProximityTransportTest {
 
     @Test
     fun verifierProximityControllerHandlesMissingRadiosAndZeroizesHandover() {
-        val controller = VerifierProximityController(Application())
+        val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest)
         val wallet = WalletOwnedMdocEngagement.start()
         val serviceUuid = UUID.fromString(wallet.bleServiceUuid)
         val engagementCbor = wallet.encodedDeviceEngagement
@@ -289,7 +313,7 @@ class ProximityTransportTest {
             parsedQr.eDeviceKeyBytes,
             handoverCbor = null,
         ).use { verifierSession ->
-            val requestPlaintext = VerifierEphemeralMdocSession.defaultAgeDeviceRequest()
+            val requestPlaintext = signRequest(verifierSession.sessionTranscriptCopy())
             val establishment = verifierSession.buildSessionEstablishment(requestPlaintext)
             val holderReply = qrWallet.handleIncomingSessionEstablishment(establishment, handoverCbor = null) { req ->
                 assertArrayEquals(requestPlaintext, req)
@@ -314,7 +338,7 @@ class ProximityTransportTest {
             eDeviceKey,
             handoverCbor = handoverCbor,
         ).use { verifierSession ->
-            val establishment = verifierSession.buildSessionEstablishment()
+            val establishment = verifierSession.buildSessionEstablishment(signRequest(verifierSession.sessionTranscriptCopy()))
             val holderReply = nfcWallet.handleIncomingSessionEstablishment(establishment, handoverCbor = handoverCbor) {
                 CborEncoding.map(CborEncoding.text("status") to CborEncoding.integer(0L))
             }
@@ -353,7 +377,7 @@ class ProximityTransportTest {
     @Test
     fun verifierProximityControllerDropsUnencryptedFallbackAfterFailedDecryption() {
         val delivered = mutableListOf<Pair<ByteArray, ByteArray>>()
-        val controller = VerifierProximityController(Application()) { payload, transcript, _ ->
+        val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest) { payload, transcript, _ ->
             delivered += payload.copyOf() to transcript.copyOf()
         }
         val wallet = WalletOwnedMdocEngagement.start()
@@ -463,10 +487,23 @@ class ProximityTransportTest {
         val verifierSession = VerifierSession(scheduleExpiryOverride = {})
         var forwardedKeyPresent = false
         var checkWithoutKey: bg.openwallet.verifier.proximity.CompletedCheck? = null
+        var macAcceptedWhenExplicitlyAllowed = false
         val controller = VerifierProximityController(
             context = Application(),
+            readerRequestSigner = signRequest,
             onResponsePayload = { payload, transcript, eReaderPrivateKey ->
                 forwardedKeyPresent = eReaderPrivateKey != null
+                macAcceptedWhenExplicitlyAllowed = Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                    deviceResponseCbor = payload,
+                    sessionTranscript = transcript,
+                    trustedIacaRoots = listOf(admittedIaca),
+                    verificationTime = verificationTime,
+                    eReaderPrivateKey = eReaderPrivateKey,
+                    allowDeviceMac = true,
+                    // The packaged synthetic Document Signer predates the DS EKU requirement.
+                    requireDsEku = false,
+                    requireStatusCheck = false,
+                ).ageOver18
                 checkWithoutKey = verifierSession.verifyProximityResponse(
                     responsePayload = payload,
                     sessionTranscript = transcript,
@@ -556,8 +593,13 @@ class ProximityTransportTest {
             CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
             checkWithoutKey?.outcome,
         )
+        assertTrue("DeviceMAC verifies cryptographically only with explicit allowDeviceMac=true", macAcceptedWhenExplicitlyAllowed)
         val screen = verifierSession.screen.value as VerifierScreen.Result
-        assertEquals(CheckOutcome.Verified(ageOver18 = true), screen.check.outcome)
+        assertEquals(
+            "The proximity profile refuses DeviceMAC by default",
+            CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+            screen.check.outcome,
+        )
         assertTrue(screen.check.sessionBytesErased)
 
         // 4. Closing VerifierEphemeralMdocSession clears its eReaderPrivateKey reference

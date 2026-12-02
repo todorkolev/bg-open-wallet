@@ -185,7 +185,7 @@ class BootstrapCaServer(
                     if (chainCount !in 1..CA_MAX_CERT_CHAIN_COUNT) error("invalid certificate chain count")
                     val chain = (0 until chainCount).map { input.readFrame() }
                     val identity = WorkloadIdentityVerifier(root, Instant::now).verifiedSpiffeId(WorkloadSvid(chain))
-                    if (identity != "spiffe://bg-open-wallet.test/ops-keys") error("first SVID is not broker")
+                    if (identity != SpiffeTrustDomain.id("ops-keys")) error("first SVID is not broker")
                     credential.retire()
                     output.writeByte(0)
                     output.flush()

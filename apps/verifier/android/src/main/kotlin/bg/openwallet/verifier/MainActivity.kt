@@ -22,20 +22,89 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
+import bg.openwallet.verifier.proximity.HttpTokenStatusListChecker
+import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
+import bg.openwallet.verifier.proximity.TokenStatusListVerifier
 import bg.openwallet.verifier.proximity.VerifierProximityController
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private val session by viewModels<VerifierSession>()
+    private val trust by lazy { VerifierTrustConfiguration.create(applicationContext) }
+    private var setupState by mutableStateOf(VerifierSetupState())
+
+    /** Network-bound verification work (status list fetch, trust refresh) never runs on the UI thread. */
+    private val background: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "verifier-background").apply { isDaemon = true }
+    }
+
+    /**
+     * Mandatory credential status: IETF Token Status List tokens are fetched over HTTPS and must be
+     * signed by a certificate chaining to the trusted IACA roots (signed list plus packaged anchors).
+     */
+    private val statusChecker by lazy {
+        HttpTokenStatusListChecker(
+            TokenStatusListVerifier({
+                (trust.iacaRoots() + Iso18013DeviceResponseVerifier.configuredIacaRoots()).distinctBy { it.encoded.toList() }
+            }),
+        )
+    }
+    private val importTrustListLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val message = runCatching {
+            val jws = readSmallText(uri)
+            trust.importTrustList(jws)
+        }.fold({ R.string.setup_trust_imported }, { R.string.setup_trust_rejected })
+        refreshSetup(message)
+    }
+    private val exportRequestLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pkcs10"),
+    ) { uri ->
+        uri ?: return@registerForActivityResult
+        val message = runCatching {
+            val pem = trust.reader.certificationRequestPem(commonName = "BG Open Wallet Age Check Reader")
+            checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(pem.toByteArray(Charsets.US_ASCII)) }
+        }.fold({ R.string.setup_request_exported }, { R.string.setup_reader_rejected })
+        refreshSetup(message)
+    }
+    private val importReaderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val message = runCatching { trust.reader.importIssuedChainPem(readSmallText(uri)) }
+            .fold({ R.string.setup_reader_imported }, { R.string.setup_reader_rejected })
+        refreshSetup(message)
+    }
+
+    private fun readSmallText(uri: android.net.Uri): String =
+        checkNotNull(contentResolver.openInputStream(uri)).use { input ->
+            val bytes = input.readNBytes(MAX_IMPORT_BYTES + 1)
+            require(bytes.size <= MAX_IMPORT_BYTES) { "import exceeds the size limit" }
+            bytes.toString(Charsets.UTF_8)
+        }
+
+    private fun refreshSetup(message: Int? = null) {
+        val list = runCatching { trust.currentTrustList() }.getOrNull()
+        val readerLeaf = runCatching { trust.reader.provisionedChain()?.first() }.getOrNull()
+        val format = java.time.format.DateTimeFormatter.ISO_LOCAL_DATE.withZone(java.time.ZoneOffset.UTC)
+        setupState = VerifierSetupState(
+            trustListSequence = list?.sequenceNumber,
+            trustListNextUpdate = list?.nextUpdate?.let(format::format),
+            readerValidUntil = readerLeaf?.notAfter?.toInstant()?.let(format::format),
+            message = message,
+        )
+    }
     private val proximityController by lazy {
         VerifierProximityController(
             context = applicationContext,
+            // Every real-radio DeviceRequest is signed with the provisioned reader key (no unsigned fallback).
+            readerRequestSigner = { transcript -> session.signedReaderRequest(transcript) },
             onResponsePayload = { payload, sessionTranscript, eReaderPrivateKey ->
                 val payloadCopy = payload.copyOf()
                 val transcriptCopy = sessionTranscript.copyOf()
-                runOnUiThread {
-                    try {
-                        session.onProximityResponse(
+                background.execute {
+                    val check = try {
+                        session.verifyProximityResponse(
                             responsePayload = payloadCopy,
                             sessionTranscript = transcriptCopy,
                             eReaderPrivateKey = eReaderPrivateKey,
@@ -45,6 +114,7 @@ class MainActivity : ComponentActivity() {
                         transcriptCopy.fill(0)
                         runCatching { eReaderPrivateKey?.destroy() }
                     }
+                    runOnUiThread { session.publishProximityResult(check) }
                 }
             },
         )
@@ -107,6 +177,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        session.provisionedReaderSigner = { trust.readerSigner() }
+        session.trustedIacaSource = { trust.iacaRoots() }
+        session.statusCheckerSource = { statusChecker }
+        refreshSetup()
+        refreshTrustListInBackground()
         check(applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP == 0)
         window.addFlags(FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
@@ -132,9 +207,21 @@ class MainActivity : ComponentActivity() {
                         radioState = radioState,
                         onStartRadioScan = ::startProximityRadioScan,
                         onStopRadioScan = ::stopProximityRadioScan,
+                        setup = setupState,
+                        onImportTrustList = { importTrustListLauncher.launch(arrayOf("application/jose", "application/jwt", "text/plain", "application/octet-stream")) },
+                        onExportReaderRequest = { exportRequestLauncher.launch("reader-request.csr") },
+                        onImportReaderCertificate = { importReaderLauncher.launch(arrayOf("application/x-pem-file", "application/pkix-cert", "text/plain", "application/octet-stream")) },
                     )
                 }
             }
+        }
+    }
+
+    /** Startup refresh of the signed IACA trust list; failure keeps the current verified list. */
+    private fun refreshTrustListInBackground() {
+        background.execute {
+            val refreshed = runCatching { trust.refreshTrustList() }.getOrNull()
+            if (refreshed != null) runOnUiThread { refreshSetup(R.string.setup_trust_imported) }
         }
     }
 
@@ -149,8 +236,13 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private companion object {
+        const val MAX_IMPORT_BYTES = 1024 * 1024
+    }
+
     override fun onDestroy() {
         proximityController.stopScanning(null)
+        if (isFinishing) background.shutdown()
         super.onDestroy()
     }
 }

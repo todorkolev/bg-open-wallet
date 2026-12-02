@@ -451,11 +451,12 @@ public enum OpenID4VPRequestValidator {
 }
 
 #if os(Linux)
-private enum OpenID4VPX509 {
+enum OpenID4VPX509 {
   private static let policyCheckAndAnchorSignatureFlags: UInt64 = 0x80 | 0x4000
 
   static func validate(
-    chainWithoutRoot: [Data], acceptedRootDER: Data, intervalStart: Int64, intervalEnd: Int64
+    chainWithoutRoot: [Data], acceptedRootDER: Data, intervalStart: Int64, intervalEnd: Int64,
+    leafEKU: String? = X509SyntheticIssuer.readerAuthEKUOID
   ) throws
     -> Data
   {
@@ -506,7 +507,7 @@ private enum OpenID4VPX509 {
       }
       let leaf = certificates[0]
       guard oid4vpX509CheckCA(leaf) == 0, oid4vpX509KeyUsage(leaf) == 0x80,
-        try hasExactReaderAuthenticationEKU(leaf)
+        try leafEKU.map { try hasExactEKU(leaf, purpose: $0) } ?? true
       else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
       for issuer in certificates.dropFirst() {
         guard oid4vpX509CheckCA(issuer) > 0, oid4vpX509KeyUsage(issuer) & 0x04 != 0 else {
@@ -555,7 +556,7 @@ private enum OpenID4VPX509 {
     guard written == count else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
     return Data(output)
   }
-  private static func hasExactReaderAuthenticationEKU(_ certificate: OpaquePointer) throws -> Bool {
+  private static func hasExactEKU(_ certificate: OpaquePointer, purpose expectedPurpose: String) throws -> Bool {
     guard let object = "2.5.29.37".withCString({
       oid4vpObjectTextToObject($0, 0)
     }) else { return false }
@@ -574,7 +575,7 @@ private enum OpenID4VPX509 {
     var purposeReader = DERReader(purposes)
     let purpose = try purposeReader.read(tag: 0x06)
     guard purposeReader.isAtEnd else { return false }
-    var expectedReader = DERReader(DerEncoding.oid(X509SyntheticIssuer.readerAuthEKUOID))
+    var expectedReader = DERReader(DerEncoding.oid(expectedPurpose))
     return purpose == (try expectedReader.read(tag: 0x06)) && expectedReader.isAtEnd
   }
   private static func validatePKIX(
@@ -621,9 +622,10 @@ private enum OpenID4VPX509 {
 }
 
 #else
-private enum OpenID4VPX509 {
+enum OpenID4VPX509 {
     static func validate(
-        chainWithoutRoot: [Data], acceptedRootDER: Data, intervalStart: Int64, intervalEnd: Int64
+        chainWithoutRoot: [Data], acceptedRootDER: Data, intervalStart: Int64, intervalEnd: Int64,
+        leafEKU: String? = X509SyntheticIssuer.readerAuthEKUOID
     ) throws -> Data {
         let refusal = OpenID4VPRefusal(reason: .x5cChainInvalid)
         do {
@@ -643,7 +645,7 @@ private enum OpenID4VPX509 {
             let eku = DerEncoding.oid("2.5.29.37")
             let leaf = extensions[0]
             guard leaf[keyUsage] == DerEncoding.value(tag: 0x03, Data([7, 0x80])),
-                  leaf[eku] == DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.readerAuthEKUOID))
+                  leafEKU.map { leaf[eku] == DerEncoding.sequence(DerEncoding.oid($0)) } ?? true
             else { throw refusal }
             if let basic = leaf[constraints] {
                 var reader = DERReader(basic)

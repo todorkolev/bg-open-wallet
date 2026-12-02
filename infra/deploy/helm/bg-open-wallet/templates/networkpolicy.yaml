@@ -90,6 +90,9 @@ spec:
           port: {{ $target.port }}
     {{- end }}
     {{- if $svc.databaseAccess }}
+    {{- if not $.Values.global.postgres.cidrs }}
+    {{- fail (printf "Service %s has databaseAccess=true but global.postgres.cidrs is empty; an egress rule with an empty \"to\" list would allow the PostgreSQL port to every destination" $serviceName) }}
+    {{- end }}
     - to:
         {{- range $pgCidr := $.Values.global.postgres.cidrs }}
         - ipBlock:
@@ -100,8 +103,16 @@ spec:
           port: {{ $.Values.global.postgres.port }}
     {{- end }}
     {{- if $svc.hsmAccess }}
+    {{- $hsmClusterName := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) }}
+    {{- $hsmCidrs := ternary ($.Values.global.hsm.witness.clusterCidrs | default list) ($.Values.global.hsm.clusterCidrs | default list) (eq $hsmClusterName "witness") }}
+    {{- if not $hsmCidrs }}
+    {{- fail (printf "Service %s has hsmAccess=true but the %s HSM cluster CIDR list (global.hsm%s.clusterCidrs) is empty; an egress rule with an empty \"to\" list would allow the HSM ports to every destination" $serviceName $hsmClusterName (ternary ".witness" "" (eq $hsmClusterName "witness"))) }}
+    {{- end }}
+    {{- if not $.Values.global.hsm.clusterPorts }}
+    {{- fail "global.hsm.clusterPorts must not be empty for HSM services" }}
+    {{- end }}
     - to:
-        {{- range $hsmCidr := $.Values.global.hsm.clusterCidrs }}
+        {{- range $hsmCidr := $hsmCidrs }}
         - ipBlock:
             cidr: {{ $hsmCidr }}
         {{- end }}
@@ -124,6 +135,9 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    {{- end }}
+    {{- with $svc.extraEgress }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
 {{- end }}
 {{- end }}

@@ -17,6 +17,8 @@ internal data class LiveSettings(
     val runId: String = "",
     val releaseSpki: String = "",
     val tlsRoot: String = "",
+    /** Trusted ISO/IEC 18013-5 reader (RP access) roots, Base64 DER, one per line. Empty fails closed. */
+    val readerRoots: String = "",
 ) {
     fun endpoints(policy: LiveTransportPolicy) = LiveService.entries.associateWith { service ->
         val value = bases.getValue(service).trim()

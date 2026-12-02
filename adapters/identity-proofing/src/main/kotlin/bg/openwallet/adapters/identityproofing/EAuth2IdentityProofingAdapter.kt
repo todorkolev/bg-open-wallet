@@ -24,6 +24,8 @@ import java.time.format.DateTimeParseException
 import java.util.Base64
 import java.util.Collections
 import java.util.Date
+import java.util.Locale
+import javax.net.ssl.SSLParameters
 import javax.xml.XMLConstants
 import javax.xml.crypto.AlgorithmMethod
 import javax.xml.crypto.KeySelector
@@ -65,8 +67,86 @@ class EAuth2Exception(
 ) : RuntimeException("$code: $message", cause)
 
 /**
+ * B-C2: per-endpoint TLS transport policy for back-channel HTTPS to eAuth (metadata retrieval).
+ *
+ * - [TLS_1_3_ONLY] (default): only TLS 1.3 is offered and accepted.
+ * - [TLS_1_2_AEAD_OR_1_3]: TLS 1.3, or TLS 1.2 restricted to ECDHE + AES-GCM suites; permitted only
+ *   for the allowlisted Bulgarian state endpoints in [TlsTransportPolicies.TLS12_AEAD_ALLOWED_HOSTS].
+ */
+enum class TlsTransportPolicy {
+    TLS_1_3_ONLY,
+    TLS_1_2_AEAD_OR_1_3,
+}
+
+internal object TlsTransportPolicies {
+    /** Bulgarian state hosts that currently negotiate only TLS 1.2 (ECDHE-GCM). */
+    val TLS12_AEAD_ALLOWED_HOSTS: Set<String> = setOf(
+        "crc.bg",
+        "eauth.egov.bg",
+        "eauth-test.egov.bg",
+        "regix-service.egov.bg",
+        "regix-service-test.egov.bg",
+    )
+
+    val TLS13_SUITES: List<String> = listOf("TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256")
+
+    val TLS12_ECDHE_GCM_SUITES: List<String> = listOf(
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+    )
+
+    fun requirePermitted(policy: TlsTransportPolicy, host: String, allowLoopbackForTest: Boolean = false) {
+        if (policy == TlsTransportPolicy.TLS_1_3_ONLY) return
+        val bare = host.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+        val loopback = bare == "localhost" || bare == "127.0.0.1" || bare == "::1"
+        require(bare in TLS12_AEAD_ALLOWED_HOSTS || (allowLoopbackForTest && loopback)) {
+            "TLS_1_2_AEAD_OR_1_3 is permitted only for allowlisted state endpoints $TLS12_AEAD_ALLOWED_HOSTS; got '$bare'"
+        }
+    }
+
+    fun sslParameters(policy: TlsTransportPolicy): SSLParameters = SSLParameters().apply {
+        when (policy) {
+            TlsTransportPolicy.TLS_1_3_ONLY -> protocols = arrayOf("TLSv1.3")
+            TlsTransportPolicy.TLS_1_2_AEAD_OR_1_3 -> {
+                protocols = arrayOf("TLSv1.3", "TLSv1.2")
+                cipherSuites = (TLS13_SUITES + TLS12_ECDHE_GCM_SUITES).toTypedArray()
+            }
+        }
+        endpointIdentificationAlgorithm = "HTTPS"
+    }
+
+    fun isNegotiatedAcceptable(policy: TlsTransportPolicy, protocol: String?, cipherSuite: String?): Boolean = when (policy) {
+        TlsTransportPolicy.TLS_1_3_ONLY -> protocol == "TLSv1.3"
+        TlsTransportPolicy.TLS_1_2_AEAD_OR_1_3 ->
+            protocol == "TLSv1.3" || (protocol == "TLSv1.2" && cipherSuite in TLS12_ECDHE_GCM_SUITES)
+    }
+}
+
+/**
+ * eIDAS / eAuth 2.0 levels of assurance. eAuth advertises `LOW`/`SUBSTANTIAL`/`HIGH`
+ * (`urn:oasis:names:tc:SAML:attribute:assurance-certification`) and the eIDAS URIs in `AuthnContextClassRef`.
+ */
+enum class EAuthLevelOfAssurance(val token: String, val eidasUri: String) {
+    LOW("LOW", "http://eidas.europa.eu/LoA/low"),
+    SUBSTANTIAL("SUBSTANTIAL", "http://eidas.europa.eu/LoA/substantial"),
+    HIGH("HIGH", "http://eidas.europa.eu/LoA/high"),
+    ;
+
+    companion object {
+        /** Accepts the eIDAS URI or the eAuth token (exact match); anything else is `null`. */
+        fun parse(raw: String): EAuthLevelOfAssurance? = entries.firstOrNull { it.eidasUri == raw || it.token == raw }
+    }
+}
+
+/**
  * Fail-closed configuration for the Bulgarian eAuth 2.0 (SAML 2.0 / eIDAS LoA High)
  * identity-proofing adapter.
+ *
+ * [requestedAttributes] are sent as `egovbga:RequestedAttributes` (defaults to all 11 eAuth citizen
+ * attributes, with personIdentifier and personName required). [tlsTransportPolicy] governs back-channel
+ * HTTPS to the IdP host (metadata retrieval).
  */
 data class EAuth2Config(
     val idpSsoUrl: String,
@@ -81,6 +161,8 @@ data class EAuth2Config(
     val clockSkew: Duration = Duration.ofSeconds(60),
     val requireLoaHigh: Boolean = true,
     val maxAuthnAge: Duration = Duration.ofHours(1),
+    val requestedAttributes: List<String> = EAuth2IdentityProofingAdapter.ALL_EAUTH_ATTRIBUTES,
+    val tlsTransportPolicy: TlsTransportPolicy = TlsTransportPolicy.TLS_1_3_ONLY,
 ) {
     init {
         requireHttpsEndpoint(idpSsoUrl, "idpSsoUrl")
@@ -93,9 +175,16 @@ data class EAuth2Config(
         require(!clockSkew.isNegative && clockSkew <= MAX_CLOCK_SKEW) {
             "clockSkew must be between 0 and $MAX_CLOCK_SKEW"
         }
-        require(!maxAuthnAge.isZero && !maxAuthnAge.isNegative) {
-            "maxAuthnAge must be positive"
+        require(!maxAuthnAge.isZero && !maxAuthnAge.isNegative && maxAuthnAge <= MAX_AUTHN_AGE) {
+            "maxAuthnAge must be positive and at most $MAX_AUTHN_AGE"
         }
+        require(requestedAttributes.isNotEmpty() && requestedAttributes.all { it in EAuth2IdentityProofingAdapter.ALL_EAUTH_ATTRIBUTES }) {
+            "requestedAttributes must be a non-empty subset of the eAuth 2.0 citizen attributes"
+        }
+        require(EAuth2IdentityProofingAdapter.ATTR_PERSON_IDENTIFIER in requestedAttributes) {
+            "requestedAttributes must include personIdentifier"
+        }
+        TlsTransportPolicies.requirePermitted(tlsTransportPolicy, URI(idpSsoUrl).host)
         validateSpSigningKey(spSigningKey)
         pinnedIdpCertificates.forEach(::validateIdpCertKeyAndUsage)
     }
@@ -106,10 +195,12 @@ data class EAuth2Config(
             "requestedProviderOid='$requestedProviderOid', spSigningKey=[REDACTED], " +
             "spCertificateSubject='${spCertificate.subjectX500Principal}', " +
             "pinnedIdpCertificatesCount=${pinnedIdpCertificates.size}, clockSkew=$clockSkew, " +
-            "requireLoaHigh=$requireLoaHigh, maxAuthnAge=$maxAuthnAge)"
+            "requireLoaHigh=$requireLoaHigh, maxAuthnAge=$maxAuthnAge, requestedAttributes=${requestedAttributes.size}, " +
+            "tlsTransportPolicy=$tlsTransportPolicy)"
 
     companion object {
         private val MAX_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
+        private val MAX_AUTHN_AGE: Duration = Duration.ofHours(24)
 
         private fun requireHttpsEndpoint(rawUrl: String, fieldName: String) {
             require(rawUrl.isNotBlank()) { "$fieldName must not be blank" }
@@ -179,7 +270,29 @@ data class VerifiedEAuthIdentity(
     val authenticatedAt: Instant,
     val validNotBefore: Instant,
     val validNotOnOrAfter: Instant,
-)
+    val birthName: String? = null,
+    val gender: String? = null,
+    val placeOfBirth: String? = null,
+    val phone: String? = null,
+    val x509Certificate: String? = null,
+    val canonicalResidenceAddress: String? = null,
+    val assuranceLevel: EAuthLevelOfAssurance? = null,
+) {
+    /** L2: PII (identifier, names, date of birth, e-mail) and SAML token IDs are never rendered. */
+    override fun toString(): String =
+        "VerifiedEAuthIdentity(issuer=$issuer, levelOfAssurance=$levelOfAssurance, identifierType=$identifierType, " +
+            "personIdentifierRaw=[REDACTED], nationalIdentifier=[REDACTED], personName=[REDACTED], " +
+            "latinName=${if (latinName == null) "null" else "[REDACTED]"}, " +
+            "dateOfBirth=${if (dateOfBirth == null) "null" else "[REDACTED]"}, " +
+            "email=${if (email == null) "null" else "[REDACTED]"}, birthName=${redact(birthName)}, gender=${redact(gender)}, " +
+            "placeOfBirth=${redact(placeOfBirth)}, phone=${redact(phone)}, x509Certificate=${redact(x509Certificate)}, " +
+            "canonicalResidenceAddress=${redact(canonicalResidenceAddress)}, assuranceLevel=$assuranceLevel, " +
+            "responseId=[REDACTED], assertionId=[REDACTED], " +
+            "inResponseTo=[REDACTED], authenticatedAt=$authenticatedAt, validNotBefore=$validNotBefore, " +
+            "validNotOnOrAfter=$validNotOnOrAfter)"
+
+    private fun redact(value: String?): String = if (value == null) "null" else "[REDACTED]"
+}
 
 /**
  * Bulgarian EGN (ЕГН) and LNCh (ЛНЧ) checksum and calendar validators.
@@ -213,7 +326,8 @@ object BulgarianIdentityValidator {
     }
 
     fun isValidLnch(lnch: String): Boolean {
-        if (lnch.length != 10 || !lnch.all { it in '0'..'9' }) return false
+        // A-L: the all-zero value satisfies the weighted checksum but is never an issued LNCh.
+        if (lnch.length != 10 || !lnch.all { it in '0'..'9' } || lnch == "0000000000") return false
         var sum = 0
         for (i in 0 until 9) {
             sum += (lnch[i] - '0') * LNCH_WEIGHTS[i]
@@ -269,30 +383,12 @@ object BulgarianIdentityValidator {
  */
 class EAuth2IdentityProofingAdapter(
     private val config: EAuth2Config,
+    private val replayStore: EAuthReplayStore = InMemoryEAuthReplayStore(MAX_REPLAY_ENTRIES),
 ) {
-    private val replayLock = Any()
-    private val seenRequestIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
-    private val seenResponseIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
-    private val seenAssertionIds: LinkedHashMap<String, Instant> = createBoundedReplayMap()
-
-    private fun createBoundedReplayMap(): LinkedHashMap<String, Instant> =
-        object : LinkedHashMap<String, Instant>(256, 0.75f, false) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Instant>?): Boolean =
-                size > MAX_REPLAY_ENTRIES
-        }
-
-    private fun evictExpiredReplayEntriesLocked(now: Instant) {
-        fun purge(map: LinkedHashMap<String, Instant>) {
-            val iter = map.entries.iterator()
-            while (iter.hasNext()) {
-                if (!now.isBefore(iter.next().value)) {
-                    iter.remove()
-                }
-            }
-        }
-        purge(seenRequestIds)
-        purge(seenResponseIds)
-        purge(seenAssertionIds)
+    private fun replaySeen(kind: EAuthReplayTokenKind, id: String, now: Instant): Boolean = try {
+        replayStore.isSeen(kind, id, now)
+    } catch (ex: Exception) {
+        throw EAuth2Exception("REPLAY_STORE_UNAVAILABLE", "SAML replay store unavailable (fail-closed)", ex)
     }
 
     /**
@@ -342,10 +438,25 @@ class EAuth2IdentityProofingAdapter(
         requestedService.appendChild(loaEl)
 
         extensions.appendChild(requestedService)
+
+        // B-H1: eAuth 2.0 `egovbga:RequestedAttributes` for the configured citizen attributes.
+        val requestedAttributes = doc.createElementNS(EGOVBGA_EXT_NS, "egovbga:RequestedAttributes")
+        for (attributeName in config.requestedAttributes) {
+            val requestedAttribute = doc.createElementNS(EGOVBGA_EXT_NS, "egovbga:RequestedAttribute")
+            requestedAttribute.setAttribute("Name", attributeName)
+            requestedAttribute.setAttribute("NameFormat", ATTRNAME_FORMAT_URI)
+            requestedAttribute.setAttribute("isRequired", (attributeName in REQUIRED_EAUTH_ATTRIBUTES).toString())
+            val attributeValue = doc.createElementNS(EGOVBGA_EXT_NS, "egovbga:AttributeValue")
+            attributeValue.textContent = attributeName
+            requestedAttribute.appendChild(attributeValue)
+            requestedAttributes.appendChild(requestedAttribute)
+        }
+        extensions.appendChild(requestedAttributes)
         root.appendChild(extensions)
 
+        // B-H1: eAuth 2.0 metadata advertises only the persistent NameID format.
         val nameIdPolicy = doc.createElementNS(SAMLP_NS, "samlp:NameIDPolicy")
-        nameIdPolicy.setAttribute("Format", "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified")
+        nameIdPolicy.setAttribute("Format", NAMEID_FORMAT_PERSISTENT)
         nameIdPolicy.setAttribute("AllowCreate", "true")
         root.appendChild(nameIdPolicy)
 
@@ -397,14 +508,11 @@ class EAuth2IdentityProofingAdapter(
         if (expectedInResponseTo.isBlank()) {
             throw EAuth2Exception("INVALID_EXPECTED_REQUEST_ID", "expectedInResponseTo must not be blank")
         }
-        synchronized(replayLock) {
-            evictExpiredReplayEntriesLocked(now)
-            if (seenRequestIds.containsKey(expectedInResponseTo)) {
-                throw EAuth2Exception(
-                    "REPLAY_DETECTED",
-                    "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
-                )
-            }
+        if (replaySeen(EAuthReplayTokenKind.REQUEST_ID, expectedInResponseTo, now)) {
+            throw EAuth2Exception(
+                "REPLAY_DETECTED",
+                "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
+            )
         }
 
         val doc = parseHardenedXml(samlResponseXml)
@@ -412,7 +520,7 @@ class EAuth2IdentityProofingAdapter(
         if (responseEl.namespaceURI != SAMLP_NS || responseEl.localName != "Response") {
             throw EAuth2Exception(
                 "INVALID_ROOT_ELEMENT",
-                "Expected samlp:Response root element, got {${responseEl.namespaceURI}}${responseEl.localName}",
+                "Expected samlp:Response root element",
             )
         }
 
@@ -424,14 +532,14 @@ class EAuth2IdentityProofingAdapter(
 
         val version = responseEl.getAttribute("Version")
         if (version != "2.0") {
-            throw EAuth2Exception("UNSUPPORTED_SAML_VERSION", "Expected SAML Version 2.0, got '$version'")
+            throw EAuth2Exception("UNSUPPORTED_SAML_VERSION", "Expected SAML Version 2.0")
         }
 
         val inResponseTo = responseEl.getAttribute("InResponseTo")
         if (inResponseTo != expectedInResponseTo) {
             throw EAuth2Exception(
                 "IN_RESPONSE_TO_MISMATCH",
-                "Expected InResponseTo '$expectedInResponseTo', got '$inResponseTo'",
+                "Response InResponseTo does not match the expected request ID",
             )
         }
 
@@ -440,7 +548,7 @@ class EAuth2IdentityProofingAdapter(
         if (destination.isEmpty() || destination != config.assertionConsumerServiceUrl) {
             throw EAuth2Exception(
                 "DESTINATION_MISMATCH",
-                "Response Destination '$destination' is missing or does not match configured ACS URL",
+                "Response Destination is missing or does not match configured ACS URL",
             )
         }
 
@@ -454,11 +562,10 @@ class EAuth2IdentityProofingAdapter(
             ?: throw EAuth2Exception("MISSING_STATUS_CODE", "samlp:Status missing samlp:StatusCode")
         val statusValue = statusCodeEl.getAttribute("Value")
         if (statusValue != SAML_STATUS_SUCCESS) {
-            val statusMessage = directChildElement(statusEl, SAMLP_NS, "StatusMessage")?.textContent?.trim()
-            throw EAuth2Exception(
-                "SAML_STATUS_NOT_SUCCESS",
-                "SAML status was '$statusValue'${statusMessage?.let { " ($it)" } ?: ""}",
-            )
+            // A-L: the Status is unsigned at this point; never echo StatusMessage and only report a
+            // syntactically valid SAML status URN.
+            val safeStatus = if (SAFE_STATUS_CODE_REGEX.matches(statusValue)) statusValue else "UNRECOGNIZED"
+            throw EAuth2Exception("SAML_STATUS_NOT_SUCCESS", "SAML status was '$safeStatus'")
         }
 
         // Enforce exactly one Assertion direct child (XSW protection)
@@ -476,14 +583,11 @@ class EAuth2IdentityProofingAdapter(
             throw EAuth2Exception("DUPLICATE_XML_ID", "Assertion ID must not equal Response ID")
         }
 
-        synchronized(replayLock) {
-            evictExpiredReplayEntriesLocked(now)
-            if (seenResponseIds.containsKey(responseId)) {
-                throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
-            }
-            if (seenAssertionIds.containsKey(assertionId)) {
-                throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
-            }
+        if (replaySeen(EAuthReplayTokenKind.RESPONSE_ID, responseId, now)) {
+            throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID has already been processed")
+        }
+        if (replaySeen(EAuthReplayTokenKind.ASSERTION_ID, assertionId, now)) {
+            throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID has already been processed")
         }
 
         // Register ID attributes ONLY on the validated Response and Assertion elements
@@ -615,6 +719,36 @@ class EAuth2IdentityProofingAdapter(
             throw EAuth2Exception("ASSERTION_EXPIRED", "Assertion expired at $notOnOrAfter (now=$now)")
         }
 
+        // A-L: only understood conditions are accepted (SAML core 2.5.1.5: an unknown condition is
+        // Indeterminate and the assertion must not be relied on).
+        val conditionChildren = allChildElements(conditionsEl)
+        val unsupportedCondition = conditionChildren.firstOrNull { child ->
+            child.namespaceURI != SAML_NS || child.localName !in SUPPORTED_CONDITIONS
+        }
+        if (unsupportedCondition != null) {
+            throw EAuth2Exception(
+                "UNSUPPORTED_CONDITION",
+                "Unsupported saml:Conditions child {${unsupportedCondition.namespaceURI}}${unsupportedCondition.localName}",
+            )
+        }
+        for (singleton in listOf("OneTimeUse", "ProxyRestriction")) {
+            if (directChildElements(conditionsEl, SAML_NS, singleton).size > 1) {
+                throw EAuth2Exception("UNSUPPORTED_CONDITION", "saml:Conditions must contain at most 1 saml:$singleton")
+            }
+        }
+        // A-L / L9: replay retention is capped; an assertion stays acceptable until NotOnOrAfter + clockSkew, so
+        // that whole window (skew included) must fit inside the retention cap or a replay entry could be pruned
+        // while the assertion is still acceptable.
+        val retentionLimit = now.plus(MAX_REPLAY_RETENTION)
+        if (notOnOrAfter.plus(config.clockSkew).isAfter(retentionLimit) ||
+            scdNotOnOrAfter.plus(config.clockSkew).isAfter(retentionLimit)
+        ) {
+            throw EAuth2Exception(
+                "VALIDITY_WINDOW_TOO_LONG",
+                "Assertion validity exceeds the maximum replay retention of $MAX_REPLAY_RETENTION",
+            )
+        }
+
         val audienceRestrictions = directChildElements(conditionsEl, SAML_NS, "AudienceRestriction")
         if (audienceRestrictions.isEmpty()) {
             throw EAuth2Exception("MISSING_AUDIENCE_RESTRICTION", "saml:Conditions missing saml:AudienceRestriction")
@@ -658,17 +792,19 @@ class EAuth2IdentityProofingAdapter(
         }
         val authnContextEl = directChildElement(authnStatementEl, SAML_NS, "AuthnContext")
             ?: throw EAuth2Exception("MISSING_AUTHN_CONTEXT", "saml:AuthnStatement missing saml:AuthnContext")
-        val loa = directChildElement(authnContextEl, SAML_NS, "AuthnContextClassRef")?.textContent?.trim()
-            ?: throw EAuth2Exception("MISSING_LOA", "saml:AuthnContext missing saml:AuthnContextClassRef")
-        val allowedLoas = if (config.requireLoaHigh) {
-            setOf(EIDAS_LOA_HIGH)
-        } else {
-            setOf(EIDAS_LOA_HIGH, EIDAS_LOA_SUBSTANTIAL)
+        val classRefs = directChildElements(authnContextEl, SAML_NS, "AuthnContextClassRef")
+        if (classRefs.size > 1) {
+            throw EAuth2Exception("AMBIGUOUS_LOA", "saml:AuthnContext must contain at most 1 saml:AuthnContextClassRef")
         }
-        if (loa !in allowedLoas) {
+        val loa = classRefs.singleOrNull()?.textContent?.trim()
+            ?: throw EAuth2Exception("MISSING_LOA", "saml:AuthnContext missing saml:AuthnContextClassRef")
+        // B-H1: eIDAS LoA URIs and the eAuth LOW/SUBSTANTIAL/HIGH tokens are both recognised.
+        val assuranceLevel = EAuthLevelOfAssurance.parse(loa)
+        val minimumLevel = if (config.requireLoaHigh) EAuthLevelOfAssurance.HIGH else EAuthLevelOfAssurance.SUBSTANTIAL
+        if (assuranceLevel == null || assuranceLevel < minimumLevel) {
             throw EAuth2Exception(
                 "INSUFFICIENT_LOA",
-                "Required Level of Assurance in $allowedLoas, got '$loa'",
+                "Required Level of Assurance >= $minimumLevel, got '${if (assuranceLevel == null) "unrecognised" else loa}'",
             )
         }
 
@@ -697,29 +833,54 @@ class EAuth2IdentityProofingAdapter(
             }
         }
         val email = attributes[ATTR_EMAIL]?.takeIf { it.isNotBlank() }
+        fun optionalAttribute(name: String): String? = attributes[name]?.takeIf { it.isNotBlank() }
 
-        // Atomically check-and-insert all 3 replay-protection tokens under replayLock
-        val replayExpiry = maxOf(
-            maxOf(notOnOrAfter, scdNotOnOrAfter).plus(config.clockSkew),
-            now.plus(Duration.ofHours(1)),
+        // Atomically check-and-insert all 3 replay-protection tokens via the replay store
+        // A-L: retained until the assertion can no longer be accepted, capped at MAX_REPLAY_RETENTION.
+        val replayExpiry = minOf(
+            maxOf(
+                maxOf(notOnOrAfter, scdNotOnOrAfter).plus(config.clockSkew),
+                authnInstant.plus(config.maxAuthnAge).plus(config.clockSkew),
+                now.plus(Duration.ofHours(1)),
+            ),
+            now.plus(MAX_REPLAY_RETENTION),
         )
-        synchronized(replayLock) {
-            evictExpiredReplayEntriesLocked(now)
-            if (seenRequestIds.containsKey(expectedInResponseTo)) {
-                throw EAuth2Exception(
-                    "REPLAY_DETECTED",
-                    "SAML InResponseTo '$expectedInResponseTo' has already been consumed",
-                )
-            }
-            if (seenResponseIds.containsKey(responseId)) {
-                throw EAuth2Exception("REPLAY_DETECTED", "SAML Response ID '$responseId' has already been processed")
-            }
-            if (seenAssertionIds.containsKey(assertionId)) {
-                throw EAuth2Exception("REPLAY_DETECTED", "SAML Assertion ID '$assertionId' has already been processed")
-            }
-            seenRequestIds[expectedInResponseTo] = replayExpiry
-            seenResponseIds[responseId] = replayExpiry
-            seenAssertionIds[assertionId] = replayExpiry
+        // L9: the assertion is acceptable until the earliest of its windows (+ clockSkew); never retain less.
+        val acceptableUntil = minOf(
+            minOf(notOnOrAfter, scdNotOnOrAfter),
+            authnInstant.plus(config.maxAuthnAge),
+        ).plus(config.clockSkew)
+        if (replayExpiry.isBefore(acceptableUntil)) {
+            throw EAuth2Exception(
+                "VALIDITY_WINDOW_TOO_LONG",
+                "Assertion validity exceeds the maximum replay retention of $MAX_REPLAY_RETENTION",
+            )
+        }
+        // L1: expired entries are pruned first; a full cache of LIVE entries fails closed instead of
+        // evicting unexpired replay tokens.
+        val decision = try {
+            replayStore.checkAndRecord(
+                mapOf(
+                    EAuthReplayTokenKind.REQUEST_ID to expectedInResponseTo,
+                    EAuthReplayTokenKind.RESPONSE_ID to responseId,
+                    EAuthReplayTokenKind.ASSERTION_ID to assertionId,
+                ),
+                replayExpiry,
+                now,
+            )
+        } catch (ex: Exception) {
+            throw EAuth2Exception("REPLAY_STORE_UNAVAILABLE", "SAML replay store unavailable (fail-closed)", ex)
+        }
+        when (decision) {
+            EAuthReplayDecision.ACCEPTED -> Unit
+            EAuthReplayDecision.REPLAY -> throw EAuth2Exception(
+                "REPLAY_DETECTED",
+                "SAML InResponseTo, Response ID or Assertion ID has already been processed",
+            )
+            EAuthReplayDecision.CAPACITY_EXCEEDED -> throw EAuth2Exception(
+                "REPLAY_CACHE_CAPACITY",
+                "SAML replay cache holds the maximum number of unexpired entries; refusing (fail-closed)",
+            )
         }
 
         // Bind inResponseTo from signed SubjectConfirmationData (which equals validated Response/@InResponseTo)
@@ -741,6 +902,13 @@ class EAuth2IdentityProofingAdapter(
             authenticatedAt = authnInstant,
             validNotBefore = notBefore,
             validNotOnOrAfter = notOnOrAfter,
+            birthName = optionalAttribute(ATTR_BIRTH_NAME),
+            gender = optionalAttribute(ATTR_GENDER),
+            placeOfBirth = optionalAttribute(ATTR_PLACE_OF_BIRTH),
+            phone = optionalAttribute(ATTR_PHONE),
+            x509Certificate = optionalAttribute(ATTR_X509),
+            canonicalResidenceAddress = optionalAttribute(ATTR_CANONICAL_RESIDENCE_ADDRESS),
+            assuranceLevel = assuranceLevel,
         )
     }
 
@@ -755,7 +923,7 @@ class EAuth2IdentityProofingAdapter(
             if (isIdAttr) {
                 val value = attr.nodeValue?.trim().orEmpty()
                 if (value.isEmpty() || !seenIds.add(value)) {
-                    throw EAuth2Exception("DUPLICATE_XML_ID", "Duplicate or empty XML ID attribute '$value' detected")
+                    throw EAuth2Exception("DUPLICATE_XML_ID", "Duplicate or empty XML ID attribute detected")
                 }
             }
         }
@@ -845,7 +1013,7 @@ class EAuth2IdentityProofingAdapter(
             if (c14nAlg !in ALLOWED_SAML_C14N_METHODS) {
                 throw EAuth2Exception(
                     "DISALLOWED_C14N_ALGORITHM",
-                    "Disallowed XMLDSig CanonicalizationMethod: '$c14nAlg'",
+                    "Disallowed XMLDSig CanonicalizationMethod",
                 )
             }
 
@@ -853,7 +1021,7 @@ class EAuth2IdentityProofingAdapter(
             if (sigMethodUri !in ALLOWED_SIGNATURE_METHODS) {
                 throw EAuth2Exception(
                     "DISALLOWED_SIGNATURE_ALGORITHM",
-                    "Disallowed XMLDSig SignatureMethod: '$sigMethodUri'",
+                    "Disallowed XMLDSig SignatureMethod",
                 )
             }
 
@@ -868,13 +1036,13 @@ class EAuth2IdentityProofingAdapter(
             if (ref.uri != expectedReferenceUri) {
                 throw EAuth2Exception(
                     "SIGNATURE_TARGET_MISMATCH",
-                    "Signature Reference URI '${ref.uri}' does not match expected target '$expectedReferenceUri'",
+                    "Signature Reference URI does not match the expected target",
                 )
             }
             if (ref.digestMethod.algorithm !in ALLOWED_DIGEST_METHODS) {
                 throw EAuth2Exception(
                     "DISALLOWED_DIGEST_ALGORITHM",
-                    "Disallowed XMLDSig DigestMethod: '${ref.digestMethod.algorithm}'",
+                    "Disallowed XMLDSig DigestMethod",
                 )
             }
 
@@ -888,7 +1056,7 @@ class EAuth2IdentityProofingAdapter(
                     tAlg in ALLOWED_SAML_C14N_METHODS -> c14nCount++
                     else -> throw EAuth2Exception(
                         "DISALLOWED_TRANSFORM",
-                        "Disallowed XMLDSig Reference transform: '$tAlg'",
+                        "Disallowed XMLDSig Reference transform",
                     )
                 }
             }
@@ -904,7 +1072,7 @@ class EAuth2IdentityProofingAdapter(
             if (resolvedTarget !== expectedTargetElement) {
                 throw EAuth2Exception(
                     "SIGNATURE_TARGET_MISMATCH",
-                    "ID '$expectedId' does not resolve to expected signed element",
+                    "Signed ID does not resolve to the expected element",
                 )
             }
 
@@ -1013,6 +1181,36 @@ class EAuth2IdentityProofingAdapter(
         const val ATTR_PERSON_NAME_LATIN: String = "urn:egov:bg:eauth:2.0:attributes:personNameLatin"
         const val ATTR_DATE_OF_BIRTH: String = "urn:egov:bg:eauth:2.0:attributes:dateOfBirth"
         const val ATTR_EMAIL: String = "urn:egov:bg:eauth:2.0:attributes:email"
+        const val ATTR_PHONE: String = "urn:egov:bg:eauth:2.0:attributes:phone"
+        const val ATTR_BIRTH_NAME: String = "urn:egov:bg:eauth:2.0:attributes:birthName"
+        const val ATTR_GENDER: String = "urn:egov:bg:eauth:2.0:attributes:gender"
+        const val ATTR_PLACE_OF_BIRTH: String = "urn:egov:bg:eauth:2.0:attributes:placeOfBirth"
+        const val ATTR_X509: String = "urn:egov:bg:eauth:2.0:attributes:X509"
+        const val ATTR_CANONICAL_RESIDENCE_ADDRESS: String = "urn:egov:bg:eauth:1.0:attributes:canonicalResidenceAddress"
+
+        const val NAMEID_FORMAT_PERSISTENT: String = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
+        const val ATTRNAME_FORMAT_URI: String = "urn:oasis:names:tc:SAML:2.0:attrname-format:uri"
+
+        /** The 11 citizen attributes advertised by eAuth 2.0 metadata (`http://eauth.egov.bg/attributes/citizen`). */
+        val ALL_EAUTH_ATTRIBUTES: List<String> = listOf(
+            ATTR_PERSON_IDENTIFIER,
+            ATTR_PERSON_NAME,
+            ATTR_LATIN_NAME,
+            ATTR_BIRTH_NAME,
+            ATTR_DATE_OF_BIRTH,
+            ATTR_GENDER,
+            ATTR_PLACE_OF_BIRTH,
+            ATTR_EMAIL,
+            ATTR_PHONE,
+            ATTR_X509,
+            ATTR_CANONICAL_RESIDENCE_ADDRESS,
+        )
+        private val REQUIRED_EAUTH_ATTRIBUTES = setOf(ATTR_PERSON_IDENTIFIER, ATTR_PERSON_NAME)
+
+        /** A-L: replay tokens are never retained longer than this; longer validity windows are refused. */
+        val MAX_REPLAY_RETENTION: Duration = Duration.ofHours(24)
+        private val SUPPORTED_CONDITIONS = setOf("AudienceRestriction", "OneTimeUse", "ProxyRestriction")
+        private val SAFE_STATUS_CODE_REGEX = Regex("^urn:oasis:names:tc:SAML:2\\.0:status:[A-Za-z]{1,64}$")
 
         private const val MAX_SAML_XML_CHARS: Int = 512 * 1024
         private const val MAX_REPLAY_ENTRIES: Int = 10_000
@@ -1025,6 +1223,12 @@ class EAuth2IdentityProofingAdapter(
             ATTR_PERSON_NAME_LATIN,
             ATTR_DATE_OF_BIRTH,
             ATTR_EMAIL,
+            ATTR_PHONE,
+            ATTR_BIRTH_NAME,
+            ATTR_GENDER,
+            ATTR_PLACE_OF_BIRTH,
+            ATTR_X509,
+            ATTR_CANONICAL_RESIDENCE_ADDRESS,
         )
 
         private val ALLOWED_SAML_C14N_METHODS = setOf(
@@ -1183,6 +1387,11 @@ class EAuth2IdentityProofingAdapter(
                 }
             }
             return matched
+        }
+
+        private fun allChildElements(parent: Element): List<Element> {
+            val children = parent.childNodes
+            return (0 until children.length).mapNotNull { children.item(it) as? Element }
         }
 
         private fun directChildElement(parent: Element, namespaceUri: String, localName: String): Element? =

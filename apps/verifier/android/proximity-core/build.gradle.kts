@@ -16,6 +16,7 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 
     // Compile the original wallet protocol core directly. Keep the root JVM variant independent.
     sourceSets["main"].kotlin.directories.add("../../../android-wallet/src/main/kotlin")
+    sourceSets["test"].kotlin.directories.add("../../../android-wallet/src/testFixtures/kotlin")
 }
 
 dependencies {

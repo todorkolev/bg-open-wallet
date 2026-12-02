@@ -38,9 +38,38 @@ variable "vpc_cidr" {
 }
 
 variable "kubernetes_version" {
-  description = "Target Kubernetes control plane version (>= 1.30 with PodSecurity Admission restricted)."
+  description = "Target Kubernetes control plane version (EKS standard support; >= 1.30 with PodSecurity Admission restricted). AL2023 node AMIs are required from 1.33 onward."
   type        = string
-  default     = "1.31"
+  default     = "1.33"
+
+  validation {
+    condition     = can(regex("^1\\.(3[0-9]|[4-9][0-9])$", var.kubernetes_version))
+    error_message = "kubernetes_version must be a 1.MINOR string >= 1.30."
+  }
+}
+
+variable "vpc_cni_addon_version" {
+  description = "Pinned Amazon VPC CNI managed add-on version deployed with enableNetworkPolicy=true (NetworkPolicy enforcement)."
+  type        = string
+  default     = "v1.19.5-eksbuild.1"
+}
+
+variable "ebs_csi_addon_version" {
+  description = "Pinned Amazon EBS CSI driver managed add-on version (encrypted StatefulSet volumes)."
+  type        = string
+  default     = "v1.44.0-eksbuild.1"
+}
+
+variable "pod_identity_agent_addon_version" {
+  description = "Pinned Amazon EKS Pod Identity Agent managed add-on version."
+  type        = string
+  default     = "v1.3.7-eksbuild.2"
+}
+
+variable "platform_network_policies_installed" {
+  description = "Two-step NetworkPolicy bootstrap: leave false on the first apply (VPC CNI enforcing mode \"standard\"), apply infra/deploy/k8s/platform-network-policies.yaml, then set true to switch the VPC CNI to \"strict\" enforcing mode (see infra/deploy/README.md)."
+  type        = bool
+  default     = false
 }
 
 variable "postgres_engine_version" {
@@ -85,6 +114,28 @@ variable "hsm_node_count" {
   validation {
     condition     = var.hsm_node_count >= 1 && var.hsm_node_count <= 3
     error_message = "hsm_node_count must be between 1 (initial CloudHSM v2 bootstrap) and 3 (multi-AZ HA after cluster activation)."
+  }
+}
+
+variable "witness_hsm_node_count" {
+  description = "Number of hardware HSM appliances in the independent witness AWS CloudHSM v2 cluster (1 for bootstrap before its own CSR signing and activation; 2 for HA)."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.witness_hsm_node_count >= 1 && var.witness_hsm_node_count <= 3
+    error_message = "witness_hsm_node_count must be between 1 and 3."
+  }
+}
+
+variable "allow_single_hsm_bootstrap" {
+  description = "Explicit, temporary opt-in for the AWS CloudHSM v2 two-step bootstrap: production may run a single HSM in the main or witness cluster ONLY while this is true (before CSR signing and cluster activation). Reset to false and raise hsm_node_count / witness_hsm_node_count to >= 2 before production traffic."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.environment != "production" || var.allow_single_hsm_bootstrap || (var.hsm_node_count >= 2 && var.witness_hsm_node_count >= 2)
+    error_message = "Production requires hsm_node_count >= 2 and witness_hsm_node_count >= 2; a single-HSM cluster is allowed only during the documented bootstrap with allow_single_hsm_bootstrap = true."
   }
 }
 

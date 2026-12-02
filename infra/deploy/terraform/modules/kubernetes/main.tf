@@ -3,13 +3,19 @@
 #   - Private API endpoint ONLY (endpoint_public_access = false)
 #   - Customer-managed KMS envelope encryption of Kubernetes etcd secrets
 #   - Pre-created KMS-encrypted CloudWatch control-plane audit log group (365-day retention)
-#   - ARM64 AL2023 Graviton worker nodes (m7g.xlarge) with KMS-encrypted EBS root volumes,
-#     IMDSv2-only metadata options, ECR pull access, and explicit worker security group binding
+#   - x86_64 (amd64) AL2023 worker nodes (m7i.xlarge) matching the linux/amd64 release images,
+#     with KMS-encrypted EBS root volumes, IMDSv2-only metadata options, ECR pull access, and
+#     explicit worker security group binding
+#   - Managed Amazon VPC CNI add-on (pinned version) with enableNetworkPolicy="true" so the
+#     Helm chart's Kubernetes NetworkPolicy objects are actually enforced by the VPC CNI
+#     network policy agent (without it EKS silently ignores NetworkPolicy)
+#   - Managed Amazon EBS CSI driver add-on (pinned, EKS Pod Identity credentials) and a
+#     customer-managed KMS key for the Helm chart's encrypted StatefulSet volumes
+#     (StorageClass bgow-encrypted-gp3, kmsKeyId = output pv_kms_key_arn)
 #
 # Note on Kubernetes Namespace & PodSecurity Admission:
-#   The bg-open-wallet workload namespace with PodSecurity Admission 'restricted' labels
-#   (pod-security.kubernetes.io/enforce=restricted, enforce-version=v1.30) is intentionally
-#   managed in the Kubernetes/Helm deployment stage (--create-namespace / namespace manifest)
+#   The bg-open-wallet workload namespace with PodSecurity Admission 'restricted' labels is
+#   rendered by the Helm chart (templates/namespace.yaml, validated 'restricted' in production)
 #   rather than inside this AWS bootstrap module, avoiding an unconfigured kubernetes provider.
 
 variable "name_prefix" {
@@ -37,6 +43,51 @@ variable "worker_network_ready_ids" {
 variable "workload_namespace" {
   type    = string
   default = "bg-open-wallet"
+}
+
+variable "vpc_cni_addon_version" {
+  description = "Pinned Amazon VPC CNI managed add-on version (>= v1.14 for network policy enforcement). Confirm compatibility with `aws eks describe-addon-versions --addon-name vpc-cni --kubernetes-version <version>` before upgrading."
+  type        = string
+  default     = "v1.19.5-eksbuild.1"
+
+  validation {
+    condition     = can(regex("^v1\\.(1[4-9]|[2-9][0-9])\\.[0-9]+-eksbuild\\.[0-9]+$", var.vpc_cni_addon_version))
+    error_message = "vpc_cni_addon_version must be an exact pinned vX.Y.Z-eksbuild.N version >= v1.14 (network policy support)."
+  }
+}
+
+variable "platform_network_policies_installed" {
+  description = "Set to true ONLY after infra/deploy/k8s/platform-network-policies.yaml has been applied (two-step bootstrap, see infra/deploy/README.md). false keeps the VPC CNI network policy agent in \"standard\" enforcing mode; true switches it to \"strict\", which denies every pod (CoreDNS, EBS CSI controller, ingress, SPIRE, cert-manager, monitoring) that no NetworkPolicy allows."
+  type        = bool
+  default     = false
+}
+
+variable "ebs_csi_addon_version" {
+  description = "Pinned Amazon EBS CSI driver managed add-on version. Confirm with `aws eks describe-addon-versions --addon-name aws-ebs-csi-driver --kubernetes-version <version>` before upgrading."
+  type        = string
+  default     = "v1.44.0-eksbuild.1"
+
+  validation {
+    condition     = can(regex("^v1\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+$", var.ebs_csi_addon_version))
+    error_message = "ebs_csi_addon_version must be an exact pinned vX.Y.Z-eksbuild.N version."
+  }
+}
+
+variable "pod_identity_agent_addon_version" {
+  description = "Pinned Amazon EKS Pod Identity Agent managed add-on version (credentials for the EBS CSI controller). Confirm with `aws eks describe-addon-versions --addon-name eks-pod-identity-agent --kubernetes-version <version>`."
+  type        = string
+  default     = "v1.3.7-eksbuild.2"
+
+  validation {
+    condition     = can(regex("^v1\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+$", var.pod_identity_agent_addon_version))
+    error_message = "pod_identity_agent_addon_version must be an exact pinned vX.Y.Z-eksbuild.N version."
+  }
+}
+
+locals {
+  # "strict" is only safe once the platform namespaces carry their NetworkPolicies; before that it
+  # would cut CoreDNS and the EBS CSI controller off, so the default stays "standard".
+  network_policy_enforcing_mode = var.platform_network_policies_installed ? "strict" : "standard"
 }
 
 data "aws_caller_identity" "current" {}
@@ -280,6 +331,29 @@ resource "aws_launch_template" "core_workers" {
   }
 }
 
+# Managed VPC CNI with the network policy agent enabled. Created before the node group so
+# workers join with NetworkPolicy enforcement already active (default-deny holds from first pod).
+resource "aws_eks_addon" "vpc_cni" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "vpc-cni"
+  addon_version               = var.vpc_cni_addon_version
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  # Enforcing mode follows the two-step bootstrap (infra/deploy/README.md):
+  #   1. "standard" (default): NetworkPolicies are enforced once programmed; pods without any
+  #      policy (CoreDNS, EBS CSI controller, ...) keep working while the platform policies are
+  #      applied from infra/deploy/k8s/platform-network-policies.yaml.
+  #   2. "strict" (platform_network_policies_installed = true): a new pod starts default-deny
+  #      until its NetworkPolicies are programmed, and pods no policy allows stay isolated.
+  configuration_values = jsonencode({
+    enableNetworkPolicy = "true"
+    env = {
+      NETWORK_POLICY_ENFORCING_MODE = local.network_policy_enforcing_mode
+    }
+  })
+}
+
 # Deterministic create/destroy ordering barrier for worker nodes without coupling to eks_cluster_sg.
 resource "terraform_data" "worker_network_ready" {
   input = var.worker_network_ready_ids
@@ -290,8 +364,8 @@ resource "aws_eks_node_group" "core" {
   node_group_name = "${var.name_prefix}-core-workers"
   node_role_arn   = aws_iam_role.nodes.arn
   subnet_ids      = var.service_subnet_ids
-  ami_type        = "AL2023_ARM_64_STANDARD"
-  instance_types  = ["m7g.xlarge"]
+  ami_type        = "AL2023_x86_64_STANDARD"
+  instance_types  = ["m7i.xlarge"]
 
   launch_template {
     id      = aws_launch_template.core_workers.id
@@ -312,7 +386,129 @@ resource "aws_eks_node_group" "core" {
     aws_iam_role_policy_attachment.node_worker,
     aws_iam_role_policy_attachment.node_cni,
     aws_iam_role_policy_attachment.node_ecr_readonly,
+    aws_eks_addon.vpc_cni,
     terraform_data.worker_network_ready,
+  ]
+}
+
+# Customer-managed KMS key for StatefulSet persistent volumes (transparency log, witness
+# archive, RP registry state). Used by the EBS CSI controller through KMS grants.
+resource "aws_kms_key" "pv_ebs" {
+  description             = "${var.name_prefix} Kubernetes persistent volume (EBS CSI) encryption key"
+  deletion_window_in_days = 30
+  enable_key_rotation     = true
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "EnableRootAccountPermissions"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_kms_alias" "pv_ebs" {
+  name          = "alias/${var.name_prefix}-k8s-pv-ebs"
+  target_key_id = aws_kms_key.pv_ebs.key_id
+}
+
+resource "aws_iam_role" "ebs_csi" {
+  name = "${var.name_prefix}-k8s-ebs-csi-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "pods.eks.amazonaws.com" }
+        Action    = ["sts:AssumeRole", "sts:TagSession"]
+        # Bound to THIS cluster: a Pod Identity association in any other EKS cluster of the
+        # same account cannot assume the EBS CSI role.
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+          ArnEquals = {
+            "aws:SourceArn" = aws_eks_cluster.this.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ebs_csi" {
+  role       = aws_iam_role.ebs_csi.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+}
+
+resource "aws_iam_role_policy" "ebs_csi_kms" {
+  name = "${var.name_prefix}-k8s-ebs-csi-pv-kms"
+  role = aws_iam_role.ebs_csi.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "PersistentVolumeKeyGrants"
+        Effect   = "Allow"
+        Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"]
+        Resource = aws_kms_key.pv_ebs.arn
+        Condition = {
+          Bool = {
+            "kms:GrantIsForAWSResource" = "true"
+          }
+        }
+      },
+      {
+        Sid      = "PersistentVolumeKeyUse"
+        Effect   = "Allow"
+        Action   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource = aws_kms_key.pv_ebs.arn
+      }
+    ]
+  })
+}
+
+resource "aws_eks_addon" "pod_identity_agent" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "eks-pod-identity-agent"
+  addon_version               = var.pod_identity_agent_addon_version
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [aws_eks_node_group.core]
+}
+
+resource "aws_eks_pod_identity_association" "ebs_csi" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "kube-system"
+  service_account = "ebs-csi-controller-sa"
+  role_arn        = aws_iam_role.ebs_csi.arn
+}
+
+# Created after the worker nodes, Pod Identity agent, and role association exist so the CSI
+# controller starts with credentials and the add-on reaches ACTIVE.
+resource "aws_eks_addon" "ebs_csi" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "aws-ebs-csi-driver"
+  addon_version               = var.ebs_csi_addon_version
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [
+    aws_eks_node_group.core,
+    aws_eks_addon.pod_identity_agent,
+    aws_eks_pod_identity_association.ebs_csi,
+    aws_iam_role_policy_attachment.ebs_csi,
+    aws_iam_role_policy.ebs_csi_kms,
   ]
 }
 
@@ -334,4 +530,20 @@ output "etcd_kms_key_arn" {
 
 output "workload_namespace" {
   value = var.workload_namespace
+}
+
+output "vpc_cni_addon_version" {
+  value = aws_eks_addon.vpc_cni.addon_version
+}
+
+output "network_policy_enforcing_mode" {
+  value = local.network_policy_enforcing_mode
+}
+
+output "pv_kms_key_arn" {
+  value = aws_kms_key.pv_ebs.arn
+}
+
+output "ebs_csi_addon_version" {
+  value = aws_eks_addon.ebs_csi.addon_version
 }

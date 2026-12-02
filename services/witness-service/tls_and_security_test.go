@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -168,6 +169,41 @@ func TestWitnessTLS13MTLSHandshakeAndFailClosedConfig(t *testing.T) {
 	if resp, err := noCertClient.Get(server.URL); err == nil {
 		resp.Body.Close()
 		t.Fatal("witness accepted TLS connection without client certificate")
+	}
+}
+
+func TestWitnessNonLoopbackTLSRequiresAllowedClientSANs(t *testing.T) {
+	allowedSPIFFE := "spiffe://bg-open-wallet.test/transparency-service"
+	caFile, srvCert, srvKey, _, _ := generateWitnessTestPKI(t, allowedSPIFFE)
+	base := ServerTLSConfig{CertFile: srvCert, KeyFile: srvKey, ClientCAFile: caFile}
+
+	for _, addr := range []string{":8443", "0.0.0.0:8443", "[::]:8443", "10.0.0.5:8443", "witness:8443", "127.0.0.1", "localhost"} {
+		cfg, err := BuildServerTLSConfig(addr, base)
+		if err == nil || cfg != nil {
+			t.Fatalf("non-loopback witness TLS listener %q without BGOW_TLS_ALLOWED_CLIENT_SANS was allowed", addr)
+		}
+		if !strings.Contains(err.Error(), "BGOW_TLS_ALLOWED_CLIENT_SANS") {
+			t.Fatalf("unexpected error for %q: %v", addr, err)
+		}
+		withSANs := base
+		withSANs.AllowedClientSANs = []string{allowedSPIFFE}
+		if cfg, err := BuildServerTLSConfig(addr, withSANs); err != nil || cfg == nil {
+			t.Fatalf("non-loopback witness TLS listener %q with pinned SANs should succeed: cfg=%v err=%v", addr, cfg, err)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:8443", "127.0.0.2:8443", "[::1]:8443", "localhost:8443", "LOCALHOST:8443"} {
+		if cfg, err := BuildServerTLSConfig(addr, base); err != nil || cfg == nil {
+			t.Fatalf("loopback witness TLS listener %q without SAN pinning should remain allowed: cfg=%v err=%v", addr, cfg, err)
+		}
+	}
+	for addr, want := range map[string]bool{
+		"127.0.0.1:8443": true, "[::1]:8443": true, "localhost:8443": true, "LocalHost:0": true,
+		":8443": false, "0.0.0.0:8443": false, "[::]:8443": false, "10.0.0.5:8443": false,
+		"witness:8443": false, "127.0.0.1": false, "localhost": false, "": false,
+	} {
+		if got := isLoopbackListenAddr(addr); got != want {
+			t.Fatalf("isLoopbackListenAddr(%q)=%v want %v", addr, got, want)
+		}
 	}
 }
 

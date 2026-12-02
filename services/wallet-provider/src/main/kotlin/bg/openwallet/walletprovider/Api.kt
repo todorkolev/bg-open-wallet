@@ -30,6 +30,8 @@ fun Application.walletProviderApi(
     trustedProxyCidrs: List<String> = emptyList(),
     selfCareMailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
 ) {
+    val clientResolver = LifecycleClientResolver(trustedProxyCidrs)
+    attributes.put(TRUSTED_INGRESS_ATTRIBUTE, trustedProxyCidrs.isNotEmpty())
     notificationWorker?.install(this)
     service.rightsIntakeQueues?.install(this)
     service.verifierStatusPublisher?.install(this)
@@ -322,11 +324,11 @@ fun Application.walletProviderApi(
         post("/v1/lifecycle/challenges") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(setOf("account_handle", "unit_handle"))
                 val result = processor.issueChallenge(
-                    request.string("account_handle"), request.string("unit_handle"), call.request.local.remoteHost,
+                    request.string("account_handle"), request.string("unit_handle"), clientResolver.lifecycleSource(call),
                 )
                 Json.objectOf(
                     "challenge" to Json.quote(result.challenge),
@@ -338,11 +340,11 @@ fun Application.walletProviderApi(
         post("/v1/lifecycle/holds") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(LIFECYCLE_ASSERTION_FIELDS + "hold_id")
                 val hold = processor.applyUserRequestedHold(
-                    UserHoldCommand(request.string("hold_id"), request.holderAssertion(call.request.local.remoteHost)),
+                    UserHoldCommand(request.string("hold_id"), request.holderAssertion(clientResolver.lifecycleSource(call))),
                 )
                 Json.objectOf(
                     "hold_id" to Json.quote(hold.holdId),
@@ -354,12 +356,12 @@ fun Application.walletProviderApi(
         post("/v1/lifecycle/terminal-revocations") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(LIFECYCLE_ASSERTION_FIELDS + setOf("binding", "command_id"))
                 val result = processor.terminalize(
                     TerminalCommand(
-                        request.string("command_id"), request.holderAssertion(call.request.local.remoteHost), request.string("binding"),
+                        request.string("command_id"), request.holderAssertion(clientResolver.lifecycleSource(call)), request.string("binding"),
                     ),
                 )
                 result.toJson()
@@ -368,7 +370,7 @@ fun Application.walletProviderApi(
         post("/v1/lifecycle/status") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(setOf("command_id"))
                 processor.terminalStatus(request.string("command_id")).toJson()
@@ -377,7 +379,7 @@ fun Application.walletProviderApi(
         post("/v1/lifecycle/replacements") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(
                     LIFECYCLE_ASSERTION_FIELDS + setOf(
@@ -417,7 +419,7 @@ fun Application.walletProviderApi(
                         attestationReferences.indices.mapTo(linkedSetOf()) {
                             AccountApprovedAttestation(attestationReferences[it], attestationKeyHandles[it])
                         },
-                        request.holderAssertion(call.request.local.remoteHost),
+                        request.holderAssertion(clientResolver.lifecycleSource(call)),
                     ),
                 )
                 Json.objectOf(
@@ -525,7 +527,7 @@ fun Application.walletProviderApi(
         post("/internal/v1/lifecycle-receipts") {
             internalResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(
                     setOf("command_id", "kind", "mac", "observed_at", "receipt_id", "subject"),
@@ -548,7 +550,7 @@ fun Application.walletProviderApi(
         post("/internal/v1/replacement-receipts") {
             internalResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(LIFECYCLE_HEADERS)
                 val processor = lifecycle ?: throw WalletProviderException("WUA_LIFECYCLE_UNAVAILABLE")
                 val request = call.receiveObject(
                     setOf(
@@ -764,7 +766,10 @@ private fun JsonValue.Object.optionalString(name: String): String? = when (val v
 
 private fun io.ktor.server.application.ApplicationCall.rejectUnexpectedRequest(allowedHeaders: Set<String>) {
     if (request.queryParameters.names().isNotEmpty()) throw WalletProviderException("WUA_REQUEST_INVALID")
-    if (request.headers.names().map(String::lowercase).any { it !in allowedHeaders }) {
+    val allowed = if (application.attributes.getOrNull(TRUSTED_INGRESS_ATTRIBUTE) == true) {
+        allowedHeaders + INGRESS_HEADERS
+    } else allowedHeaders
+    if (request.headers.names().map(String::lowercase).any { it !in allowed }) {
         throw WalletProviderException("WUA_REQUEST_INVALID")
     }
 }
@@ -1006,6 +1011,38 @@ private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block
             ContentType.Application.Json,
             HttpStatusCode.Unauthorized,
         )
+    }
+}
+
+/**
+ * Lifecycle routes accept the sanitized forwarding headers an ingress adds; they are honoured only when the
+ * direct peer is a configured trusted proxy and are otherwise ignored.
+ */
+private val LIFECYCLE_HEADERS = setOf(
+    "host", "user-agent", "accept", "accept-encoding", "content-type", "content-length",
+    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+)
+
+/**
+ * The complete header set ingress-nginx adds to every proxied request. Admitted on every strict route
+ * only when a trusted proxy CIDR list is configured, so the ingress never trips `WUA_REQUEST_INVALID`;
+ * the client address itself is still derived solely through [LifecycleClientResolver] from a trusted peer.
+ */
+internal val INGRESS_HEADERS = setOf(
+    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-scheme",
+    "x-original-forwarded-for", "x-real-ip", "x-request-id", "x-scheme",
+)
+
+private val TRUSTED_INGRESS_ATTRIBUTE = io.ktor.util.AttributeKey<Boolean>("bgow.wallet-provider.trusted-ingress")
+
+/** Resolves the lifecycle client address behind ingress, failing closed to the direct peer address. */
+internal class LifecycleClientResolver(trustedProxyCidrs: List<String>) {
+    private val proxy = bg.openwallet.portal.PortalProxy(trustedProxyCidrs)
+
+    fun lifecycleSource(call: io.ktor.server.application.ApplicationCall): String = try {
+        proxy.client(java.net.InetAddress.ofLiteral(call.request.local.remoteAddress), call.request.headers::getAll).address
+    } catch (_: IllegalArgumentException) {
+        throw WalletProviderException("WUA_REQUEST_INVALID")
     }
 }
 

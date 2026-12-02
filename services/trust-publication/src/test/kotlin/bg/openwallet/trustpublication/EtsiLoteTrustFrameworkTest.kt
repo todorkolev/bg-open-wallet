@@ -3,11 +3,14 @@ package bg.openwallet.trustpublication
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
@@ -422,23 +425,27 @@ private fun testTwoTierEuLotlAndCrossBorderVerification() {
         isCa = false,
     )
     val rogueDeLoteJws = codec.signLote(deLoteDoc, rogueOpPair.private, listOf(rogueOpCert), issueTime)
+    // L3: a single Member State failure no longer aborts the other territories; with no last-good
+    // DE LoTE the territory is omitted and the refusal reason is reported.
     val poisonedFramework = CrossBorderTrustFramework(codec)
-    expectLoteRefusal(LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN) {
-        poisonedFramework.resolveFromLotl(euLotlJws, listOf(euRootCert), now) { pointer ->
-            if (pointer.schemeTerritory == "DE") rogueDeLoteJws else bgLoteJws
-        }
+    val poisonedResult = poisonedFramework.resolveFromLotl(euLotlJws, listOf(euRootCert), now) { pointer ->
+        if (pointer.schemeTerritory == "DE") rogueDeLoteJws else bgLoteJws
     }
+    check(poisonedResult.failedTerritories == mapOf("DE" to LoteRefusalReason.UNTRUSTED_SIGNER_CHAIN))
+    check(poisonedResult.memberStateLotes.keys == setOf("BG"))
+    check(poisonedResult.lastGoodTerritories.isEmpty())
+    check(poisonedFramework.loadedLote("DE") == null)
 
     // 17. Refusal: MS LoTE claims territory FR when EU LoTL pointer expects DE
     val wrongTerritoryDeDoc = deLoteDoc.copy(
         schemeInformation = deLoteDoc.schemeInformation.copy(schemeTerritory = "FR"),
     )
     val wrongTerritoryJws = codec.signLote(wrongTerritoryDeDoc, deOpSignerPair.private, listOf(deOpSignerCert, deOpCaCert), issueTime)
-    expectLoteRefusal(LoteRefusalReason.TERRITORY_MISMATCH) {
-        CrossBorderTrustFramework(codec).resolveFromLotl(euLotlJws, listOf(euRootCert), now) { pointer ->
-            if (pointer.schemeTerritory == "DE") wrongTerritoryJws else bgLoteJws
-        }
+    val wrongTerritoryResult = CrossBorderTrustFramework(codec).resolveFromLotl(euLotlJws, listOf(euRootCert), now) { pointer ->
+        if (pointer.schemeTerritory == "DE") wrongTerritoryJws else bgLoteJws
     }
+    check(wrongTerritoryResult.failedTerritories == mapOf("DE" to LoteRefusalReason.TERRITORY_MISMATCH))
+    check(wrongTerritoryResult.memberStateLotes.keys == setOf("BG"))
 
     // 18. H-3 Regression: EU LoTL sequence-number rollback & conflicting digest at equal sequence number
     val rolledBackLotlDoc = euLotlDoc.copy(
@@ -469,13 +476,29 @@ private fun testTwoTierEuLotlAndCrossBorderVerification() {
         schemeInformation = euLotlDoc.schemeInformation.copy(sequenceNumber = 106L),
     )
     val nextLotlJws = codec.signLote(nextLotlDoc, euSignerPair.private, listOf(euSignerCert, euRootCert), issueTime)
-    expectLoteRefusal(LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK) {
-        framework.resolveFromLotl(nextLotlJws, listOf(euRootCert), now) { pointer ->
-            if (pointer.schemeTerritory == "DE") rolledBackDeJws else bgLoteJws
-        }
+    // L3: the DE rollback is refused for DE only; DE keeps its last-good (seq 17) LoTE, BG refreshes.
+    val rollbackResult = framework.resolveFromLotl(nextLotlJws, listOf(euRootCert), now) { pointer ->
+        if (pointer.schemeTerritory == "DE") rolledBackDeJws else bgLoteJws
     }
-    // Failed resolution must NOT corrupt previously loaded state
+    check(rollbackResult.failedTerritories == mapOf("DE" to LoteRefusalReason.SEQUENCE_NUMBER_ROLLBACK))
+    check(rollbackResult.lastGoodTerritories == setOf("DE"))
+    // Failed territory must NOT corrupt previously loaded state
     check(framework.loadedTerritories() == setOf("BG", "DE"))
+    check(framework.loadedLote("DE")?.document?.schemeInformation?.sequenceNumber == 17L)
+    // A fetch failure (network) for DE is likewise isolated and served from last-good.
+    val fetchFailResult = framework.resolveFromLotl(nextLotlJws, listOf(euRootCert), now) { pointer ->
+        if (pointer.schemeTerritory == "DE") throw java.io.IOException("simulated DE outage") else bgLoteJws
+    }
+    check(fetchFailResult.failedTerritories == mapOf("DE" to LoteRefusalReason.POINTER_RESOLUTION_FAILED))
+    check(fetchFailResult.lastGoodTerritories == setOf("DE"))
+    check(framework.loadedTerritories() == setOf("BG", "DE"))
+    framework.verifyEntityCertificate(
+        leafCert = dePidLeafCert,
+        intermediateCerts = listOf(dePidInterCert),
+        expectedServiceType = LoteEntityServiceType.PID_PROVIDER,
+        expectedTerritoryOrNull = "DE",
+        now = now,
+    )
 
     // 20. H-3 Regression: Stale territory eviction when Member State removed from newer EU LoTL
     val bgOnlyLotlDoc = euLotlDoc.copy(
@@ -963,6 +986,7 @@ private fun issueCert(
     isCa: Boolean,
     sigAlg: String = "SHA256withECDSA",
     sanIp: String? = null,
+    tslSigningEku: Boolean = !isCa && sanIp == null,
 ): X509Certificate {
     val subjectName = X500Name(subject)
     val issuerName = issuerCert?.let { X500Name.getInstance(it.subjectX500Principal.encoded) } ?: subjectName
@@ -989,6 +1013,13 @@ private fun issueCert(
             Extension.subjectAlternativeName,
             false,
             GeneralNames(GeneralName(GeneralName.iPAddress, sanIp)),
+        )
+    }
+    if (tslSigningEku) {
+        builder.addExtension(
+            Extension.extendedKeyUsage,
+            false,
+            ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(TSL_SIGNING_EKU_OID))),
         )
     }
     val signer = JcaContentSignerBuilder(sigAlg).build(issuerKey.private)

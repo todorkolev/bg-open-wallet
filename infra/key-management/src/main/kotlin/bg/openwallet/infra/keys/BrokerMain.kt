@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -28,6 +27,9 @@ fun main() {
     // before any token access, and there is no default (DEC-030, runtime_fallback: PROHIBITED).
     val profileId = System.getenv("BGOW_PROFILE_ID")
     KeySelection.fromProfileId(profileId)
+    // The SPIFFE trust domain is resolved before any token access: production refuses an absent
+    // BGOW_SPIFFE_TRUST_DOMAIN instead of falling back to the test run domain.
+    SpiffeTrustDomain.name
     val runId = required("BGOW_RUN_ID")
     val domain = required("BGOW_BROKER_DOMAIN")
     require(runId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
@@ -57,7 +59,10 @@ fun main() {
         CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
     }
     val tls = serverTls(Path.of(required("BGOW_TLS_KEYSTORE")), Path.of(required("BGOW_TLS_PASSWORD_FILE")), trustRoot)
-    val operatorApprovalKeys = loadOperatorApprovalKeys(Path.of(required("BGOW_OPERATOR_APPROVAL_KEYS_FILE")))
+    val operatorApprovals = loadPinnedOperatorApprovals(
+        Path.of(required("BGOW_OPERATOR_APPROVAL_KEYS_FILE")),
+        requireRoles = true,
+    )
     val token = SoftHsmToken(brokerTokenLabel(runId, domain), Path.of(required("BGOW_TOKEN_PIN_FILE")))
     if (domain == "workload-identity") token.loadExistingP256(CA_KEY)
     val clock = MonotonicTrustedClock()
@@ -68,7 +73,11 @@ fun main() {
         trustRoot,
         clock = clock::now,
         runId = runId,
-        operatorApprovalKeys = operatorApprovalKeys,
+        operatorApprovalKeys = operatorApprovals.keys,
+        // Token lifecycle/temporal state; a writable volume under a read-only root filesystem.
+        tokenStateRoot = Path.of(System.getenv("BGOW_TOKEN_STATE_DIR")?.takeIf(String::isNotBlank)
+            ?: "/var/lib/softhsm/tokens"),
+        operatorApprovalRoles = operatorApprovals.roles,
     ).use { broker ->
         // SPIRE's initial CA exists before a normal SVID can select the run.
         // Other run keys are created only by the manager's prospective route.
@@ -95,28 +104,75 @@ fun main() {
     }
 }
 
-/** Loads pinned operator approval public keys (JSON map of subject -> Base64/Base64URL X.509 SPKI DER). */
-internal fun loadOperatorApprovalKeys(keysFile: Path): Map<String, PublicKey> {
-    require(Files.isRegularFile(keysFile, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(keysFile)) {
-        "operator approval keys file must be a regular non-symlink file"
+/** Operator approval roles a pinned operator key may assert; every other role is refused at load. */
+internal val PERMITTED_OPERATOR_APPROVAL_ROLES: Set<String> = setOf("MAKER", "CHECKER", "KEY_CUSTODIAN")
+
+/** Pinned operator approval material: each subject's SPKI and the exact roles it may assert. */
+internal data class PinnedOperatorApprovals(
+    val keys: Map<String, PublicKey>,
+    val roles: Map<String, Set<String>>,
+)
+
+/**
+ * Legacy loader view. It accepts the role-pinned object form as well as the legacy
+ * subject -> SPKI string form, and still rejects a public key shared by two subjects.
+ */
+internal fun loadOperatorApprovalKeys(keysFile: Path): Map<String, PublicKey> =
+    loadPinnedOperatorApprovals(keysFile, requireRoles = false).keys
+
+/**
+ * Loads pinned operator approvals. Each member maps a subject to either a Base64/Base64URL
+ * X.509 SPKI DER string (legacy, no role pin) or {"spki": "...", "roles": ["MAKER", ...]}.
+ * With [requireRoles] every subject must pin at least one role from
+ * [PERMITTED_OPERATOR_APPROVAL_ROLES]. One public key may belong to only one subject, so a
+ * single private key can never satisfy both halves of a four-eyes approval.
+ */
+internal fun loadPinnedOperatorApprovals(keysFile: Path, requireRoles: Boolean): PinnedOperatorApprovals {
+    // Mode 0400, 0440 (Kubernetes secret volume, fsGroup) or 0600; a regular file or the exact
+    // Kubernetes atomic-writer projection inside its own mount directory; 1..64 KiB.
+    val realFile = try {
+        SoftHsmToken.requireMountedSecretFile(keysFile, false)
+    } catch (failure: SecurityException) {
+        throw IllegalArgumentException("operator approval keys file: ${failure.message}", failure)
     }
-    val permissions = Files.getPosixFilePermissions(keysFile, LinkOption.NOFOLLOW_LINKS)
-    val allowed0400 = setOf(PosixFilePermission.OWNER_READ)
-    val allowed0600 = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-    require(permissions == allowed0400 || permissions == allowed0600) {
-        "operator approval keys file must be 0400 or 0600"
+    require(Files.isRegularFile(realFile, LinkOption.NOFOLLOW_LINKS)) {
+        "operator approval keys file must be a regular file"
     }
-    val size = Files.size(keysFile)
-    require(size in 1..65_536) { "operator approval keys file is empty or exceeds size limit" }
-    val root = StrictJson.parse(Files.readAllBytes(keysFile)) as? JsonObject
+    val root = StrictJson.parse(Files.readAllBytes(realFile)) as? JsonObject
         ?: throw IllegalArgumentException("operator approval keys file must contain a JSON object")
     require(root.members.isNotEmpty()) { "operator approval keys file must contain at least one pinned operator key" }
     val keys = LinkedHashMap<String, PublicKey>(root.members.size)
+    val roles = LinkedHashMap<String, Set<String>>(root.members.size)
+    val owners = HashMap<String, String>(root.members.size)
     for ((subject, rawValue) in root.members) {
         require(subject.isNotBlank() && subject.length <= 256 && subject.none(Char::isISOControl)) {
             "invalid operator approval subject"
         }
-        val encoded = (rawValue as? JsonString)?.value?.trim()
+        val (rawSpki, pinnedRoles) = when (rawValue) {
+            is JsonString -> rawValue to null
+            is JsonObject -> {
+                require(rawValue.members.keys == setOf("spki", "roles")) {
+                    "operator approval entry for $subject must contain exactly spki and roles"
+                }
+                val roleValues = (rawValue.members["roles"] as? JsonArray)?.values
+                    ?: throw IllegalArgumentException("operator approval roles for $subject must be an array")
+                val parsedRoles = roleValues.map { role ->
+                    val text = (role as? JsonString)?.value
+                        ?: throw IllegalArgumentException("operator approval role for $subject must be a string")
+                    require(text in PERMITTED_OPERATOR_APPROVAL_ROLES) {
+                        "operator approval role for $subject is not permitted"
+                    }
+                    text
+                }
+                require(parsedRoles.isNotEmpty() && parsedRoles.size == parsedRoles.toSet().size) {
+                    "operator approval roles for $subject must be non-empty and unique"
+                }
+                rawValue.members["spki"] to parsedRoles.toSet()
+            }
+            else -> throw IllegalArgumentException("operator approval key for $subject must be a Base64 SPKI string or object")
+        }
+        require(!requireRoles || pinnedRoles != null) { "operator approval entry for $subject must pin its permitted roles" }
+        val encoded = (rawSpki as? JsonString)?.value?.trim()
             ?: throw IllegalArgumentException("operator approval key for $subject must be a Base64 SPKI string")
         require(encoded.isNotEmpty() && encoded.length <= 4096 && encoded.none(Char::isISOControl)) {
             "invalid operator approval key encoding for $subject"
@@ -125,9 +181,14 @@ internal fun loadOperatorApprovalKeys(keysFile: Path): Map<String, PublicKey> {
             if ('-' in encoded || '_' in encoded) Base64.getUrlDecoder().decode(encoded)
             else Base64.getDecoder().decode(encoded)
         }.getOrElse { throw IllegalArgumentException("malformed Base64 SPKI for $subject", it) }
-        keys[subject] = parseOperatorPublicKey(der)
+        val publicKey = parseOperatorPublicKey(der)
+        val fingerprint = Base64.getEncoder().encodeToString(publicKey.encoded)
+        val previousOwner = owners.putIfAbsent(fingerprint, subject)
+        require(previousOwner == null) { "operator approval public key is pinned to more than one subject" }
+        keys[subject] = publicKey
+        if (pinnedRoles != null) roles[subject] = pinnedRoles
     }
-    return keys
+    return PinnedOperatorApprovals(keys, roles)
 }
 
 private fun parseOperatorPublicKey(spkiDer: ByteArray): PublicKey {
@@ -150,10 +211,8 @@ private fun brokerTokenLabel(runId: String, domain: String): String {
 }
 
 private fun bootstrapTls(keystorePath: Path, passwordFile: Path): SSLContext {
-    require(Files.getFileStore(passwordFile).type() == "tmpfs") { "bootstrap TLS password must be on tmpfs" }
-    require(Files.getPosixFilePermissions(passwordFile) ==
-        setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) { "bootstrap TLS password must be 0600" }
-    val passwordBytes = Files.readAllBytes(passwordFile)
+    // tmpfs, mode 0400/0440/0600 (see SoftHsmToken.requireMountedSecretFile).
+    val passwordBytes = Files.readAllBytes(SoftHsmToken.requireMountedSecretFile(passwordFile, true))
     val password = String(passwordBytes, StandardCharsets.US_ASCII).toCharArray()
     Arrays.fill(passwordBytes, 0.toByte())
     try {
@@ -167,10 +226,8 @@ private fun bootstrapTls(keystorePath: Path, passwordFile: Path): SSLContext {
 }
 
 private fun serverTls(keystorePath: Path, passwordFile: Path, root: X509Certificate): SSLContext {
-    require(Files.getFileStore(passwordFile).type() == "tmpfs") { "TLS keystore PIN must be on tmpfs" }
-    require(Files.getPosixFilePermissions(passwordFile) ==
-        setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) { "TLS keystore PIN must be 0600" }
-    val passwordBytes = Files.readAllBytes(passwordFile)
+    // tmpfs, mode 0400/0440/0600 (see SoftHsmToken.requireMountedSecretFile).
+    val passwordBytes = Files.readAllBytes(SoftHsmToken.requireMountedSecretFile(passwordFile, true))
     val password = String(passwordBytes, StandardCharsets.US_ASCII).toCharArray()
     Arrays.fill(passwordBytes, 0.toByte())
     try {
@@ -181,7 +238,7 @@ private fun serverTls(keystorePath: Path, passwordFile: Path, root: X509Certific
         val leaf = keys.getCertificate(aliases.single()) as? X509Certificate ?: error("broker TLS leaf is not X.509")
         val svid = WorkloadSvid(listOf(leaf.encoded))
         val identity = WorkloadIdentityVerifier(root, java.time.Instant::now).verifiedSpiffeId(svid)
-        require(identity == "spiffe://bg-open-wallet.test/ops-keys") { "broker TLS identity mismatch" }
+        require(identity == SpiffeTrustDomain.id("ops-keys")) { "broker TLS identity mismatch" }
         val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, password) }
         val anchors = KeyStore.getInstance("PKCS12").apply {
             load(null, password)

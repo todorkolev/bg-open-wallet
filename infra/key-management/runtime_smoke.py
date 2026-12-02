@@ -226,7 +226,8 @@ class ConnectedRun:
         for directory in (self.root, self.secrets, self.operator_keys, self.spire_secrets, self.state, self.server_data, self.server_socket,
                           self.agent_socket):
             directory.mkdir(mode=0o700)
-        approval_pins: dict[str, str] = {}
+        approval_pins: dict[str, dict[str, object]] = {}
+        approval_roles = {"maker": ["MAKER"], "checker": ["CHECKER"], "custodian": ["KEY_CUSTODIAN"]}
         for subject in ("maker", "checker", "custodian"):
             key_pem = self.operator_keys / f"operator-{subject}.pem"
             key_der = self.operator_keys / f"operator-{subject}.pkcs8.der"
@@ -238,7 +239,7 @@ class ConnectedRun:
                                   capture_output=True, check=True, timeout=30).stdout
             key_pem.unlink()
             key_der.chmod(0o600)
-            approval_pins[subject] = base64.b64encode(spki).decode("ascii")
+            approval_pins[subject] = {"spki": base64.b64encode(spki).decode("ascii"), "roles": approval_roles[subject]}
         private_file(self.secrets / "operator-approval-keys.json",
                      (json.dumps(approval_pins, sort_keys=True) + "\n").encode("ascii"))
         (self.secrets / "operator-approval-keys.json").chmod(0o400)

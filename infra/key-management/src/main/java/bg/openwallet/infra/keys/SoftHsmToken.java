@@ -4,23 +4,39 @@ import static sun.security.pkcs11.wrapper.PKCS11Constants.*;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import sun.security.pkcs11.wrapper.CK_ATTRIBUTE;
 import sun.security.pkcs11.wrapper.CK_MECHANISM;
 import sun.security.pkcs11.wrapper.CK_ECDH1_DERIVE_PARAMS;
 import sun.security.pkcs11.wrapper.PKCS11;
 
-/** Exact-domain SoftHSM2 token operations through the pinned JDK PKCS#11 wrapper. */
+/**
+ * Exact-domain PKCS#11 token operations through the pinned JDK PKCS#11 wrapper.
+ *
+ * <p>The module, slot and token label are deployment configuration ({@link ModuleSelection#resolve}):
+ * {@code BGOW_PKCS11_LIBRARY} (+ {@code BGOW_PKCS11_LIBRARY_SHA256} for a vendor module),
+ * {@code BGOW_PKCS11_SLOT} and {@code BGOW_PKCS11_TOKEN_LABEL}. The pinned SoftHSM2 module is the
+ * default only outside production ({@code BGOW_ENVIRONMENT != "production"}) and without
+ * {@code BGOW_HSM_FORBID_SOFTHSM=true}; either one refuses an absent library and any SoftHSM module.
+ * The Helm chart sets {@code BGOW_HSM_FORBID_SOFTHSM=true} on every HSM pod (defense in depth next to
+ * the environment check); any value other than {@code true}/{@code false} refuses the start.
+ */
 public class SoftHsmToken implements AutoCloseable {
-    private static final Path MODULE = Path.of("/usr/lib/softhsm/libsofthsm2.so");
-    private static final String MODULE_SHA256 = "10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e";
+    static final Path SOFTHSM_MODULE = Path.of("/usr/lib/softhsm/libsofthsm2.so");
+    static final String SOFTHSM_MODULE_SHA256 = "10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e";
+    private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern TOKEN_LABEL = Pattern.compile("[\\x20-\\x7e]{1,32}");
+    private static final int MAX_SLOT_INDEX = 1024;
     private static final byte[] ED25519_OID = {6, 3, 43, 101, 112};
     private static final byte[] P256_OID = HexFormat.of().parseHex("06082a8648ce3d030107");
     private static final byte[] ED25519_SPKI_PREFIX = HexFormat.of().parseHex("302a300506032b6570032100");
@@ -37,18 +53,29 @@ public class SoftHsmToken implements AutoCloseable {
     }
 
     public SoftHsmToken(String expectedTokenLabel, Path pinFile) throws Exception {
-        String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(MODULE)));
-        if (!MODULE_SHA256.equals(actual)) throw new SecurityException("SoftHSM2 module digest mismatch");
-        if (!"tmpfs".equals(Files.getFileStore(pinFile).type()) ||
-            !Files.getPosixFilePermissions(pinFile).equals(Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))) {
-            throw new SecurityException("token PIN must be a 0600 tmpfs file");
-        }
-        pkcs11 = PKCS11.getInstance(MODULE.toString(), "C_GetFunctionList", null, false);
+        this(ModuleSelection.resolve(System.getenv(), expectedTokenLabel), pinFile);
+    }
+
+    SoftHsmToken(ModuleSelection selection, Path pinFile) throws Exception {
+        String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(selection.library())));
+        if (!selection.librarySha256().equals(actual)) throw new SecurityException("PKCS#11 module digest mismatch");
+        requireMountedSecretFile(pinFile, true);
+        pkcs11 = PKCS11.getInstance(selection.library().toString(), "C_GetFunctionList", null, false);
+        long[] present = pkcs11.C_GetSlotList(true);
         long assigned = -1;
-        for (long slot : pkcs11.C_GetSlotList(true)) {
-            if (expectedTokenLabel.equals(new String(pkcs11.C_GetTokenInfo(slot).label).trim())) {
-                if (assigned != -1) throw new SecurityException("assigned token label is not unique");
-                assigned = slot;
+        if (selection.slotIndex() >= 0) {
+            if (selection.slotIndex() >= present.length) throw new SecurityException("configured PKCS#11 slot index is absent");
+            long slot = present[selection.slotIndex()];
+            if (!selection.tokenLabel().equals(new String(pkcs11.C_GetTokenInfo(slot).label).trim())) {
+                throw new SecurityException("configured PKCS#11 slot holds a different token label");
+            }
+            assigned = slot;
+        } else {
+            for (long slot : present) {
+                if (selection.tokenLabel().equals(new String(pkcs11.C_GetTokenInfo(slot).label).trim())) {
+                    if (assigned != -1) throw new SecurityException("assigned token label is not unique");
+                    assigned = slot;
+                }
             }
         }
         if (assigned == -1) throw new SecurityException("assigned token is absent");
@@ -60,6 +87,114 @@ public class SoftHsmToken implements AutoCloseable {
             try { pkcs11.C_Login(session, CKU_USER, pin); }
             finally { Arrays.fill(pin, '\0'); }
         } finally { Arrays.fill(bytes, (byte) 0); }
+    }
+
+    /**
+     * The PKCS#11 module, slot index and token label one broker process uses.
+     * {@code slotIndex == -1} selects the unique present slot whose token carries {@code tokenLabel}.
+     */
+    record ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel) {
+        static ModuleSelection resolve(Map<String, String> env, String expectedTokenLabel) {
+            boolean production = "production".equals(env.get("BGOW_ENVIRONMENT"));
+            String forbidFlag = env.get("BGOW_HSM_FORBID_SOFTHSM");
+            if (forbidFlag != null && !forbidFlag.equals("true") && !forbidFlag.equals("false")) {
+                throw new SecurityException("BGOW_HSM_FORBID_SOFTHSM must be exactly true or false");
+            }
+            boolean forbidSoftHsm = production || "true".equals(forbidFlag);
+            String configured = blankToNull(env.get("BGOW_PKCS11_LIBRARY"));
+            Path library;
+            String sha256;
+            if (configured == null) {
+                if (production) throw new SecurityException("BGOW_PKCS11_LIBRARY is required in production");
+                if (forbidSoftHsm) throw new SecurityException("BGOW_PKCS11_LIBRARY is required when BGOW_HSM_FORBID_SOFTHSM=true");
+                library = SOFTHSM_MODULE;
+                sha256 = SOFTHSM_MODULE_SHA256;
+            } else {
+                library = Path.of(configured);
+                if (!library.isAbsolute() || !library.normalize().equals(library)) {
+                    throw new SecurityException("BGOW_PKCS11_LIBRARY must be an absolute normalized path");
+                }
+                boolean softHsm = library.equals(SOFTHSM_MODULE) ||
+                    library.getFileName().toString().toLowerCase(Locale.ROOT).contains("softhsm");
+                if (production && softHsm) throw new SecurityException("SoftHSM is prohibited in production");
+                if (forbidSoftHsm && softHsm) throw new SecurityException("SoftHSM is prohibited by BGOW_HSM_FORBID_SOFTHSM=true");
+                if (library.equals(SOFTHSM_MODULE)) {
+                    sha256 = SOFTHSM_MODULE_SHA256;
+                } else {
+                    sha256 = blankToNull(env.get("BGOW_PKCS11_LIBRARY_SHA256"));
+                    if (sha256 == null || !SHA256_HEX.matcher(sha256).matches()) {
+                        throw new SecurityException("a vendor PKCS#11 module requires a pinned lowercase BGOW_PKCS11_LIBRARY_SHA256");
+                    }
+                }
+            }
+            int slotIndex = -1;
+            String slot = blankToNull(env.get("BGOW_PKCS11_SLOT"));
+            if (slot != null) {
+                if (!slot.matches("0|[1-9][0-9]{0,3}") || Integer.parseInt(slot) > MAX_SLOT_INDEX) {
+                    throw new SecurityException("BGOW_PKCS11_SLOT must be a slot list index 0.." + MAX_SLOT_INDEX);
+                }
+                slotIndex = Integer.parseInt(slot);
+            }
+            String label = blankToNull(env.get("BGOW_PKCS11_TOKEN_LABEL"));
+            if (label == null) label = expectedTokenLabel;
+            if (label == null || !TOKEN_LABEL.matcher(label).matches() || !label.equals(label.trim())) {
+                throw new SecurityException("PKCS#11 token label must be 1..32 printable ASCII characters");
+            }
+            return new ModuleSelection(library, sha256, slotIndex, label);
+        }
+
+        private static String blankToNull(String value) {
+            return value == null || value.isBlank() ? null : value;
+        }
+    }
+
+    private static final Set<PosixFilePermission> MODE_0400 = Set.of(PosixFilePermission.OWNER_READ);
+    private static final Set<PosixFilePermission> MODE_0440 = Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ);
+    private static final Set<PosixFilePermission> MODE_0600 = Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+
+    /**
+     * A mounted secret file: mode 0400, 0440 (Kubernetes secret volume with fsGroup) or 0600, at
+     * most 64 KiB, and either a regular non-symlink file or the Kubernetes atomic-writer layout
+     * ({@code dir/name -> ..data/name}, {@code dir/..data -> ..<timestamp>}) whose real file stays
+     * inside the same mount directory. With {@code requireTmpfs} the file must be memory-backed.
+     */
+    public static Path requireMountedSecretFile(Path file, boolean requireTmpfs) throws java.io.IOException {
+        Path absolute = file.toAbsolutePath().normalize();
+        Path real;
+        if (Files.isSymbolicLink(absolute)) {
+            Path directory = absolute.getParent();
+            Path name = absolute.getFileName();
+            Path link = Files.readSymbolicLink(absolute);
+            Path dataLink = directory.resolve("..data");
+            if (!link.equals(Path.of("..data").resolve(name)) || !Files.isSymbolicLink(dataLink)) {
+                throw new SecurityException("secret file symlink is not a Kubernetes atomic-writer projection");
+            }
+            Path dataTarget = Files.readSymbolicLink(dataLink);
+            if (dataTarget.isAbsolute() || dataTarget.getNameCount() != 1 || !dataTarget.toString().startsWith("..")
+                || dataTarget.toString().equals("..") || dataTarget.toString().equals("..data")) {
+                throw new SecurityException("secret file projection escapes its mount directory");
+            }
+            real = directory.resolve(dataTarget).resolve(name);
+            if (!real.toRealPath().equals(absolute.toRealPath())
+                || !real.toRealPath().getParent().getParent().equals(directory.toRealPath())) {
+                throw new SecurityException("secret file projection escapes its mount directory");
+            }
+        } else {
+            real = absolute;
+        }
+        if (!Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(real)) {
+            throw new SecurityException("secret file must be a regular file");
+        }
+        Set<PosixFilePermission> mode = Files.getPosixFilePermissions(real, LinkOption.NOFOLLOW_LINKS);
+        if (!mode.equals(MODE_0400) && !mode.equals(MODE_0440) && !mode.equals(MODE_0600)) {
+            throw new SecurityException("secret file must be 0400, 0440 or 0600");
+        }
+        long size = Files.size(real);
+        if (size < 1 || size > 65_536) throw new SecurityException("secret file is empty or exceeds size limit");
+        if (requireTmpfs && !"tmpfs".equals(Files.getFileStore(real).type())) {
+            throw new SecurityException("secret file must be on tmpfs");
+        }
+        return real;
     }
 
     public synchronized byte[] provision(String keyId) throws Exception {

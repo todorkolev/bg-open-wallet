@@ -24,6 +24,7 @@ data class RegistryRuntimeInputs(
     val auditStore: ProtectedSecurityAuditStore,
     val auditRoute: CanonicalAuditRoute,
     val clock: Clock,
+    val commitJournal: RegistryCommitJournal = InMemoryRegistryCommitJournal(),
 )
 
 @SpringBootApplication
@@ -41,7 +42,7 @@ class RpRegistryConfiguration {
 
     @Bean fun rpRegistryService(profile: CanonicalRpProfile, inputs: RegistryRuntimeInputs): RpRegistryService = RpRegistryService(
         profile, inputs.context, inputs.signer, inputs.authorities, inputs.accessArtifacts,
-        inputs.registryPersistence, inputs.auditStore, inputs.auditRoute, inputs.clock,
+        inputs.registryPersistence, inputs.auditStore, inputs.auditRoute, inputs.clock, inputs.commitJournal,
     )
 
     @Bean fun rpRegistryHttpHandler(service: RpRegistryService, profile: CanonicalRpProfile, inputs: RegistryRuntimeInputs): RpRegistryHttpHandler =
@@ -67,6 +68,7 @@ class RpRegistryConfiguration {
             .andRoute(path("/v1/admin/lifecycle/{use_case_id}"), handler::lifecycle)
             .andRoute(path("/v1/admission"), handler::admission)
             .andRoute(path("/v1/lookups/contact"), handler::lookup)
+            .andRoute(path("/readyz"), handler::readiness)
     }
 
     @Bean fun projectionHeartbeat(service: RpRegistryService): ProjectionHeartbeat = ProjectionHeartbeat(service)

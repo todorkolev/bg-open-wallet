@@ -116,6 +116,10 @@ class VerifierHttpServer(
             val response = RESPONSE_PATH.matchEntire(path)
             val control = CONTROL_PATH.matchEntire(path)
             when {
+                path == "/health" -> {
+                    requireMethod(exchange, "GET")
+                    json(exchange, 200, mapOf("status" to "UP"))
+                }
                 request != null -> {
                     requireMethod(exchange, "GET")
                     val id = request.groupValues[1]

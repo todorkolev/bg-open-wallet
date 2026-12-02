@@ -33,6 +33,12 @@ const (
 	MaximumWitnessLine    = 65536
 )
 
+// MaximumDurableAtSkew bounds how far a caller-asserted durable_at may differ
+// from the witness clock when a release is observed for the first time.
+// Without it a caller could backdate (or future-date) durable_at into the
+// manifest's 15-minute quorum window long after that window closed.
+const MaximumDurableAtSkew = 5 * time.Minute
+
 var allowedDomains = []string{"audit", "independent-review", "release-operator"}
 
 type KeyState string
@@ -257,7 +263,22 @@ type inclusionProof struct {
 var (
 	errReleasePredecessorConflict = errors.New("release does not advance the archived predecessor")
 	errConsistencyProofInvalid    = errors.New("CONSISTENCY_PROOF_INVALID")
+	errDurableAtSkew              = errors.New("durable_at outside the permitted witness clock skew")
 )
+
+// checkDurableAtSkew enforces |durableAt - now| <= MaximumDurableAtSkew for a
+// first observation of a release. Callers exempt only idempotent
+// re-verification of a manifest digest that is already archived.
+func checkDurableAtSkew(durableAt, now time.Time) error {
+	if durableAt.IsZero() || now.IsZero() {
+		return errDurableAtSkew
+	}
+	skew := durableAt.Sub(now)
+	if skew < -MaximumDurableAtSkew || skew > MaximumDurableAtSkew {
+		return errDurableAtSkew
+	}
+	return nil
+}
 
 func Verify(in VerifyInput) (Verification, error) {
 	return verify(in, nil)

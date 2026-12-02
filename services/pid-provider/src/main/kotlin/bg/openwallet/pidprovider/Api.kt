@@ -51,12 +51,35 @@ class PidController @Autowired constructor(
     private val service: PidIssuanceService,
     @param:Qualifier("jwks") private val jwks: Map<String, Any>,
     @Value("\${bgow.pid.nonce.trusted-proxy-ip:\${BGOW_PID_TRUSTED_PROXY_IP:}}") nonceTrustedProxy: String = "",
+    @Value("\${bgow.pid.nonce.trusted-proxy-cidrs:\${BGOW_PID_TRUSTED_PROXY_CIDRS:}}") nonceTrustedProxyCidrs: String = "",
+    @Value("\${bgow.pid.metadata.advertise-batch:\${BGOW_PID_ADVERTISE_BATCH_METADATA:false}}") advertiseBatchMetadata: String = "false",
 ) {
-    private val nonceTrustedProxyIp = nonceTrustedProxy.takeIf(String::isNotEmpty)?.let(InetAddress::ofLiteral)
+    private val nonceTrustedProxies = TrustedProxyNetworks.parse(nonceTrustedProxyCidrs, nonceTrustedProxy)
+
+    /**
+     * B-M1: advertise the separate batch endpoint and its maximum size in the credential issuer
+     * metadata. Off by default because the canonical CORE profile pins `batch_credential_issuance`
+     * as ABSENT and byte-pins the metadata response; only an explicitly configured deployment opts in.
+     */
+    private val advertiseBatch: Boolean = when (advertiseBatchMetadata.trim()) {
+        "true" -> true
+        "false", "" -> false
+        else -> throw IllegalArgumentException("BGOW_PID_ADVERTISE_BATCH_METADATA must be true or false")
+    }
 
     companion object {
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
+        private val CANONICAL_PAR_FIELDS = setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
+            "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof", "redirect_uri", "response_type", "scope", "state")
+        /** B-C2: an extended (mDL/EHIC) PAR carries no proof-of-age replenishment material. */
+        private val EXTENDED_PAR_FIELDS = CANONICAL_PAR_FIELDS -
+            setOf("proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof")
+        private val CANONICAL_AUTHORIZE_FIELDS = setOf("client_id", "proof_of_age_replenishment_consent", "request_uri")
+        private val EXTENDED_AUTHORIZE_FIELDS = setOf("client_id", "request_uri")
+        private val CANONICAL_TOKEN_FIELDS = listOf("client_id", "code", "code_verifier", "grant_type",
+            "proof_of_age_replenishment_dpop_proof", "redirect_uri")
+        private val EXTENDED_TOKEN_FIELDS = CANONICAL_TOKEN_FIELDS - "proof_of_age_replenishment_dpop_proof"
     }
 
     @GetMapping("/health")
@@ -95,7 +118,7 @@ class PidController @Autowired constructor(
             "proof_types_supported" to CanonicalPidProfile.proofTypes.associateWith { commonProof },
             typeName to typeValue, "scope" to scope,
         )
-        return publicJcs(linkedMapOf(
+        val metadata = linkedMapOf<String, Any>(
             "authorization_servers" to listOf(CanonicalPidProfile.authorizationServerIssuer),
             "credential_configurations_supported" to linkedMapOf(
                 CanonicalPidProfile.mdoc.configurationId to row(CanonicalPidProfile.mdoc.format, CanonicalPidProfile.mdoc.scope,
@@ -107,7 +130,12 @@ class PidController @Autowired constructor(
             "credential_issuer" to CanonicalPidProfile.credentialIssuer,
             "nonce_endpoint" to service.nonceEndpoint(run),
             "preferred_client_status_period" to CanonicalPidProfile.preferredStatusPeriod,
-        ))
+        )
+        if (advertiseBatch) {
+            metadata["batch_credential_endpoint"] = service.batchCredentialEndpoint(run)
+            metadata["batch_credential_issuance"] = linkedMapOf("batch_size" to service.batchMaxSize())
+        }
+        return publicJcs(metadata)
     }
 
     @GetMapping("/oauth/{runId}/jwks.json")
@@ -121,11 +149,10 @@ class PidController @Autowired constructor(
     ): Mono<ResponseEntity<Map<String, Any>>> = exchange.formData.flatMap { form -> blocking {
             val wia = exactHeader(exchange, "OAuth-Client-Attestation") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
-            val values = exactForm(form, setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
-                "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof", "redirect_uri", "response_type", "scope", "state"))
+            val values = exactForm(form, if (form.keys == EXTENDED_PAR_FIELDS) EXTENDED_PAR_FIELDS else CANONICAL_PAR_FIELDS)
             val result = service.par(ParCommand(runId, service.newTransactionId(), requestEndpoint(exchange), wia, wiaPop,
-                values.getValue("dpop_jkt"), values.getValue("proof_of_age_replenishment_dpop_jkt"),
-                values.getValue("proof_of_age_replenishment_dpop_proof"), values.getValue("scope").split(' '),
+                values.getValue("dpop_jkt"), values["proof_of_age_replenishment_dpop_jkt"].orEmpty(),
+                values["proof_of_age_replenishment_dpop_proof"].orEmpty(), values.getValue("scope").split(' '),
                 values.getValue("client_id"), values.getValue("code_challenge"), values.getValue("code_challenge_method"),
                 values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state")))
             noStore(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
@@ -134,9 +161,9 @@ class PidController @Autowired constructor(
 
     @GetMapping("/oauth/{runId}/authorize")
     fun authorize(@PathVariable runId: String, @RequestParam query: MultiValueMap<String, String>): Mono<ResponseEntity<Void>> = blocking {
-        val values = exactForm(query, setOf("client_id", "proof_of_age_replenishment_consent", "request_uri"))
+        val values = exactForm(query, if (query.keys == EXTENDED_AUTHORIZE_FIELDS) EXTENDED_AUTHORIZE_FIELDS else CANONICAL_AUTHORIZE_FIELDS)
         val transaction = service.authorize(runId, values.getValue("request_uri"), values.getValue("client_id"),
-            values.getValue("proof_of_age_replenishment_consent"))
+            values["proof_of_age_replenishment_consent"].orEmpty())
         val separator = if (transaction.redirectUri.contains('?')) '&' else '?'
         val encodedIssuer = java.net.URLEncoder.encode(CanonicalPidProfile.authorizationServerIssuer, Charsets.UTF_8)
         val location = transaction.redirectUri + separator + "code=${transaction.authorizationCode}&iss=$encodedIssuer&state=${transaction.stateValue}"
@@ -187,14 +214,22 @@ class PidController @Autowired constructor(
                     val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP")
                         ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
                     val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
-                    val values = exactEncodedForm(body, listOf("client_id", "code", "code_verifier", "grant_type",
-                        "proof_of_age_replenishment_dpop_proof", "redirect_uri"))
+                    val extendedForm = body.count { it == '&'.code.toByte() } == EXTENDED_TOKEN_FIELDS.size - 1
+                    val values = exactEncodedForm(body, if (extendedForm) EXTENDED_TOKEN_FIELDS else CANONICAL_TOKEN_FIELDS)
                     val token = service.token(TokenCommand(runId, values.getValue("code"), requestEndpoint(exchange),
                         wia, wiaPop, dpop, values.getValue("code_verifier"), values.getValue("client_id"),
                         values.getValue("redirect_uri"), values.getValue("grant_type"),
-                        values.getValue("proof_of_age_replenishment_dpop_proof")))
-                    noStore<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
-                        "refresh_token" to token.refreshToken, "token_type" to "DPoP"))
+                        values["proof_of_age_replenishment_dpop_proof"].orEmpty()))
+                    val scope = token.scope
+                    if (scope == null) {
+                        noStore<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
+                            "refresh_token" to token.refreshToken, "token_type" to "DPoP"))
+                    } else {
+                        // B-C2: an extended grant has no refresh token; the scope tells the wallet which
+                        // attestation endpoint redeems it.
+                        noStore<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to token.expiresInSeconds,
+                            "scope" to scope, "token_type" to "DPoP"))
+                    }
                 }
             }
         }.onErrorResume(ProtocolFailure::class.java) {
@@ -250,12 +285,14 @@ class PidController @Autowired constructor(
         // Spring can rewrite the request's remote address and strip the forwarding headers.
         var peer: InetAddress? = null
         request.withConnection { peer = (it.channel().remoteAddress() as? InetSocketAddress)?.address }
-        if (nonceTrustedProxyIp == null || peer != nonceTrustedProxyIp) return peer?.hostAddress?.substringBefore('%') ?: "unknown"
+        if (!nonceTrustedProxies.trusts(peer)) {
+            return normalizedNonceSource(peer?.hostAddress?.substringBefore('%')) ?: "unknown"
+        }
         // The trusted proxy must replace this header with a single client address.
         val forwarded = request.requestHeaders().getAll("X-Forwarded-For").singleOrNull()
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         return try {
-            InetAddress.ofLiteral(forwarded).hostAddress.substringBefore('%')
+            normalizedNonceSource(InetAddress.ofLiteral(forwarded).hostAddress.substringBefore('%')) ?: "unknown"
         } catch (_: IllegalArgumentException) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }

@@ -58,6 +58,7 @@ fun main(args: Array<String>) {
         "hardening-h6-and-l3-regressions" to ::testHardeningH6AndL3Regressions,
         "round3-rsassa-pss-and-ca-backend-regressions" to ::testRound3RsaSsaPssAndCaBackendRegressions,
     )
+    tests.putAll(rpCaRound1Tests())
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
         linkedMapOf(args[1] to requireNotNull(tests[args[1]]) { "unknown test ${args[1]}" })
@@ -110,7 +111,7 @@ private fun testValidCsrIssuanceAndVerification() {
     val verified = RpRegistrationCa.verifyRegistrationCertificate(
         cert = cert,
         caCert = ca.caCertificate,
-        crlOrNull = crl,
+        crl = crl,
         now = now.plus(Duration.ofMinutes(5)),
     )
     check(verified.rpIdentifier == "NTRBG-123456789")
@@ -145,7 +146,7 @@ private fun testRsa3072AndEcP384Support() {
             validityDays = 90L,
         ),
     )
-    val p384Verified = RpRegistrationCa.verifyRegistrationCertificate(p384Issued.certificate, ca.caCertificate, null, now)
+    val p384Verified = RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(p384Issued.certificate, ca.caCertificate, now)
     check(p384Verified.countryCode == "DE" && p384Verified.entitlements == listOf("eu.europa.ec.eudi.pid.1"))
 
     // 2. RSA-3072 RP CSR
@@ -161,7 +162,7 @@ private fun testRsa3072AndEcP384Support() {
             validityDays = 60L,
         ),
     )
-    val rsaVerified = RpRegistrationCa.verifyRegistrationCertificate(rsaIssued.certificate, ca.caCertificate, null, now)
+    val rsaVerified = RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(rsaIssued.certificate, ca.caCertificate, now)
     check(rsaVerified.rpIdentifier == "NTRFR-445566778" && rsaVerified.intendedUses == listOf("PAYMENT_INITIATION"))
 }
 
@@ -326,7 +327,7 @@ private fun testRevocationAndSignedCrlVerification() {
     val verifiedActive = RpRegistrationCa.verifyRegistrationCertificate(
         cert = activeCert.certificate,
         caCert = ca.caCertificate,
-        crlOrNull = crl,
+        crl = crl,
         now = now.plus(Duration.ofMinutes(10)),
     )
     check(verifiedActive.rpIdentifier == "NTRBG-ACTIVE-1")
@@ -336,7 +337,7 @@ private fun testRevocationAndSignedCrlVerification() {
         RpRegistrationCa.verifyRegistrationCertificate(
             cert = revokedCert.certificate,
             caCert = ca.caCertificate,
-            crlOrNull = crl,
+            crl = crl,
             now = now.plus(Duration.ofMinutes(10)),
         )
     }
@@ -350,7 +351,7 @@ private fun testRevocationAndSignedCrlVerification() {
         notAfter = now.plus(Duration.ofDays(730)),
     ).certificateChain().first()
     expectRefusal(RpCaRefusal.ISSUER_MISMATCH) {
-        RpRegistrationCa.verifyRegistrationCertificate(activeCert.certificate, otherCa, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(activeCert.certificate, otherCa, now)
     }
 }
 
@@ -379,15 +380,14 @@ private fun testExpiredWrprcAndExpiredCrlRejected() {
 
     // Before notBefore rejected
     expectRefusal(RpCaRefusal.CERTIFICATE_NOT_YET_VALID) {
-        RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, ca.caCertificate, null, now.minusSeconds(1))
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(issued.certificate, ca.caCertificate, now.minusSeconds(1))
     }
 
     // After notAfter rejected
     expectRefusal(RpCaRefusal.CERTIFICATE_EXPIRED) {
-        RpRegistrationCa.verifyRegistrationCertificate(
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(
             issued.certificate,
             ca.caCertificate,
-            null,
             issued.notAfter.plusSeconds(1),
         )
     }
@@ -440,7 +440,7 @@ private fun testHardeningH6AndL3Regressions() {
 
     // 4. Non-CA cert passed as caCert to verifyRegistrationCertificate rejected
     expectRefusal(RpCaRefusal.INVALID_EXTENSIONS) {
-        RpRegistrationCa.verifyRegistrationCertificate(issued.certificate, issued.certificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(issued.certificate, issued.certificate, now)
     }
 
     // 5. Cert with qcStatements lacking QcType=WRPRC rejected
@@ -478,7 +478,7 @@ private fun testHardeningH6AndL3Regressions() {
         badQcBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caPair.private)),
     )
     expectRefusal(RpCaRefusal.INVALID_EXTENSIONS) {
-        RpRegistrationCa.verifyRegistrationCertificate(badQcCert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(badQcCert, ca.caCertificate, now)
     }
 
     // 6. CERTIFICATE_HOLD release and upgrade, plus conflicting permanent revocation rejection
@@ -538,7 +538,7 @@ private fun testHardeningH6AndL3Regressions() {
     // 7a. WRPRC signed with weak SHA1withECDSA rejected
     val sha1Cert = buildManualWrprc(generateEcKeyPair("secp256r1").public, "SHA1withECDSA")
     expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
-        RpRegistrationCa.verifyRegistrationCertificate(sha1Cert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(sha1Cert, ca.caCertificate, now)
     }
 
     // 7b. CRL signed with weak SHA1withECDSA rejected
@@ -557,7 +557,7 @@ private fun testHardeningH6AndL3Regressions() {
     // 7c. WRPRC with weak RSA-2048 leaf key rejected during verification
     val weakLeafCert = buildManualWrprc(generateRsaKeyPair(2048).public, "SHA256withECDSA")
     expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
-        RpRegistrationCa.verifyRegistrationCertificate(weakLeafCert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(weakLeafCert, ca.caCertificate, now)
     }
 
     // 7d. CA certificate with weak RSA-2048 key rejected during verification
@@ -578,7 +578,7 @@ private fun testHardeningH6AndL3Regressions() {
     )
     val leafUnderWeakCa = buildManualWrprc(generateEcKeyPair("secp256r1").public, "SHA256withRSA", weakCaPair, weakCaCert)
     expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
-        RpRegistrationCa.verifyRegistrationCertificate(leafUnderWeakCa, weakCaCert, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(leafUnderWeakCa, weakCaCert, now)
     }
 
     // 7e. Spoofed ECParameterSpec with P-256 order & cofactor=1 but modified generator rejected
@@ -622,7 +622,7 @@ private fun testHardeningH6AndL3Regressions() {
         override fun getExtensionValue(oid: String): ByteArray? = issued.certificate.getExtensionValue(oid)
     }
     expectRefusal(RpCaRefusal.WEAK_PUBLIC_KEY) {
-        RpRegistrationCa.verifyRegistrationCertificate(spoofedCert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(spoofedCert, ca.caCertificate, now)
     }
 }
 
@@ -713,18 +713,18 @@ private fun testRound3RsaSsaPssAndCaBackendRegressions() {
         pssContentSigner(rsaCaPair.private, "SHA-1", OIWObjectIdentifiers.idSHA1, MGF1ParameterSpec.SHA1, 20),
     )
     expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
-        RpRegistrationCa.verifyRegistrationCertificate(sha1PssCert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(sha1PssCert, ca.caCertificate, now)
     }
 
     val omittedParamsPssCert = buildWrprcWithSigner(omittedParamsPssSigner)
     expectRefusal(RpCaRefusal.INVALID_SIGNATURE) {
-        RpRegistrationCa.verifyRegistrationCertificate(omittedParamsPssCert, ca.caCertificate, null, now)
+        RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(omittedParamsPssCert, ca.caCertificate, now)
     }
 
     val validSha256PssCert = buildWrprcWithSigner(
         pssContentSigner(rsaCaPair.private, "SHA-256", NISTObjectIdentifiers.id_sha256, MGF1ParameterSpec.SHA256, 32),
     )
-    val verifiedPssCert = RpRegistrationCa.verifyRegistrationCertificate(validSha256PssCert, ca.caCertificate, null, now)
+    val verifiedPssCert = RpRegistrationCa.verifyRegistrationCertificateWithoutRevocationCheck(validSha256PssCert, ca.caCertificate, now)
     check(verifiedPssCert.rpIdentifier == "NTRBG-987654321")
 
     // 3. MEDIUM-1: SHA-1 RSASSA-PSS CRL rejected; valid SHA-256 RSASSA-PSS CRL accepted

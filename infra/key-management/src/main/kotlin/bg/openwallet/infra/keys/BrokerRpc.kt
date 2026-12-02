@@ -9,6 +9,8 @@ import java.net.InetSocketAddress
 import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -27,7 +29,12 @@ class RemoteKeyBrokerClient(
         read: DataInputStream.() -> T,
     ): T {
         val socket = tls.socketFactory.createSocket() as SSLSocket
-        socket.use {
+        // Total deadline for the whole exchange (connect, handshake, request, response): the
+        // per-read soTimeout alone lets a slow-drip broker hold the caller indefinitely.
+        val deadline = RPC_DEADLINE_TIMER.schedule({
+            try { socket.close() } catch (_: IOException) { }
+        }, RPC_REQUEST_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)
+        try { socket.use {
             it.enabledProtocols = arrayOf("TLSv1.3")
             it.soTimeout = 10_000
             it.connect(address, 10_000)
@@ -51,6 +58,8 @@ class RemoteKeyBrokerClient(
                 1 -> throw KeyBrokerRefusalException(KeyBrokerRefusalReason.valueOf(input.readUTF()))
                 else -> throw IOException("broker protocol failure")
             }
+        } } finally {
+            deadline.cancel(false)
         }
     }
 
@@ -228,6 +237,7 @@ class BrokerRpcServer(
     tls: SSLContext,
     address: InetSocketAddress,
     private val operations: OpaqueKeyOperations,
+    private val requestDeadlineMillis: Long = RPC_REQUEST_DEADLINE_MILLIS,
 ) : AutoCloseable {
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
     // Admission bounds submitted work and tracks sockets that must be closed on shutdown.
@@ -236,6 +246,7 @@ class BrokerRpcServer(
     private val running = AtomicBoolean(true)
 
     init {
+        require(requestDeadlineMillis in 1..RPC_REQUEST_DEADLINE_MILLIS) { "broker request deadline out of range" }
         socket.needClientAuth = true
         socket.enabledProtocols = arrayOf("TLSv1.3")
         socket.bind(address)
@@ -263,6 +274,10 @@ class BrokerRpcServer(
     }
 
     private fun servePeer(peer: SSLSocket) {
+        // Total request deadline (handshake, request, operation, response). soTimeout bounds only
+        // each blocking read, so a peer dripping one byte per read could otherwise hold one of the
+        // MAX_CONNECTIONS admission slots indefinitely.
+        val deadline = RPC_DEADLINE_TIMER.schedule({ closePeer(peer) }, requestDeadlineMillis, TimeUnit.MILLISECONDS)
         try {
             peer.use { handle(it) }
         } catch (_: Exception) {
@@ -271,6 +286,7 @@ class BrokerRpcServer(
         } catch (_: StackOverflowError) {
             // Request parsing rejects excessive nesting.
         } finally {
+            deadline.cancel(false)
             synchronized(active) { active.remove(peer) }
         }
     }
@@ -343,7 +359,14 @@ class BrokerRpcServer(
                 5 -> result.writeBoolean(operations.destroyForCryptoErasure(svid, input.readUTF(), input.readUTF(), input.readUTF()))
                 6 -> result.writeBoolean(operations.revoke(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
                 7 -> result.writeBoolean(operations.destroy(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
-                8 -> result.writeUTF(operations.status(input.readUTF())?.name.orEmpty())
+                8 -> {
+                    val keyId = input.readUTF()
+                    // Fail closed: status is disclosed only to the key owner or the run manager.
+                    val authorizer = operations as? PreReadOperationAuthorizer
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    authorizer.requireStatusAuthorised(svid, keyId)
+                    result.writeUTF(operations.status(keyId)?.name.orEmpty())
+                }
                 9 -> {
                     val keyId = input.readUTF()
                     val purpose = input.readUTF()
@@ -544,7 +567,15 @@ private const val MAX_TEMPORAL_BYTES = 1 shl 20  // every other manager/producer
 // total bytes; the same two numbers as TemporalRunState (this file must compile alone in the client closure).
 private const val MAX_CHAIN_LINKS = 2_882
 private const val MAX_CHAIN_BYTES = 4 shl 20
-private val CHAIN_PRODUCERS = listOf("spiffe://bg-open-wallet.test/ops-platform", "spiffe://bg-open-wallet.test/svc-trust")
+/** Upper bound on one complete broker RPC exchange, on both the client and the server side. */
+internal const val RPC_REQUEST_DEADLINE_MILLIS: Long = 30_000
+
+/** Shared daemon timer that closes a socket whose exchange outlives [RPC_REQUEST_DEADLINE_MILLIS]. */
+private val RPC_DEADLINE_TIMER: ScheduledExecutorService = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
+    Thread(task, "bgow-broker-rpc-deadline").apply { isDaemon = true }
+}.apply { removeOnCancelPolicy = true }
+
+private val CHAIN_PRODUCERS: List<String> get() = listOf(SpiffeTrustDomain.id("ops-platform"), SpiffeTrustDomain.id("svc-trust"))
 private val GENESIS_NAMES = listOf("PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR")
 
 private fun DataOutputStream.writeBounded(value: ByteArray, limit: Int = MAX_BYTES) {

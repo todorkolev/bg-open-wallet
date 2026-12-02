@@ -1,0 +1,13 @@
+// Release (production) build boundary. The Debug configuration keeps its own base file.
+// PRODUCTION_BUILD compiles out demo mode, demo gateways and fixture fallbacks.
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+PRODUCT_BUNDLE_IDENTIFIER = bg.openwallet.wallet
+CODE_SIGN_ENTITLEMENTS = BGOpenWalletApp/BGOpenWallet.production.entitlements
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) PRODUCTION_BUILD
+// Public service domains: associated domains (entitlements) and live service hosts (Info.plist).
+BGOW_SERVICE_DOMAIN = bg-open-wallet.bg
+BGOW_WALLET_DOMAIN = wallet.bg-open-wallet.bg
+BGOW_SELFCARE_DOMAIN = selfcare.bg-open-wallet.bg

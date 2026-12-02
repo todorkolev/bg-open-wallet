@@ -23,17 +23,17 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.w3c.dom.Element
 
-private val BASE_NOW: Instant = Instant.parse("2026-08-15T10:00:00Z")
-private const val VALID_EGN = "8506151239"
-private const val VALID_LNCH = "1099000012"
-private const val INVALID_BG_ID = "8506151238"
+internal val BASE_NOW: Instant = Instant.parse("2026-08-15T10:00:00Z")
+internal const val VALID_EGN = "8506151239"
+internal const val VALID_LNCH = "1099000012"
+internal const val INVALID_BG_ID = "8506151238"
 
-private const val IDP_SSO_URL = "https://eauth.egov.bg/eauth/saml2/sso"
-private const val IDP_ENTITY_ID = "https://eauth.egov.bg/idp"
-private const val SP_ENTITY_ID = "https://wallet.bg-open-wallet.egov.bg/sp"
-private const val ACS_URL = "https://wallet.bg-open-wallet.egov.bg/eauth/acs"
-private const val SERVICE_OID = "2.16.100.1.1.1.1.13.1.1.2"
-private const val PROVIDER_OID = "2.16.100.1.1.1.1.13"
+internal const val IDP_SSO_URL = "https://eauth.egov.bg/eauth/saml2/sso"
+internal const val IDP_ENTITY_ID = "https://eauth.egov.bg/idp"
+internal const val SP_ENTITY_ID = "https://wallet.bg-open-wallet.egov.bg/sp"
+internal const val ACS_URL = "https://wallet.bg-open-wallet.egov.bg/eauth/acs"
+internal const val SERVICE_OID = "2.16.100.1.1.1.1.13.1.1.2"
+internal const val PROVIDER_OID = "2.16.100.1.1.1.1.13"
 
 private fun assertTrue(condition: Boolean, message: () -> String = { "assertion failed" }) {
     if (!condition) throw AssertionError(message())
@@ -55,7 +55,7 @@ private inline fun <reified T : Throwable> assertThrows(
     throw AssertionError("Expected ${T::class.java.simpleName} to be thrown, but nothing was thrown")
 }
 
-private fun generateSelfSignedKeyAndCert(
+internal fun generateSelfSignedKeyAndCert(
     algorithm: String,
     subjectDn: String,
     notBefore: Instant = BASE_NOW.minus(Duration.ofDays(1)),
@@ -81,7 +81,7 @@ private fun generateSelfSignedKeyAndCert(
     return keyPair to cert
 }
 
-private fun buildSignedSamlResponse(
+internal fun buildSignedSamlResponse(
     idpKeyPair: KeyPair,
     idpCert: X509Certificate,
     responseId: String = "_resp_001",
@@ -772,7 +772,7 @@ fun main() {
         "nonHttpsAndEmptyPinnedCertsConfigRejected" to ::testNonHttpsAndEmptyPinnedCertsConfigRejected,
         "c2AssertionInjectionAndMandatorySubjectConfirmation" to ::testC2AssertionInjectionAndMandatorySubjectConfirmation,
         "hardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction" to ::testHardeningRegressionsSizeLoaAuthnInstantAndPiiRedaction,
-    )
+    ) + eAuthRound1Tests() + eAuthRound2Tests() + eAuthRound3Tests()
     for ((name, fn) in tests) {
         fn()
         println("PASS eAuth2::$name")

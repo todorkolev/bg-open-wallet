@@ -32,7 +32,7 @@ class ProximityVerifierTest {
 
     @Test fun exchangesOneAuthenticatedProofOrAnAuthenticatedEmptyResponse() {
         val stages = mutableListOf<ExchangeStage>()
-        val verifier = SyntheticProximityVerifier(keys, registration)
+        val verifier = SyntheticProximityVerifier(keys, registration, SyntheticAgeHolder.load())
         assertEquals(
             CompletedCheck(CheckOutcome.Verified(true), ExchangeStage.READER_AUTH_VERIFIED, true),
             verifier.check(ProximityFixture.ADULT, stages::add),
@@ -125,7 +125,7 @@ class ProximityVerifierTest {
     }
 
     @Test fun refusesEachReaderAuthFixtureAfterSessionSetup() {
-        val verifier = SyntheticProximityVerifier(keys, registration)
+        val verifier = SyntheticProximityVerifier(keys, registration, SyntheticAgeHolder.load())
         val refusals = mapOf(
             ProximityFixture.READER_AUTH_UNSET to RefusalCode.READER_AUTH_UNSET,
             ProximityFixture.NULL_CERTIFICATE to RefusalCode.READER_CERTIFICATE_MISSING,
@@ -141,9 +141,9 @@ class ProximityVerifierTest {
     }
 
     @Test fun refusesARegistrationWithoutItsExactKey() {
-        val unavailable = SyntheticProximityVerifier(ReaderAuthKeyStore { null }, registration)
+        val unavailable = SyntheticProximityVerifier(ReaderAuthKeyStore { null }, registration, SyntheticAgeHolder.load())
         val wrongRegistration = SyntheticReaderRegistration.issue(registration.current.alias, p256KeyPair().public)
-        val mismatched = SyntheticProximityVerifier(keys, wrongRegistration)
+        val mismatched = SyntheticProximityVerifier(keys, wrongRegistration, SyntheticAgeHolder.load())
         assertEquals(CheckOutcome.Refused(RefusalCode.READER_KEY_UNAVAILABLE), unavailable.check(ProximityFixture.ADULT).outcome)
         assertEquals(CheckOutcome.Refused(RefusalCode.READER_KEY_MISMATCH), mismatched.check(ProximityFixture.ADULT).outcome)
     }
@@ -160,7 +160,7 @@ class ProximityVerifierTest {
 
     private fun assertErasure(skip: BufferKind? = null) {
         val inspected = mutableListOf<ErasableByteBuffer>()
-        val verifier = SyntheticProximityVerifier(keys, registration) {
+        val verifier = SyntheticProximityVerifier(keys, registration, SyntheticAgeHolder.load()) {
             ProximitySessionEraser { buffer ->
                 if (buffer.kind != BufferKind.TEMPORARY) {
                     assertFalse("Expected live ${buffer.kind} bytes before erasure", buffer.isErased())
@@ -199,6 +199,7 @@ class ProximityVerifierTest {
     }
 
     @Test fun deviceResponseVerifierRejectsCraftedUnsignedCborAndAcceptsSignedIso18013DeviceResponse() {
+        // The packaged synthetic SVC-ATTEST fixture predates the DS EKU profile, so these replays opt out explicitly.
         val holder = SyntheticAgeHolder.load()
         val transcript = CborEncoding.array(
             byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(byteArrayOf(0xA0.toByte())),
@@ -216,6 +217,8 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(holder.admittedIaca),
                 verificationTime = holder.verificationTime,
+                requireDsEku = false,
+                requireStatusCheck = false,
             )
         }
 
@@ -252,6 +255,8 @@ class ProximityVerifierTest {
             sessionTranscript = transcript,
             trustedIacaRoots = listOf(holder.admittedIaca),
             verificationTime = holder.verificationTime,
+            requireDsEku = false,
+            requireStatusCheck = false,
         )
         assertEquals(AGE_DOCUMENT, verified.docType)
         assertTrue(verified.ageOver18)
@@ -264,6 +269,8 @@ class ProximityVerifierTest {
                 sessionTranscript = otherTranscript,
                 trustedIacaRoots = listOf(holder.admittedIaca),
                 verificationTime = holder.verificationTime,
+                requireDsEku = false,
+                requireStatusCheck = false,
             )
         }
 
@@ -274,16 +281,34 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(holder.admittedIaca),
                 verificationTime = holder.verificationTime.plusSeconds(3_600),
+                requireDsEku = false,
+                requireStatusCheck = false,
             )
         }
 
-        // 5. Reject when trusted IACA root list is empty or foreign
-        assertThrows(IllegalArgumentException::class.java) {
+        // 5. An empty trust list is an explicit "unconfigured" refusal; a foreign root is a verification failure.
+        assertThrows(IacaTrustUnconfigured::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
                 deviceResponseCbor = signedDeviceResponse,
                 sessionTranscript = transcript,
                 trustedIacaRoots = emptyList(),
                 verificationTime = holder.verificationTime,
+                requireDsEku = false,
+                requireStatusCheck = false,
+            )
+        }
+        val foreignIaca = X509Certificates.parse(
+            requireNotNull(javaClass.getResourceAsStream("foreign-iaca.base64")).bufferedReader()
+                .use { Base64.getDecoder().decode(it.readText().trim()) },
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = signedDeviceResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(foreignIaca),
+                verificationTime = holder.verificationTime,
+                requireDsEku = false,
+                requireStatusCheck = false,
             )
         }
 
@@ -330,12 +355,27 @@ class ProximityVerifierTest {
             ),
             CborEncoding.text("status") to CborEncoding.integer(0L),
         )
+        // The strict proximity profile refuses DeviceMAC unless explicitly allowed.
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = macDeviceResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(holder.admittedIaca),
+                verificationTime = holder.verificationTime,
+                requireDsEku = false,
+                eReaderPrivateKey = readerKeyPair.private,
+                requireStatusCheck = false,
+            )
+        }
         val verifiedMac = Iso18013DeviceResponseVerifier.verifyAgeResponse(
             deviceResponseCbor = macDeviceResponse,
             sessionTranscript = transcript,
             trustedIacaRoots = listOf(holder.admittedIaca),
             verificationTime = holder.verificationTime,
+            requireDsEku = false,
             eReaderPrivateKey = readerKeyPair.private,
+            allowDeviceMac = true,
+            requireStatusCheck = false,
         )
         assertTrue(verifiedMac.ageOver18)
         // Missing eReaderPrivateKey fails closed for deviceMac
@@ -345,7 +385,10 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(holder.admittedIaca),
                 verificationTime = holder.verificationTime,
+                requireDsEku = false,
                 eReaderPrivateKey = null,
+                allowDeviceMac = true,
+                requireStatusCheck = false,
             )
         }
     }
@@ -404,6 +447,7 @@ class ProximityVerifierTest {
             serial: Long,
             isCa: Boolean,
             pathLen: Int? = null,
+            ekus: List<String>? = null,
         ): java.security.cert.X509Certificate {
             val algId = derSeq(derOid("1.2.840.10045.4.3.2"))
             val bcInner = when {
@@ -413,9 +457,10 @@ class ProximityVerifierTest {
             }
             val kuBits = if (isCa) byteArrayOf(0x04) else byteArrayOf(0x80.toByte())
             val kuUnused = if (isCa) 2 else 7
-            val exts = listOf(
+            val exts = listOfNotNull(
                 derExt("2.5.29.19", true, bcInner),
                 derExt("2.5.29.15", true, derBitString(kuBits, kuUnused)),
+                ekus?.let { oids -> derExt("2.5.29.37", false, derSeq(*oids.map(::derOid).toTypedArray())) },
             )
             val tbs = derSeq(
                 derTlv(0xA0, derInt(java.math.BigInteger.valueOf(2))),
@@ -449,7 +494,11 @@ class ProximityVerifierTest {
         val rootPathLen0 = issueCert("Test IACA Root", "Test IACA Root", rootKey.public, rootKey.private, 1, isCa = true, pathLen = 0)
         val rootPathLen1 = issueCert("Test IACA Root", "Test IACA Root", rootKey.public, rootKey.private, 2, isCa = true, pathLen = 1)
         val intermediate = issueCert("Test Intermediate CA", "Test IACA Root", intKey.public, rootKey.private, 3, isCa = true, pathLen = 0)
-        val leaf = issueCert("Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 4, isCa = false)
+        val leaf = issueCert(
+            "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 4, isCa = false,
+            ekus = listOf("1.0.18013.5.1.2"),
+        )
+        val noEkuLeaf = issueCert("Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 7, isCa = false)
 
         val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
         val itemInner = CborEncoding.map(
@@ -460,6 +509,16 @@ class ProximityVerifierTest {
         )
         val itemTag24 = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(itemInner)
         val itemDigest = java.security.MessageDigest.getInstance("SHA-256").digest(itemTag24)
+        // A second, genuinely issuer-signed element that the strict age profile must still refuse to accept.
+        val extraItemTag24 = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
+            CborEncoding.map(
+                CborEncoding.text("digestID") to CborEncoding.integer(1L),
+                CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (it + 33).toByte() }),
+                CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_21"),
+                CborEncoding.text("elementValue") to byteArrayOf(0xF5.toByte()),
+            ),
+        )
+        val extraItemDigest = java.security.MessageDigest.getInstance("SHA-256").digest(extraItemTag24)
 
         val deviceEcPub = deviceKey.public as java.security.interfaces.ECPublicKey
         val deviceCoseKey = CborEncoding.map(
@@ -476,6 +535,7 @@ class ProximityVerifierTest {
             CborEncoding.text("valueDigests") to CborEncoding.map(
                 CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(
                     CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest),
+                    CborEncoding.integer(1L) to CborEncoding.bytes(extraItemDigest),
                 ),
             ),
             CborEncoding.text("deviceKeyInfo") to CborEncoding.map(
@@ -508,7 +568,11 @@ class ProximityVerifierTest {
         )
         val deviceSig = CoseSign1.signDetached(deviceKey.private, deviceAuthBytes)
 
-        fun buildDeviceResponse(x5chain: List<java.security.cert.X509Certificate>): ByteArray {
+        fun buildDeviceResponse(
+            x5chain: List<java.security.cert.X509Certificate>,
+            items: List<ByteArray> = listOf(itemTag24),
+            documentCount: Int = 1,
+        ): ByteArray {
             val issuerAuth = CborEncoding.array(
                 CborEncoding.bytes(protectedHeader),
                 CborEncoding.map(
@@ -517,25 +581,24 @@ class ProximityVerifierTest {
                 CborEncoding.bytes(msoPayload),
                 CborEncoding.bytes(issuerSig),
             )
-            return CborEncoding.map(
-                CborEncoding.text("version") to CborEncoding.text("1.0"),
-                CborEncoding.text("documents") to CborEncoding.array(
-                    CborEncoding.map(
-                        CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
-                        CborEncoding.text("issuerSigned") to CborEncoding.map(
-                            CborEncoding.text("nameSpaces") to CborEncoding.map(
-                                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(itemTag24),
-                            ),
-                            CborEncoding.text("issuerAuth") to issuerAuth,
-                        ),
-                        CborEncoding.text("deviceSigned") to CborEncoding.map(
-                            CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
-                            CborEncoding.text("deviceAuth") to CborEncoding.map(
-                                CborEncoding.text("deviceSignature") to deviceSig,
-                            ),
-                        ),
+            val document = CborEncoding.map(
+                CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                CborEncoding.text("issuerSigned") to CborEncoding.map(
+                    CborEncoding.text("nameSpaces") to CborEncoding.map(
+                        CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(*items.toTypedArray()),
+                    ),
+                    CborEncoding.text("issuerAuth") to issuerAuth,
+                ),
+                CborEncoding.text("deviceSigned") to CborEncoding.map(
+                    CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                    CborEncoding.text("deviceAuth") to CborEncoding.map(
+                        CborEncoding.text("deviceSignature") to deviceSig,
                     ),
                 ),
+            )
+            return CborEncoding.map(
+                CborEncoding.text("version") to CborEncoding.text("1.0"),
+                CborEncoding.text("documents") to CborEncoding.array(*List(documentCount) { document }.toTypedArray()),
                 CborEncoding.text("status") to CborEncoding.integer(0L),
             )
         }
@@ -547,6 +610,7 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen0),
                 verificationTime = now,
+                requireStatusCheck = false,
             )
         }
 
@@ -557,6 +621,7 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen0),
                 verificationTime = now,
+                requireStatusCheck = false,
             )
         }
 
@@ -566,7 +631,67 @@ class ProximityVerifierTest {
             sessionTranscript = transcript,
             trustedIacaRoots = listOf(rootPathLen1),
             verificationTime = now,
+            requireStatusCheck = false,
         )
         assertTrue(accepted.ageOver18)
+
+        // Strict profile: exactly one document.
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate), documentCount = 2),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireStatusCheck = false,
+            )
+        }
+        // Strict profile: only age_over_18, even when the extra element is validly issuer-signed.
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate), items = listOf(itemTag24, extraItemTag24)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireStatusCheck = false,
+            )
+        }
+        // DS EKU: the default (required) mode refuses a DS without the mdoc DS EKU; a present but wrong EKU is always refused.
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf, intermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireStatusCheck = false,
+            )
+        }
+        val wrongEkuLeaf = issueCert(
+            "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 5, isCa = false,
+            ekus = listOf("1.0.18013.5.1.6"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(wrongEkuLeaf, intermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = false,
+                requireStatusCheck = false,
+            )
+        }
+        val dsEkuLeaf = issueCert(
+            "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 6, isCa = false,
+            ekus = listOf("1.0.18013.5.1.2"),
+        )
+        assertTrue(
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf, intermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            ).ageOver18,
+        )
     }
 }

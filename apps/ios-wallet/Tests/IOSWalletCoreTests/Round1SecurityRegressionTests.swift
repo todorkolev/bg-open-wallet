@@ -323,7 +323,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
     do {
         let dpopHeader = WalletEncoding.base64URL(try CanonicalJSON.encode(["alg": "ES256", "typ": "dpop+jwt"]))
         let dpopPayload = WalletEncoding.base64URL(try CanonicalJSON.encode([
-            "htm": "POST", "htu": "https://\(LiveWalletService.membership.rawValue)/credential",
+            "htm": "POST", "htu": "https://\(LiveWalletService.membership.authority)/credential",
         ]))
         let salt = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
         let disclosure = try WalletEncoding.base64URL(CanonicalJSON.encode([salt, "member", true] as [Any]))

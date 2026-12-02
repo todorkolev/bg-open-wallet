@@ -130,7 +130,21 @@ class Pkcs11KeyBroker(
     monotonicNanos: () -> Long = System::nanoTime,
     private val operatorApprovalKeys: Map<String, PublicKey> = emptyMap(),
     tokenStateRoot: Path = Path.of("/var/lib/softhsm/tokens"),
+    /**
+     * Roles each pinned subject may assert. Never null: every subject of [operatorApprovalKeys]
+     * must pin a non-empty subset of [PERMITTED_OPERATOR_APPROVAL_ROLES], and an approval whose
+     * subject has no pin for the asserted role is refused (fail closed).
+     */
+    private val operatorApprovalRoles: Map<String, Set<String>> = emptyMap(),
 ) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, AutoCloseable {
+    init {
+        require(operatorApprovalRoles.keys == operatorApprovalKeys.keys) {
+            "every pinned operator approval key must pin its roles, and only pinned subjects may carry roles"
+        }
+        require(operatorApprovalRoles.values.all { it.isNotEmpty() && PERMITTED_OPERATOR_APPROVAL_ROLES.containsAll(it) }) {
+            "operator approval roles must be non-empty and permitted"
+        }
+    }
     private val approvalRunId: String = runId.orEmpty()
     private val approvalReplayTracker = ApprovalReplayTracker()
     private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
@@ -594,7 +608,7 @@ class Pkcs11KeyBroker(
     }
 
     private fun manager(svid: WorkloadSvid): TemporalRunState {
-        if (verifier.verifiedSpiffeId(svid) != "spiffe://bg-open-wallet.test/ops-platform") {
+        if (verifier.verifiedSpiffeId(svid) != SpiffeTrustDomain.id("ops-platform")) {
             refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         }
         return temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
@@ -782,7 +796,7 @@ class Pkcs11KeyBroker(
             ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         if (definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         val caller = verifier.verifiedSpiffeId(svid)
-        if (caller != authorisedSpiffeId(definition) && caller != "spiffe://bg-open-wallet.test/ops-platform") {
+        if (caller != authorisedSpiffeId(definition) && caller != SpiffeTrustDomain.id("ops-platform")) {
             refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         }
         state.retainReference(reference.keyVersionId, reference.artefactDigest,
@@ -796,8 +810,8 @@ class Pkcs11KeyBroker(
 
     override fun acceptTimeChain(svid: WorkloadSvid, compactAnchors: List<String>): Boolean {
         val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
-        if (verifier.verifiedSpiffeId(svid) !in setOf("spiffe://bg-open-wallet.test/ops-platform",
-                "spiffe://bg-open-wallet.test/svc-trust")) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        if (verifier.verifiedSpiffeId(svid) !in setOf(SpiffeTrustDomain.id("ops-platform"),
+                SpiffeTrustDomain.id("svc-trust"))) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         state.acceptTimeChain(compactAnchors)
         return true
     }
@@ -1033,6 +1047,19 @@ class Pkcs11KeyBroker(
         if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) {
             refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         }
+    }
+
+    override fun requireStatusAuthorised(svid: WorkloadSvid, keyId: String) {
+        val identity = verifier.verifiedSpiffeId(svid)
+        if (identity == OPS_PLATFORM_MANAGER_SPIFFE_ID) return
+        val definition = existingEnvelope(keyId)?.definition
+            ?: keys[keyId]?.definition
+            ?: catalogue.static(keyId)?.takeIf { it.domain == domain }
+            ?: catalogue.pattern(keyId)?.takeIf { domain in it.domains }?.let {
+                StaticKeyDefinition(keyId, it.purpose, it.keyClass, it.serviceOwner, domain)
+            }
+            ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (identity != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
     }
 
     override fun wrap(
@@ -1543,6 +1570,7 @@ class Pkcs11KeyBroker(
         now = clock(),
         replayTracker = approvalReplayTracker,
         consume = consume,
+        operatorApprovalRoles = operatorApprovalRoles,
     )
 
     override fun close() {
@@ -1623,9 +1651,14 @@ internal fun hasDistinctFourEyesApprovals(
     now: Instant = Instant.now(),
     replayTracker: ApprovalReplayTracker? = null,
     consume: Boolean = true,
+    operatorApprovalRoles: Map<String, Set<String>>? = null,
 ): Boolean {
     // Fail CLOSED: never bypass cryptographic verification when no operator keys are pinned.
     if (operatorApprovalKeys.isEmpty()) return false
+    // Fail CLOSED: one key pinned to two subjects lets a single holder satisfy both halves.
+    if (operatorApprovalKeys.values.map { Base64.getEncoder().encodeToString(it.encoded) }.toSet().size !=
+        operatorApprovalKeys.size
+    ) return false
     val nowEpoch = now.epochSecond
     fun validApprovals(role: String): List<Approval> = approvals
         .asSequence()
@@ -1636,7 +1669,9 @@ internal fun hasDistinctFourEyesApprovals(
                 approval.jti.none(Char::isISOControl) &&
                 approval.expiresAtEpochSecond > nowEpoch &&
                 approval.expiresAtEpochSecond - nowEpoch <= MAX_APPROVAL_TTL_SECONDS &&
-                verifyOperatorApprovalProof(approval, action, domain, keyId, runId, keyVersionId, operatorApprovalKeys)
+                verifyOperatorApprovalProof(
+                    approval, action, domain, keyId, runId, keyVersionId, operatorApprovalKeys, operatorApprovalRoles,
+                )
         }
         .toList()
     val left = validApprovals(first)
@@ -1669,7 +1704,10 @@ private fun verifyOperatorApprovalProof(
     runId: String,
     keyVersionId: String,
     operatorApprovalKeys: Map<String, PublicKey>,
+    operatorApprovalRoles: Map<String, Set<String>>?,
 ): Boolean {
+    // A role-pinned subject may assert only its pinned roles; a missing pin refuses the proof.
+    if (operatorApprovalRoles != null && approval.role !in operatorApprovalRoles[approval.subject].orEmpty()) return false
     val publicKey = operatorApprovalKeys[approval.subject] ?: return false
     if (approval.proof.isBlank()) return false
     val signatureBytes = runCatching { Base64.getUrlDecoder().decode(approval.proof) }.getOrNull() ?: return false

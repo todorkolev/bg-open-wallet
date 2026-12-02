@@ -124,13 +124,24 @@ class PidProviderApplication {
         attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
         environment: Map<String, String> = emptyMap(),
         canonicalSource: CanonicalPidSource? = null,
+        identityBridges: EAuthRegiXBridges? = null,
     ): PidIssuanceService {
-        val nationalSource = canonicalSource ?: CanonicalPidSource { issuanceId ->
-            val now = clock.instant()
-            CanonicalPidDecision(syntheticCanonicalRecord(issuanceId, now, now, plannedTeardown),
-                lineage.predecessorPairReference, lineage.reissuanceKind, lineage.lostUnitStatusCommitReference,
-                lineage.lostUnitInvalidationProof)
+        // B-C1: BGOW_PID_IDENTITY_MODE is validated on every composition, so EAUTH_REGIX with a missing
+        // or malformed eAuth/RegiX configuration refuses to start before any request is admitted.
+        val identityMode = PidIdentityMode.fromEnvironment(environment)
+        if (canonicalSource != null && identityMode != PidIdentityMode.SYNTHETIC) {
+            error("an injected canonical PID source requires ${PidIdentityMode.ENVIRONMENT}=SYNTHETIC")
         }
+        val nationalSource = canonicalSource ?: configuredNationalSource(environment, clock, lineage, identityBridges, plannedTeardown) {
+            CanonicalPidSource { issuanceId ->
+                val now = clock.instant()
+                CanonicalPidDecision(syntheticCanonicalRecord(issuanceId, now, now, plannedTeardown),
+                    lineage.predecessorPairReference, lineage.reissuanceKind, lineage.lostUnitStatusCommitReference,
+                    lineage.lostUnitInvalidationProof)
+            }
+        }
+        // B-C2: optional SYNTHETIC_FULL_V1 extended scopes; unknown values refuse startup.
+        val extendedScopes = ExtendedCredentialScope.parseEnabled(environment["BGOW_PID_EXTENDED_SCOPES"])
         val source = configuredPidSource(environment, runId, clock, nationalSource)
         return PidIssuanceService(runId, walletRoot, source, mdocIssuer, sdJwtIssuer, receiptKey, clock, store,
             attestationProfile, poaGrantKey = poaGrantKey, poaTokenKey = poaAccessTokenKey,
@@ -138,7 +149,8 @@ class PidProviderApplication {
             consentAuthority = VerifiedPoaConsentAuthority(consentAuthority, clock::instant),
             unitInvalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationAuthority, clock::instant),
             poaReleaseDelay = poaReleaseDelay, attestationSignerTrust = attestationSignerTrust,
-            attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown)
+            attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown,
+            extendedScopes = extendedScopes)
     }
 
     @Bean

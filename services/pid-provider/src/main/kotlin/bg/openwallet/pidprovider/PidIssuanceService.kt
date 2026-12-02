@@ -10,6 +10,10 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 8
+private const val EXTENDED_ACCESS_TOKEN_TTL_SECONDS = 900L
+private const val EXTENDED_ACCESS_TOKEN_EPOCH = "1"
+internal val EXTENDED_ACCESS_TOKEN_CLAIMS =
+    setOf("aud", "cnf", "epoch_id", "exp", "iat", "iss", "jti", "profile_id", "run_id", "scope", "sub")
 internal const val OAUTH_ARTIFACT_TTL_SECONDS = 300L
 
 data class ParCommand(
@@ -115,7 +119,10 @@ class PidIssuanceService(
     attestationSignerTrust: AttestationSignerTrust? = null,
     attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
     private val plannedTeardown: Instant? = null,
+    /** B-C2: extended (mDL/EHIC) scopes this authorization server may grant; empty keeps the CORE profile. */
+    extendedScopes: Set<ExtendedCredentialScope> = emptySet(),
 ) {
+    private val extendedScopes: Set<ExtendedCredentialScope> = extendedScopes.toSet()
     private val teardownAt = plannedTeardown
         ?: attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS)
     private val admissionCutoff = RunAdmissionCutoff(clock, teardownAt)
@@ -144,10 +151,12 @@ class PidIssuanceService(
         requireRun(command.runId)
         requireAdmissionOpen()
         if (command.endpoint != oauthEndpoint(command.runId, "par")) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        if (command.scopes != listOf(CanonicalPidProfile.mdoc.scope, CanonicalPidProfile.sdJwt.scope, CanonicalPidProfile.proofOfAgeScope)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val grant = ScopeGrantPolicy.resolve(command.scopes, extendedScopes) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.clientId != CanonicalPidProfile.clientId || command.codeChallengeMethod != "S256" ||
             command.responseType != "code" || command.redirectUri !in setOf(CanonicalPidProfile.androidRedirectUri, CanonicalPidProfile.iosRedirectUri) ||
             !isB64(command.codeChallenge, 32) || !isB64(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (grant is ScopeGrant.Extended) return parExtended(command, grant.scope)
+        if (command.poaDpopJkt.isEmpty() || command.poaDpopProof.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.dpopJkt == command.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
         val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
@@ -165,6 +174,28 @@ class PidIssuanceService(
         return ParResult(command.issuanceId, requestUri)
     }
 
+    /**
+     * B-C2: an extended (mDL/EHIC) PAR. It carries no proof-of-age material, but the WIA, its PoP and
+     * the single-use WIA admission are enforced exactly as for the PID pair.
+     */
+    private fun parExtended(command: ParCommand, scope: ExtendedCredentialScope): ParResult {
+        if (command.poaDpopJkt.isNotEmpty() || command.poaDpopProof.isNotEmpty() || !isB64(command.dpopJkt, 32)) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val wia = certificateVerifier.verifyWia(command.wia, command.runId)
+        val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
+        val digest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))
+        val requestUri = "urn:ietf:params:oauth:request_uri:${randomB64(32)}"
+        val transaction = Transaction(command.runId, command.issuanceId, command.wia,
+            digest, wia.key.thumbprint(), command.dpopJkt, "", command.clientId, command.redirectUri, command.stateValue,
+            command.codeChallenge, requestUri, null, null, PairState.PROOFING_PENDING,
+            requestUriExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS), grantedScope = scope.wire)
+        store.createWithWia(transaction, commitPremises(listOf(popReservation), listOf(wia.validUntil))
+            .copy(admissionCutoff = admissionCutoff))
+        metrics = metrics.copy(par = metrics.par + 1)
+        return ParResult(command.issuanceId, requestUri)
+    }
+
     fun authorize(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
         requireRun(runId)
         requireAdmissionOpen()
@@ -172,11 +203,18 @@ class PidIssuanceService(
         if (transaction.state != PairState.PROOFING_PENDING) throw ProtocolFailure(FailureReason.CONFLICT)
         val requestExpiry = requireArtifactUnexpired(transaction.requestUriExpiresAt)
         if (transaction.requestUri != requestUri || transaction.clientId != clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (transaction.dpopJkt == transaction.poaDpopJkt || transaction.poaParProofDigest.isEmpty()) {
-            throw ProtocolFailure(FailureReason.CONFLICT)
+        if (transaction.grantedScope != null) {
+            // An extended grant has no proof-of-age family and therefore no PoA consent decision.
+            if (consentDecision.isNotEmpty() || requireExtendedScope(transaction) !in extendedScopes) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+        } else {
+            if (transaction.dpopJkt == transaction.poaDpopJkt || transaction.poaParProofDigest.isEmpty()) {
+                throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            transaction.poaConsentDecisionDigest = consentAuthority.verify(consentDecision, PoaConsentExpectation(
+                runId, requestUri, clientId, transaction.dpopJkt, transaction.poaDpopJkt, transaction.poaParProofDigest))
         }
-        transaction.poaConsentDecisionDigest = consentAuthority.verify(consentDecision, PoaConsentExpectation(
-            runId, requestUri, clientId, transaction.dpopJkt, transaction.poaDpopJkt, transaction.poaParProofDigest))
         transaction.authorizationCode = randomB64(32)
         transaction.authorizationCodeExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS)
         transaction.authorizationCodeCommitment = authorizationCodeCommitment(transaction, transaction.authorizationCode!!)
@@ -232,6 +270,12 @@ class PidIssuanceService(
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
         val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
         val dpopReservation = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.dpopJkt, null, store::replaySeen)
+        if (transaction.grantedScope != null) {
+            if (command.poaDpopProof.isNotEmpty() || requireExtendedScope(transaction) !in extendedScopes) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            return TokenAdmission(transaction, listOf(popReservation, dpopReservation), wia.validUntil, clock.instant())
+        }
         if (transaction.poaParProofDigest.isEmpty()) throw ProtocolFailure(FailureReason.CONFLICT)
         val poaDpopReservation = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, transaction.dpopJkt,
             transaction.poaDpopJkt, transaction.runId, transaction.clientId).reservation
@@ -248,6 +292,7 @@ class PidIssuanceService(
         val transaction = admission.transaction
         val codeExpiry = requireArtifactUnexpired(transaction.authorizationCodeExpiresAt)
         validateRecord(sourceDecision.record)
+        if (transaction.grantedScope != null) return issueExtendedToken(admission, sourceDecision, codeExpiry, matchingValidUntil)
         val ageOver18 = deriveAgeOver18(sourceDecision.record, admission.admittedAt)
         if ((sourceDecision.predecessorPairReference == null) != (sourceDecision.reissuanceKind == ReissuanceKind.INITIAL)) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -303,19 +348,72 @@ class PidIssuanceService(
         return TokenResult(token, expiry, refreshToken)
     }
 
+    /**
+     * B-C2: mints the DPoP-bound extended access token redeemed at the attestation provider's
+     * `/mdl-credential` or `/ehic-credential`. It is a compact JWS under the PoA access-token key with
+     * the claim set the attestation provider verifies exactly (`sub` distinguishes it from a PoA token,
+     * whose claim set has no subject). The PID saga never stores it as its access token, so every PID
+     * credential, batch and activation endpoint refuses it, and no identity record is retained.
+     */
+    private fun issueExtendedToken(
+        admission: TokenAdmission,
+        sourceDecision: CanonicalPidDecision,
+        codeExpiry: Instant,
+        matchingValidUntil: Instant?,
+    ): TokenResult {
+        val transaction = admission.transaction
+        val scope = requireExtendedScope(transaction)
+        val now = clock.instant()
+        val expiresAt = minOf(now.plusSeconds(EXTENDED_ACCESS_TOKEN_TTL_SECONDS), teardownAt).truncatedTo(ChronoUnit.SECONDS)
+        if (!now.isBefore(expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val subject = sourceDecision.record.sourceId
+        if (subject.isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val payload = JSON.createObjectNode().set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
+            .set("cnf", JSON.createObjectNode().put("jkt", transaction.dpopJkt))
+            .put("epoch_id", EXTENDED_ACCESS_TOKEN_EPOCH).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
+            .put("iss", CanonicalPidProfile.authorizationServerIssuer).put("jti", randomB64(16))
+            .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", transaction.runId)
+            .put("scope", scope.wire).put("sub", subject)
+        if (payload.propertyNames().toSet() != EXTENDED_ACCESS_TOKEN_CLAIMS) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val header = JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, poaTokenKey.public))
+            .put("typ", CanonicalPidProfile.poaAccessTokenType)
+        val token = Jose.sign(header, payload, poaTokenKey, CanonicalPidProfile.poaAccessTokenKeyId)
+        // The grant is consumed: the saga becomes terminal with no PID access token, record or PoA family.
+        transaction.state = PairState.CANCELLED
+        transaction.authorizationCode = null
+        transaction.authorizationCodeExpiresAt = null
+        transaction.authorizationCodeCommitment = null
+        val premises = commitPremises(admission.replayReservations,
+            listOfNotNull(admission.wiaValidUntil, sourceDecision.record.validUntil, matchingValidUntil, teardownAt))
+        val boundedPremises = if (codeExpiry <= checkNotNull(premises.validUntil)) {
+            premises.copy(validUntil = codeExpiry, expiryOutcome = PersistenceOutcome.ARTIFACT_EXPIRED)
+        } else premises
+        store.save(transaction, premises = boundedPremises)
+        metrics = metrics.copy(token = metrics.token + 1)
+        return TokenResult(token, expiresAt, "", scope.wire, java.time.Duration.between(now, expiresAt).seconds)
+    }
+
+    /** PID credential endpoints only ever resolve canonical PID-pair sagas; an extended grant is refused. */
+    private fun pidAccessTokenSaga(accessToken: String): Transaction? =
+        store.findByAccessToken(accessToken)?.takeIf { it.grantedScope == null }
+
+    private fun requireExtendedScope(transaction: Transaction): ExtendedCredentialScope =
+        transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
+
     @Synchronized fun nonce(runId: String, sourceIp: String? = null): NonceResult {
         requireRun(runId)
         requireAdmissionOpen()
         val nonce = randomB64(32)
         val expiry = clock.instant().plusSeconds(300)
-        store.createNonce(NonceState(nonce, expiry, sourceIp = sourceIp), admissionCutoff)
+        store.createNonce(NonceState(nonce, expiry, sourceIp = normalizedNonceSource(sourceIp)), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
         return NonceResult(nonce, expiry)
     }
 
     @Synchronized fun credential(command: CredentialCommand): IssuedCredential {
         requireAdmissionOpen()
-        val transaction = store.findByAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val transaction = pidAccessTokenSaga(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (transaction.state != PairState.READY_TO_ISSUE) throw ProtocolFailure(FailureReason.PENDING)
         val dpopReservation = authenticateCredentialCaller(transaction, command.endpoint, "POST", command.accessToken, command.dpop)
         val issued = try {
@@ -604,7 +702,7 @@ class PidIssuanceService(
         dpop: String,
         reason: FailureReason,
     ): Nothing {
-        val transaction = store.findByAccessToken(accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val transaction = pidAccessTokenSaga(accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         authenticateCredentialCaller(transaction, endpoint, method, accessToken, dpop)
         store.rejectPartial(transaction)
         runId?.let(::requireRun)
@@ -862,7 +960,7 @@ class PidIssuanceService(
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         }
         val now = clock.instant()
-        val transaction = store.findByAccessToken(command.accessToken)
+        val transaction = pidAccessTokenSaga(command.accessToken)
             ?: throw ProtocolFailure(FailureReason.WRONG_ATH)
         if (!now.isBefore(transaction.accessTokenExpiresAt)) {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
@@ -882,8 +980,16 @@ class PidIssuanceService(
         }
         if (command.clientAttestation != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val wia = certificateVerifier.verifyWia(command.clientAttestation, command.runId)
-        if (transaction.state !in setOf(PairState.READY_TO_ISSUE, PairState.ACTIVE)) {
-            throw ProtocolFailure(FailureReason.PENDING)
+        // M5: batch instances extend an already activated pair only. READY_TO_ISSUE has not yet passed the
+        // atomic pair-activation step (both formats issued and status reserved), so it must not mint batches.
+        if (transaction.state != PairState.ACTIVE) {
+            throw ProtocolFailure(
+                if (transaction.state == PairState.REJECTED || transaction.state == PairState.REVOKED) {
+                    FailureReason.CONFLICT
+                } else {
+                    FailureReason.PENDING
+                },
+            )
         }
         // H-3: Block batch issuance for SUSPENDED or INVALID PID pairs and enforce bounded per-format quota.
         if (transaction.pairStatus != PairStatus.VALID) {
@@ -927,7 +1033,7 @@ class PidIssuanceService(
             if (!clock.instant().isBefore(freshTokenExpiresAt)) {
                 throw ProtocolFailure(FailureReason.WRONG_ATH)
             }
-            if (freshTx.state !in setOf(PairState.READY_TO_ISSUE, PairState.ACTIVE)) {
+            if (freshTx.state != PairState.ACTIVE) {
                 throw ProtocolFailure(
                     if (freshTx.state == PairState.REJECTED || freshTx.state == PairState.REVOKED) {
                         FailureReason.CONFLICT
@@ -998,6 +1104,7 @@ class PidIssuanceService(
 
     fun activationEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-pair-activation"
     fun batchCredentialEndpoint(runId: String): String = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-batch-credential"
+    fun batchMaxSize(): Int = batchEngine.policy.maxBatchSize
     fun credentialEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.credentialEndpointTemplate, runId)
     fun nonceEndpoint(runId: String): String = CanonicalPidProfile.endpoint(CanonicalPidProfile.nonceEndpointTemplate, runId)
     fun oauthEndpoint(runId: String, leaf: String): String = when (leaf) {
@@ -1040,6 +1147,13 @@ class PidIssuanceService(
     }
 
     private fun authorizationCodeCommitment(transaction: Transaction, authorizationCode: String): String {
+        transaction.grantedScope?.let { scope ->
+            return sha256Hex(Jcs.encode(JSON.createObjectNode()
+                .put("authorization_code", authorizationCode)
+                .put("extended_scope", scope)
+                .put("ordinary_transaction_dpop_jkt", transaction.dpopJkt)
+                .put("request_uri", transaction.requestUri)))
+        }
         val commitment = JSON.createObjectNode()
             .put("authorization_code", authorizationCode)
             .put("ordinary_transaction_dpop_jkt", transaction.dpopJkt)

@@ -46,7 +46,15 @@ class CanonicalPidRecord(
     val matchResult: String,
     claims: Map<String, Any>,
     provenance: Map<String, Map<String, String>>,
+    /**
+     * Credential validity (the SD-JWT `exp` upper bound), deliberately distinct from [validUntil]: [validUntil]
+     * is the source decision's freshness window that bounds the issuance transaction premises (minutes for a
+     * live eAuth/RegiX decision), whereas this bounds how long the issued credential itself is valid. Defaults
+     * to [validUntil] for sources whose decision and credential validity coincide.
+     */
+    credentialValidUntil: Instant? = null,
 ) {
+    val credentialValidUntil: Instant = credentialValidUntil ?: validUntil
     private val claimValues = copyClaims(claims)
     private val provenanceValues = provenance.mapValues { (_, value) -> value.toMap() }.toMap()
     val claims: Map<String, Any> get() = copyClaims(claimValues)
@@ -82,7 +90,14 @@ data class PairView(
 )
 
 data class NonceResult(val nonce: String, val expiresAt: Instant)
-data class TokenResult(val accessToken: String, val expiresAt: Instant, val refreshToken: String = "")
+data class TokenResult(
+    val accessToken: String,
+    val expiresAt: Instant,
+    val refreshToken: String = "",
+    /** B-C2: the granted extended scope; null for the canonical PID pair token. */
+    val scope: String? = null,
+    val expiresInSeconds: Long = 900,
+)
 data class ActivationResult(val receipt: String, val activatedAt: Instant, val expiresAt: Instant, val idempotent: Boolean)
 
 class ExactBytes(bytes: ByteArray) {

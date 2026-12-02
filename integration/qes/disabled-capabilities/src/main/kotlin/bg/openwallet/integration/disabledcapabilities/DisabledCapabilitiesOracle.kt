@@ -13,104 +13,337 @@ internal fun prove(condition: Boolean, message: String) {
     if (!condition) throw ProofFailure(message)
 }
 
-/** Mirrors final-review's comment-stripping code(path) helper while preserving string literals. */
-internal fun code(path: Path): String = code(Files.readString(path))
+/** The source language whose literal and comment grammar [code] applies. */
+internal enum class SourceLanguage { KOTLIN, JAVA, GROOVY, SWIFT }
 
-internal fun code(source: String): String {
+internal fun languageOf(fileName: String): SourceLanguage = when {
+    fileName.endsWith(".java") -> SourceLanguage.JAVA
+    fileName.endsWith(".swift") -> SourceLanguage.SWIFT
+    fileName.endsWith(".groovy") || fileName.endsWith(".gradle") -> SourceLanguage.GROOVY
+    else -> SourceLanguage.KOTLIN
+}
+
+/** Mirrors final-review's comment-stripping code(path) helper while preserving string literals. */
+internal fun code(path: Path): String = code(Files.readString(path), languageOf(path.fileName.toString()))
+
+/**
+ * Strips comments while preserving string literals, using the literal and
+ * comment grammar of [language]:
+ *
+ * - KOTLIN: nested block comments, `${ }` templates in `"` and `"""`, and
+ *   multi-dollar literals (`$$"..."`), where a template opens only after at
+ *   least as many `$` as the literal's prefix.
+ * - JAVA: unicode escapes are decoded first (as javac does); block comments
+ *   do not nest; no templates.
+ * - GROOVY: block comments do not nest; single-quoted and triple-single-quoted
+ *   strings have no templates, while `"..."`/`"""..."""` carry `${ }` templates.
+ * - SWIFT: nested block comments, `\( )` interpolation and `#"..."#` raw
+ *   literals (interpolated by `\#( )`).
+ *
+ * A template or interpolation expression is lexed as nested code with its
+ * own bracket depth, so a literal or comment opener inside it can never
+ * desynchronise the lexer and swallow real code. With [maskStrings] each
+ * literal content character becomes a space (newlines kept), so offsets stay
+ * aligned with the unmasked result while code inside templates is kept.
+ */
+internal fun code(
+    source: String,
+    language: SourceLanguage = SourceLanguage.KOTLIN,
+    maskStrings: Boolean = false,
+): String {
+    val decoded = if (language == SourceLanguage.JAVA) decodeUnicodeEscapes(source) else source
+    val input = normalizeLineEndings(decoded)
+    val out = StringBuilder(input.length)
+    CommentLexer(input, language, out, maskStrings).lexCode(0, closer = null)
+    return out.toString()
+}
+
+/**
+ * Normalises CRLF to LF and refuses any remaining bare carriage return. The
+ * lexer ends `//` comments and single-line literals only at `\n`, while
+ * javac/kotlinc also end a line at a lone `\r`; a bare `\r` would let real
+ * code hide inside what the lexer reads as a comment.
+ */
+internal fun normalizeLineEndings(source: String): String {
+    val normalized = source.replace("\r\n", "\n")
+    prove('\r' !in normalized, "SOURCE_BARE_CARRIAGE_RETURN")
+    return normalized
+}
+
+/** Decodes backslash-u escapes (one or more `u`, four hex digits) that are not themselves escaped. */
+internal fun decodeUnicodeEscapes(source: String): String {
     val out = StringBuilder(source.length)
     var i = 0
     val n = source.length
     while (i < n) {
-        val c = source[i]
-        if (c == '"' && i + 2 < n && source[i + 1] == '"' && source[i + 2] == '"') {
-            out.append("\"\"\"")
-            i += 3
-            while (i < n) {
-                if (source[i] == '"' && i + 2 < n && source[i + 1] == '"' && source[i + 2] == '"') {
-                    var runEnd = i + 3
-                    while (runEnd < n && source[runEnd] == '"') runEnd++
-                    out.append(source, i, runEnd)
-                    i = runEnd
-                    break
-                }
-                out.append(source[i])
-                i++
-            }
-            continue
-        }
-        if (c == '"') {
-            out.append(c)
+        if (source[i] != '\\') {
+            out.append(source[i])
             i++
-            while (i < n) {
-                val ch = source[i]
-                out.append(ch)
+            continue
+        }
+        var k = i
+        while (k < n && source[k] == '\\') k++
+        val backslashes = k - i
+        // Escaped pairs are copied verbatim; only an odd trailing backslash may start an escape.
+        repeat(backslashes - backslashes % 2) { out.append('\\') }
+        i += backslashes - backslashes % 2
+        if (backslashes % 2 == 1) {
+            var j = i + 1
+            while (j < n && source[j] == 'u') j++
+            val hex = if (j > i + 1 && j + 4 <= n) source.substring(j, j + 4) else ""
+            if (hex.length == 4 && hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
+                out.append(hex.toInt(16).toChar())
+                i = j + 4
+            } else {
+                out.append('\\')
                 i++
-                if (ch == '\\' && i < n) {
-                    out.append(source[i])
-                    i++
-                } else if (ch == '"' || ch == '\n') {
-                    break
-                }
             }
-            continue
         }
-        if (c == '\'') {
-            out.append(c)
-            i++
-            while (i < n) {
-                val ch = source[i]
-                out.append(ch)
-                i++
-                if (ch == '\\' && i < n) {
-                    out.append(source[i])
-                    i++
-                } else if (ch == '\'' || ch == '\n') {
-                    break
-                }
-            }
-            continue
-        }
-        if (c == '`') {
-            out.append(c)
-            i++
-            while (i < n) {
-                val ch = source[i]
-                out.append(ch)
-                i++
-                if (ch == '`') break
-            }
-            continue
-        }
-        if (c == '/' && i + 1 < n && source[i + 1] == '/') {
-            i += 2
-            while (i < n && source[i] != '\n') i++
-            continue
-        }
-        if (c == '/' && i + 1 < n && source[i + 1] == '*') {
-            out.append(' ')
-            i += 2
-            var depth = 1
-            while (i < n && depth > 0) {
-                if (source[i] == '/' && i + 1 < n && source[i + 1] == '*') {
-                    depth++
-                    i += 2
-                } else if (source[i] == '*' && i + 1 < n && source[i + 1] == '/') {
-                    depth--
-                    i += 2
-                } else {
-                    if (source[i] == '\n') out.append('\n')
-                    i++
-                }
-            }
-            continue
-        }
-        out.append(c)
-        i++
     }
     return out.toString()
 }
 
-internal fun stripTomlComments(source: String): String {
+private class CommentLexer(
+    private val s: String,
+    private val language: SourceLanguage,
+    private val out: StringBuilder,
+    private val maskStrings: Boolean,
+) {
+    private val n = s.length
+    private val nestedComments = language == SourceLanguage.KOTLIN || language == SourceLanguage.SWIFT
+    private val dollarTemplates = language == SourceLanguage.KOTLIN || language == SourceLanguage.GROOVY
+
+    private fun at(i: Int, text: String) = s.startsWith(text, i)
+
+    private fun literal(ch: Char) {
+        out.append(if (maskStrings && ch != '\n') ' ' else ch)
+    }
+
+    /** Lexes code from [start]; with a [closer], returns the index just after the unmatched closer. */
+    fun lexCode(start: Int, closer: Char?): Int {
+        val opener = when (closer) {
+            '}' -> '{'
+            ')' -> '('
+            else -> null
+        }
+        var i = start
+        var depth = 0
+        while (i < n) {
+            val c = s[i]
+            if (language == SourceLanguage.KOTLIN && c == '$') {
+                var run = i
+                while (run < n && s[run] == '$') run++
+                if (run < n && s[run] == '"') {
+                    out.append(s, i, run)
+                    i = lexDoubleQuoted(run, run - i)
+                    continue
+                }
+            }
+            if (language == SourceLanguage.SWIFT && c == '#') {
+                var run = i
+                while (run < n && s[run] == '#') run++
+                if (run < n && s[run] == '"') {
+                    i = lexSwiftRaw(i, run - i)
+                    continue
+                }
+            }
+            if (c == '"') {
+                i = lexDoubleQuoted(i, 1)
+                continue
+            }
+            if (c == '\'' && language != SourceLanguage.SWIFT) {
+                i = lexSingleQuoted(i)
+                continue
+            }
+            if (c == '`' && (language == SourceLanguage.KOTLIN || language == SourceLanguage.SWIFT)) {
+                out.append(c)
+                i++
+                while (i < n) {
+                    val ch = s[i]
+                    out.append(ch)
+                    i++
+                    if (ch == '`' || ch == '\n') break
+                }
+                continue
+            }
+            if (at(i, "//")) {
+                i += 2
+                while (i < n && s[i] != '\n') i++
+                continue
+            }
+            if (at(i, "/*")) {
+                out.append(' ')
+                i += 2
+                var commentDepth = 1
+                while (i < n && commentDepth > 0) {
+                    if (nestedComments && at(i, "/*")) {
+                        commentDepth++
+                        i += 2
+                    } else if (at(i, "*/")) {
+                        commentDepth--
+                        i += 2
+                    } else {
+                        if (s[i] == '\n') out.append('\n')
+                        i++
+                    }
+                }
+                continue
+            }
+            if (closer != null) {
+                if (c == opener) {
+                    depth++
+                } else if (c == closer) {
+                    if (depth == 0) {
+                        out.append(c)
+                        return i + 1
+                    }
+                    depth--
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return i
+    }
+
+    /** Lexes `"..."` or `"""..."""` at [start]; [dollars] is the Kotlin multi-dollar prefix length. */
+    private fun lexDoubleQuoted(start: Int, dollars: Int): Int {
+        val triple = at(start, "\"\"\"")
+        val escapes = !(triple && language == SourceLanguage.KOTLIN)
+        var i = start + if (triple) 3 else 1
+        out.append(if (triple) "\"\"\"" else "\"")
+        while (i < n) {
+            val ch = s[i]
+            if (triple && at(i, "\"\"\"")) {
+                var runEnd = i + 3
+                if (language == SourceLanguage.KOTLIN) while (runEnd < n && s[runEnd] == '"') runEnd++
+                for (k in i until runEnd - 3) literal(s[k])
+                out.append("\"\"\"")
+                return runEnd
+            }
+            if (!triple && (ch == '"' || ch == '\n')) {
+                out.append(ch)
+                return i + 1
+            }
+            if (language == SourceLanguage.SWIFT && ch == '\\' && i + 1 < n && s[i + 1] == '(') {
+                out.append("\\(")
+                i = lexCode(i + 2, closer = ')')
+                continue
+            }
+            if (escapes && ch == '\\' && i + 1 < n) {
+                literal(ch)
+                literal(s[i + 1])
+                i += 2
+                continue
+            }
+            if (dollarTemplates && ch == '$') {
+                var run = i
+                while (run < n && s[run] == '$') run++
+                if (run - i >= dollars && run < n && s[run] == '{') {
+                    out.append(s, i, run).append('{')
+                    i = lexCode(run + 1, closer = '}')
+                    continue
+                }
+                for (k in i until run) literal(s[k])
+                i = run
+                continue
+            }
+            literal(ch)
+            i++
+        }
+        return i
+    }
+
+    /** A Kotlin/Java char literal, or a Groovy single- or triple-single-quoted string (no templates). */
+    private fun lexSingleQuoted(start: Int): Int {
+        val triple = language == SourceLanguage.GROOVY && at(start, "'''")
+        val quote = if (triple) "'''" else "'"
+        out.append(quote)
+        var i = start + quote.length
+        while (i < n) {
+            val ch = s[i]
+            if (at(i, quote)) {
+                out.append(quote)
+                return i + quote.length
+            }
+            if (!triple && ch == '\n') {
+                out.append(ch)
+                return i + 1
+            }
+            if (ch == '\\' && i + 1 < n) {
+                literal(ch)
+                literal(s[i + 1])
+                i += 2
+                continue
+            }
+            literal(ch)
+            i++
+        }
+        return i
+    }
+
+    /** A Swift raw literal with [hashes] delimiters, interpolated by a backslash, the hashes and `(`. */
+    private fun lexSwiftRaw(start: Int, hashes: Int): Int {
+        val delimiter = "#".repeat(hashes)
+        var i = start + hashes
+        val triple = at(i, "\"\"\"")
+        val quote = if (triple) "\"\"\"" else "\""
+        out.append(delimiter).append(quote)
+        i += quote.length
+        val terminator = quote + delimiter
+        val interpolation = "\\" + delimiter + "("
+        while (i < n) {
+            if (at(i, terminator)) {
+                out.append(terminator)
+                return i + terminator.length
+            }
+            if (!triple && s[i] == '\n') {
+                out.append('\n')
+                return i + 1
+            }
+            if (at(i, interpolation)) {
+                out.append(interpolation)
+                i = lexCode(i + interpolation.length, closer = ')')
+                continue
+            }
+            literal(s[i])
+            i++
+        }
+        return i
+    }
+}
+
+/**
+ * Normalises Kotlin/Java qualified names for absence scanning: removes
+ * backticks around plain identifiers and whitespace (including newlines and
+ * stripped block comments) on either side of a `.`, so a backticked segment,
+ * a segment continued on the next line, or a segment separated by an empty
+ * block comment all read as one dotted name. Call on [code] output.
+ */
+internal fun normalizeQualifiedNames(stripped: String): String =
+    stripped
+        .replace(Regex("`([A-Za-z_][A-Za-z0-9_]*)`"), "$1")
+        .replace(Regex("\\s*\\.\\s*(?=[A-Za-z_*])"), ".")
+
+/**
+ * Folds adjacent string-literal concatenation (`":adp-" + "qtsp"`) and
+ * constant string templates (`"${":adp-"}qtsp"`) so a split literal cannot
+ * hide a forbidden Gradle project path or coordinate.
+ */
+internal fun foldStringConcatenation(stripped: String): String {
+    var folded = stripped
+    while (true) {
+        val next = folded
+            .replace(Regex("\\$\\{\\s*\"([^\"\\\\$]*)\"\\s*\\}"), "$1")
+            .replace(Regex("\\$\\{\\s*'([^'\\\\$]*)'\\s*\\}"), "$1")
+            .replace(Regex("([\"'])\\s*\\+\\s*\\n?\\s*([\"'])"), "")
+        if (next == folded) return folded
+        folded = next
+    }
+}
+
+internal fun stripTomlComments(raw: String): String {
+    val source = normalizeLineEndings(raw)
     val out = StringBuilder(source.length)
     var i = 0
     val n = source.length
@@ -491,136 +724,282 @@ internal object DisabledCapabilitiesOracle {
         "apps/verifier/android/settings.gradle.kts",
     )
 
-    fun settingsIncludes(source: String): Set<String> =
-        extractSettingsCallStringArgs(code(source), "include").toSet()
+    /** The two root-settings statements that admit :adp-qtsp (FULL only); every other qtsp mention is refused. */
+    private val admittedQtspSettingsLines = setOf(
+        "include(\":adp-qtsp\")",
+        "project(\":adp-qtsp\").projectDir = file(\"adapters/qtsp\")",
+    )
 
-    fun settingsIncludeBuilds(source: String): Set<String> =
-        extractSettingsCallStringArgs(code(source), "includeBuild").toSet()
+    private data class SettingsCalls(
+        val includes: List<String>,
+        val includeBuilds: List<String>,
+        val projectDirs: List<Pair<String, String>>,
+        val violations: List<String>,
+    )
 
-    private fun extractSettingsCallStringArgs(stripped: String, functionName: String): List<String> {
-        val args = mutableListOf<String>()
-        var i = 0
-        val n = stripped.length
-        while (i < n) {
-            val c = stripped[i]
-            if (c == '"' && i + 2 < n && stripped[i + 1] == '"' && stripped[i + 2] == '"') {
-                i += 3
-                while (i < n) {
-                    if (stripped[i] == '"' && i + 2 < n && stripped[i + 1] == '"' && stripped[i + 2] == '"') {
-                        i += 3
-                        while (i < n && stripped[i] == '"') i++
-                        break
-                    }
-                    i++
-                }
-                continue
-            }
-            if (c == '"' || c == '\'') {
-                val quote = c
-                i++
-                while (i < n) {
-                    val ch = stripped[i++]
-                    if (ch == '\\' && i < n) {
-                        i++
-                    } else if (ch == quote || ch == '\n') {
-                        break
-                    }
-                }
-                continue
-            }
-            if (c.isLetter() || c == '_') {
-                val start = i
-                while (i < n && (stripped[i].isLetterOrDigit() || stripped[i] == '_')) i++
-                val token = stripped.substring(start, i)
-                if (token == functionName) {
-                    var prev = start - 1
-                    while (prev >= 0 && stripped[prev].isWhitespace()) prev--
-                    if (prev >= 0 && stripped[prev] == '.') {
-                        var receiverEnd = prev - 1
-                        while (receiverEnd >= 0 && stripped[receiverEnd].isWhitespace()) receiverEnd--
-                        var receiverStart = receiverEnd
-                        while (receiverStart >= 0 && (stripped[receiverStart].isLetterOrDigit() || stripped[receiverStart] == '_')) {
-                            receiverStart--
-                        }
-                        val receiver = if (receiverEnd >= 0 && receiverStart < receiverEnd) {
-                            stripped.substring(receiverStart + 1, receiverEnd + 1)
-                        } else {
-                            ""
-                        }
-                        if (receiver != "settings" && receiver != "this") continue
-                    }
-                    var j = i
-                    while (j < n && stripped[j].isWhitespace()) j++
-                    if (j < n && stripped[j] == '(') {
-                        j++
-                        var depth = 1
-                        while (j < n && depth > 0) {
-                            val ch = stripped[j]
-                            if (ch == '"' || ch == '\'') {
-                                val quote = ch
-                                j++
-                                val lit = StringBuilder()
-                                while (j < n) {
-                                    val sc = stripped[j++]
-                                    if (sc == '\\' && j < n) {
-                                        lit.append(stripped[j++])
-                                    } else if (sc == quote || sc == '\n') {
-                                        break
-                                    } else {
-                                        lit.append(sc)
-                                    }
-                                }
-                                args += lit.toString()
-                            } else {
-                                if (ch == '(') depth++
-                                else if (ch == ')') depth--
-                                j++
-                            }
-                        }
-                        i = j
-                    } else if (j < n && (stripped[j] == '"' || stripped[j] == '\'')) {
-                        while (j < n) {
-                            val ch = stripped[j]
-                            if (ch == '"' || ch == '\'') {
-                                val quote = ch
-                                j++
-                                val lit = StringBuilder()
-                                while (j < n) {
-                                    val sc = stripped[j++]
-                                    if (sc == '\\' && j < n) {
-                                        lit.append(stripped[j++])
-                                    } else if (sc == quote || sc == '\n') {
-                                        break
-                                    } else {
-                                        lit.append(sc)
-                                    }
-                                }
-                                args += lit.toString()
-                                while (j < n && (stripped[j] == ' ' || stripped[j] == '\t')) j++
-                                if (j < n && stripped[j] == ',') {
-                                    j++
-                                    while (j < n && stripped[j].isWhitespace()) j++
-                                } else {
-                                    break
-                                }
-                            } else {
-                                break
-                            }
-                        }
-                        i = j
-                    }
-                }
-                continue
-            }
-            i++
+    private val settingsCallNames = setOf("include", "includeBuild", "includeFlat")
+    private val settingsForbiddenTokens = setOf(
+        "setProjectDir", "buildFileName", "apply", "plugins", "javaClass", "getMethod", "getDeclaredMethod",
+        "forName", "loadClass", "invokeMethod", "GroovyShell", "ScriptEngineManager", "evaluate",
+        "methodMissing", "propertyMissing", "settingsEvaluated", "beforeSettings",
+        "setName", "withGroovyBuilder", "methods", "invoke", "findProject",
+    )
+
+    /**
+     * The closed identifier vocabulary of every settings script in this
+     * repository (root, build-logic, the two standalone Android builds and the
+     * Android probe). Any other identifier, including every reflective,
+     * dynamic-dispatch or scope-function name not listed here, is refused; a
+     * new settings construct must extend this list in a reviewed change.
+     */
+    private val settingsVocabulary = setOf(
+        "ArrayDeque", "DependencyVerificationMode", "FAIL_ON_PROJECT_REPOS", "File", "GradleException",
+        "ProjectDescriptor", "RepositoriesMode", "STRICT", "String", "add", "addAll", "api", "artifact",
+        "artifacts", "buildFile", "buildSet", "candidate", "canonicalFile", "canonicalRepositoryRoot", "check",
+        "children", "create", "dependencyResolutionManagement", "dependencyVerificationMode", "descriptor",
+        "directory", "else", "exception", "file", "files", "filter", "firstPartyGradleProjectDirectories",
+        "flatMap", "forEach", "from", "google", "gradle", "gradleMetadata", "if", "import", "in", "include",
+        "includeBuild", "initialization", "invariantSeparatorsPath", "isDirectory", "isEmpty", "isFile",
+        "isNotEmpty", "it", "java", "joinToString", "length", "let", "listOf", "map", "mapNotNull", "maven",
+        "mavenCentral", "mavenPom", "metadataSources", "minBy", "mutableListOf", "name", "nameCount", "onEnter",
+        "onFail", "org", "parentFile", "path", "pendingProjectDescriptors", "pluginManagement", "project",
+        "projectDir", "projectDirectory", "provisioned", "registeredGradleProjectDirectories",
+        "registeredProjectDescriptors", "relativeProjectPath", "relativeTo", "removeFirst", "repeat",
+        "repositories", "repositoriesMode", "repositoryRoot", "repositoryRoots", "resolve", "rootDir",
+        "rootProject", "segment", "set", "setOf", "sorted", "sourceRoot", "startParameter", "startsWith",
+        "takeIf", "throw", "toList", "toPath", "toSet", "unregisteredGradleProjectDirectories", "uri", "url",
+        "util", "val", "var", "verification", "versionCatalogs", "walkTopDown", "while",
+    )
+
+    /** The only callable references the root settings script uses; `::class` and every other `::` are refused. */
+    private val settingsCallableReferences = setOf("repositoryRoot::resolve", "File::isDirectory", "String::length")
+
+    /** Names a settings script may not rebind with a `val`/`var` or a lambda parameter. */
+    private val settingsReservedNames = setOf(
+        "rootProject", "project", "include", "includeBuild", "includeFlat", "maven", "repositories", "name",
+        "projectDir", "file", "settings", "it",
+    )
+    private val settingsLiteral = "\"[^\"\\\\$\\n]*\""
+    private val settingsRootNameStatement =
+        Regex("^\\s*rootProject\\.name\\s*=\\s*$settingsLiteral\\s*;?\\s*$")
+    private val settingsProjectNameStatement =
+        Regex("^\\s*project\\(\\s*$settingsLiteral\\s*\\)\\.name\\s*=\\s*$settingsLiteral\\s*;?\\s*$")
+    private val settingsRepositoryNameStatement = Regex("^\\s*name\\s*=\\s*$settingsLiteral\\s*;?\\s*$")
+
+    /** A string or char literal directly invoked or given a block (`"include"(...)`, `"x" { }`). */
+    private val literalInvocation = Regex("[\"']\\s*[({]")
+    private val settingsProjectArg = Regex("^:?[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$")
+    private val settingsPathArg = Regex("^[A-Za-z0-9._][A-Za-z0-9._/-]*$")
+    private val settingsArgList = Regex("^\\s*\"[^\"\\\\$\\n]*\"(?:\\s*,\\s*\"[^\"\\\\$\\n]*\")*\\s*,?\\s*$")
+    private val settingsArg = Regex("\"([^\"\\\\$\\n]*)\"")
+    private val projectDirStatement = Regex(
+        "^\\s*project\\(\\s*\"([^\"\\\\$\\n]*)\"\\s*\\)\\.projectDir\\s*=\\s*file\\(\\s*\"([^\"\\\\$\\n]*)\"\\s*\\)\\s*;?\\s*$",
+    )
+    private val identifierToken = Regex("`[^`\\n]*`|(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*")
+
+    /**
+     * Positive form allowlist for a settings script. `include`, `includeBuild`
+     * and `includeFlat` must start a statement (no receiver, no `.`/`?.`/`!!.`/
+     * `::` before them, never backticked) and take only plain string literals
+     * (no template, escape or concatenation) that match the project-name or
+     * path form. A `projectDir` assignment is admitted only as
+     * `project("lit").projectDir = file("lit")`. Unicode escapes, reflective
+     * or script-loading tokens and settings plugins are refused outright, so no
+     * other construct can register or relocate a project.
+     *
+     * The script is also closed over [settingsVocabulary]: every identifier
+     * outside it (and every backticked identifier) is refused, as is every
+     * `::` other than [settingsCallableReferences], any string or char literal
+     * directly followed by `(` or `{` (dynamic invocation such as
+     * `"include"(...)`), any rebinding of a [settingsReservedNames] name, and
+     * any `name` occurrence outside [settingsNameFormAdmitted]. So no
+     * reflective, dynamic-dispatch or scope-function route can include or
+     * rename a project.
+     */
+    private fun parseSettings(source: String, language: SourceLanguage): SettingsCalls {
+        val violations = mutableListOf<String>()
+        if (source.contains("\\u")) violations += "unicode-escape"
+        val stripped = code(source, language)
+        val masked = code(source, language, maskStrings = true)
+        check(stripped.length == masked.length) { "masked settings offsets diverged" }
+        val includes = mutableListOf<String>()
+        val includeBuilds = mutableListOf<String>()
+        val projectDirs = mutableListOf<Pair<String, String>>()
+        val unknown = sortedSetOf<String>()
+        Regex("([A-Za-z_][A-Za-z0-9_]*)?\\s*::\\s*([A-Za-z_][A-Za-z0-9_]*)?").findAll(masked).forEach { reference ->
+            val key = "${reference.groupValues[1]}::${reference.groupValues[2]}"
+            if (key !in settingsCallableReferences) violations += "callable-reference:$key"
         }
-        return args
+        literalInvocation.findAll(masked).forEach { violations += "literal-invocation@${lineOf(stripped, it.range.first).trim()}" }
+        Regex("\\b(?:val|var)\\s+([A-Za-z_][A-Za-z0-9_]*)").findAll(masked)
+            .map { it.groupValues[1] }.filter { it in settingsReservedNames }
+            .forEach { violations += "reserved-declaration:$it" }
+        Regex("\\{\\s*([A-Za-z_][A-Za-z0-9_]*(?:\\s*,\\s*[A-Za-z_][A-Za-z0-9_]*)*)\\s*->").findAll(masked)
+            .flatMap { it.groupValues[1].split(',').map(String::trim) }.filter { it in settingsReservedNames }
+            .forEach { violations += "reserved-lambda-parameter:$it" }
+        identifierToken.findAll(masked).forEach { token ->
+            val backticked = token.value.startsWith("`")
+            val name = if (backticked) token.value.trim('`').trim() else token.value
+            if (name in settingsForbiddenTokens) violations += "forbidden-token:$name"
+            if (backticked) {
+                violations += "backticked:$name"
+                return@forEach
+            }
+            if (name !in settingsVocabulary) unknown += name
+            val start = token.range.first
+            val end = token.range.last + 1
+            if (name == "name" && !settingsNameFormAdmitted(masked, stripped, start, end)) {
+                violations += "name-form:${lineOf(stripped, start).trim()}"
+            }
+            if (name in settingsCallNames) {
+                val form = settingsCallForm(masked, stripped, start, end)
+                if (form == null) {
+                    violations += "call-form:$name@${lineOf(stripped, start)}"
+                } else {
+                    val bad = form.filterNot { (if (name == "includeBuild") settingsPathArg else settingsProjectArg).matches(it) }
+                    if (bad.isNotEmpty()) violations += "argument-form:$name:$bad"
+                    if (name == "includeBuild") includeBuilds += form else includes += form
+                    if (name == "includeFlat") violations += "include-flat"
+                }
+            }
+            if (name == "projectDir") {
+                var k = end
+                while (k < masked.length && masked[k].isWhitespace()) k++
+                val assigns = k < masked.length && masked[k] == '=' && (k + 1 >= masked.length || masked[k + 1] != '=')
+                if (assigns) {
+                    val line = lineOf(stripped, start)
+                    val match = projectDirStatement.matchEntire(line)
+                    if (match == null) {
+                        violations += "projectDir-form:${line.trim()}"
+                    } else {
+                        projectDirs += match.groupValues[1] to match.groupValues[2]
+                    }
+                }
+            }
+        }
+        if (unknown.isNotEmpty()) violations += "vocabulary:$unknown"
+        return SettingsCalls(includes, includeBuilds, projectDirs, violations)
     }
 
-    fun inspectSettings(source: String, allowRootAdmittedProjects: Boolean = true) {
-        val includes = settingsIncludes(source)
-        val includeBuilds = settingsIncludeBuilds(source)
-        prove(includes.isNotEmpty() || includeBuilds.isNotEmpty(), "SETTINGS_SOURCE_UNREADABLE")
+    /**
+     * `name` may be assigned only as `rootProject.name = "lit"`,
+     * `project("lit").name = "lit"`, or `name = "lit"` directly inside a
+     * `repositories { maven { } }` block (a repository name). Any other
+     * occurrence must be a read: `<receiver>.name` followed by `.`, `==` or
+     * `!=`. Compound assignment, a call, a block, or any other receiver form
+     * is refused.
+     */
+    private fun settingsNameFormAdmitted(masked: String, stripped: String, start: Int, end: Int): Boolean {
+        var k = end
+        while (k < masked.length && (masked[k] == ' ' || masked[k] == '\t')) k++
+        val next = masked.getOrNull(k)
+        val nextAfter = masked.getOrNull(k + 1)
+        var p = start - 1
+        while (p >= 0 && masked[p].isWhitespace()) p--
+        val dotted = p >= 0 && masked[p] == '.'
+        val line = lineOf(stripped, start)
+        return when {
+            next == '=' && nextAfter != '=' ->
+                if (dotted) {
+                    settingsRootNameStatement.matches(line) || settingsProjectNameStatement.matches(line)
+                } else {
+                    settingsRepositoryNameStatement.matches(line) && insideMavenRepository(masked, start)
+                }
+            next != null && next in "+-*/%" && nextAfter == '=' -> false
+            else -> dotted && (next == '.' || (next == '=' && nextAfter == '=') || (next == '!' && nextAfter == '='))
+        }
+    }
+
+    private fun insideMavenRepository(masked: String, offset: Int): Boolean {
+        val maven = enclosingBlockBrace(masked, offset)
+        if (maven < 0 || blockOpenerName(masked, maven) != "maven") return false
+        val repositories = enclosingBlockBrace(masked, maven)
+        return repositories >= 0 && blockOpenerName(masked, repositories) == "repositories"
+    }
+
+    /** The offset of the innermost unmatched `{` before [offset], or -1. */
+    private fun enclosingBlockBrace(masked: String, offset: Int): Int {
+        var depth = 0
+        var i = offset - 1
+        while (i >= 0) {
+            when (masked[i]) {
+                '}' -> depth++
+                '{' -> if (depth == 0) return i else depth--
+            }
+            i--
+        }
+        return -1
+    }
+
+    /** The statement-initial identifier immediately before the block brace at [brace] (`maven {`), or null. */
+    private fun blockOpenerName(masked: String, brace: Int): String? {
+        var j = brace - 1
+        while (j >= 0 && (masked[j] == ' ' || masked[j] == '\t')) j--
+        val end = j + 1
+        while (j >= 0 && (masked[j].isLetterOrDigit() || masked[j] == '_')) j--
+        if (end == j + 1) return null
+        var q = j
+        while (q >= 0 && (masked[q] == ' ' || masked[q] == '\t')) q--
+        val statementInitial = q < 0 || masked[q] == '\n' || masked[q] == '{' || masked[q] == ';'
+        return if (statementInitial) masked.substring(j + 1, end) else null
+    }
+
+    private fun lineOf(text: String, offset: Int): String {
+        val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+        val lineEnd = text.indexOf('\n', offset).let { if (it < 0) text.length else it }
+        return text.substring(lineStart, lineEnd)
+    }
+
+    /** Returns the literal arguments of a statement-initial call at [start]..[end], or null when its form is refused. */
+    private fun settingsCallForm(masked: String, stripped: String, start: Int, end: Int): List<String>? {
+        var q = start - 1
+        var crossedNewline = false
+        while (q >= 0 && masked[q].isWhitespace()) {
+            if (masked[q] == '\n') crossedNewline = true
+            q--
+        }
+        val statementStart = q < 0 || masked[q] == '{' || masked[q] == ';' ||
+            (crossedNewline && masked[q] !in ".?!:=+-*/%&|<>,([@$")
+        if (!statementStart) return null
+        var open = end
+        while (open < masked.length && (masked[open] == ' ' || masked[open] == '\t')) open++
+        if (open >= masked.length || masked[open] != '(') return null
+        var depth = 0
+        var close = open
+        while (close < masked.length) {
+            if (masked[close] == '(') depth++
+            if (masked[close] == ')') {
+                depth--
+                if (depth == 0) break
+            }
+            close++
+        }
+        if (close >= masked.length) return null
+        var after = close + 1
+        while (after < masked.length && (masked[after] == ' ' || masked[after] == '\t')) after++
+        if (after < masked.length && masked[after] !in "\n;}") return null
+        val args = stripped.substring(open + 1, close)
+        if (!settingsArgList.matches(args)) return null
+        return settingsArg.findAll(args).map { it.groupValues[1] }.toList()
+    }
+
+    fun settingsIncludes(source: String): Set<String> = parseSettings(source, SourceLanguage.KOTLIN).includes.toSet()
+
+    fun settingsIncludeBuilds(source: String): Set<String> =
+        parseSettings(source, SourceLanguage.KOTLIN).includeBuilds.toSet()
+
+    fun inspectSettings(
+        source: String,
+        allowRootAdmittedProjects: Boolean = true,
+        requireProjects: Boolean = true,
+        language: SourceLanguage = SourceLanguage.KOTLIN,
+    ) {
+        val calls = parseSettings(source, language)
+        prove(calls.violations.isEmpty(), "SETTINGS_FORM_REJECTED actual=${calls.violations}")
+        val includes = calls.includes.toSet()
+        val includeBuilds = calls.includeBuilds.toSet()
+        prove(!requireProjects || includes.isNotEmpty() || includeBuilds.isNotEmpty(), "SETTINGS_SOURCE_UNREADABLE")
+        val admitQtsp = allowRootAdmittedProjects && selected == SelectedProfile.SYNTHETIC_FULL_V1
         val allowed = if (allowRootAdmittedProjects) allowedSettingsProjects else emptySet()
         val disabled = includes.filter { project ->
             project !in allowed &&
@@ -630,50 +1009,264 @@ internal object DisabledCapabilitiesOracle {
         val disabledBuilds = includeBuilds.filter { target ->
             target in forbiddenSettingsProjects ||
                 disabledSettingsRoute.containsMatchIn(target) ||
-                target.contains("adapters/qtsp", ignoreCase = true)
+                target.contains("qtsp", ignoreCase = true)
         }
         prove(disabledBuilds.isEmpty(), "DISABLED_SETTINGS_INCLUDE_BUILD_PRESENT actual=${disabledBuilds.sorted()}")
-    }
-
-    fun inspectAllSettings(repositoryRoot: Path) {
-        inspectSettings(Files.readString(repositoryRoot.resolve("settings.gradle.kts")), allowRootAdmittedProjects = true)
-        standaloneSettingsPaths.forEach { relative ->
-            val path = repositoryRoot.resolve(relative)
-            prove(Files.isRegularFile(path), "STANDALONE_SETTINGS_MISSING $relative")
-            inspectSettings(Files.readString(path), allowRootAdmittedProjects = false)
+        val relocated = calls.projectDirs.filter { (project, dir) ->
+            val touchesQtsp = project.contains("qtsp", ignoreCase = true) || dir.contains("qtsp", ignoreCase = true)
+            touchesQtsp && !(admitQtsp && project == ":adp-qtsp" && dir == "adapters/qtsp")
         }
+        prove(relocated.isEmpty(), "DISABLED_SETTINGS_PROJECT_DIR_PRESENT actual=$relocated")
+        val renamed = Regex("\\bname\\s*=\\s*\"([^\"]*)\"").findAll(code(source, language))
+            .map { it.groupValues[1] }
+            .filter { value ->
+                value in forbiddenSettingsProjects || ":$value" in forbiddenSettingsProjects ||
+                    disabledSettingsRoute.containsMatchIn(value)
+            }.toList()
+        prove(renamed.isEmpty(), "DISABLED_SETTINGS_PROJECT_RENAME_PRESENT actual=$renamed")
+        val admittedLines = if (admitQtsp) admittedQtspSettingsLines else emptySet()
+        val stray = foldStringConcatenation(normalizeQualifiedNames(code(source, language))).lines()
+            .map(String::trim)
+            .filter { it !in admittedLines && it.contains("qtsp", ignoreCase = true) }
+        prove(stray.isEmpty(), "SETTINGS_QTSP_REFERENCE_OUTSIDE_ADMITTED_PROJECT actual=$stray")
     }
 
-    fun inspectQtspBuildFile(buildSource: String) {
-        val stripped = code(buildSource)
-        val appliesApplication =
-            Regex("""plugins\s*\{[^}]*\bapplication\b""", RegexOption.DOT_MATCHES_ALL).containsMatchIn(stripped) ||
-                Regex("""\bid\s*\(\s*["'](org\.gradle\.)?application["']\s*\)""").containsMatchIn(stripped) ||
-                Regex("""\bapply\s*\(\s*plugin\s*=\s*["'](org\.gradle\.)?application["']\s*\)""").containsMatchIn(stripped) ||
-                Regex("""^\s*application\s*\{""", RegexOption.MULTILINE).containsMatchIn(stripped)
-        prove(!appliesApplication, "QTSP_BUILD_APPLIES_APPLICATION_PLUGIN")
+    /**
+     * Inspects every settings script Gradle can evaluate in this repository:
+     * the root build, the two required standalone Android builds, and every
+     * other discovered settings file (build-logic, probes, future builds).
+     */
+    fun inspectAllSettings(repositoryRoot: Path) {
+        standaloneSettingsPaths.forEach { relative ->
+            prove(Files.isRegularFile(repositoryRoot.resolve(relative)), "STANDALONE_SETTINGS_MISSING $relative")
+        }
+        prove(Files.isRegularFile(repositoryRoot.resolve("settings.gradle.kts")), "ROOT_SETTINGS_MISSING")
+        val discovered = mutableListOf<String>()
+        Files.walkFileTree(repositoryRoot, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (dir == repositoryRoot) return FileVisitResult.CONTINUE
+                val name = dir.fileName.toString()
+                if (dir.parent == repositoryRoot && name in setOf(".git", ".worktrees", "upstream")) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                if (name in setOf("node_modules", "build", ".gradle")) return FileVisitResult.SKIP_SUBTREE
+                return FileVisitResult.CONTINUE
+            }
 
-        val allowedMainClassLine = Regex(
-            """^\s*mainClass\.set\(\s*"(org\.jetbrains\.kotlin\.cli\.jvm\.K2JVMCompiler|bg\.openwallet\.adapters\.qtsp\.[A-Za-z0-9_]+TestKt)"\s*\)\s*$""",
-        )
-        val forbiddenMainClassLines = stripped.lines().filter { line ->
-            Regex("""\bmainClass\b""").containsMatchIn(line) && !allowedMainClassLine.matches(line)
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val fileName = file.fileName.toString()
+                if (fileName == "settings.gradle.kts" || fileName == "settings.gradle") {
+                    discovered += repositoryRoot.relativize(file).toString().replace('\\', '/')
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+        discovered.sorted().forEach { relative ->
+            val root = relative == "settings.gradle.kts"
+            val standalone = relative in standaloneSettingsPaths
+            inspectSettings(
+                Files.readString(repositoryRoot.resolve(relative)),
+                allowRootAdmittedProjects = root,
+                requireProjects = root || standalone,
+                language = languageOf(relative),
+            )
         }
         prove(
-            forbiddenMainClassLines.isEmpty(),
-            "QTSP_BUILD_RUNTIME_MAINCLASS_PRESENT actual=${forbiddenMainClassLines.map(String::trim)}",
+            "settings.gradle.kts" in discovered && discovered.containsAll(standaloneSettingsPaths),
+            "SETTINGS_DISCOVERY_INCOMPLETE actual=${discovered.sorted()}",
         )
     }
 
-    fun inspectNoQtspDependencyOrImport(repositoryRoot: Path) {
-        val skippedDirs = setOf(".git", ".worktrees", ".gradle", "build", "node_modules", "upstream", ".idea", ".cache", "out")
-        val gradleDependencyPattern = Regex(
-            """["'][^"']*:adp-qtsp(?::[^"']*)?["']|""" +
-                """["']adp-qtsp["']|""" +
-                """\bproject\s*\(\s*["']:adp-qtsp["']\s*\)|""" +
-                """\bprojects\.adpQtsp(?:\b|\.)|""" +
-                """["'][^"']*\badapters/qtsp(?:[/\\][^"']*)?["']""",
+    /** Identifiers the fail-closed :adp-qtsp library build script may use (besides its own `val` names). */
+    private val qtspBuildVocabulary = setOf(
+        "plugins", "base", "id", "val", "by", "it", "true", "false",
+        "requireNotNull", "gradle", "gradleHomeDir", "resolve", "files", "fileTree", "include", "exclude",
+        "projectDir", "layout", "buildDirectory", "dir", "configurations", "creating", "dependencies",
+        "libs", "bouncycastle", "pkix", "tasks", "registering", "register", "named", "JavaExec", "class",
+        "group", "description", "mainClass", "set", "classpath", "jvmArgs", "inputs", "outputs", "doFirst",
+        "args", "get", "asFile", "absolutePath", "asPath", "sortedBy", "path", "map", "toTypedArray",
+        "dependsOn", "workingDir", "rootProject",
+    )
+    private val qtspBuildReservedNames = setOf(
+        "apply", "application", "pluginManager", "plugins", "manifest", "attributes", "jar", "project",
+        "extensions", "extra", "buildscript", "mainClass",
+    )
+    private val qtspAllowedPluginLines = setOf("base", "id(\"bgow.kotlin-foundation\")")
+    private val qtspAllowedMainClass =
+        "(org\\.jetbrains\\.kotlin\\.cli\\.jvm\\.K2JVMCompiler|bg\\.openwallet\\.adapters\\.qtsp\\.[A-Za-z0-9_]+TestKt)"
+
+    /** Declared names that would read as Kotlin property accessors and so resolve to getters/setters. */
+    private val qtspAccessorName = Regex("^(get|set|is).*")
+
+    /** The exact statements adapters/qtsp/build.gradle.kts may place inside its single `dependencies { }`. */
+    private val qtspAllowedDependencyStatements = setOf("componentRuntime(libs.bouncycastle.pkix)")
+
+    /**
+     * A script-declared name is admitted only as a plain value reference: not
+     * a member selected after `.`, not given a block, not used infix (directly
+     * between identifiers or literals on one line), and invoked with `(` only
+     * when it is a `by configurations.creating` dependency configuration.
+     */
+    private fun qtspDeclaredReferenceAdmitted(masked: String, start: Int, end: Int, invocable: Boolean): Boolean {
+        var p = start - 1
+        while (p >= 0 && (masked[p] == ' ' || masked[p] == '\t')) p--
+        val previousSameLine = masked.getOrNull(p)
+        while (p >= 0 && masked[p].isWhitespace()) p--
+        if (p >= 0 && masked[p] == '.') return false
+        if (previousSameLine != null && (previousSameLine.isLetterOrDigit() || previousSameLine in "_\"')]}`")) {
+            return false
+        }
+        var k = end
+        while (k < masked.length && (masked[k] == ' ' || masked[k] == '\t')) k++
+        val nextSameLine = masked.getOrNull(k)
+        if (nextSameLine != null && (nextSameLine.isLetterOrDigit() || nextSameLine in "_\"'`")) return false
+        while (k < masked.length && masked[k].isWhitespace()) k++
+        val next = masked.getOrNull(k)
+        if (next == '{') return false
+        if (next == '(') return invocable
+        return true
+    }
+
+    /** The trimmed statements of the block whose `{` follows [after] (whitespace only), or null when no block follows. */
+    private fun qtspBlockStatements(masked: String, stripped: String, after: Int): List<String>? {
+        var open = after
+        while (open < masked.length && masked[open].isWhitespace()) open++
+        if (open >= masked.length || masked[open] != '{') return null
+        var depth = 0
+        var close = open
+        while (close < masked.length) {
+            if (masked[close] == '{') depth++
+            if (masked[close] == '}') {
+                depth--
+                if (depth == 0) break
+            }
+            close++
+        }
+        if (close >= masked.length) return null
+        return stripped.substring(open + 1, close).split('\n', ';').map(String::trim).filter(String::isNotEmpty)
+    }
+
+    /**
+     * Positive allowlist for adapters/qtsp/build.gradle.kts: the script may
+     * apply only `base` (or the foundation convention plugin), use only the
+     * library-build vocabulary above plus its own `val` names, reference
+     * `JavaExec::class` as its only callable/class reference, and set
+     * `mainClass` only to the Kotlin compiler or a qtsp `*TestKt` harness.
+     * Anything else (another plugin, `apply`, `pluginManager`, a Jar manifest,
+     * an `application` block, another dependency accessor) is refused rather
+     * than enumerated. A declared name may not shadow the vocabulary or look
+     * like an accessor (`get*`/`set*`/`is*`) and is admitted only per
+     * [qtspDeclaredReferenceAdmitted]; a literal may not be invoked; and the
+     * single `dependencies { }` block holds only [qtspAllowedDependencyStatements].
+     */
+    fun inspectQtspBuildFile(buildSource: String) {
+        prove(!buildSource.contains("\\u"), "QTSP_BUILD_UNICODE_ESCAPE_PRESENT")
+        val stripped = code(buildSource)
+        val masked = code(buildSource, maskStrings = true)
+        val folded = foldStringConcatenation(normalizeQualifiedNames(stripped))
+        val appliesApplication =
+            Regex("""plugins\s*\{[^}]*\bapplication\b""", RegexOption.DOT_MATCHES_ALL).containsMatchIn(folded) ||
+                Regex("""["'](org\.gradle\.)?application["']""").containsMatchIn(folded) ||
+                Regex("""\b(org\.gradle\.api\.plugins\.)?(ApplicationPlugin|JavaApplication)\b""").containsMatchIn(folded) ||
+                Regex("""^\s*application\s*\{""", RegexOption.MULTILINE).containsMatchIn(folded) ||
+                Regex("""\b(apply|pluginManager)\b""").containsMatchIn(masked)
+        prove(!appliesApplication, "QTSP_BUILD_APPLIES_APPLICATION_PLUGIN")
+        // An executable-jar manifest is a runtime entry point regardless of plugin.
+        prove(
+            !Regex("""Main-Class|\bmanifest\b|\battributes\b""", RegexOption.IGNORE_CASE).containsMatchIn(folded),
+            "QTSP_BUILD_MANIFEST_MAIN_CLASS_PRESENT",
         )
+        val mainClassTokens = Regex("""\bmainClass\b""").findAll(masked).count()
+        val allowedMainClasses = Regex("""\bmainClass\.set\(\s*"$qtspAllowedMainClass"\s*\)""").findAll(stripped).count()
+        val forbiddenMainClassLines = stripped.lines().filter { line ->
+            Regex("""\bmainClass\b""").containsMatchIn(line) &&
+                !Regex("""^\s*mainClass\.set\(\s*"$qtspAllowedMainClass"\s*\)\s*$""").matches(line)
+        }
+        prove(
+            mainClassTokens == allowedMainClasses && forbiddenMainClassLines.isEmpty(),
+            "QTSP_BUILD_RUNTIME_MAINCLASS_PRESENT actual=${forbiddenMainClassLines.map(String::trim)}",
+        )
+
+        val pluginBlocks = Regex("""\bplugins\s*\{([^{}]*)\}""").findAll(masked).toList()
+        val pluginTokens = Regex("""\bplugins\b""").findAll(masked).count()
+        val pluginLines = pluginBlocks.flatMap { block ->
+            stripped.substring(block.groups[1]!!.range.first, block.groups[1]!!.range.last + 1)
+                .split('\n', ';').map(String::trim).filter(String::isNotEmpty)
+        }
+        prove(
+            pluginTokens == pluginBlocks.size && pluginLines.all { it in qtspAllowedPluginLines },
+            "QTSP_BUILD_PLUGIN_NOT_ALLOWLISTED actual=$pluginLines",
+        )
+
+        val declarations = Regex("""\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)""").findAll(masked).toList()
+        val declared = declarations.map { it.groupValues[1] }.toSet()
+        val shadowing = declared.filter { it in qtspBuildReservedNames || it in qtspBuildVocabulary || qtspAccessorName.matches(it) }
+        prove(shadowing.isEmpty(), "QTSP_BUILD_RESERVED_NAME_DECLARED actual=${shadowing.sorted()}")
+        val invocable = Regex("""\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+configurations\.creating\b""")
+            .findAll(masked).map { it.groupValues[1] }.toSet()
+        val declarationSites = declarations.map { it.groups[1]!!.range.first }.toSet()
+        val misusedNames = identifierToken.findAll(masked)
+            .filter { it.value in declared && it.range.first !in declarationSites }
+            .filterNot { qtspDeclaredReferenceAdmitted(masked, it.range.first, it.range.last + 1, it.value in invocable) }
+            .map { "${it.value}@${lineOf(stripped, it.range.first).trim()}" }
+            .toList()
+        prove(misusedNames.isEmpty(), "QTSP_BUILD_DECLARED_NAME_FORM_REJECTED actual=$misusedNames")
+        val literalCalls = literalInvocation.findAll(masked).map { lineOf(stripped, it.range.first).trim() }.toList()
+        prove(literalCalls.isEmpty(), "QTSP_BUILD_LITERAL_INVOCATION_PRESENT actual=$literalCalls")
+        val dependencyTokens = Regex("""\bdependencies\b""").findAll(masked).toList()
+        val dependencyStatements = dependencyTokens.flatMap { token ->
+            qtspBlockStatements(masked, stripped, token.range.last + 1) ?: listOf("<not a dependencies block>")
+        }
+        prove(
+            dependencyTokens.size <= 1 && dependencyStatements.all { it in qtspAllowedDependencyStatements },
+            "QTSP_BUILD_DEPENDENCY_NOT_ALLOWLISTED actual=$dependencyStatements",
+        )
+        val unknown = identifierToken.findAll(masked).map { it.value }
+            .filter { it.startsWith("`") || (it !in qtspBuildVocabulary && it !in declared) }
+            .toSortedSet()
+        prove(unknown.isEmpty(), "QTSP_BUILD_VOCABULARY_REJECTED actual=$unknown")
+        val references = Regex("::").findAll(masked).count()
+        val javaExecReferences = Regex("""\bJavaExec::class\b(?!\s*\.)""").findAll(masked).count()
+        val classTokens = Regex("""\bclass\b""").findAll(masked).count()
+        prove(
+            references == javaExecReferences && classTokens == javaExecReferences,
+            "QTSP_BUILD_REFLECTIVE_REFERENCE_PRESENT",
+        )
+    }
+
+    /** The oracle's own main and test sources, which must name the forbidden qtsp surfaces to refuse them. */
+    private val qtspScanExemptSources = setOf(
+        "integration/qes/disabled-capabilities/src/main/kotlin/bg/openwallet/integration/disabledcapabilities/DisabledCapabilitiesOracle.kt",
+        "integration/qes/disabled-capabilities/src/test/kotlin/bg/openwallet/integration/disabledcapabilities/DisabledCapabilitiesTest.kt",
+    )
+
+    fun inspectNoQtspDependencyOrImport(repositoryRoot: Path) {
+        // Repository-control and vendored trees are skipped only at the root.
+        val rootOnlySkips = setOf(".git", ".worktrees", "upstream", ".idea")
+        // Gradle/IDE output directories are skipped ONLY at a Gradle project or
+        // module root outside any src/ tree; node_modules only beside a
+        // package.json (or at the root) outside src/. A source directory that
+        // merely happens to carry one of these names is scanned.
+        val outputDirs = setOf("build", "out", ".cache", ".gradle")
+        val gradleRootMarkers = listOf("build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle")
+        fun relativeOf(path: Path) = repositoryRoot.relativize(path).toString().replace('\\', '/')
+        fun underSrc(path: Path) = relativeOf(path).split('/').any { it == "src" }
+        fun skipped(dir: Path): Boolean {
+            val name = dir.fileName.toString()
+            val parent = dir.parent ?: return false
+            if (parent == repositoryRoot && name in rootOnlySkips) return true
+            if (underSrc(parent)) return false
+            if (name == "node_modules") {
+                return parent == repositoryRoot || Files.isRegularFile(parent.resolve("package.json"))
+            }
+            if (name in outputDirs) {
+                return parent == repositoryRoot || gradleRootMarkers.any { Files.isRegularFile(parent.resolve(it)) }
+            }
+            return false
+        }
+        val qtspMention = Regex("qtsp", RegexOption.IGNORE_CASE)
+        // Matched against normalizeQualifiedNames(code(...)): backticks and
+        // whitespace/newlines/comments around '.' are already collapsed.
         val packagePattern = Regex(
             """^\s*package\s+bg\.openwallet\.adapters\.qtsp(?:\b|\.)""",
             RegexOption.MULTILINE,
@@ -682,41 +1275,71 @@ internal object DisabledCapabilitiesOracle {
             """^\s*import\s+(?:static\s+)?bg\.openwallet\.adapters\.qtsp(?:\b|\.)""",
             RegexOption.MULTILINE,
         )
-        val qualifiedReferencePattern = Regex("""\bbg\.openwallet\.adapters\.qtsp\.""")
+        val qualifiedReferencePattern = Regex("""\bbg\.openwallet\.adapters\.qtsp(?:\.|\b)""")
+        val typealiasPattern = Regex("""\btypealias\s+\S+\s*(?:<[^>]*>)?\s*=\s*[^\n]*qtsp""", RegexOption.IGNORE_CASE)
+        // Raw (comment-inclusive, escape-decoded, concatenation-folded) scan:
+        // no lexer state can hide one of these from it. Package names, Gradle
+        // project paths and accessors are case-sensitive, so the upper-case
+        // registry component id ADP-QTSP stays admissible; a reflective load
+        // naming qtsp in any case is refused.
+        val rawSourcePattern = Regex(
+            """bg\.openwallet\.adapters\.qtsp|adapters[/\\]+qtsp|adp-qtsp|adpQtsp|""" +
+                """\b(?:forName|loadClass)\s*\([^)]*(?i:qtsp)""",
+        )
+        val sourceSuffixes = listOf(".kt", ".kts", ".java", ".swift", ".groovy")
         val dependencyViolations = mutableListOf<String>()
         val sourceViolations = mutableListOf<String>()
 
         Files.walkFileTree(repositoryRoot, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
                 if (dir == repositoryRoot) return FileVisitResult.CONTINUE
-                val name = dir.fileName.toString()
-                if (name in skippedDirs) return FileVisitResult.SKIP_SUBTREE
-                val relative = repositoryRoot.relativize(dir).toString().replace('\\', '/')
-                if (relative == "adapters/qtsp") return FileVisitResult.SKIP_SUBTREE
+                if (skipped(dir)) return FileVisitResult.SKIP_SUBTREE
+                if (relativeOf(dir) == "adapters/qtsp") return FileVisitResult.SKIP_SUBTREE
                 return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 val fileName = file.fileName.toString()
-                val relative = repositoryRoot.relativize(file).toString().replace('\\', '/')
+                val relative = relativeOf(file)
+                val segments = relative.split('/')
+                val buildLogic = segments.firstOrNull() in setOf("build-logic", "buildSrc") ||
+                    segments.contains("build-logic") || segments.contains("buildSrc")
+                if (attrs.isSymbolicLink) {
+                    if (segments.contains("src") || buildLogic) sourceViolations += "$relative:symlink"
+                    return FileVisitResult.CONTINUE
+                }
+                if (!attrs.isRegularFile) return FileVisitResult.CONTINUE
                 val isGradleFile = fileName.endsWith(".gradle.kts") || fileName.endsWith(".gradle")
                 val isVersionsToml = fileName.endsWith(".versions.toml")
-                if ((isGradleFile && relative != "settings.gradle.kts") || isVersionsToml) {
-                    val stripped = if (isVersionsToml) stripTomlComments(Files.readString(file)) else code(file)
-                    if (gradleDependencyPattern.containsMatchIn(stripped)) {
-                        dependencyViolations += relative
+                val isBuildLogicSource = buildLogic && sourceSuffixes.any(fileName::endsWith)
+                if (relative == "settings.gradle.kts") {
+                    // The root settings script may name qtsp only in the two admitted statements.
+                    val stray = foldStringConcatenation(normalizeQualifiedNames(code(file))).lines()
+                        .map(String::trim)
+                        .filter { it !in admittedQtspSettingsLines && qtspMention.containsMatchIn(it) }
+                    if (stray.isNotEmpty() || Files.readString(file).contains("\\u")) dependencyViolations += relative
+                    return FileVisitResult.CONTINUE
+                }
+                if (isGradleFile || isVersionsToml || isBuildLogicSource) {
+                    // Build scripts, catalogues and build logic may not mention qtsp at all,
+                    // in code, strings or comments, nor hide text behind unicode escapes.
+                    val raw = Files.readString(file)
+                    val views = listOf(raw, foldStringConcatenation(raw))
+                    if (views.any(qtspMention::containsMatchIn) || raw.contains("\\u")) dependencyViolations += relative
+                }
+                if (sourceSuffixes.any(fileName::endsWith) && !isGradleFile) {
+                    val raw = Files.readString(file)
+                    val stripped = normalizeQualifiedNames(code(raw, languageOf(fileName)))
+                    if (fileName.endsWith(".kt") || fileName.endsWith(".java")) {
+                        if (packagePattern.containsMatchIn(stripped)) sourceViolations += "$relative:package"
                     }
-                } else if (fileName.endsWith(".kt") || fileName.endsWith(".java") || fileName.endsWith(".swift")) {
-                    val stripped = code(file)
-                    if ((fileName.endsWith(".kt") || fileName.endsWith(".java")) && packagePattern.containsMatchIn(stripped)) {
-                        sourceViolations += "$relative:package"
-                    }
-                    if (importPattern.containsMatchIn(stripped)) {
-                        sourceViolations += "$relative:import"
-                    } else if (!relative.startsWith("integration/qes/disabled-capabilities/") &&
-                        qualifiedReferencePattern.containsMatchIn(stripped)
-                    ) {
-                        sourceViolations += "$relative:reference"
+                    if (importPattern.containsMatchIn(stripped)) sourceViolations += "$relative:import"
+                    if (relative !in qtspScanExemptSources) {
+                        if (qualifiedReferencePattern.containsMatchIn(stripped)) sourceViolations += "$relative:reference"
+                        if (typealiasPattern.containsMatchIn(stripped)) sourceViolations += "$relative:typealias"
+                        val rawViews = listOf(raw, decodeUnicodeEscapes(raw))
+                            .map { foldStringConcatenation(normalizeQualifiedNames(it)) }
+                        if (rawViews.any(rawSourcePattern::containsMatchIn)) sourceViolations += "$relative:raw"
                     }
                 }
                 return FileVisitResult.CONTINUE
@@ -729,7 +1352,7 @@ internal object DisabledCapabilitiesOracle {
         )
         prove(
             sourceViolations.isEmpty(),
-            "QTSP_SOURCE_IMPORT_OUTSIDE_ADAPTER actual=${sourceViolations.sorted()}",
+            "QTSP_SOURCE_IMPORT_OUTSIDE_ADAPTER actual=${sourceViolations.distinct().sorted()}",
         )
     }
 
@@ -798,8 +1421,21 @@ internal object DisabledCapabilitiesOracle {
         val forbidden = inactiveDisabledAdapterRoots.sorted().map { "adapters/$it" }.flatMap { relative ->
             val adapterRoot = repositoryRoot.resolve(relative)
             if (!Files.isDirectory(adapterRoot)) emptyList() else Files.walk(adapterRoot).use { paths ->
-                paths.filter(Files::isRegularFile)
-                    .filter { it.fileName.toString() in disabledAdapterBuildFile }
+                paths.filter { Files.isRegularFile(it) || Files.isSymbolicLink(it) }
+                    .filter { file ->
+                        val name = file.fileName.toString()
+                        val lower = name.lowercase()
+                        val relativeToAdapter = adapterRoot.relativize(file).toString().replace('\\', '/')
+                        name in disabledAdapterBuildFile ||
+                            Files.isSymbolicLink(file) ||
+                            lower.startsWith("dockerfile") ||
+                            lower.contains("containerfile") ||
+                            Regex(".*compose.*\\.ya?ml").matches(lower) ||
+                            // Only the root build script is admitted; a nested build or settings
+                            // script would be a second, unreviewed build topology.
+                            ((lower.endsWith(".gradle") || lower.endsWith(".gradle.kts")) &&
+                                relativeToAdapter != "build.gradle.kts")
+                    }
                     .map { repositoryRoot.relativize(it).toString().replace('\\', '/') }
                     .toList()
             }
@@ -813,12 +1449,20 @@ internal object DisabledCapabilitiesOracle {
 
     fun declarationInventory(sources: Map<String, String>, language: String): List<String> {
         val pattern = when (language) {
-            "kotlin" -> Regex("\\b(enum class|data class|value class|sealed interface|class|object|interface|fun)\\s+([A-Za-z_][A-Za-z0-9_]*)")
-            "swift" -> Regex("\\b(enum|struct|class|protocol|func)\\s+([A-Za-z_][A-Za-z0-9_]*)")
+            // A generic parameter list and an extension receiver may precede a
+            // Kotlin function name; either language may backtick the name.
+            "kotlin" -> Regex(
+                "\\b(enum class|data class|value class|sealed interface|class|object|interface|fun)\\s+" +
+                    "(?:<[^>\\n]*>\\s*)?(?:[A-Za-z_][A-Za-z0-9_<>?,. ]*\\.)?(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
+            )
+            "swift" -> Regex("\\b(enum|struct|class|protocol|func)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)")
             else -> throw ProofFailure("unknown declaration language: $language")
         }
+        val sourceLanguage = if (language == "swift") SourceLanguage.SWIFT else SourceLanguage.KOTLIN
         return sources.flatMap { (path, source) ->
-            pattern.findAll(code(source)).map { match -> "$path:${match.groupValues[1]}:${match.groupValues[2]}" }.toList()
+            pattern.findAll(code(source, sourceLanguage)).map { match ->
+                "$path:${match.groupValues[1]}:${match.groupValues[2].trim('`')}"
+            }.toList()
         }.sorted()
     }
 

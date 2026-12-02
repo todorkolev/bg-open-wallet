@@ -383,6 +383,9 @@
     <string name="connection_edit">Редактиране на връзката</string>
     <string name="connection_verify">Проверка на връзката с каталога</string>
     <string name="connection_verified">Подписът и съдържанието на каталога са проверени.</string>
+    <string name="trust_list_refresh">Обнови списъка на доверие</string>
+    <string name="trust_list_refreshed">Списъкът на доверие е проверен и обновен.</string>
+    <string name="trust_list_refresh_failed">Списъкът на доверие не можа да бъде обновен; текущият проверен списък остава в сила.</string>
     <string name="connection_tls_hosts">При HTTPS услугите се проверяват спрямо избрания коренов сертификат.</string>
     <string name="connection_run">Идентификатор на средата</string>
     <string name="connection_release_key">Публичен ключ за подпис на изданието (Base64 SPKI)</string>
@@ -547,6 +550,9 @@
     <string name="copy">Копирай</string>
     <string name="copied">Копирано</string>
     <string name="full_peer_qr_hint">Покажете този QR код на отсрещния портфейл за сканиране, след което разрешете или откажете споделянето.</string>
+    <string name="full_peer_mode_qr">QR код</string>
+    <string name="full_peer_mode_nfc">Допир с NFC</string>
+    <string name="full_peer_nfc_hint">Допрете гърба на телефона до четеца, след което разрешете или откажете споделянето.</string>
     <string name="full_peer_shared_body">Споделено е само потвърждение, че имате навършени 18 години.</string>
     <string name="full_peer_switch_mode">Смяна на режим</string>
     <string name="full_predicate_result_body">Споделено е само потвърждение за навършени 18 години. Датата ви на раждане остана скрита.</string>
@@ -638,4 +644,10 @@
     <string name="full_peer_incoming_unverified_reader">Непроверен проверяващ наблизо</string>
     <string name="full_peer_incoming_doctype">Вид документ</string>
     <string name="full_peer_incoming_consent_hint">Прегледайте поисканите данни. Нищо не се споделя, докато не изберете „Разреши“.</string>
+    <string name="connection_reader_roots">Доверени корени на четци при присъствено споделяне (Base64 DER, по един на ред)</string>
+    <string name="full_peer_refused_reader_auth">Заявката е отказана: четецът не може да бъде удостоверен.</string>
+    <string name="full_peer_refused_trust_unconfigured">Заявката е отказана: няма настроени доверени корени на четци.</string>
+    <string name="full_peer_refused_request">Заявката е отказана: четецът поиска съхранение, няколко документа или данни, които портфейлът не споделя.</string>
+    <string name="full_peer_refused_unavailable">Заявката е отказана: няма наличен еднократен документ за възраст.</string>
+    <string name="full_peer_screen_lock_required">Нужно е заключване на екрана преди присъствено споделяне. Задайте го в настройките на устройството.</string>
 </resources>

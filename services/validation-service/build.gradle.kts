@@ -126,5 +126,14 @@ val validationServiceTest by tasks.registering(JavaExec::class) {
     providers.gradleProperty("validationServiceTestName").orNull?.let { args("--test", it) }
 }
 
+val run by tasks.registering(JavaExec::class) {
+    group = "application"
+    description = "Runs the stateless SVC-VAL HTTP launcher; trust anchors come only from BGOW_VAL_* configuration"
+    dependsOn(compileKotlin)
+    mainClass.set("bg.openwallet.validationservice.MainKt")
+    classpath = files(mainClasses, componentRuntime, longfellowRuntime, opsKeysClasses, opsEvidenceClasses)
+    jvmArgs("-Dsun.net.httpserver.maxReqTime=30", "-Dsun.net.httpserver.maxRspTime=30")
+}
+
 val validationServiceCheck = tasks.named("check") { dependsOn(validationServiceTest) }
 rootProject.tasks.named("check") { dependsOn(validationServiceCheck) }

@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.cert.CertificateFactory
+import java.util.Base64
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.api.file.DirectoryProperty
@@ -27,6 +29,16 @@ composeCompiler {
 }
 
 val walletBuildTools = "37.0.0"
+val WALLET_OPERATOR_ANCHORS = "wallet-lote-operator-anchors.base64"
+
+// Production trust anchors are provisioned outside the repository (see ProvisionTrustAssets).
+val trustAnchorsDir = providers.gradleProperty("bgowTrustAnchorsDir")
+    .orElse(providers.environmentVariable("BGOW_TRUST_ANCHORS_DIR"))
+    .map { layout.projectDirectory.file(it).asFile.absolutePath }
+val allowMissingTrustAnchors = providers.gradleProperty("bgowAllowMissingTrustAnchors")
+    .orElse(providers.environmentVariable("BGOW_ALLOW_MISSING_TRUST_ANCHORS"))
+    .map { it.equals("true", ignoreCase = true) || it == "1" }
+    .orElse(false)
 
 val runSuffix = providers.gradleProperty("bgowRunSuffix")
 val walletApplicationId = runSuffix.map { suffix ->
@@ -91,6 +103,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // Shared test-only mdoc issuer / LoTE fixtures (public wallet-core APIs only).
+    sourceSets["test"].kotlin.directories.add("../src/testFixtures/kotlin")
 }
 
 androidComponents {
@@ -105,6 +120,16 @@ androidComponents {
         it.hostTests.getValue("UnitTest").enable = true
     }
 
+    onVariants(selector().withFlavor("environment" to "production")) { variant ->
+        val provision = tasks.register<ProvisionTrustAssets>("provision${variant.name.replaceFirstChar(Char::uppercase)}TrustAssets") {
+            sourcePath.set(trustAnchorsDir)
+            packagePath.set("bg/openwallet/wallet/trust")
+            fileNames.set(listOf(WALLET_OPERATOR_ANCHORS, "wallet-trust-list.jws"))
+            outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
+        }
+        variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)
+    }
+
     onVariants(selector().withFlavor("environment" to "production").withBuildType("release")) { variant ->
         tasks.register<VerifyProductionBinaryBoundary>("verifyProductionBinaryBoundary") {
             group = "verification"
@@ -114,6 +139,18 @@ androidComponents {
             aapt2.set(sdkComponents.sdkDirectory.map { it.file("build-tools/$walletBuildTools/aapt2") })
         }
     }
+}
+
+// Distributable production builds must embed the operator anchors that verify the signed trust list.
+val verifyProductionTrustAnchors = tasks.register<VerifyTrustAnchorsProvisioned>("verifyProductionTrustAnchors") {
+    group = "verification"
+    description = "Fails production release packaging when the LoTE operator anchors are not provisioned."
+    sourcePath.set(trustAnchorsDir)
+    requiredFiles.set(listOf(WALLET_OPERATOR_ANCHORS))
+    allowMissing.set(allowMissingTrustAnchors)
+}
+tasks.matching { it.name == "assembleProductionRelease" || it.name == "bundleProductionRelease" }.configureEach {
+    dependsOn(verifyProductionTrustAnchors)
 }
 
 // Multipaz's SecureArea UI is unused. Wallet signing uses the platform BiometricPrompt.
@@ -327,5 +364,85 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         }
 
         private fun int(offset: Int): Int = buffer.getInt(offset)
+    }
+}
+
+/**
+ * Copies the production trust anchors (operator anchors, signed trust list) from
+ * `-PbgowTrustAnchorsDir` / `BGOW_TRUST_ANCHORS_DIR` into a generated Java-resources directory
+ * under the package path the runtime reads them from. Every file is validated before packaging:
+ * `.base64` files must contain only base64 DER X.509 certificates, `.jws` files a compact JWS.
+ */
+abstract class ProvisionTrustAssets : DefaultTask() {
+    @get:Input @get:Optional abstract val sourcePath: Property<String>
+    @get:Input abstract val packagePath: Property<String>
+    @get:Input abstract val fileNames: ListProperty<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    init {
+        doNotTrackState("Reads the externally provisioned trust anchor directory.")
+    }
+
+    @TaskAction
+    fun provision() {
+        val root = outputDirectory.get().asFile
+        root.deleteRecursively()
+        val target = File(root, packagePath.get()).apply { mkdirs() }
+        val source = sourcePath.orNull?.takeIf(String::isNotBlank)?.let(::File) ?: return
+        require(source.isDirectory) { "Trust anchor directory does not exist: $source" }
+        for (name in fileNames.get()) {
+            val file = File(source, name)
+            if (!file.isFile) continue
+            val text = file.readText(Charsets.US_ASCII)
+            require(text.length <= 2_000_000) { "$name exceeds the trust asset size limit" }
+            validate(name, text)
+            file.copyTo(File(target, name), overwrite = true)
+        }
+    }
+
+    companion object {
+        fun validate(name: String, text: String) {
+            if (name.endsWith(".base64")) {
+                val factory = CertificateFactory.getInstance("X.509")
+                val certificates = text.lineSequence().map { line -> line.filterNot(Char::isWhitespace) }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .map { factory.generateCertificate(Base64.getDecoder().decode(it).inputStream()) }
+                    .toList()
+                require(certificates.isNotEmpty()) { "$name contains no certificates" }
+            } else if (name.endsWith(".jws")) {
+                val parts = text.trim().split('.')
+                require(parts.size == 3 && parts.all { it.matches(Regex("[A-Za-z0-9_-]+")) }) { "$name is not a compact JWS" }
+            }
+        }
+    }
+}
+
+/** Fails a production release build unless the operator anchors are provisioned (or explicitly waived). */
+abstract class VerifyTrustAnchorsProvisioned : DefaultTask() {
+    @get:Input @get:Optional abstract val sourcePath: Property<String>
+    @get:Input abstract val requiredFiles: ListProperty<String>
+    @get:Input abstract val allowMissing: Property<Boolean>
+
+    init {
+        doNotTrackState("Reads the externally provisioned trust anchor directory.")
+    }
+
+    @TaskAction
+    fun verify() {
+        val source = sourcePath.orNull?.takeIf(String::isNotBlank)?.let(::File)
+        val missing = requiredFiles.get().filter { name ->
+            val file = source?.let { File(it, name) }
+            file == null || !file.isFile || runCatching { ProvisionTrustAssets.validate(name, file.readText(Charsets.US_ASCII)) }.isFailure
+        }
+        if (missing.isEmpty()) return
+        if (allowMissing.get()) {
+            logger.warn("WARNING: production trust anchors missing (${missing.joinToString()}); waived by bgowAllowMissingTrustAnchors. This build is NOT releasable.")
+            return
+        }
+        throw GradleException(
+            "Production release requires provisioned trust anchors (${missing.joinToString()}). " +
+                "Set -PbgowTrustAnchorsDir=<dir> (or BGOW_TRUST_ANCHORS_DIR), or pass " +
+                "-PbgowAllowMissingTrustAnchors=true for offline CI builds that are never distributed.",
+        )
     }
 }

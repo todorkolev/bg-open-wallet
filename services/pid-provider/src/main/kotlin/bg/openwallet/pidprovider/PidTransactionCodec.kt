@@ -71,6 +71,8 @@ data class Transaction(
     var requestUriExpiresAt: Instant? = null,
     var authorizationCodeExpiresAt: Instant? = null,
     val batchIssuedFormats: MutableSet<PidConfiguration> = mutableSetOf(),
+    /** B-C2: the single extended scope of an mDL/EHIC authorization; null for the canonical PID pair. */
+    var grantedScope: String? = null,
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
@@ -127,6 +129,8 @@ data class Transaction(
         optional("unitInvalidationEvidenceDigest", unitInvalidationEvidenceDigest)
         optional("restartTargetJkt", restartTargetJkt); optional("activationBinding", activationBinding)
         optional("predecessorDisposition", predecessorDisposition); optional("statusOutboxCommit", statusOutboxCommit)
+        // Absent for every canonical PID saga, so their stored encoding is unchanged.
+        grantedScope?.let { node.put("grantedScope", it) }
         requestUriExpiresAt?.let { node.put("requestUriExpiresAt", it.toString()) }
         authorizationCodeExpiresAt?.let { node.put("authorizationCodeExpiresAt", it.toString()) }
         accessTokenExpiresAt?.let { node.put("accessTokenExpiresAt", it.toString()) }
@@ -141,6 +145,9 @@ data class Transaction(
         record?.let { source ->
             val recordNode = JSON.createObjectNode().put("sourceId", source.sourceId).put("retrievedAt", source.retrievedAt.toString())
                 .put("validFrom", source.validFrom.toString()).put("validUntil", source.validUntil.toString()).put("matchResult", source.matchResult)
+            if (source.credentialValidUntil != source.validUntil) {
+                recordNode.put("credentialValidUntil", source.credentialValidUntil.toString())
+            }
             val claims = JSON.createObjectNode()
             source.claims.forEach { (key, value) -> when (value) {
                 is ByteArray -> claims.put(key, B64.encodeToString(value.copyOf()))
@@ -186,7 +193,8 @@ data class Transaction(
                 }
                 CanonicalPidRecord(source["sourceId"].asString(), Instant.parse(source["retrievedAt"].asString()),
                     Instant.parse(source["validFrom"].asString()), Instant.parse(source["validUntil"].asString()),
-                    source["matchResult"].asString(), claims, provenance)
+                    source["matchResult"].asString(), claims, provenance,
+                    source["credentialValidUntil"]?.takeUnless { it.isNull }?.let { Instant.parse(it.asString()) })
             }
             val transaction = Transaction(text("runId"), text("issuanceId"), text("wia"), text("wiaDigest"), text("wiaJkt"),
                 text("dpopJkt"), text("poaDpopJkt"), text("clientId"), text("redirectUri"), text("stateValue"), text("codeChallenge"),
@@ -242,6 +250,7 @@ data class Transaction(
             node["receipt"]?.let { transaction.receipt = ActivationResult(it["receipt"].asString(), Instant.parse(it["activatedAt"].asString()), Instant.parse(it["expiresAt"].asString()), it["idempotent"].asBoolean()) }
             transaction.activationBinding = optional("activationBinding"); transaction.predecessorDisposition = optional("predecessorDisposition")
             transaction.statusOutboxCommit = optional("statusOutboxCommit")
+            transaction.grantedScope = optional("grantedScope")
             return transaction
         }
     }

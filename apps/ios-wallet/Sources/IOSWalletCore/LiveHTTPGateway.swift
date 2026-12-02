@@ -109,12 +109,20 @@ public extension WalletFlowGateway {
     func importMigration(compact: Data, lock: MigrationOwnerLock, passphrase: Data) async throws -> MigrationImportResult { throw WalletIssue.liveUnavailable }
 }
 
+/// Live services. The raw value is the service label; the host is `<label>.<configured base domain>`.
 public enum LiveWalletService: String, CaseIterable, Sendable {
-    case catalogue = "catalogue.bg-open-wallet.test"
-    case membership = "membership.issuer.bg-open-wallet.test"
-    case pid = "pid.bg-open-wallet.test"
-    case verifier = "egov-login.rp.bg-open-wallet.test"
-    case walletProvider = "wallet-provider.bg-open-wallet.test"
+    case catalogue = "catalogue"
+    case membership = "membership.issuer"
+    case pid = "pid"
+    case verifier = "egov-login.rp"
+    case walletProvider = "wallet-provider"
+    /// Extended (mDL / EHIC) credential issuer on the attestation provider.
+    case attestation = "attest"
+
+    /// Host of this service in the build's configured domain (`LiveServiceDomains.current`).
+    public var authority: String { authority(in: .current) }
+
+    public func authority(in domains: LiveServiceDomains) -> String { domains.authority(rawValue) }
 }
 
 public protocol WalletHTTPTransport: Sendable {
@@ -192,6 +200,15 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let recoveryRegistrar: (any LiveRecoveryRegistrar)?
     private let fullSelfCareEnabled: Bool
     private let sessionKeys: (any PhysicalSecureEnclaveBridge)?
+    private let credentialAuthorizer: (any LiveCredentialAuthorizer)?
+    private let credentialKeys: (any LiveCredentialKeys)?
+    private let pidBatchPool: PidBatchPool?
+    private let issuerTrustRoots: [Data]
+    private var issuanceBusy = false
+
+    public static let defaultPIDBatch = 10
+    static let maxPIDBatch = 32
+    private static let maxBatchResponseBytes = 4 * 1024 * 1024
 
     private struct ActivationReply: Decodable {
         let state: String
@@ -283,6 +300,10 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 activationStore: any LiveActivationStateStore = MemoryLiveActivationStateStore(),
                 recoveryRegistrar: (any LiveRecoveryRegistrar)? = nil, fullSelfCareEnabled: Bool = false,
                 sessionKeys: (any PhysicalSecureEnclaveBridge)? = nil,
+                credentialAuthorizer: (any LiveCredentialAuthorizer)? = nil,
+                credentialKeys: (any LiveCredentialKeys)? = nil,
+                pidBatchPool: PidBatchPool? = nil,
+                issuerTrustRoots: [Data] = [],
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.catalogue = catalogue
@@ -294,6 +315,10 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.recoveryRegistrar = recoveryRegistrar
         self.fullSelfCareEnabled = fullSelfCareEnabled
         self.sessionKeys = sessionKeys
+        self.credentialAuthorizer = credentialAuthorizer
+        self.credentialKeys = credentialKeys
+        self.pidBatchPool = pidBatchPool
+        self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
         self.clock = clock
     }
 
@@ -312,7 +337,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         else if state?.pending?.stagedEvidence != nil { step = .recovery }
         else if state?.revoked == true { step = .reenrollmentRequired }
         else { step = inactiveStep }
-        return WalletSnapshot(activation: step, documents: [], history: [],
+        return WalletSnapshot(activation: step, documents: storedDocuments(), history: [],
                               units: state?.unit.map { [$0.summary] } ?? [], quarantine: nil)
     }
 
@@ -704,7 +729,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         }
         var headers = try Self.membershipHeaders(
             accessToken: proofs.accessToken, dpop: proofs.dpop,
-            expectedHtu: "https://\(LiveWalletService.membership.rawValue)/credential"
+            expectedHtu: "https://\(LiveWalletService.membership.authority)/credential"
         )
         try WalletEncoding.requireVisibleASCII(proofs.attestation, bytes: 1...32_768, field: "wallet attestation")
         headers["OAuth-Client-Attestation"] = proofs.attestation
@@ -796,7 +821,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         guard now < poll.expiresAt else { throw WalletIssue.requestExpired }
         let headers = try Self.membershipHeaders(
             accessToken: approved.accessToken, dpop: approved.dpop,
-            expectedHtu: "https://\(LiveWalletService.membership.rawValue)/deferred_credential"
+            expectedHtu: "https://\(LiveWalletService.membership.authority)/deferred_credential"
         )
         var nextPoll = poll
         nextPoll.nextPollAt = min(now.addingTimeInterval(TimeInterval(poll.interval)), poll.expiresAt)
@@ -1096,7 +1121,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         async throws -> WalletHTTPResponse {
         var components = URLComponents()
         components.scheme = "https"
-        components.host = service.rawValue
+        components.host = service.authority
         components.path = path
         guard let url = components.url else { throw LiveWalletError.unexpectedResponse }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -1115,5 +1140,232 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
               accept == nil || actual == accept || allowEmptyUnauthorized
         else { throw LiveWalletError.unexpectedResponse }
         return result
+    }
+}
+
+// MARK: - Live proximity engagement and OpenID4VCI issuance
+
+extension LiveWalletHTTPGateway {
+    /// Wallet-owned ISO/IEC 18013-5 QR device engagement for the forward BLE peripheral flow. The
+    /// engagement (fresh session key + BLE service UUID) is consumed by the platform BLE transport.
+    public func startPeer() async throws -> PeerEngagement {
+        let engagement = try WalletOwnedMdocEngagement.start()
+        let expiry = clock().addingTimeInterval(120)
+        return PeerEngagement(qrURI: engagement.qrURI, expires: expiry, bleServiceUUID: engagement.bleServiceUUID,
+                              eDeviceKeyBytes: engagement.eDeviceKeyBytes, mdocEngagement: engagement)
+    }
+
+    /// A granted PID authorization issues a verified single-use mdoc batch into the PID pool.
+    public func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState {
+        guard scenario == .standard, let credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
+        try await credentialAuthorizer.requireAuthorized(configurationID: LiveCredentialWire.pidConfiguration)
+        try await issuePIDBatch()
+        return .active
+    }
+
+    public func issueMDL() async throws -> WalletDocument { try await issueExtended(.mdl) }
+    public func issueEHIC() async throws -> WalletDocument { try await issueExtended(.ehic) }
+
+    /// OpenID4VCI batch PID issuance: `count` fresh hardware keys, one `openid4vci-proof+jwt` (carrying the
+    /// Wallet-Provider `key_attestation`) per key over a fresh `c_nonce`, a DPoP-bound access token and the
+    /// Wallet Instance Attestation. Every returned instance is verified (issuer chain, MSO validity,
+    /// digests, deviceKey bound to its key) before the batch is pooled; any failure rejects the whole
+    /// batch and deletes every fresh key.
+    @discardableResult
+    public func issuePIDBatch(count: Int = LiveWalletHTTPGateway.defaultPIDBatch) async throws -> Int {
+        guard (1...Self.maxPIDBatch).contains(count) else { throw WalletIssue.invalidTransition }
+        guard let authorizer = credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
+        guard let keys = credentialKeys, let pool = pidBatchPool else { throw WalletIssue.liveUnavailable }
+        guard !issuerTrustRoots.isEmpty else { throw LiveWalletError.trustRequired }
+        guard !issuanceBusy else { throw WalletIssue.invalidTransition }
+        issuanceBusy = true
+        defer { issuanceBusy = false }
+
+        await authorizer.bind(channel: self)
+        try await authorizer.requireAuthorized(configurationID: LiveCredentialWire.pidConfiguration)
+        let runID = try await credentialRunID(authorizer)
+        let metadata = try parseResponse(await request(.pid, path: "/.well-known/openid-credential-issuer"))
+        let issuer = try CanonicalJSON.string(metadata, "credential_issuer")
+        guard URLComponents(string: issuer)?.scheme == "https",
+              URLComponents(string: issuer)?.host == LiveWalletService.pid.authority
+        else { throw LiveWalletError.unexpectedResponse }
+        let nonce = try CanonicalJSON.string(
+            parseResponse(await request(.pid, path: "/openid4vci/\(runID)/nonce", body: Data())), "c_nonce")
+        try WalletEncoding.requireVisibleASCII(nonce, bytes: 1...512, field: "c_nonce")
+        let path = "/openid4vci/\(runID)/pid-batch-credential"
+        let aliases = try (0..<count).map { _ in "pid." + (try walletReference()) }
+        var admitted = false
+        defer { if !admitted { aliases.forEach { keys.delete(alias: $0) } } }
+
+        let publicKeys = try aliases.map { try keys.generate(alias: $0) }
+        let keyAttestation = try await authorizer.keyAttestation(publicKeys: publicKeys, nonce: nonce)
+        let now = clock()
+        let proofs = try zip(aliases, publicKeys).map {
+            try LiveCredentialWire.proof(keys: keys, alias: $0, publicKey: $1, keyAttestation: keyAttestation,
+                                         audience: issuer, nonce: nonce, issuedAt: now)
+        }
+        var headers = try await credentialHeaders(
+            authorizer, configurationID: LiveCredentialWire.pidConfiguration, service: .pid, path: path)
+        headers.merge(try await clientAttestationHeaders(
+            authorizer, configurationID: LiveCredentialWire.pidConfiguration, audience: issuer)) { $1 }
+        let response = try await exchange(
+            .pid, path: path,
+            body: CanonicalJSON.encode(["credential_configuration_id": LiveCredentialWire.pidConfiguration,
+                                        "proofs": ["jwt": proofs]] as [String: Any]),
+            limit: Self.maxBatchResponseBytes, headers: headers)
+        let instances = try LiveCredentialWire.pidBatch(parseResponse(response.body), aliases: aliases, now: now)
+        let pooled = try PidBatchIssuance.admit(
+            instances, into: pool, trustedIssuerRoots: issuerTrustRoots,
+            deviceKeyFor: { keys.publicKey(alias: $0) }, now: now)
+        admitted = true
+        try? LiveCredentialVault(storage: storage).recordPIDBatch(issuer: issuer, at: now)
+        return pooled
+    }
+
+    private func issueExtended(_ kind: CredentialKind) async throws -> WalletDocument {
+        guard let authorizer = credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
+        guard let keys = credentialKeys else { throw WalletIssue.liveUnavailable }
+        guard !issuerTrustRoots.isEmpty else { throw LiveWalletError.trustRequired }
+        guard !issuanceBusy else { throw WalletIssue.invalidTransition }
+        issuanceBusy = true
+        defer { issuanceBusy = false }
+
+        let configurationID = kind == .mdl ? LiveCredentialWire.mdlConfiguration : LiveCredentialWire.ehicConfiguration
+        await authorizer.bind(channel: self)
+        try await authorizer.requireAuthorized(configurationID: configurationID)
+        let runID = try await credentialRunID(authorizer)
+        let issuer = "https://" + LiveWalletService.attestation.authority
+        let metadata = try parseResponse(
+            await request(.attestation, path: "/openid4vci/\(runID)/extended-credential-configurations"))
+        guard metadata["credential_issuer"] as? String == issuer,
+              (metadata["credential_configurations_supported"] as? [String: Any])?[configurationID] != nil
+        else { throw LiveWalletError.unexpectedResponse }
+        let endpoint = try Self.sameOriginPath(
+            metadata[kind == .mdl ? "mdl_credential_endpoint" : "ehic_credential_endpoint"], service: .attestation)
+        let issuerMetadata = try parseResponse(await request(.attestation, path: "/.well-known/openid-credential-issuer"))
+        let noncePath = try Self.sameOriginPath(issuerMetadata["nonce_endpoint"], service: .attestation)
+        let nonce = try CanonicalJSON.string(
+            parseResponse(await request(.attestation, path: noncePath, body: Data())), "c_nonce")
+        try WalletEncoding.requireVisibleASCII(nonce, bytes: 1...512, field: "c_nonce")
+
+        let alias = kind.rawValue + "." + (try walletReference())
+        var stored = false
+        defer { if !stored { keys.delete(alias: alias) } }
+        let publicKey = try keys.generate(alias: alias)
+        let keyAttestation = try await authorizer.keyAttestation(publicKeys: [publicKey], nonce: nonce)
+        let now = clock()
+        let proof = try LiveCredentialWire.proof(keys: keys, alias: alias, publicKey: publicKey,
+                                                 keyAttestation: keyAttestation, audience: issuer, nonce: nonce,
+                                                 issuedAt: now)
+        var headers = try await credentialHeaders(authorizer, configurationID: configurationID,
+                                                  service: .attestation, path: endpoint)
+        headers.merge(try await clientAttestationHeaders(
+            authorizer, configurationID: configurationID, audience: issuer)) { $1 }
+        let response = try await exchange(
+            .attestation, path: endpoint,
+            body: CanonicalJSON.encode(["credential_configuration_id": configurationID,
+                                        "proofs": ["jwt": [proof]]] as [String: Any]),
+            limit: Self.maxBatchResponseBytes, headers: headers)
+        let body = try parseResponse(response.body)
+        let id = kind.rawValue + "-" + alias
+        let credential = kind == .mdl
+            ? try LiveCredentialWire.mdl(body, id: id, issuer: issuer, keyAlias: alias, deviceKey: publicKey,
+                                         roots: issuerTrustRoots, now: now)
+            : try LiveCredentialWire.ehic(body, id: id, issuer: issuer, keyAlias: alias, deviceKey: publicKey,
+                                          roots: issuerTrustRoots, now: now)
+        try LiveCredentialVault(storage: storage).append(credential)
+        stored = true
+        return credential.document
+    }
+
+    /// Verified credentials held by this wallet: the PID pool (remaining single-use instances) and the
+    /// encrypted mDL / EHIC store.
+    func storedDocuments() -> [WalletDocument] {
+        let contents = (try? LiveCredentialVault(storage: storage).load()) ?? LiveCredentialVault.Contents()
+        var documents = contents.credentials.map(\.document)
+        if let pool = pidBatchPool, pool.remainingCount > 0, let expires = pool.latestValidUntil {
+            let remaining = pool.remainingCount
+            documents.insert(WalletDocument(
+                id: "pid-batch", kind: .pid, issuer: contents.pidIssuer ?? "https://" + LiveWalletService.pid.authority,
+                issuedAt: min(contents.pidIssuedAt ?? expires, expires), expires: expires, formats: ["mso_mdoc"],
+                receipt: nil, count: remaining, remainingCount: remaining), at: 0)
+        }
+        return documents
+    }
+
+    private func credentialRunID(_ authorizer: any LiveCredentialAuthorizer) async throws -> String {
+        let runID = try await authorizer.runID()
+        guard fullyMatches(runID, "[A-Za-z0-9_-]{1,64}") else { throw LiveWalletError.authorizationRequired }
+        return runID
+    }
+
+    private func credentialHeaders(_ authorizer: any LiveCredentialAuthorizer, configurationID: String,
+                                   service: LiveWalletService, path: String) async throws -> [String: String] {
+        let destination = "https://\(service.authority)\(path)"
+        let granted = try await authorizer.headers(configurationID: configurationID, destination: destination)
+        return try Self.membershipHeaders(accessToken: granted.accessToken, dpop: granted.dpop, expectedHtu: destination)
+    }
+
+    private func clientAttestationHeaders(_ authorizer: any LiveCredentialAuthorizer, configurationID: String,
+                                          audience: String) async throws -> [String: String] {
+        let attestation = try await authorizer.clientAttestation(configurationID: configurationID)
+        try WalletEncoding.requireVisibleASCII(attestation, bytes: 1...32_768, field: "wallet attestation")
+        var headers = ["OAuth-Client-Attestation": attestation]
+        if let pop = try await authorizer.clientAttestationPoP(configurationID: configurationID, audience: audience) {
+            try WalletEncoding.requireVisibleASCII(pop, bytes: 1...32_768, field: "wallet attestation proof")
+            headers["OAuth-Client-Attestation-PoP"] = pop
+        }
+        return headers
+    }
+
+    /// Starts the OpenID4VCI authorization for `kind` and returns the URL to open in the browser.
+    public func beginCredentialAuthorization(_ kind: CredentialKind) async throws -> URL {
+        let authorizer = try await boundAuthorizer()
+        switch kind {
+        case .pid: return try await authorizer.begin(configurationID: LiveCredentialWire.pidConfiguration)
+        case .mdl: return try await authorizer.begin(configurationID: LiveCredentialWire.mdlConfiguration)
+        case .ehic: return try await authorizer.begin(configurationID: LiveCredentialWire.ehicConfiguration)
+        default: throw WalletIssue.liveUnavailable
+        }
+    }
+
+    /// Completes the authorization redirect; returns the granted credential configuration.
+    @discardableResult
+    public func completeCredentialAuthorization(callback: URL) async throws -> String {
+        try await boundAuthorizer().complete(callback: callback)
+    }
+
+    private func boundAuthorizer() async throws -> LiveWalletCredentialAuthorizer {
+        guard let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer
+        else { throw LiveWalletError.authorizationRequired }
+        await authorizer.bind(channel: self)
+        return authorizer
+    }
+
+    /// An issuer-advertised endpoint must be an https URL on the same admitted issuer host; returns its path.
+    private static func sameOriginPath(_ value: Any?, service: LiveWalletService) throws -> String {
+        guard let text = value as? String, (1...2_048).contains(text.utf8.count),
+              let components = URLComponents(string: text), components.scheme == "https",
+              components.host == service.authority, components.port == nil, components.user == nil,
+              components.password == nil, components.query == nil, components.fragment == nil,
+              components.path.hasPrefix("/"), !components.path.contains("..")
+        else { throw LiveWalletError.unexpectedResponse }
+        return components.path
+    }
+}
+
+extension LiveWalletHTTPGateway: LiveCredentialAuthorizationChannel {
+    public func authorizationServerGet(path: String) async throws -> Data { try await request(.pid, path: path) }
+
+    public func authorizationServerPost(path: String, form: Data, headers: [String: String]) async throws -> Data {
+        try await exchange(.pid, path: path, body: form, requestType: "application/x-www-form-urlencoded",
+                           headers: headers, statuses: [200, 201]).body
+    }
+
+    public func walletProviderPost(path: String, body: Data) async throws -> Data {
+        guard let unit = try activationState().unit else { throw LiveWalletError.authorizationRequired }
+        let session = try await sessionForUnit(unit, epoch: sessionRevision)
+        return try await exchange(.walletProvider, path: path, body: body,
+                                  headers: ["Authorization": "Bearer " + session.sessionToken]).body
     }
 }

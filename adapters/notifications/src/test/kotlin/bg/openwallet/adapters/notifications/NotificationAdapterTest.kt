@@ -39,12 +39,12 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
-private data class LoopbackTlsContext(
+internal data class LoopbackTlsContext(
     val serverSslContext: SSLContext,
     val clientSslContext: SSLContext,
 )
 
-private fun createLoopbackTlsContext(): LoopbackTlsContext {
+internal fun createLoopbackTlsContext(): LoopbackTlsContext {
     val kpg = KeyPairGenerator.getInstance("RSA")
     kpg.initialize(2048, SecureRandom())
     val kp = kpg.generateKeyPair()
@@ -92,11 +92,13 @@ private fun createLoopbackTlsContext(): LoopbackTlsContext {
     return LoopbackTlsContext(serverSsl, clientSsl)
 }
 
-private fun startTls13LoopbackServer(
+internal fun startTls13LoopbackServer(
     sslContext: SSLContext,
+    executor: java.util.concurrent.Executor? = null,
     handler: (HttpExchange) -> Unit,
 ): HttpsServer {
     val server = HttpsServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+    if (executor != null) server.executor = executor
     server.httpsConfigurator = object : HttpsConfigurator(sslContext) {
         override fun configure(params: HttpsParameters) {
             val sslParams = sslContext.defaultSSLParameters
@@ -109,7 +111,7 @@ private fun startTls13LoopbackServer(
     return server
 }
 
-private fun respond(exchange: HttpExchange, status: Int, body: String, headers: Map<String, String> = emptyMap()) {
+internal fun respond(exchange: HttpExchange, status: Int, body: String, headers: Map<String, String> = emptyMap()) {
     val bytes = body.toByteArray(StandardCharsets.UTF_8)
     exchange.responseHeaders.add("Content-Type", "application/json")
     for ((k, v) in headers) {
@@ -406,10 +408,10 @@ private fun testNegativeZeroPiiEnforcement() {
 
     // 10-digit Bulgarian EGN / LNCh patterns rejected before any send.
     assertThrows<PrivacyPolicyViolationException>("10-digit EGN in correlationId") {
-        PrivacySafePayload("evt_valid001", NotificationEventType.CREDENTIAL_ISSUANCE_READY, "9001011234", ts)
+        PrivacySafePayload("evt_valid001", NotificationEventType.CREDENTIAL_ISSUANCE_READY, "9001011238", ts)
     }
     assertThrows<PrivacyPolicyViolationException>("embedded 10-digit EGN in eventId") {
-        PrivacySafePayload("evt_9001011234_x", NotificationEventType.CREDENTIAL_ISSUANCE_READY, "corr_valid001", ts)
+        PrivacySafePayload("evt_9001011238_x", NotificationEventType.CREDENTIAL_ISSUANCE_READY, "corr_valid001", ts)
     }
     // Email address rejected.
     assertThrows<PrivacyPolicyViolationException>("email in correlationId") {
@@ -729,5 +731,8 @@ fun main() {
     testNegativeNonHttpsAndHmacTampering()
     testNegativeHttp4xxAnd5xxFailClosed(tls)
     testHardeningH8M5L1Regressions(tls)
+    notificationRound1Tests(tls)
+    notificationRound2Tests()
+    notificationRound3Tests()
     println("NotificationAdapterTest: ALL PASSED")
 }

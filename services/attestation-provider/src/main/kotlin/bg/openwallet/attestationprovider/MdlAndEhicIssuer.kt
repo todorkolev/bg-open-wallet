@@ -162,11 +162,6 @@ interface AuthoritativeExtendedRecordProvider {
     fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord?
 }
 
-internal object UnavailableAuthoritativeExtendedRecordProvider : AuthoritativeExtendedRecordProvider {
-    override fun resolveMdlRecord(subject: String, accessTokenJti: String, runId: String): MdlSourceRecord? = null
-    override fun resolveEhicRecord(subject: String, accessTokenJti: String, runId: String): EhicSourceRecord? = null
-}
-
 data class DrivingPrivilegeRecord(
     val vehicleCategoryCode: String,
     val issueDate: LocalDate,
@@ -1178,42 +1173,5 @@ object MdlAndEhicIssuer {
         }
         node.isArray -> (0 until node.size()).map { decodeJsonClaimValue(node[it]) }
         else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
-    }
-}
-
-internal class ExtendedCredentialStatusAllocator(
-    private val runId: String,
-    private val random: SecureRandom = SecureRandom(),
-    private val shards: Int = 16,
-    private val statusBaseUri: String = DEFAULT_STATUS_BASE_URI,
-    private val entriesPerList: Int = CanonicalAttestationProfile.statusEntriesPerList,
-) {
-    private val allocated = mutableSetOf<Pair<String, Int>>()
-    private val maxCapacity: Long = shards.toLong() * entriesPerList.toLong()
-
-    init {
-        require(runId.isNotBlank()) { "runId must not be blank" }
-        require(shards >= 1) { "shards must be >= 1" }
-        require(entriesPerList >= 1) { "entriesPerList must be >= 1" }
-        require(statusBaseUri.startsWith("https://") && !statusBaseUri.endsWith("/")) {
-            "statusBaseUri must be an https:// origin without trailing slash"
-        }
-    }
-
-    @Synchronized
-    fun allocate(kind: String, validUntil: Instant): StatusReference {
-        require(kind.matches(Regex("^[a-z0-9-]+$"))) { "invalid status kind: $kind" }
-        if (allocated.size.toLong() >= maxCapacity) {
-            throw ProtocolFailure(FailureReason.CONFLICT)
-        }
-        repeat(256) {
-            val shard = 1 + random.nextInt(shards)
-            val uri = "$statusBaseUri/$kind/v1/$runId/list-$shard"
-            val idx = random.nextInt(entriesPerList)
-            if (allocated.add(uri to idx)) {
-                return StatusReference(ordinal = 0, uri = uri, index = idx, validUntil = validUntil)
-            }
-        }
-        throw ProtocolFailure(FailureReason.CONFLICT)
     }
 }

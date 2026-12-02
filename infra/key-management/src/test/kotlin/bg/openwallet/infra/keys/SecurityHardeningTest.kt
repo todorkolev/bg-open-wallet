@@ -36,6 +36,17 @@ internal class TestOperatorApprover(
     val publicKeys: Map<String, PublicKey>
         get() = keyPairs.mapValues { it.value.public }
 
+    /** The role pin of each test operator, derived from its subject name (maker*, checker*, custodian*). */
+    val roles: Map<String, Set<String>>
+        get() = keyPairs.keys.associateWith { subject ->
+            when {
+                subject.startsWith("maker") -> setOf("MAKER")
+                subject.startsWith("checker") -> setOf("CHECKER")
+                subject.startsWith("custodian") -> setOf("KEY_CUSTODIAN")
+                else -> error("test operator $subject has no role pin")
+            }
+        }
+
     fun sign(
         subject: String,
         role: String,
@@ -309,6 +320,50 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
         )
     ) { "replayed signed four-eyes approval pair was accepted" }
 
+    // 10b. Role pinning: a subject may assert only the roles pinned to it, and a pin set that
+    //      maps one public key to two subjects fails closed.
+    val rolePins = mapOf("alice" to setOf("MAKER"), "bob" to setOf("CHECKER"))
+    check(
+        hasDistinctFourEyesApprovals(
+            setOf(
+                signApproval("alice", "MAKER", aliceKey.private, jti = "jti-role-ok-a"),
+                signApproval("bob", "CHECKER", bobKey.private, jti = "jti-role-ok-b"),
+            ),
+            "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow, operatorApprovalRoles = rolePins,
+        )
+    ) { "role-pinned valid maker/checker pair rejected" }
+    check(
+        !hasDistinctFourEyesApprovals(
+            setOf(
+                signApproval("alice", "CHECKER", aliceKey.private, jti = "jti-role-bad-a"),
+                signApproval("bob", "MAKER", bobKey.private, jti = "jti-role-bad-b"),
+            ),
+            "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow, operatorApprovalRoles = rolePins,
+        )
+    ) { "validly signed proofs for non-pinned roles were accepted" }
+    check(
+        !hasDistinctFourEyesApprovals(
+            setOf(
+                signApproval("alice", "MAKER", aliceKey.private, jti = "jti-role-missing-a"),
+                signApproval("bob", "CHECKER", bobKey.private, jti = "jti-role-missing-b"),
+            ),
+            "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, pins, fixedNow, operatorApprovalRoles = mapOf("alice" to setOf("MAKER")),
+        )
+    ) { "a subject without a role pin satisfied a four-eyes role" }
+    check(
+        !hasDistinctFourEyesApprovals(
+            setOf(
+                signApproval("alice", "MAKER", aliceKey.private, jti = "jti-dupkey-a"),
+                signApproval("mallory", "CHECKER", aliceKey.private, jti = "jti-dupkey-m"),
+            ),
+            "MAKER", "CHECKER", "REVOKE", "evidence", "k1",
+            runId, keyVersionId, mapOf("alice" to aliceKey.public, "mallory" to aliceKey.public), fixedNow,
+        )
+    ) { "one private key satisfied both halves of four-eyes via two subjects" }
+
     // 11. BrokerMain pinned operator approval keys file loader checks (0400/0600, regular non-symlink, non-empty, EC + Ed25519).
     val tempDir = Files.createTempDirectory("bgow-operator-keys-test-")
     try {
@@ -345,6 +400,166 @@ internal fun testDistinctFourEyesApprovalsAndCryptographicPins() {
 
         check(runCatching { loadOperatorApprovalKeys(tempDir.resolve("missing.json")) }.isFailure) {
             "missing operator keys file was accepted"
+        }
+
+        // 11a. Kubernetes secret volume: mode 0440 (fsGroup) and the atomic-writer projection
+        //      (dir/name -> ..data/name, dir/..data -> ..<timestamp>) load; escapes are refused.
+        val valid0440 = tempDir.resolve("keys-0440.json")
+        Files.writeString(valid0440, json)
+        Files.setPosixFilePermissions(valid0440, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ))
+        check(loadOperatorApprovalKeys(valid0440).keys == setOf("alice", "bob")) { "0440 operator keys did not load" }
+        val groupWritable = tempDir.resolve("keys-0460.json")
+        Files.writeString(groupWritable, json)
+        Files.setPosixFilePermissions(groupWritable,
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE))
+        check(runCatching { loadOperatorApprovalKeys(groupWritable) }.isFailure) { "0460 operator keys file was accepted" }
+        val mount = Files.createDirectory(tempDir.resolve("secret-mount"))
+        val generation = Files.createDirectory(mount.resolve("..2026_12_02_00_00_00.000000001"))
+        val projected = generation.resolve("operator-keys.json")
+        Files.writeString(projected, json)
+        Files.setPosixFilePermissions(projected, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ))
+        Files.createSymbolicLink(mount.resolve("..data"), Path.of(generation.fileName.toString()))
+        Files.createSymbolicLink(mount.resolve("operator-keys.json"), Path.of("..data", "operator-keys.json"))
+        check(loadOperatorApprovalKeys(mount.resolve("operator-keys.json")).keys == setOf("alice", "bob")) {
+            "Kubernetes atomic-writer projected operator keys did not load"
+        }
+        Files.createSymbolicLink(mount.resolve("escape.json"), valid0400)
+        check(runCatching { loadOperatorApprovalKeys(mount.resolve("escape.json")) }.isFailure) {
+            "a symlink outside the atomic-writer layout was accepted"
+        }
+        val outside = Files.createDirectory(tempDir.resolve("..outside"))
+        val outsideFile = outside.resolve("keys.json")
+        Files.writeString(outsideFile, json)
+        Files.setPosixFilePermissions(outsideFile, setOf(PosixFilePermission.OWNER_READ))
+        val hijacked = Files.createDirectory(tempDir.resolve("hijacked-mount"))
+        Files.createSymbolicLink(hijacked.resolve("..data"), Path.of("..", "..outside"))
+        Files.createSymbolicLink(hijacked.resolve("keys.json"), Path.of("..data", "keys.json"))
+        check(runCatching { loadOperatorApprovalKeys(hijacked.resolve("keys.json")) }.isFailure) {
+            "an atomic-writer ..data link escaping its mount directory was accepted"
+        }
+
+        // 11b. PKCS#11 module/slot selection is configuration; SoftHSM is the default only outside production.
+        val softDefault = SoftHsmToken.ModuleSelection.resolve(mapOf(), "run-domain")
+        check(softDefault.library() == SoftHsmToken.SOFTHSM_MODULE && softDefault.slotIndex() == -1 &&
+            softDefault.tokenLabel() == "run-domain") { "non-production default is not the pinned SoftHSM module" }
+        val vendorSha = "ab".repeat(32)
+        val cloudHsm = SoftHsmToken.ModuleSelection.resolve(mapOf(
+            "BGOW_ENVIRONMENT" to "production",
+            "BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so",
+            "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha,
+            "BGOW_PKCS11_SLOT" to "0",
+            "BGOW_PKCS11_TOKEN_LABEL" to "hsm1",
+        ), "run-domain")
+        check(cloudHsm.library() == Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so") && cloudHsm.slotIndex() == 0 &&
+            cloudHsm.tokenLabel() == "hsm1" && cloudHsm.librarySha256() == vendorSha) { "configured vendor module not selected" }
+        for (refused in listOf(
+            mapOf("BGOW_ENVIRONMENT" to "production"),
+            mapOf("BGOW_ENVIRONMENT" to "production", "BGOW_PKCS11_LIBRARY" to "/usr/lib/softhsm/libsofthsm2.so"),
+            mapOf("BGOW_ENVIRONMENT" to "production", "BGOW_PKCS11_LIBRARY" to "/opt/x/libSoftHSM2.so",
+                "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha),
+            mapOf("BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so"),
+            mapOf("BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so", "BGOW_PKCS11_LIBRARY_SHA256" to "AB".repeat(32)),
+            mapOf("BGOW_PKCS11_LIBRARY" to "relative/lib.so", "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha),
+            mapOf("BGOW_PKCS11_LIBRARY" to "/opt/../usr/lib/x.so", "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha),
+            mapOf("BGOW_PKCS11_SLOT" to "-1"),
+            mapOf("BGOW_PKCS11_SLOT" to "01"),
+            mapOf("BGOW_PKCS11_SLOT" to "99999"),
+            mapOf("BGOW_PKCS11_TOKEN_LABEL" to "x".repeat(33)),
+            // BGOW_HSM_FORBID_SOFTHSM=true (rendered by the chart on every HSM pod) refuses SoftHSM
+            // and an absent library even outside production; a malformed flag refuses the start.
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "true"),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "true", "BGOW_PKCS11_LIBRARY" to "/usr/lib/softhsm/libsofthsm2.so"),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "true", "BGOW_PKCS11_LIBRARY" to "/opt/x/libSoftHSM2.so",
+                "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha),
+            mapOf("BGOW_ENVIRONMENT" to "staging", "BGOW_HSM_FORBID_SOFTHSM" to "true"),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "TRUE"),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "1"),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to ""),
+            mapOf("BGOW_HSM_FORBID_SOFTHSM" to "yes", "BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so",
+                "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha),
+            mapOf("BGOW_ENVIRONMENT" to "production", "BGOW_HSM_FORBID_SOFTHSM" to "false",
+                "BGOW_PKCS11_LIBRARY" to "/usr/lib/softhsm/libsofthsm2.so"),
+        )) {
+            check(runCatching { SoftHsmToken.ModuleSelection.resolve(refused, "run-domain") }.exceptionOrNull() is SecurityException) {
+                "PKCS#11 module selection accepted $refused"
+            }
+        }
+        val forbiddenVendor = SoftHsmToken.ModuleSelection.resolve(mapOf(
+            "BGOW_HSM_FORBID_SOFTHSM" to "true",
+            "BGOW_PKCS11_LIBRARY" to "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so",
+            "BGOW_PKCS11_LIBRARY_SHA256" to vendorSha,
+        ), "run-domain")
+        check(forbiddenVendor.library() == Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so")) {
+            "BGOW_HSM_FORBID_SOFTHSM=true refused a certified vendor module"
+        }
+        check(SoftHsmToken.ModuleSelection.resolve(mapOf("BGOW_HSM_FORBID_SOFTHSM" to "false"), "run-domain").library() ==
+            SoftHsmToken.SOFTHSM_MODULE) { "BGOW_HSM_FORBID_SOFTHSM=false outside production must keep the SoftHSM default" }
+
+        // 11c. SPIFFE trust domain: configured, defaulted only outside production, validated.
+        check(SpiffeTrustDomain.resolve(mapOf()) == SpiffeTrustDomain.DEFAULT) { "non-production trust domain default" }
+        check(SpiffeTrustDomain.resolve(mapOf("BGOW_ENVIRONMENT" to "production",
+            "BGOW_SPIFFE_TRUST_DOMAIN" to "prod.bgow.eudi.bg")) == "prod.bgow.eudi.bg") { "configured trust domain ignored" }
+        for (refused in listOf(
+            mapOf("BGOW_ENVIRONMENT" to "production"),
+            mapOf("BGOW_SPIFFE_TRUST_DOMAIN" to "Prod.Example"),
+            mapOf("BGOW_SPIFFE_TRUST_DOMAIN" to "a/b"),
+            mapOf("BGOW_SPIFFE_TRUST_DOMAIN" to "-bad.example"),
+        )) {
+            check(runCatching { SpiffeTrustDomain.resolve(refused) }.isFailure) { "trust domain accepted $refused" }
+        }
+
+        fun writeKeys(name: String, body: String): Path = tempDir.resolve(name).also {
+            Files.writeString(it, body)
+            Files.setPosixFilePermissions(it, setOf(PosixFilePermission.OWNER_READ))
+        }
+        val aliceSpki = Base64.getEncoder().encodeToString(aliceKey.public.encoded)
+        val bobSpki = Base64.getEncoder().encodeToString(bobKey.public.encoded)
+
+        // Role-pinned object form loads keys and roles; production requires roles for every subject.
+        val pinned = loadPinnedOperatorApprovals(
+            writeKeys(
+                "keys-roles.json",
+                """{"alice":{"spki":"$aliceSpki","roles":["MAKER"]},"bob":{"spki":"$bobSpki","roles":["CHECKER","KEY_CUSTODIAN"]}}""",
+            ),
+            requireRoles = true,
+        )
+        check(pinned.keys.keys == setOf("alice", "bob")) { "role-pinned operator keys did not load" }
+        check(pinned.roles == mapOf("alice" to setOf("MAKER"), "bob" to setOf("CHECKER", "KEY_CUSTODIAN"))) {
+            "operator role pins were not loaded exactly: ${pinned.roles}"
+        }
+        check(runCatching { loadPinnedOperatorApprovals(valid0400, requireRoles = true) }.isFailure) {
+            "legacy key-only pins were accepted where role pins are required"
+        }
+        for ((name, body) in listOf(
+            "keys-role-unknown.json" to """{"alice":{"spki":"$aliceSpki","roles":["ADMIN"]}}""",
+            "keys-role-empty.json" to """{"alice":{"spki":"$aliceSpki","roles":[]}}""",
+            "keys-role-dup.json" to """{"alice":{"spki":"$aliceSpki","roles":["MAKER","MAKER"]}}""",
+            "keys-role-extra.json" to """{"alice":{"spki":"$aliceSpki","roles":["MAKER"],"note":"x"}}""",
+            "keys-role-type.json" to """{"alice":{"spki":"$aliceSpki","roles":"MAKER"}}""",
+        )) {
+            check(runCatching { loadPinnedOperatorApprovals(writeKeys(name, body), requireRoles = true) }.isFailure) {
+                "invalid operator role pin was accepted: $name"
+            }
+        }
+
+        // One public key pinned to two subjects is refused by both loader forms.
+        val duplicateLegacy = writeKeys("keys-dup-legacy.json", """{"alice":"$aliceSpki","mallory":"$aliceSpki"}""")
+        check(runCatching { loadOperatorApprovalKeys(duplicateLegacy) }.isFailure) {
+            "legacy loader accepted one public key pinned to two subjects"
+        }
+        val duplicateUrlForm = writeKeys(
+            "keys-dup-url.json",
+            """{"alice":"$aliceSpki","mallory":"${Base64.getUrlEncoder().withoutPadding().encodeToString(aliceKey.public.encoded)}"}""",
+        )
+        check(runCatching { loadOperatorApprovalKeys(duplicateUrlForm) }.isFailure) {
+            "loader accepted one public key pinned twice under different Base64 alphabets"
+        }
+        val duplicatePinned = writeKeys(
+            "keys-dup-roles.json",
+            """{"alice":{"spki":"$aliceSpki","roles":["MAKER"]},"mallory":{"spki":"$aliceSpki","roles":["CHECKER"]}}""",
+        )
+        check(runCatching { loadPinnedOperatorApprovals(duplicatePinned, requireRoles = true) }.isFailure) {
+            "role-pinned loader accepted one public key pinned to two subjects"
         }
     } finally {
         tempDir.toFile().deleteRecursively()
@@ -685,6 +900,21 @@ internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
     }
 
     val stateRoot = Files.createTempDirectory("bgow-infra01-pkcs11-")
+    // Fail closed: pinned operator keys without role pins (or with a non-permitted role) refuse the broker.
+    for (badRoles in listOf(
+        emptyMap(),
+        approver.roles - "checker",
+        approver.roles + ("maker" to emptySet()),
+        approver.roles + ("maker" to setOf("ADMIN")),
+        approver.roles + ("stranger" to setOf("MAKER")),
+    )) {
+        check(runCatching {
+            Pkcs11KeyBroker(
+                catalogue = catalogue, domain = definition.domain, token = fakeToken, trustRoot = root, runId = null,
+                operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = badRoles, tokenStateRoot = stateRoot,
+            ).close()
+        }.exceptionOrNull() is IllegalArgumentException) { "Pkcs11KeyBroker accepted operator keys with role pins $badRoles" }
+    }
     try {
         Pkcs11KeyBroker(
             catalogue = catalogue,
@@ -692,7 +922,7 @@ internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
             token = fakeToken,
             trustRoot = root,
             runId = null,
-            operatorApprovalKeys = approver.publicKeys,
+            operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = approver.roles,
             tokenStateRoot = stateRoot,
         ).use { pkcs11Broker ->
             pkcs11Broker.provisionStaticCatalogue()
@@ -748,7 +978,7 @@ internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
         val serverIdentity = issuer.issueTlsIdentity(
             WorkloadSvidLeafProfile(listOf("spiffe://bg-open-wallet.test/ops-keys"), now.minusSeconds(60), now.plusSeconds(3600)),
         )
-        val flakyOperations = object : OpaqueKeyOperations by issuerBroker {
+        val flakyOperations = object : OpaqueKeyOperations by issuerBroker, PreReadOperationAuthorizer by issuerBroker {
             override fun status(keyId: String): KeyStatus? {
                 if (throwChecked) throw java.security.GeneralSecurityException("simulated checked provider failure")
                 return issuerBroker.status(keyId)
@@ -774,9 +1004,78 @@ internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
             check(client.status(definition.keyId) == KeyStatus.CURRENT) {
                 "BrokerRpcServer stopped serving after a checked exception on an earlier peer"
             }
+
+            // 4. Op 8 status requires the caller's SPIFFE identity to own the key (or be the run manager).
+            val intruder = issuer.issueTlsIdentity(
+                WorkloadSvidLeafProfile(
+                    listOf("spiffe://bg-open-wallet.test/svc-unauthorised"), now.minusSeconds(60), now.plusSeconds(3600),
+                ),
+            )
+            val intruderClient = RemoteKeyBrokerClient(
+                testTlsContext(intruder, root),
+                InetSocketAddress("127.0.0.1", rpcServer.localPort()),
+                "spiffe://bg-open-wallet.test/ops-keys",
+            )
+            val intruderStatus = runCatching { intruderClient.status(definition.keyId) }.exceptionOrNull()
+            check((intruderStatus as? KeyBrokerRefusalException)?.reason == KeyBrokerRefusalReason.WRONG_IDENTITY) {
+                "a non-owner SPIFFE identity read key status over RPC: $intruderStatus"
+            }
+            val unknownStatus = runCatching { intruderClient.status("no-such-key-for-status") }.exceptionOrNull()
+            check((unknownStatus as? KeyBrokerRefusalException)?.reason == KeyBrokerRefusalReason.UNKNOWN_KEY) {
+                "status of an undeclared key was answered over RPC: $unknownStatus"
+            }
+            val manager = issuer.issueTlsIdentity(
+                WorkloadSvidLeafProfile(listOf(OPS_PLATFORM_MANAGER_SPIFFE_ID), now.minusSeconds(60), now.plusSeconds(3600)),
+            )
+            val managerClient = RemoteKeyBrokerClient(
+                testTlsContext(manager, root),
+                InetSocketAddress("127.0.0.1", rpcServer.localPort()),
+                "spiffe://bg-open-wallet.test/ops-keys",
+            )
+            check(managerClient.status(definition.keyId) == KeyStatus.CURRENT) { "run manager could not read key status" }
+            val serviceOwner = issuer.issueTlsIdentity(
+                WorkloadSvidLeafProfile(listOf("spiffe://bg-open-wallet.test/svc-wp"), now.minusSeconds(60), now.plusSeconds(3600)),
+            )
+            val serviceOwnerClient = RemoteKeyBrokerClient(
+                testTlsContext(serviceOwner, root),
+                InetSocketAddress("127.0.0.1", rpcServer.localPort()),
+                "spiffe://bg-open-wallet.test/ops-keys",
+            )
+            check(serviceOwnerClient.status("wp-wia-signer") == KeyStatus.CURRENT) {
+                "a non-manager key owner could not read its own key status"
+            }
+            val crossServiceStatus = runCatching { serviceOwnerClient.status(definition.keyId) }.exceptionOrNull()
+            check((crossServiceStatus as? KeyBrokerRefusalException)?.reason == KeyBrokerRefusalReason.WRONG_IDENTITY) {
+                "a service read another owner's key status over RPC: $crossServiceStatus"
+            }
         } finally {
             rpcServer.close()
             serverThread.join(5_000)
+        }
+
+        // 5. A listener whose backend has no pre-read authorizer refuses status instead of answering it.
+        val unauthorisedOperations = object : OpaqueKeyOperations by issuerBroker {}
+        val bareServer = BrokerRpcServer(
+            testTlsContext(serverIdentity, root),
+            InetSocketAddress("127.0.0.1", 0),
+            unauthorisedOperations,
+        )
+        val bareThread = Thread { runCatching { bareServer.serve() } }
+        bareThread.start()
+        try {
+            val ownerClient = RemoteKeyBrokerClient(
+                testTlsContext(owner, root),
+                InetSocketAddress("127.0.0.1", bareServer.localPort()),
+                "spiffe://bg-open-wallet.test/ops-keys",
+            )
+            val bareStatus = runCatching { ownerClient.status(definition.keyId) }.exceptionOrNull()
+                as? KeyBrokerRefusalException
+            check(bareStatus?.reason == KeyBrokerRefusalReason.WRONG_OPERATION) {
+                "status was answered without an authorizer: $bareStatus"
+            }
+        } finally {
+            bareServer.close()
+            bareThread.join(5_000)
         }
     } finally {
         Files.walk(stateRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
@@ -864,7 +1163,7 @@ internal fun testRotateEnvelopeDoesNotBurnApprovalsBeforeDue(moduleRoot: Path) {
             clock = wallClock::get,
             lifecycleClock = lifecycleClock::get,
             runId = null,
-            operatorApprovalKeys = approver.publicKeys,
+            operatorApprovalKeys = approver.publicKeys, operatorApprovalRoles = approver.roles,
             tokenStateRoot = stateRoot,
         ).use { broker ->
             val plaintext = "aud2-05-payload".toByteArray()

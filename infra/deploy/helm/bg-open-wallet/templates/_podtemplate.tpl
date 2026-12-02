@@ -1,0 +1,365 @@
+{{/*
+Shared pod template for Deployments and StatefulSets.
+Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "svc" $svc)
+*/}}
+{{- define "bg-open-wallet.podTemplate" -}}
+{{- $root := .root -}}
+{{- $serviceName := .serviceName -}}
+{{- $svc := .svc -}}
+{{- $g := $root.Values.global -}}
+{{- $probeType := ($svc.probes.type | default "httpGet") -}}
+{{- $probeScheme := ($svc.probes.scheme | default "HTTP") -}}
+{{- $cluster := include "bg-open-wallet.hsmClusterName" (dict "svc" $svc) -}}
+{{- $hsmCluster := ternary $g.hsm.witness $g.hsm (eq $cluster "witness") -}}
+{{- $installRoot := $g.hsm.client.installRoot | default "" | trimSuffix "/" -}}
+{{- $cloudhsm := eq $g.hsm.provider "cloudhsm" -}}
+{{- $tlsEnabled := and $svc.tls $svc.tls.enabled -}}
+{{- $persistence := $svc.persistence | default dict -}}
+metadata:
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $root "serviceName" $serviceName) | nindent 4 }}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: {{ $svc.metricsPort | quote }}
+    prometheus.io/path: "/metrics"
+    bgow.eudi.bg/production-ready: {{ $svc.productionReady | default false | toString | quote }}
+    {{- if $svc.requiredEnv }}
+    bgow.eudi.bg/env-secret: {{ include "bg-open-wallet.envSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
+    bgow.eudi.bg/required-env: {{ join "," $svc.requiredEnv | quote }}
+    {{- end }}
+spec:
+  serviceAccountName: {{ include "bg-open-wallet.serviceAccountName" (dict "root" $root "serviceName" $serviceName) }}
+  automountServiceAccountToken: false
+  {{- with $g.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  nodeSelector:
+    {{- toYaml (merge (dict) ($svc.nodeSelector | default dict) ($g.nodeSelector | default dict)) | nindent 4 }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          {{- include "bg-open-wallet.selectorLabels" (dict "root" $root "serviceName" $serviceName) | nindent 10 }}
+  {{- if $svc.hsmAccess }}
+  initContainers:
+    # Stages the vendor PKCS#11 client (library + config) from a digest-pinned image into a
+    # memory-backed emptyDir; no shared, mutable PVC holds HSM client code.
+    - name: hsm-client-stage
+      image: {{ include "bg-open-wallet.imageRef" (dict "registry" $g.imageRegistry "environment" $g.environment "image" $g.hsm.client.image "serviceName" "global.hsm.client") | quote }}
+      imagePullPolicy: {{ $g.imagePullPolicy }}
+      command:
+        - /bin/sh
+        - -ec
+      args:
+        - |
+          cp -a {{ $installRoot }}/. /staging/
+          {{- if $cloudhsm }}
+          mkdir -p /staging/etc
+          cp /hsm-config/cloudhsm-pkcs11.cfg /staging/etc/cloudhsm-pkcs11.cfg
+          cp /hsm-cluster-ca/ca.crt /staging/etc/customerCA.crt
+          {{- end }}
+          test -f /staging/{{ trimPrefix (printf "%s/" $installRoot) $g.hsm.libraryPath }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      volumeMounts:
+        - name: hsm-client
+          mountPath: /staging
+        - name: hsm-pkcs11-config
+          mountPath: /hsm-config
+          readOnly: true
+        {{- if $cloudhsm }}
+        - name: hsm-cluster-ca
+          mountPath: /hsm-cluster-ca
+          readOnly: true
+        {{- end }}
+  {{- end }}
+  containers:
+    - name: {{ $serviceName }}
+      image: {{ include "bg-open-wallet.imageRef" (dict "registry" $g.imageRegistry "environment" $g.environment "image" $svc.image "serviceName" $serviceName) | quote }}
+      imagePullPolicy: {{ $g.imagePullPolicy }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      ports:
+        - name: http
+          containerPort: {{ $svc.port }}
+          protocol: TCP
+        - name: metrics
+          containerPort: {{ $svc.metricsPort }}
+          protocol: TCP
+      env:
+        - name: BGOW_ENVIRONMENT
+          value: {{ $g.environment | quote }}
+        - name: BGOW_SERVICE_NAME
+          value: {{ $serviceName | quote }}
+        - name: TZ
+          value: {{ $g.timezone | quote }}
+        {{- if $g.spire.enabled }}
+        - name: SPIFFE_ENDPOINT_SOCKET
+          value: {{ printf "unix://%s" $g.spire.socketPath | quote }}
+        - name: SPIFFE_TRUST_DOMAIN
+          value: {{ $g.spire.trustDomain | quote }}
+        {{- end }}
+        {{- if $svc.databaseAccess }}
+        {{- $db := $svc.database | default dict }}
+        {{- if not (or $db.jdbcUrlEnv $db.r2dbcUrlEnv) }}
+        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.jdbcUrlEnv/r2dbcUrlEnv (the service's own variable names)" $serviceName) }}
+        {{- end }}
+        {{- if not (and $db.userEnv $db.passwordEnv) }}
+        {{- fail (printf "Service %s sets databaseAccess=true but declares no database.userEnv/passwordEnv" $serviceName) }}
+        {{- end }}
+        {{- $pgHost := include "bg-open-wallet.postgresHost" $root }}
+        {{- $dbName := printf "%s%s" $g.postgres.databasePrefix ($serviceName | replace "-" "_") }}
+        {{- if $db.jdbcUrlEnv }}
+        - name: {{ $db.jdbcUrlEnv }}
+          value: {{ printf "jdbc:postgresql://%s:%v/%s?sslmode=%s&sslrootcert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
+        {{- end }}
+        {{- if $db.r2dbcUrlEnv }}
+        - name: {{ $db.r2dbcUrlEnv }}
+          value: {{ printf "r2dbc:postgresql://%s:%v/%s?sslMode=%s&sslRootCert=/etc/bgow/postgres-ca/ca.crt" $pgHost $g.postgres.port $dbName $g.postgres.tlsMode | quote }}
+        {{- end }}
+        - name: {{ $db.userEnv }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              key: username
+        - name: {{ $db.passwordEnv }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              key: password
+        {{- end }}
+        {{- if $svc.hsmAccess }}
+        - name: BGOW_HSM_MODE
+          value: "pkcs11"
+        - name: BGOW_HSM_PROVIDER
+          value: {{ $g.hsm.provider | quote }}
+        - name: BGOW_HSM_CLUSTER
+          value: {{ $cluster | quote }}
+        # Read by the OPS-KEYS broker (SoftHsmToken.ModuleSelection): "true" refuses an absent or
+        # SoftHSM PKCS#11 library even outside production (defense in depth next to BGOW_ENVIRONMENT).
+        - name: BGOW_HSM_FORBID_SOFTHSM
+          value: "true"
+        - name: BGOW_HSM_PKCS11_CONFIG_DIR
+          value: /etc/bgow/hsm
+        {{- $firstSlot := first $svc.hsmSlots }}
+        - name: BGOW_HSM_PKCS11_CONFIG
+          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $firstSlot.name | quote }}
+        {{- range $slot := $svc.hsmSlots }}
+        - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") }}
+          value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $slot.name | quote }}
+        {{- end }}
+        - name: BGOW_HSM_PKCS11_LIBRARY
+          value: {{ $g.hsm.libraryPath | quote }}
+        - name: BGOW_HSM_MTLS_CERT_DIR
+          value: /etc/bgow/hsm-certs
+        - name: BGOW_HSM_PIN_FILE
+          value: /run/secrets/hsm/pin
+        {{- end }}
+        {{- if $svc.trustedProxyCidrsEnv }}
+        {{- $proxyCidrs := ($g.ingress | default dict).trustedProxyCidrs | default list }}
+        {{- if and $g.ingress.enabled $svc.ingress $svc.ingress.exposed (not $proxyCidrs) }}
+        {{- fail (printf "Service %s is exposed through the ingress; global.ingress.trustedProxyCidrs must not be empty" $serviceName) }}
+        {{- end }}
+        # Only the ingress data plane may supply X-Forwarded-For (global.ingress.trustedProxyCidrs).
+        - name: {{ $svc.trustedProxyCidrsEnv }}
+          value: {{ join "," $proxyCidrs | quote }}
+        {{- end }}
+        {{- range $name, $value := ($svc.env | default dict) }}
+        - name: {{ $name }}
+          value: {{ tpl (toString $value) $root | quote }}
+        {{- end }}
+        {{- with $svc.extraEnv }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if or $svc.requiredEnv $svc.envFrom }}
+      envFrom:
+        {{- if $svc.requiredEnv }}
+        - secretRef:
+            name: {{ include "bg-open-wallet.envSecretName" (dict "root" $root "serviceName" $serviceName) }}
+            optional: false
+        {{- end }}
+        {{- with $svc.envFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      livenessProbe:
+        {{- if eq $probeType "tcpSocket" }}
+        tcpSocket:
+          port: http
+        {{- else }}
+        httpGet:
+          path: {{ $svc.probes.livenessPath }}
+          port: http
+          scheme: {{ $probeScheme }}
+        {{- end }}
+        initialDelaySeconds: 15
+        periodSeconds: 10
+        timeoutSeconds: 3
+        failureThreshold: 3
+      readinessProbe:
+        {{- if eq $probeType "tcpSocket" }}
+        tcpSocket:
+          port: http
+        {{- else }}
+        httpGet:
+          path: {{ $svc.probes.readinessPath }}
+          port: http
+          scheme: {{ $probeScheme }}
+        {{- end }}
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        timeoutSeconds: 3
+        failureThreshold: 3
+      startupProbe:
+        {{- if eq $probeType "tcpSocket" }}
+        tcpSocket:
+          port: http
+        {{- else }}
+        httpGet:
+          path: {{ $svc.probes.livenessPath }}
+          port: http
+          scheme: {{ $probeScheme }}
+        {{- end }}
+        periodSeconds: 5
+        failureThreshold: 24
+      resources:
+        {{- toYaml $svc.resources | nindent 8 }}
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        {{- if $svc.statefulSet }}
+        - name: data
+          mountPath: {{ $persistence.mountPath }}
+        {{- else }}
+        - name: work
+          mountPath: {{ printf "/var/lib/bgow/%s" $serviceName }}
+        {{- end }}
+        {{- if $g.spire.enabled }}
+        - name: spire-agent-socket
+          mountPath: {{ $g.spire.socketDir }}
+          readOnly: true
+        {{- end }}
+        {{- if $svc.databaseAccess }}
+        - name: postgres-ca
+          mountPath: /etc/bgow/postgres-ca
+          readOnly: true
+        {{- end }}
+        {{- if $tlsEnabled }}
+        - name: tls
+          mountPath: /etc/bgow/tls
+          readOnly: true
+        {{- end }}
+        {{- range $mount := ($svc.secretMounts | default list) }}
+        - name: {{ printf "secret-%s" $mount.name }}
+          mountPath: {{ $mount.mountPath }}
+          readOnly: true
+        {{- end }}
+        {{- if $svc.hsmAccess }}
+        - name: hsm-pkcs11-config
+          mountPath: /etc/bgow/hsm
+          readOnly: true
+        - name: hsm-client
+          mountPath: {{ $installRoot }}
+          readOnly: true
+        - name: hsm-mtls-client
+          mountPath: /etc/bgow/hsm-certs
+          readOnly: true
+        - name: hsm-pin
+          mountPath: /run/secrets/hsm
+          readOnly: true
+        {{- end }}
+  volumes:
+    - name: tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi
+    {{- if not $svc.statefulSet }}
+    - name: work
+      emptyDir:
+        sizeLimit: 1Gi
+    {{- end }}
+    {{- if $g.spire.enabled }}
+    - name: spire-agent-socket
+      csi:
+        driver: {{ $g.spire.csiDriver }}
+        readOnly: true
+    {{- end }}
+    {{- if $svc.databaseAccess }}
+    - name: postgres-ca
+      secret:
+        secretName: {{ $g.postgres.caCertSecretName }}
+        defaultMode: 288 # 0440
+    {{- end }}
+    {{- if $tlsEnabled }}
+    - name: tls
+      secret:
+        secretName: {{ include "bg-open-wallet.tlsSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        defaultMode: 288 # 0440
+    {{- end }}
+    {{- range $mount := ($svc.secretMounts | default list) }}
+    - name: {{ printf "secret-%s" $mount.name }}
+      secret:
+        secretName: {{ tpl $mount.secretName $root }}
+        defaultMode: 288 # 0440
+    {{- end }}
+    {{- if $svc.hsmAccess }}
+    - name: hsm-pkcs11-config
+      configMap:
+        name: {{ include "bg-open-wallet.hsmConfigMapName" (dict "root" $root "serviceName" $serviceName) }}
+        defaultMode: 288 # 0440
+    - name: hsm-client
+      emptyDir:
+        medium: Memory
+        sizeLimit: 256Mi
+    {{- if $cloudhsm }}
+    - name: hsm-cluster-ca
+      secret:
+        secretName: {{ required (printf "global.hsm%s.clusterCaSecretName is required" (ternary ".witness" "" (eq $cluster "witness"))) $hsmCluster.clusterCaSecretName }}
+        defaultMode: 288 # 0440
+    {{- end }}
+    - name: hsm-mtls-client
+      secret:
+        secretName: {{ include "bg-open-wallet.hsmMtlsSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        defaultMode: 288 # 0440
+    - name: hsm-pin
+      secret:
+        secretName: {{ include "bg-open-wallet.hsmPinSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        defaultMode: 288 # 0440
+    {{- end }}
+{{- end -}}

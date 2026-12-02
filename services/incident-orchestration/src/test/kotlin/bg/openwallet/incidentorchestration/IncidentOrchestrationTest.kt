@@ -465,7 +465,8 @@ fun main(args: Array<String>) {
     }
     verifyObligationMap()
     val requested = if (args.size == 2 && args[0] == "--test") args[1] else null
-    val selected = requested?.let { name -> mapOf(name to requireNotNull(tests[name]) { "unknown test $name" }) } ?: tests
+    val runnable = tests + incidentLauncherTests
+    val selected = requested?.let { name -> mapOf(name to requireNotNull(runnable[name]) { "unknown test $name" }) } ?: runnable
     selected.forEach { (name, test) -> test(); println("PASS $name") }
     println("PASS obligation-map")
 }

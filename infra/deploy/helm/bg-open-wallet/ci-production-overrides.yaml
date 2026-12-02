@@ -1,0 +1,62 @@
+# CI-ONLY render fixture for values-production.yaml. NEVER deploy with this file.
+#
+# It stands in for the two deploy-time inputs named in the values-production.yaml header:
+# release-image-digests.yaml (from the signed release manifest) and terraform-outputs.yaml.
+# With it, scripts/deploy/verify_deploy.py (and `helm template`, when available) proves that the
+# production values render once every input is supplied, and that each guard still fails closed.
+#
+# - The digests are sha256("bgow-ci-fixture/<image>"): well-formed and non-placeholder, but they
+#   name no published image, so a cluster could never pull them.
+# - The addresses follow the default Terraform layout (vpc_cidr 10.50.0.0/16): HSM ENIs sit in
+#   the hsm subnets (10.50.30-32.0/24), and the trusted proxies are the ingress_lb subnets
+#   (10.50.60-62.0/24).
+# - The KMS key ARN uses the AWS documentation account 111122223333.
+# - Only the services values-production.yaml enables get a digest: wallet-provider and ops-keys are
+#   productionReady: false (see their pendingReason) and stay disabled, like every pending service.
+
+global:
+  persistence:
+    storageClass:
+      kmsKeyId: arn:aws:kms:eu-central-1:111122223333:key/6f1c2a4e-8b3d-4f7a-9e2c-5d8b1a3c7e90
+  postgres:
+    host: bgow-prod-postgres.c1a2b3c4d5e6.eu-central-1.rds.amazonaws.com
+  hsm:
+    client:
+      image:
+        digest: sha256:af469241a6bc75821b1daeb7c91281c548152c58023f7682dbba3ebfd2ee8ad9
+    endpoints:
+      - 10.50.30.11
+      - 10.50.31.11
+      - 10.50.32.11
+    witness:
+      endpoints:
+        - 10.50.30.21
+        - 10.50.31.21
+      clusterCidrs:
+        - 10.50.30.21/32
+        - 10.50.31.21/32
+  ingress:
+    trustedProxyCidrs:
+      - 10.50.60.0/24
+      - 10.50.61.0/24
+      - 10.50.62.0/24
+
+services:
+  trust-publication:
+    image:
+      digest: sha256:e237da225cdf520b02220eb282ed38ea469a7e2e40a104c995db92f908b230e1
+  rp-registry:
+    image:
+      digest: sha256:4ada6d18ae80a3e518d93de511baa1e547f1c2223753ee12678e6bc6a14b842e
+  transparency-service:
+    image:
+      digest: sha256:840141645b02aecdcc4a37efc506dd0bdb3421b4342a55ef66869a0198791df5
+  witness-service:
+    image:
+      digest: sha256:1a7795a265bcef5046864a0c2963dd94d14493a591a4da546f412568fa664a5e
+  operator-portal:
+    image:
+      digest: sha256:c5bd55d3c249fdb1820750be4e00e0158a6809c6373568d2c1ea8489a432a1d0
+  selfcare-portal:
+    image:
+      digest: sha256:0fba129d446cb519b0259a7007fff0f9d3b5a55b3b988b32fe7fb0777ac16e44
