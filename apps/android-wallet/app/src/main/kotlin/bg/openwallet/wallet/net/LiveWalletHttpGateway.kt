@@ -92,6 +92,7 @@ internal class LiveWalletHttpGateway(
     private val pidSigningHistory: PidSigningHistory? = null,
 ) : WalletFlowGateway, FullFlowGateway {
     private val runId = settings.runId
+    private val pidStatusOrigin = settings.pidStatusOrigin
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
         else configuration { settings.endpoints(transport) }
     private val pinnedTls by lazy { configuration { transport.socketFactory(settings) } }
@@ -679,7 +680,9 @@ internal class LiveWalletHttpGateway(
                     )
                 }
                 // HttpURLConnection can discard a 401 body when the POST uses fixed-length streaming.
-                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) return@withContext WireResponse(code, byteArrayOf())
+                if (code in setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_NOT_FOUND)) {
+                    return@withContext WireResponse(code, byteArrayOf())
+                }
                 if (type != null && !type.equals(connection.contentType?.substringBefore(';')?.trim(), ignoreCase = true)) {
                     throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
                 }
@@ -1116,7 +1119,7 @@ internal class LiveWalletHttpGateway(
         val keys = credentialKeys ?: return@withLock
         val pending = vault.pendingPidPair() ?: return@withLock
         if (vault.pidPairAlreadyCommitted(pending.issuanceId)) vault.savePendingPidPair(null)
-        else discardPendingPidPair(pending, vault, keys)
+        else if (pending.submission == null) discardPendingPidPair(pending, vault, keys)
     }
     override suspend fun issueDrivingLicence(): WalletCredential = issueExtended(CredentialKind.MDL)
     override suspend fun issueHealthCard(): WalletCredential = issueExtended(CredentialKind.EHIC)
@@ -1125,8 +1128,11 @@ internal class LiveWalletHttpGateway(
 
     internal suspend fun hasPendingPidActivation(): Boolean = credentialVault?.pendingPidPair() != null
 
-    /** The initial PID pair is issued in two ordered, single-credential requests. */
-    internal suspend fun issuePidBatch(count: Int = DEFAULT_PID_BATCH): Int = pidIssuanceLock.withLock {
+    /** PID pairs are issued in two ordered, single-credential requests. */
+    internal suspend fun issuePidBatch(
+        count: Int = DEFAULT_PID_BATCH,
+        lostUnitReplacement: PidActivationLineage? = null,
+    ): Int = pidIssuanceLock.withLock {
         require(count in 1..MAX_PID_BATCH)
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
@@ -1136,6 +1142,10 @@ internal class LiveWalletHttpGateway(
         val authorizer = credentialAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         authorizer.requireAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION)
         val tokenIssuanceId = authorizer.pidIssuanceTransactionId()
+        require(lostUnitReplacement == null || lostUnitReplacement.kind == PidActivationLineage.Kind.LOST_UNIT_REPLACEMENT)
+        val lineage = lostUnitReplacement ?: vault.predecessorPairReference()?.let {
+            PidActivationLineage(PidActivationLineage.Kind.ORDINARY_REISSUANCE, it)
+        } ?: PidActivationLineage.initial
         val signingHistory = pidSigningHistory?.takeIf { it.runId == runId }
             ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val pidRoots = vault.pidIssuerRoots()
@@ -1174,7 +1184,7 @@ internal class LiveWalletHttpGateway(
             signingHistory.requireAuthorized(runId, PidSigningHistory.MDOC, verifiedMdoc.issuerSigningCertificate, verifiedMdoc.validFrom)
             val index = verifiedMdoc.statusIndex ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
             val statusUri = LiveCredentialWire.pidStatusReference(
-                verifiedMdoc.statusUri ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED), index, "pid-mdoc", runId,
+                verifiedMdoc.statusUri ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED), index, "pid-mdoc", runId, pidStatusOrigin,
             )
 
             val (sdJwt, sdJwtKey, sdJwtIssuanceId) = issueSinglePidCredential(
@@ -1186,10 +1196,10 @@ internal class LiveWalletHttpGateway(
             requireRefusal(mdocKey != sdJwtKey)
             HolderSdJwtVerifier.verify(sdJwt, LiveCredentialWire.PID_SD_JWT_VCT, issuer, sdJwtKey, pidSdJwtRoots,
                 clock.instant(), forbidSubAndJti = true, excludedSigner = verifiedMdoc.issuerSigningKey,
-                pidRunId = runId, receiptSigner = receiptKey, pidSigningHistory = signingHistory)
+                pidRunId = runId, receiptSigner = receiptKey, pidSigningHistory = signingHistory, pidStatusOrigin = pidStatusOrigin)
             val digest = LivePidPairActivation.orderedPairDigest(mdocBytes, mdocKey, sdJwt.toByteArray(Charsets.US_ASCII), sdJwtKey)
             val mdocInstance = SingleUsePidInstance(issuanceId, mdocAlias, index.toInt(), mdocBytes, verifiedMdoc.validUntil, statusUri)
-            val pending = PendingLivePidPair(runId, issuer, activationEndpoint, issuanceId, digest, null, mdocInstance, sdJwt, sdJwtAlias)
+            val pending = PendingLivePidPair(runId, issuer, activationEndpoint, issuanceId, digest, null, mdocInstance, sdJwt, sdJwtAlias, lineage)
             withContext(NonCancellable) {
                 vault.savePendingPidPair(pending)
                 staged = true
@@ -1217,9 +1227,9 @@ internal class LiveWalletHttpGateway(
             requireRefusal(!signedNonce || LiveWalletCredentialAuthorization.isCompactJws(it))
         }
         var nonce = freshNonce()
-        val holder = runInterruptible(Dispatchers.IO) { keys.generateHolder(alias, nonce) }
-        val key = holder.publicKey as? ECPublicKey ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         repeat(2) { attempt ->
+            val holder = runInterruptible(Dispatchers.IO) { keys.generateHolder(alias, nonce) }
+            val key = holder.publicKey as? ECPublicKey ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
             val attestation = authorizer.keyAttestation(listOf(holder), nonce)
             val proof = runInterruptible(Dispatchers.IO) {
                 LiveCredentialProofs.proof(keys, alias, attestation, issuer, nonce, clock.instant())
@@ -1237,6 +1247,8 @@ internal class LiveWalletHttpGateway(
             requireRefusal(attempt == 0 && fields["error"] in setOf("invalid_nonce", "INVALID_NONCE"))
             val replacement = freshNonce()
             requireRefusal(replacement != nonce)
+            // Android attestation fixes the challenge at key generation. This key is unissued.
+            runInterruptible(Dispatchers.IO) { keys.destroy(alias) }
             nonce = replacement
         }
         throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
@@ -1263,7 +1275,7 @@ internal class LiveWalletHttpGateway(
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
         requireRefusal(fields["ordered_pair_digest"] == pending.orderedPairDigest)
-        val payload = LivePidPairActivation.activationPayloadBytes(runId, pending.issuanceId, requestId, challenge, pending.orderedPairDigest)
+        val payload = LivePidPairActivation.activationPayloadBytes(runId, pending.issuanceId, requestId, challenge, pending.orderedPairDigest, pending.lineage)
         val proofs = runInterruptible(Dispatchers.IO) {
             listOf(
                 LivePidPairActivation.signProof(keys, pending.mdoc.keyAlias, mdocKey, payload),
@@ -1290,10 +1302,6 @@ internal class LiveWalletHttpGateway(
             vault.savePendingPidPair(null)
             return 1
         }
-        if (pending.submission?.expiresAt?.let { !clock.instant().isBefore(it) } == true) {
-            discardPendingPidPair(pending, vault, keys)
-            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
-        }
         val mdocKey = keys.publicKey(pending.mdoc.keyAlias) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         val sdJwtKey = keys.publicKey(pending.sdJwtAlias) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         requireRefusal(pending.runId == runId && pending.endpoint == pidRoute("/openid4vci/${runId.opaqueId()}/pid-pair-activation"))
@@ -1301,12 +1309,13 @@ internal class LiveWalletHttpGateway(
             pending.mdoc.encodedCredential, mdocKey, pending.sdJwt.toByteArray(Charsets.US_ASCII), sdJwtKey,
         ))
         val submission = pending.submission ?: preparePidActivation(pending, mdocKey, sdJwtKey, keys, vault)
-        if (submission.expiresAt?.let { !clock.instant().isBefore(it) } == true) {
+        LiveCredentialWire.canonicalBase64url(submission.challenge, 32)
+        // The provider consults its idempotency record before the challenge expiry.
+        val response = exchangeAt(pending.endpoint, "POST", submission.requestBody.copyOf(), expected = setOf(200, 400, 404))
+        if (response.code == 404) {
             discardPendingPidPair(pending, vault, keys)
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
-        LiveCredentialWire.canonicalBase64url(submission.challenge, 32)
-        val response = exchangeAt(pending.endpoint, "POST", submission.requestBody.copyOf(), expected = setOf(200, 400))
         val fields = parseResponseObject(response.body)
         if (response.code == 400) {
             if (fields["error"] in setOf("EXPIRED", "WRONG_KEY", "WRONG_HEADER", "WRONG_BODY", "WRONG_RUN", "PARTIAL_ACTIVATION")) {
@@ -1328,7 +1337,9 @@ internal class LiveWalletHttpGateway(
             expectedExpiresAt = fields.wireInstant("expiresAt"),
             pinnedReceiptKey = receiptKey,
             now = clock.instant(),
+            lineage = pending.lineage,
         )
+        (pidSigningHistory ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)).requireReceiptSigner(pending.runId, receiptKey, activatedAt)
         val pair = PidPairBinding(pending.issuanceId, receiptDigest, pending.orderedPairDigest, pending.mdoc.instanceId,
             pending.mdoc.keyAlias, LivePidPairActivation.sha256Hex(pending.mdoc.encodedCredential), pending.sdJwt, pending.sdJwtAlias)
         val admitted = vault.admitActivatedPair(pair, pending.mdoc, pending.issuer, activatedAt)

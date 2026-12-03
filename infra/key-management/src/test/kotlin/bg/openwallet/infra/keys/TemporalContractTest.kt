@@ -421,6 +421,15 @@ internal fun temporalNonLiveContractTest() {
             state("trust").requireVerifiedRun()
         }
         resumed.finishCutover()
+        val rotationInput = trustProjectionSuccessor(projection, version, boundary, final = false)
+        val rotationSignature = resumed.signTrustProjection(rotationInput, version) {
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(fixture.nextKey.private)
+                update(rotationInput)
+                sign()
+            }
+        }
+        val rotation = "${rotationInput.toString(Charsets.US_ASCII)}.${b64(RunBootstrapJws.derToJose(rotationSignature))}"
         refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { resumed.beginCutover(version) }
         now[0] = fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).plusSeconds(1)
         val successorExpiry = now[0].plusSeconds(30)
@@ -438,6 +447,7 @@ internal fun temporalNonLiveContractTest() {
         // The single final head at the exact teardown: issued_at = teardown, expires_at = teardown + 31 d.
         val anchor2 = timeAnchor(fixture, 2, fixture.binding.horizon.expiresAt,
             finalHeadExpiry(fixture.binding.horizon.expiresAt), anchor1)
+        val finalInput = trustProjectionSuccessor(rotation, version, fixture.binding.horizon.expiresAt, final = true)
         // The final operation is exact-second only: on a copy of the persisted state, one second later, it is refused
         // and burns nothing (the real state below still reserves at the exact second).
         val lateRoot = Files.createTempDirectory("bgow-temporal-contract-late-")
@@ -455,11 +465,11 @@ internal fun temporalNonLiveContractTest() {
             late.acceptTimeAnchor(anchor2)
             lateNow[0] = lateNow[0].plusSeconds(1)
             refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
-                late.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+                late.validateAndReserveFinalOperation("trust-projection-signer", version, "c".repeat(64), finalInput)
             }
         } finally { lateRoot.toFile().deleteRecursively() }
         resumed.acceptTimeAnchor(anchor2)
-        resumed.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+        resumed.validateAndReserveFinalOperation("trust-projection-signer", version, "c".repeat(64), finalInput)
         resumed.sealFinalSet("d".repeat(64))
         check(state("trust").phase() == TemporalPhase.SEALED)
         refuse(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
@@ -534,7 +544,7 @@ internal fun temporalTrustFinalRequiresCutoverTest() {
         )
         verifiedTrust.acceptTimeAnchor(anchorFinalFromVerified)
         refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
-            verifiedTrust.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+            verifiedTrust.validateAndReserveFinalOperation("trust-projection-signer", "", "c".repeat(64))
         }
         check(verifiedTrust.phase() == TemporalPhase.VERIFIED)
 
@@ -561,7 +571,7 @@ internal fun temporalTrustFinalRequiresCutoverTest() {
         )
         nextTrust.acceptTimeAnchor(anchorFinalFromNext)
         refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
-            nextTrust.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+            nextTrust.validateAndReserveFinalOperation("trust-projection-signer", "", "c".repeat(64))
         }
         check(nextTrust.phase() == TemporalPhase.NEXT)
 
@@ -576,11 +586,15 @@ internal fun temporalTrustFinalRequiresCutoverTest() {
         trustedTime.acceptSignedBootstrap(compact)
         timeNow[0] = horizon.runStart.plusNanos(250_000_000)
         trustedTime.acceptTimeAnchor(fixture.anchor0)
+        val preFinal = horizon.expiresAt.minusSeconds(1)
+        timeNow[0] = preFinal
+        val predecessor = timeAnchor(fixture, 1, preFinal, exactExpiry(preFinal), fixture.anchor0)
+        trustedTime.acceptTimeAnchor(predecessor)
         timeNow[0] = horizon.expiresAt.plusNanos(250_000_000)
-        trustedTime.acceptTimeAnchor(
-            timeAnchor(fixture, 1, horizon.expiresAt, finalHeadExpiry(horizon.expiresAt), fixture.anchor0),
-        )
-        trustedTime.reserveFinalOperation("trusted-time-signer", "c".repeat(64))
+        val input = timeAnchor(fixture, 2, horizon.expiresAt, finalHeadExpiry(horizon.expiresAt), predecessor)
+            .substringBeforeLast('.').toByteArray(Charsets.US_ASCII)
+        trustedTime.validateAndReserveFinalOperation("trusted-time-signer",
+            version("trusted-time-signer", fixture.timeKey), "c".repeat(64), input)
         check(trustedTime.phase() == TemporalPhase.FINAL_PENDING)
         println("NON_LIVE_CONTRACT_ONLY trust final operation requires CUTOVER passed")
     } finally {
@@ -805,9 +819,9 @@ internal fun temporalExactValidityTest() {
     try {
         val clock = arrayOf(h.generatedAt)
         // A run is prepared, bound and verified no later than generated_at; the caller then moves the clock.
-        fun make(name: String, jws: String): TemporalRunState {
+        fun make(name: String, jws: String, domain: String = name): TemporalRunState {
             clock[0] = h.generatedAt
-            return TemporalRunState(root.resolve(name), h.runId, name, { clock[0] },
+            return TemporalRunState(root.resolve(name), h.runId, domain, { clock[0] },
                 { ChronoUnit.NANOS.between(h.generatedAt, clock[0]) }).also {
                 it.prepareProspective(h, fixture.binding.lockSha256); it.bindBootstrapInputs(fixture.binding)
                 it.acceptSignedBootstrap(jws)
@@ -916,7 +930,7 @@ internal fun temporalExactValidityTest() {
 
         // The trusted-time key signs only the final anchor: the exact next link of the chain, issued at the
         // teardown, valid 31 days. Every deviation refuses before the one-shot operation could be spent.
-        val v10 = verified("v10")
+        val v10 = make("v10", bootstrap, domain = "trusted-time")
         clock[0] = h.runStart.plusNanos(250_000_000)
         v10.acceptTimeAnchor(fixture.anchor0)
         val kid = "trusted-time-signer." + Base64.getUrlEncoder().withoutPadding().encodeToString(
@@ -931,13 +945,21 @@ internal fun temporalExactValidityTest() {
             if (extra) fields["extra"] = ts("x")
             return (b64(CanonicalJson.bytes(header)) + "." + b64(CanonicalJson.bytes(JsonObject(fields)))).toByteArray(Charsets.US_ASCII)
         }
-        v10.requireFinalAnchorInput(finalInput(), kid)
         for (bad in listOf(finalInput(expires = exactExpiry(h.expiresAt)), finalInput(issued = h.expiresAt.minusSeconds(1),
             expires = exactExpiry(h.expiresAt.minusSeconds(1))), finalInput(sequence = 2), finalInput(previous = "x"),
             finalInput(version = "trusted-time-signer.other"), finalInput(extra = true), "not.a.jws.input".toByteArray())) {
-            refuse(KeyBrokerRefusalReason.WRONG_OPERATION) { v10.requireFinalAnchorInput(bad, kid) }
+            refuse(KeyBrokerRefusalReason.WRONG_OPERATION) { v10.validateAndReserveFinalOperation("trusted-time-signer", kid, "c".repeat(64), bad) }
         }
-        refuse(KeyBrokerRefusalReason.WRONG_OPERATION) { verified("v11").requireFinalAnchorInput(finalInput(), kid) } // no chain head yet
+        val noHead = make("v11", bootstrap, domain = "trusted-time")
+        refuse(KeyBrokerRefusalReason.WRONG_OPERATION) {
+            noHead.validateAndReserveFinalOperation("trusted-time-signer", kid, "c".repeat(64), finalInput())
+        }
+        val preFinal = h.expiresAt.minusSeconds(1)
+        val predecessor = anchor(1, preFinal, fixture.anchor0)
+        clock[0] = preFinal
+        v10.acceptTimeAnchor(predecessor)
+        clock[0] = h.expiresAt
+        v10.validateAndReserveFinalOperation("trusted-time-signer", kid, "c".repeat(64), finalInput(2, previous = predecessor))
         println("NON_LIVE_CONTRACT_ONLY exact 24h validity, expired/re-final/restart and signing-interval controls passed")
     } finally {
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }

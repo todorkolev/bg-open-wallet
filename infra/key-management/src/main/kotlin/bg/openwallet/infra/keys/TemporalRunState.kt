@@ -93,9 +93,12 @@ internal class TemporalRunState(
 
     // After the horizon is verified the only time is the signed anchor plus the
     // monotonic delta since it was accepted (SIGNED_UTC_PLUS_MONOTONIC_DELTA).
-    private fun trustedNow(): Instant {
+    private fun trustedNow(expectedSecond: Instant? = null): Instant {
         val current = anchor ?: denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
         val now = current.issuedAt.plusNanos(monotonicNanos() - current.monotonicAtAccept)
+        if (expectedSecond != null && now.epochSecond != expectedSecond.epochSecond) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
         if (now >= current.expiresAt) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
         lastObserved = now
         return now
@@ -129,6 +132,11 @@ internal class TemporalRunState(
         val timeIssuedAt: Instant? = null,
         val genesis: Map<String, String> = emptyMap(),
         val certificates: Map<String, IssuedCertificate> = emptyMap(),
+        val projection: SignedProjection? = null,
+    )
+
+    internal data class SignedProjection(
+        val head: ProjectionChainHead, val inputDigest: String, val signatureBase64: String,
     )
 
     @Synchronized fun phase(): TemporalPhase = state.phase
@@ -290,7 +298,9 @@ internal class TemporalRunState(
      */
     @Synchronized fun acceptTimeChain(links: List<String>) {
         requireVerifiedRun()
-        if (domain == "trust-bootstrap" || state.phase == TemporalPhase.SEALED || links.isEmpty() ||
+        // Freeze the live signing clock and, for trusted-time, its reserved predecessor.
+        if (domain == "trust-bootstrap" || state.phase == TemporalPhase.SEALED ||
+            (state.phase == TemporalPhase.FINAL_PENDING && (domain == "trusted-time" || anchor != null)) || links.isEmpty() ||
             links.size > MAX_CHAIN_LINKS || links.sumOf { it.length } > MAX_CHAIN_BYTES) {
             denied(KeyBrokerRefusalReason.WRONG_OPERATION)
         }
@@ -322,15 +332,6 @@ internal class TemporalRunState(
     }
 
     @Synchronized fun acceptTimeAnchor(compact: String) = acceptTimeChain(listOf(compact))
-
-    /** The one final trusted-time anchor must be the exact next link at the planned teardown; nothing is spent. */
-    @Synchronized fun requireFinalAnchorInput(signingInput: ByteArray, keyVersionId: String) {
-        requireVerifiedRun()
-        try {
-            TimeAnchorJws.requireFinalHeadInput(signingInput, keyVersionId, binding().horizon,
-                state.timeSequence, state.timeDigest)
-        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
-    }
 
     @Synchronized fun requireVerifiedRun() {
         if (state.phase !in setOf(TemporalPhase.VERIFIED, TemporalPhase.NEXT,
@@ -430,7 +431,33 @@ internal class TemporalRunState(
         persist(state.copy(phase = TemporalPhase.CUTOVER))
     }
 
-    @Synchronized fun reserveFinalOperation(keyId: String, payloadDigest: String) {
+    private fun projectionHead(): ProjectionChainHead? = state.projection?.head
+        ?: state.initialProjectionDigest?.let { ProjectionChainHead(0, it, binding().horizon.runStart) }
+
+    @Synchronized fun signTrustProjection(input: ByteArray, keyVersion: String, sign: () -> ByteArray): ByteArray {
+        val inputDigest = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input))
+        val cutover = state.cutoverAt
+        // A producer retry after an interrupted publish needs the same compact bytes and predecessor.
+        state.projection?.takeIf { it.inputDigest == inputDigest && (cutover == null || it.head.issuedAt >= cutover) }?.let {
+            return Base64.getDecoder().decode(it.signatureBase64)
+        }
+        val projection = try {
+            TrustProjectionJws.requireSuccessorInput(input, keyVersion, binding().horizon, acceptedBootstrapJws(),
+                projectionHead(), final = false)
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+        if (projection == null) return sign() // Sequence zero is admitted by recordInitialProjection.
+        val (sequence, issued, decisionDigest) = projection
+        val now = trustedNow()
+        if (issued > now || (cutover != null && issued < cutover)) denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val signature = sign()
+        val head = ProjectionChainHead(sequence, compactJwsDigest(input, signature), issued, decisionDigest)
+        persist(state.copy(projection = SignedProjection(head, inputDigest, Base64.getEncoder().encodeToString(signature))))
+        return signature
+    }
+
+    @Synchronized fun validateAndReserveFinalOperation(
+        keyId: String, keyVersionId: String, payloadDigest: String, signingInput: ByteArray? = null,
+    ) {
         requireVerifiedRun()
         val expected = when (domain) {
             "wia-status" -> "wia-status-signer"
@@ -443,17 +470,39 @@ internal class TemporalRunState(
         }
         val requiredPhase = if (domain == "trust") TemporalPhase.CUTOVER else TemporalPhase.VERIFIED
         if (keyId != expected || !payloadDigest.matches(hex) || state.finalUsed.containsKey(keyId) ||
-            state.phase != requiredPhase ||
-            !atSecond(binding().horizon.expiresAt)) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+            state.phase != requiredPhase) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        val horizon = binding().horizon
+        try {
+            when (domain) {
+                "trusted-time" -> {
+                    require(state.timeIssuedAt != horizon.expiresAt)
+                    TimeAnchorJws.requireFinalHeadInput(requireNotNull(signingInput), keyVersionId, horizon,
+                        state.timeSequence, state.timeDigest)
+                }
+                "trust" -> {
+                    val prior = requireNotNull(state.projection).head
+                    require(keyVersionId == state.nextVersionId && prior.issuedAt >= requireNotNull(state.cutoverAt))
+                    TrustProjectionJws.requireSuccessorInput(requireNotNull(signingInput), keyVersionId, horizon,
+                        acceptedBootstrapJws(), prior, final = true)
+                }
+            }
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+        requireFinalSecond()
         // A crash after this point cannot authorize a second final operation, including a batch.
         persist(state.copy(phase = TemporalPhase.FINAL_PENDING,
             finalUsed = state.finalUsed + (keyId to payloadDigest)))
     }
 
+    @Synchronized fun requireFinalSecond() {
+        trustedNow(binding().horizon.expiresAt)
+    }
+
     @Synchronized fun sealFinalSet(finalSetDigest: String) {
         if (state.phase != TemporalPhase.FINAL_PENDING || state.finalUsed.size != 1 ||
             !finalSetDigest.matches(hex)) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        requireFinalSecond()
         persist(state.copy(phase = TemporalPhase.SEALED, finalSetDigest = finalSetDigest))
+        requireFinalSecond()
     }
 
     @Synchronized fun abort() {
@@ -495,7 +544,7 @@ internal class TemporalRunState(
             val bytes = Files.readAllBytes(file)
             val root = StrictJson.parse(bytes).objectValue()
             if (!CanonicalJson.bytes(root).contentEquals(bytes) ||
-                root.members.keys != setOf("schema", "run_id", "domain", "phase", "prospective",
+                root.members.keys - "projection_head" != setOf("schema", "run_id", "domain", "phase", "prospective",
                     "prospective_lock_sha256", "binding", "bootstrap_jws",
                     "references", "next_version_id", "next_spki", "initial_projection_digest",
                     "cutover_at", "final_used", "final_set_digest", "time_high_water",
@@ -533,6 +582,19 @@ internal class TemporalRunState(
                     IssuedCertificate(row.text("spki_sha256"), row.text("serial"), row.optionalText("certificate_der_sha256"))
                         .also { require(it.spkiSha256.matches(hex) && it.serial.matches(Regex("[1-9a-f][0-9a-f]{29,31}")) &&
                             it.derSha256?.matches(hex) != false) }
+                }, root.members["projection_head"]?.let { value ->
+                    val row = value.objectValue()
+                    require(domain == "trust" && row.members.keys ==
+                        setOf("sequence", "digest", "issued_at", "decision_digest", "input_digest", "signature"))
+                    val head = ProjectionChainHead(row.members.getValue("sequence").integerValue(),
+                        row.text("digest"), ChainWindow.timestamp(row.text("issued_at")),
+                        row.text("decision_digest").also { require(it.matches(hex)) })
+                    val inputDigest = row.text("input_digest")
+                    val signature = row.text("signature")
+                    require(head.sequence > 0 && head.digest.matches(hex) && inputDigest.matches(hex) &&
+                        prospective != null && head.issuedAt >= prospective.runStart && head.issuedAt < prospective.expiresAt)
+                    RunBootstrapJws.derToJose(Base64.getDecoder().decode(signature))
+                    SignedProjection(head, inputDigest, signature)
                 })
             if (phase != TemporalPhase.EMPTY) {
                 require(prospective != null && prospective.runId == runId)
@@ -587,7 +649,18 @@ internal class TemporalRunState(
                 "certificate_der_sha256" to optional(issued.derSha256),
             ))
         })),
-    )))
+    ).apply {
+        value.projection?.let { projection ->
+            put("projection_head", JsonObject(linkedMapOf(
+                "sequence" to JsonInteger(projection.head.sequence),
+                "digest" to JsonString(projection.head.digest),
+                "issued_at" to JsonString(projection.head.issuedAt.toString()),
+                "decision_digest" to JsonString(requireNotNull(projection.head.decisionDigest)),
+                "input_digest" to JsonString(projection.inputDigest),
+                "signature" to JsonString(projection.signatureBase64),
+            )))
+        }
+    }))
 
     private fun encodeHorizon(value: RunHorizon): JsonObject = JsonObject(linkedMapOf(
         "profile_id" to JsonString(value.profileId),

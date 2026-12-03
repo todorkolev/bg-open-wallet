@@ -186,9 +186,10 @@ private fun mdocCerts(
     trustProjectionKey: KeyPair,
     corruptProjectionSignature: Boolean = false,
     teardownDays: Long = 10,
+    teardown: Instant = now.plus(teardownDays, ChronoUnit.DAYS),
 ): MdocCerts {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
-    val activation = now.minusSeconds(5 * 3600 + 37); val teardown = now.plus(teardownDays, ChronoUnit.DAYS)
+    val activation = now.minusSeconds(5 * 3600 + 37)
     val iacaKey = ecKey(); val signerKey = ecKey(); val iacaName = X500Name("CN=BGOW Synthetic PoA IACA")
     val signerName = X500Name("CN=BGOW Synthetic PoA Document Signer"); val extensions = JcaX509ExtensionUtils()
     val iacaBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.ONE, Date.from(activation.minusSeconds(3600)),
@@ -428,13 +429,15 @@ private class Fixture(
     teardownDays: Long = 10,
     statusEvidenceSigner: KeyPair? = null,
     private val retirementSweepInterval: Duration? = null,
+    plannedTeardown: Instant = initial.plus(teardownDays, ChronoUnit.DAYS),
 ) : AutoCloseable {
     val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
     val pidTerminalKey = ecKey(); val walletTerminalKey = ecKey()
     private val trustProjectionKey = ecKey()
     val wallet = walletCerts(initial); val statusCerts = statusSignerCerts(initial)
-    val mdoc = mdocCerts(initial, runId, trustProjectionKey, teardownDays = teardownDays); val tls = tlsCerts(initial)
+    val mdoc = mdocCerts(initial, runId, trustProjectionKey, teardownDays = teardownDays, teardown = plannedTeardown)
+    val tls = tlsCerts(initial)
     val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
     var wiaInvalidIndices: Set<Int> = emptySet()
     var kaInvalidIndices: Set<Int> = emptySet()
@@ -1104,21 +1107,66 @@ private fun testAll30Retirement() {
         check(fixture.service.state().single().retiredAt == null)
     }
     }
+    println("PROOF all-30-retirement before_120s=closed at_120s=committed rows=30 ordered=true evidence=signature,digest,time-verified corrupt_evidence=rejected")
+}
+
+private fun testDeliveredAndUnclaimedSweep() {
     Fixture("retirement-unclaimed-sweep").use { fixture ->
         check(fixture.issue(fixture.prepare()).status == 200)
-        check(fixture.issue(fixture.prepare()).status == 200)
-        fixture.status.failRetirementGeneration = 1L
+        check(fixture.service.state().single().deliveredAt != null) { "Completed HTTP/2 batch has no delivery receipt" }
+        for (index in 2L..3L) {
+            val command = fixture.command(fixture.prepare())
+            val lost = fixture.client().exchange(credentialHeaders(fixture.runId, command.accessToken, command.dpop),
+                command.paddedBody.bytes(), resetAfterHeaders = true)
+            check(lost.status == 200 && lost.body.isEmpty())
+            check(fixture.service.state().single { it.generationId == index }.deliveredAt == null)
+        }
+        fixture.restart()
+        fixture.status.failRetirementGeneration = 2L
         fixture.clock.advance(Duration.ofSeconds(120))
-        check(fixture.service.retireDueGenerations() == 1)
+        val retired = fixture.service.retireDueGenerations()
         val rows = fixture.service.state().sortedBy(BatchRecord::generationId)
-        check(rows.all { it.phase == BatchPhase.TERMINAL && it.response.bytes().isEmpty() && it.credentials.isEmpty() })
-        check(rows[0].retiredAt == null && rows[1].retiredAt != null)
+        check(retired == 1) {
+            "Retired $retired generations at ${fixture.clock.instant()}: " + rows.joinToString { row ->
+                "${row.generationId} ${row.phase} tracked=${row.deliveryTracked} delivered=${row.deliveredAt} " +
+                    "deadline=${row.recoveryDeadline()} retired=${row.retiredAt}"
+            }
+        }
+        check(rows[0].phase == BatchPhase.COMMITTED && rows[0].deliveredAt != null && rows[0].retiredAt == null)
+        check(rows.drop(1).all { it.phase == BatchPhase.TERMINAL && it.response.bytes().isEmpty() && it.credentials.isEmpty() })
+        check(rows[1].retiredAt == null && rows[2].retiredAt != null)
         check(fixture.status.retired.single().references.size == 30)
         fixture.status.failRetirementGeneration = null
         check(fixture.service.retireDueGenerations() == 1)
-        check(fixture.service.state().all { it.retiredAt != null })
+        check(fixture.service.state().filter { it.retiredAt != null }.map { it.generationId }.toSet() == setOf(2L, 3L))
+        fixture.stopIngress()
+        val legacy = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val legacyBatch = legacy["batches"].first { it["generation_id"].asLong() == 1L } as ObjectNode
+        legacyBatch.remove("delivered_at")
+        legacyBatch.remove("delivered_at_exact_epoch_second")
+        legacyBatch.remove("delivered_at_exact_nanos")
+        Files.write(fixture.statePath, Jcs.encode(legacy))
+        fixture.restart()
+        check(fixture.service.retireDueGenerations() == 0)
+        check(fixture.service.state().single { it.generationId == 1L }.retiredAt == null)
     }
-    println("PROOF all-30-retirement before_120s=closed at_120s=committed rows=30 ordered=true evidence=signature,digest,time-verified corrupt_evidence=rejected")
+    println("PROOF delivery-aware-sweep acknowledged=preserved lost=retired legacy=preserved")
+}
+
+private fun testAttestationTeardownDuringCover() {
+    val initial = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    Fixture("teardown-during-cover", initial = initial, plannedTeardown = initial.plusSeconds(3)).use { fixture ->
+        val request = fixture.prepare()
+        val exchange = CompletableFuture.supplyAsync { runCatching { fixture.issue(request) } }
+        val deadline = System.nanoTime() + Duration.ofSeconds(4).toNanos()
+        while (fixture.service.state().singleOrNull()?.phase != BatchPhase.COMMITTED) {
+            check(System.nanoTime() < deadline) { "Batch did not commit before its HTTP cover delay" }
+            Thread.sleep(10)
+        }
+        fixture.clock.advance(Duration.ofSeconds(3))
+        check(exchange.get(7, TimeUnit.SECONDS).isFailure)
+        check(fixture.service.state().single().deliveredAt == null)
+    }
 }
 
 private fun testGenericRouteAbsence() = Fixture("generic-routes").use { fixture ->
@@ -1458,6 +1506,8 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "transport-and-release-window" to ::testTransportAndReleaseWindow,
     "fixed-recovery-and-invalid-nonce" to ::testFixedRecoveryAndInvalidNonce,
     "all-30-retirement" to ::testAll30Retirement,
+    "round19-delivery-aware-sweep" to ::testDeliveredAndUnclaimedSweep,
+    "round19-teardown-during-cover" to ::testAttestationTeardownDuringCover,
     "generic-route-absence" to ::testGenericRouteAbsence,
     "grant-access-token-and-dpop" to ::testGrantAccessTokenAndDpop,
     "accepted-uri-bindings" to ::testAcceptedUriBindings,

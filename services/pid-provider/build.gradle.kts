@@ -16,6 +16,10 @@ val canonicalProfile = rootProject.file("baseline/test-profiles/onboarding-synth
 
 val componentRuntime by configurations.creating
 val databaseTestRuntime by configurations.creating
+val walletProvider = evaluationDependsOn(":svc-wp")
+val walletProviderMain = walletProvider.layout.buildDirectory.dir("classes/main")
+val walletProviderTestClasspath = files(walletProviderMain, walletProvider.configurations.named("componentRuntime"))
+    .builtBy(walletProvider.tasks.named("compileKotlin"))
 val matchingClasses = files(project(":adp-match").layout.buildDirectory.dir("classes/main"))
     .builtBy(":adp-match:compileKotlin")
 // BGOW_PID_IDENTITY_MODE=EAUTH_REGIX composes the real eAuth 2.0 and RegiX adapters (class directories only,
@@ -73,11 +77,12 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, walletProviderTestClasspath)
     outputs.dir(testClasses)
     doFirst {
-        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime).asPath,
-            "-d", testClasses.get().asFile.absolutePath, "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
+        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime, walletProviderTestClasspath).asPath,
+            "-d", testClasses.get().asFile.absolutePath,
+            "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${walletProviderMain.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
 }
@@ -87,7 +92,7 @@ val pidProviderTest by tasks.registering(JavaExec::class) {
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.pidprovider.PidProviderTestKt")
     dependsOn(processResources)
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime, walletProviderTestClasspath)
     workingDir(rootProject.projectDir)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dio.netty.native.workdir=/work/netty")
     // The production composition probe launches the deployed entrypoint in a separate JVM on

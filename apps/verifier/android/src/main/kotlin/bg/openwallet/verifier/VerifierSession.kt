@@ -13,6 +13,7 @@ import bg.openwallet.verifier.proximity.ExchangeStage
 import bg.openwallet.verifier.proximity.IacaTrustUnconfigured
 import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
 import bg.openwallet.verifier.proximity.ProximityFixture
+import bg.openwallet.verifier.proximity.PoaVerifierTrust
 import bg.openwallet.verifier.proximity.ReaderRefused
 import bg.openwallet.verifier.proximity.ReaderRequestSigner
 import bg.openwallet.verifier.proximity.RefusalCode
@@ -62,6 +63,8 @@ internal class VerifierSession internal constructor(
      * Token Status List checker; installed by the activity. Credential status is mandatory: without a
      * checker every non-fixture response is refused as `CREDENTIAL_STATUS_UNKNOWN`.
      */
+    @Volatile internal var documentTrust: PoaVerifierTrust? = null
+
     @Volatile internal var statusCheckerSource: () -> CredentialStatusChecker? = { null }
 
     /**
@@ -179,16 +182,6 @@ internal class VerifierSession internal constructor(
         return (signed + packaged + SyntheticDemo.iacaRoots()).distinctBy { it.encoded.toList() }
     }
 
-    /**
-     * The mdoc Document Signer EKU is mandatory, except for the debug-only synthetic fixture IACA
-     * whose pre-issued fixture DS predates that profile.
-     */
-    private fun requiresDsEku(trustedIacaRoots: List<X509Certificate>): Boolean {
-        if (!SyntheticDemo.enabled) return true
-        val fixture = SyntheticDemo.iacaRoots()
-        return trustedIacaRoots.none { root -> fixture.any { it.encoded.contentEquals(root.encoded) } }
-    }
-
     internal fun verifyProximityResponse(
         responsePayload: ByteArray,
         sessionTranscript: ByteArray,
@@ -207,11 +200,13 @@ internal class VerifierSession internal constructor(
                 trustedIacaRoots = trustedIacaRoots,
                 verificationTime = verificationTime,
                 eReaderPrivateKey = eReaderPrivateKey,
-                requireDsEku = requiresDsEku(trustedIacaRoots),
+                ekuExemptIacaRoots = SyntheticDemo.iacaRoots(),
                 statusChecker = statusChecker,
                 // Status is mandatory; only the debug-only synthetic fixture IACA is exempt.
                 statusExemptIacaRoots = SyntheticDemo.iacaRoots(),
                 expectedDocType = expectedProfile.docType,
+                documentTrust = documentTrust,
+                requireDocumentTrust = true,
             )
             require(verified.ageOver18) { "Proof of age requires age_over_18=true" }
             CompletedCheck(

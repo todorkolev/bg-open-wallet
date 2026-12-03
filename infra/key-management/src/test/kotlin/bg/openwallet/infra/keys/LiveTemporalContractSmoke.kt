@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 /** Controlled-clock contract over a real isolated SoftHSM token; never a live provider result. */
 fun main(args: Array<String>) {
@@ -295,7 +296,8 @@ private fun trustCutover(catalogue: KeyCatalogue, root: X509Certificate, manager
     }
 }
 
-internal fun temporalTls(identity: IssuedWorkloadIdentity, root: X509Certificate): SSLContext {
+internal fun temporalTls(identity: IssuedWorkloadIdentity, root: X509Certificate,
+    onVerifyPeer: (() -> Unit)? = null): SSLContext {
     val password = charArrayOf('t', 'e', 's', 't')
     val leaf = CertificateFactory.getInstance("X.509")
         .generateCertificate(identity.svid.certificateChainDer().single().inputStream()) as X509Certificate
@@ -313,7 +315,16 @@ internal fun temporalTls(identity: IssuedWorkloadIdentity, root: X509Certificate
     val trusts = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
         init(anchors)
     }
-    return SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, trusts.trustManagers, null) }
+    val trustManagers = if (onVerifyPeer == null) trusts.trustManagers else {
+        val delegate = trusts.trustManagers.filterIsInstance<X509TrustManager>().single()
+        arrayOf(object : X509TrustManager by delegate {
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                delegate.checkServerTrusted(chain, authType)
+                onVerifyPeer()
+            }
+        })
+    }
+    return SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, trustManagers, null) }
 }
 
 

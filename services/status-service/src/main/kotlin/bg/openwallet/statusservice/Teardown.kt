@@ -276,6 +276,13 @@ class R2dbcFinalPublicationReader(
         row.get("list_uri", String::class.java)!! to ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!)
     }.all().collectList().block().orEmpty().associate { it }
 
+    internal fun statusDigests(): Set<String> = database.sql(
+        """SELECT exact_compact_jws FROM final_status_publication
+           WHERE profile_id=:profile AND run_id=:run""",
+    ).bind("profile", profileId).bind("run", runId)
+        .map { row, _ -> sha256Hex(row.get("exact_compact_jws", ByteArray::class.java)!!) }
+        .all().collectList().block().orEmpty().toSet()
+
     fun statusObject(uri: String): ExactBytes? = database.sql(
         """SELECT exact_compact_jws FROM final_status_publication
            WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri""",

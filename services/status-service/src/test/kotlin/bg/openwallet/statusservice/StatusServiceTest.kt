@@ -1223,6 +1223,16 @@ private fun r18VerifiedBootstrapStatusHorizon() {
     val profile = "onboarding-synthetic-v1"
     val run = newAssociationId()
     val pin = sha256Hex(bootstrap.publicKeySpki())
+    val pidSigner = TestSigner("pid-status-signer")
+    val zero = "0".repeat(64)
+    val expiresAt = start.plusSeconds(86_400)
+    val genesisClaims = JSON.createObjectNode().put("profile_id", profile).put("run_id", run)
+        .put("sequence", 0).put("issued_at", start.toString()).put("expires_at", expiresAt.toString())
+        .put("previous_digest", zero)
+        .set("pid_mdoc_lists", JSON.createArrayNode()).set("pid_sd_jwt_vc_lists", JSON.createArrayNode())
+    val genesis = CompactJwsCodec(pidSigner).sign(genesisClaims,
+        "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false)
+    val pidGenesisDigest = sha256Hex(genesis.bytes())
     val payload = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile)
         .put("execution_overlay", "SYNTHETIC_E2E_V1").put("run_id", run)
         .put("generated_at", start.minusSeconds(60).toString()).put("run_start", start.toString())
@@ -1234,13 +1244,32 @@ private fun r18VerifiedBootstrapStatusHorizon() {
                 rows.add(JSON.createObjectNode().put("logical_key_id", it.logicalKeyId).put("key_version_id", it.keyVersionId)
                     .put("spki_sha256", sha256Hex(it.publicKeySpki())).put("state", "CURRENT"))
             }
-        }).set("initial_monotonic_chain_genesis_digests", JSON.createObjectNode())
+        }).set("initial_monotonic_chain_genesis_digests", JSON.createObjectNode().put("STATUS_PID_PAIR_SNAPSHOT", pidGenesisDigest))
     val signed = CompactJwsCodec(bootstrap).sign(payload,
         "application/vnd.bg-open-wallet.synthetic-run-trust-bootstrap.v1+jws", statusHeader = false).bytes()
     fun verify(override: Instant?) =
         VerifiedStatusBootstrap.verify(signed, bootstrap.publicKeySpki(), pin, profile, run, start, override)
     check(verify(null).horizon.expiresAt == teardown && verify(teardown).horizon.runStart == start)
     check(runCatching { verify(teardown.plusSeconds(1)) }.exceptionOrNull()?.message?.contains("expires_at") == true)
+    val pinned = PidSnapshotGenesis(verify(null).pidSnapshotGenesisDigest, start, null)
+    val verifier = SignedSnapshotHeadVerifier(profile, run, listOf(pidSigner), pinned)
+    val persistence = InMemorySnapshotPersistence()
+    val chain = PairSnapshotChain(profile, run, persistence, MutableClock(start), verifier)
+    val store = InMemoryPublishedObjectStore()
+    expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) { pinned.install(chain, store) }
+    val wrong = CompactJwsCodec(pidSigner).sign(genesisClaims,
+        "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false)
+    check(wrong != genesis)
+    val wrongStore = InMemorySnapshotPersistence().apply {
+        check(compareAndSwap(null, PairSnapshotHead(0, start, expiresAt, zero, wrong)))
+    }
+    expectRefusal(RefusalCode.CHAIN_INVALID) {
+        PairSnapshotChain(profile, run, wrongStore, MutableClock(start), verifier)
+    }
+    check(store.putIfAbsent(pidGenesisDigest, genesis))
+    pinned.install(chain, store)
+    check(chain.current().compact == genesis)
+    check(PairSnapshotChain(profile, run, persistence, MutableClock(start), verifier).current().compact == genesis)
 }
 
 private fun r18UpstreamSigningHistory() {

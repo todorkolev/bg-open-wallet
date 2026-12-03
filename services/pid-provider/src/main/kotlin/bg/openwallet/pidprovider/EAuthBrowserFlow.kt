@@ -32,7 +32,7 @@ internal class EAuthBrowserFlow(
         val runId: String,
         val requestUri: String,
         val clientId: String,
-        val consent: String,
+        val consent: String?,
         val browserSecret: String,
         val expiresAt: Instant,
     )
@@ -40,7 +40,7 @@ internal class EAuthBrowserFlow(
     private val requests = linkedMapOf<String, Pending>()
 
     @Synchronized
-    fun start(transaction: Transaction, consent: String): Start {
+    fun start(transaction: Transaction, consent: String?): Start {
         val now = clock.instant()
         prune(now)
         val expiresAt = checkNotNull(transaction.requestUriExpiresAt)

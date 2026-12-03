@@ -739,7 +739,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Kubernetes API service discovery, kubelet/cAdvisor and node-exporter.
+    # Kubernetes API service discovery.
     - to:
         - ipBlock:
             cidr: 172.20.0.1/32
@@ -752,16 +752,13 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    # Use the node-exporter DaemonSet's pod addresses (hostNetwork disabled).
+    # Direct kubelet scrapes require node-only CIDRs. See infra/deploy/README.md.
     - to:
-        - ipBlock:
-            cidr: 10.50.10.0/24
-        - ipBlock:
-            cidr: 10.50.11.0/24
-        - ipBlock:
-            cidr: 10.50.12.0/24
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus-node-exporter
       ports:
-        - protocol: TCP
-          port: 10250
         - protocol: TCP
           port: 9100
     # BGOW service metrics (services.<svc>.metricsPort).
@@ -811,6 +808,26 @@ spec:
       ports:
         - protocol: TCP
           port: 9093
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-node-exporter
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus-node-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9100
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

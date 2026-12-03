@@ -25,6 +25,8 @@ internal object ProductionTransport : LiveTransportPolicy {
 }
 
 private const val domain = BuildConfig.SERVICE_DOMAIN
+internal val defaultPidStatusOrigin = java.net.URI("https://status.$domain")
+
 internal val defaultLiveBases = mapOf(
     LiveService.CATALOGUE to "https://catalogue.$domain",
     LiveService.MEMBERSHIP to "https://membership.issuer.$domain",

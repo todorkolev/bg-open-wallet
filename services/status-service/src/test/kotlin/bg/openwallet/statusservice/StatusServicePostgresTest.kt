@@ -46,6 +46,7 @@ fun main() {
         ordinaryPublicationSigningLockProof(database, factory, postgres)
         durableTeardownProof(database, factory)
         realBrokerFinalPidSetProof(database, factory)
+        round19TrustArchiveProof(database, factory)
         oneBitPublicationHeadProof(database)
         pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
         r16StatusServicePostgresProof(postgres)
@@ -613,8 +614,12 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             val chain = PairSnapshotChain(profile, run,
                 R2dbcSnapshotPersistence(profile, run, database, TransactionalOperator.create(R2dbcTransactionManager(factory))),
                 clock, SignedSnapshotHeadVerifier(profile, run, listOf(pidSigner)))
+            val expectedStatusDigests = saved.statusObjects.values.map { sha256Hex(it.bytes()) }.toSet()
             val handler = StatusHttpHandler(chain, run, issuer = issuer, clock = clock, plannedTeardown = teardown,
-                finalReader = R2dbcFinalPublicationReader(profile, run, database))
+                finalReader = R2dbcFinalPublicationReader(profile, run, database),
+                finalTrustCommitted = { digest, statuses ->
+                    digest == sha256Hex(saved.finalPidSnapshot.bytes()) && statuses == expectedStatusDigests
+                })
             val router = StatusServiceConfiguration().statusRoutes(handler)
             val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0).handle(
                 org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
@@ -649,10 +654,27 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             check(broker.calls.get() == 5)
         }
         val interrupted = bg.openwallet.infra.keys.FinalStatusBrokerFixture(catalogue, scratch.resolve("interrupted"), failSigningAt = 2)
-        val version = "pid-status-signer.${B64.encodeToString(sha256(interrupted.pidKey.public.encoded))}"
         fun attempt(client: bg.openwallet.infra.keys.RemoteKeyBrokerClient): Throwable? = runCatching {
-            client.finalSignSet(interrupted.svid, "pid-status-signer", version, "PID_PAIR_STATUS_LIST_SIGNING", "pid-status",
-                listOf(ascii("one"), ascii("two")))
+            val interruptedRun = interrupted.horizon.runId
+            val interruptedTeardown = interrupted.horizon.expiresAt
+            val interruptedExpiry = interruptedTeardown.plus(Duration.ofDays(31))
+            val interruptedLeaf = selfSignedCa(interrupted.pidKey, interrupted.horizon.runStart, interruptedExpiry)
+            val interruptedSigner = OpsKeysProjectionSigner(client, interrupted.svid, "pid-status-signer",
+                "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", interruptedLeaf.encoded)
+            val publisher = StatusListPublisher(profile, interruptedRun, issuer, listOf(interruptedSigner),
+                authority, PrivateOperationSeal.inMemoryForTest())
+            val epoch = FinalEpoch(0, "0".repeat(64))
+            val lists = listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).map { type ->
+                val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
+                val uri = "$issuer/$lane/v1/$interruptedRun/list-1"
+                val decoys = ByteArray(STATUS_ENTRY_COUNT) { if (it < 2048) 1 else if (it < 4096) 2 else 0 }
+                val list = StatusList.restorePid(uri, type, decoys, emptyMap())
+                publisher.prepare(list, uri, interruptedTeardown, epoch.sequence, interruptedExpiry)
+            }
+            val template = FinalPidSnapshotBuilder(profile, interruptedRun, interruptedSigner, authority)
+                .prepare(interruptedTeardown, interruptedExpiry, epoch, lists)
+            client.finalSignPidSet(interrupted.svid, "pid-status-signer", interruptedSigner.keyVersionId,
+                "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", lists.map { it.signingInput }, template)
         }.exceptionOrNull()
         interrupted.serve { client ->
             check((attempt(client) as? bg.openwallet.infra.keys.KeyBrokerRefusalException)?.reason ==
@@ -664,6 +686,210 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
         }
         check(interrupted.calls.get() == 2)
         println("PASS POSTGRES_ROUND18_BROKER_FINAL_PID_SET")
+    } finally {
+        scratch.toFile().deleteRecursively()
+    }
+}
+
+private class TrustArchiveFixture(
+    private val path: Path,
+    val start: Instant,
+    val teardown: Instant,
+    val run: String = newAssociationId(),
+    private val density: Int = 0,
+) {
+    val profile = "onboarding-synthetic-v1"
+    private val bootstrapSigner = TestSigner("synthetic-run-bootstrap-signer")
+    private val initial = TestSigner("trust-projection-signer")
+    private val next = TestSigner("trust-projection-signer")
+    val wia = TestSigner("wia-status-signer")
+    val cutover = start.plusSeconds(86_400)
+    private val root = JSON.createObjectNode().put("trust_domain_id", "TOKEN_STATUS_LISTS")
+        .put("root_der_sha256", "d".repeat(64))
+
+    private fun projectionKey(signer: TestSigner, state: String, from: Instant, until: Instant): tools.jackson.databind.node.ObjectNode {
+        val key = signer.keyPair.public as java.security.interfaces.ECPublicKey
+        fun coordinate(value: java.math.BigInteger): String {
+            val encoded = value.toByteArray()
+            val fixed = ByteArray(32)
+            val length = minOf(fixed.size, encoded.size)
+            encoded.copyInto(fixed, fixed.size - length, encoded.size - length)
+            return B64.encodeToString(fixed)
+        }
+        return JSON.createObjectNode()
+            .put("logical_key_id", signer.logicalKeyId).put("key_version_id", signer.keyVersionId)
+            .put("spki_sha256", sha256Hex(signer.publicKeySpki())).put("state", state)
+            .put("signing_not_before", from.toString()).put("signing_not_after", until.toString())
+            .set("public_jwk", JSON.createObjectNode().put("kty", "EC").put("crv", "P-256")
+                .put("x", coordinate(key.w.affineX)).put("y", coordinate(key.w.affineY)))
+    }
+
+    private val oldKey = projectionKey(initial, "CURRENT", start, cutover)
+    private val nextKey = projectionKey(next, "NEXT", cutover, teardown)
+    private val wiaSpki = sha256Hex(wia.publicKeySpki())
+    private val wiaCert = sha256Hex(wia.leafCertificateDer())
+    private val wiaKey = JSON.createObjectNode().put("logical_key_id", wia.logicalKeyId).put("key_version_id", wia.keyVersionId)
+        .put("spki_sha256", wiaSpki).put("certificate_der_sha256", wiaCert).put("state", "CURRENT")
+        .put("purpose", "WIA_CLIENT_STATUS_LIST_SIGNING").put("algorithm", "ES256")
+        .put("signing_not_before", start.toString()).put("signing_not_after", teardown.toString())
+        .put("valid_from", start.toString()).put("valid_until", teardown.toString())
+        .set("artifact_ids", JSON.createArrayNode().add("STATUS_WIA_TOKEN_STATUS_LIST_JWT"))
+    private val domain = root.deepCopy().put("archive_density", "a".repeat(density))
+        .set("leaf_records", JSON.createArrayNode().add(JSON.createObjectNode()
+            .put("artifact_id", "STATUS_WIA_TOKEN_STATUS_LIST_JWT").put("logical_key_id", wia.logicalKeyId)
+            .put("key_version_id", wia.keyVersionId).put("status", "CURRENT").put("purpose", "VERIFY_WIA_STATUS_LIST_JWT")
+            .put("leaf_der_sha256", wiaCert).put("leaf_spki_sha256", wiaSpki)
+            .put("issuer_root_der_sha256", "d".repeat(64)).put("not_before", start.toString()).put("not_after", teardown.toString())))
+
+    private val pin = sha256Hex(bootstrapSigner.publicKeySpki())
+    private val bootstrap = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile).put("run_id", run)
+        .put("execution_overlay", "SYNTHETIC_E2E_V1").put("generated_at", start.minusSeconds(60).toString())
+        .put("run_start", start.toString()).put("expires_at", teardown.toString())
+        .put("bootstrap_signer_spki_sha256", pin).put("initial_trust_projection_signer_key_version_id", initial.keyVersionId)
+        .set("trust_roots", JSON.createArrayNode().add(root))
+        .set("key_history", JSON.createArrayNode().add(oldKey).add(JSON.createObjectNode()
+            .put("logical_key_id", bootstrapSigner.logicalKeyId).put("key_version_id", bootstrapSigner.keyVersionId)
+            .put("spki_sha256", pin).put("state", "CURRENT")))
+        .set("initial_monotonic_chain_genesis_digests", JSON.createObjectNode().put("STATUS_PID_PAIR_SNAPSHOT", "a".repeat(64)))
+        .let { CompactJwsCodec(bootstrapSigner).sign(it, "application/vnd.bg-open-wallet.synthetic-run-trust-bootstrap.v1+jws", false) }
+
+    fun feed(database: DatabaseClient, clock: MutableClock) = StatusTrustProjectionFeed(
+        VerifiedStatusBootstrap.verify(bootstrap.bytes(), bootstrapSigner.publicKeySpki(), pin, profile, run, start, teardown),
+        path, database, clock,
+    )
+
+    fun write(
+        times: Sequence<Instant>, omitNextAt: Set<Int> = emptySet(),
+        final: tools.jackson.databind.node.ObjectNode? = null,
+    ) {
+        java.nio.file.Files.newOutputStream(path).buffered().use { out ->
+            out.write(ascii("{\"finalized\":${final != null},\"namespace\":"))
+            out.write(Jcs.encode(JSON.createObjectNode().put("artifact_id", "PROJECTION_TRUST").put("profile_id", profile).put("run_id", run)))
+            out.write(ascii(",\"objects\":["))
+            var previous = "0".repeat(64)
+            times.forEachIndexed { index, at ->
+                if (index != 0) out.write(','.code)
+                val history = JSON.createArrayNode().add(wiaKey)
+                if (at < cutover) {
+                    history.add(oldKey)
+                    if (index !in omitNextAt) history.add(nextKey)
+                } else {
+                    history.add(oldKey.deepCopy().put("state", "RETIRED_VALIDATION_ONLY"))
+                        .add(nextKey.deepCopy().put("state", "CURRENT"))
+                }
+                val decision = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile).put("run_id", run)
+                    .put("bootstrap_digest", sha256Hex(bootstrap.bytes())).set("trust_domains", JSON.createArrayNode().add(domain))
+                    .set("key_history", history).put("final_teardown_publication", "NONE")
+                if (at == teardown) decision.set("final_teardown_publication", checkNotNull(final))
+                val expiresAt = at.plusSeconds(if (at == teardown) 31L * 86_400 else 86_400)
+                val envelope = JSON.createObjectNode().put("profile_id", profile).put("run_id", run)
+                    .put("issued_at", at.toString()).put("expires_at", expiresAt.toString()).put("sequence", index)
+                    .put("previous_digest", previous).put("payload_digest", sha256Hex(Jcs.encode(decision))).set("payload", decision)
+                val signer = if (at < cutover) initial else next
+                val exact = CompactJwsCodec(signer).sign(envelope, "application/vnd.bg-open-wallet.trust-projection.v1+jws", false).bytes()
+                previous = sha256Hex(exact)
+                out.write('"'.code)
+                out.write(java.util.Base64.getEncoder().encode(exact))
+                out.write('"'.code)
+            }
+            out.write(ascii("]}"))
+        }
+    }
+}
+
+private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val teardown = start.plus(Duration.ofDays(30))
+    val clock = MutableClock(teardown.minusSeconds(1))
+    val scratch = java.nio.file.Files.createTempDirectory("status-trust-archive-")
+    try {
+        val largePath = scratch.resolve("large.json")
+        val large = TrustArchiveFixture(largePath, start, teardown, density = 18 * 1024)
+        large.write((0 until 2880).asSequence().map { start.plusSeconds(it * 900L) })
+        check(java.nio.file.Files.size(largePath) > 64L * 1024 * 1024)
+        val largeFeed = large.feed(database, clock)
+        repeat(2) { check(largeFeed.permits(StatusListType.WIA_CLIENT_STATUS, large.wia, clock.instant())) }
+        java.nio.file.Files.delete(largePath)
+
+        for (omitted in listOf(0, 1)) {
+            val late = TrustArchiveFixture(scratch.resolve("late-$omitted.json"), start, teardown)
+            late.write(sequenceOf(start, start.plusSeconds(900), late.cutover), omitNextAt = setOf(omitted))
+            val atCutover = MutableClock(late.cutover)
+            check(!late.feed(database, atCutover).permits(StatusListType.WIA_CLIENT_STATUS, late.wia, start))
+        }
+
+        val archive = TrustArchiveFixture(scratch.resolve("final.json"), start, teardown)
+        val profile = archive.profile
+        val run = archive.run
+        val statusSigner = TestSigner("pid-status-signer")
+        val authority = TestAuthority()
+        val issuer = "https://status.bg-open-wallet.test"
+        val tx = TransactionalOperator.create(R2dbcTransactionManager(factory))
+        val persistence = R2dbcSnapshotPersistence(profile, run, database, tx)
+        val reader = R2dbcFinalPublicationReader(profile, run, database)
+        val finalStore = R2dbcFinalPublicationPersistence(profile, run, database, tx)
+        val objectStore = R2dbcPublishedObjectStore(database)
+        val headVerifier = SignedSnapshotHeadVerifier(profile, run, listOf(statusSigner))
+        val chain = PairSnapshotChain(profile, run, persistence, clock, headVerifier)
+        fun snapshot(seq: Long, at: Instant, expires: Instant, previous: String, lists: List<PublishedStatusList>): PairSnapshotHead {
+            val payload = JSON.createObjectNode().put("profile_id", profile).put("run_id", run).put("sequence", seq)
+                .put("issued_at", at.toString()).put("expires_at", expires.toString()).put("previous_digest", previous)
+            for ((type, field) in mapOf(StatusListType.PID_MDOC to "pid_mdoc_lists", StatusListType.PID_SD_JWT_VC to "pid_sd_jwt_vc_lists")) {
+                payload.set(field, JSON.createArrayNode().also { rows ->
+                    lists.filter { it.type == type }.forEach { list ->
+                        rows.add(JSON.createObjectNode().put("uri", list.uri).put("compact_jws_sha256", sha256Hex(list.compact.bytes())))
+                    }
+                })
+            }
+            return PairSnapshotHead(seq, at, expires, previous, CompactJwsCodec(statusSigner).sign(
+                payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", false,
+            ))
+        }
+
+        val ordinary = snapshot(0, teardown.minusSeconds(900), teardown.plusSeconds(85_500), "0".repeat(64), emptyList())
+        check(chain.compareAndSwap(null, ordinary))
+        val finalExpiry = teardown.plus(Duration.ofDays(31))
+        val publisher = StatusListPublisher(profile, run, issuer, listOf(statusSigner), authority, PrivateOperationSeal.inMemoryForTest())
+        val lists = listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).map { type ->
+            val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
+            val uri = "$issuer/$lane/v1/$run/list-1"
+            val decoys = ByteArray(STATUS_ENTRY_COUNT) { if (it < 2048) 1 else if (it < 4096) 2 else 0 }
+            publisher.publish(StatusList.restorePid(uri, type, decoys, emptyMap()), uri, teardown, 1, finalExpiry)
+        }
+        val final = snapshot(1, teardown, finalExpiry, sha256Hex(ordinary.compact.bytes()), lists)
+        finalStore.commit(lists, final)
+        val finalDigest = sha256Hex(final.compact.bytes())
+        val statusDigests = lists.map { sha256Hex(it.compact.bytes()) }.sorted()
+        val decision = JSON.createObjectNode().put("teardown_at", teardown.toString()).put("pid_snapshot_digest", finalDigest)
+            .put("trusted_time_anchor_digest", "e".repeat(64))
+            .set("status_digests", JSON.createArrayNode().also { rows -> statusDigests.forEach(rows::add) })
+        clock.advanceSeconds(1)
+        val feed = archive.feed(database, clock)
+        val handler = StatusHttpHandler(chain, run, objectStore, issuer, clock, teardown, reader,
+            finalTrustCommitted = feed::finalPidCommitted)
+        val router = StatusServiceConfiguration().statusRoutes(handler)
+        val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+            .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+                org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(router),
+            )).bindNow()
+        try {
+            java.net.http.HttpClient.newHttpClient().use { http ->
+                fun get(path: String): ByteArray = http.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                ).also { check(it.statusCode() == 200) { "$path returned ${it.statusCode()}" } }.body()
+                val path = "/pid-pair-snapshot/v1/$run"
+                check(get("$path/current.jws").contentEquals(ordinary.compact.bytes()))
+                check(get("$path/objects/$finalDigest.jws").contentEquals(final.compact.bytes()))
+                for (list in lists) check(get(java.net.URI(list.uri).rawPath).contentEquals(list.compact.bytes()))
+                archive.write(sequenceOf(start, archive.cutover, teardown), final = decision)
+                check(!feed.finalPidCommitted(finalDigest, setOf("f".repeat(64))))
+                check(get("$path/current.jws").contentEquals(final.compact.bytes()))
+            }
+        } finally {
+            server.disposeNow()
+        }
+        println("PROOF round19-status-trust streaming=2880-projections next=continuous final-pid=verified-trust-commit")
     } finally {
         scratch.toFile().deleteRecursively()
     }
@@ -1056,6 +1282,7 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     )
     val handler = StatusHttpHandler(
         upgradedChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal,
+        finalTrustCommitted = { _, _ -> true },
     )
     val routes = StatusServiceConfiguration().statusRoutes(handler)
     val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
@@ -1181,7 +1408,8 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
             val coldSigner = OpsKeysProjectionSigner(sealedBroker, bg.openwallet.infra.keys.WorkloadSvid(listOf(leaf.encoded)),
                 "pid-status-signer", "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", leaf.encoded)
             val coldChain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(coldSigner)))
-            val coldHandler = StatusHttpHandler(coldChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal)
+            val coldHandler = StatusHttpHandler(coldChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal,
+                finalTrustCommitted = { _, _ -> true })
             val coldRoutes = StatusServiceConfiguration().statusRoutes(coldHandler)
             val coldServer = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
                 .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(

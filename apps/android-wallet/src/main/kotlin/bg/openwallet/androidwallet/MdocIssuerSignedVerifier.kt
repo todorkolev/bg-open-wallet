@@ -44,7 +44,7 @@ object MdocIssuerSignedVerifier {
     const val DS_EKU_OID = "1.0.18013.5.1.2"
     private val pidClaims = setOf("family_name", "given_name", "birth_date", "place_of_birth",
         "nationality", "issuing_authority", "issuing_country", "personal_administrative_number")
-    private val countryCode = Regex("[A-Z]{2}")
+
     private const val MAX_ISSUER_SIGNED_BYTES = 256 * 1024
     private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
         "2.5.29.19", // BasicConstraints
@@ -103,6 +103,7 @@ object MdocIssuerSignedVerifier {
         val namespaces = MdocStrictCbor(requireNotNull(top["nameSpaces"])).readStringMap()
         require(namespaces.isNotEmpty()) { "IssuerSigned has no namespace" }
         val isPid = docType == PID_DOC_TYPE
+        val isAge = docType == AGE_DOC_TYPE
         if (isPid) require(namespaces.keys == setOf(PID_DOC_TYPE) && digests.keys == namespaces.keys) {
             "PID requires its canonical namespace"
         }
@@ -119,10 +120,11 @@ object MdocIssuerSignedVerifier {
                 val digestId = MdocStrictCbor(requireNotNull(item["digestID"])).onlyInt()
                 require(seenDigestIds.add(digestId)) { "Duplicate digestID" }
                 val saltSize = MdocStrictCbor(requireNotNull(item["random"])).readBytes().size
-                require(if (isPid) saltSize == 32 else saltSize >= 16) { "IssuerSignedItem random has invalid length" }
+                require(if (isPid || isAge) saltSize == 32 else saltSize >= 16) { "IssuerSignedItem random has invalid length" }
                 val digest = requireNotNull(expected[digestId]) { "IssuerSignedItem digestID is not in the MSO" }
                 require(java.security.MessageDigest.isEqual(Encoding.sha256(tagged), digest)) { "IssuerSignedItem digest mismatch" }
                 val name = MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
+                require(!isAge || name != "age_over_18" || digestId == 0) { "Invalid age digestID" }
                 val unique = names.add(name)
                 if (isPid) require(unique && validPidClaim(name, requireNotNull(item["elementValue"]))) {
                     "Invalid PID element"
@@ -159,14 +161,13 @@ object MdocIssuerSignedVerifier {
                     place.values.all { MdocStrictCbor(it).onlyText().isNotBlank() }
             }
             "nationality" -> value.readEncodedArray().let { codes ->
-                codes.isNotEmpty() && codes.all { MdocStrictCbor(it).onlyText().matches(countryCode) }
+                codes.isNotEmpty() && codes.all { PidClaimValue.isCountryCode(MdocStrictCbor(it).onlyText()) }
             }
-            "issuing_country" -> value.onlyText().matches(countryCode)
+            "issuing_country" -> PidClaimValue.isCountryCode(value.onlyText())
             "portrait" -> {
                 val jpeg = value.readBytes()
                 value.requireEnd()
-                jpeg.size >= 4 && jpeg[0] == 0xff.toByte() && jpeg[1] == 0xd8.toByte() &&
-                    jpeg[jpeg.lastIndex - 1] == 0xff.toByte() && jpeg.last() == 0xd9.toByte()
+                PidClaimValue.isJpeg(jpeg)
             }
             in pidClaims -> value.onlyText().isNotBlank()
             else -> false
@@ -265,4 +266,15 @@ object MdocIssuerSignedVerifier {
         }
         return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(BigInteger(1, x), BigInteger(1, y)), params))
     }
+}
+
+object PidClaimValue {
+    private val assignedCountryCodes = java.util.Locale.getISOCountries().toSet()
+    private val jpegStart = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
+
+    fun isCountryCode(value: String): Boolean = value in assignedCountryCodes
+
+    fun isJpeg(data: ByteArray): Boolean =
+        data.size >= 4 && jpegStart.indices.all { data[it] == jpegStart[it] } &&
+            data[data.lastIndex - 1] == 0xff.toByte() && data.last() == 0xd9.toByte()
 }

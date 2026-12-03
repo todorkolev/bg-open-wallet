@@ -68,29 +68,32 @@ class CataloguePublication(
         } finally {
             Files.deleteIfExists(scratch)
         }
-        cacheReference(target, next.reference)
+        cacheReference(target, next.reference, manifestDigest(envelope))
         next
     }
 
-    private data class CachedReference(val mtimeNanos: Long, val size: Long, val reference: String)
+    private data class CachedReference(val mtimeNanos: Long, val size: Long, val reference: String, val manifestDigest: String)
+
+    private fun manifestDigest(envelope: CatalogueEnvelope): String =
+        catalogueSha256(envelope.releaseManifest.toByteArray(Charsets.US_ASCII))
     private val verifiedHistoryReferences = LinkedHashMap<Path, CachedReference>()
 
-    private fun cacheReference(path: Path, reference: String) {
+    private fun cacheReference(path: Path, reference: String, manifestDigest: String) {
         val attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        verifiedHistoryReferences[path] = CachedReference(attrs.lastModifiedTime().toInstant().nano + attrs.lastModifiedTime().toInstant().epochSecond * 1_000_000_000L, attrs.size(), reference)
+        verifiedHistoryReferences[path] = CachedReference(attrs.lastModifiedTime().toInstant().nano + attrs.lastModifiedTime().toInstant().epochSecond * 1_000_000_000L, attrs.size(), reference, manifestDigest)
     }
 
-    private fun cachedReferenceFor(path: Path): String {
+    private fun cachedReferenceFor(path: Path): CachedReference {
         val attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
         if (!attrs.isRegularFile) refuse(CatalogueReason.INVALID_DOCUMENT)
         val stamp = attrs.lastModifiedTime().toInstant().nano + attrs.lastModifiedTime().toInstant().epochSecond * 1_000_000_000L
         val cached = verifiedHistoryReferences[path]
         if (cached != null && cached.mtimeNanos == stamp && cached.size == attrs.size()) {
-            return cached.reference
+            return cached
         }
-        val reference = readRecord(path).second.reference
-        verifiedHistoryReferences[path] = CachedReference(stamp, attrs.size(), reference)
-        return reference
+        val (envelope, record) = readRecord(path)
+        return CachedReference(stamp, attrs.size(), record.reference, manifestDigest(envelope))
+            .also { verifiedHistoryReferences[path] = it }
     }
 
     fun read(snapshotReference: String? = null): CatalogueEnvelope = readLocked {
@@ -104,7 +107,7 @@ class CataloguePublication(
         if (snapshotReference == null || snapshotReference == record.reference) return@readLocked envelope
         val historical = allFiles.dropLast(1)
         verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
-        if (historical.any { cachedReferenceFor(it) == snapshotReference }) {
+        if (historical.any { cachedReferenceFor(it).reference == snapshotReference }) {
             refuse(CatalogueReason.SUPERSEDED)
         }
         refuse(CatalogueReason.UNKNOWN)
@@ -116,12 +119,23 @@ class CataloguePublication(
         val allFiles = files()
         verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
         val path = allFiles.asReversed().firstOrNull {
-            if (version != null) parseSnapshotKey(it)?.first == version else cachedReferenceFor(it) == release
+            if (version != null) parseSnapshotKey(it)?.first == version else cachedReferenceFor(it).reference == release
         } ?: refuse(CatalogueReason.UNKNOWN)
         val (envelope, record) = readRecord(path)
         if (version != null && record.version != version || version == null && record.reference != release) {
             refuse(CatalogueReason.INVALID_DOCUMENT)
         }
+        envelope
+    }
+
+    fun readHistoricalByManifestDigest(digest: String): CatalogueEnvelope = readLocked {
+        if (!hexDigest.matches(digest)) refuse(CatalogueReason.UNKNOWN)
+        val allFiles = files()
+        verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
+        val path = allFiles.asReversed().firstOrNull { cachedReferenceFor(it).manifestDigest == digest }
+            ?: refuse(CatalogueReason.UNKNOWN)
+        val (envelope, _) = readRecord(path)
+        if (manifestDigest(envelope) != digest) refuse(CatalogueReason.INVALID_DOCUMENT)
         envelope
     }
 

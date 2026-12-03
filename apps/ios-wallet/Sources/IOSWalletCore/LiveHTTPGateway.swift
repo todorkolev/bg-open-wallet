@@ -225,6 +225,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let pidActivationReceiptKey: WalletECPublicKey?
     private let pidSdJwtTrustRoots: [Data]
     private let pidSigningHistory: PIDSigningHistory?
+    private let pidStatusOrigin: String
     private var issuanceBusy = false
 
     public static let defaultPIDBatch = 10
@@ -332,6 +333,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 pidActivationReceiptKey: WalletECPublicKey? = nil,
                 pidSdJwtTrustRoots: [Data] = [],
                 pidSigningHistory: PIDSigningHistory? = nil,
+                pidStatusOrigin: String? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -352,6 +354,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.pidActivationReceiptKey = pidActivationReceiptKey
         self.pidSdJwtTrustRoots = pidSdJwtTrustRoots.filter { !$0.isEmpty }
         self.pidSigningHistory = pidSigningHistory
+        self.pidStatusOrigin = pidStatusOrigin ?? domains.issuerIdentifier("status")
         self.clock = clock
     }
 
@@ -1292,7 +1295,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         }
         let allowEmptyUnauthorized = result.status == 401 && statuses.contains(401) && result.body.isEmpty
         guard statuses.contains(result.status), result.body.count <= limit,
-              accept == nil || actual == accept || allowEmptyUnauthorized
+              accept == nil || actual == accept || allowEmptyUnauthorized || result.status == 404
         else { throw LiveWalletError.unexpectedResponse }
         return result
     }
@@ -1321,7 +1324,8 @@ extension LiveWalletHTTPGateway {
     public func issueEHIC() async throws -> WalletDocument { try await issueExtended(.ehic) }
 
     @discardableResult
-    public func issuePIDBatch(count: Int = LiveWalletHTTPGateway.defaultPIDBatch) async throws -> Int {
+    public func issuePIDBatch(count: Int = LiveWalletHTTPGateway.defaultPIDBatch,
+                              lostUnitReplacement: PIDLostUnitReplacement? = nil) async throws -> Int {
         guard (1...Self.maxPIDBatch).contains(count), !issuanceBusy else { throw WalletIssue.invalidTransition }
         guard let keys = credentialKeys, let pool = pidBatchPool else { throw WalletIssue.liveUnavailable }
         guard let receiptKey = pidActivationReceiptKey else { throw LiveWalletError.trustRequired }
@@ -1333,7 +1337,9 @@ extension LiveWalletHTTPGateway {
         let runID = try await credentialRunID(authorizer)
         if let pending = try vault.load().pendingPIDPair {
             guard pending.runID == runID else {
-                try discardPendingPIDPair(pending, keys: keys, pool: pool, vault: vault)
+                if pending.requestBody == nil {
+                    try discardPendingPIDPair(pending, keys: keys, pool: pool, vault: vault)
+                }
                 throw LiveWalletError.authorizationRequired
             }
             return try await completePIDActivation(pending, runID: runID, receiptKey: receiptKey, keys: keys, pool: pool, vault: vault)
@@ -1345,6 +1351,16 @@ extension LiveWalletHTTPGateway {
         await authorizer.bind(channel: self)
         try await authorizer.requireAuthorized(configurationID: LiveCredentialWire.pidConfiguration)
         let tokenIssuanceID = try await authorizer.pidIssuanceTransactionID()
+        let lineage: PIDActivationLineage
+        if let lostUnitReplacement {
+            lineage = PIDActivationLineage(kind: .lostUnitReplacement, predecessor: lostUnitReplacement.predecessor,
+                                           lostUnitStatusCommit: lostUnitReplacement.statusCommit)
+        } else if let predecessor = pool.latestActivatedPair {
+            _ = try LiveCredentialWire.canonicalBase64URL(predecessor.issuanceID, bytes: 16)
+            lineage = PIDActivationLineage(kind: .ordinaryReissuance, predecessor: predecessor.issuanceID)
+        } else {
+            lineage = .initial
+        }
         let metadata = try parseResponse(await request(.pid, path: "/.well-known/openid-credential-issuer"))
         let issuer = try CanonicalJSON.string(metadata, "credential_issuer")
         guard Self.matchesDiscoveryIssuer(issuer, target: domains.issuerIdentifier(LiveWalletService.pid.rawValue))
@@ -1373,7 +1389,7 @@ extension LiveWalletHTTPGateway {
             expectedDeviceKey: mdocKey, admittedDocTypes: [MdocIssuerSignedVerifier.pidDocType], now: clock())
         guard verifiedMdoc.issuerSigningKeySPKI != receiptKey.spkiDER,
               let index = verifiedMdoc.statusIndex, let statusURI = verifiedMdoc.statusURI else { throw WalletIssue.invalidSignature }
-        try LiveCredentialWire.pidStatusReference(statusURI, index: index, format: "pid-mdoc", runID: runID)
+        try LiveCredentialWire.pidStatusReference(statusURI, index: index, format: "pid-mdoc", runID: runID, origin: pidStatusOrigin)
         try pidSigningHistory.requireAuthorized(runID: runID, role: .mdoc, certificate: verifiedMdoc.issuerSigningCertificate,
                                                 spki: verifiedMdoc.issuerSigningKeySPKI, issuedAt: verifiedMdoc.validFrom)
 
@@ -1387,13 +1403,13 @@ extension LiveWalletHTTPGateway {
         _ = try HolderSdJwtVerifier.verify(sdJwt, expectedVCT: LiveCredentialWire.pidSdJwtVCT,
             expectedIssuer: issuer, deviceKey: sdJwtKey, roots: pidSdJwtTrustRoots, now: clock(), forbidSubAndJti: true,
             excludedSignerSPKI: verifiedMdoc.issuerSigningKeySPKI, pidRunID: runID, receiptSignerSPKI: receiptKey.spkiDER,
-            pidSigningHistory: pidSigningHistory)
+            pidSigningHistory: pidSigningHistory, pidStatusOrigin: pidStatusOrigin)
         let digest = try LivePIDPairActivation.orderedPairDigest(mdocBytes: mdocBytes, mdocKey: mdocKey,
             sdJwtBytes: Data(sdJwt.utf8), sdJwtKey: sdJwtKey)
         let mdocInstance = SingleUsePidInstance(instanceID: issuanceID, keyAlias: mdocAlias, statusIndex: Int(index),
             encodedCredential: mdocBytes, validUntil: verifiedMdoc.validUntil, statusURI: statusURI)
         let pending = PendingPIDPair(runID: runID, issuer: issuer, endpoint: activation, issuanceID: issuanceID,
-            orderedPairDigest: digest, mdoc: mdocInstance, sdJwt: sdJwt, sdJwtAlias: sdJwtAlias)
+            orderedPairDigest: digest, lineage: lineage, mdoc: mdocInstance, sdJwt: sdJwt, sdJwtAlias: sdJwtAlias)
         try vault.savePendingPIDPair(pending)
         staged = true
         return try await completePIDActivation(pending, runID: runID, receiptKey: receiptKey, keys: keys, pool: pool, vault: vault)
@@ -1456,7 +1472,8 @@ extension LiveWalletHTTPGateway {
             throw WalletIssue.invalidSignature
         }
         let payload = try LivePIDPairActivation.activationPayloadBytes(runID: pending.runID, issuanceTransactionID: pending.issuanceID,
-            activationRequestID: requestID, activationChallenge: challenge, orderedPairDigest: pending.orderedPairDigest)
+            activationRequestID: requestID, activationChallenge: challenge, orderedPairDigest: pending.orderedPairDigest,
+            lineage: pending.lineage ?? .initial)
         let proofs = try [
             LivePIDPairActivation.signProof(keys: keys, alias: pending.mdoc.keyAlias, publicKey: mdocKey, payloadBytes: payload),
             LivePIDPairActivation.signProof(keys: keys, alias: pending.sdJwtAlias, publicKey: sdJwtKey, payloadBytes: payload),
@@ -1481,10 +1498,6 @@ extension LiveWalletHTTPGateway {
             try vault.savePendingPIDPair(nil)
             return 1
         }
-        if let expiry = pending.challengeExpiresAt, clock() >= expiry {
-            try discardPendingPIDPair(pending, keys: keys, pool: pool, vault: vault)
-            throw WalletIssue.requestExpired
-        }
         guard pending.endpoint == (try serviceURL(.pid, path: "/openid4vci/\(pending.runID)/pid-pair-activation")),
               let mdocKey = keys.publicKey(alias: pending.mdoc.keyAlias),
               let sdJwtKey = keys.publicKey(alias: pending.sdJwtAlias),
@@ -1497,16 +1510,17 @@ extension LiveWalletHTTPGateway {
         } else {
             prepared = pending
         }
-        if let expiry = prepared.challengeExpiresAt, clock() >= expiry {
-            try discardPendingPIDPair(pending, keys: keys, pool: pool, vault: vault)
-            throw WalletIssue.requestExpired
-        }
         guard let requestID = prepared.requestID, let challenge = prepared.challenge,
               let proofDigests = prepared.proofDigests, let body = prepared.requestBody
         else { throw WalletIssue.invalidSignature }
         _ = try LiveCredentialWire.canonicalBase64URL(challenge, bytes: 32)
+        // An idempotent replay can retrieve the receipt after the challenge expires.
         let response = try await exchange(.pid, url: pending.endpoint, body: body, requestType: "application/json",
-            statuses: [200, 400])
+            statuses: [200, 400, 404])
+        if response.status == 404 {
+            try discardPendingPIDPair(pending, keys: keys, pool: pool, vault: vault)
+            throw LiveWalletError.unexpectedResponse
+        }
         let result = try parseResponse(response.body)
         if response.status == 400 {
             let code = result["error"] as? String
@@ -1524,7 +1538,9 @@ extension LiveWalletHTTPGateway {
             expectedRunID: pending.runID, expectedIssuanceID: pending.issuanceID, expectedRequestID: requestID,
             expectedChallenge: challenge, expectedOrderedPairDigest: pending.orderedPairDigest,
             expectedProofDigests: proofDigests, expectedActivatedAt: activatedAtText,
-            expectedExpiresAt: expiresAtText, pinnedReceiptKey: receiptKey, now: clock())
+            expectedExpiresAt: expiresAtText, pinnedReceiptKey: receiptKey, now: clock(), lineage: pending.lineage ?? .initial)
+        guard let pidSigningHistory else { throw LiveWalletError.trustRequired }
+        try pidSigningHistory.requireAuthorized(runID: pending.runID, role: .receipt, spki: receiptKey.spkiDER, issuedAt: activatedAt)
         let pair = PIDPairBinding(issuanceID: pending.issuanceID, issuer: pending.issuer, activatedAt: activatedAt,
             receiptDigest: receiptDigest, orderedPairDigest: pending.orderedPairDigest, mdocID: pending.mdoc.instanceID,
             mdocAlias: pending.mdoc.keyAlias, mdocDigest: try WalletEncoding.sha256Hex(pending.mdoc.encodedCredential),
@@ -1550,7 +1566,7 @@ extension LiveWalletHTTPGateway {
     public func cancelPID() async {
         guard !issuanceBusy, let keys = credentialKeys else { return }
         let vault = LiveCredentialVault(storage: storage)
-        guard let pending = try? vault.load().pendingPIDPair else { return }
+        guard let pending = try? vault.load().pendingPIDPair, pending.requestBody == nil else { return }
         try? discardPendingPIDPair(pending, keys: keys, pool: pidBatchPool, vault: vault)
     }
 
@@ -1867,12 +1883,13 @@ extension LiveWalletHTTPGateway: LiveCredentialAuthorizationChannel {
         return signature
     }
 
-    public func holderKeyAttestation(request: @Sendable (String) throws -> Data) async throws -> Data {
+    public func holderKeyAttestation(request: @Sendable (LiveHolderAttestationContext) async throws -> Data) async throws -> Data {
         guard let unit = try activationState().unit else { throw LiveWalletError.authorizationRequired }
         let epoch = sessionRevision
         let session = try await sessionForUnit(unit, epoch: epoch)
         let sessionHash = WalletEncoding.base64URL(try WalletCrypto.sha256(Data(session.sessionToken.utf8)))
-        let body = try request(sessionHash)
+        let context = LiveHolderAttestationContext(unitHandle: unit.unitHandle, processID: session.sessionHandle, sessionHash: sessionHash)
+        let body = try await request(context)
         try requireSessionRevision(epoch)
         let response = try await exchange(.walletProvider, path: LiveWalletCredentialAuthorizer.keyAttestationPath, body: body,
                                           headers: ["Authorization": "Bearer " + session.sessionToken]).body

@@ -216,19 +216,80 @@ class PidIssuanceService(
         return completeAuthorization(runId, requestUri, clientId, consentDecision)
     }
 
-    internal fun beginEAuth(runId: String, requestUri: String, clientId: String, consentDecision: String): EAuthBrowserFlow.Start {
+    internal sealed interface BrowserAuthorization {
+        data class Redirect(val transaction: Transaction) : BrowserAuthorization
+        data class Consent(val challenge: String, val browserSecret: String, val runId: String) : BrowserAuthorization
+    }
+
+    private data class PendingConsent(
+        val runId: String,
+        val requestUri: String,
+        val clientId: String,
+        val issuanceId: String,
+        val revision: Long,
+        val expiresAt: Instant,
+        val browserSecret: String,
+    )
+    private val pendingConsents = mutableMapOf<String, PendingConsent>()
+
+    internal fun authorizeCanonicalBrowser(runId: String, requestUri: String, clientId: String): BrowserAuthorization {
+        if (eAuthBrowser != null) throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
+        return browserDecision(runId, requestUri, clientId, null)
+    }
+
+    internal fun beginEAuth(runId: String, requestUri: String, clientId: String, consentDecision: String?): EAuthBrowserFlow.Start {
         val browser = eAuthBrowser ?: throw ProtocolFailure(FailureReason.MATCHING_SOURCE_UNAVAILABLE)
         val transaction = checkAuthorization(runId, requestUri, clientId, consentDecision)
         return browser.start(transaction, consentDecision)
     }
 
-    internal fun finishEAuth(relayState: String, browserSecret: String, response: String): Transaction {
+    internal fun finishEAuth(relayState: String, browserSecret: String, response: String): BrowserAuthorization {
         val browser = eAuthBrowser ?: throw ProtocolFailure(FailureReason.MATCHING_SOURCE_UNAVAILABLE)
         val pending = browser.finish(relayState, browserSecret, response)
-        return completeAuthorization(pending.runId, pending.requestUri, pending.clientId, pending.consent)
+        return browserDecision(pending.runId, pending.requestUri, pending.clientId, pending.consent)
     }
 
-    private fun checkAuthorization(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
+    @Synchronized
+    private fun browserDecision(runId: String, requestUri: String, clientId: String, consentDecision: String?): BrowserAuthorization {
+        val transaction = checkAuthorization(runId, requestUri, clientId, consentDecision)
+        if (consentDecision != null || transaction.grantedScope != null) {
+            return BrowserAuthorization.Redirect(commitAuthorization(transaction))
+        }
+        val now = clock.instant()
+        pendingConsents.values.removeIf { it.expiresAt <= now || it.issuanceId == transaction.issuanceId }
+        if (pendingConsents.size >= 4096) throw ProtocolFailure(FailureReason.CONFLICT)
+        val challenge = randomB64(32)
+        val secret = randomB64(32)
+        pendingConsents[challenge] = PendingConsent(
+            runId, requestUri, clientId, transaction.issuanceId, transaction.revision,
+            checkNotNull(transaction.requestUriExpiresAt), secret,
+        )
+        return BrowserAuthorization.Consent(challenge, secret, runId)
+    }
+
+    @Synchronized
+    internal fun finishBrowserConsent(runId: String, challenge: String, browserSecret: String): Transaction {
+        requireRun(runId)
+        if (!isB64(challenge, 32) || !isB64(browserSecret, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val pending = pendingConsents[challenge] ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (pending.runId != runId || !java.security.MessageDigest.isEqual(
+                browserSecret.toByteArray(Charsets.US_ASCII), pending.browserSecret.toByteArray(Charsets.US_ASCII),
+            )) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        pendingConsents.remove(challenge)
+        val transaction = checkAuthorization(runId, pending.requestUri, pending.clientId, null)
+        if (transaction.issuanceId != pending.issuanceId || transaction.revision != pending.revision) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
+        }
+        transaction.poaConsentDecisionDigest = sha256Hex(Jcs.encode(JSON.createObjectNode()
+            .put("decision", "GRANTED").put("profile_id", CanonicalPidProfile.profileId)
+            .put("scope", CanonicalPidProfile.proofOfAgeScope).put("run_id", runId)
+            .put("request_uri", transaction.requestUri).put("client_id", transaction.clientId)
+            .put("ordinary_dpop_jkt", transaction.dpopJkt).put("poa_dpop_jkt", transaction.poaDpopJkt)
+            .put("par_proof_sha256", transaction.poaParProofDigest).put("challenge", challenge)))
+        return commitAuthorization(transaction)
+    }
+
+    private fun checkAuthorization(runId: String, requestUri: String, clientId: String, consentDecision: String?): Transaction {
         requireRun(runId)
         requireAdmissionOpen()
         val transaction = store.findByRequestUri(requestUri) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -236,22 +297,26 @@ class PidIssuanceService(
         requireArtifactUnexpired(transaction.requestUriExpiresAt)
         if (transaction.requestUri != requestUri || transaction.clientId != clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (transaction.grantedScope != null) {
-            if (consentDecision.isNotEmpty() || !allowsStandaloneScope(transaction.grantedScope)) {
+            if (!consentDecision.isNullOrEmpty() || !allowsStandaloneScope(transaction.grantedScope)) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
         } else {
             if (transaction.dpopJkt == transaction.poaDpopJkt || transaction.poaParProofDigest.isEmpty()) {
                 throw ProtocolFailure(FailureReason.CONFLICT)
             }
-            transaction.poaConsentDecisionDigest = consentAuthority.verify(consentDecision, PoaConsentExpectation(
-                runId, requestUri, clientId, transaction.dpopJkt, transaction.poaDpopJkt, transaction.poaParProofDigest))
+            if (consentDecision != null) {
+                transaction.poaConsentDecisionDigest = consentAuthority.verify(consentDecision, PoaConsentExpectation(
+                    runId, requestUri, clientId, transaction.dpopJkt, transaction.poaDpopJkt, transaction.poaParProofDigest))
+            }
         }
         return transaction
     }
 
     @Synchronized
-    private fun completeAuthorization(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
-        val transaction = checkAuthorization(runId, requestUri, clientId, consentDecision)
+    private fun completeAuthorization(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction =
+        commitAuthorization(checkAuthorization(runId, requestUri, clientId, consentDecision))
+
+    private fun commitAuthorization(transaction: Transaction): Transaction {
         val requestExpiry = requireArtifactUnexpired(transaction.requestUriExpiresAt)
         transaction.authorizationCode = randomB64(32)
         transaction.authorizationCodeExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS)
@@ -844,7 +909,9 @@ class PidIssuanceService(
         val configuration = configuration(command.configurations.single())
         val expected = if (transaction.issued.isEmpty()) PidConfiguration.MDOC else PidConfiguration.SD_JWT
         if (configuration != expected) throw ProtocolFailure(FailureReason.WRONG_ORDER)
-        val proof = certificateVerifier.verifyCredentialProof(command.proof, transaction.runId)
+        val proof = certificateVerifier.verifyCredentialProof(command.proof, transaction.runId) { nonce ->
+            issuerNonceTokens?.verifies(nonce, publicOrigin) == true
+        }
         val targetJkt = proof.key.thumbprint()
         if (transaction.restartTargetJkt != null && transaction.restartTargetJkt != targetJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (targetJkt in transaction.usedTargetKeys ||
@@ -1284,12 +1351,15 @@ class PidIssuanceService(
     fun oauthEndpoint(runId: String, leaf: String): String = when (leaf) {
         "par" -> publicEndpoint(CanonicalPidProfile.parEndpointTemplate, runId)
         "authorize" -> publicEndpoint(CanonicalPidProfile.authorizationEndpointTemplate, runId)
+        "consent" -> publicEndpoint(CanonicalPidProfile.authorizationEndpointTemplate, runId).substringBeforeLast('/') + "/consent"
         "token" -> publicEndpoint(CanonicalPidProfile.tokenEndpointTemplate, runId)
         "jwks.json" -> publicEndpoint(CanonicalPidProfile.parEndpointTemplate, runId).substringBeforeLast('/') + "/jwks.json"
         else -> throw IllegalArgumentException("unsupported canonical OAuth endpoint: $leaf")
     }
     fun poaGrantEndpoint(runId: String): String =
         publicEndpoint(CanonicalPidProfile.poaGrantEndpointTemplate, runId)
+    internal fun poaResponseReleaseOpen(): Boolean = !admissionCutoff.isClosed()
+
     fun poaReleaseDelay(): java.time.Duration = poaReleaseDelay
     fun runId(): String = activeRunId
     fun newTransactionId(): String = randomB64(16)

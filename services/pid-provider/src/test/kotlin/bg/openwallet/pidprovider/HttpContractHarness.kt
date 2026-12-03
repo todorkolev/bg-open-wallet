@@ -203,6 +203,40 @@ internal class HttpContractHarness(
         }
     }
 
+    fun authorizeBrowserConsent(runId: String, requestUri: String, clientId: String): Transaction {
+        return acceptBrowserConsent(runId, service.issuanceIdForRequestUri(requestUri), beginBrowserConsent(runId, requestUri, clientId))
+    }
+
+    fun beginBrowserConsent(runId: String, requestUri: String, clientId: String): HttpResponse<ByteArray> {
+        val issuanceId = service.issuanceIdForRequestUri(requestUri)
+        val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&request_uri=${encode(requestUri)}"
+        val prompt = exchange("GET", path, null, effectiveEndpoint = service.oauthEndpoint(runId, "authorize"))
+        val pending = service.storeView(issuanceId)
+        check(prompt.statusCode() == 200 && prompt.headers().firstValue("Location").isEmpty)
+        check(pending.authorizationCode == null && pending.poaConsentDecisionDigest.isNullOrEmpty())
+        return prompt
+    }
+
+    fun acceptBrowserConsent(runId: String, issuanceId: String, prompt: HttpResponse<ByteArray>): Transaction {
+        val challenge = checkNotNull(Regex("""name="challenge" value="([A-Za-z0-9_-]+)"""").find(prompt.body().decodeToString())).groupValues[1]
+        val cookie = prompt.headers().allValues("Set-Cookie").single { it.startsWith("BGOW_PID_CONSENT=") }.substringBefore(';')
+        val body = form(linkedMapOf("challenge" to challenge, "decision" to "grant"))
+        val path = "/oauth/$runId/consent"
+        val endpoint = service.oauthEndpoint(runId, "consent")
+        val headers = mapOf("Content-Type" to "application/x-www-form-urlencoded")
+        check(exchange("POST", path, body, headers, endpoint, returnErrors = true).statusCode() == 400)
+        val accepted = exchange("POST", path, body, headers + ("Cookie" to cookie), endpoint)
+        check(accepted.statusCode() == 302)
+        check(exchange("POST", path, body, headers + ("Cookie" to cookie), endpoint, returnErrors = true).statusCode() == 400)
+        val query = URI(accepted.headers().firstValue("Location").orElseThrow()).rawQuery.split('&').associate {
+            it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), StandardCharsets.UTF_8)
+        }
+        return service.storeView(issuanceId).also {
+            check(it.authorizationCode == query.getValue("code") && it.stateValue == query.getValue("state") &&
+                !it.poaConsentDecisionDigest.isNullOrEmpty())
+        }
+    }
+
     fun token(command: TokenCommand): TokenResult {
         val response = exchange("POST", requestTarget(URI(command.endpoint)), form(linkedMapOf(
             "client_id" to command.clientId, "code" to command.code, "code_verifier" to command.codeVerifier,
@@ -212,6 +246,7 @@ internal class HttpContractHarness(
             "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
         val body = JSON.readTree(response.body())
         check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "token_type"))
+        check(response.headers().firstValue("Pragma").orElse(null) == "no-cache")
         val accessToken = body["access_token"].asString()
         val issuanceId = response.headers().firstValue("BGOW-Issuance-Transaction-Id").orElseThrow()
         check(issuanceId == service.issuanceIdForToken(accessToken))
@@ -452,6 +487,7 @@ internal class HttpContractHarness(
         effectiveEndpoint: String? = null,
         chunked: Boolean = false,
         returnErrors: Boolean = false,
+        uploadPauseMillis: Long = 0,
     ): HttpResponse<ByteArray> {
         val builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(10))
         val effectiveHeaders = linkedMapOf<String, String>()
@@ -463,6 +499,15 @@ internal class HttpContractHarness(
         effectiveHeaders.forEach(builder::header)
         val publisher = when {
             body == null -> HttpRequest.BodyPublishers.noBody()
+            uploadPauseMillis > 0 -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofInputStream {
+                java.io.SequenceInputStream(java.io.ByteArrayInputStream(body, 0, body.size - 1),
+                    object : java.io.ByteArrayInputStream(byteArrayOf(body.last())) {
+                        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                            if (available() > 0) Thread.sleep(uploadPauseMillis)
+                            return super.read(bytes, offset, length)
+                        }
+                    })
+            }, body.size.toLong())
             chunked -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofByteArray(body.copyOf()))
             else -> HttpRequest.BodyPublishers.ofByteArray(body.copyOf())
         }

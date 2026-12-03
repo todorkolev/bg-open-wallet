@@ -8,7 +8,8 @@ import bg.openwallet.verifier.proximity.ReaderRequestSigner
 import bg.openwallet.verifier.proximity.VerifierReaderProvisioning
 import bg.openwallet.verifier.proximity.VerifierTrustListLoader
 import bg.openwallet.verifier.proximity.VerifierStatusListBundle
-import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
+import bg.openwallet.verifier.proximity.PoaVerifierTrust
+import java.util.Base64
 import java.io.File
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -25,6 +26,7 @@ internal class VerifierTrustConfiguration(
     private val clock: () -> Instant = Instant::now,
     private val packagedTrustList: () -> String? = { null },
     private val packagedStatusBundle: () -> String? = { null },
+    val poaTrust: PoaVerifierTrust? = null,
 ) {
     private val trustList = FileTextStore(File(directory, "iaca-trust-list.jws"))
     private val trustSequence = FileTextStore(File(directory, "iaca-trust-list.sequence"))
@@ -57,8 +59,9 @@ internal class VerifierTrustConfiguration(
     @Synchronized
     fun importStatusBundle(text: String) {
         val bundle = VerifierStatusListBundle.parse(text)
-        val roots = iacaRoots() + Iso18013DeviceResponseVerifier.configuredIacaRoots()
-        bundle.authenticate(roots.distinct(), clock())
+        val trust = requireNotNull(poaTrust) { "Proof-of-age status trust is unconfigured" }
+        require(iacaRoots().none { iaca -> trust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } })
+        bundle.authenticate(trust, clock())
         statusBundle.save(text)
         cachedStatusBundle = bundle
         statusBundleLoaded = true
@@ -93,6 +96,11 @@ internal class VerifierTrustConfiguration(
                 loader = VerifierTrustListLoader(VerifierTrustListLoader.configuredOperatorAnchors()),
                 packagedTrustList = { packagedText("verifier-iaca-trust-list.jws", MAX_TRUST_LIST_BYTES) },
                 packagedStatusBundle = { packagedText("status-lists.jws", VerifierStatusListBundle.MAX_BYTES) },
+                poaTrust = runCatching {
+                    val projection = requireNotNull(packagedText("poa-verifier-trust.json", MAX_TRUST_LIST_BYTES))
+                    val crl = requireNotNull(packagedText("poa-document-signer-crl.b64", MAX_TRUST_LIST_BYTES))
+                    PoaVerifierTrust.fromRelease(projection, Base64.getDecoder().decode(crl.trim()))
+                }.getOrNull(),
             )
         }
         private fun packagedText(name: String, limit: Int): String? =

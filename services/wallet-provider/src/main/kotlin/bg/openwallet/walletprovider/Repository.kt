@@ -73,6 +73,11 @@ interface WalletRepository {
     fun consumeNonce(receiptId: String): Boolean
     fun findProcess(processId: String): IssuanceProcess?
     fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance?
+    fun backfillPaddedResponse(
+        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
+        requireOpen: () -> Unit,
+    ): WalletAttestationResponse = throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+    fun eraseAttestationRecovery(): Unit = throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
     fun commitIssuance(
         preparation: IssuancePreparation,
         build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
@@ -293,6 +298,7 @@ class InMemoryWalletRepository internal constructor(
         if (!current.state.occupiesUnitSlot()) return@synchronized null
         current.copy(
             sessionHandle = newSessionHandle, sessionTokenHash = newSessionTokenHash, sessionExpiresAt = newSessionExpiresAt,
+            deviceKeys = current.deviceKeys.filterKeys { !it.startsWith(MOBILE_TARGET_PREFIX) },
         ).also { units[unitHandle] = it }
     }
 
@@ -345,6 +351,29 @@ class InMemoryWalletRepository internal constructor(
     override fun findProcess(processId: String): IssuanceProcess? = synchronized(this) { processes[processId] }
     override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? = synchronized(this) {
         issuances[processId to kind]
+    }
+
+    override fun backfillPaddedResponse(
+        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
+        requireOpen: () -> Unit,
+    ): WalletAttestationResponse = synchronized(this) {
+        requireOpen()
+        val key = processId to kind
+        val stored = issuances[key]?.takeIf { !it.invalidated && it.requestDigest == requestDigest }
+            ?: throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+        stored.result.paddedResponse ?: candidate.also {
+            issuances[key] = stored.copy(result = stored.result.copy(paddedResponse = it))
+        }
+    }
+
+    override fun eraseAttestationRecovery() = synchronized(this) {
+        processes.replaceAll { _, process -> process.copy(wia = process.wia.copy(compactJwt = "")) }
+        issuances.replaceAll { _, stored ->
+            val result = stored.result
+            stored.copy(invalidated = true, result = result.copy(
+                wia = result.wia.copy(compactJwt = ""), ka = result.ka.copy(compactJwt = ""), paddedResponse = null,
+            ))
+        }
     }
 
     override fun commitIssuance(
@@ -460,7 +489,13 @@ class InMemoryWalletRepository internal constructor(
                 throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
             }
         }
-        val canonicalKeys = holderKeys.map(P256PublicJwk::canonicalJson)
+        val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
+        if (reusedKeys.any { key ->
+                holderFingerprint(key) !in mobileHolderFingerprints ||
+                    units.values.any { other -> other.unitHandle != unit.unitHandle &&
+                        other.deviceKeys.values.any { it.publicKey == key } }
+            }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        val canonicalKeys = freshKeys.map(P256PublicJwk::canonicalJson)
         val holderFingerprints = canonicalKeys.map(::fingerprint)
         if (canonicalKeys.toSet().size != canonicalKeys.size || canonicalKeys.any { it in targetKeys } ||
             holderFingerprints.any { it in mobileHolderFingerprints }
@@ -923,13 +958,17 @@ class JdbcWalletRepository internal constructor(
         unitHandle: String, newSessionHandle: String, newSessionTokenHash: String, newSessionExpiresAt: Instant,
     ): UnitRecord? = connection().use {
         it.prepareStatement(
-            """UPDATE wp_unit SET session_handle = ?, session_token_hash = ?, session_expires_at = ?
+            """UPDATE wp_unit SET session_handle = ?, session_token_hash = ?, session_expires_at = ?,
+                   device_keys = COALESCE((SELECT string_agg(key, ';' ORDER BY ord)
+                       FROM unnest(string_to_array(device_keys, ';')) WITH ORDINALITY AS keys(key, ord)
+                       WHERE NOT starts_with(key, ?)), '')
                WHERE unit_handle = ? AND state IN ('OPERATIONAL', 'VALID') RETURNING *""",
         ).use { statement ->
             statement.setString(1, newSessionHandle)
             statement.setString(2, newSessionTokenHash)
             statement.setString(3, newSessionExpiresAt.toString())
-            statement.setString(4, unitHandle)
+            statement.setString(4, MOBILE_TARGET_PREFIX)
+            statement.setString(5, unitHandle)
             statement.executeQuery().use { rows -> if (rows.next()) unit(rows) else null }
         }
     }
@@ -1056,6 +1095,56 @@ class JdbcWalletRepository internal constructor(
     }
     override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? = connection().use {
         storedIssuance(it, processId, kind)
+    }
+
+    override fun backfillPaddedResponse(
+        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
+        requireOpen: () -> Unit,
+    ): WalletAttestationResponse = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            lockRecoveryKeys(connection)
+            requireOpen()
+            connection.prepareStatement(
+                """UPDATE wp_issuance_leg SET padded_response=?
+                   WHERE process_id=? AND issuance_kind=? AND request_digest=? AND state='COMMITTED'
+                   AND NOT invalidated AND padded_response IS NULL""",
+            ).use { statement ->
+                statement.setBytes(1, candidate.bytes())
+                statement.setString(2, processId)
+                statement.setString(3, kind.name)
+                statement.setString(4, requestDigest)
+                statement.executeUpdate()
+            }
+            val stored = storedIssuance(connection, processId, kind)
+                ?.takeIf { !it.invalidated && it.requestDigest == requestDigest }
+                ?: throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+            val response = stored.result.paddedResponse ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+            requireOpen()
+            connection.commit()
+            response
+        } catch (failure: Exception) {
+            connection.rollback()
+            throw failure
+        }
+    }
+
+    override fun eraseAttestationRecovery() = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            lockRecoveryKeys(connection)
+            connection.createStatement().use { statement ->
+                statement.executeUpdate(
+                    """UPDATE wp_issuance_leg SET padded_response=NULL,ka_jwt=NULL,invalidated=true
+                       WHERE padded_response IS NOT NULL OR ka_jwt IS NOT NULL""",
+                )
+                statement.executeUpdate("UPDATE wp_issuance_process SET wia_jwt='' WHERE wia_jwt<>''")
+            }
+            connection.commit()
+        } catch (failure: Exception) {
+            connection.rollback()
+            throw failure
+        }
     }
 
     override fun commitIssuance(
@@ -1254,7 +1343,18 @@ class JdbcWalletRepository internal constructor(
             if (holderKeys.isNotEmpty()) {
                 val requestId = nonce?.receiptId ?: signedNonce?.replayId
                     ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
-                claimHolderKeys(connection, holderKeys, requestId, "MOBILE_KA", "UNIT_KEY_CLONING_FORBIDDEN")
+                val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
+                val enrolled = unit.deviceKeys.values.filter { it.publicKey in reusedKeys }
+                requireKeysNotUsedByOtherUnits(connection, enrolled, unit.unitHandle)
+                for (key in reusedKeys) {
+                    val mobileClaim = queryOne(connection,
+                        "SELECT 1 FROM wp_target_key WHERE public_jwk=? AND issuance_kind='MOBILE_KA'", key.canonicalJson(),
+                    ) { true } == true
+                    if (!mobileClaim || !mobileHolderKeyUsed(connection, key)) {
+                        throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+                    }
+                }
+                claimHolderKeys(connection, freshKeys, requestId, "MOBILE_KA", "UNIT_KEY_CLONING_FORBIDDEN")
             }
             val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
             if (activeKeys != unit.deviceKeys) {
@@ -1430,7 +1530,7 @@ class JdbcWalletRepository internal constructor(
                         row.getString("ka_status_uri"), row.getInt("ka_status_index"), Instant.parse(row.getString("ka_status_expires_at")),
                     )
                     val ka = IssuedKa(
-                        row.getString("ka_jwt"), row.getString("ka_digest"), Instant.parse(row.getString("ka_issued_at")),
+                        row.getString("ka_jwt").orEmpty(), row.getString("ka_digest"), Instant.parse(row.getString("ka_issued_at")),
                         Instant.parse(row.getString("ka_expires_at")), kaStatus, decodeKeys(row.getString("target_keys")),
                     )
                     StoredIssuance(
@@ -1601,6 +1701,9 @@ internal fun UnitRecord.enrolledWalletPop(): DeviceKey? = deviceKeys[WalletProvi
 internal fun UnitRecord.isWalletPopKey(key: P256PublicJwk): Boolean =
     key == enrolledWalletPop()?.publicKey ||
         deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == key }
+
+internal fun UnitRecord.hasMobileTargetKey(key: P256PublicJwk): Boolean =
+    deviceKeys[MOBILE_TARGET_PREFIX + holderFingerprint(key)]?.let { it.publicKey == key && it.expiresAt != null } == true
 
 private fun UnitRecord.activeDeviceKeys(now: Instant): Map<String, DeviceKey> =
     deviceKeys.filterValues { it.expiresAt?.isAfter(now) != false }

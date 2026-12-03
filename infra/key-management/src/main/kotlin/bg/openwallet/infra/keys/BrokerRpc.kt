@@ -197,10 +197,12 @@ class RemoteKeyBrokerClient(
         call(svid, 21, { writeUTF(expectedVersionId) }, { readBoolean() })
 
     override fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
-        purpose: String, domain: String, payload: ByteArray) =
-        call(svid, 22, {
-            writeUTF(keyId); writeUTF(keyVersionId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
+        purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
+        val copiedPayload = payload.copyOf()
+        return call(svid, 22, {
+            writeUTF(keyId); writeUTF(keyVersionId); writeUTF(purpose); writeUTF(domain); writeBounded(copiedPayload)
         }, { OpaqueSignature(readUTF(), readBounded(), readBounded()) })
+    }
 
     override fun finalSignSet(svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String,
         domain: String, payloads: List<ByteArray>): List<OpaqueSignature> =
@@ -212,13 +214,19 @@ class RemoteKeyBrokerClient(
 
     private fun callFinalSet(svid: WorkloadSvid, keyId: String, version: String, purpose: String, domain: String,
         payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?): List<OpaqueSignature> {
-        require(payloads.size in 1..MAX_FINAL_STATUS_LISTS && payloads.sumOf { it.size.toLong() } <= MAX_FINAL_SET_BYTES)
-        require(snapshot == null || snapshot.validFor(payloads.size))
-        val expected = payloads.size + if (snapshot == null) 0 else 1
+        val copiedPayloads = payloads.map(ByteArray::copyOf)
+        val snapshotFrames = snapshot?.frames()
+        val payloadLimit = finalPayloadLimit(domain)
+        require(copiedPayloads.size in 1..MAX_FINAL_STATUS_LISTS &&
+            copiedPayloads.all { it.size in 1..payloadLimit } &&
+            copiedPayloads.sumOf { it.size.toLong() } <= MAX_FINAL_SET_BYTES)
+        // The template owns its header and fragments. The wire uses only its copied frames.
+        require(snapshot == null || snapshot.validFor(copiedPayloads.size))
+        val expected = copiedPayloads.size + if (snapshotFrames == null) 0 else 1
         return call(svid, if (snapshot == null) 30 else 31, {
-            writeUTF(keyId); writeUTF(version); writeUTF(purpose); writeUTF(domain); writeInt(payloads.size)
-            payloads.forEach { writeBounded(it, MAX_FINAL_PAYLOAD_BYTES) }
-            snapshot?.frames()?.forEach { writeBounded(it, MAX_FINAL_PAYLOAD_BYTES) }
+            writeUTF(keyId); writeUTF(version); writeUTF(purpose); writeUTF(domain); writeInt(copiedPayloads.size)
+            copiedPayloads.forEach { writeBounded(it, payloadLimit) }
+            snapshotFrames?.forEach { writeBounded(it, MAX_FINAL_HEAD_BYTES) }
         }, {
             if (readInt() != expected) throw IOException("invalid final signature count")
             List(expected) { OpaqueSignature(readUTF(), readBounded(128), readBounded(1_024)) }
@@ -562,10 +570,10 @@ class BrokerRpcServer(
                     if (count !in 1..MAX_FINAL_STATUS_LISTS) throw IOException("invalid final set length")
                     var remaining = MAX_FINAL_SET_BYTES
                     val payloads = List(count) {
-                        input.readBounded(minOf(remaining, MAX_FINAL_PAYLOAD_BYTES)).also { remaining -= it.size }
+                        input.readBounded(minOf(remaining, finalPayloadLimit(domain))).also { remaining -= it.size }
                     }
                     val signed = if (operation == 31) {
-                        var templateRemaining = MAX_FINAL_PAYLOAD_BYTES
+                        var templateRemaining = MAX_FINAL_HEAD_BYTES
                         val frames = List(count + 2) {
                             input.readBounded(templateRemaining).also { templateRemaining -= it.size }
                         }

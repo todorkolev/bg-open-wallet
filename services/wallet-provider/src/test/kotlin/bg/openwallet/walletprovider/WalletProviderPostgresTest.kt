@@ -823,7 +823,18 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     val recovered = service(reopened, lifecycleStore, keys, clock).issue(canonicalCommand())
     check(checkNotNull(recovered.paddedResponse).bytes().contentEquals(exactResponse))
     check(recovered == committed && keys.signingInputs.size == signingCalls)
-    println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical")
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.prepareStatement("UPDATE wp_issuance_leg SET padded_response=NULL WHERE process_id=?").use {
+            it.setString(1, committed.processId)
+            check(it.executeUpdate() == 1)
+        }
+    }
+    val upgraded = service(reopened, lifecycleStore, keys, clock)
+    val backfilled = checkNotNull(upgraded.issue(canonicalCommand()).paddedResponse).bytes()
+    check(backfilled.size == 65_536 && count(database, "wp_issuance_leg", "octet_length(padded_response)=65536") == 1L)
+    check(checkNotNull(upgraded.issue(canonicalCommand()).paddedResponse).bytes().contentEquals(backfilled))
+    check(keys.signingInputs.size == signingCalls)
+    println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical legacy-null=backfilled")
 
     val secondLegNonce = nonce(unit, clock, "second-cleanup-leg").copy(issuanceKind = IssuanceKind.PID_SD_JWT_VC)
     check(repository.saveNonce(secondLegNonce))
@@ -1111,7 +1122,15 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
 
     repeat(25) { batch ->
         val keys = List(10) { index -> if (batch == 0 && index == 0) retiredKey else postgresKeyPair() }
-        check(attest("mobile-holder-$batch", keys).isNotBlank())
+        val first = attest("mobile-holder-$batch", keys)
+        check(first.isNotBlank())
+        if (batch == 0) {
+            val retried = attest("mobile-holder-fresh-nonce-retry", listOf(retiredKey))
+            check(retried != first && count(database, "wp_mobile_holder_key_history") == 10L)
+            val claims = Json.parse(String(Encoding.decodeBase64Url(retried.split('.')[1]))) as JsonValue.Object
+            val attested = claims.fields.getValue("attested_keys") as JsonValue.Array
+            check(Json.canonical(attested.values.single()) == retiredKey.public.toPostgresJwk().canonicalJson())
+        }
         if (batch % 10 == 9) fixture.clock.advance(Duration.ofMinutes(16))
     }
     check(attest("mobile-holder-25", List(10) { postgresKeyPair() }).isNotBlank())

@@ -250,6 +250,17 @@ class StatusListPublisher(
             prepared.complete(prepared.signer.signP1363(prepared.signingInput.copyOf()))
         }
 
+    fun publishFinalTombstone(
+        list: StatusList,
+        uri: String,
+        at: Instant,
+        epoch: Long? = null,
+        expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS),
+    ): PublishedStatusList {
+        val prepared = prepare(list, uri, at, epoch, expiry)
+        return prepared.complete(prepared.signer.signFinalP1363(prepared.signingInput.copyOf()))
+    }
+
     internal fun prepare(
         list: StatusList,
         uri: String,

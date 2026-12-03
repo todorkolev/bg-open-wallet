@@ -317,6 +317,7 @@ private class RunningRoutes(
         body: ByteArray,
         contentType: String,
         headers: Map<String, String>,
+        uploadPauseMillis: Long = 0,
     ): RouteResponse = if (path.endsWith("/wallet-attestations")) {
         java.net.Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 7_000
@@ -326,7 +327,18 @@ private class RunningRoutes(
                 headers.forEach { (name, value) -> append("$name: $value\r\n") }
                 append("\r\n")
             }
-            socket.getOutputStream().apply { write(request.toByteArray(Charsets.US_ASCII)); write(body); flush() }
+            socket.getOutputStream().apply {
+                write(request.toByteArray(Charsets.US_ASCII))
+                if (uploadPauseMillis > 0) {
+                    write(body, 0, body.size - 1)
+                    flush()
+                    Thread.sleep(uploadPauseMillis)
+                    write(body.last().toInt())
+                } else {
+                    write(body)
+                }
+                flush()
+            }
             val input = socket.getInputStream().buffered()
             fun line(): String {
                 val bytes = ByteArrayOutputStream()
@@ -1589,11 +1601,51 @@ private fun testWalletAttestationClosesAtCoverRelease() {
     }).use { routes ->
         val late = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
         check(late.status == 400 && decodedAttestation(late).string("code") == "WUA_ATTESTATION_EXPIRED")
-        check(context.repository.findStoredIssuance(processId, nonce.issuanceKind)?.result?.paddedResponse != null)
+        val erased = checkNotNull(context.repository.findStoredIssuance(processId, nonce.issuanceKind))
+        check(erased.invalidated && erased.result.paddedResponse == null)
+        check(erased.result.wia.compactJwt.isEmpty() && erased.result.ka.compactJwt.isEmpty())
     }
     RunningRoutes(service).use { routes ->
         val replay = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
         check(replay.status == 400 && decodedAttestation(replay).string("code") == "WUA_ATTESTATION_EXPIRED")
+    }
+}
+
+private fun testWalletAttestationRecoveryExpiresDuringCover() {
+    val context = TestContext()
+    context.testClock.advance(Duration.ofMillis(750))
+    val wallet = context.activate()
+    val nonce = context.nonce()
+    val processId = SecureValues().id128()
+    val body = paddedAttestation(attestationInner(context, wallet, nonce, processId = processId))
+    val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+    RunningRoutes(context.service).use { routes ->
+        check(routes.postBytes(path, body, mediaType, attestationHeaders(wallet, body)).status == 200)
+    }
+    val signedExpiry = Instant.ofEpochSecond(context.clock.instant().epochSecond + 900)
+    context.testClock.advance(Duration.ofSeconds(898))
+    RunningRoutes(context.service, coverReleaseDelay = Duration.ofSeconds(5), coverDelay = {
+        val retained = checkNotNull(context.repository.findStoredIssuance(processId, nonce.issuanceKind))
+        check(context.clock.instant() < retained.result.wia.expiresAt && context.clock.instant() < retained.result.ka.expiresAt)
+        context.testClock.advance(Duration.between(context.clock.instant(), signedExpiry))
+        check(context.clock.instant() < retained.result.wia.expiresAt && context.clock.instant() < retained.result.ka.expiresAt)
+    }).use { routes ->
+        val expired = routes.postBytes(path, body, mediaType, attestationHeaders(wallet, body))
+        check(expired.status == 400 && decodedAttestation(expired).string("code") == "WUA_ATTESTATION_EXPIRED")
+    }
+}
+
+private fun testWalletAttestationSlowOversizedBody() {
+    val context = TestContext()
+    val oversized = ByteArray(WALLET_ATTESTATION_BODY_BYTES + 1)
+    RunningRoutes(context.service, coverReleaseDelay = Duration.ofSeconds(5)).use { routes ->
+        val started = System.nanoTime()
+        val rejected = routes.postBytes("/proof-of-age/v1/${context.config.runId}/wallet-attestations", oversized,
+            "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json", emptyMap(), uploadPauseMillis = 2_000)
+        val elapsed = Duration.ofNanos(System.nanoTime() - started)
+        check(rejected.status == 400 && rejected.bodyBytes.size == WALLET_ATTESTATION_BODY_BYTES)
+        check(elapsed >= Duration.ofSeconds(7)) { "Cover delay started before oversized body rejection: $elapsed" }
     }
 }
 
@@ -1648,7 +1700,7 @@ private fun testWalletAttestationCoverExchangeContract() {
         coverNanoTime = {
             val c = overrunCalls.incrementAndGet()
             // Advance past the ceiling after the scheduled delay completes.
-            if (c <= 3L) 1_000_000_000L else 7_000_000_000L
+            if (c <= 2L) 1_000_000_000L else 7_000_000_000L
         },
         coverDelay = {},
     ).use { routes ->
@@ -3936,6 +3988,8 @@ fun main(args: Array<String>) {
         "canonical-wallet-attestation-wire" to ::testCanonicalWalletAttestationWire,
         "round18-canonical-hardware-proof-once" to ::testCanonicalHardwareAttestationConsumesProofOnce,
         "round18-wallet-attestation-cover-teardown" to ::testWalletAttestationClosesAtCoverRelease,
+        "round19-wallet-attestation-cover-expiry" to ::testWalletAttestationRecoveryExpiresDuringCover,
+        "round19-wallet-attestation-slow-oversized-body" to ::testWalletAttestationSlowOversizedBody,
         "wallet-attestation-cover-exchange-r16" to ::testWalletAttestationCoverExchangeContract,
         "route-json-content-type" to ::testEveryPostRouteEnforcesJsonContentType,
         "health-unexpected-bodies" to ::testHealthRoutesRejectUnexpectedBodiesStably,

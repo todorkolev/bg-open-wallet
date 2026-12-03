@@ -226,7 +226,9 @@ internal class PidCertificateVerifier(
         return validity
     }
 
-    fun verifyCredentialProof(compact: String, runId: String): VerifiedCredentialProof {
+    fun verifyCredentialProof(
+        compact: String, runId: String, verifiesSignedNonce: (String) -> Boolean = { false },
+    ): VerifiedCredentialProof {
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "key_attestation", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
@@ -264,7 +266,9 @@ internal class PidCertificateVerifier(
         }
         if (attestedKey.crv != "P-256" || attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val proofNonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
-        if (ka.payload["nonce"].requireText(FailureReason.WRONG_BODY) != proofNonce) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val binding = ka.payload["nonce"].requireText(FailureReason.WRONG_BODY)
+        val signedDigestBinding = '.' in proofNonce && binding == "sha256:${sha256B64(proofNonce)}" && verifiesSignedNonce(proofNonce)
+        if (binding != proofNonce && !signedDigestBinding) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         return VerifiedCredentialProof(proofJwk, proofNonce,

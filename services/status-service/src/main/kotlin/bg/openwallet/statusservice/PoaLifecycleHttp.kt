@@ -100,7 +100,7 @@ internal class PoaInternalLifecycle(
             "allocate" -> allocate(request, now)
             "allocations/lookup" -> findAllocationValidity(request)
             "associations/prepare", "associations/commit" -> association(request, action.endsWith("commit"), now)
-            "retire" -> retire(request, now)
+            "retire" -> retire(request)
             else -> throw IllegalArgumentException()
         }
     }
@@ -157,17 +157,20 @@ internal class PoaInternalLifecycle(
         require(now.isBefore(validUntil) && validUntil <= inputs.plannedTeardown)
         return transactions.execute {
             database.sql("SELECT pg_advisory_xact_lock(164884126, 201)").map { _, _ -> true }.one().then(Mono.defer {
+                val allocatedAt = requireMutationOpen()
+                if (!allocatedAt.isBefore(validUntil)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
                 database.sql("SELECT reference_json,valid_until FROM poa_lifecycle_reservation WHERE association_id=:id AND run_id=:run")
                     .bind("id", id).bind("run", inputs.runId).map { row, _ ->
                         if (row.get("valid_until", Instant::class.java) != validUntil) throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
                         JSON.readTree(row.get("reference_json", ByteArray::class.java)!!) as ObjectNode
-                    }.one().switchIfEmpty(Mono.defer { newReservation(id, validUntil, now) })
+                    }.one().switchIfEmpty(Mono.defer { newReservation(id, validUntil, allocatedAt) })
             })
         }.single().block()!!
     }
 
     private fun newReservation(id: String, validUntil: Instant, now: Instant): Mono<ObjectNode> =
         allocateCoordinates(POA_BATCH_SIZE, now).flatMap { coordinates ->
+            if (!requireMutationOpen().isBefore(validUntil)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
             val refs = JSON.createArrayNode()
             coordinates.forEachIndexed { index, (uri, statusIndex) ->
                 refs.add(referenceJson(PoaStatusReference(index, uri, statusIndex, validUntil)))
@@ -177,7 +180,10 @@ internal class PoaInternalLifecycle(
                 """INSERT INTO poa_lifecycle_reservation(association_id,run_id,valid_until,reference_json)
                    VALUES(:id,:run,:until,:json)""",
             ).bind("id", id).bind("run", inputs.runId).bind("until", validUntil)
-                .bind("json", Jcs.encode(result)).fetch().rowsUpdated().thenReturn(result)
+                .bind("json", Jcs.encode(result)).fetch().rowsUpdated().then(Mono.fromCallable {
+                    if (!requireMutationOpen().isBefore(validUntil)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                    result
+                })
         }
 
     private data class OpenList(val id: String, val uri: String, val assigned: Int)
@@ -191,6 +197,7 @@ internal class PoaInternalLifecycle(
             .map { row, _ -> OpenList(row.get("list_id", String::class.java)!!, row.get("list_uri", String::class.java)!!,
                 row.get("assigned_count", Int::class.javaObjectType)!!) }
             .one().switchIfEmpty(Mono.defer { openPoaList(now) }).flatMap { list ->
+                requireMutationOpen()
                 require(validUri(list.uri, "poa"))
                 val fromList = minOf(count, STATUS_ROLLOVER_ASSIGNMENTS - list.assigned)
                 allocateFromList(list.id, fromList, now).flatMap { indices ->
@@ -220,8 +227,9 @@ internal class PoaInternalLifecycle(
                 }
             }
 
-    private fun openPoaList(now: Instant): Mono<OpenList> =
-        database.sql(
+    private fun openPoaList(now: Instant): Mono<OpenList> {
+        requireMutationOpen()
+        return database.sql(
             """SELECT count(*) AS number FROM status_list WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'""",
         ).bind("run", inputs.runId).map { row, _ -> row.get("number", Long::class.javaObjectType)!! + 1 }.one().flatMap { number ->
             val id = "${inputs.runId}:poa:$number"
@@ -245,6 +253,7 @@ internal class PoaInternalLifecycle(
                 ).bind("id", id).bind("decoys", decoys).bind("last", STATUS_ENTRY_COUNT - 1).fetch().rowsUpdated())
                 .thenReturn(OpenList(id, uri, 0))
         }
+    }
 
     private fun association(request: ObjectNode, commit: Boolean, now: Instant): ObjectNode {
         val required = setOf("association") + if (commit) setOf("retirement_authorization_receipt") else emptySet()
@@ -356,7 +365,7 @@ internal class PoaInternalLifecycle(
                     row.get("reference_json", ByteArray::class.java)!!,
                 )
             }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { row ->
-                val commitTime = requireAssociationCommitOpen()
+                val commitTime = requireMutationOpen()
                 if (references(JSON.readTree(row.referenceJson)["references"]) != association.poa ||
                     (row.preparationSha256 != null && row.preparationSha256 != digest)
                 ) {
@@ -376,7 +385,7 @@ internal class PoaInternalLifecycle(
                     .bind("id", association.associationId)
                     .map { existingRow, _ -> existingRow.get("created_at", Instant::class.java)!! }.one()
                     .flatMap { existingCreatedAt ->
-                        requireAssociationCommitOpen()
+                        requireMutationOpen()
                         // Pre-V6 committed association whose committed_receipt/committed_at were null:
                         // backfill deterministically from the historical prepared receipt & created_at without re-signing with now.
                         val historicalCommittedAt = Instant.ofEpochSecond(existingCreatedAt.epochSecond)
@@ -391,7 +400,7 @@ internal class PoaInternalLifecycle(
                             .bind("committed", expectedPrepared).bind("at", historicalCommittedAt)
                             .bind("id", association.associationId).fetch().rowsUpdated()
                             .then(Mono.fromCallable {
-                                requireAssociationCommitOpen()
+                                requireMutationOpen()
                                 expectedPrepared to historicalCommittedAt
                             })
                     }
@@ -415,7 +424,7 @@ internal class PoaInternalLifecycle(
                                 }
                             }
                         }.subscribeOn(Schedulers.boundedElastic()).flatMap { committedReceipt ->
-                            requireAssociationCommitOpen()
+                            requireMutationOpen()
                             database.sql(
                                 """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
                                    ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
@@ -446,7 +455,7 @@ internal class PoaInternalLifecycle(
                                         .bind("committed", committedReceipt).bind("at", commitTime)
                                         .bind("id", association.associationId).fetch().rowsUpdated(),
                                 ).then(Mono.fromCallable {
-                                    requireAssociationCommitOpen()
+                                    requireMutationOpen()
                                     committedReceipt to commitTime
                                 })
                         }
@@ -457,7 +466,7 @@ internal class PoaInternalLifecycle(
         return committed
     }
 
-    private fun requireAssociationCommitOpen(): Instant = inputs.clock.instant().also {
+    private fun requireMutationOpen(): Instant = inputs.clock.instant().also {
         if (!it.isBefore(inputs.plannedTeardown)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
     }
 
@@ -469,21 +478,23 @@ internal class PoaInternalLifecycle(
         )
     }
 
-    private fun retire(request: ObjectNode, now: Instant): ObjectNode {
+    private fun retire(request: ObjectNode): ObjectNode {
         val (generation, refs) = retirementCommand(request)
         val committedId = findPriorOrNull(refs)
-        if (committedId != null) {
-            repository.retire(committedId, refs, now)
+        val committedAt = if (committedId != null) {
+            repository.retire(committedId, refs, ::requireMutationOpen).second
         } else {
             // Reconcile an allocated-but-uncommitted PREPARED batch whose association commit never landed:
             // verify the exact 30 coordinates match a durable reservation for this run and invalidate all 30 slots.
             val reserved = retireReservedUncommitted(refs)
             if (!reserved) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+            requireMutationOpen()
         }
         val ordered = orderedReferences(refs)
         val digest = sha256Hex(Jcs.encode(JSON.createObjectNode().put("generation_id", generation).put("profile_id", POA_PROFILE)
             .put("run_id", inputs.runId).put("target_status", "INVALID").set("ordered_30_status_references", ordered)))
-        return evidence("command_digest", digest, now)
+        requireMutationOpen()
+        return evidence("command_digest", digest, committedAt)
     }
 
     private fun orderedReferences(refs: List<PoaStatusReference>) = JSON.createArrayNode().also { rows ->
@@ -518,6 +529,7 @@ internal class PoaInternalLifecycle(
             ).bind("run", inputs.runId).bind("json", expectedBytes)
                 .map { row, _ -> row.get("association_id", String::class.java)!! }
                 .one().flatMap { _ ->
+                    requireMutationOpen()
                     reactor.core.publisher.Flux.fromIterable(refs).concatMap { ref ->
                         database.sql(
                             """UPDATE status_index_allocation allocation SET status_value=1
@@ -527,7 +539,7 @@ internal class PoaInternalLifecycle(
                                  AND allocation.index_state='ASSIGNED'""",
                         ).bind("run", inputs.runId).bind("uri", ref.listUri).bind("idx", ref.statusIndex)
                             .fetch().rowsUpdated()
-                    }.then(Mono.just(true))
+                    }.then(Mono.fromCallable { requireMutationOpen(); true })
                 }.defaultIfEmpty(false)
         }.single().block() == true
     }

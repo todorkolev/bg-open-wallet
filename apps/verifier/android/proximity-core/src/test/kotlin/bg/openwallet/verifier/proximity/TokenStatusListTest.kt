@@ -81,19 +81,11 @@ class TokenStatusListTest {
     }
 
     @Test
-    fun offlineSnapshotsRequireTheCredentialsOwnIacaAndRemainFresh() {
+    fun offlineSnapshotsFailClosedWithoutDedicatedStatusTrust() {
         val bundle = VerifierStatusListBundle.parse(token().toString(Charsets.US_ASCII))
-        val otherIaca = MdocTestPki.create(now, name = "Other trusted IACA").iaca
-        bundle.authenticate(listOf(otherIaca, pki.iaca), now)
         val checker = OfflineTokenStatusListChecker { bundle }
         val reference = MsoStatusReference(0, uri)
-        assertEquals(CredentialStatus.VALID, checker.status(reference, now, pki.iaca))
-        assertEquals(CredentialStatus.REVOKED, checker.status(reference.copy(index = 1), now, pki.iaca))
-        assertEquals(CredentialStatus.SUSPENDED, checker.status(reference.copy(index = 2), now, pki.iaca))
-        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference.copy(index = Long.MAX_VALUE), now, pki.iaca))
-        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now, otherIaca))
-        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now.plusSeconds(540), pki.iaca))
-        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now.plusSeconds(3_600), pki.iaca))
+        assertEquals(CredentialStatus.UNKNOWN, checker.status(reference, now, pki.iaca))
         assertEquals(CredentialStatus.UNKNOWN, OfflineTokenStatusListChecker { null }.status(reference, now, pki.iaca))
     }
 

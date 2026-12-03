@@ -18,8 +18,11 @@ class CatalogueReadApi(private val publication: CataloguePublication) : HttpHand
             val release = path.removePrefix("/catalogue/v1/releases/").takeIf {
                 it != path && (hexDigest.matches(it) || it.matches(Regex("[1-9][0-9]{0,15}")))
             }
+            val manifestDigest = path.removePrefix("/catalogue/v1/releases/by-digest/").takeIf {
+                it != path && hexDigest.matches(it)
+            }
             if (exchange.requestMethod != "GET" || exchange.requestURI.rawQuery != null ||
-                path != "/snapshots/current" && reference == null && release == null) {
+                path != "/snapshots/current" && reference == null && release == null && manifestDigest == null) {
                 exchange.sendResponseHeaders(404, -1)
                 return
             }
@@ -30,7 +33,11 @@ class CatalogueReadApi(private val publication: CataloguePublication) : HttpHand
                 return
             }
             val (status, bytes) = try {
-                val envelope = if (release == null) publication.read(reference) else publication.readHistorical(release)
+                val envelope = when {
+                    manifestDigest != null -> publication.readHistoricalByManifestDigest(manifestDigest)
+                    release != null -> publication.readHistorical(release)
+                    else -> publication.read(reference)
+                }
                 200 to CataloguePublication.encode(envelope)
             } catch (failure: CatalogueRefusal) {
                 val status = when (failure.reason) {

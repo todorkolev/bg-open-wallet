@@ -100,4 +100,4 @@ data class CredentialRequest(
     val dpop: String,
     val paddedBody: ExactBytes,
 )
-data class IssuanceResult(val response: ExactBytes, val replay: Boolean)
+data class IssuanceResult(val response: ExactBytes, val replay: Boolean, internal val grantJti: String? = null)

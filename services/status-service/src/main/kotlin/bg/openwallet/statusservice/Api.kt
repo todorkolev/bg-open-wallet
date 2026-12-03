@@ -21,6 +21,7 @@ class StatusHttpHandler(
     private val finalReader: R2dbcFinalPublicationReader? = null,
     private val walletStatusLists: WalletStatusListService? = null,
     private val seal: PrivateOperationSeal? = null,
+    private val finalTrustCommitted: (String, Set<String>) -> Boolean = { _, _ -> false },
 ) {
     private fun hasQuery(request: ServerRequest): Boolean =
         runCatching { request.uri().rawQuery != null }.getOrDefault(false)
@@ -28,27 +29,42 @@ class StatusHttpHandler(
     private fun pidHead(target: Long? = null): PairSnapshotHead {
         val now = clock.instant()
         val teardown = plannedTeardown
-        if (teardown != null && !now.isBefore(teardown)) {
-            if (!now.isBefore(teardown.plus(Duration.ofDays(31)))) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
-            val final = chain.finalHeadOrNull() ?: run {
-                try {
-                    chain.resync()
-                } catch (failure: RuntimeException) {
-                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, failure)
-                }
-                chain.finalHeadOrNull()
+        if (teardown != null && now >= teardown) {
+            val final = preparedFinalHead(now)
+            if (final != null && runCatching {
+                    val statusSet = finalReader?.statusDigests().orEmpty()
+                    finalTrustCommitted(sha256Hex(final.compact.bytes()), statusSet)
+                }.getOrDefault(false)
+            ) {
+                if (target != null && target != final.sequence) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                requireFinalPidObjects(final)
+                return final
+            }
+            return chain.ordinaryHeadOrNull()?.takeIf {
+                now < it.expiresAt && (target == null || target <= it.sequence) && it.compact.bytes().size <= 262_144
             } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            if (final.issuedAt != teardown || final.expiresAt != teardown.plus(Duration.ofDays(31)) ||
-                (target != null && target != final.sequence)
-            ) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            requireFinalPidObjects(final)
-            return final
         }
         if (target == null || target >= chain.size()) runCatching { chain.resync() }
-        val head = if (target != null) chain.currentOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID) else chain.current()
-        if (teardown != null && !clock.instant().isBefore(teardown)) return pidHead(target)
-        if (head.issuedAt > now) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        val head = if (target == null) chain.currentOrdinary()
+        else chain.ordinaryHeadOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        if (target != null && target > head.sequence || head.issuedAt > now) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        if (teardown != null && clock.instant() >= teardown) return pidHead(target)
         return head
+    }
+
+    private fun preparedFinalHead(now: Instant): PairSnapshotHead? {
+        val teardown = plannedTeardown ?: return null
+        if (now < teardown) return null
+        val expiry = teardown.plus(Duration.ofDays(31))
+        if (now >= expiry) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        val final = chain.finalHeadOrNull() ?: run {
+            runCatching { chain.resync() }
+            chain.finalHeadOrNull()
+        }
+        if (final != null && (final.issuedAt != teardown || final.expiresAt != expiry)) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
+        return final
     }
 
     private fun requireFinalPidObjects(head: PairSnapshotHead) {
@@ -89,8 +105,10 @@ class StatusHttpHandler(
     private fun requireStillServeable(head: PairSnapshotHead) {
         val now = clock.instant()
         if (plannedTeardown != null && !now.isBefore(plannedTeardown)) {
-            if (head.issuedAt != plannedTeardown) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            if (!now.isBefore(head.expiresAt)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+            if (!now.isBefore(head.expiresAt)) {
+                val error = if (head.issuedAt == plannedTeardown) RefusalCode.TEARDOWN_SEALED else RefusalCode.SNAPSHOT_INCOMPLETE
+                throw StatusRefusal(error)
+            }
         }
     }
 
@@ -107,6 +125,23 @@ class StatusHttpHandler(
                     .cacheControl(CacheControl.noCache().mustRevalidate())
                     .bodyValue(head.compact.bytes())
             }
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
+    }
+
+    fun preparedPidSnapshot(request: ServerRequest): Mono<ServerResponse> {
+        val digest = request.pathVariable("digest")
+        if (request.pathVariable("run_id") != runId || hasQuery(request) || !DIGEST_PATTERN.matches(digest)) {
+            return ServerResponse.notFound().build()
+        }
+        return Mono.fromCallable {
+            preparedFinalHead(clock.instant())?.takeIf { sha256Hex(it.compact.bytes()) == digest }
+        }.subscribeOn(Schedulers.boundedElastic()).flatMap { head ->
+            requireStillServeable(head)
+            ServerResponse.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain-object.v1+jws"))
+                .cacheControl(CacheControl.noCache().mustRevalidate())
+                .bodyValue(head.compact.bytes())
+        }.switchIfEmpty(ServerResponse.notFound().build())
             .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
     }
 
@@ -184,7 +219,10 @@ class StatusHttpHandler(
         }
         val uri = "${issuer.trimEnd('/')}/$kind/v1/$runId/$listId"
         return Mono.fromCallable {
-            val head = pidHead()
+            val now = clock.instant()
+            val head = if (plannedTeardown != null && now >= plannedTeardown) {
+                preparedFinalHead(now) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            } else pidHead()
             val isFinal = plannedTeardown == head.issuedAt || chain.finalHeadOrNull()?.sequence == head.sequence
             val digest = digestInHead(head, field, uri) ?: return@fromCallable null
             val stored = store?.get(digest)
@@ -196,6 +234,9 @@ class StatusHttpHandler(
             val maxAge = remainingCacheSeconds(bytes, responseNow, isFinal)
             Triple(head, bytes, maxAge)
         }.subscribeOn(Schedulers.boundedElastic()).flatMap { (head, bytes, maxAge) ->
+            if (plannedTeardown != null && head.issuedAt != plannedTeardown && clock.instant() >= plannedTeardown) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
             requireStillServeable(head)
             val cache = if (maxAge >= 1L) CacheControl.maxAge(maxAge, TimeUnit.SECONDS).cachePublic().mustRevalidate()
             else CacheControl.noStore()
@@ -289,6 +330,7 @@ class StatusHttpHandler(
     }
 
     private companion object {
+        val DIGEST_PATTERN = Regex("[0-9a-f]{64}")
         val LIST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,128}$")
     }
 }

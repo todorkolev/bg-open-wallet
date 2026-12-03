@@ -42,6 +42,8 @@ data class StatusRuntimeInputs(
     val poaLifecycleSigner: ProjectionSigner? = null,
     val issuer: String = "https://status.bg-open-wallet.test",
     val finalCoverage: (() -> Map<String, TombstoneCoverage>)? = null,
+    val pidSnapshotGenesis: PidSnapshotGenesis? = null,
+    val finalTrustCommitted: (String, Set<String>) -> Boolean = { _, _ -> false },
 )
 
 @SpringBootApplication(proxyBeanMethods = false)
@@ -83,8 +85,9 @@ class StatusServiceConfiguration {
     ): SmartInitializingSingleton = SmartInitializingSingleton {
         val heartbeat = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat ?: return@SmartInitializingSingleton
         heartbeat.bind(chain, seal)
+        inputs.pidSnapshotGenesis?.install(chain, inputs.objectStore)
         val now = inputs.clock.instant()
-        if (now.isBefore(inputs.plannedTeardown) && seal.isOpen()) {
+        if (!now.isBefore(inputs.runStart) && now.isBefore(inputs.plannedTeardown) && seal.isOpen()) {
             heartbeat.publishGenesisIfAbsent(now)
         }
     }
@@ -93,10 +96,11 @@ class StatusServiceConfiguration {
     @Bean
     fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
         inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
-        SignedSnapshotHeadVerifier(inputs.profileId, inputs.runId, inputs.signers),
+        SignedSnapshotHeadVerifier(inputs.profileId, inputs.runId, inputs.signers, inputs.pidSnapshotGenesis),
     )
     fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
-        StatusHttpHandler(chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown)
+        StatusHttpHandler(chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown,
+            finalTrustCommitted = inputs.finalTrustCommitted)
 
     @Bean
     fun walletStatusLists(inputs: StatusRuntimeInputs, databaseClient: DatabaseClient, seal: PrivateOperationSeal): WalletStatusListService {
@@ -121,11 +125,12 @@ class StatusServiceConfiguration {
         val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, databaseClient)
         return StatusHttpHandler(
             chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown,
-            finalReader, walletLists, seal,
+            finalReader, walletLists, seal, inputs.finalTrustCommitted,
         )
     }
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
+        .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/objects/{digest}.jws"), handler::preparedPidSnapshot)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/successors-after/{after_sequence}/through/{target_head_sequence}.json"), handler::successorsPage)
         .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-mdoc") }

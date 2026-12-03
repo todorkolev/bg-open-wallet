@@ -99,6 +99,44 @@ struct LiveCredentialVault: Sendable {
     }
 }
 
+public struct PIDLostUnitReplacement: Equatable, Sendable {
+    let predecessor: String
+    let statusCommit: String
+
+    public init(predecessor: String, statusCommit: String) throws {
+        _ = try LiveCredentialWire.canonicalBase64URL(predecessor, bytes: 16)
+        _ = try LiveCredentialWire.canonicalBase64URL(statusCommit, bytes: 16)
+        self.predecessor = predecessor
+        self.statusCommit = statusCommit
+    }
+}
+
+struct PIDActivationLineage: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case initial = "INITIAL"
+        case ordinaryReissuance = "ORDINARY_REISSUANCE"
+        case lostUnitReplacement = "LOST_UNIT_REPLACEMENT"
+    }
+
+    static let initial = PIDActivationLineage(kind: .initial, predecessor: "NONE_INITIAL")
+    let kind: Kind
+    let predecessor: String
+    var lostUnitStatusCommit: String? = nil
+
+    var disposition: String { kind == .initial ? "NOT_APPLICABLE" : "INVALID_BOTH_FORMATS" }
+
+    func requireStatusCommit(_ value: Any?) throws {
+        guard let commit = value as? String else { throw WalletIssue.invalidSignature }
+        switch kind {
+        case .initial:
+            guard commit == "NONE_INITIAL" else { throw WalletIssue.invalidSignature }
+        case .ordinaryReissuance: _ = try LiveCredentialWire.canonicalBase64URL(commit, bytes: 16)
+        case .lostUnitReplacement:
+            guard commit == lostUnitStatusCommit else { throw WalletIssue.invalidSignature }
+        }
+    }
+}
+
 struct PendingPIDPair: Codable, Equatable, Sendable {
     let runID: String
     let issuer: String
@@ -110,6 +148,7 @@ struct PendingPIDPair: Codable, Equatable, Sendable {
     var proofDigests: [String]? = nil
     var requestBody: Data? = nil
     var challengeExpiresAt: Date? = nil
+    var lineage: PIDActivationLineage? = nil
     let mdoc: SingleUsePidInstance
     let sdJwt: String
     let sdJwtAlias: String
@@ -134,8 +173,13 @@ enum LiveCredentialWire {
         return decoded
     }
 
-    static func pidStatusReference(_ value: String, index: Int64, format: String, runID: String) throws {
+    static func pidStatusReference(_ value: String, index: Int64, format: String, runID: String,
+                                   origin: String = "https://status.bg-open-wallet.test") throws {
         guard let components = URLComponents(string: try httpsURI(value)),
+              let expected = URLComponents(string: try httpsURI(origin)),
+              components.scheme == expected.scheme,
+              components.host?.lowercased() == expected.host?.lowercased(),
+              (components.port ?? 443) == (expected.port ?? 443),
               components.percentEncodedQuery == nil,
               fullyMatches(components.percentEncodedPath, "/\(format)/v1/\(runID)/list-[1-9][0-9]*"),
               (0...16_383).contains(index)
@@ -358,6 +402,7 @@ public struct PIDSigningHistory: Sendable {
     enum Role: String, Sendable {
         case mdoc = "pid-mdoc-document-signer"
         case sdJwt = "pid-sd-jwt-signer"
+        case receipt = "pid-activation-receipt-signer"
     }
 
     struct Row: Sendable {
@@ -394,12 +439,12 @@ public struct PIDSigningHistory: Sendable {
         return PIDSigningHistory(runID: runID, rows: rows)
     }
 
-    func requireAuthorized(runID: String, role: Role, certificate: Data, spki: Data, issuedAt: Date) throws {
-        let certDigest = try WalletEncoding.sha256Hex(certificate)
+    func requireAuthorized(runID: String, role: Role, certificate: Data? = nil, spki: Data, issuedAt: Date) throws {
+        let certDigest = try certificate.map(WalletEncoding.sha256Hex)
         let spkiDigest = try WalletEncoding.sha256Hex(spki)
         let keyVersionID = role.rawValue + "." + WalletEncoding.base64URL(try WalletCrypto.sha256(spki))
         guard self.runID == runID, rows.filter({
-            $0.role == role && $0.keyVersionID == keyVersionID && $0.certificateDigest == certDigest &&
+            $0.role == role && $0.keyVersionID == keyVersionID && (certDigest == nil || $0.certificateDigest == certDigest) &&
                 $0.spkiDigest == spkiDigest && ["CURRENT", "RETIRED_VALIDATION_ONLY"].contains($0.state) &&
                 $0.signingNotBefore <= issuedAt && issuedAt < $0.signingNotAfter
         }).count == 1 else { throw LiveWalletError.trustRequired }
@@ -459,9 +504,9 @@ enum HolderSdJwtVerifier {
             return formatter.date(from: date).map { formatter.string(from: $0) == date } ?? false
         case "nationalities":
             guard let values = value as? [String], !values.isEmpty else { return false }
-            return values.allSatisfy { fullyMatches($0, "[A-Z]{2}") }
+            return values.allSatisfy(PIDClaimValue.isCountryCode)
         case "issuing_country":
-            return (value as? String).map { fullyMatches($0, "[A-Z]{2}") } ?? false
+            return (value as? String).map(PIDClaimValue.isCountryCode) ?? false
         case "place_of_birth":
             guard let place = value as? [String: String], !place.isEmpty else { return false }
             return Set(place.keys).isSubset(of: ["country", "region", "locality"]) && place.values.allSatisfy { !$0.isEmpty }
@@ -470,7 +515,7 @@ enum HolderSdJwtVerifier {
             guard let image = value as? String, image.hasPrefix(prefix),
                   let bytes = Data(base64Encoded: String(image.dropFirst(prefix.count)))
             else { return false }
-            return !bytes.isEmpty
+            return PIDClaimValue.isJPEG(bytes)
         default:
             return pidClaims.contains(name) && (value as? String)?.isEmpty == false
         }
@@ -479,7 +524,8 @@ enum HolderSdJwtVerifier {
     static func verify(_ sdJWT: String, expectedVCT: String, expectedIssuer: String, deviceKey: WalletECPublicKey,
                        roots: [Data], now: Date, forbidSubAndJti: Bool = false,
                        excludedSignerSPKI: Data? = nil, pidRunID: String? = nil,
-                       receiptSignerSPKI: Data? = nil, pidSigningHistory: PIDSigningHistory? = nil) throws -> Verified {
+                       receiptSignerSPKI: Data? = nil, pidSigningHistory: PIDSigningHistory? = nil,
+                       pidStatusOrigin: String = "https://status.bg-open-wallet.test") throws -> Verified {
         let refused = WalletIssue.invalidSignature
         let isPID = expectedVCT == LiveCredentialWire.pidSdJwtVCT
         let trusted = roots.filter { !$0.isEmpty }
@@ -544,7 +590,7 @@ enum HolderSdJwtVerifier {
                   let uri = try? LiveCredentialWire.httpsURI(list["uri"])
             else { throw refused }
             if let pidRunID {
-                try LiveCredentialWire.pidStatusReference(uri, index: index, format: "pid-sd-jwt", runID: pidRunID)
+                try LiveCredentialWire.pidStatusReference(uri, index: index, format: "pid-sd-jwt", runID: pidRunID, origin: pidStatusOrigin)
                 guard let pidSigningHistory else { throw LiveWalletError.trustRequired }
                 try pidSigningHistory.requireAuthorized(runID: pidRunID, role: .sdJwt, certificate: chain[0], spki: spki,
                                                         issuedAt: validFrom)
@@ -809,16 +855,16 @@ enum LivePIDPairActivation {
 
     static func activationPayloadBytes(
         runID: String, issuanceTransactionID: String, activationRequestID: String,
-        activationChallenge: String, orderedPairDigest: String
+        activationChallenge: String, orderedPairDigest: String, lineage: PIDActivationLineage = .initial
     ) throws -> Data {
         try CanonicalJSON.encode([
             "activation_challenge": activationChallenge,
-            "activation_kind": initialActivationKind,
+            "activation_kind": lineage.kind.rawValue,
             "activation_request_id": activationRequestID,
             "domain": activationDomain,
             "issuance_transaction_id": issuanceTransactionID,
             "ordered_pair_digest": orderedPairDigest,
-            "predecessor_pair_reference": initialPredecessorReference,
+            "predecessor_pair_reference": lineage.predecessor,
             "profile_id": profileID,
             "run_id": runID,
         ])
@@ -851,7 +897,8 @@ enum LivePIDPairActivation {
         expectedActivatedAt: String,
         expectedExpiresAt: String,
         pinnedReceiptKey: WalletECPublicKey?,
-        now: Date
+        now: Date,
+        lineage: PIDActivationLineage = .initial
     ) throws -> String {
         let refused = WalletIssue.invalidSignature
         guard expectedProofDigests.count == 2 else { throw refused }
@@ -910,13 +957,13 @@ enum LivePIDPairActivation {
               payload["issuance_transaction_id"] as? String == expectedIssuanceID,
               payload["activation_request_id"] as? String == expectedRequestID,
               payload["activation_challenge"] as? String == expectedChallenge,
-              payload["activation_kind"] as? String == initialActivationKind,
-              payload["predecessor_pair_reference"] as? String == initialPredecessorReference,
+              payload["activation_kind"] as? String == lineage.kind.rawValue,
+              payload["predecessor_pair_reference"] as? String == lineage.predecessor,
               payload["ordered_pair_digest"] as? String == expectedOrderedPairDigest,
               payload["ordered_proof_digests"] as? [String] == expectedProofDigests,
-              payload["predecessor_disposition"] as? String == initialPredecessorDisposition,
-              payload["predecessor_status_outbox_commit_reference"] as? String == initialPredecessorReference
+              payload["predecessor_disposition"] as? String == lineage.disposition
         else { throw refused }
+        try lineage.requireStatusCommit(payload["predecessor_status_outbox_commit_reference"])
         return try WalletEncoding.sha256Hex(Data(receiptCompactJWS.utf8))
     }
 

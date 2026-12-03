@@ -404,7 +404,7 @@ fun Application.walletProviderApi(
                 } else {
                     service.issue(command)
                 }
-                result.paddedResponse?.bytes() ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+                result
             }
         }
         post("/v1/lifecycle/challenges") {
@@ -1039,13 +1039,14 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
     coverNanoTime: () -> Long,
     coverDelay: suspend (Duration) -> Unit,
     coverProcessingTimeout: Duration,
-    block: (ByteArray, Instant) -> ByteArray,
+    block: (ByteArray, Instant) -> IssuanceResult,
 ) {
-    var releaseAnchor = coverNanoTime()
+    val bodyRead = runCatching { call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID") }
+    val releaseAnchor = coverNanoTime()
+    var issued: IssuanceResult? = null
     fun paddedError(body: String): ByteArray = BgowPad.encode(body.toByteArray(StandardCharsets.UTF_8), WALLET_ATTESTATION_BODY_BYTES)
     val (encoded, status) = try {
-        val rawBody = call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID")
-        releaseAnchor = coverNanoTime()
+        val rawBody = bodyRead.getOrThrow()
         val earliestReleaseAt = service.walletAttestationReleaseAt(coverReleaseDelay)
         val result = withTimeout(coverProcessingTimeout.toMillis().coerceAtLeast(1)) {
             suspendCancellableCoroutine { continuation ->
@@ -1059,7 +1060,9 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
                 continuation.invokeOnCancellation { work.cancel(true) }
             }
         }
-        result to HttpStatusCode.OK
+        val bytes = result.paddedResponse?.bytes() ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+        issued = result
+        bytes to HttpStatusCode.OK
     } catch (_: TimeoutCancellationException) {
         paddedError("{\"code\":\"WUA_AMBIGUOUS_RESULT\"}") to HttpStatusCode.Conflict
     } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -1080,6 +1083,8 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
     }
     val remaining = coverReleaseDelay.minusNanos((coverNanoTime() - releaseAnchor).coerceAtLeast(0L))
     if (remaining > Duration.ZERO) coverDelay(remaining)
+    val releaseOpen = issued?.let(service::walletAttestationReleaseOpen)
+        ?: !service.purgeAttestationRecoveryAtTeardown()
     if (coverReleaseWindowMax > Duration.ZERO &&
         (coverNanoTime() - releaseAnchor).coerceAtLeast(0L) > coverReleaseWindowMax.toNanos()
     ) {
@@ -1090,7 +1095,7 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
     call.response.header(HttpHeaders.ContentEncoding, BGOW_PAD_CONTENT_ENCODING)
     call.response.header(HttpHeaders.CacheControl, "no-store")
     val mediaType = ContentType.parse(WALLET_ATTESTATION_RESPONSE_MEDIA_TYPE)
-    if (status == HttpStatusCode.OK && !service.issuanceOpen()) {
+    if (!releaseOpen) {
         call.respondBytes(paddedError("{\"code\":\"WUA_ATTESTATION_EXPIRED\"}"), mediaType, HttpStatusCode.BadRequest)
     } else call.respondBytes(encoded, mediaType, status)
 }

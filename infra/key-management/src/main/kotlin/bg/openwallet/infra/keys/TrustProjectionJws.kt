@@ -9,7 +9,13 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 
-/** Verifies the first public NEXT prepublication before the broker accepts its cutover clock. */
+internal data class ProjectionChainHead(
+    val sequence: Long, val digest: String, val issuedAt: Instant, val decisionDigest: String? = null,
+)
+
+internal data class ProjectionSuccessor(val sequence: Long, val issuedAt: Instant, val decisionDigest: String)
+
+/** Validates the initial NEXT prepublication and subsequent trust-projection signing inputs. */
 internal object TrustProjectionJws {
     private const val TYP = "application/vnd.bg-open-wallet.trust-projection.v1+jws"
     private val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
@@ -19,6 +25,60 @@ internal object TrustProjectionJws {
         "previous_digest", "payload_digest", "payload")
     private val contentFields = setOf("schema_version", "profile_id", "run_id", "bootstrap_digest",
         "trust_domains", "key_history", "final_teardown_publication")
+
+    fun isProjectionInput(input: ByteArray): Boolean {
+        val end = input.indexOf('.'.code.toByte())
+        if (end !in 1..512) return false
+        return try {
+            val header = StrictJson.parse(decoder.decode(input.copyOf(end))).objectValue()
+            header.text("typ") == TYP
+        } catch (_: Exception) { false }
+    }
+
+    fun requireSuccessorInput(input: ByteArray, version: String, horizon: RunHorizon, bootstrapJws: String,
+        prior: ProjectionChainHead?, final: Boolean): ProjectionSuccessor? {
+        val envelope = publicationSigningInput(input, version, TYP)
+        require(envelope.members.keys == envelopeFields &&
+            envelope.text("profile_id") == horizon.profileId && envelope.text("run_id") == horizon.runId)
+        val sequence = envelope.members.getValue("sequence").integerValue()
+        val issued = ChainWindow.timestamp(envelope.text("issued_at"))
+        // Sequence zero is admitted separately by verifyInitial, which also checks the NEXT prepublication.
+        if (prior == null) {
+            require(!final && sequence == 0L && issued == horizon.runStart)
+            return null
+        }
+        require(sequence == Math.addExact(prior.sequence, 1) &&
+            envelope.text("previous_digest") == prior.digest && issued >= prior.issuedAt &&
+            issued >= horizon.runStart && issued <= horizon.expiresAt &&
+            final == ChainWindow.isFinalHead(issued, horizon))
+        ChainWindow.requireExact(issued, ChainWindow.timestamp(envelope.text("expires_at")), horizon)
+        val content = envelope.members.getValue("payload").objectValue()
+        val decisionDigest = sha(CanonicalJson.bytes(content))
+        require(content.members.keys == contentFields && content.members.getValue("schema_version").integerValue() == 1L &&
+            content.text("profile_id") == horizon.profileId && content.text("run_id") == horizon.runId &&
+            content.text("bootstrap_digest") == sha(bootstrapJws.toByteArray(Charsets.US_ASCII)) &&
+            envelope.text("payload_digest") == decisionDigest)
+        val publication = content.members.getValue("final_teardown_publication")
+        val domains = content.members.getValue("trust_domains").arrayValue().values
+        val history = content.members.getValue("key_history").arrayValue().values
+        require(domains.size == 9 && domains.all { it is JsonObject } &&
+            history.isNotEmpty() && history.all { it is JsonObject })
+        if (final) {
+            val binding = publication.objectValue()
+            require(binding.members.keys == setOf("teardown_at", "status_digests", "pid_snapshot_digest", "trusted_time_anchor_digest") &&
+                ChainWindow.timestamp(binding.text("teardown_at")) == issued &&
+                binding.text("pid_snapshot_digest").matches(publicationDigestPattern) &&
+                binding.text("trusted_time_anchor_digest").matches(publicationDigestPattern))
+            val digests = binding.members.getValue("status_digests").arrayValue().values.map(JsonValue::stringValue)
+            require(digests.isNotEmpty() && digests.all(publicationDigestPattern::matches) &&
+                digests.zipWithNext().all { (left, right) -> left < right })
+            content.members["final_teardown_publication"] = JsonString("NONE")
+            require(prior.decisionDigest == sha(CanonicalJson.bytes(content)))
+        } else {
+            require(publication.stringValue() == "NONE")
+        }
+        return ProjectionSuccessor(sequence, issued, decisionDigest)
+    }
 
     fun verifyInitial(compact: String, binding: BootstrapBinding, bootstrapJws: String,
         currentVersion: String, currentSpki: ByteArray, nextVersion: String, nextSpki: ByteArray): String {

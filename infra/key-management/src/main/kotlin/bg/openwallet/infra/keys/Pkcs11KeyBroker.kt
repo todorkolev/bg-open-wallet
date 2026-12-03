@@ -148,9 +148,7 @@ class Pkcs11KeyBroker(
     private val approvalRunId: String = runId.orEmpty()
     private val approvalReplayTracker = ApprovalReplayTracker()
     private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
-    private val temporal = runId?.let {
-        TemporalRunState(tokenStateRoot.resolve(".bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
-    }
+    private val temporal: TemporalRunState?
     private val nextTrustObjectId = "trust-projection-signer#next"
     private val keys = ConcurrentHashMap<String, TokenKey>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
@@ -171,27 +169,43 @@ class Pkcs11KeyBroker(
             try { reapDue() } catch (_: Exception) { }
         }
     }, "bgow-key-lifecycle").apply { isDaemon = true }
-    private val volumeOwner = run {
+    private val volumeLockPath = run {
         Files.createDirectories(envelopeStateDir)
         check(!Files.isSymbolicLink(envelopeStateDir)) { "envelope state directory is a link" }
         Files.setPosixFilePermissions(envelopeStateDir, setOf(
             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
-        FileChannel.open(envelopeStateDir.resolve("owner.lock"),
-            StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        envelopeStateDir.toRealPath().resolve("owner.lock")
     }
-    private val volumeLock = volumeOwner.tryLock()
-        ?: error("one token volume is already owned by another broker")
+    private val volumeChannel = run {
+        // Opening and closing a second descriptor in this process can drop the process's OS lock.
+        check(ownedVolumes.add(volumeLockPath)) { "one token volume is already owned by another broker" }
+        try {
+            FileChannel.open(volumeLockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        } catch (failure: Throwable) {
+            ownedVolumes.remove(volumeLockPath)
+            throw failure
+        }
+    }
+    private val volumeLock = try {
+        volumeChannel.tryLock() ?: error("one token volume is already owned by another broker")
+    } catch (failure: Throwable) {
+        try { volumeChannel.close() } finally { ownedVolumes.remove(volumeLockPath) }
+        throw failure
+    }
 
     init {
         // A restart re-arms the durable schedule before the broker serves anything: an expired record or
         // superseded key is destroyed now, an unexpired one at its original expiry. Unreadable state refuses.
         try {
+            temporal = runId?.let {
+                TemporalRunState(tokenStateRoot.resolve(".bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
+            }
             loadLives()
             loadRings()
             reapDue()
         } catch (failure: Throwable) {
-            volumeLock.release()
-            volumeOwner.close()
+            releaseVolume()
             throw failure
         }
         reaper.start()
@@ -758,32 +772,8 @@ class Pkcs11KeyBroker(
     }
 
     override fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
-        purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
-        val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
-        val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
-        synchronized(key) {
-            if (payload.isEmpty() || payload.size > 1_000_000 || domain != this.domain ||
-                key.definition.domain != domain || purpose != key.definition.purpose ||
-                key.versionId != keyVersionId || key.status.get() != KeyStatus.CURRENT) {
-                refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-            }
-            if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) {
-                refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
-            }
-            // The trusted-time key signs only the final anchor (docs/components/ops-keys.md); the one-shot
-            // operation is spent only on exactly that object. Other domains' final payloads are producer-owned.
-            if (this.domain == "trusted-time") state.requireFinalAnchorInput(payload, key.versionId)
-            val payloadDigest = MessageDigest.getInstance("SHA-256").digest(payload)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            state.reserveFinalOperation(keyId, payloadDigest)
-            val signature = try { token.signP256(key.tokenObjectId, payload.clone()) }
-            catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
-            val signedDigest = MessageDigest.getInstance("SHA-256").digest(payload + signature)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            state.sealFinalSet(signedDigest)
-            return OpaqueSignature(key.versionId, signature, key.publicSpki)
-        }
-    }
+        purpose: String, domain: String, payload: ByteArray): OpaqueSignature =
+        signFinalBatch(svid, keyId, keyVersionId, purpose, domain, listOf(payload), null).single()
 
     override fun finalSignSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
         purpose: String, domain: String, payloads: List<ByteArray>): List<OpaqueSignature> =
@@ -797,39 +787,43 @@ class Pkcs11KeyBroker(
         svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String, domain: String,
         payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?,
     ): List<OpaqueSignature> {
+        val copiedPayloads = payloads.map(ByteArray::copyOf)
+        // The template copies its input at construction and never exposes its backing arrays.
+        val snapshotFrames = snapshot?.frames().orEmpty()
         val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
         val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         return synchronized(key) {
             val statusDomain = domain in setOf("wia-status", "ka-status", "pid-status", "poa-status")
             if (domain !in setOf("trusted-time", "trust") && !statusDomain ||
-                !statusDomain && payloads.size != 1 ||
-                snapshot != null && (domain != "pid-status" || !snapshot.validFor(payloads.size)) ||
-                payloads.size !in 1..MAX_FINAL_STATUS_LISTS ||
-                payloads.any { it.size !in 1..MAX_FINAL_PAYLOAD_BYTES } ||
-                payloads.sumOf { it.size.toLong() } > MAX_FINAL_SET_BYTES ||
+                !statusDomain && copiedPayloads.size != 1 ||
+                (domain == "pid-status") != (snapshot != null) ||
+                snapshot != null && !snapshot.validFor(copiedPayloads.size) ||
+                copiedPayloads.size !in 1..MAX_FINAL_STATUS_LISTS ||
+                copiedPayloads.any { it.size !in 1..finalPayloadLimit(domain) } ||
+                copiedPayloads.sumOf { it.size.toLong() } > MAX_FINAL_SET_BYTES ||
                 domain != this.domain || key.definition.domain != domain || purpose != key.definition.purpose ||
                 key.versionId != keyVersionId || key.status.get() != KeyStatus.CURRENT
             ) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
             if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) {
                 refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
             }
-            val inputs = payloads.map(ByteArray::copyOf)
-            if (domain == "trusted-time") state.requireFinalAnchorInput(inputs.single(), key.versionId)
-            val snapshotFrames = snapshot?.frames().orEmpty()
-            state.reserveFinalOperation(keyId, finalBatchDigest(inputs, snapshotFrames))
+            if (snapshot != null) {
+                try { requireFinalPidSnapshot(snapshot, copiedPayloads, key.versionId, state.binding().horizon) }
+                catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+            }
+            state.validateAndReserveFinalOperation(keyId, key.versionId, finalBatchDigest(copiedPayloads, snapshotFrames),
+                if (statusDomain) null else copiedPayloads.single())
             fun sign(input: ByteArray): OpaqueSignature {
-                val signature = try { token.signP256(key.tokenObjectId, input.copyOf()) }
+                state.requireFinalSecond()
+                val signature = try { token.signP256(key.tokenObjectId, input) }
                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 return OpaqueSignature(key.versionId, signature, key.publicSpki)
             }
-            val signed = inputs.map(::sign).toMutableList()
-            val signingInputs = inputs.toMutableList()
+            val signed = copiedPayloads.map(::sign).toMutableList()
+            val signingInputs = copiedPayloads.toMutableList()
             if (snapshot != null) {
-                val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
-                val compactDigests = inputs.zip(signed).map { (input, sig) ->
-                    val compactSuffix = "." + encoder.encodeToString(RunBootstrapJws.derToJose(sig.signature))
-                    java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                        .digest(input + compactSuffix.toByteArray(Charsets.US_ASCII)))
+                val compactDigests = copiedPayloads.zip(signed).map { (input, sig) ->
+                    compactJwsDigest(input, sig.signature)
                 }
                 val input = snapshot.signingInput(compactDigests)
                 signingInputs += input
@@ -963,19 +957,25 @@ class Pkcs11KeyBroker(
         if (keyId == CA_KEY) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         return synchronized(key) {
-        authorised(svid, keyId, purpose, domain)
-        val signature = try {
-            when (key.definition.keyClass) {
-                KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256 -> token.signP256(key.tokenObjectId, payload.clone())
-                KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> token.sign(key.tokenObjectId, payload.clone())
-                else -> refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            authorised(svid, keyId, purpose, domain)
+            val input = payload.copyOf()
+            val signature = try {
+                when (key.definition.keyClass) {
+                    KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256 -> {
+                        if (domain == "trust" && keyId == "trust-projection-signer" &&
+                            temporal != null && TrustProjectionJws.isProjectionInput(input)) {
+                            temporal.signTrustProjection(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
+                        } else token.signP256(key.tokenObjectId, input)
+                    }
+                    KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> token.sign(key.tokenObjectId, input)
+                    else -> refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+                }
+            } catch (failure: KeyBrokerRefusalException) {
+                throw failure
+            } catch (failure: Exception) {
+                refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
             }
-        } catch (failure: KeyBrokerRefusalException) {
-            throw failure
-        } catch (failure: Exception) {
-            refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
-        }
-        OpaqueSignature(key.versionId, signature, key.publicSpki)
+            OpaqueSignature(key.versionId, signature, key.publicSpki)
         }
     }
 
@@ -1645,13 +1645,20 @@ class Pkcs11KeyBroker(
     override fun close() {
         stopReaper.countDown()
         reaper.join(5_000)
-        try { token.close() } finally {
+        try { token.close() } finally { releaseVolume() }
+    }
+
+    @Synchronized private fun releaseVolume() {
+        if (!volumeChannel.isOpen) return
+        try {
             volumeLock.release()
-            volumeOwner.close()
+        } finally {
+            try { volumeChannel.close() } finally { ownedVolumes.remove(volumeLockPath) }
         }
     }
 
     private companion object {
+        val ownedVolumes: MutableSet<Path> = ConcurrentHashMap.newKeySet()
         const val MAX_OBJECT_BYTES = 16L * 1024 * 1024
         const val MAX_ENVELOPE_STATE_BYTES = 67_108_864L
         const val REAP_INTERVAL_MILLIS = 250L

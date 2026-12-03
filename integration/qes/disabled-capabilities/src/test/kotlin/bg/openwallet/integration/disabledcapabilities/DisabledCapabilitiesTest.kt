@@ -888,6 +888,10 @@ private fun mutationLoadBearing() {
         "component" to """<component name="qualified-s[i]gning" regex="true"/>""",
         "wrapped_literal" to """<trust name="vendor-qes-provider"/>""",
         "wrapped_regex" to """<trust name="vendor-qes-provider" regex="true"/>""",
+        "multi_character_class" to """<trust name="[qQ]tsp-client" regex="true"/>""",
+        "vendor_sdk" to """<trust name="my-[qQ]tsp-sdk" regex="true"/>""",
+        "unfamiliar_coordinate" to """<trust name="^some-vendor-[qQ]tsp-agent$" regex="true"/>""",
+        "uppercase_file" to """<trust file="[Qq]TSP-1[.]0[.]jar" regex="true"/>""",
         "wrapped_character_class" to """<trust name="custom-q[t]sp-provider" regex="true"/>""",
         "wrapped_group" to """<trust name="custom-q(?:t)sp-provider" regex="true"/>""",
         "compiled_wrapped_regex" to """<trust name="vend.r-q[eE]s-prov.der" regex="true"/>""",
@@ -903,6 +907,9 @@ private fun mutationLoadBearing() {
     }
     DisabledCapabilitiesOracle.inspectVerificationMetadata(
         """<verification-metadata><trust group="bg[.]openwallet" name="wallet-[c]ore" regex="true"/></verification-metadata>""",
+    )
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(
+        """<verification-metadata><trust name="^(?!.*vendor-qes-provider)wallet-core$" regex="true"/></verification-metadata>""",
     )
     expectRedWith("AC2_QTSP_TRUSTED_KEY_TRUSTING_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
         DisabledCapabilitiesOracle.inspectVerificationMetadata(
@@ -1076,6 +1083,8 @@ private fun mutationLoadBearing() {
     for ((label, annotation) in listOf(
         "USE_SITE" to """@receiver:Suppress("UNUSED")""",
         "CHAINED" to """@receiver:kotlin.Suppress("UNUSED") @Mark""",
+        "SPACED_QUALIFIED" to "@receiver:kotlin . Suppress(\"UNUSED\")",
+        "MULTILINE_QUALIFIED" to "@receiver:kotlin\n.\nSuppress(\"UNUSED\")",
         "GROUPED" to """@[Suppress("UNUSED") Mark]""",
     )) {
         expectRedWith("AC4_ANDROID_${label}_RECEIVER_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
@@ -1132,6 +1141,25 @@ private fun mutationLoadBearing() {
                     sources[path] = sources.getValue(path) + "\n$decl\n"
                 },
             )
+        }
+    }
+    for ((label, declaration, expectedNames) in listOf(
+        Triple("TUPLE_FIRST", "static let (a, qualifiedSigningIntent) = (1, {})", listOf("a", "qualifiedSigningIntent")),
+        Triple(
+            "AFTER_TUPLE", "static let (a, b) = (1, 2), qualifiedSigningIntent: () -> Void = {}",
+            listOf("a", "b", "qualifiedSigningIntent"),
+        ),
+        Triple(
+            "TUPLE_MIDDLE", "var a = 1, (_, (b, qualifiedSigningIntent)) = (2, (3, {})), c = 4",
+            listOf("a", "b", "c", "qualifiedSigningIntent"),
+        ),
+    )) {
+        val source = mapOf("Probe.swift" to declaration)
+        val inventory = DisabledCapabilitiesOracle.declarationInventory(source, "swift")
+        val kind = if (label == "TUPLE_MIDDLE") "var" else "static let"
+        checkThat(inventory == expectedNames.map { "Probe.swift:$kind:$it" }, "Swift $label inventory: $inventory")
+        expectRedWith("AC4_IOS_${label}_SIGNING_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(android, source)
         }
     }
     // Round 16 F12: Swift hash-delimited regex literals (#/.../#, ##/.../##, multiline) must be masked.
@@ -1398,6 +1426,8 @@ private fun mutationLoadBearing() {
             "TRIPLE_DOUBLE" to "rootProject.\"\"\"subprojects\"\"\"",
             "TRIPLE_SAFE" to "rootProject?. \"\"\"subprojects\"\"\"",
             "TRIPLE_SPREAD" to "rootProject*. '''allprojects'''",
+            "TRIPLE_SINGLE_CONTINUATION" to "rootProject.'''sub\\\nprojects'''",
+            "TRIPLE_DOUBLE_CONTINUATION" to "rootProject.\"\"\"all\\\r\nprojects\"\"\"",
         )) {
             Files.writeString(quotedMemberBuild, "$access\n")
             expectRedWith(

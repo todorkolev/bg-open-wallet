@@ -78,6 +78,7 @@ public enum MdocIssuerSignedVerifier {
         let namespaces = try namespacesCursor.readStringMap()
         try requireContract(!namespaces.isEmpty, "IssuerSigned has no namespace")
         let isPID = docType == pidDocType
+        let isAge = docType == ageDocType
         if isPID {
             try requireContract(Set(namespaces.keys) == [pidDocType] && Set(digests.keys) == [pidDocType],
                                 "PID requires its canonical namespace")
@@ -104,11 +105,12 @@ public enum MdocIssuerSignedVerifier {
                 try requireContract(seen.insert(digestID).inserted, "Duplicate digestID")
                 var randomCursor = MdocCBORCursor(try required(item["random"]))
                 let saltCount = try randomCursor.readBytes().count
-                try requireContract(isPID ? saltCount == 32 : saltCount >= 16, "IssuerSignedItem random has invalid length")
+                try requireContract((isPID || isAge) ? saltCount == 32 : saltCount >= 16, "IssuerSignedItem random has invalid length")
                 try randomCursor.requireEnd()
                 let digest = try required(expected[digestID])
                 try requireContract(try WalletCrypto.sha256(tagged) == digest, "IssuerSignedItem digest mismatch")
                 let name = try MdocCBORCursor.onlyText(try required(item["elementIdentifier"]))
+                try requireContract(!isAge || name != "age_over_18" || digestID == 0, "Invalid age digestID")
                 let unique = names.insert(name).inserted
                 if isPID {
                     try requireContract(unique && (try validPIDClaim(name, encoded: required(item["elementValue"]))), "Invalid PID element")
@@ -155,13 +157,13 @@ public enum MdocIssuerSignedVerifier {
         case "nationality":
             let countries = try value.readEncodedArray()
             guard !countries.isEmpty else { return false }
-            return try countries.allSatisfy { try fullyMatches(MdocCBORCursor.onlyText($0), "[A-Z]{2}") }
+            return try countries.allSatisfy { try PIDClaimValue.isCountryCode(MdocCBORCursor.onlyText($0)) }
         case "issuing_country":
-            return try fullyMatches(MdocCBORCursor.onlyText(encoded), "[A-Z]{2}")
+            return try PIDClaimValue.isCountryCode(MdocCBORCursor.onlyText(encoded))
         case "portrait":
             let jpeg = try value.readBytes()
             try value.requireEnd()
-            return jpeg.count >= 4 && jpeg.prefix(2) == Data([0xff, 0xd8]) && jpeg.suffix(2) == Data([0xff, 0xd9])
+            return PIDClaimValue.isJPEG(jpeg)
         default:
             guard pidClaims.contains(name) else { return false }
             return try !MdocCBORCursor.onlyText(encoded).isEmpty
@@ -275,5 +277,29 @@ public enum MdocIssuerSignedVerifier {
     private static func required<T>(_ value: T?) throws -> T {
         guard let value else { throw WalletContractError.rejected("Required CBOR field is absent") }
         return value
+    }
+}
+
+enum PIDClaimValue {
+    private static let assignedCountryCodes = Set("""
+        AW AF AO AI AX AL AD AE AR AM AS AQ TF AG AU AT AZ BI BE BJ
+        BQ BF BD BG BH BS BA BL BY BZ BM BO BR BB BN BT BV BW CF CA
+        CC CH CL CN CI CM CD CG CK CO KM CV CR CU CW CX KY CY CZ DE
+        DJ DM DK DO DZ EC EG ER EH ES EE ET FI FJ FK FR FO FM GA GB
+        GE GG GH GI GN GP GM GW GQ GR GD GL GT GF GU GY HK HM HN HR
+        HT HU ID IM IN IO IE IR IQ IS IL IT JM JE JO JP KZ KE KG KH
+        KI KN KR KW LA LB LR LY LC LI LK LS LT LU LV MO MF MA MC MD
+        MG MV MX MH MK ML MT MM ME MN MP MZ MR MS MQ MU MW MY YT NA
+        NC NE NF NG NI NU NL NO NP NR NZ OM PK PA PN PE PH PW PG PL
+        PR KP PT PY PS PF QA RE RO RU RW SA SD SN SG GS SH SJ SB SL
+        SV SM SO PM RS SS ST SR SK SI SE SZ SX SC SY TC TD TG TH TJ
+        TK TM TL TO TT TN TR TV TW TZ UG UA UM UY US UZ VA VC VE VG
+        VI VN VU WF WS YE ZA ZM ZW
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    static func isCountryCode(_ value: String) -> Bool { assignedCountryCodes.contains(value) }
+
+    static func isJPEG(_ value: Data) -> Bool {
+        value.count >= 4 && value.starts(with: [0xff, 0xd8, 0xff]) && value.suffix(2) == Data([0xff, 0xd9])
     }
 }

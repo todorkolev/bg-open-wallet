@@ -70,6 +70,7 @@ class PidController @Autowired constructor(
 
     companion object {
         private const val ISSUANCE_TRANSACTION_HEADER = "BGOW-Issuance-Transaction-Id"
+        private const val CONSENT_COOKIE = "BGOW_PID_CONSENT"
         private const val SAML_COOKIE = "__Host-bgow-eauth"
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private const val MAX_BATCH_CREDENTIAL_REQUEST_BYTES = 131_072
@@ -79,8 +80,7 @@ class PidController @Autowired constructor(
         /** B-C2: an extended (mDL/EHIC) PAR carries no proof-of-age replenishment material. */
         private val EXTENDED_PAR_FIELDS = CANONICAL_PAR_FIELDS -
             setOf("proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof")
-        private val CANONICAL_AUTHORIZE_FIELDS = setOf("client_id", "proof_of_age_replenishment_consent", "request_uri")
-        private val EXTENDED_AUTHORIZE_FIELDS = setOf("client_id", "request_uri")
+        private const val HARNESS_CONSENT_FIELD = "proof_of_age_replenishment_consent"
         private val CANONICAL_TOKEN_FIELDS = listOf("client_id", "code", "code_verifier", "grant_type",
             "proof_of_age_replenishment_dpop_proof", "redirect_uri")
         private val EXTENDED_TOKEN_FIELDS = CANONICAL_TOKEN_FIELDS - "proof_of_age_replenishment_dpop_proof"
@@ -183,17 +183,18 @@ class PidController @Autowired constructor(
                 values["proof_of_age_replenishment_dpop_proof"].orEmpty(), values.getValue("scope").split(' '),
                 values.getValue("client_id"), values.getValue("code_challenge"), values.getValue("code_challenge_method"),
                 values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state")))
-            ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+            ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
                 .body(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
         }
     }
 
     @GetMapping("/oauth/{runId}/authorize")
     fun authorize(@PathVariable runId: String, @RequestParam query: MultiValueMap<String, String>): Mono<ResponseEntity<ByteArray>> = blocking {
-        val values = exactForm(query, if (query.keys == EXTENDED_AUTHORIZE_FIELDS) EXTENDED_AUTHORIZE_FIELDS else CANONICAL_AUTHORIZE_FIELDS)
-        val requestUri = values.getValue("request_uri")
-        val clientId = values.getValue("client_id")
-        val consent = values["proof_of_age_replenishment_consent"].orEmpty()
+        fun parameter(name: String): String = query[name]?.singleOrNull()?.takeIf(String::isNotEmpty)
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val requestUri = parameter("request_uri")
+        val clientId = parameter("client_id")
+        val consent = if (query.containsKey(HARNESS_CONSENT_FIELD)) parameter(HARNESS_CONSENT_FIELD) else null
         if (service.eAuthBrowser != null) {
             val start = service.beginEAuth(runId, requestUri, clientId, consent)
             ResponseEntity.ok().contentType(MediaType.TEXT_HTML).cacheControl(CacheControl.noStore())
@@ -201,7 +202,11 @@ class PidController @Autowired constructor(
                 .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action ${start.destination}")
                 .header("Referrer-Policy", "no-referrer")
                 .body(start.html())
-        } else redirectAuthorization(service.authorize(runId, requestUri, clientId, consent))
+        } else if (consent != null) {
+            redirectAuthorization(service.authorize(runId, requestUri, clientId, consent))
+        } else {
+            browserAuthorization(service.authorizeCanonicalBrowser(runId, requestUri, clientId))
+        }
     }
 
     @PostMapping("/eauth/acs", consumes = [MediaType.APPLICATION_FORM_URLENCODED_VALUE])
@@ -219,19 +224,61 @@ class PidController @Autowired constructor(
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
             }
             requireUtf8(response) { throw ProtocolFailure(it) }
-            val transaction = service.finishEAuth(form.getValue("RelayState"), cookie, response.toString(Charsets.UTF_8))
-            redirectAuthorization(transaction, clearSamlCookie = true)
+            val decision = service.finishEAuth(form.getValue("RelayState"), cookie, response.toString(Charsets.UTF_8))
+            browserAuthorization(decision, clearSamlCookie = true)
         } }
+
+    @PostMapping("/oauth/{runId}/consent", consumes = [MediaType.APPLICATION_FORM_URLENCODED_VALUE])
+    fun consent(@PathVariable runId: String, exchange: ServerWebExchange): Mono<ResponseEntity<ByteArray>> =
+        exactBodyBytes(exchange, 256).flatMap { body -> blocking {
+            if (exchange.request.uri.rawQuery != null || exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
+            val form = exactEncodedForm(body, listOf("challenge", "decision"))
+            val cookie = exchange.request.cookies[CONSENT_COOKIE]?.singleOrNull()?.value
+                ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            if (form.getValue("decision") != "grant") throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val transaction = service.finishBrowserConsent(runId, form.getValue("challenge"), cookie)
+            redirectAuthorization(transaction, clearConsentCookie = true)
+        } }
+
+    private fun browserAuthorization(
+        decision: PidIssuanceService.BrowserAuthorization, clearSamlCookie: Boolean = false,
+    ): ResponseEntity<ByteArray> = when (decision) {
+        is PidIssuanceService.BrowserAuthorization.Redirect -> redirectAuthorization(decision.transaction, clearSamlCookie)
+        is PidIssuanceService.BrowserAuthorization.Consent -> {
+            val response = ResponseEntity.ok().contentType(MediaType.TEXT_HTML).cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, consentCookie(decision.runId, decision.browserSecret, OAUTH_ARTIFACT_TTL_SECONDS))
+                .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+                .header("Referrer-Policy", "no-referrer")
+            if (clearSamlCookie) response.header(HttpHeaders.SET_COOKIE, samlCookie("", 0))
+            response.body("""
+                <!doctype html><html lang="en"><meta charset="utf-8"><title>Proof of Age consent</title>
+                <h1>Allow Proof of Age replenishment?</h1>
+                <p>Your wallet can request fresh Proof of Age credentials after your PID is activated.</p>
+                <form method="post" action="/oauth/${decision.runId}/consent">
+                <input type="hidden" name="challenge" value="${decision.challenge}">
+                <button type="submit" name="decision" value="grant">Allow replenishment</button>
+                </form></html>
+            """.trimIndent().toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun consentCookie(runId: String, value: String, ttlSeconds: Long): String =
+        "$CONSENT_COOKIE=$value; Path=/oauth/$runId/consent; Max-Age=$ttlSeconds; HttpOnly; Secure; SameSite=Strict"
 
     private fun samlCookie(value: String, ttlSeconds: Long): String =
         "$SAML_COOKIE=$value; Path=/; Max-Age=$ttlSeconds; HttpOnly; Secure; SameSite=None"
 
-    private fun redirectAuthorization(transaction: Transaction, clearSamlCookie: Boolean = false): ResponseEntity<ByteArray> {
+    private fun redirectAuthorization(
+        transaction: Transaction, clearSamlCookie: Boolean = false, clearConsentCookie: Boolean = false,
+    ): ResponseEntity<ByteArray> {
         val separator = if (transaction.redirectUri.contains('?')) '&' else '?'
         val encodedIssuer = java.net.URLEncoder.encode(service.publicOrigin, Charsets.UTF_8)
         val location = transaction.redirectUri + separator + "code=${transaction.authorizationCode}&iss=$encodedIssuer&state=${transaction.stateValue}"
         val response = ResponseEntity.status(HttpStatus.FOUND).location(URI.create(location)).cacheControl(CacheControl.noStore())
         if (clearSamlCookie) response.header(HttpHeaders.SET_COOKIE, samlCookie("", 0))
+        if (clearConsentCookie) response.header(HttpHeaders.SET_COOKIE, consentCookie(transaction.runId, "", 0))
         return response.build()
     }
 
@@ -240,7 +287,6 @@ class PidController @Autowired constructor(
         @PathVariable runId: String,
         exchange: ServerWebExchange,
     ): Mono<ResponseEntity<Any>> {
-        val routeStarted = System.nanoTime()
         val headerCandidate = isPoaTransportCandidate(exchange)
         return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
             if (headerCandidate) {
@@ -265,8 +311,8 @@ class PidController @Autowired constructor(
                         .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
                         .body(result.paddedBody.bytes())
                 }.flatMap { releasePadded(exchange, it, bodyCompleted) }
-                    .onErrorResume(ProtocolFailure::class.java) {
-                        paddedProtocolFailure(exchange, it, grant = false, bodyCompleted)
+                    .onErrorResume(Exception::class.java) {
+                        paddedProtocolFailure(exchange, it.asPaddedProtocolFailure(), grant = false, bodyCompleted)
                     }.map { it.asAnyResponse() }
             } else {
                 blocking {
@@ -290,6 +336,7 @@ class PidController @Autowired constructor(
                     val scope = token.scope
                     if (scope == null) {
                         ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                            .header(HttpHeaders.PRAGMA, "no-cache")
                             .header(ISSUANCE_TRANSACTION_HEADER, token.issuanceId!!)
                             .body<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
                             "refresh_token" to token.refreshToken, "token_type" to "DPoP"))
@@ -302,7 +349,7 @@ class PidController @Autowired constructor(
                 }
             }
         }.onErrorResume(ProtocolFailure::class.java) {
-            if (headerCandidate) paddedProtocolFailure(exchange, it, grant = false, routeStarted).map { response -> response.asAnyResponse() }
+            if (headerCandidate) paddedProtocolFailure(exchange, it, grant = false, System.nanoTime()).map { response -> response.asAnyResponse() }
             else Mono.error(it)
         }
     }
@@ -312,7 +359,6 @@ class PidController @Autowired constructor(
         @PathVariable runId: String,
         exchange: ServerWebExchange,
     ): Mono<ResponseEntity<ByteArray>> {
-        val routeStarted = System.nanoTime()
         return exactBodyBytes(exchange, CanonicalPidProfile.poaGrantRequestBytes).flatMap { body ->
             val bodyCompleted = System.nanoTime()
             blockingPadded {
@@ -332,10 +378,10 @@ class PidController @Autowired constructor(
                     .contentLength(CanonicalPidProfile.poaGrantResponseBytes.toLong())
                     .cacheControl(CacheControl.noStore()).body(result.paddedBody.bytes())
             }.flatMap { releasePadded(exchange, it, bodyCompleted) }
-                .onErrorResume(ProtocolFailure::class.java) {
-                    paddedProtocolFailure(exchange, it, grant = true, bodyCompleted)
+                .onErrorResume(Exception::class.java) {
+                    paddedProtocolFailure(exchange, it.asPaddedProtocolFailure(), grant = true, bodyCompleted)
                 }
-        }.onErrorResume(ProtocolFailure::class.java) { paddedProtocolFailure(exchange, it, grant = true, routeStarted) }
+        }.onErrorResume(ProtocolFailure::class.java) { paddedProtocolFailure(exchange, it, grant = true, System.nanoTime()) }
     }
 
     @PostMapping("/openid4vci/{runId}/nonce")
@@ -731,6 +777,9 @@ class PidController @Autowired constructor(
         }
         return releasePadded(exchange, builder.body(body), started)
     }
+    private fun Exception.asPaddedProtocolFailure(): ProtocolFailure =
+        this as? ProtocolFailure ?: ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
+
     private fun <T : Any> blockingPadded(body: () -> ResponseEntity<T>): Mono<ResponseEntity<T>> =
         blocking(body).timeout(Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis - 50),
             Mono.error(ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)))
@@ -740,7 +789,9 @@ class PidController @Autowired constructor(
     ): Mono<ResponseEntity<T>> {
         val remaining = service.poaReleaseDelay().minusNanos((System.nanoTime() - started).coerceAtLeast(0))
         val release = Mono.defer {
-            if (System.nanoTime() - started > Duration.ofMillis(CanonicalPidProfile.poaReleaseMaximumMillis).toNanos()) {
+            if (System.nanoTime() - started > Duration.ofMillis(CanonicalPidProfile.poaReleaseMaximumMillis).toNanos() ||
+                response.statusCode.is2xxSuccessful && !service.poaResponseReleaseOpen()
+            ) {
                 ServerHttpRequestDecorator.getNativeRequest<HttpServerRequest>(exchange.request)
                     .withConnection { it.dispose() }
                 Mono.empty()

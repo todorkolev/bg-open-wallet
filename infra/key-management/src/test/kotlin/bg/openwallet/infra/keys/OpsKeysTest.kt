@@ -2393,6 +2393,11 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "broker-rpc-preread-auth-and-limits" to { testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot) },
     "pkcs11-destroy-ordering-and-rpc-checked-exception" to { testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot) },
     "temporal-trust-final-requires-cutover" to ::temporalTrustFinalRequiresCutoverTest,
+    "final-token-volume-ownership" to { testFinalVolumeOwnership(e2eCatalogue()) },
+    "final-signing-exact-second" to { testFinalSigningTime(e2eCatalogue()) },
+    "final-artifact-validation" to { testFinalArtifactValidation(e2eCatalogue()) },
+    "final-time-anchor-interleaving" to ::testFinalTimeAnchorInterleaving,
+    "final-rpc-capacity-and-defensive-copies" to { testFinalRpcCapacityAndDefensiveCopies(e2eCatalogue()) },
     "run-bootstrap-short-der-to-jose" to ::testRunBootstrapShortDerToJose,
     "rotate-envelope-approvals-not-burned-early" to { testRotateEnvelopeDoesNotBurnApprovalsBeforeDue(moduleRoot) },
 )

@@ -4,10 +4,16 @@ import bg.openwallet.infra.keys.RunHorizon
 import org.springframework.r2dbc.core.DatabaseClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
@@ -31,6 +37,7 @@ internal class VerifiedStatusBootstrap private constructor(
     val history: JsonNode,
     val initialProjectionKid: String,
     val statusRoot: JsonNode,
+    val pidSnapshotGenesisDigest: String,
 ) {
     companion object {
         private const val LOGICAL_ID = "synthetic-run-bootstrap-signer"
@@ -63,7 +70,10 @@ internal class VerifiedStatusBootstrap private constructor(
             val projectionKid = claims.text("initial_trust_projection_signer_key_version_id")
             require(history.single { it.text("key_version_id") == projectionKid }.text("state") == "CURRENT")
             val root = claims.array("trust_roots").single { it.text("trust_domain_id") == "TOKEN_STATUS_LISTS" }
-            return VerifiedStatusBootstrap(horizon, sha256Hex(compact), history, projectionKid, root)
+            val genesis = claims["initial_monotonic_chain_genesis_digests"]
+            require(genesis?.isObject == true)
+            val pidSnapshotGenesisDigest = genesis.text("STATUS_PID_PAIR_SNAPSHOT").also { require(it.matches(TRUST_DIGEST)) }
+            return VerifiedStatusBootstrap(horizon, sha256Hex(compact), history, projectionKid, root, pidSnapshotGenesisDigest)
         }
     }
 
@@ -84,6 +94,32 @@ internal class VerifiedStatusBootstrap private constructor(
             statusRoot.second("valid_from") == root.notBefore.toInstant() &&
             statusRoot.second("valid_until") == root.notAfter.toInstant() &&
             root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
+    }
+}
+
+/** Immutable sequence-zero bytes authenticated by the run bootstrap. */
+class PidSnapshotGenesis internal constructor(
+    private val digest: String,
+    private val runStart: Instant,
+    private val stagedFile: Path?,
+) {
+    internal fun verify(head: PairSnapshotHead) {
+        if (head.sequence != 0L || head.previousDigest != "0".repeat(64) ||
+            head.issuedAt != runStart || head.expiresAt != runStart.plusSeconds(86_400) ||
+            sha256Hex(head.compact.bytes()) != digest
+        ) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+    }
+
+    internal fun install(chain: PairSnapshotChain, objectStore: PublishedObjectStore) {
+        chain.genesisOrNull()?.let { verify(it); return }
+        val exact = objectStore.get(digest) ?: stagedFile?.let { ExactBytes(readStatusTrustFile(it, 262_144)) }
+            ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val genesis = PairSnapshotHead(0, runStart, runStart.plusSeconds(86_400), "0".repeat(64), exact)
+        verify(genesis)
+        if (!chain.compareAndSwap(null, genesis)) {
+            val durable = chain.genesisOrNull() ?: throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+            verify(durable)
+        }
     }
 }
 
@@ -138,78 +174,194 @@ internal class StatusTrustProjectionFeed(
     override fun permits(type: StatusListType, signer: ProjectionSigner, issuedAt: Instant): Boolean = runCatching {
         val now = clock.instant()
         require(!now.isBefore(bootstrap.horizon.runStart) && now.isBefore(bootstrap.horizon.expiresAt))
-        val bytes = readStatusTrustFile(path, 67_108_864)
-        val digest = sha256Hex(bytes)
-        val head = accepted?.takeIf { it.archiveDigest == digest } ?: verifyArchive(bytes, digest, now).also { accepted = it }
-        require(now.isBefore(head.expiresAt) && storedHead() == head.checkpoint)
-        head.history.permits(type, signer, issuedAt)
+        val head = readHead(now)
+        StatusSignerHistory(head.domain, head.history).permits(type, signer, issuedAt)
     }.getOrDefault(false)
 
-    private data class Accepted(
-        val archiveDigest: String,
-        val expiresAt: Instant,
-        val history: StatusSignerHistory,
+    @Synchronized
+    fun finalPidCommitted(snapshotDigest: String, statusDigests: Set<String>): Boolean = runCatching {
+        val now = clock.instant()
+        require(!now.isBefore(bootstrap.horizon.expiresAt))
+        val committed = accepted?.head?.takeIf {
+            it.finalPublication != null && now < it.expiresAt && storedHead() == it.checkpoint
+        } ?: readHead(now)
+        val final = committed.finalPublication ?: return false
+        final.pidSnapshotDigest == snapshotDigest && final.statusDigests == statusDigests
+    }.getOrDefault(false)
+
+    private data class FinalPublication(val pidSnapshotDigest: String, val statusDigests: Set<String>)
+
+    private data class VerifiedHead(
         val checkpoint: Pair<Int, String>,
+        val issuedAt: Instant,
+        val expiresAt: Instant,
+        val domain: JsonNode,
+        val history: JsonNode,
+        val signerKid: String,
+        val continuousNext: JsonNode?,
+        val finalPublication: FinalPublication?,
     )
 
-    private fun verifyArchive(bytes: ByteArray, digest: String, now: Instant): Accepted {
-        val archive = exactObject(bytes, setOf("namespace", "finalized", "objects"))
-        require(Jcs.encode(archive).contentEquals(bytes))
-        val namespace = archive["namespace"]
-        require(namespace.propertyNames().toSet() == setOf("artifact_id", "profile_id", "run_id") &&
-            namespace.text("artifact_id") == "PROJECTION_TRUST" && namespace.text("profile_id") == profile &&
-            namespace.text("run_id") == run && archive["finalized"]?.isBoolean == true && !archive["finalized"].asBoolean())
-        val objects = archive.array("objects")
-        require(objects.size() in 1..8_192)
-        val digests = mutableListOf<String>()
-        val succession = bootstrap.horizon.runStart.plusSeconds(86_400)
-        var history = bootstrap.history
-        var kid = bootstrap.initialProjectionKid
-        var issuedAt = bootstrap.horizon.runStart
-        var expiresAt = Instant.MIN
-        var domain: JsonNode? = null
-        for ((index, wrapped) in objects.withIndex()) {
-            require(wrapped.isString)
-            val wire = Base64.getDecoder().decode(wrapped.asString())
-            require(wire.size in 1..262_144)
-            val claimedKid = compactKid(wire)
-            val signingRow = history.single { it.text("key_version_id") == claimedKid }
-            val key = TrustVerificationKey("trust-projection-signer", projectionSpki(signingRow))
-            val envelope = CompactJwsCodec(key).verify(wire, PROJECTION_TYP, envelopeFields, statusHeader = false)
-            val previousTime = issuedAt
-            issuedAt = envelope.second("issued_at")
-            expiresAt = envelope.second("expires_at")
-            require(envelope.text("profile_id") == profile && envelope.text("run_id") == run &&
-                envelope["sequence"]?.isIntegralNumber == true && envelope["sequence"].asLong() == index.toLong() &&
-                envelope.text("previous_digest") == (digests.lastOrNull() ?: "0".repeat(64)) &&
-                signingRow.text("logical_key_id") == key.logicalKeyId && key.keyVersionId == claimedKid &&
-                issuedAt in signingRow.second("signing_not_before")..signingRow.second("signing_not_after") &&
-                issuedAt <= now && expiresAt == issuedAt.plusSeconds(86_400))
-            require(if (index == 0) issuedAt == previousTime else issuedAt >= previousTime)
-            if (claimedKid != kid) {
-                require(index > 0 && kid == bootstrap.initialProjectionKid && issuedAt == succession && signingRow.text("state") == "NEXT" &&
-                    signingRow.second("signing_not_before") == succession)
-                kid = claimedKid
-            } else {
-                require(signingRow.text("state") == "CURRENT" &&
-                    (kid != bootstrap.initialProjectionKid || issuedAt < succession))
-            }
-            val payload = envelope["payload"] as? ObjectNode ?: error("Invalid trust projection payload")
-            require(payload.propertyNames().toSet() == projectionFields &&
-                payload["schema_version"]?.isIntegralNumber == true && payload["schema_version"].asLong() == 1L &&
-                envelope.text("payload_digest") == sha256Hex(Jcs.encode(payload)) &&
-                payload.text("profile_id") == profile && payload.text("run_id") == run &&
-                payload.text("bootstrap_digest") == bootstrap.digest && payload.text("final_teardown_publication") == "NONE")
-            val statusDomain = payload.array("trust_domains").single { it.text("trust_domain_id") == "TOKEN_STATUS_LISTS" }
-            require(bootstrap.statusRoot.properties().all { (name, value) -> statusDomain[name] == value })
-            domain = statusDomain
-            history = payload.array("key_history")
-            require((0 until history.size()).map { history[it].text("key_version_id") }.distinct().size == history.size() &&
-                history.single { it.text("key_version_id") == kid }.text("state") == "CURRENT")
-            digests += sha256Hex(wire)
+    private data class ArchiveStamp(val fileKey: Any, val size: Long, val modifiedAt: FileTime)
+    private data class Accepted(val stamp: ArchiveStamp, val head: VerifiedHead, val prefixDigest: ByteArray)
+
+    private fun stamp(): ArchiveStamp {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        require(attrs.isRegularFile)
+        return ArchiveStamp(requireNotNull(attrs.fileKey()), attrs.size(), attrs.lastModifiedTime())
+    }
+
+    private fun readHead(now: Instant): VerifiedHead {
+        val stamp = stamp()
+        val prior = storedHead()
+        val cached = accepted
+        if (cached?.stamp == stamp) {
+            require(now >= cached.head.issuedAt && now < cached.head.expiresAt && prior == cached.head.checkpoint)
+            return cached.head
         }
-        require(now.isBefore(expiresAt) && remember(digests)) { "Stale or rolled-back status trust projection" }
-        return Accepted(digest, expiresAt, StatusSignerHistory(checkNotNull(domain), history), digests.lastIndex to digests.last())
+        val checked = verifyArchive(stamp, prior, cached, now)
+        require(stamp() == stamp && remember(prior, checked.head.checkpoint)) {
+            "Changed or rolled-back status trust projection archive"
+        }
+        accepted = checked
+        return checked.head
+    }
+
+    private fun verifyArchive(stamp: ArchiveStamp, prior: Pair<Int, String>?, cached: Accepted?, now: Instant): Accepted {
+        val prefix = MessageDigest.getInstance("SHA-256")
+        var head: VerifiedHead? = null
+        var sawPrior = prior == null
+        Files.newInputStream(path, NOFOLLOW_LINKS).buffered().use { input ->
+            val finalized = input.readArchivePrefix()
+            for (index in 0 until 8_192) {
+                val encoded = input.readArchiveObject()
+                prefix.update(encoded)
+                val checkpoint = cached?.head?.checkpoint
+                if (checkpoint != null && index <= checkpoint.first) {
+                    if (index == checkpoint.first) {
+                        require((prefix.clone() as MessageDigest).digest().contentEquals(cached.prefixDigest))
+                        head = cached.head
+                        if (prior == checkpoint) sawPrior = true
+                    }
+                } else {
+                    val wire = Base64.getDecoder().decode(encoded)
+                    require(Base64.getEncoder().encode(wire).contentEquals(encoded))
+                    head = verifyProjection(index, wire, head, now, finalized)
+                    if (prior == head.checkpoint) sawPrior = true
+                }
+                // Delimit each encoded object in the prefix fingerprint so it binds array boundaries.
+                val entryEnd = input.read()
+                if (entryEnd == ']'.code) {
+                    require(input.read() == '}'.code && input.read() == -1)
+                    val verified = checkNotNull(head)
+                    require(sawPrior && verified.checkpoint.first == index && now >= verified.issuedAt &&
+                        now < verified.expiresAt && finalized == (verified.finalPublication != null))
+                    return Accepted(stamp, verified, prefix.digest())
+                }
+                require(entryEnd == ','.code)
+                prefix.update(','.code.toByte())
+            }
+        }
+        error("Too many status trust projections")
+    }
+
+    private fun BufferedInputStream.readArchivePrefix(): Boolean {
+        fun expect(literal: ByteArray) = require(readNBytes(literal.size).contentEquals(literal))
+        expect(ascii("{\"finalized\":"))
+        val finalized = when (read()) {
+            't'.code -> true.also { expect(ascii("rue")) }
+            'f'.code -> false.also { expect(ascii("alse")) }
+            else -> error("Invalid trust archive state")
+        }
+        expect(ascii(",\"namespace\":"))
+        expect(Jcs.encode(JSON.createObjectNode().put("artifact_id", "PROJECTION_TRUST").put("profile_id", profile).put("run_id", run)))
+        expect(ascii(",\"objects\":["))
+        return finalized
+    }
+
+    private fun BufferedInputStream.readArchiveObject(): ByteArray {
+        require(read() == '"'.code)
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val value = read()
+            if (value == '"'.code) return out.toByteArray().also { require(it.isNotEmpty()) }
+            require(out.size() < MAX_ARCHIVE_OBJECT_BYTES &&
+                (value in 'A'.code..'Z'.code || value in 'a'.code..'z'.code || value in '0'.code..'9'.code ||
+                    value == '+'.code || value == '/'.code || value == '='.code))
+            out.write(value)
+        }
+    }
+
+    private fun verifyProjection(index: Int, wire: ByteArray, previous: VerifiedHead?, now: Instant, finalized: Boolean): VerifiedHead {
+        require(previous?.finalPublication == null && wire.size in 1..MAX_FINAL_PROJECTION_BYTES)
+        val succession = bootstrap.horizon.runStart.plusSeconds(86_400)
+        val history = previous?.history ?: bootstrap.history
+        val previousKid = previous?.signerKid ?: bootstrap.initialProjectionKid
+        val claimedKid = compactKid(wire)
+        val signingRow = history.single { it.text("key_version_id") == claimedKid }
+        val key = TrustVerificationKey("trust-projection-signer", projectionSpki(signingRow))
+        val envelope = CompactJwsCodec(key).verify(wire, PROJECTION_TYP, envelopeFields, statusHeader = false)
+        val issuedAt = envelope.second("issued_at")
+        val expiresAt = envelope.second("expires_at")
+        val teardown = bootstrap.horizon.expiresAt
+        val final = issuedAt == teardown
+        require(envelope.text("profile_id") == profile && envelope.text("run_id") == run &&
+            envelope["sequence"]?.isIntegralNumber == true && envelope["sequence"].asLong() == index.toLong() &&
+            envelope.text("previous_digest") == (previous?.checkpoint?.second ?: "0".repeat(64)) &&
+            signingRow.text("logical_key_id") == key.logicalKeyId && key.keyVersionId == claimedKid &&
+            issuedAt in signingRow.second("signing_not_before")..signingRow.second("signing_not_after") && issuedAt <= now &&
+            (if (final) finalized && previous != null && expiresAt == teardown.plusSeconds(31L * 86_400)
+             else issuedAt < teardown && wire.size <= 262_144 && expiresAt == issuedAt.plusSeconds(86_400)))
+        require(if (previous == null) issuedAt == bootstrap.horizon.runStart else issuedAt >= previous.issuedAt)
+        if (claimedKid != previousKid) {
+            require(previous != null && previousKid == bootstrap.initialProjectionKid && issuedAt == succession &&
+                signingRow.text("state") == "NEXT" && signingRow.second("signing_not_before") == succession &&
+                signingRow == previous.continuousNext)
+        } else {
+            require(signingRow.text("state") == "CURRENT" &&
+                (claimedKid != bootstrap.initialProjectionKid || issuedAt < succession))
+        }
+
+        val payload = envelope["payload"] as? ObjectNode ?: error("Invalid trust projection payload")
+        require(payload.propertyNames().toSet() == projectionFields &&
+            payload["schema_version"]?.isIntegralNumber == true && payload["schema_version"].asLong() == 1L &&
+            envelope.text("payload_digest") == sha256Hex(Jcs.encode(payload)) &&
+            payload.text("profile_id") == profile && payload.text("run_id") == run &&
+            payload.text("bootstrap_digest") == bootstrap.digest)
+        val domain = payload.array("trust_domains").single { it.text("trust_domain_id") == "TOKEN_STATUS_LISTS" }
+        require(bootstrap.statusRoot.properties().all { (name, value) -> domain[name] == value })
+        val nextHistory = payload.array("key_history")
+        val versions = HashSet<String>()
+        for (row in nextHistory) require(versions.add(row.text("key_version_id")))
+        val current = nextHistory.single { it.text("key_version_id") == claimedKid } as ObjectNode
+        require(current.text("state") == "CURRENT" &&
+            current.text("logical_key_id") == key.logicalKeyId && projectionSpki(current).contentEquals(key.publicKeySpki()))
+        if (claimedKid != previousKid) {
+            val expectedCurrent = (signingRow as ObjectNode).deepCopy().put("state", "CURRENT")
+            require(current == expectedCurrent)
+        }
+        val publishedNext = if (issuedAt < succession) nextHistory.singleOrNull {
+            it.text("logical_key_id") == key.logicalKeyId && it.text("state") == "NEXT"
+        } else null
+        val continuousNext = if (previous == null || publishedNext == previous.continuousNext) publishedNext else null
+        val finalPublication = if (final) {
+            val decision = payload["final_teardown_publication"]
+            require(decision.isObject && decision.propertyNames().toSet() ==
+                setOf("teardown_at", "status_digests", "pid_snapshot_digest", "trusted_time_anchor_digest") &&
+                decision.second("teardown_at") == teardown && decision.text("trusted_time_anchor_digest").matches(TRUST_DIGEST))
+            val statusDigests = buildList {
+                for (row in decision.array("status_digests")) {
+                    require(row.isString && row.asString().matches(TRUST_DIGEST))
+                    add(row.asString())
+                }
+            }
+            require(statusDigests.isNotEmpty() && statusDigests.zipWithNext().all { (a, b) -> a < b })
+            FinalPublication(decision.text("pid_snapshot_digest").also { require(it.matches(TRUST_DIGEST)) }, statusDigests.toSet())
+        } else {
+            require(payload.text("final_teardown_publication") == "NONE")
+            null
+        }
+        return VerifiedHead(index to sha256Hex(wire), issuedAt, expiresAt, domain, nextHistory, claimedKid, continuousNext, finalPublication)
     }
 
     private fun storedHead(): Pair<Int, String>? = database.sql(
@@ -218,9 +370,8 @@ internal class StatusTrustProjectionFeed(
             row.get("sequence", Int::class.javaObjectType)!! to row.get("digest", String::class.java)!!
         }.one().block()
 
-    private fun remember(digests: List<String>): Boolean {
-        val prior = storedHead()
-        if (prior != null && digests.getOrNull(prior.first) != prior.second) return false
+    private fun remember(prior: Pair<Int, String>?, next: Pair<Int, String>): Boolean {
+        if (prior == next) return storedHead() == next
         val writes = if (prior == null) {
             database.sql(
                 """INSERT INTO status_upstream_trust_head(profile_id,run_id,sequence,digest)
@@ -232,17 +383,21 @@ internal class StatusTrustProjectionFeed(
                    WHERE profile_id=:profile AND run_id=:run AND sequence=:prior AND digest=:previous""",
             ).bind("prior", prior.first).bind("previous", prior.second)
         }
-        return writes.bind("profile", profile).bind("run", run).bind("sequence", digests.lastIndex)
-            .bind("digest", digests.last()).fetch().rowsUpdated().block() == 1L
+        return writes.bind("profile", profile).bind("run", run).bind("sequence", next.first)
+            .bind("digest", next.second).fetch().rowsUpdated().block() == 1L
     }
 
     private companion object {
+        const val MAX_FINAL_PROJECTION_BYTES = 4 * 1024 * 1024
+        const val MAX_ARCHIVE_OBJECT_BYTES = (MAX_FINAL_PROJECTION_BYTES + 2) / 3 * 4
         const val PROJECTION_TYP = "application/vnd.bg-open-wallet.trust-projection.v1+jws"
         val envelopeFields = setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "payload_digest", "payload")
         val projectionFields = setOf("schema_version", "profile_id", "run_id", "bootstrap_digest", "trust_domains",
             "key_history", "final_teardown_publication")
     }
 }
+
+private val TRUST_DIGEST = Regex("[0-9a-f]{64}")
 
 private class TrustVerificationKey(override val logicalKeyId: String, private val spki: ByteArray) : ProjectionSigner {
     override val keyVersionId = "$logicalKeyId.${B64.encodeToString(sha256(spki))}"

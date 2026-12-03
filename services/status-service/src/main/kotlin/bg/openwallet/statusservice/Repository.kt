@@ -196,23 +196,33 @@ class R2dbcStatusRepository(
                     .fetch().rowsUpdated()).then()
             }
 
-    override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
+    override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult =
+        retire(associationId, ordered) { at }.first
+
+    internal fun retire(
+        associationId: String, ordered: List<PoaStatusReference>, requireOpen: () -> Instant,
+    ): Pair<CascadeResult, Instant> {
         val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
         if (association.poa != ordered) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
         val eventType = "POA_INTERNAL_RETIREMENT_INVALID"
-        val changed = transactions.execute {
+        val (changed, committedAt) = transactions.execute {
             database.sql("SELECT association_id FROM poa_association WHERE association_id=:id FOR UPDATE")
                 .bind("id", associationId).map { row, _ -> row.get("association_id", String::class.java)!! }.one()
                 .flatMap {
+                    val at = requireOpen()
                     database.sql("SELECT EXISTS(SELECT 1 FROM status_outbox WHERE aggregate_id=:id AND event_type=:event) AS done")
                         .bind("id", associationId).bind("event", eventType)
                         .map { row, _ -> row.get("done", Boolean::class.javaObjectType)!! }.one()
-                }.flatMap { done ->
-                    if (done) Mono.just(false)
-                    else retirePredecessorInTransaction(associationId, at, eventType).thenReturn(true)
+                        .flatMap { done ->
+                            if (done) Mono.just(false to at)
+                            else retirePredecessorInTransaction(associationId, at, eventType).then(Mono.fromCallable {
+                                requireOpen()
+                                true to at
+                            })
+                        }
                 }
         }.single().block() ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
-        return CascadeResult(associationId, ordered.map { StatusReference(it.listUri, it.statusIndex) }, changed)
+        return CascadeResult(associationId, ordered.map { StatusReference(it.listUri, it.statusIndex) }, changed) to committedAt
     }
 
     fun outboxCount(aggregateId: String, eventType: String): Long = database.sql(

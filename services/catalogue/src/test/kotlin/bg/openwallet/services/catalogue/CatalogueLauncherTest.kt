@@ -43,11 +43,17 @@ internal fun catalogueLauncherServes() {
             val current = send("/snapshots/current")
             check(current.statusCode() == 200 && current.body().contentEquals(CataloguePublication.encode(envelope)))
             check(send("/snapshots/${admitted.reference}").statusCode() == 200)
-            store.publishFixture(f.envelope(2, admitted.reference))
+            val renewed = f.envelope(releaseIssuedAt = admitted.releaseIssuedAt.plusNanos(1))
+            store.publishFixture(renewed)
+            val exact = catalogueSha256(envelope.releaseManifest.toByteArray(Charsets.US_ASCII))
+            val old = send("/catalogue/v1/releases/by-digest/$exact")
+            check(old.statusCode() == 200 && old.body().contentEquals(CataloguePublication.encode(envelope)))
+            check(send("/snapshots/${admitted.reference}").body().contentEquals(CataloguePublication.encode(renewed)))
+            store.publishFixture(f.envelope(2, admitted.reference, releaseIssuedAt = admitted.releaseIssuedAt.plusNanos(2)))
             check(send("/snapshots/${admitted.reference}").statusCode() == 410)
             listOf("1", admitted.reference).forEach { release ->
                 val historical = send("/catalogue/v1/releases/$release")
-                check(historical.statusCode() == 200 && historical.body().contentEquals(CataloguePublication.encode(envelope)))
+                check(historical.statusCode() == 200 && historical.body().contentEquals(CataloguePublication.encode(renewed)))
             }
 
             check(send("/snapshots/${"0".repeat(64)}").statusCode() == 404)

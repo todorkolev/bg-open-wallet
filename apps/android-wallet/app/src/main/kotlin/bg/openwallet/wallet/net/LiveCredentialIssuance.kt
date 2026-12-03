@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.MdocIssuerSignedVerifier
+import bg.openwallet.androidwallet.PidClaimValue
 import bg.openwallet.androidwallet.WalletWireJson
 import bg.openwallet.wallet.AndroidHardwareKeyBackend
 import bg.openwallet.wallet.PidBatchMetadata
@@ -90,6 +91,7 @@ internal interface LiveIssuedCredentialVault {
     suspend fun admitActivatedPair(pair: PidPairBinding, mdoc: SingleUsePidInstance, issuer: String, activatedAt: Instant): Int =
         throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
     fun pidPairAlreadyCommitted(issuanceId: String): Boolean = false
+    fun predecessorPairReference(): String? = null
 
     /**
      * Persists [credential], replacing any prior credential of the same kind.
@@ -117,7 +119,45 @@ internal data class PendingLivePidPair(
     val mdoc: SingleUsePidInstance,
     val sdJwt: String,
     val sdJwtAlias: String,
+    val lineage: PidActivationLineage = PidActivationLineage.initial,
 )
+
+internal data class PidActivationLineage(
+    val kind: Kind,
+    val predecessor: String,
+    val lostUnitStatusCommit: String? = null,
+) {
+    enum class Kind { INITIAL, ORDINARY_REISSUANCE, LOST_UNIT_REPLACEMENT }
+
+    init {
+        when (kind) {
+            Kind.INITIAL -> require(predecessor == "NONE_INITIAL" && lostUnitStatusCommit == null)
+            Kind.ORDINARY_REISSUANCE -> {
+                LiveCredentialWire.canonicalBase64url(predecessor, 16)
+                require(lostUnitStatusCommit == null)
+            }
+            Kind.LOST_UNIT_REPLACEMENT -> {
+                LiveCredentialWire.canonicalBase64url(predecessor, 16)
+                LiveCredentialWire.canonicalBase64url(requireNotNull(lostUnitStatusCommit), 16)
+            }
+        }
+    }
+
+    val disposition: String get() = if (kind == Kind.INITIAL) "NOT_APPLICABLE" else "INVALID_BOTH_FORMATS"
+
+    fun requireStatusCommit(value: Any?) {
+        val commit = value as? String ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        when (kind) {
+            Kind.INITIAL -> require(commit == "NONE_INITIAL")
+            Kind.ORDINARY_REISSUANCE -> LiveCredentialWire.canonicalBase64url(commit, 16)
+            Kind.LOST_UNIT_REPLACEMENT -> require(commit == lostUnitStatusCommit)
+        }
+    }
+
+    companion object {
+        val initial = PidActivationLineage(Kind.INITIAL, "NONE_INITIAL")
+    }
+}
 
 internal data class LivePidActivationSubmission(
     val requestId: String,
@@ -227,9 +267,11 @@ internal object LiveCredentialWire {
         return decoded
     }
 
-    fun pidStatusReference(uri: String, index: Long, format: String, runId: String): String {
+    fun pidStatusReference(
+        uri: String, index: Long, format: String, runId: String, origin: URI = defaultPidStatusOrigin,
+    ): String {
         val status = URI(httpsUri(uri))
-        refuseUnless(status.rawQuery == null && status.rawPath.matches(
+        refuseUnless(status.hasSameOrigin(origin) && status.rawQuery == null && status.rawPath.matches(
             Regex("/${Regex.escape(format)}/v1/${Regex.escape(runId)}/list-[1-9][0-9]*"),
         ) && index in 0L..16_383L)
         return uri
@@ -444,13 +486,20 @@ internal data class PidSigningHistory(
     )
 
     fun requireAuthorized(runId: String, logicalKeyId: String, leaf: X509Certificate, issuedAt: Instant) {
-        val certDigest = LivePidPairActivation.sha256Hex(leaf.encoded)
-        val spki = leaf.publicKey.encoded
+        requireAuthorized(runId, logicalKeyId, leaf.publicKey.encoded, issuedAt, LivePidPairActivation.sha256Hex(leaf.encoded))
+    }
+
+    fun requireReceiptSigner(runId: String, key: ECPublicKey, activatedAt: Instant) =
+        requireAuthorized(runId, RECEIPT, key.encoded, activatedAt, null)
+
+    private fun requireAuthorized(
+        runId: String, logicalKeyId: String, spki: ByteArray, issuedAt: Instant, certificateDigest: String?,
+    ) {
         val spkiDigest = LivePidPairActivation.sha256Hex(spki)
         val keyId = logicalKeyId + "." + LiveWalletCredentialAuthorization.b64url(LiveWalletCredentialAuthorization.sha256(spki))
         if (this.runId != runId || rows.singleOrNull {
                 it.logicalKeyId == logicalKeyId && it.keyVersionId == keyId &&
-                    it.certificateDigest == certDigest && it.spkiDigest == spkiDigest &&
+                    (certificateDigest == null || it.certificateDigest == certificateDigest) && it.spkiDigest == spkiDigest &&
                     it.state in setOf("CURRENT", "RETIRED_VALIDATION_ONLY") &&
                     !issuedAt.isBefore(it.signingNotBefore) && issuedAt.isBefore(it.signingNotAfter)
             } == null
@@ -460,6 +509,7 @@ internal data class PidSigningHistory(
     companion object {
         const val MDOC = "pid-mdoc-document-signer"
         const val SD_JWT = "pid-sd-jwt-signer"
+        const val RECEIPT = "pid-activation-receipt-signer"
 
         fun fromRelease(encoded: String): PidSigningHistory? = if (encoded.isEmpty()) null else runCatching {
             val fields = WalletWireJson.decodeResponseObject(Base64.getDecoder().decode(encoded))
@@ -468,7 +518,7 @@ internal data class PidSigningHistory(
             val rows = (fields.getValue("key_history") as List<*>).mapNotNull { item ->
                 val row = item as Map<*, *>
                 val logical = row["logical_key_id"] as String
-                if (logical !in setOf(MDOC, SD_JWT)) return@mapNotNull null
+                if (logical !in setOf(MDOC, SD_JWT, RECEIPT)) return@mapNotNull null
                 val from = Instant.parse(row["signing_not_before"] as String)
                 val until = Instant.parse(row["signing_not_after"] as String)
                 require(from.isBefore(until))
@@ -501,13 +551,13 @@ internal object HolderSdJwtVerifier {
         "birthdate" -> value is String && value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) &&
             runCatching { java.time.LocalDate.parse(value) }.isSuccess
         "nationalities" -> value is List<*> && value.isNotEmpty() &&
-            value.all { it is String && it.matches(Regex("[A-Z]{2}")) }
-        "issuing_country" -> value is String && value.matches(Regex("[A-Z]{2}"))
+            value.all { it is String && PidClaimValue.isCountryCode(it) }
+        "issuing_country" -> value is String && PidClaimValue.isCountryCode(value)
         "place_of_birth" -> value is Map<*, *> && value.isNotEmpty() &&
             value.keys.all { it in setOf("country", "region", "locality") } &&
             value.values.all { it is String && it.isNotBlank() }
         "picture" -> value is String && value.startsWith("data:image/jpeg;base64,") &&
-            runCatching { Base64.getDecoder().decode(value.substringAfter(',')).isNotEmpty() }.getOrDefault(false)
+            runCatching { PidClaimValue.isJpeg(Base64.getDecoder().decode(value.substringAfter(','))) }.getOrDefault(false)
         in pidClaims -> value is String && value.isNotBlank()
         else -> false
     }
@@ -524,6 +574,7 @@ internal object HolderSdJwtVerifier {
         pidRunId: String? = null,
         receiptSigner: PublicKey? = null,
         pidSigningHistory: PidSigningHistory? = null,
+        pidStatusOrigin: URI = defaultPidStatusOrigin,
     ): Verified {
         fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
@@ -582,7 +633,7 @@ internal object HolderSdJwtVerifier {
             ) refuse()
             val uri = LiveCredentialWire.httpsUri(list["uri"])
             if (pidRunId != null) {
-                LiveCredentialWire.pidStatusReference(uri, list["idx"] as Long, "pid-sd-jwt", pidRunId)
+                LiveCredentialWire.pidStatusReference(uri, list["idx"] as Long, "pid-sd-jwt", pidRunId, pidStatusOrigin)
                 (pidSigningHistory ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)).requireAuthorized(
                     pidRunId, PidSigningHistory.SD_JWT, chain.first(), notBefore,
                 )
@@ -852,15 +903,16 @@ internal object LivePidPairActivation {
         activationRequestId: String,
         activationChallenge: String,
         orderedPairDigest: String,
+        lineage: PidActivationLineage = PidActivationLineage.initial,
     ): ByteArray = json(
         linkedMapOf(
             "activation_challenge" to activationChallenge,
-            "activation_kind" to INITIAL_ACTIVATION_KIND,
+            "activation_kind" to lineage.kind.name,
             "activation_request_id" to activationRequestId,
             "domain" to ACTIVATION_DOMAIN,
             "issuance_transaction_id" to issuanceTransactionId,
             "ordered_pair_digest" to orderedPairDigest,
-            "predecessor_pair_reference" to INITIAL_PREDECESSOR_REFERENCE,
+            "predecessor_pair_reference" to lineage.predecessor,
             "profile_id" to PROFILE_ID,
             "run_id" to runId,
         ),
@@ -900,6 +952,7 @@ internal object LivePidPairActivation {
         expectedExpiresAt: Instant,
         pinnedReceiptKey: ECPublicKey?,
         now: Instant,
+        lineage: PidActivationLineage = PidActivationLineage.initial,
     ): String {
         fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (expectedProofDigests.size != 2) refuse()
@@ -971,13 +1024,17 @@ internal object LivePidPairActivation {
             payload["issuance_transaction_id"] != expectedIssuanceId ||
             payload["activation_request_id"] != expectedRequestId ||
             payload["activation_challenge"] != expectedChallenge ||
-            payload["activation_kind"] != INITIAL_ACTIVATION_KIND ||
-            payload["predecessor_pair_reference"] != INITIAL_PREDECESSOR_REFERENCE ||
+            payload["activation_kind"] != lineage.kind.name ||
+            payload["predecessor_pair_reference"] != lineage.predecessor ||
             payload["ordered_pair_digest"] != expectedOrderedPairDigest ||
             payload["ordered_proof_digests"] != expectedProofDigests ||
-            payload["predecessor_disposition"] != INITIAL_PREDECESSOR_DISPOSITION ||
-            payload["predecessor_status_outbox_commit_reference"] != INITIAL_PREDECESSOR_REFERENCE
+            payload["predecessor_disposition"] != lineage.disposition
         ) {
+            refuse()
+        }
+        try {
+            lineage.requireStatusCommit(payload["predecessor_status_outbox_commit_reference"])
+        } catch (_: IllegalArgumentException) {
             refuse()
         }
         return sha256Hex(receiptCompactJws.toByteArray(Charsets.US_ASCII))
@@ -1017,6 +1074,9 @@ internal class EncryptedLiveCredentialVault(
     }
 
     override fun pidPairAlreadyCommitted(issuanceId: String): Boolean = hasActivatedPair(issuanceId)
+
+    override fun predecessorPairReference(): String? =
+        pidLastMetadata()?.takeIf { it.receiptDigest != null && it.batchId?.let(hasActivatedPair) == true }?.batchId
 
     override fun pidIssuerRoots(): List<X509Certificate> = pidRoots()
 
@@ -1236,6 +1296,10 @@ internal class EncryptedLiveCredentialVault(
                     },
                     EncryptedPidBatchPoolStore.decodeInstance(row["mdoc"] as Map<*, *>),
                     row["sd_jwt"] as String, row["sd_jwt_alias"] as String,
+                    (row["activation_kind"] as? String)?.let { kind ->
+                        PidActivationLineage(PidActivationLineage.Kind.valueOf(kind), row["predecessor"] as String,
+                            row["lost_unit_status_commit"] as? String)
+                    } ?: PidActivationLineage.initial,
                 )
             }
             State(pid, extended, pending)
@@ -1251,6 +1315,9 @@ internal class EncryptedLiveCredentialVault(
             state.pendingPair?.let { pending ->
                 put("pending_pid_pair", buildMap {
                     put("run_id", pending.runId)
+                    put("activation_kind", pending.lineage.kind.name)
+                    put("predecessor", pending.lineage.predecessor)
+                    pending.lineage.lostUnitStatusCommit?.let { put("lost_unit_status_commit", it) }
                     put("issuer", pending.issuer)
                     put("endpoint", pending.endpoint.toASCIIString())
                     put("issuance_id", pending.issuanceId)

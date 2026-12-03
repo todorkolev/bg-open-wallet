@@ -620,6 +620,9 @@ true
 {{- $externalHttpsDenied := and $netpol.enabled (not $netpol.externalHttpsCidrs) -}}
 {{- $permits443 := eq (include "bg-open-wallet.rulePermitsTcp443" $rule) "true" -}}
 {{- range $peer := ($rule.to | default list) -}}
+{{- if not (or (kindIs "map" $peer.ipBlock) (kindIs "map" $peer.namespaceSelector) (kindIs "map" $peer.podSelector)) -}}
+{{- fail (printf "Service %s extraEgress has an invalid NetworkPolicy peer" $name) -}}
+{{- end -}}
 {{- if hasKey $peer "ipBlock" -}}
 {{- $block := $peer.ipBlock | default dict -}}
 {{- $net := include "bg-open-wallet.ipv4Network" ($block.cidr | default "") | splitList "," -}}

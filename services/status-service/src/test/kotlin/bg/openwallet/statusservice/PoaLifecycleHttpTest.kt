@@ -35,7 +35,9 @@ private data class CoverResponse(private val status: Int, private val bytes: Byt
     fun headers(): java.net.http.HttpHeaders = java.net.http.HttpHeaders.of(fields) { _, _ -> true }
 }
 
-private fun postCover(port: Int, runId: String, fields: Map<String, String>, body: ByteArray, chunked: Boolean = false): CoverResponse =
+private fun postCover(
+    port: Int, runId: String, fields: Map<String, String>, body: ByteArray, chunked: Boolean = false, uploadPauseMillis: Long = 0,
+): CoverResponse =
     java.net.Socket("127.0.0.1", port).use { socket ->
         socket.soTimeout = 7_000
         val request = buildString {
@@ -47,7 +49,14 @@ private fun postCover(port: Int, runId: String, fields: Map<String, String>, bod
         socket.getOutputStream().apply {
             write(ascii(request))
             if (chunked) write(ascii("${body.size.toString(16)}\r\n"))
-            write(body)
+            if (uploadPauseMillis > 0) {
+                write(body, 0, body.size - 1)
+                flush()
+                Thread.sleep(uploadPauseMillis)
+                write(body.last().toInt())
+            } else {
+                write(body)
+            }
             if (chunked) write(ascii("\r\n0\r\n\r\n"))
             flush()
         }
@@ -665,6 +674,18 @@ internal fun poaLifecycleHttpProof(
             }
 
             // --- R15 #12 + R16 #11: 5,000–5,100 ms release window (floor AND >5,100 ms overrun ceiling) ---
+            val realTimeCover = PoaPublicHttp(inputs, repository, database, transactions, seal)
+            val realTimeServer = HttpServer.create().host("127.0.0.1").port(0)
+                .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(poaPublicRouter(realTimeCover)))).bindNow()
+            try {
+                val started = System.nanoTime()
+                val oversized = postCover(realTimeServer.port(), runId, validHeaders,
+                    ByteArray(POA_RETIREMENT_PADDED_BYTES + 1), uploadPauseMillis = 2_000)
+                check(oversized.statusCode() == 400 && oversized.body().size == POA_RETIREMENT_PADDED_BYTES)
+                check(Duration.ofNanos(System.nanoTime() - started).seconds >= 7)
+            } finally {
+                realTimeServer.disposeNow()
+            }
             val recordedDelays = CopyOnWriteArrayList<Duration>()
             val monotonicNanos = AtomicLong(1_000_000_000L)
             val timedHttp = PoaPublicHttp(
@@ -704,7 +725,7 @@ internal fun poaLifecycleHttpProof(
                 nanoTime = {
                     val c = overrunClockCalls.incrementAndGet()
                     // Advance past the ceiling after the scheduled delay completes.
-                    if (c <= 3L) 1_000_000_000L else 7_000_000_000L
+                    if (c <= 2L) 1_000_000_000L else 7_000_000_000L
                 },
                 delayScheduler = { Mono.just(0L) },
             )
@@ -823,13 +844,58 @@ internal fun poaLifecycleHttpProof(
             check(repository.poaInvalidCount(expiredId) == 30L)
 
             val (lockedId, lockedCommit) = prepareShortAssociation(validUntil.minusSeconds(1))
+            check(post("associations/commit", lockedCommit)["commit_digest"].isString)
+            val lockedRetire = JSON.createObjectNode().put("run_id", runId).put("generation_id", 101)
+                .set("references", lockedCommit["association"]["proof_of_age_status_references"])
+            val rejectedAllocationId = newAssociationId()
+            val rejectedAllocation = JSON.createObjectNode().put("run_id", runId).put("association_id", rejectedAllocationId)
+                .put("count", 30).put("valid_until", validUntil.epochSecond)
+            fun crossWithLock(lock: String, waitingQuery: String, request: () -> HttpResponse<ByteArray>) {
+                val hold = Mono.from(database.connectionFactory.create()).block()!!
+                val before = clock.instant()
+                try {
+                    Mono.from(hold.beginTransaction()).block()
+                    reactor.core.publisher.Flux.from(hold.createStatement(lock).execute())
+                        .flatMap { result -> result.map { _, _ -> true } }.single().block()
+                    val response = java.util.concurrent.CompletableFuture.supplyAsync(request)
+                    val waitUntil = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+                    while (database.sql(
+                            """SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock'
+                               AND query LIKE :query) AS waiting""",
+                        ).bind("query", waitingQuery).map { row, _ -> row.get("waiting", Boolean::class.javaObjectType)!! }
+                            .one().block() != true
+                    ) {
+                        check(System.nanoTime() < waitUntil) { "PoA mutation never reached its lock" }
+                        Thread.sleep(10)
+                    }
+                    clock.advanceSeconds(70)
+                    Mono.from(hold.commitTransaction()).block()
+                    val rejected = response.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    check(rejected.statusCode() == 503 && JSON.readTree(rejected.body())["error"].asString() == "TEARDOWN_SEALED")
+                } finally {
+                    clock.advanceMillis(Duration.between(clock.instant(), before).toMillis())
+                    Mono.from(hold.close()).block()
+                }
+            }
+            crossWithLock("SELECT pg_advisory_xact_lock(164884126, 201)", "%pg_advisory_xact_lock(164884126, 201)%") {
+                send("allocate", rejectedAllocation)
+            }
+            check(post("allocations/lookup", JSON.createObjectNode().put("run_id", runId)
+                .put("association_id", rejectedAllocationId))["valid_until"].isNull)
+            crossWithLock("SELECT association_id FROM poa_association WHERE association_id='$lockedId' FOR UPDATE",
+                "%poa_association WHERE association_id=%FOR UPDATE%") {
+                send("retire", lockedRetire)
+            }
+            check(repository.poaInvalidCount(lockedId) == 0L)
+            check(repository.outboxCount(lockedId, "POA_INTERNAL_RETIREMENT_INVALID") == 0L)
+            val (commitLockedId, commitLocked) = prepareShortAssociation(validUntil.minusSeconds(1))
             val connection = reactor.core.publisher.Mono.from(database.connectionFactory.create()).block()!!
             try {
                 Mono.from(connection.beginTransaction()).block()
                 reactor.core.publisher.Flux.from(connection.createStatement(
                     "SELECT association_id FROM poa_lifecycle_reservation WHERE association_id=$1 FOR UPDATE",
-                ).bind(0, lockedId).execute()).flatMap { result -> result.map { row, _ -> row.get(0)!! } }.single().block()
-                val trying = java.util.concurrent.CompletableFuture.supplyAsync { send("associations/commit", lockedCommit) }
+                ).bind(0, commitLockedId).execute()).flatMap { result -> result.map { row, _ -> row.get(0)!! } }.single().block()
+                val trying = java.util.concurrent.CompletableFuture.supplyAsync { send("associations/commit", commitLocked) }
                 val timeout = System.nanoTime() + Duration.ofSeconds(5).toNanos()
                 while (database.sql(
                         """SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock'
@@ -843,7 +909,7 @@ internal fun poaLifecycleHttpProof(
                 Mono.from(connection.commitTransaction()).block()
                 val rejected = trying.get(5, java.util.concurrent.TimeUnit.SECONDS)
                 check(rejected.statusCode() == 503 && JSON.readTree(rejected.body())["error"].asString() == "TEARDOWN_SEALED")
-                check(repository.loadAssociation(lockedId) == null && repository.outboxCount(lockedId, "ASSOCIATION_REGISTERED") == 0L)
+                check(repository.loadAssociation(commitLockedId) == null && repository.outboxCount(commitLockedId, "ASSOCIATION_REGISTERED") == 0L)
             } finally {
                 Mono.from(connection.close()).block()
             }

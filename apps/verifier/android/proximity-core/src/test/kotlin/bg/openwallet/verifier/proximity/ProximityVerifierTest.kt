@@ -1,5 +1,6 @@
 package bg.openwallet.verifier.proximity
 
+import bg.openwallet.androidwallet.testing.MdocTestPki
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.CoseSign1
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
@@ -393,14 +394,21 @@ class ProximityVerifierTest {
         }
     }
 
-    @Test fun rejectsIssuerAndDeviceSignedFalseAge() {
+    @Test fun rejectsInvalidIssuerAndDeviceSignedAgeClaims() {
+        for ((age, salt, digestId) in listOf(Triple(0xf4, 32, 0), Triple(0xf5, 16, 0), Triple(0xf5, 32, 1))) {
+            assertInvalidSignedAge(age, salt, digestId)
+        }
+    }
+
+    private fun assertInvalidSignedAge(age: Int, salt: Int, digestId: Int) {
         val now = java.time.Instant.now()
         val pki = bg.openwallet.androidwallet.testing.MdocTestPki.create(now)
         val device = p256KeyPair()
         val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
         val issuerSigned = bg.openwallet.androidwallet.testing.MdocTestIssuer.issuerSigned(
-            pki, AGE_DOCUMENT, AGE_DOCUMENT, listOf("age_over_18" to byteArrayOf(0xf4.toByte())),
+            pki, AGE_DOCUMENT, AGE_DOCUMENT, listOf("age_over_18" to byteArrayOf(age.toByte())),
             device.public as java.security.interfaces.ECPublicKey, now.minusSeconds(30), now.plusSeconds(60),
+            saltBytes = salt, firstDigestId = digestId,
         )
         val request = bg.openwallet.androidwallet.ParsedMdocDeviceRequest(
             docType = AGE_DOCUMENT, requestedElements = mapOf(AGE_DOCUMENT to listOf("age_over_18")),
@@ -531,7 +539,7 @@ class ProximityVerifierTest {
         val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
         val itemInner = CborEncoding.map(
             CborEncoding.text("digestID") to CborEncoding.integer(0L),
-            CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (it + 1).toByte() }),
+            CborEncoding.text("random") to CborEncoding.bytes(ByteArray(32) { (it + 1).toByte() }),
             CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_18"),
             CborEncoding.text("elementValue") to byteArrayOf(0xF5.toByte()),
         )
@@ -541,7 +549,7 @@ class ProximityVerifierTest {
         val extraItemTag24 = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
             CborEncoding.map(
                 CborEncoding.text("digestID") to CborEncoding.integer(1L),
-                CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (it + 33).toByte() }),
+                CborEncoding.text("random") to CborEncoding.bytes(ByteArray(32) { (it + 33).toByte() }),
                 CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_21"),
                 CborEncoding.text("elementValue") to byteArrayOf(0xF5.toByte()),
             ),
@@ -679,6 +687,17 @@ class ProximityVerifierTest {
                 deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate), items = listOf(itemTag24, extraItemTag24)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireStatusCheck = false,
+            )
+        }
+        val unrelatedFixtureRoot = MdocTestPki.create(now, dsEku = false, name = "Synthetic fixture IACA").iaca
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf, intermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(unrelatedFixtureRoot, rootPathLen1),
+                ekuExemptIacaRoots = listOf(unrelatedFixtureRoot),
                 verificationTime = now,
                 requireStatusCheck = false,
             )

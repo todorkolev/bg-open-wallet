@@ -47,6 +47,16 @@ class IssuerNonceTokens(
         signer,
     )
 
+    internal fun verifies(nonce: String, issuer: String): Boolean = runCatching {
+        val jws = Jose.decode(nonce)
+        Jose.exact(jws.header, setOf("alg", "typ"), FailureReason.INVALID_NONCE)
+        Jose.exact(jws.payload, setOf("iss", "jti", "iat", "exp"), FailureReason.INVALID_NONCE)
+        require(jws.header["alg"].asString() == "ES256" && jws.header["typ"].asString() == "bgow-issuer-nonce+jwt" &&
+            jws.payload["iss"].asString() == issuer && isB64(jws.payload["jti"].asString(), 16))
+        Jose.verify(jws, signer.public)
+        true
+    }.getOrDefault(false)
+
     internal fun register(nonce: String, now: Instant) {
         val endpoint = callback ?: return
         val timestamp = now.epochSecond.toString()

@@ -286,13 +286,14 @@ object MdocTestIssuer {
         validUntil: Instant,
         status: Pair<Long, String>? = null,
         corruptDigestOf: String? = null,
-        saltBytes: Int = if (docType == "eu.europa.ec.eudi.pid.1") 32 else 16,
+        firstDigestId: Int = 0,
+        saltBytes: Int = if (docType in setOf("eu.europa.ec.eudi.pid.1", "eu.europa.ec.av.1")) 32 else 16,
     ): ByteArray {
         val items = elements.mapIndexed { index, (name, value) ->
             tag24(
                 CborEncoding.bytes(
                     CborEncoding.map(
-                        CborEncoding.text("digestID") to CborEncoding.integer(index.toLong()),
+                        CborEncoding.text("digestID") to CborEncoding.integer((index + firstDigestId).toLong()),
                         CborEncoding.text("random") to CborEncoding.bytes(ByteArray(saltBytes) { (31 * index + it).toByte() }),
                         CborEncoding.text("elementIdentifier") to CborEncoding.text(name),
                         CborEncoding.text("elementValue") to value,
@@ -303,7 +304,7 @@ object MdocTestIssuer {
         val digests = items.mapIndexed { index, item ->
             val digest = MessageDigest.getInstance("SHA-256").digest(item)
             if (elements[index].first == corruptDigestOf) digest[0] = (digest[0].toInt() xor 0x01).toByte()
-            CborEncoding.integer(index.toLong()) to CborEncoding.bytes(digest)
+            CborEncoding.integer((index + firstDigestId).toLong()) to CborEncoding.bytes(digest)
         }
         val msoEntries = mutableListOf(
             CborEncoding.text("version") to CborEncoding.text("1.0"),

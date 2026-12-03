@@ -22,6 +22,7 @@ internal data class LiveSettings(
     val tlsRoot: String = "",
     /** Trusted ISO/IEC 18013-5 reader (RP access) roots, Base64 DER, one per line. Empty fails closed. */
     val readerRoots: String = "",
+    val pidStatusOrigin: URI = defaultPidStatusOrigin,
 ) {
     fun endpoints(policy: LiveTransportPolicy) = LiveService.entries.associateWith { service ->
         val value = bases.getValue(service).trim()

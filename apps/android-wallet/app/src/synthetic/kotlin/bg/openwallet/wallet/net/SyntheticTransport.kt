@@ -50,6 +50,8 @@ internal val syntheticMembershipTrust = CatalogueMembershipTrust { issuer, profi
     issuer == MEMBERSHIP_ORIGIN && profile == CATALOGUE_MEMBERSHIP_PROFILE && credentialType == CATALOGUE_MEMBERSHIP_TYPE
 }
 
+internal val defaultPidStatusOrigin = java.net.URI("https://status.bg-open-wallet.test")
+
 internal val defaultLiveBases = mapOf(
     LiveService.CATALOGUE to "https://catalogue.bg-open-wallet.test",
     LiveService.MEMBERSHIP to MEMBERSHIP_ORIGIN,

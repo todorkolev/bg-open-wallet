@@ -277,7 +277,6 @@ internal class PoaPublicHttp(
     }
 
     fun retirePriorGeneration(request: ServerRequest): Mono<ServerResponse> {
-        val routeStarted = nanoTime()
         return DataBufferUtils.join(request.exchange().request.body, POA_RETIREMENT_PADDED_BYTES)
             .timeout(Duration.ofSeconds(POA_RETIREMENT_BODY_READ_TIMEOUT_SECONDS))
             .map { buffer ->
@@ -329,9 +328,10 @@ internal class PoaPublicHttp(
                     }
             }
             .onErrorResume { failure ->
+                val bodyRejectedAt = nanoTime()
                 releasePadded(request, mapRetirementError(failure).onErrorResume(CoverTransportFailure::class.java) {
                     abortCoverExchange(request)
-                }, routeStarted)
+                }, bodyRejectedAt)
             }
     }
 

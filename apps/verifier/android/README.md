@@ -7,10 +7,15 @@ text file with one compact `statuslist+jwt` JWS per line. Each token's signed
 previous bundle only when every snapshot is fresh and validates under a
 configured IACA.
 
-To ship signed provisioning data in the APK, pass `-PbgowTrustAnchorsDir`
-with `lote-operator-anchors.base64`, `verifier-iaca-trust-list.jws`, and
-`status-lists.jws`. An operator-imported bundle takes precedence over the
-bundled file. During a check the verifier authenticates the selected snapshot
-against the IACA that authenticated the credential and applies the token's
-expiry and freshness limits. Replace snapshots before their freshness
-windows close.
+To package provisioning data, pass `-PbgowTrustAnchorsDir` with
+`lote-operator-anchors.base64`, `verifier-iaca-trust-list.jws`,
+`poa-verifier-trust.json`, `poa-document-signer-crl.b64`, and `status-lists.jws`.
+Produce the JSON from the verified release projection with its `profile_id`,
+`run_id` and `key_history`, the designated `status_issuer` origin, and the
+`status_roots` array of Base64 DER Token Status List CA certificates. Use the
+run's proof-of-age Document Signer CRL as Base64 DER.
+
+An operator-imported status bundle takes precedence over the bundled file.
+The verifier checks status snapshots under the dedicated status roots and
+validates each Document Signer under the document IACA and its CRL. The
+verification time must fall within the CRL and status snapshot validity windows.

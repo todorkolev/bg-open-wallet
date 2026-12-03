@@ -53,3 +53,10 @@ and no encrypted volume can attach. So the cluster is brought up in two steps:
 Any later platform component (for example a Gateway API implementation in `bgow-gateway`) needs
 its own NetworkPolicies **before** it is installed into a `strict` cluster. To roll back, set
 `platform_network_policies_installed = false` and apply.
+
+Run the `prometheus-node-exporter` DaemonSet in `monitoring` with `hostNetwork: false`
+and have Prometheus scrape its pod endpoints on TCP 9100. Disable direct kubelet
+and cAdvisor scrape targets on TCP 10250 for this layout. To enable them, place
+nodes in dedicated subnets that cannot allocate workload pod IPs, then scope the
+scrape policy to those node subnets. The default Terraform services subnets allocate
+addresses for both workers and pods.

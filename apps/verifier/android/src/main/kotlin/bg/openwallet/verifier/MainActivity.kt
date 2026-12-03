@@ -181,7 +181,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         session.provisionedReaderSigner = { trust.readerSigner() }
         session.trustedIacaSource = { trust.iacaRoots() }
-        val statusChecker = OfflineTokenStatusListChecker(trust::currentStatusBundle)
+        session.documentTrust = trust.poaTrust
+        val statusChecker = OfflineTokenStatusListChecker({ trust.poaTrust }, trust::currentStatusBundle)
         session.statusCheckerSource = { statusChecker }
         refreshSetup()
         check(applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP == 0)

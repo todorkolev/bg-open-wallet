@@ -35,10 +35,12 @@ class SignedSnapshotHeadVerifier(
     private val profileId: String,
     private val runId: String,
     signers: List<ProjectionSigner>,
+    private val genesis: PidSnapshotGenesis? = null,
 ) : SnapshotHeadVerifier {
     private val codecs = signers.filter { it.logicalKeyId == "pid-status-signer" }.map(::CompactJwsCodec)
 
     override fun verify(head: PairSnapshotHead) {
+        if (head.sequence == 0L) genesis?.verify(head)
         // With no pid-status-signer configured nothing can be verified: fail closed.
         val payload = codecs.firstNotNullOfOrNull { codec ->
             runCatching {
@@ -73,11 +75,17 @@ class PairSnapshotChain(
     @Synchronized fun size(): Long = allHeads().size.toLong()
     @Synchronized fun nextSequence(): Long = allHeads().size.toLong()
     @Synchronized fun finalHeadOrNull(): PairSnapshotHead? = finalHead?.copied()
+    @Synchronized fun genesisOrNull(): PairSnapshotHead? = heads.firstOrNull()?.copied()
+    @Synchronized fun ordinaryHeadOrNull(): PairSnapshotHead? = heads.lastOrNull()?.copied()
     @Synchronized fun currentOrNull(): PairSnapshotHead? = (finalHead ?: heads.lastOrNull())?.copied()
 
-    @Synchronized fun current(): PairSnapshotHead {
-        val head = finalHead ?: heads.lastOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID)
-        if (clock.instant() >= head.expiresAt || head.compact.bytes().size > 262_144) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+    @Synchronized fun current(): PairSnapshotHead = unexpired(finalHead ?: heads.lastOrNull())
+    @Synchronized internal fun currentOrdinary(): PairSnapshotHead = unexpired(heads.lastOrNull())
+
+    private fun unexpired(head: PairSnapshotHead?): PairSnapshotHead {
+        if (head == null || clock.instant() >= head.expiresAt || head.compact.bytes().size > 262_144) {
+            throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        }
         return head.copied()
     }
 
@@ -85,6 +93,7 @@ class PairSnapshotChain(
         if (finalHead != null) return false
         val actual = heads.lastOrNull()?.compact?.bytes()?.let(::sha256Hex)
         if (actual != expectedPriorDigest || next.sequence != heads.size.toLong() || next.previousDigest != (actual ?: "0".repeat(64))) return false
+        headVerifier.verify(next)
         if (!persistence.compareAndSwap(expectedPriorDigest, next)) {
             // Another replica won the publication race (or the write failed). Converge on the
             // durable winner immediately instead of serving a stale head and re-contending.

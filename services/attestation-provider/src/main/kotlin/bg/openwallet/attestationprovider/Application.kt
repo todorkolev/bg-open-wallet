@@ -322,7 +322,9 @@ private data class AppHeader(val name: String, val value: String)
 private data class AppRawRequest(val headers: List<AppHeader>, val body: ByteArray, val completedAtNanos: Long) {
     fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
 }
-private data class AppWireResponse(val status: Int, val headers: List<AppHeader>, val body: ByteArray, val timed: Boolean)
+private data class AppWireResponse(
+    val status: Int, val headers: List<AppHeader>, val body: ByteArray, val timed: Boolean, val grantJti: String? = null,
+)
 private class AppRequestWireFailure(
     val requestHeaders: List<AppHeader>,
     val path: String?,
@@ -940,7 +942,7 @@ private class AttestationH2Ingress(
             val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
             val result = service.credential(command, deadline)
-            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes)
+            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti)
         }
     } catch (failure: ProtocolFailure) {
         paddedError(failure.reason, if (nonce) CanonicalAttestationProfile.nonceResponseBytes else CanonicalAttestationProfile.credentialResponseBytes)
@@ -1003,7 +1005,7 @@ private class AttestationH2Ingress(
         false,
     )
 
-    private fun awaitResponseRelease(completedAt: Long): Long {
+    private fun awaitResponseRelease(completedAt: Long) {
         val minimum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMinimumMillis)
         val maximum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)
         var now = System.nanoTime()
@@ -1012,7 +1014,6 @@ private class AttestationH2Ingress(
             now = System.nanoTime()
         }
         if (now - completedAt > maximum) throw ReleaseDeadlineExceeded()
-        return now
     }
 
     private inner class FlowControl(
@@ -1060,11 +1061,25 @@ private class AttestationH2Ingress(
             requireExchangeTime(deadline)
             val headers = listOf(AppHeader(":status", response.status.toString())) + response.headers
             val headerBlock = encodeNeverIndexed(headers)
-            val releasedAt = if (response.timed) awaitResponseRelease(completedAt) else null
+            if (response.timed) awaitResponseRelease(completedAt)
+            val grantJti = response.grantJti
+            if (grantJti != null) {
+                service.writeBatchResponse(grantJti) { writeResponseFrames(response, headerBlock, completedAt) }
+            } else {
+                writeResponseFrames(response, headerBlock, completedAt)
+            }
+        }
+
+        private fun writeResponseFrames(response: AppWireResponse, headerBlock: ByteArray, completedAt: Long) {
             requireExchangeTime(deadline)
+            if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
+            val releasedAt = System.nanoTime()
+            if (response.timed && releasedAt - completedAt > TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
+                throw ReleaseDeadlineExceeded()
+            }
             writeFrame(output, 1, 4, APP_H2_STREAM, headerBlock)
             output.flush()
-            if (releasedAt != null) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
+            if (response.timed) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
             val bodySize = response.body.size
             if (bodySize == 0) writeFrame(output, 0, 1, APP_H2_STREAM, ByteArray(0))
             var offset = 0
@@ -1078,6 +1093,7 @@ private class AttestationH2Ingress(
                     }
                 }
                 requireExchangeTime(deadline)
+                if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, APP_H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

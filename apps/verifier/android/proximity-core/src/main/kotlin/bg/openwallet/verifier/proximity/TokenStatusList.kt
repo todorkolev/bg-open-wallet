@@ -118,14 +118,22 @@ class TokenStatusListVerifier(
     private val maxCacheLifetime: Duration = Duration.ofHours(24),
 ) {
     fun verify(token: ByteArray, expectedUri: String, now: Instant, issuingIaca: X509Certificate): VerifiedStatusList = try {
-        verifyStrict(token, expectedUri, now, issuingIaca)
+        verifyStrict(token, expectedUri, now, listOf(issuingIaca), null)
     } catch (error: StatusListRejected) {
         throw error
     } catch (error: Exception) {
         throw StatusListRejected("Status list token rejected: ${error.message}", error)
     }
 
-    private fun verifyStrict(token: ByteArray, expectedUri: String, now: Instant, issuingIaca: X509Certificate): VerifiedStatusList {
+    fun verifyPoa(token: ByteArray, expectedUri: String, now: Instant, trust: PoaVerifierTrust): VerifiedStatusList = try {
+        verifyStrict(token, expectedUri, now, trust.statusRoots, trust)
+    } catch (error: Exception) {
+        throw StatusListRejected("Proof-of-age status list rejected", error)
+    }
+
+    private fun verifyStrict(
+        token: ByteArray, expectedUri: String, now: Instant, roots: List<X509Certificate>, poa: PoaVerifierTrust?,
+    ): VerifiedStatusList {
         require(token.isNotEmpty() && token.size <= MAX_TOKEN_BYTES) { "token size out of bounds" }
         require(token.all { it in 0x21..0x7e }) { "token is not a compact JWS" }
         val text = String(token, Charsets.US_ASCII)
@@ -142,7 +150,7 @@ class TokenStatusListVerifier(
             val der = Base64.getDecoder().decode((entry as? JsonString)?.value ?: throw IllegalArgumentException("x5c entry"))
             X509Certificates.parse(der).also { require(it.encoded.contentEquals(der)) { "non-canonical x5c certificate" } }
         }
-        val signer = Iso18013DeviceResponseVerifier.validateSignerChain(chain, listOf(issuingIaca), now).first
+        val signer = Iso18013DeviceResponseVerifier.validateSignerChain(chain, roots, now).first
         val signingInput = (parts[0] + "." + parts[1]).toByteArray(Charsets.US_ASCII)
         val signature = url.decode(parts[2])
         require(signature.size == 64) { "ES256 signature must be 64 bytes" }
@@ -163,6 +171,18 @@ class TokenStatusListVerifier(
         val statusList = payload.values["status_list"].obj("status_list")
         val bits = statusList.long("bits")
         require(bits in setOf(1L, 2L, 4L, 8L)) { "status list bits must be 1, 2, 4 or 8" }
+        if (poa != null) {
+            require(header.values.keys == setOf("alg", "kid", "typ", "x5c") && signer.extendedKeyUsage == null)
+            require(chain.none { cert -> roots.any { it.encoded.contentEquals(cert.encoded) } })
+            require(payload.values.keys == setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id"))
+            require(payload.string("profile_id") == PoaVerifierTrust.PROFILE && payload.string("run_id") == poa.runId)
+            require(payload.string("iss") == poa.statusIssuer && expectedUri.matches(
+                Regex(Regex.escape("${poa.statusIssuer}/poa/v1/${poa.runId}/list-") + "[1-9][0-9]*"),
+            ))
+            require(statusList.values.keys == setOf("bits", "lst") && bits == 1L &&
+                ttl == Duration.ofSeconds(900) && exp == iat.plusSeconds(2_678_400))
+            poa.requireSigner(PoaVerifierTrust.STATUS_SIGNER, header.string("kid"), signer, iat)
+        }
         val lst = statusList.string("lst")
         require(BASE64URL.matches(lst)) { "status list lst must be base64url" }
         val evidence = TokenStatusListEvidence(

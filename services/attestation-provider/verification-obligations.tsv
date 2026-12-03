@@ -10,6 +10,8 @@ AC2_FORBIDDEN_ASSOCIATION_INPUTS	association-injection-rejection
 AC3_TRANSPORT_PADDING_HPACK_FRAMING_TIMING	transport-and-release-window
 AC3_UTC_REPLAY_INVALID_NONCE_RESTART	fixed-recovery-and-invalid-nonce
 AC3_ALL_30_RETIREMENT	all-30-retirement
+R19_DELIVERY_AWARE_BATCH_SWEEP	round19-delivery-aware-sweep
+R19_TEARDOWN_DURING_HTTP_COVER	round19-teardown-during-cover
 AC4_GENERIC_ROUTE_ABSENCE	generic-route-absence
 CTR026_DISTINCT_ACCESS_TOKEN_AND_GRANT	grant-access-token-and-dpop
 FAULT_EXACT_ACCEPTED_URI_BINDINGS	accepted-uri-bindings

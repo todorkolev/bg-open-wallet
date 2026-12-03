@@ -36,7 +36,7 @@ private data class Header(val name: String, val value: String)
 private data class RawRequest(val headers: List<Header>, val body: ByteArray, val completedAtNanos: Long) {
     fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
 }
-private data class WireResponse(val status: Int, val headers: List<Header>, val body: ByteArray, val timed: Boolean)
+private data class WireResponse(val status: Int, val headers: List<Header>, val body: ByteArray, val timed: Boolean, val grantJti: String? = null)
 private class RequestWireFailure(
     val requestHeaders: List<Header>, val path: String?, val completedAtNanos: Long, val genericRefusal: Boolean = false,
 ) : RuntimeException()
@@ -223,7 +223,7 @@ internal class CanonicalH2Server(
             val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
             val result = service.credential(command, deadline)
-            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes)
+            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti)
         }
     } catch (failure: ProtocolFailure) {
         error(failure.reason, if (nonce) CanonicalAttestationProfile.nonceResponseBytes else CanonicalAttestationProfile.credentialResponseBytes)
@@ -266,7 +266,7 @@ internal class CanonicalH2Server(
     private fun generic(status: Int): WireResponse = WireResponse(status, listOf(Header("content-type", "application/json"),
         Header("cache-control", "no-store")), Jcs.encode(JSON.createObjectNode().put("error", "not_found")), false)
 
-    private fun awaitResponseRelease(completedAt: Long): Long {
+    private fun awaitResponseRelease(completedAt: Long) {
         val minimum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMinimumMillis)
         val maximum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)
         var now = System.nanoTime()
@@ -275,7 +275,6 @@ internal class CanonicalH2Server(
             now = System.nanoTime()
         }
         if (now - completedAt > maximum) throw ReleaseDeadlineExceeded()
-        return now
     }
 
     /** One request per connection. Control frames can arrive during either DATA direction. */
@@ -322,13 +321,27 @@ internal class CanonicalH2Server(
 
         fun writeResponse(response: WireResponse, completedAt: Long) {
             requireExchangeTime(deadline)
+            if (response.timed) awaitResponseRelease(completedAt)
+            val grantJti = response.grantJti
+            if (grantJti != null) {
+                service.writeBatchResponse(grantJti) { writeResponseFrames(response, completedAt) }
+            } else {
+                writeResponseFrames(response, completedAt)
+            }
+        }
+
+        private fun writeResponseFrames(response: WireResponse, completedAt: Long) {
             val headers = listOf(Header(":status", response.status.toString())) + response.headers
             val headerBlock = encodeNeverIndexed(headers)
-            val releasedAt = if (response.timed) awaitResponseRelease(completedAt) else null
             requireExchangeTime(deadline)
+            if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
+            val releasedAt = System.nanoTime()
+            if (response.timed && releasedAt - completedAt > TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
+                throw ReleaseDeadlineExceeded()
+            }
             writeFrame(output, 1, 4, H2_STREAM, headerBlock)
             output.flush()
-            if (releasedAt != null) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
+            if (response.timed) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
             val bodySize = response.body.size
             if (bodySize == 0) writeFrame(output, 0, 1, H2_STREAM, ByteArray(0))
             var offset = 0
@@ -344,6 +357,7 @@ internal class CanonicalH2Server(
                     }
                 }
                 requireExchangeTime(deadline)
+                if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

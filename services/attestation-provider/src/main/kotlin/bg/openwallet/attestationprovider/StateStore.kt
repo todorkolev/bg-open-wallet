@@ -2,11 +2,15 @@ package bg.openwallet.attestationprovider
 
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -157,6 +161,8 @@ internal data class BatchRecord(
     var cutoverAt: Instant? = null,
     var retiredAt: Instant? = null,
     val priorGenerationId: Long? = null,
+    val deliveredAt: Instant? = null,
+    val deliveryTracked: Boolean = true,
 ) {
     fun copySafe(): BatchRecord = copy(credentials = credentials.map { ExactBytes(it.bytes()) }, response = ExactBytes(response.bytes()),
         association = association.copy(references = association.references.toList()))
@@ -171,6 +177,8 @@ internal fun BatchRecord.recoveryDeadline(): Instant = minOf(
     checkNotNull(committedAt).truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(120),
     grantExpiresAt, accessTokenExpiresAt, nonceExpiresAt, proofExpiresAt,
 )
+
+internal data class RetirementCandidate(val batch: BatchRecord, val unclaimed: Boolean)
 
 internal class AttestationStateStore(
     private val path: Path,
@@ -188,6 +196,8 @@ internal class AttestationStateStore(
     private val extendedTokenUses = linkedMapOf<String, Instant>()
     private val invalidNonceEpochs = linkedMapOf<String, Int>()
     private var lastGenerationId: Long = 0L
+    private data class StateVersion(val key: Any, val modifiedAt: FileTime, val size: Long)
+    private var loadedVersion: StateVersion? = null
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
@@ -200,15 +210,28 @@ internal class AttestationStateStore(
         }
     }
 
-    private fun <T> withLockedState(action: () -> T): T {
+    private fun stateVersion(): StateVersion? = try {
+        val attributes = Files.readAttributes(absolutePath, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        attributes.fileKey()?.takeIf { attributes.isRegularFile }?.let {
+            StateVersion(it, attributes.lastModifiedTime(), attributes.size())
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun <T> withLockedState(reuseLoaded: Boolean = false, action: () -> T): T {
         val jvmLock = LOCKS.computeIfAbsent(lockPath) { ReentrantLock() }
         jvmLock.lock()
         try {
             Files.createDirectories(lockPath.parent)
             FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { lockChannel ->
                 lockChannel.lock().use {
-                    reloadUnlocked()
-                    return action()
+                    val prior = loadedVersion
+                    loadedVersion = null
+                    if (!reuseLoaded || prior == null || stateVersion() != prior) reloadUnlocked()
+                    val result = action()
+                    loadedVersion = stateVersion()
+                    return result
                 }
             }
         } finally {
@@ -374,15 +397,26 @@ internal class AttestationStateStore(
         }.map(BatchRecord::copySafe)
     }
 
-    @Synchronized fun expiredUnclaimed(now: Instant): List<BatchRecord> = withLockedState {
-        batches.values.filter { record ->
-            record.phase == BatchPhase.COMMITTED && record.retiredAt == null &&
-                !now.isBefore(record.recoveryDeadline()) && isUnclaimed(record)
-        }.map(BatchRecord::copySafe)
+    @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = withLockedState(reuseLoaded = true) {
+        batches.values.mapNotNull { record ->
+            if (record.retiredAt != null) return@mapNotNull null
+            val unclaimed = when (record.phase) {
+                BatchPhase.PREPARED, BatchPhase.ASSOCIATED ->
+                    if (now >= record.grantExpiresAt) true else return@mapNotNull null
+                BatchPhase.COMMITTED -> when {
+                    record.cutoverAt?.plusSeconds(120)?.let { now >= it } == true -> false
+                    now >= record.recoveryDeadline() && isUnclaimed(record) -> true
+                    else -> return@mapNotNull null
+                }
+                BatchPhase.TERMINAL -> false
+            }
+            RetirementCandidate(record.copySafe(), unclaimed)
+        }
     }
 
     private fun isUnclaimed(record: BatchRecord): Boolean {
-        if (record.cutoverAt != null) return false
+        // Older committed rows did not record writes. Their delivery cannot be inferred from a missing field.
+        if (!record.deliveryTracked || record.deliveredAt != null || record.cutoverAt != null) return false
         // Confirming a predecessor's drain also confirms its already-committed successor cut over.
         val priorId = record.priorGenerationId ?: return true
         val committedAt = record.committedAt ?: return true
@@ -563,6 +597,21 @@ internal class AttestationStateStore(
         batches[jti] = replayed
     }
 
+    @Synchronized fun writeAndConfirmDelivery(jti: String, write: () -> Unit) = withLockedState(reuseLoaded = true) {
+        val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
+            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
+        // The atomic file version avoids decoding an unchanged archive in the response release window.
+        // Keep the durable state lock through the bounded write so another replica cannot retire it in flight.
+        write()
+        if (record.deliveredAt != null) return@withLockedState
+        val updated = record.copy(deliveredAt = clock.instant(), deliveryTracked = true)
+        val stagedBatches = LinkedHashMap(batches).apply { put(jti, updated) }
+        persistUnlocked(batchRowsMap = stagedBatches)
+        batches[jti] = updated
+    }
+
     @Synchronized fun cutover(generationId: Long, now: Instant) = withLockedState {
         val record = batches.values.singleOrNull { it.generationId == generationId && it.phase == BatchPhase.COMMITTED }
             ?: throw ProtocolFailure(FailureReason.CONFLICT)
@@ -718,7 +767,8 @@ internal class AttestationStateStore(
                     response, phase,
                     text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
                     replayed, time(row, "cutover_at"), time(row, "retired_at"),
-                    row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue())
+                    row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue(), time(row, "delivered_at"),
+                    deliveryTracked = phase != BatchPhase.COMMITTED || row.has("delivered_at"))
                 loadedBatches[record.grantJti] = record
             }
         }
@@ -811,6 +861,7 @@ internal class AttestationStateStore(
                 .put("retirement_receipt", record.retirementReceipt).put("status_evidence_digest", record.statusEvidenceDigest)
                 .put("wia_digest", record.wiaDigest).set("association", association)
                 .set("credentials", JSON.createArrayNode().also { a -> record.credentials.forEach { a.add(B64.encodeToString(it.bytes())) } })
+            if (record.deliveryTracked) batchNode.putCeilingInstant("delivered_at", record.deliveredAt)
             record.priorGenerationId?.let { batchNode.put("prior_generation_id", it) }
             batchRows.add(batchNode)
         }

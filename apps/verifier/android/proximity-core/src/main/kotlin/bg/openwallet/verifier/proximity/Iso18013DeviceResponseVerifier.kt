@@ -5,6 +5,7 @@ import bg.openwallet.androidwallet.DisclosureMinimizer
 import bg.openwallet.androidwallet.EcdsaP1363
 import bg.openwallet.androidwallet.X509Certificates
 import java.math.BigInteger
+import java.net.URI
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -126,6 +127,9 @@ object Iso18013DeviceResponseVerifier {
         requireStatusCheck: Boolean = true,
         statusExemptIacaRoots: List<X509Certificate> = emptyList(),
         expectedDocType: String = DisclosureMinimizer.AGE_DOCUMENT_TYPE,
+        ekuExemptIacaRoots: List<X509Certificate> = emptyList(),
+        documentTrust: PoaVerifierTrust? = null,
+        requireDocumentTrust: Boolean = false,
     ): VerifiedAgeDeviceResponse {
         require(expectedDocType == DisclosureMinimizer.AGE_DOCUMENT_TYPE) { "Unsupported age-check docType" }
         if (trustedIacaRoots.isEmpty()) throw IacaTrustUnconfigured()
@@ -152,6 +156,9 @@ object Iso18013DeviceResponseVerifier {
             eReaderPrivateKey = eReaderPrivateKey,
             allowDeviceMac = allowDeviceMac,
             requireDsEku = requireDsEku,
+            ekuExemptIacaRoots = ekuExemptIacaRoots,
+            documentTrust = documentTrust,
+            requireDocumentTrust = requireDocumentTrust,
             statusChecker = statusChecker,
             requireStatusCheck = requireStatusCheck,
             statusExemptIacaRoots = statusExemptIacaRoots,
@@ -167,6 +174,9 @@ object Iso18013DeviceResponseVerifier {
         eReaderPrivateKey: PrivateKey?,
         allowDeviceMac: Boolean,
         requireDsEku: Boolean,
+        ekuExemptIacaRoots: List<X509Certificate>,
+        documentTrust: PoaVerifierTrust?,
+        requireDocumentTrust: Boolean,
         statusChecker: CredentialStatusChecker?,
         requireStatusCheck: Boolean,
         statusExemptIacaRoots: List<X509Certificate>,
@@ -181,10 +191,17 @@ object Iso18013DeviceResponseVerifier {
 
         val issuerSigned = StrictCborReader(issuerSignedBytes).readStringMap()
         val issuerAuthBytes = requireNotNull(issuerSigned["issuerAuth"]) { "IssuerSigned missing issuerAuth" }
-        val (msoBytes, matchedRoot) = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now, requireDsEku)
+        val (msoBytes, matchedRoot, signer) = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now, requireDsEku, ekuExemptIacaRoots)
         val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now)
-        val statusExempt = !requireStatusCheck ||
-            statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
+        val fixtureRoot = statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
+        if (!fixtureRoot && (requireDocumentTrust || documentTrust != null)) {
+            val trust = documentTrust ?: throw CredentialStatusUnknown("Document signer trust is unavailable")
+            val status = parsedMso.status ?: throw CredentialStatusUnknown("MSO carries no status reference")
+            val uri = URI.create(status.uri)
+            require(uri.scheme == "https" && uri.path.matches(Regex("/poa/v1/${trust.runId}/list-[1-9][0-9]*")))
+            trust.requireDocumentSigner(signer, matchedRoot, parsedMso.signedAt, now)
+        }
+        val statusExempt = !requireStatusCheck || fixtureRoot
         if (!statusExempt || (statusChecker != null && parsedMso.status != null)) {
             val checker = statusChecker ?: throw CredentialStatusUnknown("No credential status checker is configured")
             val reference = parsedMso.status ?: throw CredentialStatusUnknown("MSO carries no status reference")
@@ -215,7 +232,8 @@ object Iso18013DeviceResponseVerifier {
         trustedIacaRoots: List<X509Certificate>,
         now: Instant,
         requireDsEku: Boolean,
-    ): Pair<ByteArray, X509Certificate> {
+        ekuExemptIacaRoots: List<X509Certificate>,
+    ): Triple<ByteArray, X509Certificate, X509Certificate> {
         val reader = StrictCborReader(issuerAuthBytes)
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
@@ -236,7 +254,8 @@ object Iso18013DeviceResponseVerifier {
 
         val (signerCert, matchedRoot) = validateSignerChain(certChain, trustedIacaRoots, now)
         val dsEku = signerCert.extendedKeyUsage
-        if (dsEku != null || requireDsEku) {
+        val ekuExempt = ekuExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
+        if (dsEku != null || (requireDsEku && !ekuExempt)) {
             require(dsEku?.contains(DS_EKU_OID) == true) { "Document Signer certificate lacks the mdoc DS EKU" }
         }
 
@@ -249,7 +268,7 @@ object Iso18013DeviceResponseVerifier {
         require(EcdsaP1363.verify(signerCert.publicKey, sigStructure, signature)) {
             "IssuerAuth COSE_Sign1 signature verification failed"
         }
-        return payload to matchedRoot
+        return Triple(payload, matchedRoot, signerCert)
     }
 
     private fun parseX5Chain(encoded: ByteArray): List<X509Certificate> {
@@ -344,6 +363,7 @@ object Iso18013DeviceResponseVerifier {
         val valueDigests: Map<String, Map<Int, ByteArray>>,
         val devicePublicKey: PublicKey,
         val status: MsoStatusReference?,
+        val signedAt: Instant,
     )
 
     private fun parseAndValidateMso(
@@ -402,7 +422,7 @@ object Iso18013DeviceResponseVerifier {
             MsoStatusReference(idx.toLong(), uri)
         }
 
-        return ParsedMso(valueDigests = parsedDigests, devicePublicKey = devicePublicKey, status = status)
+        return ParsedMso(valueDigests = parsedDigests, devicePublicKey = devicePublicKey, status = status, signedAt = signed)
     }
 
     private fun verifyIssuerSignedItemsAndExtractAge(
@@ -429,7 +449,7 @@ object Iso18013DeviceResponseVerifier {
                 val itemMap = StrictCborReader(innerItemBytes).readStringMap()
                 val digestId = StrictCborReader(requireNotNull(itemMap["digestID"]) { "Item missing digestID" }).onlyInt()
                 val random = StrictCborReader(requireNotNull(itemMap["random"]) { "Item missing random" }).onlyBytes()
-                require(random.size >= 16) { "IssuerSignedItem random salt too short" }
+                require(random.size == 32 && digestId == 0) { "Invalid proof-of-age salt or digestID" }
                 val identifier = StrictCborReader(
                     requireNotNull(itemMap["elementIdentifier"]) { "Item missing elementIdentifier" },
                 ).onlyText()

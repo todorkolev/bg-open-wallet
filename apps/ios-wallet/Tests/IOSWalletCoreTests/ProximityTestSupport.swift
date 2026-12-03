@@ -234,13 +234,14 @@ struct TestMdocIssuer {
         validUntil: Date = Date().addingTimeInterval(86_400),
         status: (index: Int64, uri: String)? = nil,
         tamperElement: Bool = false,
-        saltBytes: Int? = nil
+        saltBytes: Int? = nil,
+        firstDigestID: Int = 0
     ) throws -> Data {
         let namespace = namespace ?? docType
-        let saltBytes = saltBytes ?? (docType == MdocIssuerSignedVerifier.pidDocType ? 32 : 16)
+        let saltBytes = saltBytes ?? ([MdocIssuerSignedVerifier.pidDocType, MdocIssuerSignedVerifier.ageDocType].contains(docType) ? 32 : 16)
         func item(_ index: Int, _ element: (String, Data)) -> Data {
             testTag24(CborEncoding.map([
-                (CborEncoding.text("digestID"), CborEncoding.integer(Int64(index))),
+                (CborEncoding.text("digestID"), CborEncoding.integer(Int64(index + firstDigestID))),
                 (CborEncoding.text("random"), CborEncoding.bytes(Data(repeating: UInt8(index + 1), count: saltBytes))),
                 (CborEncoding.text("elementIdentifier"), CborEncoding.text(element.0)),
                 (CborEncoding.text("elementValue"), element.1),
@@ -248,7 +249,7 @@ struct TestMdocIssuer {
         }
         let items = elements.enumerated().map { item($0.offset, $0.element) }
         let digests = try CborEncoding.map(items.enumerated().map {
-            (CborEncoding.integer(Int64($0.offset)), CborEncoding.bytes(try WalletCrypto.sha256($0.element)))
+            (CborEncoding.integer(Int64($0.offset + firstDigestID)), CborEncoding.bytes(try WalletCrypto.sha256($0.element)))
         })
         var msoFields: [(Data, Data)] = [
             (CborEncoding.text("version"), CborEncoding.text("1.0")),

@@ -243,7 +243,7 @@ class FinalJwsDigestTemplate(protectedHeader: ByteArray, payloadFragments: List<
         fragments.forEachIndexed { index, fragment ->
             if (index > 0) {
                 val digest = compactJwsDigests[index - 1]
-                require(digest.matches(Regex("[0-9a-f]{64}")))
+                require(digest.matches(sha256Hex))
                 payload.write(digest.toByteArray(Charsets.US_ASCII))
             }
             payload.write(fragment)
@@ -255,12 +255,21 @@ class FinalJwsDigestTemplate(protectedHeader: ByteArray, payloadFragments: List<
 
     internal fun validFor(count: Int): Boolean =
         header.isNotEmpty() && fragments.size == count + 1 &&
-            header.size.toLong() + fragments.sumOf { it.size.toLong() } + count * 64L <= MAX_FINAL_PAYLOAD_BYTES * 3L / 4L - 4
+            header.size.toLong() + fragments.sumOf { it.size.toLong() } + count * 64L <= MAX_FINAL_HEAD_BYTES * 3L / 4L - 4
+
+    private companion object {
+        val sha256Hex = Regex("[0-9a-f]{64}")
+    }
 }
 
-const val MAX_FINAL_STATUS_LISTS = 512
+// Each list holds 9,216 assignments before rollover. A final head can reference all four domains' lists.
+const val MAX_FINAL_STATUS_LISTS = 4_096
 internal const val MAX_FINAL_PAYLOAD_BYTES = 1_000_000
-internal const val MAX_FINAL_SET_BYTES = 16 * 1024 * 1024
+internal const val MAX_FINAL_HEAD_BYTES = 4 * 1024 * 1024
+internal const val MAX_FINAL_SET_BYTES = 64 * 1024 * 1024
+
+internal fun finalPayloadLimit(domain: String): Int =
+    if (domain == "trust") MAX_FINAL_HEAD_BYTES else MAX_FINAL_PAYLOAD_BYTES
 
 /** These management calls exist only on the normal SPIFFE-authenticated broker endpoint. */
 interface TemporalRunOperations {

@@ -133,6 +133,11 @@ object ProductionStatusRuntime {
         return StatusRuntimeInputs(
             profileId, runId, runStart, plannedTeardown, listOfNotNull(pidSigner, wiaSigner, kaSigner), authority,
             R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock, poaSigner, issuer,
+            pidSnapshotGenesis = PidSnapshotGenesis(
+                bootstrap.pidSnapshotGenesisDigest, runStart,
+                environment["BGOW_STATUS_PID_SNAPSHOT_GENESIS_PATH"]?.trim()?.takeIf(String::isNotBlank)?.let(Path::of),
+            ),
+            finalTrustCommitted = projectionFeed::finalPidCommitted,
             finalCoverage = {
                 val horizon = plannedTeardown.plus(Duration.ofDays(31))
                 listOfNotNull(pidSigner, wiaSigner, kaSigner, poaSigner).associate { signer ->

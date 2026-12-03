@@ -1532,19 +1532,23 @@ internal object DisabledCapabilitiesOracle {
             "6a6bc3c7a39cdb58676d1993b863f972b593bfe7bdd48eb73834726a6e692f38"
     }
 
-    private val groovyQuotedMember = Regex("\\.\\s*(\"\"\"|'''|[\"'])([ \\t]*)\\1")
+    private val groovyQuotedMember = Regex("\\.\\s*(?:(\"\"\"|''')([ \\t\\r\\n]*)\\1|([\"'])([ \\t]*)\\3)")
     private val groovyBareMember = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
+    private val groovyLineContinuation = Regex("""\\\r?\n""")
 
     private fun revealGroovyQuotedMembers(stripped: String, masked: String): String {
         val result = StringBuilder(masked)
         for (match in groovyQuotedMember.findAll(masked)) {
-            val nameRange = requireNotNull(match.groups[2]).range
-            val quoteLength = match.groupValues[1].length
-            val name = stripped.substring(nameRange)
+            val tripleQuoted = match.groups[1] != null
+            val nameRange = requireNotNull(match.groups[if (tripleQuoted) 2 else 4]).range
+            val quoteLength = if (tripleQuoted) 3 else 1
+            val rawName = stripped.substring(nameRange)
+            val name = if (tripleQuoted) groovyLineContinuation.replace(rawName, "") else rawName
             if (groovyBareMember.matches(name)) {
                 val spacing = " ".repeat(quoteLength)
                 result.replace(nameRange.first - quoteLength, nameRange.first, spacing)
-                result.replace(nameRange.first, nameRange.last + 1, name)
+                // Keep offsets aligned with the stripped source for subsequent argument parsing.
+                result.replace(nameRange.first, nameRange.last + 1, name.padEnd(rawName.length))
                 result.replace(nameRange.last + 1, nameRange.last + 1 + quoteLength, spacing)
             }
         }
@@ -1857,7 +1861,7 @@ internal object DisabledCapabilitiesOracle {
 
     private val swiftDeclarationPattern = Regex(
         "\\b((?:class|static)\\s+(?:func|let|var)|enum|struct|class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|" +
-            "actor|protocol|func|typealias|let|var)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
+            "actor|protocol|func|typealias|let|var)\\s+(?=(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*|\\())",
     )
 
     private fun skipBalanced(text: String, start: Int, open: Char, close: Char): Int? {
@@ -1914,9 +1918,10 @@ internal object DisabledCapabilitiesOracle {
                 i = skipWhitespace(text, skipBalanced(text, i, '[', ']') ?: return null)
                 continue
             }
-            i = readDeclarationIdentifier(text, i)?.second ?: return null
+            i = skipWhitespace(text, readDeclarationIdentifier(text, i)?.second ?: return null)
             while (text.getOrNull(i) == '.') {
-                i = readDeclarationIdentifier(text, i + 1)?.second ?: return null
+                val segment = readDeclarationIdentifier(text, skipWhitespace(text, i + 1)) ?: return null
+                i = skipWhitespace(text, segment.second)
             }
             if (text.getOrNull(i) == '<') {
                 i = skipBalanced(text, i, '<', '>') ?: return null
@@ -2033,21 +2038,46 @@ internal object DisabledCapabilitiesOracle {
         return text.substring(i + 1, end) in setOf("if", "guard", "while", "case", "for")
     }
 
+    private fun readSwiftBindingPattern(text: String, start: Int): Pair<List<String>, Int>? {
+        if (text.getOrNull(start) != '(') {
+            val (name, end) = readDeclarationIdentifier(text, start) ?: return null
+            return listOfNotNull(name.takeUnless { it == "_" }) to end
+        }
+
+        val names = mutableListOf<String>()
+        var i = skipWhitespace(text, start + 1)
+        while (true) {
+            val (elementNames, end) = readSwiftBindingPattern(text, i) ?: return null
+            names += elementNames
+            i = skipWhitespace(text, end)
+            when (text.getOrNull(i)) {
+                ')' -> return names to i + 1
+                ',' -> i = skipWhitespace(text, i + 1)
+                else -> return null
+            }
+        }
+    }
+
     private fun extractSwiftDeclarations(path: String, masked: String): List<String> = buildList {
         for (match in swiftDeclarationPattern.findAll(masked)) {
             val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
-            add("$path:$kind:${match.groupValues[2].trim('`')}")
-            if (kind.substringAfterLast(' ') !in setOf("let", "var") ||
-                isSwiftConditionalBinding(masked, match.range.first)
-            ) continue
-            var end = match.range.last + 1
+            val first = requireNotNull(match.groups[2])
+            if (kind.substringAfterLast(' ') !in setOf("let", "var")) {
+                if (first.value != "(") add("$path:$kind:${first.value.trim('`')}")
+                continue
+            }
+            val (names, firstEnd) = readSwiftBindingPattern(masked, first.range.first) ?: continue
+            names.forEach { add("$path:$kind:$it") }
+            if (isSwiftConditionalBinding(masked, match.range.first)) continue
+
+            var end = firstEnd
             while (true) {
                 val start = nextSwiftBinding(masked, end) ?: break
-                val (name, nameEnd) = readDeclarationIdentifier(masked, start) ?: break
-                val separator = masked.getOrNull(skipWhitespace(masked, nameEnd))
+                val (bindingNames, bindingEnd) = readSwiftBindingPattern(masked, start) ?: break
+                val separator = masked.getOrNull(skipWhitespace(masked, bindingEnd))
                 if (separator !in listOf(':', '=', ',')) break
-                add("$path:$kind:$name")
-                end = nameEnd
+                bindingNames.forEach { add("$path:$kind:$it") }
+                end = bindingEnd
             }
         }
     }
@@ -2088,9 +2118,9 @@ internal object DisabledCapabilitiesOracle {
     }
 
     private val coordinateFields = listOf("group", "name", "file")
-    private val singleRegexCharacter = Regex("""\[([a-zA-Z0-9])\]""")
-    private val literalRegexGroup = Regex("""\((?:\?:)?([a-zA-Z0-9_.-]+)\)""")
-
+    private val coordinateProbeText = Regex("""[A-Za-z0-9_.-]+""")
+    private val literalProbeClass = Regex("""\[([a-zA-Z0-9])[a-zA-Z0-9]*\]""")
+    private val literalProbeGroup = Regex("""\((?:\?:)?([a-zA-Z0-9_.-]+)\)""")
     private fun hasDisabledCoordinate(attributes: Map<String, String>): Boolean =
         disabledCoordinate.containsMatchIn(coordinateFields.joinToString(":") { attributes.getValue(it) })
 
@@ -2100,28 +2130,30 @@ internal object DisabledCapabilitiesOracle {
                 require(value.length <= 512) { "regex exceeds the pattern length limit" }
                 Regex(value)
             }
-            val simplified = attributes.mapValues { (_, value) ->
-                val singleCharacters = singleRegexCharacter.replace(value, "$1")
-                literalRegexGroup.replace(singleCharacters, "$1")
-            }
-            if (hasDisabledCoordinate(attributes) || hasDisabledCoordinate(simplified)) return true
-
-            val names = disabledCoordinateTokens.flatMap { token ->
-                listOf(token, "adp-$token", "eidas-$token", "$token-client", "$token-adapter",
-                    "$token-provider", "$token-runtime", "vendor-$token-provider")
-            } + "qualified-signature"
+            val prefixes = listOf("", "adp-", "eidas-", "vendor-", "custom-", "my-")
+            val suffixes = listOf("", "-client", "-adapter", "-provider", "-runtime", "-sdk")
+            fun caseVariants(word: String) = listOf(word, word.uppercase(), word.replaceFirstChar { it.uppercaseChar() })
+            val names = (disabledCoordinateTokens + "qualified-signature").flatMap(::caseVariants).flatMap { token ->
+                prefixes.flatMap { prefix -> suffixes.map { suffix -> "$prefix$token$suffix" } }
+            }.flatMap(::caseVariants).distinct()
             val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it", "com.vendor.$it") }
             val files = names.flatMap { name ->
                 listOf(name, "$name.jar", "$name-1.0.jar", "$name-1.0.0.jar", "$name-1.0.pom")
             }
-            return patterns["group"]?.let { pattern ->
-                val candidates = if ("name" in patterns || "file" in patterns) groups else groups + "bg.openwallet"
-                candidates.any { pattern.matches(VerificationRegexProbe(it)) }
-            } == true || patterns["name"]?.let { pattern ->
-                names.any { pattern.matches(VerificationRegexProbe(it)) }
-            } == true || patterns["file"]?.let { pattern ->
-                files.any { pattern.matches(VerificationRegexProbe(it)) }
-            } == true
+            val probes = mapOf(
+                "group" to if ("name" in patterns || "file" in patterns) groups else groups + "bg.openwallet",
+                "name" to names,
+                "file" to files,
+            )
+            return probes.any { (field, candidates) ->
+                val pattern = patterns[field] ?: return@any false
+                // Preserve witnesses for explicit coordinates with unfamiliar prefixes or suffixes.
+                val literal = literalProbeGroup.replace(literalProbeClass.replace(pattern.pattern, "$1"), "$1")
+                    .removePrefix("^").removeSuffix("$")
+                val literalMatch = coordinateProbeText.matches(literal) &&
+                    disabledCoordinate.containsMatchIn(literal) && pattern.matches(VerificationRegexProbe(literal))
+                literalMatch || candidates.any { pattern.matches(VerificationRegexProbe(it)) }
+            }
         } catch (error: IllegalArgumentException) {
             throw ProofFailure("VERIFICATION_METADATA_REGEX_INVALID rule=$record error=${error.message}")
         } catch (_: StackOverflowError) {

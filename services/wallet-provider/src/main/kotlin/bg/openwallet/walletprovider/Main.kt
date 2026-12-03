@@ -135,6 +135,18 @@ internal fun Application.walletProviderMainApplication(
     notificationPollInterval: Duration = Duration.ofSeconds(1),
     trustedProxyCidrs: List<String> = emptyList(),
 ) {
+    val recoveryCleanup = Executors.newSingleThreadScheduledExecutor { operation ->
+        Thread(operation, "wallet-provider-recovery-cleanup").apply { isDaemon = true }
+    }
+    recoveryCleanup.scheduleWithFixedDelay({
+        try {
+            if (service.purgeAttestationRecoveryAtTeardown()) recoveryCleanup.shutdown()
+        } catch (failure: Exception) {
+            System.getLogger("wallet-provider-recovery-cleanup")
+                .log(System.Logger.Level.WARNING, "Attestation recovery cleanup failed", failure)
+        }
+    }, 0, 1, TimeUnit.SECONDS)
+    monitor.subscribe(ApplicationStopping) { recoveryCleanup.shutdownNow() }
     walletProviderApi(
         service,
         lifecycle,

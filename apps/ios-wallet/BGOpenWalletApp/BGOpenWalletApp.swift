@@ -173,7 +173,8 @@ struct BGOpenWalletApp: App {
                 sessionKeys: sessionKeys,
                 credentialAuthorizer: LiveWalletCredentialAuthorizer(
                     keys: SecureEnclaveOperationFacade.credentialKeys,
-                    runID: info("BGOWLiveRunID") ?? "", domains: domains),
+                    runID: info("BGOWLiveRunID") ?? "", domains: domains, oauthStorage: storage,
+                    requiresHolderHardware: !walletAllowsDemoMode),
                 credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
                 pidBatchPool: pidPool,
                 issuerTrustRoots: issuerRoots,

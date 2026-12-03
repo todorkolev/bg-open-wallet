@@ -89,6 +89,10 @@ internal class WalletGatewayFactory(
         val resolvedWalletKeys = physicalWalletKeys ?: scope?.let(walletKeys::scoped) ?: walletKeys
         val resolvedActivationStore = activationStore ?: activationStoreForScope(scope)
         val credentialKeys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys(application, prompt)
+        val pidOAuth = bg.openwallet.wallet.net.PidOAuthJournal {
+            EncryptedWalletStorage.android(application,
+                "live-pid-oauth-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}", "bgow.wallet.pid-oauth.v1")
+        }
         return LiveWalletHttpGateway(
             settings, ProductionTransport, resolvedCheckpoints,
             physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
@@ -96,7 +100,8 @@ internal class WalletGatewayFactory(
             fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
             fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
             activationStore = resolvedActivationStore,
-            credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport),
+            credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport,
+                pidOAuth = pidOAuth),
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
             pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),

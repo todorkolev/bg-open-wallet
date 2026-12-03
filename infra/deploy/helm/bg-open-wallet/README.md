@@ -220,6 +220,8 @@ Migration path:
    by default `bgow-gateway/bgow-gateway`, section `https`.
 2. Point `global.networkPolicy.ingressControllerNamespace` and
    `global.networkPolicy.ingressControllerPodSelector` at the gateway's proxy pods.
+   Give those pods egress to the workload namespace on the TCP ports in
+   `global.networkPolicy.ingressAllowedPorts`.
 3. Set `global.ingress.gatewayApi.enabled: true`. The chart then renders
    `gateway.networking.k8s.io/v1` HTTPRoutes (with HSTS and security headers) instead of
    Ingress objects.

@@ -1,5 +1,19 @@
 package bg.openwallet.pidprovider
 
+import bg.openwallet.walletprovider.Bootstrap
+import bg.openwallet.walletprovider.DeviceEvidenceVerifier
+import bg.openwallet.walletprovider.InMemoryWalletRepository
+import bg.openwallet.walletprovider.IssuanceKind
+import bg.openwallet.walletprovider.KeyOperations
+import bg.openwallet.walletprovider.P256PublicJwk
+import bg.openwallet.walletprovider.SecureValues
+import bg.openwallet.walletprovider.SignerBinding
+import bg.openwallet.walletprovider.UnitRecord
+import bg.openwallet.walletprovider.UnitState
+import bg.openwallet.walletprovider.WalletProviderConfig
+import bg.openwallet.walletprovider.WalletProviderService
+import bg.openwallet.walletprovider.WebAuthnCredential
+import bg.openwallet.walletprovider.WebAuthnVerifier
 import bg.openwallet.adapters.identitymatching.CountryPairFixture
 import bg.openwallet.adapters.identitymatching.GeneratedCountryPairSource
 import bg.openwallet.adapters.identitymatching.MATCHING_COUNTRY_PAIR
@@ -283,7 +297,7 @@ internal object BaselineOracle {
     }
 }
 
-private class MutableClock(private var value: Instant) : Clock() {
+private class MutableClock(@Volatile private var value: Instant) : Clock() {
     override fun getZone(): ZoneId = ZoneOffset.UTC
     override fun withZone(zone: ZoneId): Clock = this
     override fun instant(): Instant = value
@@ -427,6 +441,7 @@ private class Fixture(
     pidSourceOverride: ((Clock) -> CanonicalPidSource)? = null,
     private val epochTerminalizationKey: KeyPair? = null,
     private val issuerNonceTokens: IssuerNonceTokens? = null,
+    private val minimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -540,6 +555,7 @@ private class Fixture(
             issuerNonceTokens = issuerNonceTokens,
             publicOrigin = configuredPidPublicOrigin(environment),
             standaloneMobileEnabled = standaloneMobilePidEnabled(environment, extendedScopes, issuerNonceTokens),
+            minimumKeyAssurance = minimumKeyAssurance,
         )
 
     val service = if (deployedComposition) configuredService() else newService(runtimeEnvironment)
@@ -556,6 +572,7 @@ private class Fixture(
         standardOrderedWiaHeader: Boolean = false,
         wiaSigner: AttestationCertFixture = walletCertificates,
         wiaStatusIndex: Int = 7,
+        canonicalBrowserConsent: Boolean = false,
     ): Flow {
         val wiaKey = ecKey()
         val ordinary = ecKey()
@@ -571,6 +588,7 @@ private class Fixture(
             canonicalScopes(), codeChallenge = oracleSha256B64(verifier), stateValue = state,
         )) { response ->
             check(response.statusCode() == 201 && response.headers().firstValue("Cache-Control").orElse(null) == "no-store")
+            check(response.headers().firstValue("Pragma").orElse(null) == "no-cache")
         }
         predecessors[par.issuanceId] = predecessor
         reissuanceKinds[par.issuanceId] = reissuanceKind
@@ -580,7 +598,9 @@ private class Fixture(
         expectedWiaDigests.getOrPut(par.issuanceId, ::mutableSetOf).add(oracleSha256Hex(wia.toByteArray(StandardCharsets.US_ASCII)))
         val consent = consentDecision(par.requestUri, jwk(ordinary).thumbprint(), jwk(poa).thumbprint(),
             oracleSha256Hex(poaParProof.toByteArray(StandardCharsets.US_ASCII)))
-        val authorized = http.authorize(runId, par.requestUri, BaselineOracle.clientId, consent)
+        val authorized = if (canonicalBrowserConsent) {
+            http.authorizeBrowserConsent(runId, par.requestUri, BaselineOracle.clientId)
+        } else http.authorize(runId, par.requestUri, BaselineOracle.clientId, consent)
         val tokenEndpoint = service.oauthEndpoint(runId, "token")
         val token = http.token(TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
             dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = poaDpop(poa, ordinary, tokenEndpoint)))
@@ -796,10 +816,10 @@ private class Fixture(
     fun credentialProof(
         target: KeyPair, nonce: String, proofKey: KeyPair = target, extraHeader: Boolean = false,
         extraBody: Boolean = false, boundRun: String = runId,
-        signer: AttestationCertFixture = kaCertificates, statusIndex: Int = 11,
+        signer: AttestationCertFixture = kaCertificates, statusIndex: Int = 11, externalKa: String? = null,
     ): String {
         val targetJwk = jwk(target)
-        val ka = Jose.sign(
+        val ka = externalKa ?: Jose.sign(
             JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
                 .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signer.leaf.encoded))),
             JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().add(targetJwk.canonicalNode()))
@@ -3858,6 +3878,126 @@ private fun testPoaPositiveGrantRevocation() {
     }
 }
 
+private fun testRound19PoaPaddedFailuresAndTeardown() {
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val teardown = now.plus(Duration.ofDays(10))
+    val backing = MemoryPidPersistence()
+    val databaseDown = java.util.concurrent.atomic.AtomicBoolean()
+    val refreshCommitted = java.util.concurrent.CountDownLatch(1)
+    val persistence = object : PidPersistence by backing {
+        override fun findByPoaRefreshTokenDigest(digest: String): Transaction? {
+            if (databaseDown.get()) throw IllegalStateException("test database unavailable")
+            return backing.findByPoaRefreshTokenDigest(digest)
+        }
+
+        override fun findByPoaAccessToken(accessToken: String): Transaction? {
+            if (databaseDown.get()) throw IllegalStateException("test database unavailable")
+            return backing.findByPoaAccessToken(accessToken)
+        }
+
+        override fun save(
+            transaction: Transaction, guards: List<Transaction>, premises: CommitPremises?,
+            invalidNoncePremise: InvalidNoncePremise?,
+        ): PersistenceOutcome = backing.save(transaction, guards, premises, invalidNoncePremise).also {
+            if (transaction.poaRotationResponse != null) refreshCommitted.countDown()
+        }
+    }
+    val fixture = Fixture(stateStore = PidStateStore(persistence), initialNow = now, plannedTeardown = teardown)
+    val prepared = preparePoaRefresh(fixture)
+    val endpoint = prepared.command.endpoint
+    val path = URI(endpoint).rawPath
+    val headers = mapOf("Content-Type" to "application/x-www-form-urlencoded",
+        "Content-Encoding" to "bgow-pad-v1", "Accept-Encoding" to "bgow-pad-v1", "Cache-Control" to "no-store",
+        "OAuth-Client-Attestation" to prepared.command.wia, "OAuth-Client-Attestation-PoP" to prepared.command.wiaPop,
+        "DPoP" to prepared.command.dpop)
+    HttpContractHarness(fixture.restartedService(Duration.ofSeconds(5))).use { http ->
+        databaseDown.set(true)
+        var started = System.nanoTime()
+        expectRefreshOAuthError(400, "invalid_grant") { http.poaRefresh(prepared.command, prepared.exactPaddedBody) }
+        check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
+        started = System.nanoTime()
+        val refused = http.exchange("POST", URI(fixture.service.poaGrantEndpoint(fixture.runId)).rawPath,
+            ByteArray(BaselineOracle.poaGrantRequestBytes), mapOf(
+                "Content-Type" to "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
+                "Content-Encoding" to "bgow-pad-v1", "Accept-Encoding" to "bgow-pad-v1", "Cache-Control" to "no-store",
+                "Authorization" to "DPoP unavailable", "DPoP" to "unavailable",
+            ), fixture.service.poaGrantEndpoint(fixture.runId), returnErrors = true)
+        check(JSON.readTree(oracleUnpad(refused.body(), BaselineOracle.poaGrantResponseBytes))["error"].asString() == "AMBIGUOUS_FAILURE")
+        check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
+        databaseDown.set(false)
+
+        started = System.nanoTime()
+        val oversized = http.exchange("POST", path, ByteArray(BaselineOracle.poaRefreshRequestBytes + 1), headers,
+            endpoint, returnErrors = true, uploadPauseMillis = 2_000)
+        check(oversized.statusCode() == 400 && Duration.ofNanos(System.nanoTime() - started).seconds >= 7)
+
+        val response = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { http.poaRefresh(prepared.command, prepared.exactPaddedBody) }
+        }
+        check(refreshCommitted.await(4, java.util.concurrent.TimeUnit.SECONDS))
+        fixture.clock.advance(Duration.between(fixture.clock.instant(), teardown))
+        check(response.get(7, java.util.concurrent.TimeUnit.SECONDS).exceptionOrNull() is java.io.IOException)
+    }
+}
+
+private fun testRound19CanonicalBrowserConsentAndSignedNonce() {
+    val nonceKey = ecKey()
+    val fixture = Fixture(runtimeEnvironment = mapOf("BGOW_PID_MOBILE_ISSUANCE_ENABLED" to "true"),
+        issuerNonceTokens = IssuerNonceTokens(nonceKey), minimumKeyAssurance = PidKeyAssurance.BASIC)
+    val flow = fixture.begin(canonicalBrowserConsent = true)
+    val origin = fixture.service.publicOrigin
+    val endpoint = checkNotNull(fixture.service.signedNonceEndpoint(fixture.runId))
+    val response = fixture.http.exchange("POST", URI(endpoint).rawPath, null, effectiveEndpoint = endpoint)
+    val nonce = JSON.readTree(response.body())["c_nonce"].asString()
+    val holder = ecKey()
+    val holderJwk = jwk(holder)
+    val clock = fixture.clock
+    val now = clock.instant()
+    val token = SecureValues().sessionToken()
+    val repository = InMemoryWalletRepository()
+    val bootstrap = Bootstrap("interop-attempt", "interop-binding", "interop-account", "interop-unit",
+        "webauthn", "device", now, now.plusSeconds(60))
+    val webAuthn = jwk(ecKey())
+    val unit = UnitRecord(bootstrap.accountHandle, bootstrap.unitHandle, UnitState.OPERATIONAL,
+        WebAuthnCredential("interop-webauthn", P256PublicJwk(webAuthn.x, webAuthn.y), 0),
+        emptyMap(), "interop-session", oracleSha256Hex(token.toByteArray(Charsets.US_ASCII)), now, now.plusSeconds(900))
+    check(repository.insertBootstrap(bootstrap))
+    check(repository.commitActivation(bootstrap.attemptId, "interop-request", unit).newlyCommitted)
+    val wiaLogicalId = "wia-attestation-signer"
+    val kaLogicalId = "ka-attestation-signer"
+    fun binding(id: String, certificates: AttestationCertFixture) = SignerBinding(id,
+        listOf(Base64.getEncoder().encodeToString(certificates.leaf.encoded)),
+        Base64.getEncoder().encodeToString(certificates.root.encoded))
+    val wia = binding(wiaLogicalId, fixture.walletCertificates)
+    val ka = binding(kaLogicalId, fixture.kaCertificates)
+    val keyOperations = object : KeyOperations {
+        override fun ready(): Boolean = true
+        override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
+            check(logicalKeyId == kaLogicalId)
+            return Jose.signEvidence(signingInput, fixture.kaCertificates.leafKey)
+        }
+    }
+    val wallet = WalletProviderService(repository, WebAuthnVerifier(clock),
+        DeviceEvidenceVerifier(ecKey().public), keyOperations, WalletProviderConfig(
+            BaselineOracle.profileId, BaselineOracle.clientId, fixture.runId, now.plus(Duration.ofDays(10)),
+            now.plus(Duration.ofDays(41)), fixture.statusUri(AttestationSignerRole.WIA),
+            fixture.statusUri(AttestationSignerRole.KA), BaselineOracle.keyCertificationUri, BaselineOracle.walletCertificationUri,
+            "1.0.0-test", "https://wallet.bg-open-wallet.test/info", wia, ka, wia,
+            mapOf(IssuanceKind.PID_MDOC to origin), ByteArray(32) { 1 },
+            issuerNonceVerificationKeys = mapOf(origin to nonceKey.public),
+        ), clock)
+    val holderProof = rawJoseSign(Jcs.encode(JSON.createObjectNode().put("alg", "ES256").put("typ", "bgow-wallet-key-proof+jwt")),
+        Jcs.encode(JSON.createObjectNode().put("ath", oracleSha256B64(token)).put("iat", now.epochSecond)
+            .put("exp", now.plusSeconds(60).epochSecond).put("nonce", nonce)), holder)
+    val walletKa = wallet.mobileKeyAttestation(wallet.authenticateMobileCredentialAttestation("Bearer $token"), nonce,
+        listOf(P256PublicJwk(holderJwk.x, holderJwk.y)), listOf(holderProof))
+    check(Jose.decode(walletKa).payload["nonce"].asString() == "sha256:${oracleSha256B64(nonce)}")
+    val command = fixture.credentialCommand(flow, PidConfiguration.MDOC, holder, nonce).copy(
+        proof = fixture.credentialProof(holder, nonce, externalKa = walletKa),
+    )
+    check(fixture.http.credential(command).targetJkt == holderJwk.thumbprint())
+}
+
 private fun testPoaReleaseTimingAndExactHeaders() {
     fun timed(action: () -> Unit): Long {
         val started = System.nanoTime()
@@ -4499,6 +4639,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
     "poa-age-derivation-and-deployed-issuance-composition" to ::testPoaAgeDerivationAndDeployedIssuanceComposition,
     "poa-true-grant-family" to ::testPoaTrueGrantFamily,
+    "round19-poa-padded-failures-and-teardown" to ::testRound19PoaPaddedFailuresAndTeardown,
+    "round19-canonical-browser-consent-and-signed-nonce" to ::testRound19CanonicalBrowserConsentAndSignedNonce,
     "poa-fractional-clock-grant" to ::testPoaFractionalClockGrant,
     "poa-rotation-retry-after-projection-expiry" to ::testPoaRotationRetryAfterProjectionExpiry,
     "poa-positive-grant-requires-live-attestation" to ::testPoaPositiveGrantRequiresLiveAttestation,
@@ -5307,11 +5449,11 @@ private fun testExtendedScopeAllowlist() {
     // Shape confusion: the extended form cannot carry the canonical list and vice versa.
     expectReason(FailureReason.WRONG_BODY) { f.extendedPar(canonicalScopes()) }
     expectReason(FailureReason.WRONG_BODY) { f.extendedPar(listOf(mdl), poaFields = true) }
-    // An extended authorization refuses a PoA consent parameter; a canonical one requires it.
+    // Extended authorization rejects PoA consent. Canonical authorization waits for the browser decision.
     val extended = f.extendedPar(listOf(mdl))
     expectReason(FailureReason.WRONG_BODY) { f.http.authorize(f.runId, extended.requestUri, BaselineOracle.clientId, "consent") }
     val canonical = f.extendedPar(canonicalScopes(), poaFields = true)
-    expectAnyProtocolFailure { f.http.authorizeExtended(f.runId, canonical.requestUri, BaselineOracle.clientId) }
+    f.http.beginBrowserConsent(f.runId, canonical.requestUri, BaselineOracle.clientId)
     // An extended token request refuses proof-of-age material.
     val flow = f.beginExtended(mdl)
     check(flow.response["scope"].asString() == mdl)
@@ -5655,7 +5797,7 @@ private fun testEAuthBrowserMobilePidBatch() {
     check(invalidRedirect is IllegalArgumentException && redirectSetting in invalidRedirect.message.orEmpty())
     withEAuthRegiXEnvironment(now) { env ->
         env.withGraoRegistry(egn) { registry, lookups ->
-            val fixture = Fixture(initialNow = now, runtimeEnvironment = mapOf(redirectSetting to callback),
+            fun newFixture() = Fixture(initialNow = now, runtimeEnvironment = mapOf(redirectSetting to callback),
                 issuerNonceTokens = IssuerNonceTokens(ecKey()),
                 pidSourceOverride = { clock ->
                     val configuration = env.configuration(clock)
@@ -5663,6 +5805,7 @@ private fun testEAuthBrowserMobilePidBatch() {
                     (adapters.registry as RegiXGraoPersonRegistry).close()
                     EAuthRegiXPidSource(configuration, EAuthRegiXBridges(adapters.identities, registry), clock)
                 })
+            val fixture = newFixture()
             val runId = fixture.runId
             val http = fixture.http
             val wiaKey = ecKey()
@@ -5674,29 +5817,37 @@ private fun testEAuthBrowserMobilePidBatch() {
             val par = http.parExtended(ParCommand(runId, "unused", parEndpoint, wia, fixture.wiaPop(wiaKey, parEndpoint),
                 jwk(dpopKey).thumbprint(), "", "", listOf(PID_MDOC_BATCH_SCOPE), codeChallenge = sha256B64(verifier),
                 redirectUri = callback, stateValue = state))
-            val authorize = fixture.service.oauthEndpoint(runId, "authorize")
-            val query = http.form(linkedMapOf("client_id" to BaselineOracle.clientId, "request_uri" to par.requestUri))
-            val start = http.exchange("GET", "${URI(authorize).path}?${String(query, Charsets.US_ASCII)}", null, effectiveEndpoint = authorize)
-            check(start.statusCode() == 200)
-            val html = String(start.body(), Charsets.UTF_8)
-            fun hidden(name: String): String = checkNotNull(Regex("""name="$name" value="([^"]+)"""").find(html)).groupValues[1]
-            val authn = Base64.getDecoder().decode(hidden("SAMLRequest")).toString(Charsets.UTF_8)
-            val requestId = checkNotNull(Regex(""" ID="([^"]+)"""").find(authn)).groupValues[1]
-            check("Signature" in authn && lookups.get() == 0)
-            val cookie = start.headers().firstValue("Set-Cookie").orElseThrow().substringBefore(';')
-            val acs = env.values.getValue(EAuthRegiXAdapterEnvironment.ACS_URL)
-            val response = http.form(linkedMapOf("RelayState" to hidden("RelayState"),
-                "SAMLResponse" to Base64.getEncoder().encodeToString(env.signedResponse(requestId, egn))))
-            val formHeader = mapOf("Content-Type" to "application/x-www-form-urlencoded")
-            expectReason(FailureReason.WRONG_HEADER) { http.exchange("POST", "/eauth/acs", response, formHeader, acs) }
-            val returned = http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
+            fun authenticate(fixture: Fixture, par: ParResult): java.net.http.HttpResponse<ByteArray> {
+                val http = fixture.http
+                val authorize = fixture.service.oauthEndpoint(fixture.runId, "authorize")
+                val query = http.form(linkedMapOf("client_id" to BaselineOracle.clientId, "request_uri" to par.requestUri))
+                val start = http.exchange("GET", "${URI(authorize).path}?${String(query, Charsets.US_ASCII)}", null, effectiveEndpoint = authorize)
+                check(start.statusCode() == 200)
+                val html = String(start.body(), Charsets.UTF_8)
+                fun hidden(name: String): String = checkNotNull(Regex("""name="$name" value="([^"]+)"""").find(html)).groupValues[1]
+                val authn = Base64.getDecoder().decode(hidden("SAMLRequest")).toString(Charsets.UTF_8)
+                val requestId = checkNotNull(Regex(""" ID="([^"]+)"""").find(authn)).groupValues[1]
+                check("Signature" in authn && fixture.service.storeView(par.issuanceId).authorizationCode == null)
+                val cookie = start.headers().firstValue("Set-Cookie").orElseThrow().substringBefore(';')
+                val acs = env.values.getValue(EAuthRegiXAdapterEnvironment.ACS_URL)
+                val response = http.form(linkedMapOf("RelayState" to hidden("RelayState"),
+                    "SAMLResponse" to Base64.getEncoder().encodeToString(env.signedResponse(requestId, egn))))
+                val formHeader = mapOf("Content-Type" to "application/x-www-form-urlencoded")
+                expectReason(FailureReason.WRONG_HEADER) { http.exchange("POST", "/eauth/acs", response, formHeader, acs) }
+                val result = http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
+                expectReason(FailureReason.MATCHING_INSUFFICIENT) {
+                    http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
+                }
+                return result
+            }
+
+            val returned = authenticate(fixture, par)
+            check(lookups.get() == 0)
             check(returned.statusCode() == 302)
             val redirect = URI(returned.headers().firstValue("Location").orElseThrow())
             check(redirect.toString().startsWith("$callback?") && "state=$state" in redirect.rawQuery && "iss=" in redirect.rawQuery)
             val code = redirect.rawQuery.substringAfter("code=").substringBefore('&')
-            expectReason(FailureReason.MATCHING_INSUFFICIENT) {
-                http.exchange("POST", "/eauth/acs", response, formHeader + ("Cookie" to cookie), acs)
-            }
+            val formHeader = mapOf("Content-Type" to "application/x-www-form-urlencoded")
             val tokenEndpoint = fixture.service.oauthEndpoint(runId, "token")
             val tokenBody = http.form(linkedMapOf("grant_type" to "authorization_code", "code" to code,
                 "code_verifier" to verifier, "redirect_uri" to callback, "client_id" to BaselineOracle.clientId))
@@ -5727,6 +5878,17 @@ private fun testEAuthBrowserMobilePidBatch() {
             check(fixture.service.view(par.issuanceId).state == PairState.ACTIVE)
             check(fixture.service.decideStatus(par.issuanceId, PairStatus.SUSPENDED, "standalone-hold").status == PairStatus.SUSPENDED)
             check(fixture.service.decideStatus(par.issuanceId, PairStatus.INVALID, "standalone-revoke").state == PairState.REVOKED)
+
+            val paired = newFixture()
+            val pairedWia = paired.wia(wiaKey, runId)
+            val poa = ecKey()
+            val pairPar = paired.http.par(ParCommand(runId, "unused", parEndpoint, pairedWia, paired.wiaPop(wiaKey, parEndpoint),
+                jwk(dpopKey).thumbprint(), jwk(poa).thumbprint(), paired.poaDpop(poa, dpopKey, parEndpoint),
+                canonicalScopes(), codeChallenge = sha256B64(verifier), redirectUri = callback, stateValue = state))
+            val prompt = authenticate(paired, pairPar)
+            check(prompt.statusCode() == 200 && paired.service.storeView(pairPar.issuanceId).authorizationCode == null)
+            val authorized = paired.http.acceptBrowserConsent(runId, pairPar.issuanceId, prompt)
+            check(authorized.authorizationCode != null && authorized.redirectUri == callback)
         }
     }
 }

@@ -251,8 +251,13 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         store.commit(grant.jti, commitNow)
-        return IssuanceResult(ExactBytes(committedResponse.bytes()), false)
+        return IssuanceResult(ExactBytes(committedResponse.bytes()), false, grant.jti)
     }
+
+    internal fun requireResponseReleaseOpen() = requireLive()
+
+    internal fun writeBatchResponse(grantJti: String, write: () -> Unit) =
+        store.writeAndConfirmDelivery(grantJti, write)
 
     fun confirmCutover(generationId: Long, at: Instant = clock.instant()) {
         requireLive()
@@ -264,30 +269,20 @@ internal class AttestationService(
         issuanceLock.lockInterruptibly()
         try {
             requireLive()
-            val expiredInFlight = store.expiredInFlight(now)
-            val committed = store.committedGenerations()
-            val expiredUnclaimed = store.expiredUnclaimed(now)
-            val expiring = (expiredInFlight + expiredUnclaimed).map(BatchRecord::generationId).toSet()
-            val drained = committed.filter {
-                it.retiredAt == null && it.cutoverAt?.plusSeconds(120)?.let { due -> !now.isBefore(due) } == true
-            }
             var count = 0
-            (expiredInFlight + expiredUnclaimed + drained + store.unretiredTerminal())
-                .distinctBy(BatchRecord::generationId).sortedBy(BatchRecord::generationId).forEach { generation ->
-                    try {
-                        if (generation.generationId in expiring &&
-                            !store.terminalIfUnclaimed(generation.grantJti, generation.phase)
-                        ) return@forEach
-                        retireGeneration(generation)
-                        count++
-                    } catch (failure: Exception) {
-                        if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
-                        System.getLogger(AttestationService::class.java.name).log(
-                            System.Logger.Level.WARNING,
-                            "Scheduled retirement failed for generation ${generation.generationId} (${failure.javaClass.simpleName})",
-                        )
-                    }
+            store.dueRetirements(now).sortedBy { it.batch.generationId }.forEach { (generation, unclaimed) ->
+                try {
+                    if (unclaimed && !store.terminalIfUnclaimed(generation.grantJti, generation.phase)) return@forEach
+                    retireGeneration(generation)
+                    count++
+                } catch (failure: Exception) {
+                    if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+                    System.getLogger(AttestationService::class.java.name).log(
+                        System.Logger.Level.WARNING,
+                        "Scheduled retirement failed for generation ${generation.generationId} (${failure.javaClass.simpleName})",
+                    )
                 }
+            }
             return count
         } finally {
             issuanceLock.unlock()
@@ -751,14 +746,14 @@ internal class AttestationService(
             newlyCommitted = true
         }
         val committed = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false)
+        if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false, committed.grantJti)
         val firstSlot = committed.committedAt!!.truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
         if (now.isBefore(firstSlot) || !now.isBefore(committed.recoveryDeadline())) {
             terminalizeUnclaimed(committed); throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         val replayResponse = ExactBytes(committed.response.bytes())
         store.markReplayed(record.grantJti)
-        return IssuanceResult(replayResponse, true)
+        return IssuanceResult(replayResponse, true, committed.grantJti)
     }
 
     private fun terminalizeInvalidNonce(accessToken: VerifiedAccessToken, grant: VerifiedGrant, kaDigest: String, now: Instant) {
