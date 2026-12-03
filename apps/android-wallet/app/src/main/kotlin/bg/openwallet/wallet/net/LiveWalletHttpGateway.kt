@@ -1131,8 +1131,8 @@ internal class LiveWalletHttpGateway(
         val metadata = parseResponseObject(
             exchangeAt(sameOrigin(issuer, "/openid4vci/${runId.opaqueId()}/extended-credential-configurations"), "GET", null).body,
         )
-        val advertisedIssuer = admittedSameOrigin(issuer, metadata.string("credential_issuer"))
-        val issuerId = advertisedIssuer.toASCIIString()
+        val issuerId = metadata.string("credential_issuer")
+        val advertisedIssuer = admittedSameOrigin(issuer, issuerId)
         requireRefusal(advertisedIssuer.hasSameIssuer(issuer))
         requireRefusal((metadata["credential_configurations_supported"] as? Map<*, *>)?.containsKey(configurationId) == true)
         val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"))

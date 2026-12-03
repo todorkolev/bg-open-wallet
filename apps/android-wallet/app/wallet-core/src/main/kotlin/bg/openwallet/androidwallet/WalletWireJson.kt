@@ -9,6 +9,10 @@ object WalletWireJson {
         (CanonicalJson.parseResponse(bytes, "wallet response") as JsonObject).values
             .mapValues { (_, value) -> decodeResponseValue(value) }
 
+    fun decodeResponseArray(bytes: ByteArray): List<Any?> =
+        (CanonicalJson.parseResponse(bytes, "wallet response") as JsonArray).values
+            .map(::decodeResponseValue)
+
     fun decodePasskeyResponse(bytes: ByteArray): Pair<String, Map<String, String>> {
         val credential = CanonicalJson.parse(bytes, "passkey response") as JsonObject
         require((credential.values["type"] as? JsonString)?.value == "public-key")

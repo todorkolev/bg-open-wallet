@@ -222,7 +222,21 @@ enum LiveCredentialWire {
     }
 
     static func integer(_ value: Any?) throws -> Int64 {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+        guard let raw = value else { throw LiveWalletError.unexpectedResponse }
+        if type(of: raw) == Bool.self || type(of: raw) == Double.self || type(of: raw) == Float.self {
+            throw LiveWalletError.unexpectedResponse
+        }
+        if let int = raw as? Int, type(of: raw) == Int.self {
+            return Int64(int)
+        }
+        if let int64 = raw as? Int64, type(of: raw) == Int64.self {
+            return int64
+        }
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { throw LiveWalletError.unexpectedResponse }
+        let objCType = String(cString: number.objCType)
+        guard objCType != "B", objCType != "c", objCType != "d", objCType != "f",
               NSNumber(value: number.int64Value) == number
         else { throw LiveWalletError.unexpectedResponse }
         return number.int64Value

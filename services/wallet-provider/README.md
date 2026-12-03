@@ -293,6 +293,18 @@ digest-verified implementation pin rather than a canonical product-version
 claim. Ktor `3.5.1` is canonically pinned at
 `docs/architecture/implementation-technology-stack.md:70`.
 
+### Flyway V14/V15 migration recovery
+
+`V14__retire_legacy_secondary_keys.sql` retains its original `f64d4eb5` SQL
+(Flyway checksum `554711943`), and `V15__retire_legacy_fallback_pop_keys.sql`
+idempotently reserves legacy fallback PoP key fingerprints in
+`wp_mobile_holder_key_history` without removing keys used for unit PoP
+authentication. Databases at `V13` or original `V14` (`554711943`) upgrade
+directly with `flyway migrate`. Any pre-release or development database that
+applied the unreleased `da871748` version of `V14` (recorded checksum
+`-982351836`) must run `flyway repair` first to align the recorded `V14`
+checksum to `554711943`, followed by `flyway migrate` to apply idempotent `V15`.
+
 `/readyz` is ready only when both PostgreSQL and `OPS-KEYS` answer their probes.
 PostgreSQL availability means a bounded connection completes, configured
 credentials authenticate, the required `wp_*` tables resolve in the active schema,

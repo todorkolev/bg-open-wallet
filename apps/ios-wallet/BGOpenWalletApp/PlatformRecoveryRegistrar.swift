@@ -76,7 +76,7 @@ final class PlatformRecoveryRegistrar: NSObject, LiveRecoveryRegistrar,
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(csrfToken, forHTTPHeaderField: "X-CSRF-Token")
         let response = try await transport.exchange(request, limit: 16_384)
-        guard response.status == 200, response.contentType?.split(separator: ";").first?.lowercased() == "application/json"
+        guard response.status == 200, response.mediaType == "application/json"
         else { throw WalletIssue.reauthentication }
         return try LiveResponseJSON.decodeObject(Reply.self, from: response.body)
     }

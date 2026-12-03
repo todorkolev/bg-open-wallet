@@ -63,9 +63,13 @@ spec:
         - -ec
       args:
         - |
-          cp -a {{ $installRoot }}/. /staging/
+          for entry in {{ $installRoot }}/* {{ $installRoot }}/.[!.]* {{ $installRoot }}/..?*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            cp -RP "$entry" /staging/
+          done
           {{- if $cloudhsm }}
           mkdir -p /staging/etc
+          chmod u+w /staging/etc
           cp /hsm-config/cloudhsm-pkcs11.cfg /staging/etc/cloudhsm-pkcs11.cfg
           cp /hsm-cluster-ca/ca.crt /staging/etc/customerCA.crt
           {{- end }}
@@ -414,8 +418,14 @@ spec:
           value: {{ join "," $proxyCidrs | quote }}
           {{- end }}
         {{- end }}
+        {{- $listenerEnv := include "bg-open-wallet.listenerEnvName" $serviceName }}
+        {{- $listenerSeen := false }}
         {{- range $name, $value := ($svc.env | default dict) }}
         {{- $resolved := tpl (toString $value) $root }}
+        {{- if and $listenerEnv (eq $name $listenerEnv) }}
+        {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" $name "value" $resolved "port" $svc.port) }}
+        {{- $listenerSeen = true }}
+        {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
         - name: {{ $name | quote }}
           value: {{ $resolved | quote }}
@@ -423,9 +433,18 @@ spec:
         {{- with $svc.extraEnv }}
         {{- range . }}
         {{- if hasKey . "value" }}
+        {{- if and $listenerEnv (eq .name $listenerEnv) }}
+        {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" .name "value" (toString .value) "port" $svc.port) }}
+        {{- $listenerSeen = true }}
+        {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" (toString .value)) }}
+        {{- else if and $listenerEnv (eq .name $listenerEnv) }}
+        {{- fail (printf "Service %s listener env %s must specify a literal value matching port %v" $serviceName .name $svc.port) }}
         {{- end }}
         {{- end }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if and $listenerEnv (not $listenerSeen) }}
+        {{- fail (printf "Service %s must set listener env %s to match configured port %v" $serviceName $listenerEnv $svc.port) }}
         {{- end }}
 {{- end -}}

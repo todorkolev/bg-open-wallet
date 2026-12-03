@@ -86,14 +86,19 @@ internal fun verifySignedIssuerNonce(
         val jws = Es256Jws(compact, ISSUER_NONCE_TYPE, MAX_MOBILE_NONCE_BYTES)
         val claims = jws.claims
         require(claims.fields.keys == setOf("iss", "jti", "iat", "exp"))
-        val issuer = claims.string("iss")
+        val issuer = canonicalHttpsOrigin(claims.string("iss"), allowTrailingSlash = false, label = "Nonce issuer")
         val id = claims.string("jti")
         require(id.matches(Regex("[A-Za-z0-9_-]{22,64}")))
         val issued = claims.epoch("iat")
         val expires = claims.epoch("exp")
         require(issued <= now.plusSeconds(5) && expires > now && expires > issued &&
             expires <= issued.plusSeconds(MAX_NONCE_LIFETIME_SECONDS))
-        jws.verify(pinnedKeys.getValue(issuer))
+        val key = pinnedKeys[issuer] ?: pinnedKeys.entries.singleOrNull { (pinnedIssuer, _) ->
+            runCatching {
+                canonicalHttpsOrigin(pinnedIssuer, allowTrailingSlash = false, label = "Pinned issuer")
+            }.getOrNull() == issuer
+        }?.value ?: error("Unknown nonce issuer")
+        jws.verify(key)
         return VerifiedIssuerNonce(issuer, id, issued, expires)
     } catch (_: Exception) {
         throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")

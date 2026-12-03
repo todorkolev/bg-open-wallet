@@ -287,8 +287,8 @@ internal object HolderSdJwtVerifier {
         val disclosures = parts.subList(1, parts.size - 1)
         if (jws.size != 3 || disclosures.any(String::isEmpty)) refuse()
         val decoder = Base64.getUrlDecoder()
-        val header = runCatching { objectOf(decoder.decode(jws[0])) }.getOrElse { refuse() }
-        val payload = runCatching { objectOf(decoder.decode(jws[1])) }.getOrElse { refuse() }
+        val header = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(decoder.decode(jws[0])) }.getOrElse { refuse() }
+        val payload = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(decoder.decode(jws[1])) }.getOrElse { refuse() }
         if (header["alg"] != "ES256" || header["typ"] != LiveCredentialWire.EHIC_FORMAT) refuse()
         val chain = (header["x5c"] as? List<*>)?.takeIf { it.size in 1..4 }?.map { encoded ->
             runCatching {
@@ -317,7 +317,7 @@ internal object HolderSdJwtVerifier {
             val digest = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(MessageDigest.getInstance("SHA-256").digest(disclosure.toByteArray(Charsets.US_ASCII)))
             if (digest !in digests) refuse()
-            val array = runCatching { bg.openwallet.androidwallet.WalletWireJson.decode(decoder.decode(disclosure)) as List<*> }.getOrElse { refuse() }
+            val array = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseArray(decoder.decode(disclosure)) }.getOrElse { refuse() }
             if (array.size != 3) refuse()
             array[1] as? String ?: refuse()
         }

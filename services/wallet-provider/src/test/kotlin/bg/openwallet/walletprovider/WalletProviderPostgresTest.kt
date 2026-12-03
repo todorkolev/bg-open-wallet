@@ -53,6 +53,7 @@ fun walletProviderPostgresTest(args: Array<String>) {
     EmbeddedPostgres.withStarted(scratch) { database ->
         testFlywayUpgradeFromV7(database)
         testFlywayUpgradeRetiresLegacySecondaryKeys(database)
+        testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database, scratch)
         migrate(database)
         testRightsIntakeSurvivesServiceRestart(database)
         testIdleRightsIntakeSweep(database)
@@ -175,6 +176,128 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     check(Json.canonical(confirmation.fields.getValue("jwk")) == fallbackPop.publicKey.canonicalJson())
     check(issued.ka.targetKeys.single().publicKey == freshKey)
     println("PROOF flyway-v13-v14-v15 checksum-v14=554711943 fallback-pop=authenticated holder-reuse=refused fresh-key=accepted")
+}
+
+private fun testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database: EmbeddedPostgres, scratch: Path) {
+    val migrations = Path.of("src/main/resources/db/migration").toAbsolutePath()
+    val stagedMigrations = Files.createTempDirectory(scratch, "flyway-da871748-v14-")
+    val schema = "wallet_holder_key_upgrade_da871748"
+    val unreleasedV14Sql = """
+        -- Legacy activation keys under any handle other than wallet-instance-pop could receive a mobile KA without a reuse record.
+        -- Reserve those fingerprints for holder-key reuse checks, including keys still enrolled for fallback PoP.
+        INSERT INTO wp_mobile_holder_key_history (fingerprint)
+        SELECT encode(sha256(convert_to(format('{"crv":"P-256","kty":"EC","x":%s,"y":%s}',
+            to_json(parts[2]), to_json(parts[3])), 'UTF8')), 'hex')
+        FROM wp_unit
+        CROSS JOIN LATERAL unnest(string_to_array(device_keys, ';')) AS key
+        CROSS JOIN LATERAL string_to_array(key, ',') AS parts
+        WHERE parts[1] <> 'wallet-instance-pop'
+            AND parts[1] !~ '^(wallet-instance-pop|mobile-credential-target)-[0-9a-f]{64}${'$'}'
+        ON CONFLICT DO NOTHING;
+    """.trimIndent() + "\n"
+    try {
+        Files.list(migrations).use { entries ->
+            entries.filter {
+                val name = it.fileName.toString()
+                name.endsWith(".sql") && !name.startsWith("V14__") && !name.startsWith("V15__")
+            }.forEach { Files.copy(it, stagedMigrations.resolve(it.fileName)) }
+        }
+        Files.writeString(stagedMigrations.resolve("V14__retire_legacy_secondary_keys.sql"), unreleasedV14Sql, StandardCharsets.UTF_8)
+
+        fun flywayAt(location: Path, target: String? = null) = Flyway.configure()
+            .dataSource(database.jdbcUrl, database.user, database.password)
+            .locations("filesystem:$location")
+            .defaultSchema(schema)
+            .also { builder -> target?.let(builder::target) }
+            .load()
+
+        check(flywayAt(stagedMigrations, "13").migrate().targetSchemaVersion == "13")
+        val jdbcUrl = "${database.jdbcUrl}?currentSchema=$schema"
+        val secondary = DeviceKey("legacy-secondary", p256Jwk())
+        val fixture = seedFixture(database, listOf(secondary), jdbcUrl)
+        val fallbackKeyPair = postgresKeyPair()
+        val fallbackPop = DeviceKey("legacy-single-pop", fallbackKeyPair.public.toPostgresJwk())
+        val fallback = seedFixture(database, jdbcUrl = jdbcUrl, popKey = fallbackPop)
+        fun fingerprint(key: DeviceKey): String =
+            Encoding.sha256Hex(key.publicKey.canonicalJson().toByteArray(Charsets.UTF_8))
+
+        fun history(): Set<String> = DriverManager.getConnection(jdbcUrl, database.user, database.password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT fingerprint FROM wp_mobile_holder_key_history").use { rows ->
+                    buildSet { while (rows.next()) add(rows.getString(1)) }
+                }
+            }
+        }
+
+        fun recordedV14Checksum(): Int = DriverManager.getConnection(jdbcUrl, database.user, database.password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("""SELECT checksum FROM "flyway_schema_history" WHERE version = '14' AND success""").use { rows ->
+                    check(rows.next())
+                    val checksum = rows.getInt("checksum")
+                    check(!rows.next())
+                    checksum
+                }
+            }
+        }
+
+        check(history().isEmpty())
+        val unreleasedV14 = flywayAt(stagedMigrations, "14")
+        val unreleasedResult = unreleasedV14.migrate()
+        check(unreleasedResult.targetSchemaVersion == "14" && unreleasedResult.migrationsExecuted == 1)
+        check(recordedV14Checksum() == -982351836) { "expected da871748 V14 checksum -982351836, got ${recordedV14Checksum()}" }
+        check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
+
+        // Pointing at the canonical repository migrations fails validation until `flyway repair` realigns V14.
+        val repositoryFlyway = flywayAt(migrations, "15")
+        val mismatch = runCatching { repositoryFlyway.migrate() }.exceptionOrNull()
+        check(mismatch is org.flywaydb.core.api.FlywayException) { "expected Flyway checksum mismatch, got $mismatch" }
+        check("-982351836" in mismatch.message.orEmpty() && "554711943" in mismatch.message.orEmpty()) {
+            "unexpected Flyway mismatch message: ${mismatch.message}"
+        }
+
+        repositoryFlyway.repair()
+        check(recordedV14Checksum() == 554711943) { "expected repaired V14 checksum 554711943, got ${recordedV14Checksum()}" }
+        val repairedMigrate = repositoryFlyway.migrate()
+        check(repairedMigrate.targetSchemaVersion == "15" && repairedMigrate.migrationsExecuted == 1)
+        repositoryFlyway.validate()
+        check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
+
+        val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+        val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
+        val nonce = nonce(unit, fixture.clock, "da871748-secondary-reuse")
+        check(fixture.repository.saveNonce(nonce))
+        val mobileFailure = runCatching { wallet.mobileKeyAttestation(unit, nonce.nonce, listOf(secondary.publicKey)) }.exceptionOrNull()
+        check(mobileFailure is WalletProviderException && mobileFailure.code == "UNIT_KEY_CLONING_FORBIDDEN")
+
+        val fallbackHandle = fallback.unit.unitHandle
+        val challenge = wallet.issueUnitSessionChallenge(fallbackHandle, "127.0.0.1")
+        val transcript = "bgow-unit-session-v1\n$fallbackHandle\n${challenge.id}\n${challenge.value}"
+        val proof = Signature.getInstance("SHA256withECDSA").run {
+            initSign(fallbackKeyPair.private)
+            update(transcript.toByteArray(Charsets.UTF_8))
+            Base64.getEncoder().encodeToString(sign())
+        }
+        val session = wallet.reauthenticateUnitSession(fallbackHandle, challenge.id, fallbackPop.handle, proof)
+        check(session.unit.sessionHandle != fallback.unit.sessionHandle)
+        check(session.unit.deviceKeys == mapOf(fallbackPop.handle to fallbackPop))
+        val fallbackUnit = wallet.authenticateMobileCredentialAttestation("Bearer ${session.token}")
+        val fallbackNonce = nonce(fallbackUnit, fallback.clock, "da871748-fallback-reuse")
+        check(fallback.repository.saveNonce(fallbackNonce))
+        val fallbackMobileFailure = runCatching {
+            wallet.mobileKeyAttestation(fallbackUnit, fallbackNonce.nonce, listOf(fallbackPop.publicKey))
+        }.exceptionOrNull()
+        check(fallbackMobileFailure is WalletProviderException && fallbackMobileFailure.code == "WUA_KEY_BINDING_MISMATCH")
+        val freshKey = p256Jwk()
+        val issued = wallet.issue(issueCommand(session.token, SecureValues().id128(), fallbackNonce, freshKey))
+        val confirmation = jwtPartForPostgres(issued.wia.compactJwt, 1).fields.getValue("cnf") as JsonValue.Object
+        check(Json.canonical(confirmation.fields.getValue("jwk")) == fallbackPop.publicKey.canonicalJson())
+        check(issued.ka.targetKeys.single().publicKey == freshKey)
+        println("PROOF flyway-da871748-v14-repair-migrate checksum-before=-982351836 checksum-after=554711943 v15=idempotent pop=preserved")
+    } finally {
+        Files.walk(stagedMigrations).use { entries ->
+            entries.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+        }
+    }
 }
 
 private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {

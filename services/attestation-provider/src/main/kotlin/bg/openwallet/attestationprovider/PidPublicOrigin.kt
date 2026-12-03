@@ -1,6 +1,15 @@
 package bg.openwallet.attestationprovider
 
 import java.net.URI
+import java.net.URISyntaxException
+
+internal fun hasValidUriAuthority(uri: URI): Boolean {
+    val host = uri.host
+    if (host.isNullOrBlank() || uri.rawUserInfo != null) return false
+    if (uri.port != -1 && uri.port !in 1..65535) return false
+    val expectedAuthority = if (uri.port == -1) host else "$host:${uri.port}"
+    return uri.rawAuthority == expectedAuthority
+}
 
 internal fun configuredPidPublicOrigin(environment: Map<String, String>): String {
     val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
@@ -10,11 +19,16 @@ internal fun configuredPidPublicOrigin(environment: Map<String, String>): String
 }
 
 private fun normalizePublicOrigin(origin: String, production: Boolean): String {
-    val uri = URI.create(origin)
-    val host = uri.host?.lowercase()
-    require(uri.scheme == "https" && host != null && uri.rawUserInfo == null &&
-        uri.rawPath in setOf("", "/") && uri.rawQuery == null && uri.rawFragment == null &&
-        (uri.port == -1 || uri.port in 1..65535)) { "BGOW_PID_PUBLIC_ORIGIN must be an HTTPS origin" }
+    val uri = try {
+        URI(origin)
+    } catch (failure: URISyntaxException) {
+        throw IllegalArgumentException("BGOW_PID_PUBLIC_ORIGIN must be an HTTPS origin", failure)
+    }
+    require(uri.scheme == "https" && hasValidUriAuthority(uri) &&
+        uri.rawPath in setOf("", "/") && uri.rawQuery == null && uri.rawFragment == null) {
+        "BGOW_PID_PUBLIC_ORIGIN must be an HTTPS origin"
+    }
+    val host = uri.host.lowercase()
     if (production) {
         val reserved = setOf("test", "example", "invalid", "localhost")
         val exampleDomains = setOf("example.com", "example.net", "example.org")

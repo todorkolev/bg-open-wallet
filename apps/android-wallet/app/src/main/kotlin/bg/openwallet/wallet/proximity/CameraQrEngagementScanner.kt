@@ -320,32 +320,35 @@ object PureKotlinQrDecoder {
         for (i in 0..7) if (modules[8][dim - 1 - i]) secondFormatBits = secondFormatBits or (1 shl i)
         for (i in 8..14) if (modules[dim - 15 + i][8]) secondFormatBits = secondFormatBits or (1 shl i)
 
-        var bestFormat = -1
-        var bestDist = 4
-        for (candidate in 0 until 32) {
-            val code = FORMAT_INFO_DECODE_TABLE[candidate]
-            val dist = minOf(Integer.bitCount(formatBits xor code), Integer.bitCount(secondFormatBits xor code))
-            if (dist < bestDist) {
-                bestDist = dist
-                bestFormat = candidate
+        val candidates = (0 until 32)
+            .mapNotNull { candidate ->
+                val code = FORMAT_INFO_DECODE_TABLE[candidate]
+                val dist = minOf(
+                    Integer.bitCount(formatBits xor code),
+                    Integer.bitCount(secondFormatBits xor code),
+                )
+                if (dist <= 3) candidate to dist else null
             }
-        }
-        if (bestFormat < 0) return null
-        val ecBits = (bestFormat ushr 3) and 0x03
-        val mask = bestFormat and 0x07
+            .sortedWith(compareBy<Pair<Int, Int>>({ it.second }, { it.first }))
+        if (candidates.isEmpty()) return null
 
         val reserved = buildReservedMask(dim, version)
-        val rawCodewords = readCodewords(modules, reserved, mask)
-        val blockSizes = BLOCK_DATA_COUNTS[ecBits][version - 1]
-        val totalDataBytes = blockSizes.sum()
-        if (rawCodewords.size < totalDataBytes) return null
+        for ((format, _) in candidates) {
+            val ecBits = (format ushr 3) and 0x03
+            val mask = format and 0x07
+            val rawCodewords = readCodewords(modules, reserved, mask)
+            val blockSizes = BLOCK_DATA_COUNTS[ecBits][version - 1]
+            if (rawCodewords.size < blockSizes.sum()) continue
 
-        // Every block is Reed-Solomon corrected (or refused) before the payload is parsed.
-        val dataBytes = bg.openwallet.androidwallet.QrReedSolomon.correctedData(
-            rawCodewords, version, blockSizes,
-            bg.openwallet.androidwallet.QrReedSolomon.misdecodeProtection(version, ecBits),
-        ) ?: return null
-        return parseByteModePayload(dataBytes, version)
+            // Every block is Reed-Solomon corrected (or refused) before the payload is parsed.
+            val dataBytes = bg.openwallet.androidwallet.QrReedSolomon.correctedData(
+                rawCodewords, version, blockSizes,
+                bg.openwallet.androidwallet.QrReedSolomon.misdecodeProtection(version, ecBits),
+            ) ?: continue
+            val decoded = parseSegments(dataBytes, version)
+            if (decoded != null) return decoded
+        }
+        return null
     }
 
     private fun buildReservedMask(dim: Int, version: Int): Array<BooleanArray> {
@@ -428,10 +431,13 @@ object PureKotlinQrDecoder {
         return out.toByteArray()
     }
 
-    private fun parseByteModePayload(data: ByteArray, version: Int): String? {
+    private const val ALPHANUMERIC_TABLE = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:"
+
+    private fun parseSegments(data: ByteArray, version: Int): String? {
+        val totalBits = data.size * 8
         var bitOffset = 0
         fun readBits(n: Int): Int? {
-            if (bitOffset + n > data.size * 8) return null
+            if (n < 0 || bitOffset + n > totalBits) return null
             var value = 0
             repeat(n) {
                 val byteVal = data[bitOffset / 8].toInt() and 0xFF
@@ -441,16 +447,112 @@ object PureKotlinQrDecoder {
             }
             return value
         }
-        val mode = readBits(4) ?: return null
-        if (mode != 4) return null // Byte mode only
-        val countBits = if (version <= 9) 8 else 16
-        val length = readBits(countBits) ?: return null
-        if (length <= 0 || bitOffset + length * 8 > data.size * 8) return null
-        val bytes = ByteArray(length)
-        for (i in 0 until length) {
-            bytes[i] = (readBits(8) ?: return null).toByte()
+
+        val out = StringBuilder()
+        var charset = Charsets.UTF_8
+        val pendingBytes = java.io.ByteArrayOutputStream()
+        var sawData = false
+        fun flushPendingBytes(): Boolean {
+            if (pendingBytes.size() == 0) return true
+            val decoded = decodeSegmentBytes(pendingBytes.toByteArray(), charset) ?: return false
+            out.append(decoded)
+            pendingBytes.reset()
+            return true
         }
-        return String(bytes, Charsets.UTF_8)
+
+        while (totalBits - bitOffset >= 4) {
+            val mode = readBits(4) ?: return null
+            when (mode) {
+                0 -> break
+                1 -> {
+                    if (!flushPendingBytes()) return null
+                    val count = readBits(if (version <= 9) 10 else 12) ?: return null
+                    var remaining = count
+                    while (remaining >= 3) {
+                        val triple = readBits(10) ?: return null
+                        if (triple >= 1000) return null
+                        out.append(('0'.code + (triple / 100)).toChar())
+                        out.append(('0'.code + ((triple / 10) % 10)).toChar())
+                        out.append(('0'.code + (triple % 10)).toChar())
+                        remaining -= 3
+                    }
+                    if (remaining == 2) {
+                        val pair = readBits(7) ?: return null
+                        if (pair >= 100) return null
+                        out.append(('0'.code + (pair / 10)).toChar())
+                        out.append(('0'.code + (pair % 10)).toChar())
+                    } else if (remaining == 1) {
+                        val single = readBits(4) ?: return null
+                        if (single >= 10) return null
+                        out.append(('0'.code + single).toChar())
+                    }
+                    if (count > 0) sawData = true
+                }
+                2 -> {
+                    if (!flushPendingBytes()) return null
+                    val count = readBits(if (version <= 9) 9 else 11) ?: return null
+                    var remaining = count
+                    while (remaining >= 2) {
+                        val pair = readBits(11) ?: return null
+                        if (pair >= 45 * 45) return null
+                        out.append(ALPHANUMERIC_TABLE[pair / 45])
+                        out.append(ALPHANUMERIC_TABLE[pair % 45])
+                        remaining -= 2
+                    }
+                    if (remaining == 1) {
+                        val single = readBits(6) ?: return null
+                        if (single >= 45) return null
+                        out.append(ALPHANUMERIC_TABLE[single])
+                    }
+                    if (count > 0) sawData = true
+                }
+                4 -> {
+                    val count = readBits(if (version <= 9) 8 else 16) ?: return null
+                    if (bitOffset + count * 8 > totalBits) return null
+                    repeat(count) {
+                        pendingBytes.write(readBits(8) ?: return null)
+                    }
+                    if (count > 0) sawData = true
+                }
+                7 -> {
+                    if (!flushPendingBytes()) return null
+                    val first = readBits(8) ?: return null
+                    val assignment = when {
+                        (first and 0x80) == 0 -> first and 0x7F
+                        (first and 0xC0) == 0x80 -> {
+                            val second = readBits(8) ?: return null
+                            ((first and 0x3F) shl 8) or second
+                        }
+                        (first and 0xE0) == 0xC0 -> {
+                            val second = readBits(8) ?: return null
+                            val third = readBits(8) ?: return null
+                            (((first and 0x1F) shl 16) or (second shl 8) or third).takeIf { it <= 999_999 }
+                                ?: return null
+                        }
+                        else -> return null
+                    }
+                    charset = when (assignment) {
+                        3 -> Charsets.ISO_8859_1
+                        26 -> Charsets.UTF_8
+                        27 -> Charsets.US_ASCII
+                        else -> return null
+                    }
+                }
+                else -> return null
+            }
+        }
+        if (!flushPendingBytes() || !sawData || out.isEmpty()) return null
+        return out.toString()
+    }
+
+    private fun decodeSegmentBytes(bytes: ByteArray, charset: java.nio.charset.Charset): String? = try {
+        charset.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: java.nio.charset.CharacterCodingException) {
+        null
     }
 
     private fun locateFinderPatterns(dark: BooleanArray, width: Int, height: Int): List<FinderCenter> {

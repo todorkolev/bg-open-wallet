@@ -3,6 +3,10 @@ from pathlib import Path
 
 from verify_deploy import (
     cross_module_witness_rule_failures,
+    helm_headless_service_name,
+    helm_suffixed_name,
+    permits_tcp_port,
+    rendered_deployment_failures,
     terraform_reference_failures,
 )
 
@@ -193,6 +197,107 @@ output "group" { value = var.sg_id }
         self.assertIn("unreviewed rule", failures[0])
         self.assertNotIn("unresolved", failures[0])
 
+    def test_wrapper_module_for_each_var_inputs_preserves_sg_identity(self):
+        wrapper_call = """
+module "wrapper" {
+  source = "./wrapper"
+  inputs = {
+    ordinary = module.network.data_id
+    witness  = module.network.witness_id
+  }
+}
+"""
+        wrapper = """
+variable "inputs" { type = map(string) }
+module "relay" {
+  source   = "../relay"
+  for_each = var.inputs
+  sg_id    = each.value
+}
+output "ordinary" { value = module.relay["ordinary"].group }
+output "witness"  { value = module.relay["witness"].group }
+"""
+        leaf = """
+variable "sg_id" { type = string }
+output "group" { value = var.sg_id }
+"""
+        rule = RULE.replace("PEER", "module.network.data_id")
+        base_files = {
+            ROOT / "modules/network/main.tf": NETWORK + WITNESS_INGRESS,
+            ROOT / "wrapper/main.tf": wrapper,
+            ROOT / "relay/main.tf": leaf,
+        }
+        self.assertEqual(
+            cross_module_witness_rule_failures({
+                **base_files,
+                ROOT / "main.tf": NETWORK_CALL + wrapper_call + rule.replace("TARGET", "module.wrapper.ordinary"),
+            }, ROOT),
+            [],
+        )
+        failures = cross_module_witness_rule_failures({
+            **base_files,
+            ROOT / "main.tf": NETWORK_CALL + wrapper_call + rule.replace("TARGET", "module.wrapper.witness"),
+        }, ROOT)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("unreviewed rule", failures[0])
+        self.assertNotIn("unresolved", failures[0])
+
+    def test_nested_wrapper_module_for_each_var_inputs_preserves_sg_identity(self):
+        outer_call = """
+module "outer" {
+  source = "./outer"
+  inputs = {
+    ordinary = { group = module.network.data_id }
+    witness  = { group = module.network.witness_id }
+  }
+}
+"""
+        outer = """
+variable "inputs" { type = map(object({ group = string })) }
+module "inner" {
+  source = "../inner"
+  inputs = var.inputs
+}
+output "ordinary" { value = module.inner.ordinary }
+output "witness"  { value = module.inner.witness }
+"""
+        inner = """
+variable "inputs" { type = map(object({ group = string })) }
+locals { forwarded = var.inputs }
+module "relay" {
+  source   = "../relay"
+  for_each = local.forwarded
+  sg_id    = each.value.group
+}
+output "ordinary" { value = module.relay["ordinary"].group }
+output "witness"  { value = module.relay["witness"].group }
+"""
+        leaf = """
+variable "sg_id" { type = string }
+output "group" { value = var.sg_id }
+"""
+        rule = RULE.replace("PEER", "module.network.data_id")
+        base_files = {
+            ROOT / "modules/network/main.tf": NETWORK + WITNESS_INGRESS,
+            ROOT / "outer/main.tf": outer,
+            ROOT / "inner/main.tf": inner,
+            ROOT / "relay/main.tf": leaf,
+        }
+        self.assertEqual(
+            cross_module_witness_rule_failures({
+                **base_files,
+                ROOT / "main.tf": NETWORK_CALL + outer_call + rule.replace("TARGET", "module.outer.ordinary"),
+            }, ROOT),
+            [],
+        )
+        failures = cross_module_witness_rule_failures({
+            **base_files,
+            ROOT / "main.tf": NETWORK_CALL + outer_call + rule.replace("TARGET", "module.outer.witness"),
+        }, ROOT)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("unreviewed rule", failures[0])
+        self.assertNotIn("unresolved", failures[0])
+
 
 class ImportAddressTests(unittest.TestCase):
     def failures(self, address, identifier="each.value.id"):
@@ -263,6 +368,205 @@ import {{
         failures = self.failures("aws_s3_bucket.fixture", "({ each = each.index }).each")
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("import may reference only each.key or each.value", failures[0])
+
+    def test_import_module_indices_are_validated_against_module_repetition(self):
+        def run(address, for_each='{ example = "test-bucket" }'):
+            return terraform_reference_failures({
+                ROOT / "main.tf": f'''
+module "singleton" {{
+  source = "./child"
+}}
+module "counted" {{
+  source = "./child"
+  count  = 1
+}}
+module "keyed" {{
+  source   = "./child"
+  for_each = {{ example = true }}
+}}
+import {{
+  for_each = {for_each}
+  to       = {address}
+  id       = each.value
+}}
+''',
+                ROOT / "child/main.tf": 'resource "aws_s3_bucket" "fixture" { count = 1 }',
+            }, ROOT)
+
+        for valid in (
+            "module.singleton.aws_s3_bucket.fixture[0]",
+            "module.counted[0].aws_s3_bucket.fixture[0]",
+            'module.keyed["example"].aws_s3_bucket.fixture[0]',
+            "module.keyed[each.key].aws_s3_bucket.fixture[0]",
+        ):
+            with self.subTest(valid=valid):
+                self.assertEqual(run(valid), [])
+        for invalid, error in (
+            ('module.singleton["unused"].aws_s3_bucket.fixture[0]', "singleton module module.singleton"),
+            ("module.singleton[0].aws_s3_bucket.fixture[0]", "singleton module module.singleton"),
+            ("module.keyed[0].aws_s3_bucket.fixture[0]", "for_each module module.keyed"),
+            ("module.keyed.aws_s3_bucket.fixture[0]", "for_each module module.keyed"),
+            ('module.counted["example"].aws_s3_bucket.fixture[0]', "count module module.counted"),
+            ("module.counted.aws_s3_bucket.fixture[0]", "count module module.counted"),
+        ):
+            with self.subTest(invalid=invalid):
+                failures = run(invalid)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(error, failures[0])
+
+    def test_list_for_each_import_allows_each_key_on_counted_resource(self):
+        def run(for_each, target):
+            return terraform_reference_failures({
+                ROOT / "main.tf": f'''
+locals {{
+  ids = ["id-0", "id-1"]
+}}
+resource "terraform_data" "counted" {{ count = 2 }}
+resource "aws_s3_bucket" "keyed" {{ for_each = {{ a = true }} }}
+import {{
+  for_each = {for_each}
+  to       = {target}
+  id       = each.value
+}}
+''',
+            }, ROOT)
+
+        self.assertEqual(run('["id-0", "id-1"]', "terraform_data.counted[each.key]"), [])
+        self.assertEqual(run("local.ids", "terraform_data.counted[each.key]"), [])
+        failures = run('["id-0", "id-1"]', "aws_s3_bucket.keyed[each.key]")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires a string key", failures[0])
+        failures = run('{ a = "id-0" }', "terraform_data.counted[each.key]")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires an integer index", failures[0])
+
+
+class RenderedDeploymentChecksTests(unittest.TestCase):
+    def _witness_values(self, prefix="bgow", external_https=None):
+        return {
+            "fullnameOverride": prefix,
+            "global": {
+                "networkPolicy": {
+                    "enabled": True,
+                    "externalHttpsCidrs": external_https if external_https is not None else [],
+                },
+            },
+            "services": {
+                "witness-service": {
+                    "enabled": True,
+                    "statefulSet": True,
+                    "port": 8080,
+                },
+            },
+        }
+
+    def _witness_docs(self, sts_name, headless_name, svc_name, *, init_args=None, egress_rules=None):
+        return [
+            {
+                "kind": "Service",
+                "metadata": {"name": svc_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
+                "spec": {"ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
+            },
+            {
+                "kind": "Service",
+                "metadata": {"name": headless_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
+                "spec": {"clusterIP": "None", "ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
+            },
+            {
+                "kind": "StatefulSet",
+                "metadata": {"name": sts_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
+                "spec": {
+                    "serviceName": headless_name,
+                    "template": {
+                        "spec": {
+                            "initContainers": [
+                                {"name": "hsm-client-stage", "args": init_args or ['cp -RP "$entry" /staging/']},
+                            ],
+                            "containers": [{
+                                "name": "witness-service",
+                                "ports": [{"name": "http", "containerPort": 8080}],
+                                "env": [{"name": "BGOW_WITNESS_LISTEN", "value": "0.0.0.0:8080"}],
+                                "startupProbe": {"tcpSocket": {"port": "http"}},
+                                "readinessProbe": {"tcpSocket": {"port": "http"}},
+                                "livenessProbe": {"tcpSocket": {"port": "http"}},
+                            }],
+                        },
+                    },
+                },
+            },
+            {
+                "kind": "NetworkPolicy",
+                "metadata": {"name": f"{svc_name}-netpol", "labels": {"app.kubernetes.io/component": "witness-service"}},
+                "spec": {"egress": egress_rules or []},
+            },
+        ]
+
+    def test_37_and_39_char_prefixes_preserve_witness_statefulset_and_pvc(self):
+        for prefix in ("bgow", "a" * 37, "bgow-" + "a" * 34):
+            with self.subTest(prefix_len=len(prefix)):
+                sts = helm_suffixed_name(prefix, "witness-service", limit=60)
+                headless = helm_headless_service_name(prefix, "witness-service")
+                svc = helm_suffixed_name(prefix, "witness-service")
+                self.assertEqual(sts, f"{prefix}-witness-service")
+                self.assertLessEqual(len(f"{sts}-0"), 63)
+                docs = self._witness_docs(sts, headless, svc)
+                self.assertEqual(rendered_deployment_failures(docs, self._witness_values(prefix)), [])
+        # A 49-char prefix hashes to <= 60 chars so <sts>-0 stays <= 63 chars.
+        long_prefix = "bgow-" + "a" * 44
+        sts = helm_suffixed_name(long_prefix, "witness-service", limit=60)
+        self.assertLessEqual(len(f"{sts}-0"), 63)
+        docs = self._witness_docs(sts, helm_headless_service_name(long_prefix, "witness-service"),
+                                  helm_suffixed_name(long_prefix, "witness-service"))
+        self.assertEqual(rendered_deployment_failures(docs, self._witness_values(long_prefix)), [])
+        # A hashed rename at 37 chars must be reported as a PVC-disconnecting rename.
+        renamed = helm_suffixed_name("a" * 37, "witness-service", limit=52)
+        docs = self._witness_docs(renamed, f"{renamed}-headless", helm_suffixed_name("a" * 37, "witness-service"))
+        failures = rendered_deployment_failures(docs, self._witness_values("a" * 37))
+        self.assertTrue(any("renamed" in f or "invalid StatefulSet name" in f for f in failures), failures)
+
+    def test_cloudhsm_init_container_forbids_cp_a_on_staging(self):
+        docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            init_args=["cp -a /opt/cloudhsm/. /staging/"],
+        )
+        failures = rendered_deployment_failures(docs, self._witness_values())
+        self.assertTrue(any("hsm-client-stage" in f for f in failures), failures)
+
+    def test_empty_external_https_allows_internal_extra_egress_and_named_port(self):
+        self.assertFalse(permits_tcp_port({"ports": [{"protocol": "TCP", "port": "https"}]}, 443))
+        docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            egress_rules=[
+                {"to": [{"ipBlock": {"cidr": "10.50.20.1/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+                {"to": [{"podSelector": {"matchLabels": {"app": "proxy"}}}], "ports": [{"protocol": "TCP", "port": "https"}]},
+            ],
+        )
+        self.assertEqual(rendered_deployment_failures(docs, self._witness_values(external_https=[])), [])
+        leaked = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            egress_rules=[{"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"protocol": "TCP", "port": 443}]}],
+        )
+        failures = rendered_deployment_failures(leaked, self._witness_values(external_https=[]))
+        self.assertTrue(any("external TCP 443 egress" in f for f in failures), failures)
+
+    def test_ipblock_except_must_be_strict_subset_of_cidr(self):
+        invalid = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            egress_rules=[{
+                "to": [{"ipBlock": {"cidr": "203.0.113.0/24", "except": ["10.0.0.0/8"]}}],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            }],
+        )
+        failures = rendered_deployment_failures(invalid, self._witness_values(external_https=["203.0.113.0/24"]))
+        self.assertTrue(any("not a strict subset" in f for f in failures), failures)
+        valid = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            egress_rules=[{
+                "to": [{"ipBlock": {"cidr": "203.0.113.0/24"}}],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            }],
+        )
+        self.assertEqual(rendered_deployment_failures(valid, self._witness_values(external_https=["203.0.113.0/24"])), [])
 
 
 if __name__ == "__main__":

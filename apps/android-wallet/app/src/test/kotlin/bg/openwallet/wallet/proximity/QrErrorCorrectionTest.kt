@@ -50,4 +50,45 @@ class QrErrorCorrectionTest {
         }
         assertTrue(tested >= 2)
     }
+
+    @Test
+    fun walletDecodesMultiSegmentQrSymbolsAndRejectsUnsupportedModes() {
+        val counts = PureKotlinQrDecoder.BLOCK_DATA_COUNTS[1][8] // version 9-L
+        val payload = uri.removePrefix("mdoc:")
+        val multiByte = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.ByteSegment("mdoc:".toByteArray(Charsets.UTF_8)),
+                TestQrEncoder.Segment.ByteSegment(payload.toByteArray(Charsets.UTF_8)),
+            ),
+            version = 9, ecBits = 1, blockDataCounts = counts,
+        )
+        assertEquals(uri, PureKotlinQrDecoder.decodeModules(multiByte))
+
+        val mixed = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.EciSegment(26),
+                TestQrEncoder.Segment.ByteSegment("mdoc:".toByteArray(Charsets.UTF_8)),
+                TestQrEncoder.Segment.AlphanumericSegment("AB12"),
+                TestQrEncoder.Segment.NumericSegment("34567"),
+                TestQrEncoder.Segment.ByteSegment("end".toByteArray(Charsets.UTF_8)),
+            ),
+            version = 4, ecBits = 1, blockDataCounts = PureKotlinQrDecoder.BLOCK_DATA_COUNTS[1][3],
+        )
+        assertEquals("mdoc:AB1234567end", PureKotlinQrDecoder.decodeModules(mixed))
+
+        val unsupportedMode = TestQrEncoder.encodeSegments(
+            listOf(TestQrEncoder.Segment.RawBits(listOf(1, 0, 0, 0, 0, 0, 0, 1))), // Kanji mode 0b1000
+            version = 2, ecBits = 1, blockDataCounts = PureKotlinQrDecoder.BLOCK_DATA_COUNTS[1][1],
+        )
+        assertNull(PureKotlinQrDecoder.decodeModules(unsupportedMode))
+    }
+
+    @Test
+    fun walletRecoversFormatInformationTie() {
+        val counts = PureKotlinQrDecoder.BLOCK_DATA_COUNTS[1][8] // version 9-L
+        val modules = TestQrEncoder.encode(uri, version = 9, ecBits = 1, blockDataCounts = counts, mask = 2)
+        for (bit in listOf(3, 4, 5, 7)) TestQrEncoder.flipFormatBit(modules, copy = 1, bit = bit)
+        for (bit in listOf(0, 1, 2)) TestQrEncoder.flipFormatBit(modules, copy = 2, bit = bit)
+        assertEquals(uri, PureKotlinQrDecoder.decodeModules(modules))
+    }
 }

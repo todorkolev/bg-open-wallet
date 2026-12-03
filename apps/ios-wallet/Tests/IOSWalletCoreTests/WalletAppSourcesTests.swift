@@ -546,4 +546,6 @@ private func localized(_ language: String, table: String = "Localizable") throws
         try LiveServiceDomains(base: "bg-open-wallet.bg", allowsSyntheticDomains: false,
                                selfCareDomain: "recovery.bg-open-wallet.test")
     }
+    let registrar = try String(contentsOf: appRoot.appendingPathComponent("PlatformRecoveryRegistrar.swift"), encoding: .utf8)
+    #expect(registrar.contains(#"response.mediaType == "application/json""#))
 }

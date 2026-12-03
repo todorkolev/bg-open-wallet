@@ -48,7 +48,7 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, serviceClasspath)
     outputs.dir(mainClasses)
     doFirst {
         args(
@@ -68,7 +68,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources, mainClasses)
+    inputs.files(testSources, mainClasses, serviceClasspath)
     outputs.dir(testClasses)
     doFirst {
         val friendPaths = listOf(

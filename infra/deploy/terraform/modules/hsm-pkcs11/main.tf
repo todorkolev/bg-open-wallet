@@ -105,14 +105,29 @@ locals {
     "witness-service",
   ]
 
+  # Mirror Helm's bg-open-wallet.suffixedName (limit = 63) so long release prefixes produce the
+  # exact ServiceAccount (SPIFFE ID) and mTLS Secret names rendered by the chart.
+  hsm_service_account_names = {
+    for svc in local.hsm_authorized_services :
+    svc => (
+      length("${var.release_fullname}-${svc}") > 63
+      ? "${trim(substr(var.release_fullname, 0, 53 - length(svc)), "-")}-${substr(sha256("${var.release_fullname}-${svc}"), 0, 8)}-${svc}"
+      : "${var.release_fullname}-${svc}"
+    )
+  }
+
   hsm_spiffe_client_identities = {
     for svc in local.hsm_authorized_services :
-    svc => "spiffe://${var.spiffe_trust_domain}/ns/${var.workload_namespace}/sa/${var.release_fullname}-${svc}"
+    svc => "spiffe://${var.spiffe_trust_domain}/ns/${var.workload_namespace}/sa/${local.hsm_service_account_names[svc]}"
   }
 
   hsm_mtls_secret_names = {
     for svc in local.hsm_authorized_services :
-    svc => "${var.release_fullname}-${svc}-hsm-mtls"
+    svc => (
+      length("${var.release_fullname}-${svc}-hsm-mtls") > 63
+      ? "${trim(substr(var.release_fullname, 0, 53 - length("${svc}-hsm-mtls")), "-")}-${substr(sha256("${var.release_fullname}-${svc}-hsm-mtls"), 0, 8)}-${svc}-hsm-mtls"
+      : "${var.release_fullname}-${svc}-hsm-mtls"
+    )
   }
 
   witness_hsm_services = ["witness-service"]

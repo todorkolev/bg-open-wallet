@@ -18,10 +18,14 @@ class IssuerNonceTokens(
         .connectTimeout(Duration.ofSeconds(2)).build(),
 ) {
     private val callback = callbackBaseUrl?.let { base ->
-        val uri = URI.create(base)
-        require(uri.scheme in setOf("http", "https") && uri.host != null &&
-            uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
-            uri.rawPath in setOf("", "/") && (uri.port == -1 || uri.port in 1..65535)) {
+        val uri = try {
+            URI(base)
+        } catch (failure: java.net.URISyntaxException) {
+            throw IllegalArgumentException("BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin with a valid port", failure)
+        }
+        require(uri.scheme in setOf("http", "https") && hasValidUriAuthority(uri) &&
+            uri.rawQuery == null && uri.rawFragment == null &&
+            uri.rawPath in setOf("", "/")) {
             "BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin with a valid port"
         }
         URI.create(base.trimEnd('/') + "/internal/v1/issuer-nonces")

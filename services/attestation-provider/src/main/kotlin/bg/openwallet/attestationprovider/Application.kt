@@ -26,6 +26,8 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -138,10 +140,15 @@ internal class AttestationApplication private constructor(
     val extendedIssuerIdentifier: String get() = extended.issuerIdentifier
 
     /**
-     * Revokes an issued mDL / EHIC credential by its embedded status reference (`status_list.uri`, `status_list.idx`).
-     * The change is durably persisted before it is published. Returns false for an unknown reference.
+     * Revokes an issued mDL / EHIC credential by its embedded status reference (`status_list.uri`, `status_list.idx`)
+     * bound to its exact expiry instant ([expectedValidUntil]).
+     * The change is durably persisted before it is published. Returns false for an unknown or mismatched reference.
      */
-    fun revokeExtendedStatus(uri: String, index: Int): Boolean = extended.allocator.revoke(uri, index)
+    fun revokeExtendedStatus(uri: String, index: Int, expectedValidUntil: Instant): Boolean =
+        extended.allocator.revoke(uri, index, expectedValidUntil)
+
+    /** Revokes an issued mDL / EHIC credential by its exact [StatusReference]. */
+    fun revokeExtendedStatus(reference: StatusReference): Boolean = extended.allocator.revoke(reference)
 
     companion object {
         fun start(
@@ -682,9 +689,17 @@ private class AttestationH2Ingress(
         kind: ExtendedCredentialKind,
         subject: AttestationService.ExtendedIssuanceSubject,
         signer: ExtendedDocumentSignerMaterial,
+        signerCertificate: X509Certificate,
+        recordExpiryDate: LocalDate,
     ): StatusReference = extended.allocator.allocate(
         kind.statusType,
-        minOf(extended.teardown, signer.teardown, subject.kaStatus.expiresAt),
+        minOf(
+            extended.teardown,
+            signer.teardown,
+            subject.kaStatus.expiresAt,
+            signerCertificate.notAfter.toInstant(),
+            recordExpiryDate.atTime(23, 59, 59).toInstant(ZoneOffset.UTC),
+        ),
     )
 
     private fun handleExtendedIssuance(request: AppRawRequest, pathRunId: String): AppWireResponse {
@@ -709,7 +724,9 @@ private class AttestationH2Ingress(
             dpopCompact = dpop,
             proofCompact = proofCompact,
             proofAudience = extended.issuerIdentifier,
-            reserve = { subject, ready -> allocateExtendedStatus(ExtendedCredentialKind.MDL, subject, ready.signer) },
+            reserve = { subject, ready ->
+                allocateExtendedStatus(ExtendedCredentialKind.MDL, subject, ready.signer, ready.signerCertificate, ready.record.expiryDate)
+            },
             release = extended.allocator::release,
         ) { subject ->
             prepareExtendedIssuance(ExtendedCredentialKind.MDL) {
@@ -755,7 +772,9 @@ private class AttestationH2Ingress(
             dpopCompact = dpop,
             proofCompact = proofCompact,
             proofAudience = extended.issuerIdentifier,
-            reserve = { subject, ready -> allocateExtendedStatus(ExtendedCredentialKind.EHIC, subject, ready.signer) },
+            reserve = { subject, ready ->
+                allocateExtendedStatus(ExtendedCredentialKind.EHIC, subject, ready.signer, ready.signerCertificate, ready.record.dateOfExpiry)
+            },
             release = extended.allocator::release,
         ) { subject ->
             prepareExtendedIssuance(ExtendedCredentialKind.EHIC) {

@@ -153,7 +153,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let channel = try requireChannel()
         let metadata = try object(await channel.authorizationServerGet(path: Self.metadataPath))
         let issuer = try text(metadata["issuer"])
-        guard try authorizationServerResource(issuer).path.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        guard try authorizationServerResource(issuer).percentEncodedPath.isEmpty else { throw LiveWalletError.unexpectedResponse }
         if let methods = metadata["code_challenge_methods_supported"] as? [String], !methods.contains("S256") {
             throw LiveWalletError.unexpectedResponse
         }
@@ -173,12 +173,12 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             ]),
             headers: clientAuthentication(attestation, audience: issuer)))
         let requestURI = try text(reply["request_uri"])
-        let lifetime = (reply["expires_in"] as? NSNumber)?.doubleValue ?? 60
+        let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
         let now = clock()
         pending = pending.filter { now < $0.value.expiresAt }
         pending[state] = Pending(
             configurationID: configurationID, verifier: verifier, issuer: issuer, tokenPath: tokenPath,
-            expiresAt: now.addingTimeInterval(min(max(lifetime, 1), 600) + 300), attestation: attestation)
+            expiresAt: now.addingTimeInterval(TimeInterval(lifetime) + 300), attestation: attestation)
         let query = String(decoding: Self.form(["client_id": attestation.clientID, "request_uri": requestURI]), as: UTF8.self)
         guard let url = URL(string: "https://\(authorizationServer)\(authorize)?\(query)")
         else { throw LiveWalletError.unexpectedResponse }
@@ -209,10 +209,10 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             ]),
             headers: headers))
         guard (reply["token_type"] as? String)?.lowercased() == "dpop",
-              reply["scope"] == nil || reply["scope"] as? String == request.configurationID,
-              let lifetime = (reply["expires_in"] as? NSNumber)?.doubleValue
+              reply["scope"] == nil || reply["scope"] as? String == request.configurationID
         else { throw LiveWalletError.unexpectedResponse }
-        try store(try text(reply["access_token"], limit: 16_384), lifetime: lifetime,
+        let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
+        try store(try text(reply["access_token"], limit: 16_384), lifetime: TimeInterval(lifetime),
                   configurationID: request.configurationID, attestation: request.attestation)
         return request.configurationID
     }
@@ -259,8 +259,8 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let claims = try object(WalletEncoding.decodeBase64URL(String(jwt.split(separator: ".")[1]), field: "attestation"))
         let clientID = try text(claims["sub"], limit: 256)
         // The attestation must confirm exactly this wallet's hardware instance key.
-        guard let expiry = (claims["exp"] as? NSNumber)?.doubleValue,
-              let confirmed = (claims["cnf"] as? [String: Any])?["jwk"] as? [String: Any],
+        let expiry = TimeInterval(try positiveInteger(claims["exp"], range: 1...Int64.max))
+        guard let confirmed = (claims["cnf"] as? [String: Any])?["jwk"] as? [String: Any],
               expected.allSatisfy({ confirmed[$0.key] as? String == $0.value }),
               clock().timeIntervalSince1970 < expiry
         else { throw LiveWalletError.unexpectedResponse }
@@ -320,11 +320,19 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return channel
     }
 
-    /// An advertised endpoint must be an https URL on the authorization server itself; returns its path.
+    /// An advertised endpoint must be an https URL on the authorization server itself; returns its percent-encoded path.
     private func endpoint(_ value: Any?) throws -> String {
-        let path = try authorizationServerResource(value).path
-        guard path.hasPrefix("/"), !path.contains("..") else { throw LiveWalletError.unexpectedResponse }
+        let components = try authorizationServerResource(value)
+        let path = components.percentEncodedPath
+        guard path.hasPrefix("/"), !path.contains(".."), !components.path.contains("..")
+        else { throw LiveWalletError.unexpectedResponse }
         return path
+    }
+
+    private func positiveInteger(_ value: Any?, range: ClosedRange<Int64>) throws -> Int64 {
+        let parsed = try LiveCredentialWire.integer(value)
+        guard range.contains(parsed) else { throw LiveWalletError.unexpectedResponse }
+        return parsed
     }
 
     private func authorizationServerResource(_ value: Any?) throws -> URLComponents {

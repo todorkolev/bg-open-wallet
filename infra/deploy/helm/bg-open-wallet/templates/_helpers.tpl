@@ -84,7 +84,13 @@ Release-qualified Kubernetes Service name for a specific BGOW microservice.
 {{- end -}}
 
 {{- define "bg-open-wallet.headlessServiceName" -}}
-{{- printf "%s-headless" (include "bg-open-wallet.statefulSetName" .) -}}
+{{- $prefix := include "bg-open-wallet.fullnamePrefix" .root -}}
+{{- $full := printf "%s-%s" $prefix .serviceName -}}
+{{- if le (len $full) 60 -}}
+{{- printf "%s-headless" ($full | trunc 54 | trimSuffix "-") -}}
+{{- else -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" $prefix "suffix" (printf "%s-headless" .serviceName) "limit" 63) -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -175,9 +181,40 @@ Deployment name for a specific BGOW microservice.
 {{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
 {{- end -}}
 
-{{/* Leave room for pod ordinals and the 11-character ControllerRevision suffix. */}}
+{{/* Leave room for pod ordinals (-0..-99) within 63 chars while preserving existing StatefulSet names up to 60 chars. */}}
 {{- define "bg-open-wallet.statefulSetName" -}}
-{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .serviceName "limit" 52) -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .serviceName "limit" 60) -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.listenerEnvName" -}}
+{{- $map := dict
+  "wallet-provider" "BGOW_WP_PORT"
+  "pid-provider" "SERVER_PORT"
+  "attestation-provider" "BGOW_ATTEST_PORT"
+  "trust-publication" "SERVER_PORT"
+  "status-service" "SERVER_PORT"
+  "rp-registry" "SERVER_PORT"
+  "validation-service" "BGOW_VAL_PORT"
+  "verifier" "BGOW_VERIFIER_PORT"
+  "transparency-service" "BGOW_TRANSPARENCY_LISTEN"
+  "witness-service" "BGOW_WITNESS_LISTEN"
+  "catalogue" "BGOW_CATALOGUE_PORT"
+  "provider-registry" "BGOW_PREG_PORT"
+  "operator-portal" "OPERATOR_PORT"
+  "incident-orchestration" "BGOW_INCIDENT_PORT"
+-}}
+{{- get $map . | default "" -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.validateListenerEnv" -}}
+{{- $portStr := printf "%d" (int .port) -}}
+{{- if hasSuffix "_LISTEN" .envName -}}
+{{- if not (regexMatch (printf "^([^:]*|\\[::\\]):%s$" $portStr) .value) -}}
+{{- fail (printf "Service %s listener env %s (%q) does not match configured port %s" .serviceName .envName .value $portStr) -}}
+{{- end -}}
+{{- else if ne .value $portStr -}}
+{{- fail (printf "Service %s listener env %s (%q) does not match configured port %s" .serviceName .envName .value $portStr) -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -248,6 +285,8 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $root := . -}}
 {{- $hosts := dict -}}
 {{- $headless := dict -}}
+{{- $ns := regexQuoteMeta (lower $root.Release.Namespace) -}}
+{{- $clusterSuffix := "([.]svc(([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?)?" -}}
 {{- range $name, $target := $root.Values.services -}}
 {{- if not $target.enabled -}}
 {{- $context := dict "root" $root "serviceName" $name -}}
@@ -258,15 +297,13 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $context -}}
 {{- $legacy := printf "%s-%s" $root.Release.Name $name -}}
 {{- range $sts, $dns := dict $statefulSet $headlessDNS $legacy (printf "%s-headless" ($legacy | trunc 54 | trimSuffix "-")) -}}
-{{- $pattern := printf "^(%s-[0-9]+[.])?%s([.]%s([.]svc([.]cluster[.]local)?)?)?$" (regexQuoteMeta (lower $sts)) (regexQuoteMeta (lower $dns)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
+{{- $pattern := printf "^(%s-[0-9]+[.])?%s([.]%s%s)?$" (regexQuoteMeta (lower $sts)) (regexQuoteMeta (lower $dns)) $ns $clusterSuffix -}}
 {{- $_ := set $headless $pattern $name -}}
 {{- end -}}
 {{- end -}}
 {{- range $dns := $names -}}
-{{- $qualified := printf "%s.%s" $dns $root.Release.Namespace -}}
-{{- range $host := list $dns $qualified (printf "%s.svc" $qualified) (printf "%s.svc.cluster.local" $qualified) -}}
-{{- $_ := set $hosts (lower $host) $name -}}
-{{- end -}}
+{{- $pattern := printf "^%s([.]%s%s)?$" (regexQuoteMeta (lower $dns)) $ns $clusterSuffix -}}
+{{- $_ := set $headless $pattern $name -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -330,12 +367,21 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $ingressEnabled := and .Values.global.ingress .Values.global.ingress.enabled -}}
 {{- $proxyCidrs := (.Values.global.ingress | default dict).trustedProxyCidrs | default list -}}
 {{- range $cidr := $proxyCidrs -}}
-{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$" (toString $cidr)) -}}
+{{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12][0-9]|[0-9])$" (toString $cidr)) -}}
 {{- fail (printf "global.ingress.trustedProxyCidrs entry '%v' is not an IPv4 CIDR" $cidr) -}}
 {{- end -}}
 {{- if and $prod (hasSuffix "/0" (toString $cidr)) -}}
 {{- fail "global.ingress.trustedProxyCidrs must not trust every address (/0) in production" -}}
 {{- end -}}
+{{- end -}}
+{{- $netpol := .Values.global.networkPolicy | default dict -}}
+{{- $ingressAllowedPorts := list -}}
+{{- range $allowedPort := ($netpol.ingressAllowedPorts | default list) -}}
+{{- $allowedStr := printf "%v" $allowedPort -}}
+{{- if not (and (or (kindIs "int" $allowedPort) (kindIs "int64" $allowedPort) (kindIs "float64" $allowedPort)) (regexMatch "^[1-9][0-9]{0,4}$" $allowedStr) (ge (int $allowedPort) 1) (le (int $allowedPort) 65535)) -}}
+{{- fail (printf "global.networkPolicy.ingressAllowedPorts entry '%v' must be an integer in 1..65535" $allowedPort) -}}
+{{- end -}}
+{{- $ingressAllowedPorts = append $ingressAllowedPorts $allowedStr -}}
 {{- end -}}
 {{- range $name, $svc := .Values.services -}}
 {{- $proxyEnv := $svc.trustedProxyCidrsEnv | default "" -}}
@@ -349,9 +395,16 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- if $svc.enabled -}}
+{{- $portStr := printf "%v" $svc.port -}}
+{{- if not (and (or (kindIs "int" $svc.port) (kindIs "int64" $svc.port) (kindIs "float64" $svc.port)) (regexMatch "^[1-9][0-9]{0,4}$" $portStr) (ge (int $svc.port) 1) (le (int $svc.port) 65535)) -}}
+{{- fail (printf "Service %s port must be an integer in 1..65535 (got %v)" $name $svc.port) -}}
+{{- end -}}
 {{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "wallet-unit-services" 8080 -}}
 {{- if and (hasKey $fixedPorts $name) (ne (int $svc.port) (index $fixedPorts $name)) -}}
 {{- fail (printf "Service %s requires port %d with the current runtime" $name (index $fixedPorts $name)) -}}
+{{- end -}}
+{{- if and $netpol.enabled $ingressEnabled $svc.ingress $svc.ingress.exposed (not (has $portStr $ingressAllowedPorts)) -}}
+{{- fail (printf "Service %s is exposed through the ingress on port %s, which is not in global.networkPolicy.ingressAllowedPorts (%v); update infra/deploy/k8s/platform-network-policies.yaml and global.networkPolicy.ingressAllowedPorts together" $name $portStr $ingressAllowedPorts) -}}
 {{- end -}}
 {{- if has $name (list "selfcare-portal" "wallet-provider") -}}
 {{- $envNames := keys ($svc.env | default dict) -}}

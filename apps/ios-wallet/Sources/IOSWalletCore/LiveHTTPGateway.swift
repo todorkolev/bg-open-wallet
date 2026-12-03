@@ -136,6 +136,13 @@ public struct WalletHTTPResponse: Sendable {
         self.contentType = contentType
         self.body = body
     }
+
+    public var mediaType: String? {
+        guard let contentType else { return nil }
+        let raw = contentType.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        return trimmed.isEmpty ? nil : trimmed.lowercased()
+    }
 }
 
 public enum LiveWalletError: String, Error, Sendable, CaseIterable {
@@ -1146,8 +1153,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         let result = try await transport.exchange(request, limit: limit)
         if service == .walletProvider && result.status == 401 { providerSession = nil }
         if allowActivationRejection, Self.isActivationRejection(result.status) { return result }
-        let actual = result.contentType?.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first?
-            .trimmingCharacters(in: .whitespaces).lowercased()
+        let actual = result.mediaType
         if credentialIssuance, (400..<500).contains(result.status), result.status != 429,
            actual == "application/json", result.body.count <= 4_096,
            (try? parseResponse(result.body)["error"] as? String) == "INSUFFICIENT_KEY_ASSURANCE" {
@@ -1261,14 +1267,16 @@ extension LiveWalletHTTPGateway {
         let runID = try await credentialRunID(authorizer)
         let metadata = try parseResponse(
             await request(.attestation, path: "/openid4vci/\(runID)/extended-credential-configurations"))
-        let issuerURL = try sameOriginEndpoint(metadata["credential_issuer"], service: .attestation)
-        let issuer = issuerURL.absoluteString
-        guard issuerURL.path.isEmpty,
+        guard let issuer = metadata["credential_issuer"] as? String else { throw LiveWalletError.unexpectedResponse }
+        let issuerURL = try sameOriginEndpoint(issuer, service: .attestation)
+        guard URLComponents(url: issuerURL, resolvingAgainstBaseURL: false)?.percentEncodedPath.isEmpty == true,
               (metadata["credential_configurations_supported"] as? [String: Any])?[configurationID] != nil
         else { throw LiveWalletError.unexpectedResponse }
-        let endpoint = try sameOriginEndpoint(
-            metadata[kind == .mdl ? "mdl_credential_endpoint" : "ehic_credential_endpoint"], service: .attestation).path
-        guard !endpoint.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        let endpointURL = try sameOriginEndpoint(
+            metadata[kind == .mdl ? "mdl_credential_endpoint" : "ehic_credential_endpoint"], service: .attestation)
+        guard let endpoint = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              !endpoint.isEmpty
+        else { throw LiveWalletError.unexpectedResponse }
         // The extended profile may advertise a different nonce endpoint from the issuer's default profile.
         let nonceMetadata: [String: Any]
         if metadata["nonce_endpoint"] != nil {
@@ -1276,7 +1284,8 @@ extension LiveWalletHTTPGateway {
         } else {
             nonceMetadata = try parseResponse(await request(.attestation, path: "/.well-known/openid-credential-issuer"))
         }
-        guard try sameOriginEndpoint(nonceMetadata["credential_issuer"], service: .attestation).path.isEmpty
+        guard try URLComponents(url: sameOriginEndpoint(nonceMetadata["credential_issuer"], service: .attestation),
+                                resolvingAgainstBaseURL: false)?.percentEncodedPath.isEmpty == true
         else { throw LiveWalletError.unexpectedResponse }
         let nonce = try await credentialNonce(nonceMetadata["nonce_endpoint"], service: .attestation)
 
@@ -1386,7 +1395,8 @@ extension LiveWalletHTTPGateway {
 
     private func credentialNonce(_ value: Any?, service: LiveWalletService) async throws -> String {
         let endpoint = try sameOriginEndpoint(value, service: service)
-        guard !endpoint.path.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        guard let path = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)?.percentEncodedPath, !path.isEmpty
+        else { throw LiveWalletError.unexpectedResponse }
         let response = try await exchange(service, url: endpoint, body: Data(), requestType: nil)
         return try parseCredentialNonce(response.body)
     }
@@ -1398,11 +1408,16 @@ extension LiveWalletHTTPGateway {
     }
 
     private func serviceURL(_ service: LiveWalletService, path: String) throws -> URL {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = service.authority(in: domains)
-        components.path = path
-        guard let url = components.url else { throw LiveWalletError.unexpectedResponse }
+        let authority = service.authority(in: domains)
+        guard path.isEmpty || path.hasPrefix("/"),
+              let components = URLComponents(string: "https://\(authority)\(path)"),
+              components.scheme == "https",
+              components.host?.lowercased() == authority.lowercased(),
+              components.port == nil, components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil,
+              components.percentEncodedPath == path,
+              let url = components.url
+        else { throw LiveWalletError.unexpectedResponse }
         return url
     }
 
@@ -1413,7 +1428,7 @@ extension LiveWalletHTTPGateway {
               components.host?.lowercased() == service.authority(in: domains).lowercased(),
               (components.port ?? 443) == 443, components.user == nil,
               components.password == nil, components.query == nil, components.fragment == nil,
-              !components.path.contains("..")
+              !components.path.contains(".."), !components.percentEncodedPath.contains("..")
         else { throw LiveWalletError.unexpectedResponse }
         var canonical = components
         canonical.scheme = "https"

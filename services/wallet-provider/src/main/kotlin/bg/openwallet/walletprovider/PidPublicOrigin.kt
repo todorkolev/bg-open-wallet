@@ -1,6 +1,39 @@
 package bg.openwallet.walletprovider
 
 import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
+
+internal fun hasValidUriAuthority(uri: URI): Boolean {
+    val host = uri.host
+    if (host.isNullOrBlank() || uri.rawUserInfo != null) return false
+    if (uri.port != -1 && uri.port !in 1..65535) return false
+    val expectedAuthority = if (uri.port == -1) host else "$host:${uri.port}"
+    return uri.rawAuthority == expectedAuthority
+}
+
+internal fun canonicalHttpsOrigin(
+    origin: String,
+    allowTrailingSlash: Boolean = false,
+    label: String = "Origin",
+): String {
+    val trimmed = origin.trim()
+    val uri = try {
+        URI(trimmed)
+    } catch (failure: URISyntaxException) {
+        throw IllegalArgumentException("$label must be an HTTPS origin", failure)
+    }
+    val validPath = if (allowTrailingSlash) uri.rawPath in setOf("", "/") else uri.rawPath.isEmpty()
+    require(
+        uri.scheme == "https" &&
+            hasValidUriAuthority(uri) &&
+            validPath &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null,
+    ) { "$label must be an HTTPS origin" }
+    val host = uri.host.lowercase(Locale.ROOT)
+    return URI("https", null, host, if (uri.port == 443) -1 else uri.port, null, null, null).toASCIIString()
+}
 
 internal fun configuredPidPublicOrigin(environment: Map<String, String>): String {
     val production = environment["BGOW_ENVIRONMENT"]?.trim()?.lowercase() in setOf("prod", "production")
@@ -10,12 +43,9 @@ internal fun configuredPidPublicOrigin(environment: Map<String, String>): String
 }
 
 private fun normalizePublicOrigin(origin: String, production: Boolean): String {
-    val uri = URI.create(origin)
-    val host = uri.host?.lowercase()
-    require(uri.scheme == "https" && host != null && uri.rawUserInfo == null &&
-        uri.rawPath in setOf("", "/") && uri.rawQuery == null && uri.rawFragment == null &&
-        (uri.port == -1 || uri.port in 1..65535)) { "BGOW_PID_PUBLIC_ORIGIN must be an HTTPS origin" }
+    val canonical = canonicalHttpsOrigin(origin, allowTrailingSlash = true, label = "BGOW_PID_PUBLIC_ORIGIN")
     if (production) {
+        val host = URI(canonical).host
         val reserved = setOf("test", "example", "invalid", "localhost")
         val exampleDomains = setOf("example.com", "example.net", "example.org")
         val dnsName = host.trimEnd('.')
@@ -25,5 +55,5 @@ private fun normalizePublicOrigin(origin: String, production: Boolean): String {
             "BGOW_PID_PUBLIC_ORIGIN must use a public hostname in production"
         }
     }
-    return URI("https", null, host, if (uri.port == 443) -1 else uri.port, null, null, null).toASCIIString()
+    return canonical
 }

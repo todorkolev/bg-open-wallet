@@ -22,6 +22,8 @@ internal fun runExtendedIssuanceTests() {
     testListenerAuthorityAndStatusOriginValidation()
     testExtendedRecordProviderFactory()
     testFileExtendedStatusStoreRestartWithoutCollisions()
+    testConcurrentExtendedStatusAllocatorsPreserveBothAllocations()
+    testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement()
     testExtendedPreconditionsLeaveNonceAndDpopUnconsumed()
     testExtendedRedemptionDeadlines()
     testStatusReservationFailureLeavesProofUsable()
@@ -57,7 +59,8 @@ private fun testListenerAuthorityAndStatusOriginValidation() {
     for (good in listOf("https://status.example.bg", "https://attest.example.bg:8443")) check(requireStatusBaseUri(good) == good)
     for (bad in listOf("http://status.example.bg", "https://status.example.bg/", "https://status.example.bg/status", "https://u@status.example.bg",
         "https://status.example.bg?x=1", "https://status.example.bg#f", "status.example.bg", "https:///x",
-        "https://status.example.bg:0", "https://status.example.bg:65536", "https://status.example.bg:99999")) {
+        "https://status.example.bg:0", "https://status.example.bg:65536", "https://status.example.bg:99999",
+        "https://status.example.bg:2147483648", "https://status.example.bg:", "https://status.example.bg:0443")) {
         check(refusedWith { requireStatusBaseUri(bad) } is IllegalArgumentException) { "status origin '$bad' must be refused" }
     }
 }
@@ -91,7 +94,8 @@ private fun testExtendedRecordProviderFactory() {
     check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "BOGUS"), clock) } is IllegalArgumentException)
     check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FILE"), clock) } is IllegalArgumentException)
     check(refusedWith { extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP"), clock) } is IllegalArgumentException)
-    for (url in listOf("http://records.example.bg", "https://u:p@records.example.bg", "https://records.example.bg?q=1", "not a uri")) {
+    for (url in listOf("http://records.example.bg", "https://u:p@records.example.bg", "https://records.example.bg?q=1",
+        "https://records.example.bg:2147483648", "https://records.example.bg:", "not a uri")) {
         check(refusedWith {
             extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "HTTP", "BGOW_ATTEST_EXTENDED_RECORD_URL" to url), clock)
         } is IllegalArgumentException) { "record URL $url must be refused" }
@@ -171,12 +175,13 @@ private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
         val before = (1..10).map { first.allocate("mdl", validUntil) }
         val ehic = first.allocate("ehic", validUntil)
         check(ehic.uri.startsWith("$base/status/run-1/extended/ehic/list-"))
-        check(first.revoke(before[3].uri, before[3].index))
-        check(!first.revoke("$base/status/run-1/extended/mdl/list-9", 0) && !first.revoke("https://evil.example/status/run-1/extended/mdl/list-1", 0))
-        // The persisted file is canonical JCS, written atomically (no temporary files remain).
+        check(first.revoke(before[3]))
+        check(!first.revoke("$base/status/run-1/extended/mdl/list-9", 0, validUntil) && !first.revoke("https://evil.example/status/run-1/extended/mdl/list-1", 0, validUntil))
+        // The persisted file is canonical JCS, written atomically (only the data file and sibling lock remain).
         val persisted = Files.readAllBytes(path)
         Jcs.requireExact(persisted, JSON.readTree(persisted))
-        check(Files.list(path.parent).use { files -> files.map { it.fileName.toString() }.toList() } == listOf("extended-status.jcs"))
+        check(Files.list(path.parent).use { files -> files.map { it.fileName.toString() }.toList().toSet() } ==
+            setOf("extended-status.jcs", "extended-status.jcs.lock"))
 
         // Restart: the reloaded allocator never hands out an index that is still allocated.
         val restarted = open()
@@ -200,7 +205,7 @@ private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
         check(rolledOver.allocatedCount() == 18 && rolledOver.isKnownList("mdl", replacementList))
         check(!rolledOver.isKnownList("ehic", replacementList))
         check(rolledOver.entry("mdl", expiredList, expired.index)?.revoked == false)
-        check(rolledOver.revoke(expired.uri, expired.index))
+        check(rolledOver.revoke(expired))
         val reloaded = open()
         check(reloaded.entry("mdl", expiredList, expired.index)?.revoked == true)
         val replacementBits = reloaded.packed("mdl", replacementList).first
@@ -224,6 +229,119 @@ private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
         check(open().allocate("ehic", replacement.validUntil).uri.endsWith("/list-3"))
         Files.writeString(path, String(persisted).replace("{", "{ "))
         check(refusedWith { open() } is IllegalStateException)
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private fun testConcurrentExtendedStatusAllocatorsPreserveBothAllocations() {
+    val directory = Files.createTempDirectory("attest-extended-status-concurrent")
+    try {
+        val now = Instant.parse("2026-06-01T10:00:00Z")
+        val clock = SteppingClock(now)
+        val path = directory.resolve("shared-extended-status.jcs")
+        val runId = "run-shared"
+        val base = "https://attest.example.bg"
+        fun open() = ExtendedCredentialStatusAllocator(
+            runId = runId, shards = 2, statusBaseUri = base, entriesPerList = 8,
+            persistence = FileExtendedStatusStore(path, runId, base),
+        )
+        val first = open()
+        val second = open()
+        val validUntil = now.plusSeconds(3600)
+
+        val mdl = first.allocate("mdl", validUntil)
+        val ehic = second.allocate("ehic", validUntil)
+        val mdlList = mdl.uri.substringAfterLast('/')
+        val ehicList = ehic.uri.substringAfterLast('/')
+
+        // Both instances and a freshly reopened instance see both allocations.
+        val reopened = open()
+        for (instance in listOf(first, second, reopened)) {
+            check(instance.allocatedCount() == 2) { "expected 2 allocations, got ${instance.allocatedCount()}" }
+            check(instance.entry("mdl", mdlList, mdl.index)?.validUntil == validUntil)
+            check(instance.entry("ehic", ehicList, ehic.index)?.validUntil == validUntil)
+        }
+
+        // Cross-instance status-list publisher cache invalidates immediately when another instance revokes on disk.
+        val statusSignerPki = buildIssuerCertPair("Shared-Status", now)
+        val publisherOnFirst = ExtendedStatusListPublisher(
+            runId = runId,
+            issuerIdentifier = base,
+            allocator = first,
+            clock = clock,
+            teardown = now.plusSeconds(86_400),
+            statusSigner = ExtendedStatusSigner(statusSignerPki.leafKey, listOf(statusSignerPki.leafCert.encoded)),
+            documentSigners = emptyMap(),
+        )
+        val beforeRevokeToken = publisherOnFirst.publish(ExtendedCredentialKind.MDL, mdlList)
+        check(first.packed("mdl", mdlList).first[mdl.index / 8].toInt() and (1 shl (mdl.index % 8)) == 0)
+
+        // Revoke mDL via instance 2 and EHIC via instance 1; both revocations persist and invalidate caches.
+        check(second.revoke(mdl))
+        val afterRevokeToken = publisherOnFirst.publish(ExtendedCredentialKind.MDL, mdlList)
+        check(afterRevokeToken != beforeRevokeToken) { "publisher cache failed to invalidate after peer revocation" }
+        check(first.packed("mdl", mdlList).first[mdl.index / 8].toInt() and (1 shl (mdl.index % 8)) != 0)
+
+        check(first.revoke(ehic))
+        val finalReopened = open()
+        check(finalReopened.allocatedCount() == 2)
+        check(finalReopened.entry("mdl", mdlList, mdl.index)?.revoked == true)
+        check(finalReopened.entry("ehic", ehicList, ehic.index)?.revoked == true)
+        check(second.entry("ehic", ehicList, ehic.index)?.revoked == true)
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement() {
+    val directory = Files.createTempDirectory("attest-extended-status-legacy-v1-reuse")
+    try {
+        val path = directory.resolve("legacy-v1-extended-status.jcs")
+        val runId = "run-v1"
+        val base = "https://attest.example.bg"
+        val originalValidUntil = Instant.parse("2026-06-01T11:00:00Z")
+        val replacementValidUntil = Instant.parse("2026-06-02T11:00:00Z")
+        // Legacy v1 state file (no `sealed_through`) where list-1 index 0 expired at T1 and was reused by T2.
+        val legacyV1 = JSON.createObjectNode().apply {
+            set("entries", JSON.createArrayNode().add(
+                JSON.createObjectNode()
+                    .put("index", 0)
+                    .put("list_id", "list-1")
+                    .put("revoked", false)
+                    .put("status_type", "mdl")
+                    .put("valid_until", replacementValidUntil.epochSecond),
+            ))
+            put("run_id", runId)
+            put("status_base_uri", base)
+            put("version", 1)
+        }
+        Files.write(path, Jcs.encode(legacyV1))
+
+        fun open() = ExtendedCredentialStatusAllocator(
+            runId = runId, shards = 2, statusBaseUri = base, entriesPerList = 8,
+            persistence = FileExtendedStatusStore(path, runId, base),
+        )
+        val allocator = open()
+        val listUri = allocator.listUri("mdl", "list-1")
+        val originalRef = StatusReference(ordinal = 0, uri = listUri, index = 0, validUntil = originalValidUntil)
+        val replacementRef = StatusReference(ordinal = 0, uri = listUri, index = 0, validUntil = replacementValidUntil)
+
+        // Delayed revocation for the expired original credential (T1) must NOT invalidate the replacement (T2).
+        check(!allocator.revoke(originalRef))
+        check(!allocator.revoke(listUri, 0, originalValidUntil))
+        check(allocator.entry("mdl", "list-1", 0)?.revoked == false)
+        check(allocator.packed("mdl", "list-1").first[0].toInt() and 1 == 0)
+
+        // Revoking the replacement credential (T2) succeeds and flips bit 0 to 1.
+        check(allocator.revoke(replacementRef))
+        check(allocator.entry("mdl", "list-1", 0)?.revoked == true)
+        check(allocator.packed("mdl", "list-1").first[0].toInt() and 1 == 1)
+
+        val reloaded = open()
+        check(reloaded.entry("mdl", "list-1", 0)?.revoked == true)
+        check(reloaded.packed("mdl", "list-1").first[0].toInt() and 1 == 1)
+        check(!reloaded.revoke(originalRef))
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
@@ -701,13 +819,15 @@ private fun testExtendedIssuanceStatusPublicationEndToEnd() {
             check(validateEhic(fetchRaw(mdl.statusUri)).result == ValidationOutcome.INVALID)
 
             // 5. Revoke -> the published bit flips to INVALID (1) and validation reports REVOKED; others are unaffected.
-            check(h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex))
-            check(!h.app.revokeExtendedStatus(mdl.statusUri.replace("/mdl/", "/pid/"), mdl.statusIndex))
+            check(!h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex, mdl.validUntil.minusSeconds(1)))
+            check(h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex, mdl.validUntil))
+            check(!h.app.revokeExtendedStatus(mdl.statusUri.replace("/mdl/", "/pid/"), mdl.statusIndex, mdl.validUntil))
             check(fetch(mdl.statusUri, h.mdlPki.leafCert).bit(mdl.statusIndex) == 1)
             check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 0)
             validateMdl(fetchRaw(mdl.statusUri)).requireRevoked("revoked mDL")
             validateEhic(fetchRaw(ehic.statusUri)).requireValid("EHIC after mDL revocation")
-            check(h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex))
+            check(!h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex, ehic.expiresAt.minusSeconds(1)))
+            check(h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex, ehic.expiresAt))
             check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 1)
             validateEhic(fetchRaw(ehic.statusUri)).requireRevoked("revoked EHIC")
 

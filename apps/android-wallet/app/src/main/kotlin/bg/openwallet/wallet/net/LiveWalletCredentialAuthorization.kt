@@ -1,8 +1,8 @@
 package bg.openwallet.wallet.net
 
+import bg.openwallet.androidwallet.WalletWireJson
 import bg.openwallet.wallet.BuildConfig
 import bg.openwallet.wallet.json
-import bg.openwallet.wallet.objectOf
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -186,10 +186,8 @@ internal class LiveWalletCredentialAuthorization(
             clientAuthentication(attestation, issuerId),
         )
         val requestUri = response.text("request_uri")
-        val expiresIn = if ("expires_in" in response) {
-            (response["expires_in"] as? Long)?.takeIf { it in 1..600 }
-                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        } else 60L
+        val expiresIn = (response["expires_in"] as? Long)?.takeIf { it in 1..86_400 }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         synchronized(pending) {
             pending.entries.removeIf { !clock.instant().isBefore(it.value.expiresAt) }
             pending[state] = PendingAuthorization(scopes, verifier, issuerId, tokenEndpoint, clock.instant().plusSeconds(expiresIn + 300), attestation)
@@ -281,7 +279,7 @@ internal class LiveWalletCredentialAuthorization(
         val jwt = (body["wallet_instance_attestation"] as? String)?.takeIf(::isCompactJws)
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val claims = try {
-            objectOf(Base64.getUrlDecoder().decode(jwt.split('.')[1]))
+            WalletWireJson.decodeResponseObject(Base64.getUrlDecoder().decode(jwt.split('.')[1]))
         } catch (_: Exception) {
             throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         }

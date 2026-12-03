@@ -118,6 +118,12 @@ global:
     ingressControllerNamespace: ingress-nginx
     ingressControllerPodSelector:
       app.kubernetes.io/name: ingress-nginx
+    # TCP ports permitted by infra/deploy/k8s/platform-network-policies.yaml from the ingress
+    # controller to the bg-open-wallet namespace. Update both manifests together before exposing
+    # a service on a custom listener port.
+    ingressAllowedPorts:
+      - 8080
+      - 8443
     monitoringNamespace: monitoring
     monitoringPodSelector:
       app.kubernetes.io/name: prometheus
@@ -691,7 +697,8 @@ services:
     hsmAccess: false
     hsmSlots: []
     hsmCluster: main
-    databaseAccess: true
+    # Current verifier launcher uses file/ephemeral state (no PostgreSQL contract).
+    databaseAccess: false
     env:
       BGOW_VERIFIER_PORT: '{{ (index .Values.services "verifier").port }}'
     requiredEnv: []
@@ -880,7 +887,8 @@ services:
     hsmAccess: false
     hsmSlots: []
     hsmCluster: main
-    databaseAccess: true
+    # Current catalogue launcher serves signed catalogue files (no PostgreSQL contract).
+    databaseAccess: false
     env:
       BGOW_CATALOGUE_PORT: '{{ (index .Values.services "catalogue").port }}'
       BGOW_CATALOGUE_ALLOW_NON_LOOPBACK: 'false'
@@ -932,7 +940,8 @@ services:
     hsmAccess: false
     hsmSlots: []
     hsmCluster: main
-    databaseAccess: true
+    # Current provider-registry launcher has no PostgreSQL contract.
+    databaseAccess: false
     env:
       BGOW_PREG_PORT: '{{ (index .Values.services "provider-registry").port }}'
       BGOW_PREG_ALLOW_NON_LOOPBACK: 'false'
@@ -1127,7 +1136,8 @@ services:
     # No HSM access: the WUA/KA signer has a single crypto user (ops-keys, hsm-slots.yaml slot 2).
     hsmAccess: false
     hsmSlots: []
-    databaseAccess: true
+    # Current wallet-unit-services module uses file state only (no PostgreSQL contract).
+    databaseAccess: false
     env: {}
     requiredEnv: []
     extraEnv: []
@@ -1179,7 +1189,8 @@ services:
     hsmAccess: false
     hsmSlots: []
     hsmCluster: main
-    databaseAccess: true
+    # Current incident-orchestration launcher uses file state only (no PostgreSQL contract).
+    databaseAccess: false
     env:
       BGOW_INCIDENT_PORT: '{{ (index .Values.services "incident-orchestration").port }}'
       BGOW_INCIDENT_ALLOW_NON_LOOPBACK: 'false'

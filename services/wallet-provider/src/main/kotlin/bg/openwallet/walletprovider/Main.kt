@@ -28,7 +28,12 @@ class HttpKeyOperations(
         .build(),
 ) : KeyOperations {
     init {
-        require(baseUri.port == -1 || baseUri.port in 1..65535) { "BGOW_WP_OPS_KEYS_URL must use a valid port" }
+        require(
+            baseUri.scheme in setOf("http", "https") &&
+                hasValidUriAuthority(baseUri) &&
+                baseUri.rawQuery == null &&
+                baseUri.rawFragment == null,
+        ) { "BGOW_WP_OPS_KEYS_URL must be an HTTP(S) URI with a valid host and port" }
     }
 
     override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
@@ -201,6 +206,29 @@ internal fun walletLifecycleServiceForEnvironment(
     selfCareHost = selfCareHost,
 )
 
+internal fun configuredIssuerNonceVerificationKeys(
+    environment: Map<String, String>,
+    pidOrigin: String = configuredPidPublicOrigin(environment),
+): Map<String, java.security.PublicKey> {
+    val pidNonceIssuer = environment["BGOW_WP_PID_NONCE_ISSUER"]?.takeIf(String::isNotBlank)
+        ?.let { canonicalHttpsOrigin(it, allowTrailingSlash = true, label = "BGOW_WP_PID_NONCE_ISSUER") }
+        ?: canonicalHttpsOrigin(pidOrigin, allowTrailingSlash = true, label = "BGOW_PID_PUBLIC_ORIGIN")
+    val attestNonceIssuer = environment["BGOW_WP_ATTEST_NONCE_ISSUER"]?.takeIf(String::isNotBlank)
+        ?.let { canonicalHttpsOrigin(it, allowTrailingSlash = true, label = "BGOW_WP_ATTEST_NONCE_ISSUER") }
+        ?: "https://attest.bg-open-wallet.test"
+    return buildMap {
+        for ((issuer, variable) in listOf(
+            pidNonceIssuer to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
+            attestNonceIssuer to "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509",
+        )) {
+            environment[variable]?.takeIf(String::isNotBlank)?.let {
+                require(issuer !in this) { "Issuer nonce pins must use distinct origins" }
+                put(issuer, publicKeyFromX509(Base64.getDecoder().decode(it)))
+            }
+        }
+    }
+}
+
 fun main() {
     val environment = System.getenv()
     val pidOrigin = configuredPidPublicOrigin(environment)
@@ -223,18 +251,7 @@ fun main() {
     val runId = required("BGOW_RUN_ID")
     val syntheticWireHighCompat = environment["BGOW_WP_SYNTHETIC_WIRE_HIGH_COMPAT"] == "true"
     val hardwareVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment)
-    val nonceVerificationKeys = buildMap {
-        for ((issuer, variable) in listOf(
-            pidOrigin to "BGOW_WP_PID_NONCE_PUBLIC_KEY_X509",
-            (environment["BGOW_WP_ATTEST_NONCE_ISSUER"] ?: "https://attest.bg-open-wallet.test") to
-                "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509",
-        )) {
-            environment[variable]?.takeIf(String::isNotBlank)?.let {
-                require(issuer !in this) { "Issuer nonce pins must use distinct origins" }
-                put(issuer, publicKeyFromX509(Base64.getDecoder().decode(it)))
-            }
-        }
-    }
+    val nonceVerificationKeys = configuredIssuerNonceVerificationKeys(environment, pidOrigin)
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",

@@ -126,11 +126,28 @@ spec:
     {{- if and $svc.egressExternalHttps $.Values.global.networkPolicy.externalHttpsCidrs }}
     - to:
         {{- range $extCidr := $.Values.global.networkPolicy.externalHttpsCidrs }}
+        {{- $extNet := include "bg-open-wallet.ipv4Network" $extCidr | splitList "," }}
+        {{- $extStart := int64 (first $extNet) }}
+        {{- $extSize := int64 (last $extNet) }}
+        {{- $extEnd := add $extStart $extSize }}
+        {{- $except := list }}
+        {{- range $excCidr := ($.Values.global.networkPolicy.externalHttpsExceptCidrs | default list) }}
+        {{- $excNet := include "bg-open-wallet.ipv4Network" $excCidr | splitList "," }}
+        {{- $excStart := int64 (first $excNet) }}
+        {{- $excSize := int64 (last $excNet) }}
+        {{- $excEnd := add $excStart $excSize }}
+        {{- if and (ge $extStart $excStart) (le $extEnd $excEnd) }}
+        {{- fail (printf "global.networkPolicy.externalHttpsCidrs entry %q is excluded by externalHttpsExceptCidrs entry %q" $extCidr $excCidr) }}
+        {{- end }}
+        {{- if and (ge $excStart $extStart) (le $excEnd $extEnd) (lt $excSize $extSize) }}
+        {{- $except = append $except $excCidr }}
+        {{- end }}
+        {{- end }}
         - ipBlock:
             cidr: {{ $extCidr }}
-            {{- with $.Values.global.networkPolicy.externalHttpsExceptCidrs }}
+            {{- if $except }}
             except:
-              {{- toYaml . | nindent 14 }}
+              {{- toYaml $except | nindent 14 }}
             {{- end }}
         {{- end }}
       ports:

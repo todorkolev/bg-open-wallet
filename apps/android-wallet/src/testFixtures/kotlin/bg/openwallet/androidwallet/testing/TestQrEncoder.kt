@@ -66,6 +66,38 @@ object TestQrEncoder {
         return result
     }
 
+    sealed interface Segment {
+        data class ByteSegment(val bytes: ByteArray) : Segment
+        data class AlphanumericSegment(val text: String) : Segment
+        data class NumericSegment(val digits: String) : Segment
+        data class EciSegment(val assignment: Int) : Segment
+        data class RawBits(val bits: List<Int>) : Segment
+    }
+
+    private const val ALPHANUMERIC_TABLE = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:"
+
+    /** Flips a single format-information bit (`0..14`) in copy 1 (top-left) or copy 2 (top-right/bottom-left). */
+    fun flipFormatBit(modules: Array<BooleanArray>, copy: Int, bit: Int) {
+        val dim = modules.size
+        val (y, x) = if (copy == 1) {
+            when (bit) {
+                in 0..5 -> bit to 8
+                6 -> 7 to 8
+                7 -> 8 to 8
+                8 -> 8 to 7
+                in 9..14 -> 8 to (14 - bit)
+                else -> error("Invalid format bit $bit")
+            }
+        } else {
+            when (bit) {
+                in 0..7 -> 8 to (dim - 1 - bit)
+                in 8..14 -> (dim - 15 + bit) to 8
+                else -> error("Invalid format bit $bit")
+            }
+        }
+        modules[y][x] = !modules[y][x]
+    }
+
     /**
      * Encodes [text] (byte mode) as QR [version] with error-correction indicator [ecBits]
      * (0=M, 1=L, 2=H, 3=Q) and the given per-block data codeword counts. [corrupt] may modify the
@@ -76,17 +108,80 @@ object TestQrEncoder {
         version: Int,
         ecBits: Int,
         blockDataCounts: IntArray,
+        mask: Int = 0,
+        corrupt: (IntArray) -> Unit = {},
+    ): Array<BooleanArray> = encodeSegments(
+        segments = listOf(Segment.ByteSegment(text.toByteArray(Charsets.UTF_8))),
+        version = version,
+        ecBits = ecBits,
+        blockDataCounts = blockDataCounts,
+        mask = mask,
+        corrupt = corrupt,
+    )
+
+    fun encodeSegments(
+        segments: List<Segment>,
+        version: Int,
+        ecBits: Int,
+        blockDataCounts: IntArray,
+        mask: Int = 0,
         corrupt: (IntArray) -> Unit = {},
     ): Array<BooleanArray> {
-        val payload = text.toByteArray(Charsets.UTF_8)
+        require(mask in 0..7) { "mask must be 0..7" }
         val dataCapacity = blockDataCounts.sum()
         val bits = ArrayList<Int>()
         fun append(value: Int, width: Int) {
             for (i in width - 1 downTo 0) bits += (value ushr i) and 1
         }
-        append(4, 4)
-        append(payload.size, if (version <= 9) 8 else 16)
-        payload.forEach { append(it.toInt() and 0xff, 8) }
+        for (segment in segments) {
+            when (segment) {
+                is Segment.ByteSegment -> {
+                    append(4, 4)
+                    append(segment.bytes.size, if (version <= 9) 8 else 16)
+                    segment.bytes.forEach { append(it.toInt() and 0xff, 8) }
+                }
+                is Segment.AlphanumericSegment -> {
+                    append(2, 4)
+                    append(segment.text.length, if (version <= 9) 9 else 11)
+                    var i = 0
+                    while (i + 1 < segment.text.length) {
+                        val a = ALPHANUMERIC_TABLE.indexOf(segment.text[i])
+                        val b = ALPHANUMERIC_TABLE.indexOf(segment.text[i + 1])
+                        require(a >= 0 && b >= 0) { "non-alphanumeric character" }
+                        append(a * 45 + b, 11)
+                        i += 2
+                    }
+                    if (i < segment.text.length) {
+                        val a = ALPHANUMERIC_TABLE.indexOf(segment.text[i])
+                        require(a >= 0) { "non-alphanumeric character" }
+                        append(a, 6)
+                    }
+                }
+                is Segment.NumericSegment -> {
+                    append(1, 4)
+                    append(segment.digits.length, if (version <= 9) 10 else 12)
+                    var i = 0
+                    while (i + 2 < segment.digits.length) {
+                        append(segment.digits.substring(i, i + 3).toInt(), 10)
+                        i += 3
+                    }
+                    when (segment.digits.length - i) {
+                        2 -> append(segment.digits.substring(i, i + 2).toInt(), 7)
+                        1 -> append(segment.digits.substring(i, i + 1).toInt(), 4)
+                    }
+                }
+                is Segment.EciSegment -> {
+                    append(7, 4)
+                    when {
+                        segment.assignment in 0..127 -> append(segment.assignment, 8)
+                        segment.assignment in 128..16_383 -> append(0x8000 or segment.assignment, 16)
+                        segment.assignment in 16_384..999_999 -> append(0xC00000 or segment.assignment, 24)
+                        else -> error("Invalid ECI assignment ${segment.assignment}")
+                    }
+                }
+                is Segment.RawBits -> bits.addAll(segment.bits)
+            }
+        }
         require(bits.size <= dataCapacity * 8) { "payload does not fit" }
         repeat(minOf(4, dataCapacity * 8 - bits.size)) { bits += 0 }
         while (bits.size % 8 != 0) bits += 0
@@ -135,8 +230,8 @@ object TestQrEncoder {
             if ((cx == 6 && cy == 6) || (cx == 6 && cy == size - 7) || (cx == size - 7 && cy == 6)) continue
             for (dy in -2..2) for (dx in -2..2) set(cx + dx, cy + dy, maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy)) != 1)
         }
-        // Format information (mask 0), both copies, plus the dark module.
-        val formatData = (ecBits shl 3) or 0
+        // Format information, both copies, plus the dark module.
+        val formatData = (ecBits shl 3) or mask
         var rem = formatData
         repeat(10) { rem = (rem shl 1) xor ((rem ushr 9) * 0x537) }
         val format = ((formatData shl 10) or rem) xor 0x5412
@@ -161,6 +256,17 @@ object TestQrEncoder {
                 set(b, a, dark)
             }
         }
+        fun masked(x: Int, y: Int): Boolean = when (mask) {
+            0 -> (x + y) % 2 == 0
+            1 -> y % 2 == 0
+            2 -> x % 3 == 0
+            3 -> (x + y) % 3 == 0
+            4 -> ((y / 2) + (x / 3)) % 2 == 0
+            5 -> ((x * y) % 2) + ((x * y) % 3) == 0
+            6 -> (((x * y) % 2) + ((x * y) % 3)) % 2 == 0
+            7 -> (((x + y) % 2) + ((x * y) % 3)) % 2 == 0
+            else -> false
+        }
         var bitIndex = 0
         var right = size - 1
         while (right >= 1) {
@@ -172,10 +278,10 @@ object TestQrEncoder {
                     val y = if (upward) size - 1 - vert else vert
                     if (!function[y][x] && bitIndex < codewords.size * 8) {
                         val bit = (codewords[bitIndex ushr 3] ushr (7 - (bitIndex and 7))) and 1 != 0
-                        modules[y][x] = bit xor ((x + y) % 2 == 0)
+                        modules[y][x] = bit xor masked(x, y)
                         bitIndex++
                     } else if (!function[y][x]) {
-                        modules[y][x] = (x + y) % 2 == 0
+                        modules[y][x] = masked(x, y)
                     }
                 }
             }

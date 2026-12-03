@@ -4005,6 +4005,109 @@ fun main(args: Array<String>) {
                 check(err is IllegalArgumentException) { "expected IllegalArgumentException for $bad, got $err" }
             }
         }
+        put("attest-nonce-issuer-default-port-canonicalization") {
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            val attestKey = ecKeyPair()
+            val encodedAttestKey = Base64.getEncoder().encodeToString(attestKey.public.encoded)
+            val env = mapOf(
+                "BGOW_WP_ATTEST_NONCE_ISSUER" to "https://attest.example.bg:443",
+                "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509" to encodedAttestKey,
+            )
+            val pinned = configuredIssuerNonceVerificationKeys(env)
+            check(pinned.keys == setOf("https://attest.example.bg")) { "expected canonical origin, got ${pinned.keys}" }
+
+            fun signIssuerNonce(issuer: String, jti: String): String {
+                val header = Encoding.base64Url(Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote("bgow-issuer-nonce+jwt")).toByteArray(StandardCharsets.UTF_8))
+                val payload = Encoding.base64Url(Json.objectOf(
+                    "iss" to Json.quote(issuer),
+                    "jti" to Json.quote(jti),
+                    "iat" to now.epochSecond.toString(),
+                    "exp" to now.plusSeconds(120).epochSecond.toString(),
+                ).toByteArray(StandardCharsets.UTF_8))
+                val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                    initSign(attestKey.private)
+                    update("$header.$payload".toByteArray(Charsets.US_ASCII))
+                    Encoding.base64Url(sign())
+                }
+                return "$header.$payload.$signature"
+            }
+
+            val compact = signIssuerNonce("https://attest.example.bg", "jti_attest_default_port_001")
+            val verifiedFromEnv = verifySignedIssuerNonce(compact, pinned, now)
+            check(verifiedFromEnv.issuer == "https://attest.example.bg" && verifiedFromEnv.id == "jti_attest_default_port_001")
+
+            // Direct lookup with uncanonicalized `:443` pin and WalletProviderConfig construction also canonicalize cleanly.
+            val verifiedDirect = verifySignedIssuerNonce(compact, mapOf("https://attest.example.bg:443" to attestKey.public), now)
+            check(verifiedDirect.issuer == "https://attest.example.bg" && verifiedDirect.replayId == verifiedFromEnv.replayId)
+
+            val configWithDefaultPort = WalletProviderConfig(
+                profileId = "onboarding-synthetic-v1",
+                clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
+                runId = "AAAAAAAAAAAAAAAAAAAAAA",
+                plannedTeardown = now.plus(Duration.ofDays(1)),
+                statusRootNotAfter = now.plus(Duration.ofDays(61)),
+                wiaStatusUri = "https://status.bg-open-wallet.test/wia/v1/AAAAAAAAAAAAAAAAAAAAAA/list",
+                kaStatusUri = "https://status.bg-open-wallet.test/ka/v1/AAAAAAAAAAAAAAAAAAAAAA/list",
+                certificationUri = "https://certification.bg-open-wallet.test/key-storage/v1",
+                walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1",
+                walletVersion = "synthetic-test-v1",
+                walletLink = "https://wallet.bg-open-wallet.test/info",
+                wiaSigner = TestSigningMaterial.wiaSigner,
+                kaSigner = TestSigningMaterial.kaSigner,
+                cleanupSigner = TestSigningMaterial.cleanupSigner,
+                expectedIssuers = mapOf(
+                    IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test",
+                    IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
+                    IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test",
+                ),
+                issuerCallbackSecret = ByteArray(32) { (it + 1).toByte() },
+                issuerNonceVerificationKeys = mapOf("https://attest.example.bg:443" to attestKey.public),
+            )
+            check(configWithDefaultPort.issuerNonceVerificationKeys.keys == setOf("https://attest.example.bg"))
+            check(verifySignedIssuerNonce(compact, configWithDefaultPort.issuerNonceVerificationKeys, now).issuer == "https://attest.example.bg")
+
+            for (badIssuer in listOf(
+                "http://attest.example.bg",
+                "https://attest.example.bg:2147483648",
+                "https://attest.example.bg:",
+                "https://attest.example.bg:0",
+                "https://attest.example.bg:65536",
+                "https://user@attest.example.bg",
+                "https://attest.example.bg?q=1",
+                "https://attest.example.bg#frag",
+            )) {
+                val err = runCatching {
+                    configuredIssuerNonceVerificationKeys(mapOf(
+                        "BGOW_WP_ATTEST_NONCE_ISSUER" to badIssuer,
+                        "BGOW_WP_ATTEST_NONCE_PUBLIC_KEY_X509" to encodedAttestKey,
+                    ))
+                }.exceptionOrNull()
+                check(err is IllegalArgumentException) { "expected IllegalArgumentException for $badIssuer, got $err" }
+            }
+        }
+        put("http-key-operations-rejects-overflow-and-malformed-ports") {
+            for (badUri in listOf(
+                "https://keys.example.bg:2147483648",
+                "https://keys.example.bg:99999999999999",
+                "https://keys.example.bg:",
+                "https://keys.example.bg:0",
+                "https://keys.example.bg:65536",
+                "https://keys.example.bg:0443",
+                "https://user@keys.example.bg:8443",
+                "https://keys.example.bg?x=1",
+                "https://keys.example.bg#f",
+                "https:///v1/sign",
+                "ftp://keys.example.bg",
+            )) {
+                val err = runCatching { HttpKeyOperations(URI(badUri), "token") }.exceptionOrNull()
+                check(err is IllegalArgumentException) { "expected IllegalArgumentException for $badUri, got $err" }
+            }
+            // Valid HTTP(S) URIs including IPv4, IPv6, and explicit valid ports are accepted.
+            HttpKeyOperations(URI("https://keys.example.bg"), "token")
+            HttpKeyOperations(URI("https://keys.example.bg:8443"), "token")
+            HttpKeyOperations(URI("http://127.0.0.1:8080"), "token")
+            HttpKeyOperations(URI("http://[::1]:8080"), "token")
+        }
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
         put("key-assurance-evaluator-and-remote-hsm-wscd", ::runKeyAssuranceEvaluatorTests)

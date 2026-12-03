@@ -1,6 +1,5 @@
 package bg.openwallet.walletprovider
 
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
@@ -57,19 +56,23 @@ class WalletProviderConfig(
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     internal val selfCareHost = requireSelfCareHost(selfCareHost)
-    internal val issuerNonceVerificationKeys = issuerNonceVerificationKeys.toMap()
+    internal val issuerNonceVerificationKeys: Map<String, PublicKey> = buildMap {
+        for ((issuer, key) in issuerNonceVerificationKeys) {
+            val canonical = try {
+                canonicalHttpsOrigin(issuer, allowTrailingSlash = false, label = "Nonce verification issuer")
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalArgumentException("Nonce verification keys must be pinned to HTTPS issuer origins", failure)
+            }
+            require(canonical !in this) { "Issuer nonce pins must use distinct origins" }
+            put(canonical, key)
+        }
+    }
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
     val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
 
     init {
-        require(issuerNonceVerificationKeys.keys.all { issuer ->
-            val uri = URI.create(issuer)
-            uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
-                uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null &&
-                (uri.port == -1 || uri.port in 1..65535)
-        }) { "Nonce verification keys must be pinned to HTTPS issuer origins" }
-        require(issuerNonceVerificationKeys.values.all { (it as? ECPublicKey)?.params?.order == P256_ORDER } &&
-            issuerNonceVerificationKeys.values.map { Encoding.sha256Hex(it.encoded) }.distinct().size == issuerNonceVerificationKeys.size) {
+        require(this.issuerNonceVerificationKeys.values.all { (it as? ECPublicKey)?.params?.order == P256_ORDER } &&
+            this.issuerNonceVerificationKeys.values.map { Encoding.sha256Hex(it.encoded) }.distinct().size == this.issuerNonceVerificationKeys.size) {
             "Nonce verification requires a distinct P-256 pin per issuer"
         }
         require(mobileTrustList == null || (mobileTrustList.length <= MAX_MOBILE_TRUST_LIST_BYTES &&

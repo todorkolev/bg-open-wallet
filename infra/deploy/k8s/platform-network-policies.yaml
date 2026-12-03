@@ -343,6 +343,7 @@ spec:
         - protocol: TCP
           port: 443
     # Upstreams: the exposed BGOW services (the chart admits only these pods per service).
+    # Keep these TCP ports aligned with global.networkPolicy.ingressAllowedPorts in the Helm chart.
     - to:
         - namespaceSelector:
             matchLabels:
