@@ -22,6 +22,8 @@
     <key>BGOWLiveRootDERBase64</key><string>$(BGOW_LIVE_ROOT_DER_BASE64)</string>
     <key>BGOWLiveFullSelfCare</key><string>$(BGOW_LIVE_FULL_SELF_CARE)</string>
     <key>BGOWReaderRootsDERBase64</key><string>$(BGOW_READER_ROOTS_DER_BASE64)</string>
+    <key>BGOWPIDActivationReceiptSPKI</key><string>$(BGOW_PID_ACTIVATION_RECEIPT_SPKI)</string>
+    <key>BGOWPIDSDJWTIssuerRootsDERBase64</key><string>$(BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64)</string>
     <key>BGOWIssuerRootsDERBase64</key><string>$(BGOW_ISSUER_ROOTS_DER_BASE64)</string>
     <key>BGOWEAAIssuerRootsDERBase64</key><string>$(BGOW_EAA_ISSUER_ROOTS_DER_BASE64)</string>
     <key>BGOWServiceDomain</key><string>$(BGOW_SERVICE_DOMAIN)</string>

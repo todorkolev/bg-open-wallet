@@ -122,6 +122,7 @@ internal class AttestationApplication private constructor(
     onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
     nonceSources: NonceSourcePolicy,
     extendedPort: Int?,
+    retirementSweepInterval: Duration?,
 ) : AutoCloseable {
     private val ingress = AttestationH2Ingress(
         service = service,
@@ -140,10 +141,29 @@ internal class AttestationApplication private constructor(
         throw failure
     }
 
+    private val retirementSweep = retirementSweepInterval?.let { interval ->
+        Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("attestation-retirement").factory()).also { scheduler ->
+            scheduler.scheduleWithFixedDelay({
+                try {
+                    service.retireDueGenerations()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (failure: Exception) {
+                    if (failure !is ProtocolFailure || failure.reason != FailureReason.TERMINAL_GONE) {
+                        System.getLogger(AttestationApplication::class.java.name).log(
+                            System.Logger.Level.WARNING, "Scheduled attestation retirement failed", failure,
+                        )
+                    }
+                }
+            }, interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS)
+        }
+    }
+
     val localPort: Int get() = ingress.localPort
     val extendedLocalPort: Int? get() = extendedIngress?.port()
 
     override fun close() {
+        retirementSweep?.shutdownNow()
         try {
             extendedIngress?.disposeNow()
         } finally {
@@ -173,7 +193,9 @@ internal class AttestationApplication private constructor(
             port: Int = 0,
             extendedPort: Int? = null,
             onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
+            retirementSweepInterval: Duration? = null,
         ): AttestationApplication {
+            require(retirementSweepInterval == null || retirementSweepInterval.toMillis() > 0)
             val poaPub = configuration.documentSigner.keyPair.public.encoded
             configuration.mdlSigner?.let { mdl ->
                 require(mdl.purpose == ExtendedSignerPurpose.MDL) { "mdlSigner must have purpose MDL" }
@@ -254,6 +276,7 @@ internal class AttestationApplication private constructor(
                 onResponseRelease = onResponseRelease,
                 nonceSources = configuration.nonceSources,
                 extendedPort = extendedPort,
+                retirementSweepInterval = retirementSweepInterval,
             )
         }
     }

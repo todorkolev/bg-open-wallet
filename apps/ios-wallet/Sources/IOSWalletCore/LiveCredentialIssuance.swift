@@ -10,6 +10,7 @@ public protocol LiveCredentialAuthorizer: Sendable {
     func requireAuthorized(configurationID: String) async throws
     /// Opaque run identifier of the granted OpenID4VCI authorization (one URL path segment).
     func runID() async throws -> String
+    func pidIssuanceTransactionID() async throws -> String
     /// DPoP-bound access token and a fresh DPoP proof (`htm=POST`, `htu=destination`) for `configurationID`.
     func headers(configurationID: String, destination: String) async throws -> (accessToken: String, dpop: String)
     /// Wallet Instance Attestation of the grant for `configurationID`, sent as `OAuth-Client-Attestation`.
@@ -23,6 +24,7 @@ public protocol LiveCredentialAuthorizer: Sendable {
 public extension LiveCredentialAuthorizer {
     func bind(channel: any LiveCredentialAuthorizationChannel) async {}
     func requireAuthorized(configurationID: String) async throws {}
+    func pidIssuanceTransactionID() async throws -> String { throw LiveWalletError.authorizationRequired }
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? { nil }
 }
 
@@ -64,10 +66,7 @@ public struct StoredLiveCredential: Codable, Equatable, Sendable {
 struct LiveCredentialVault: Sendable {
     struct Contents: Codable, Equatable {
         var credentials: [StoredLiveCredential] = []
-        var pidIssuer: String?
-        var pidIssuedAt: Date?
-        var pidBatchID: String?
-        var pidReceiptDigest: String?
+        var pendingPIDPair: PendingPIDPair?
     }
 
     let storage: any DemoWalletStorage
@@ -87,12 +86,9 @@ struct LiveCredentialVault: Sendable {
         try save(contents)
     }
 
-    func recordPIDBatch(issuer: String, at date: Date, batchID: String? = nil, receiptDigest: String? = nil) throws {
+    func savePendingPIDPair(_ pair: PendingPIDPair?) throws {
         var contents = try load()
-        contents.pidIssuer = issuer
-        contents.pidIssuedAt = date
-        if let batchID { contents.pidBatchID = batchID }
-        if let receiptDigest { contents.pidReceiptDigest = receiptDigest }
+        contents.pendingPIDPair = pair
         try save(contents)
     }
 
@@ -103,10 +99,25 @@ struct LiveCredentialVault: Sendable {
     }
 }
 
+struct PendingPIDPair: Codable, Equatable, Sendable {
+    let runID: String
+    let issuer: String
+    let endpoint: URL
+    let issuanceID: String
+    let requestID: String
+    let challenge: String
+    let orderedPairDigest: String
+    let proofDigests: [String]
+    let requestBody: Data
+    let mdoc: SingleUsePidInstance
+    let sdJwt: String
+    let sdJwtAlias: String
+}
+
 /// Builds OpenID4VCI requests and verifies credential responses before anything is stored.
 enum LiveCredentialWire {
-    static let pidConfiguration = "bgow_pid_mdoc"
-    static let pidSdJwtConfiguration = "bgow_pid_sd_jwt"
+    static let pidConfiguration = "pid_mdoc_v1"
+    static let pidSdJwtConfiguration = "pid_sd_jwt_vc_v1"
     static let pidSdJwtVCT = "urn:eudi:pid:1"
     static let mdlConfiguration = MdocIssuerSignedVerifier.mdlDocType
     static let ehicConfiguration = "eu.europa.ec.eudi.ehic.1"
@@ -153,6 +164,16 @@ enum LiveCredentialWire {
 
     /// `{batch_id, format, single_use, issued_count, credentials:[{instance_id, max_uses, credential, status_index, status_uri}]}`.
     /// Instances map to the fresh keys in request order; admission then proves each MSO binds its key.
+    static func singlePIDCredential(_ body: [String: Any]) throws -> String {
+        guard Set(body.keys) == ["credentials"],
+              let rows = body["credentials"] as? [[String: Any]], rows.count == 1,
+              Set(rows[0].keys) == ["credential"],
+              let credential = rows[0]["credential"] as? String,
+              (1...maxCredentialChars).contains(credential.utf8.count)
+        else { throw LiveWalletError.unexpectedResponse }
+        return credential
+    }
+
     static func pidBatch(_ body: [String: Any], aliases: [String], now: Date) throws -> [SingleUsePidInstance] {
         try pidBatchParsed(body, aliases: aliases, now: now).instances
     }
@@ -331,18 +352,65 @@ enum HolderSdJwtVerifier {
 
     private static let maxNestingDepth = 16
 
-    static func verifyIssuerChain(_ chain: [Data], roots: [Data], expectedIssuer: String, now: Date) -> Data? {
-        let trusted = roots.filter { !$0.isEmpty }
-        guard !trusted.isEmpty, !chain.isEmpty,
-              let spki = try? MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: trusted, now: now, leafEKU: nil),
-              matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer)
-        else { return nil }
-        return spki
+    static func verifyIssuerJWS(_ compact: String, roots: [Data], issuer: String, now: Date,
+                                keyID: String, pinnedKey: WalletECPublicKey) throws -> [String: Any] {
+        let parts = compact.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3 else { throw WalletIssue.invalidSignature }
+        let header = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[0], field: "SD-JWT header"))
+        guard Set(header.keys) == ["alg", "typ", "kid", "x5c"],
+              header["alg"] as? String == "ES256", header["typ"] as? String == LiveCredentialWire.ehicFormat,
+              header["kid"] as? String == keyID,
+              let x5c = header["x5c"] as? [String], (1...4).contains(x5c.count)
+        else { throw WalletIssue.invalidSignature }
+        let chain = try x5c.map { value in
+            guard let der = Data(base64Encoded: value), der.base64EncodedString() == value
+            else { throw WalletIssue.invalidSignature }
+            return der
+        }
+        let spki = try MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: roots, now: now, leafEKU: nil)
+        let signature = try WalletEncoding.decodeBase64URL(parts[2], field: "SD-JWT signature")
+        guard spki == pinnedKey.spkiDER, matchesIssuerSAN(leafDER: chain[0], expectedIssuer: issuer),
+              signature.count == 64,
+              WalletECDSA.verifyRaw(signature, data: Data("\(parts[0]).\(parts[1])".utf8), publicKey: pinnedKey)
+        else { throw WalletIssue.invalidSignature }
+        return try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[1], field: "SD-JWT payload"))
+    }
+
+    private static let pidClaims: Set<String> = ["family_name", "given_name", "birthdate", "place_of_birth", "nationalities",
+        "issuing_authority", "issuing_country", "personal_administrative_number"]
+    private static let pidClearClaims: Set<String> = ["iss", "iat", "nbf", "exp", "vct", "cnf", "status", "_sd_alg", "_sd"]
+
+    private static func validPIDDisclosure(_ name: String, _ value: Any) -> Bool {
+        switch name {
+        case "birthdate":
+            guard let date = value as? String, fullyMatches(date, "[0-9]{4}-[0-9]{2}-[0-9]{2}") else { return false }
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withFullDate]
+            return formatter.date(from: date).map { formatter.string(from: $0) == date } ?? false
+        case "nationalities":
+            guard let values = value as? [String], !values.isEmpty else { return false }
+            return values.allSatisfy { fullyMatches($0, "[A-Z]{2}") }
+        case "issuing_country":
+            return (value as? String).map { fullyMatches($0, "[A-Z]{2}") } ?? false
+        case "place_of_birth":
+            guard let place = value as? [String: String], !place.isEmpty else { return false }
+            return Set(place.keys).isSubset(of: ["country", "region", "locality"]) && place.values.allSatisfy { !$0.isEmpty }
+        case "picture":
+            let prefix = "data:image/jpeg;base64,"
+            guard let image = value as? String, image.hasPrefix(prefix),
+                  let bytes = Data(base64Encoded: String(image.dropFirst(prefix.count)))
+            else { return false }
+            return !bytes.isEmpty
+        default:
+            return pidClaims.contains(name) && (value as? String)?.isEmpty == false
+        }
     }
 
     static func verify(_ sdJWT: String, expectedVCT: String, expectedIssuer: String, deviceKey: WalletECPublicKey,
-                       roots: [Data], now: Date, forbidSubAndJti: Bool = false) throws -> Verified {
+                       roots: [Data], now: Date, forbidSubAndJti: Bool = false,
+                       excludedSignerSPKI: Data? = nil) throws -> Verified {
         let refused = WalletIssue.invalidSignature
+        let isPID = expectedVCT == LiveCredentialWire.pidSdJwtVCT
         let trusted = roots.filter { !$0.isEmpty }
         guard !trusted.isEmpty else { throw LiveWalletError.trustRequired }
         guard sdJWT.hasSuffix("~") else { throw refused }
@@ -364,12 +432,21 @@ enum HolderSdJwtVerifier {
             return der
         }
         guard let spki = try? MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: trusted, now: now, leafEKU: nil),
-              matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer),
+              spki != excludedSignerSPKI, matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer),
               let signer = try? WalletECDSA.publicKey(fromSPKI: spki),
               signature.count == 64,
               WalletECDSA.verifyRaw(signature, data: Data("\(jws[0]).\(jws[1])".utf8), publicKey: signer)
         else { throw refused }
         guard payload["vct"] as? String == expectedVCT, payload["iss"] as? String == expectedIssuer else { throw refused }
+        if isPID {
+            let keyID = "pid-sd-jwt-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(spki))
+            guard Set(header.keys) == ["alg", "typ", "kid", "x5c"], header["kid"] as? String == keyID,
+                  Set(payload.keys) == pidClearClaims, payload["_sd_alg"] as? String == "sha-256",
+                  let iat = try? LiveCredentialWire.integer(payload["iat"]),
+                  (try? LiveCredentialWire.integer(payload["nbf"])) == iat,
+                  !chain.contains(where: trusted.contains)
+            else { throw refused }
+        }
         if forbidSubAndJti, payload["sub"] != nil || payload["jti"] != nil { throw refused }
         // RFC 9901 §4.1.1: when _sd_alg is omitted, the default hash algorithm is "sha-256".
         if let sdAlg = payload["_sd_alg"] {
@@ -387,6 +464,16 @@ enum HolderSdJwtVerifier {
               jwk["x"] as? String == expected["x"], jwk["y"] as? String == expected["y"]
         else { throw refused }
 
+        if isPID {
+            guard let cnf = payload["cnf"] as? [String: Any], Set(cnf.keys) == ["jwk"],
+                  Set(jwk.keys) == ["kty", "crv", "x", "y"],
+                  let status = payload["status"] as? [String: Any], Set(status.keys) == ["status_list"],
+                  let list = status["status_list"] as? [String: Any], Set(list.keys) == ["idx", "uri"],
+                  let index = try? LiveCredentialWire.integer(list["idx"]), (0...16_383).contains(index),
+                  (try? LiveCredentialWire.httpsURI(list["uri"])) != nil
+            else { throw refused }
+        }
+
         var disclosuresByDigest: [String: ParsedDisclosure] = [:]
         disclosuresByDigest.reserveCapacity(disclosures.count)
         for disclosure in disclosures {
@@ -396,6 +483,12 @@ enum HolderSdJwtVerifier {
                   array.count == 2 || array.count == 3,
                   let salt = array[0] as? String, !salt.isEmpty
             else { throw refused }
+            if isPID {
+                guard array.count == 3, let name = array[1] as? String, validPIDDisclosure(name, array[2]),
+                      let saltBytes = try? WalletEncoding.decodeBase64URL(salt, field: "PID disclosure salt"),
+                      saltBytes.count == 16, WalletEncoding.base64URL(saltBytes) == salt
+                else { throw refused }
+            }
             let digest = WalletEncoding.base64URL(digestBytes)
             let parsed: ParsedDisclosure
             if array.count == 3 {
@@ -415,6 +508,12 @@ enum HolderSdJwtVerifier {
         _ = try resolveObject(payload, depth: 0, pathPrefix: "", disclosuresByDigest: disclosuresByDigest,
                               seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
         guard usedDigests.count == disclosuresByDigest.count else { throw refused }
+        if isPID {
+            guard claims == pidClaims || claims == pidClaims.union(["picture"]),
+                  (payload["_sd"] as? [String])?.count == disclosures.count
+            else { throw refused }
+        }
+
 
         let statusList = (payload["status"] as? [String: Any])?["status_list"] as? [String: Any]
         return Verified(validFrom: validFrom, validUntil: validUntil, claims: claims,
@@ -592,7 +691,7 @@ enum LivePIDPairActivation {
     static let activationDomain = "BGOW_PID_PAIR_ACTIVATION_V1"
     static let activationReceiptDomain = "BGOW_PID_PAIR_ACTIVATION_RECEIPT_V1"
     static let profileID = "onboarding-synthetic-v1"
-    static let initialActivationKind = "INITIAL_ACTIVATION"
+    static let initialActivationKind = "INITIAL"
     static let initialPredecessorReference = "NONE_INITIAL"
     static let initialPredecessorDisposition = "NOT_APPLICABLE"
     static let receiptKeyIDPrefix = "pid-activation-receipt-signer."
@@ -672,11 +771,9 @@ enum LivePIDPairActivation {
         expectedChallenge: String,
         expectedOrderedPairDigest: String,
         expectedProofDigests: [String],
-        expectedActivatedAt: Date,
-        expectedExpiresAt: Date,
-        expectedIssuer: String,
+        expectedActivatedAt: String,
+        expectedExpiresAt: String,
         pinnedReceiptKey: WalletECPublicKey?,
-        pidRoots: [Data],
         now: Date
     ) throws -> String {
         let refused = WalletIssue.invalidSignature
@@ -699,29 +796,11 @@ enum LivePIDPairActivation {
               let kid = header["kid"] as? String, kid.hasPrefix(receiptKeyIDPrefix)
         else { throw refused }
 
-        let signerKey: WalletECPublicKey
-        if let pinnedReceiptKey {
-            guard Set(header.keys) == ["alg", "kid", "typ"],
-                  (try? CanonicalJSON.encode(header)) == headerBytes,
-                  (try? keyVersionID(for: pinnedReceiptKey.spkiDER)) == kid
-            else { throw refused }
-            signerKey = pinnedReceiptKey
-        } else if let x5c = header["x5c"] as? [String], (1...4).contains(x5c.count) {
-            guard Set(header.keys) == ["alg", "kid", "typ", "x5c"],
-                  (try? CanonicalJSON.encode(header)) == headerBytes
-            else { throw refused }
-            let chain = try x5c.map { entry -> Data in
-                guard let der = Data(base64Encoded: entry), !der.isEmpty else { throw refused }
-                return der
-            }
-            guard let spki = HolderSdJwtVerifier.verifyIssuerChain(chain, roots: pidRoots, expectedIssuer: expectedIssuer, now: now),
-                  (try? keyVersionID(for: spki)) == kid,
-                  let key = try? WalletECDSA.publicKey(fromSPKI: spki)
-            else { throw refused }
-            signerKey = key
-        } else {
-            throw refused
-        }
+        guard let signerKey = pinnedReceiptKey,
+              Set(header.keys) == ["alg", "kid", "typ"],
+              (try? CanonicalJSON.encode(header)) == headerBytes,
+              (try? keyVersionID(for: signerKey.spkiDER)) == kid
+        else { throw refused }
 
         guard WalletECDSA.verifyRaw(signatureBytes, data: Data("\(parts[0]).\(parts[1])".utf8), publicKey: signerKey)
         else { throw refused }
@@ -737,14 +816,15 @@ enum LivePIDPairActivation {
               (try? CanonicalJSON.encode(payload)) == payloadBytes,
               let activatedAtText = payload["activated_at"] as? String,
               let expiresAtText = payload["expires_at"] as? String,
-              let activatedAt = parseRFC3339(activatedAtText),
-              let expiresAt = parseRFC3339(expiresAtText)
+              let activatedAt = ReceiptInstant(activatedAtText),
+              let expiresAt = ReceiptInstant(expiresAtText)
         else { throw refused }
-        guard abs(activatedAt.timeIntervalSince(expectedActivatedAt)) < 1,
-              abs(expiresAt.timeIntervalSince(expectedExpiresAt)) < 1,
-              activatedAt <= now.addingTimeInterval(5),
-              now < expiresAt,
-              abs(expiresAt.timeIntervalSince(activatedAt) - receiptLifetimeSeconds) < 1
+        guard activatedAt == ReceiptInstant(expectedActivatedAt),
+              expiresAt == ReceiptInstant(expectedExpiresAt),
+              activatedAt.date <= now.addingTimeInterval(5),
+              now < expiresAt.date,
+              expiresAt.second == activatedAt.second.addingTimeInterval(receiptLifetimeSeconds),
+              expiresAt.nanoseconds == activatedAt.nanoseconds
         else { throw refused }
 
         guard payload["domain"] as? String == activationReceiptDomain,
@@ -763,10 +843,31 @@ enum LivePIDPairActivation {
         return try WalletEncoding.sha256Hex(Data(receiptCompactJWS.utf8))
     }
 
+    private struct ReceiptInstant: Equatable {
+        let second: Date
+        let nanoseconds: Int
+
+        var date: Date { second.addingTimeInterval(Double(nanoseconds) / 1_000_000_000) }
+
+        init?(_ raw: String) {
+            guard fullyMatches(raw, #"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})"#)
+            else { return nil }
+            let whole = raw.prefix(19)
+            let suffix = raw.dropFirst(19)
+            let fractional = suffix.first == "." ? suffix.dropFirst().prefix(while: { $0.isASCII && $0.isNumber }) : ""
+            let offset = suffix.dropFirst(fractional.isEmpty ? 0 : fractional.count + 1)
+            guard let second = LivePIDPairActivation.parseRFC3339(String(whole) + offset),
+                  let nanos = Int(fractional + String(repeating: "0", count: 9 - fractional.count))
+            else { return nil }
+            self.second = second
+            self.nanoseconds = nanos
+        }
+    }
+
     static func parseRFC3339(_ raw: String) -> Date? {
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: raw) { return date }
+        if !raw.contains(".") { return plain.date(from: raw) }
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: raw)

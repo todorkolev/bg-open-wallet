@@ -56,7 +56,7 @@ class FinalPidSnapshotBuilder(
             .put("previous_digest", epoch.previousDigest)
             .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
         val compact = CompactJwsCodec(signer).sign(
-            payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
+            payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false, final = true,
         )
         return PairSnapshotHead(epoch.sequence, at, expiresAt, epoch.previousDigest, compact)
     }
@@ -132,6 +132,7 @@ class TeardownService(
         }
         val horizon = plannedTeardown.plus(Duration.ofDays(31))
         coverages.forEach { (logical, coverage) -> requireFiveCover(logical, coverage, horizon) }
+        publisher.requireFinalCapacity(lists)
         val epoch = persistence.currentEpoch()
         val stagedLists = lists.map(StatusList::stagedFinalization)
         val published = stagedLists.map { staged ->
@@ -184,6 +185,30 @@ class TeardownService(
             coverage.rootNotAfter < horizon || coverage.leafNotAfter < horizon || coverage.keyNotAfter < horizon ||
             coverage.iat != plannedTeardown || coverage.exp < horizon
         ) throw StatusRefusal(RefusalCode.TOMBSTONE_COVERAGE, IllegalArgumentException(logical))
+    }
+}
+
+internal fun finalizeProductionStatus(
+    inputs: StatusRuntimeInputs,
+    persistence: R2dbcFinalPublicationPersistence,
+    seal: PrivateOperationSeal,
+    heartbeat: ProductionPairSnapshotHeartbeat,
+    walletLists: WalletStatusListService,
+    coverages: () -> Map<String, TombstoneCoverage>,
+) {
+    val signers = inputs.signers + listOfNotNull(inputs.poaLifecycleSigner)
+    val pidSigner = signers.single { it.logicalKeyId == "pid-status-signer" }
+    val publisher = StatusListPublisher(inputs.profileId, inputs.runId, inputs.issuer, signers, inputs.authority, seal)
+    publisher.withRunLock {
+        persistence.withPublicationLock {
+            if (persistence.loadFinal() != null) return@withPublicationLock
+            val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources()
+            TeardownService(
+                inputs.runStart, inputs.plannedTeardown, sources.map(StatusListSource::list),
+                publisher, FinalPidSnapshotBuilder(inputs.profileId, inputs.runId, pidSigner, inputs.authority),
+                persistence, seal,
+            ).createFinal(inputs.plannedTeardown, sources.associate { it.list.id to it.uri }, coverages())
+        }
     }
 }
 
@@ -299,7 +324,16 @@ class R2dbcFinalPublicationPersistence(
                                        ON CONFLICT (compact_jws_sha256) DO NOTHING""",
                                 ).bind("digest", digest).bind("compact", compactBytes).fetch().rowsUpdated(),
                             )
-                    }.then(client.sql(
+                    }.then(
+                        client.sql(
+                            """UPDATE status_index_allocation allocation SET status_value=1 FROM status_list list
+                               WHERE list.run_id=:run AND list.list_uri IN (:uris) AND list.list_id=allocation.list_id
+                               AND allocation.index_state='ASSIGNED'""",
+                        ).bind("run", runId).bind("uris", statusLists.map(PublishedStatusList::uri)).fetch().rowsUpdated(),
+                    ).then(
+                        client.sql("UPDATE status_list SET allocation_frozen=true WHERE run_id=:run AND list_uri IN (:uris)")
+                            .bind("run", runId).bind("uris", statusLists.map(PublishedStatusList::uri)).fetch().rowsUpdated(),
+                    ).then(client.sql(
                         """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
                            VALUES('FINAL_STATUS_PUBLICATION',:run,:payload,:at)""",
                     ).bind("run", runId).bind("payload", snapshot.sequence.toString()).bind("at", snapshot.issuedAt)

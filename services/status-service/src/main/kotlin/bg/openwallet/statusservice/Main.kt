@@ -41,6 +41,7 @@ data class StatusRuntimeInputs(
     val clock: Clock,
     val poaLifecycleSigner: ProjectionSigner? = null,
     val issuer: String = "https://status.bg-open-wallet.test",
+    val finalCoverage: (() -> Map<String, TombstoneCoverage>)? = null,
 )
 
 @SpringBootApplication(proxyBeanMethods = false)
@@ -83,9 +84,7 @@ class StatusServiceConfiguration {
         val heartbeat = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat ?: return@SmartInitializingSingleton
         heartbeat.bind(chain, seal)
         val now = inputs.clock.instant()
-        if (!now.isBefore(inputs.plannedTeardown)) {
-            seal.seal()
-        } else if (seal.isOpen()) {
+        if (now.isBefore(inputs.plannedTeardown) && seal.isOpen()) {
             heartbeat.publishGenesisIfAbsent(now)
         }
     }
@@ -99,22 +98,27 @@ class StatusServiceConfiguration {
     fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
         StatusHttpHandler(chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown)
 
+    @Bean
+    fun walletStatusLists(inputs: StatusRuntimeInputs, databaseClient: DatabaseClient, seal: PrivateOperationSeal): WalletStatusListService {
+        val walletUrl = System.getenv("BGOW_STATUS_WALLET_READ_R2DBC_URL")?.takeIf(String::isNotBlank)
+        val walletDb = walletUrl?.let { DatabaseClient.create(ConnectionFactories.get(it)) }
+        val layoutDir = System.getenv("BGOW_STATUS_WALLET_LAYOUT_DIR")?.takeIf(String::isNotBlank)?.let(java.nio.file.Path::of)
+        return WalletStatusListService(
+            inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
+            inputs.signers, inputs.authority, inputs.objectStore,
+            statusDatabase = databaseClient, walletDatabase = walletDb, seal = seal, layoutDirectory = layoutDir,
+        )
+    }
+
     @Bean("statusHttpHandler")
     fun statusHttpHandlerBean(
         chain: PairSnapshotChain,
         inputs: StatusRuntimeInputs,
         databaseClient: DatabaseClient,
+        walletLists: WalletStatusListService,
         seal: PrivateOperationSeal,
     ): StatusHttpHandler {
-        val walletUrl = System.getenv("BGOW_STATUS_WALLET_READ_R2DBC_URL")?.takeIf(String::isNotBlank)
-        val walletDb = walletUrl?.let { DatabaseClient.create(ConnectionFactories.get(it)) }
-        val layoutDir = System.getenv("BGOW_STATUS_WALLET_LAYOUT_DIR")?.takeIf(String::isNotBlank)?.let(java.nio.file.Path::of)
         val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, databaseClient)
-        val walletLists = WalletStatusListService(
-            inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
-            inputs.signers, inputs.authority, inputs.objectStore,
-            statusDatabase = databaseClient, walletDatabase = walletDb, seal = seal, layoutDirectory = layoutDir,
-        )
         return StatusHttpHandler(
             chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown,
             finalReader, walletLists, seal,
@@ -166,8 +170,23 @@ class StatusServiceConfiguration {
         require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") { "status publication requires TLS 1.3 only" }
     }
 
-    @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs, seal: PrivateOperationSeal): StatusHeartbeat =
-        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal, inputs.plannedTeardown)
+    @Bean fun heartbeat(
+        chain: PairSnapshotChain,
+        inputs: StatusRuntimeInputs,
+        seal: PrivateOperationSeal,
+        persistence: R2dbcFinalPublicationPersistence,
+        walletLists: WalletStatusListService,
+    ): StatusHeartbeat {
+        val production = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat
+        val coverage = inputs.finalCoverage
+        val finalize = if (production != null && coverage != null) {
+            {
+                finalizeProductionStatus(inputs, persistence, seal, production, walletLists, coverage)
+            }
+        } else null
+        return StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal, inputs.plannedTeardown, finalize)
+    }
+
     @Bean fun lifecycleCascade(
         repository: R2dbcStatusRepository,
         inputs: StatusRuntimeInputs,
@@ -206,18 +225,28 @@ class StatusHeartbeat(
     private val clock: Clock,
     private val seal: PrivateOperationSeal,
     private val plannedTeardown: Instant? = null,
+    private val finalize: (() -> Unit)? = null,
 ) {
     private var retryNotBefore: Instant? = null
     private var consecutiveConflicts = 0
+    private var finalizationComplete = false
 
     @Scheduled(fixedDelay = 250)
     fun observeDue() = synchronized(chain) {
-        if (!seal.isOpen()) return@synchronized
         val now = clock.instant()
         if (plannedTeardown != null && !now.isBefore(plannedTeardown)) {
             seal.seal()
+            if (!finalizationComplete && now.isBefore(plannedTeardown.plus(Duration.ofDays(31)))) {
+                if (retryNotBefore?.let(now::isBefore) != true) {
+                    retryNotBefore = now.plusSeconds(5)
+                    finalize?.invoke()
+                    if (finalize != null) chain.resync()
+                    finalizationComplete = true
+                }
+            }
             return@synchronized
         }
+        if (!seal.isOpen()) return@synchronized
         if (retryNotBefore?.let(now::isBefore) == true || (!chain.heartbeatDue() && !publisher.hasPendingChanges())) return@synchronized
         try {
             seal.withOpenPublication { publisher.publish(now) }

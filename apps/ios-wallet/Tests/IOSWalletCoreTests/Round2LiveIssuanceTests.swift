@@ -9,7 +9,8 @@ import Testing
 // verification and encrypted storage, live wallet-owned proximity engagement, scanned engagement
 // URI validation and the runtime demo-mode boundary.
 
-private let fixtureRunID = "run-1"
+private let fixtureRunID = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
+private let fixtureIssuanceID = WalletEncoding.base64URL(Data(repeating: 2, count: 16))
 private let pidIssuer = "https://pid.bg-open-wallet.test"
 private let attestIssuer = "https://attest.bg-open-wallet.test"
 
@@ -34,6 +35,7 @@ private struct GrantedAuthorizer: LiveCredentialAuthorizer {
     var keyAttestationPadding = 0
 
     func runID() async throws -> String { fixtureRunID }
+    func pidIssuanceTransactionID() async throws -> String { fixtureIssuanceID }
     func headers(configurationID: String, destination: String) async throws -> (accessToken: String, dpop: String) {
         let dpop = WalletEncoding.base64URL(json(["typ": "dpop+jwt"])) + "." +
             WalletEncoding.base64URL(json(["htm": "POST", "htu": destination, "jti": configurationID])) + ".c2ln"
@@ -47,7 +49,7 @@ private struct GrantedAuthorizer: LiveCredentialAuthorizer {
 
 private enum Tamper {
     case none, foreignIssuer, shortBatch, wrongDeviceKey, editedDisclosure, statusMismatch
-    case pidStatusIndex, pidStatusURI, pidStatusMissing, canonicallyEquivalentStatusURI
+    case ageOnlyPID, extraPID, pidStatusMissing, canonicallyEquivalentStatusURI, wrongPIDSigner, missingPIDClaim, clearPIDClaim
 }
 
 enum EHICJSONPart: CaseIterable {
@@ -82,6 +84,8 @@ private actor IssuerFixture: WalletHTTPTransport {
 
     nonisolated let domains: LiveServiceDomains
     let mdoc: TestMdocIssuer
+    let pidSdJwt: TestMdocIssuer
+    let receiptKey: WalletECDSAKey
     private let nonceInProfile: Bool
     private let explicitExtendedPort: Bool
     private let extendedEndpointPrefix: String
@@ -127,6 +131,17 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var tamperActivationReceiptProofDigests = false
     private var pendingPairBatches: [String: PendingPairBatch] = [:]
     private var lastPidBatchID: String?
+    private var loseActivationResponse = false
+    private var documentSignerReceipt = false
+    private var fractionalReceipt = false
+    private var committedActivation: (Data, [String: Any])?
+    private(set) var activationRequests: [Data] = []
+
+    func configureReceipt(lost: Bool = false, documentSigner: Bool = false, fractional: Bool = false) {
+        loseActivationResponse = lost
+        documentSignerReceipt = documentSigner
+        fractionalReceipt = fractional
+    }
 
     init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false, explicitExtendedPort: Bool = false,
          extendedEndpointPrefix: String = "/openid4vci/\(fixtureRunID)", endpointQuery: String = "") throws {
@@ -136,6 +151,8 @@ private actor IssuerFixture: WalletHTTPTransport {
         self.extendedEndpointPrefix = extendedEndpointPrefix
         self.endpointQuery = endpointQuery
         mdoc = try TestMdocIssuer(sanDNSNames: [LiveWalletService.pid.authority(in: domains)])
+        pidSdJwt = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: [LiveWalletService.pid.authority(in: domains)])
+        receiptKey = try WalletECDSA.generate()
         ehicSigner = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: [LiveWalletService.attestation.authority(in: domains)])
         foreign = try TestMdocIssuer(sanDNSNames: [LiveWalletService.attestation.authority(in: domains)])
     }
@@ -200,19 +217,19 @@ private actor IssuerFixture: WalletHTTPTransport {
                 return WalletHTTPResponse(status: 200, contentType: "application/json", body: rawBatchMetadataOverride)
             }
             var metadata: [String: Any] = ["credential_issuer": pidIssuerOverride ?? pidIssuer,
-                                            "nonce_endpoint": pidEndpointBase + "/advertised/nonce" + endpointQuery]
+                                            "batch_credential_endpoint": pidEndpointBase + "/openid4vci/\(fixtureRunID)/pid-batch-credential"]
             if advertiseMobileNonce {
-                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidEndpointBase + "/advertised/mobile-nonce" + endpointQuery
+                metadata["nonce_endpoint"] = pidNonceEndpoint ?? pidEndpointBase + "/openid4vci/\(fixtureRunID)/nonce"
             }
             if advertiseBatchEndpoint {
-                metadata["batch_credential_endpoint"] = pidBatchEndpointOverride ??
-                    (pidEndpointBase + "/openid4vci/\(fixtureRunID)/pid-batch-credential" + endpointQuery)
+                metadata["credential_endpoint"] = pidBatchEndpointOverride ??
+                    (pidEndpointBase + "/openid4vci/\(fixtureRunID)/credential")
             }
             if advertiseBatchMetadata, let advertisedPIDBatchSize {
                 metadata["batch_credential_issuance"] = ["batch_size": advertisedPIDBatchSize]
             }
             return ok(metadata)
-        case (pidHost, "/advertised/mobile-nonce"), (pidHost, "/advertised/nonce"):
+        case (pidHost, "/openid4vci/\(fixtureRunID)/nonce"):
             guard request.httpMethod == "POST", request.httpBody?.isEmpty == true else { throw WalletIssue.invalidSignature }
             if let pidNonceResponse {
                 return WalletHTTPResponse(status: 200, contentType: "application/json", body: pidNonceResponse)
@@ -224,7 +241,7 @@ private actor IssuerFixture: WalletHTTPTransport {
                   request.value(forHTTPHeaderField: "Authorization") == nil
             else { throw WalletIssue.invalidSignature }
             return ok(["c_nonce": "nonce-\(paths.count)"])
-        case (pidHost, "/openid4vci/\(fixtureRunID)/pid-batch-credential"), (pidHost, "/custom/pid-batch"):
+        case (pidHost, "/openid4vci/\(fixtureRunID)/credential"), (pidHost, "/custom/pid-credential"):
             pidBatchRequestBytes.append(request.httpBody?.count ?? 0)
             if rejectKeyAssurance {
                 return WalletHTTPResponse(status: 403, contentType: "application/json",
@@ -240,7 +257,18 @@ private actor IssuerFixture: WalletHTTPTransport {
             }
             return ok(try pidBatch(request, nonce: pidNonce ?? lastNonce()))
         case (pidHost, "/openid4vci/\(fixtureRunID)/pid-pair-activation"):
-            return ok(try completePIDPairActivation(request))
+            let body = request.httpBody ?? Data()
+            activationRequests.append(body)
+            if let (prior, receipt) = committedActivation {
+                guard body == prior else { throw WalletIssue.invalidSignature }
+                return ok(receipt.merging(["idempotent": true]) { _, new in new })
+            }
+            let receipt = try completePIDPairActivation(request)
+            if loseActivationResponse {
+                committedActivation = (body, receipt)
+                throw URLError(.networkConnectionLost)
+            }
+            return ok(receipt)
         case (pidHost, let p) where p.hasPrefix("/openid4vci/\(fixtureRunID)/pid-pair-activation/"):
             if failPairActivationChallenge {
                 return WalletHTTPResponse(status: 503, contentType: "application/json",
@@ -301,78 +329,60 @@ private actor IssuerFixture: WalletHTTPTransport {
     }
 
     private func pidBatch(_ request: URLRequest, nonce: String) throws -> [String: Any] {
-        guard request.value(forHTTPHeaderField: "OAuth-Client-Attestation") == "wia.header.sig"
+        let keys = try provenKeys(request, audience: pidIssuer, nonce: nonce, configuration: LiveCredentialWire.pidConfiguration)
+        guard keys.count == 1, let key = keys.first, lastPidBatchID == nil,
+              request.value(forHTTPHeaderField: "OAuth-Client-Attestation") == nil
         else { throw WalletIssue.invalidSignature }
-        var keys = try provenKeys(request, audience: pidIssuer, nonce: nonce, configuration: "bgow_pid_mdoc")
-        if tamper == .shortBatch { keys.removeLast() }
+        if tamper == .shortBatch { return ["credentials": [] as [[String: String]]] }
         batches += 1
-        let batch = batches
-        let batchID = "batch-\(batch)"
-        let other = try WalletECDSA.generate().publicKey
-        var firstMdocBytes = Data()
-        let credentials = try keys.enumerated().map { index, key -> [String: Any] in
-            let signer = tamper == .foreignIssuer && index == 0 ? foreign : mdoc
-            let bound = tamper == .wrongDeviceKey && index == 0 ? other : key
-            let statusURI = "https://status.bg-open-wallet.test/pid"
-            let status: (Int64, String)? = tamper == .pidStatusMissing ? nil : (Int64(index), statusURI)
-            let encoded = try signer.issuerSigned(deviceKey: bound, status: status)
-            if index == 0 { firstMdocBytes = encoded }
-            return [
-                "instance_id": "pid-\(batch)-\(index)", "max_uses": 1,
-                "status_index": tamper == .pidStatusIndex && index == 0 ? index + 1 : index,
-                "status_uri": tamper == .pidStatusURI && index == 0 ? statusURI + "/other" : statusURI,
-                "credential": encoded.base64EncodedString(),
-            ]
-        }
-        if let firstKey = keys.first {
-            pendingPairBatches[batchID] = PendingPairBatch(
-                batchID: batchID, mdocBytes: firstMdocBytes, mdocKey: firstKey,
-                sdJwtBytes: nil, sdJwtKey: nil,
-                requestID: "act-req-\(batch)", challenge: "act-challenge-\(batch)")
-            lastPidBatchID = batchID
-        }
-        return ["batch_id": batchID, "format": "mso_mdoc", "single_use": true,
-                "issued_count": credentials.count, "credentials": credentials]
+        let signer = tamper == .foreignIssuer ? foreign : mdoc
+        let bound = tamper == .wrongDeviceKey ? try WalletECDSA.generate().publicKey : key
+        let docType = tamper == .ageOnlyPID ? MdocIssuerSignedVerifier.ageDocType : MdocIssuerSignedVerifier.pidDocType
+        let status: (Int64, String)? = tamper == .pidStatusMissing ? nil : (1, "https://status.bg-open-wallet.test/pid-mdoc/v1/\(fixtureRunID)/list")
+        let bytes = try signer.issuerSigned(docType: docType, deviceKey: bound, status: status)
+        pendingPairBatches[fixtureIssuanceID] = PendingPairBatch(
+            batchID: fixtureIssuanceID, mdocBytes: bytes, mdocKey: key, sdJwtBytes: nil, sdJwtKey: nil,
+            requestID: "act-req-\(batches)", challenge: "act-challenge-\(batches)")
+        lastPidBatchID = fixtureIssuanceID
+        let row = ["credential": WalletEncoding.base64URL(bytes)]
+        return ["credentials": tamper == .extraPID ? [row, row] : [row]]
     }
 
     private func pidSdJwtBatch(_ request: URLRequest, nonce: String) throws -> [String: Any] {
-        guard request.value(forHTTPHeaderField: "OAuth-Client-Attestation") == "wia.header.sig"
-        else { throw WalletIssue.invalidSignature }
         let keys = try provenKeys(request, audience: pidIssuer, nonce: nonce,
                                   configuration: LiveCredentialWire.pidSdJwtConfiguration)
-        guard let holderKey = keys.first else { throw WalletIssue.invalidSignature }
-        let salt = WalletEncoding.base64URL(Data(repeating: 11, count: 16))
-        let disclosure = WalletEncoding.base64URL(json([salt, "age_over_18", true]))
-        let digest = WalletEncoding.base64URL(try WalletCrypto.sha256(Data(disclosure.utf8)))
-        let now = Int(Date().timeIntervalSince1970)
-        let header = json(["alg": "ES256", "typ": "dc+sd-jwt", "x5c": [mdoc.leafDER.base64EncodedString()]])
-        let payload = json([
-            "iss": pidIssuer, "vct": LiveCredentialWire.pidSdJwtVCT, "_sd_alg": "sha-256", "_sd": [digest],
-            "iat": now - 60, "exp": now + 86_400,
-            "cnf": ["jwk": LiveCredentialWire.jwk(holderKey)],
-            "status": ["status_list": ["idx": 100, "uri": "https://status.bg-open-wallet.test/pid-sd-jwt"]],
-        ] as [String: Any])
-        let token = try jwt(header, payload) { try WalletECDSA.signRaw($0, with: mdoc.key) }
-        let sdJwt = "\(token)~\(disclosure)~"
-        if let batchID = lastPidBatchID, var entry = pendingPairBatches[batchID] {
-            entry.sdJwtBytes = Data(sdJwt.utf8)
-            entry.sdJwtKey = holderKey
-            pendingPairBatches[batchID] = entry
-        }
-        let batchID = lastPidBatchID ?? "batch-1"
-        return [
-            "batch_id": batchID,
-            "format": "dc+sd-jwt",
-            "single_use": true,
-            "issued_count": 1,
-            "credentials": [[
-                "instance_id": "pid-sd-\(batchID)-0",
-                "max_uses": 1,
-                "credential": sdJwt,
-                "status_index": 100,
-                "status_uri": "https://status.bg-open-wallet.test/pid-sd-jwt",
-            ]],
+        guard keys.count == 1, let holderKey = keys.first, let id = lastPidBatchID,
+              var entry = pendingPairBatches[id], holderKey != entry.mdocKey, entry.sdJwtBytes == nil,
+              request.value(forHTTPHeaderField: "OAuth-Client-Attestation") == nil
+        else { throw WalletIssue.invalidSignature }
+        var attributes: [String: Any] = [
+            "family_name": "Ivanova", "given_name": "Elena", "birthdate": "2000-01-01",
+            "place_of_birth": ["country": "BG"], "nationalities": ["BG"], "issuing_authority": "Synthetic issuer",
+            "issuing_country": "BG", "personal_administrative_number": "SYN-1234",
         ]
+        if tamper == .missingPIDClaim { attributes["birthdate"] = nil }
+        let disclosures = attributes.keys.sorted().enumerated().map { index, name in
+            let salt = WalletEncoding.base64URL(Data(repeating: UInt8(index + 11), count: 16))
+            return WalletEncoding.base64URL(json([salt, name, attributes[name]!] as [Any]))
+        }
+        let digests = try disclosures.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }.sorted()
+        let now = Int(Date().timeIntervalSince1970)
+        let signer = tamper == .wrongPIDSigner ? mdoc : pidSdJwt
+        let kid = "pid-sd-jwt-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(signer.key.publicKey.spkiDER))
+        let header: [String: Any] = ["alg": "ES256", "typ": "dc+sd-jwt", "kid": kid, "x5c": [signer.leafDER.base64EncodedString()]]
+        var claims: [String: Any] = [
+            "iss": pidIssuer, "vct": LiveCredentialWire.pidSdJwtVCT, "_sd_alg": "sha-256", "_sd": digests,
+            "iat": now - 60, "nbf": now - 60, "exp": now + 86_400,
+            "cnf": ["jwk": LiveCredentialWire.jwk(holderKey)],
+            "status": ["status_list": ["idx": 100, "uri": "https://status.bg-open-wallet.test/pid-sd-jwt/v1/\(fixtureRunID)/list"]],
+        ]
+        if tamper == .clearPIDClaim { claims["given_name"] = "Elena" }
+        let token = try jwt(header, claims) { try WalletECDSA.signRaw($0, with: signer.key) }
+        let sdJwt = ([token] + disclosures + [""]).joined(separator: "~")
+        entry.sdJwtBytes = Data(sdJwt.utf8)
+        entry.sdJwtKey = holderKey
+        pendingPairBatches[id] = entry
+        return ["credentials": [["credential": sdJwt]]]
     }
 
     private func pidPairActivationChallenge(issuanceID: String) throws -> [String: Any] {
@@ -419,18 +429,22 @@ private actor IssuerFixture: WalletHTTPTransport {
         let activatedAt = Date().addingTimeInterval(-1)
         let expiresAt = activatedAt.addingTimeInterval(86_400)
         let activatedAtText = formatter.string(from: activatedAt)
-        let expiresAtText = formatter.string(from: expiresAt)
+        let expiresAtText = fractionalReceipt
+            ? String(formatter.string(from: expiresAt).dropLast()) + ".500Z"
+            : formatter.string(from: expiresAt)
         if omitActivationReceipt {
             return ["activatedAt": activatedAtText, "expiresAt": expiresAtText, "idempotent": false]
         }
         var proofDigests = try proofs.map { try WalletEncoding.sha256Hex(Data($0.utf8)) }
         if tamperActivationReceiptProofDigests { proofDigests.reverse() }
-        let receiptHeader = try CanonicalJSON.encode([
+        let signer = documentSignerReceipt ? mdoc.key : receiptKey
+        var header: [String: Any] = [
             "alg": "ES256",
-            "kid": try LivePIDPairActivation.keyVersionID(for: mdoc.key.publicKey.spkiDER),
+            "kid": try LivePIDPairActivation.keyVersionID(for: signer.publicKey.spkiDER),
             "typ": LivePIDPairActivation.activationReceiptType,
-            "x5c": [mdoc.leafDER.base64EncodedString()],
-        ] as [String: Any])
+        ]
+        if documentSignerReceipt { header["x5c"] = [mdoc.leafDER.base64EncodedString()] }
+        let receiptHeader = try CanonicalJSON.encode(header)
         let receiptPayload = try CanonicalJSON.encode([
             "activated_at": activatedAtText,
             "activation_challenge": entry.challenge,
@@ -448,7 +462,7 @@ private actor IssuerFixture: WalletHTTPTransport {
             "run_id": fixtureRunID,
         ] as [String: Any])
         let signingInput = WalletEncoding.base64URL(receiptHeader) + "." + WalletEncoding.base64URL(receiptPayload)
-        var rawSig = try WalletECDSA.signRaw(Data(signingInput.utf8), with: mdoc.key)
+        var rawSig = try WalletECDSA.signRaw(Data(signingInput.utf8), with: signer)
         if tamperActivationReceiptSignature {
             var bytes = Array(rawSig)
             bytes[0] ^= 0xFF
@@ -547,33 +561,30 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
                          authorizer: (any LiveCredentialAuthorizer)? = GrantedAuthorizer()) -> LiveWalletHTTPGateway {
     LiveWalletHTTPGateway(transport: fixture, domains: fixture.domains, storage: storage, credentialAuthorizer: authorizer,
                           credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
-                          eaaIssuerTrustRoots: eaaRoots ?? roots)
+                          eaaIssuerTrustRoots: eaaRoots ?? roots, pidActivationReceiptKey: fixture.receiptKey.publicKey,
+                          pidSdJwtTrustRoots: [fixture.pidSdJwt.rootDER])
 }
 
-@Test func round2PidBatchIssuesVerifiedSingleUseInstancesBoundToFreshHardwareKeys() async throws {
+@Test func initialPIDUsesTwoOrderedSingleCredentialRequestsAndOneReceipt() async throws {
     let fixture = try IssuerFixture()
     let keys = MemoryCredentialKeys()
     let pool = PidBatchPool(lowWaterMark: 0)
     let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
-
-    #expect(try await gateway.issuePIDBatch(count: 3) == 3)
-    #expect(pool.remainingCount == 3)
-    #expect(keys.liveAliases.count == 3 + 1)
-    #expect(keys.deletedAliases.isEmpty)
-    #expect(await fixture.proofCount == 3 + 1)
-    let documents = await gateway.snapshot().documents
-    #expect(documents.map(\.kind) == [.pid])
-    #expect(documents.first?.remainingCount == 3)
-    #expect(documents.first?.issuer == pidIssuer)
-    #expect(documents.first?.receipt != nil)
-
-    // The standard live PID flow issues the default batch + companion SD-JWT + verified pair activation.
-    #expect(try await gateway.beginPID(.standard) == .active)
-    #expect(pool.remainingCount == 3 + LiveWalletHTTPGateway.defaultPIDBatch)
+    #expect(try await gateway.issuePIDBatch(count: 3) == 1)
+    #expect(pool.remainingCount == 1)
+    #expect(keys.liveAliases.count == 2 && keys.deletedAliases.isEmpty)
+    #expect(await fixture.proofCount == 2)
+    let prefix = "pid.bg-open-wallet.test/openid4vci/\(fixtureRunID)"
+    #expect(await fixture.paths.dropFirst() == [
+        prefix + "/nonce", prefix + "/credential", prefix + "/nonce", prefix + "/credential",
+        prefix + "/pid-pair-activation/" + fixtureIssuanceID, prefix + "/pid-pair-activation",
+    ])
+    let document = try #require(await gateway.snapshot().documents.first)
+    #expect(document.remainingCount == 1 && document.issuer == pidIssuer && document.receipt != nil)
 }
 
 @Test func round2PidBatchRefusesForgedOrIncompleteBatchesAndDestroysEveryFreshKey() async throws {
-    for tamper in [Tamper.foreignIssuer, .shortBatch, .wrongDeviceKey, .pidStatusIndex, .pidStatusURI, .pidStatusMissing] {
+    for tamper in [Tamper.foreignIssuer, .shortBatch, .extraPID, .wrongDeviceKey, .ageOnlyPID, .pidStatusMissing, .wrongPIDSigner, .missingPIDClaim, .clearPIDClaim] {
         let fixture = try IssuerFixture()
         await fixture.set(tamper)
         let keys = MemoryCredentialKeys()
@@ -582,23 +593,20 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
         await #expect(throws: (any Error).self) { try await gateway.issuePIDBatch(count: 3) }
         #expect(pool.remainingCount == 0)
         #expect(keys.liveAliases.isEmpty)
-        #expect(keys.deletedAliases.count == 3)
+        #expect(keys.deletedAliases.count == 1 || keys.deletedAliases.count == 2)
         #expect(await gateway.snapshot().documents.isEmpty)
     }
 }
 
-@Test func pidBatchAcceptsExplicitDefaultPortAndHonorsIssuerBatchLimit() async throws {
+@Test func initialPIDIgnoresAdvertisedBatchSizeAndAcceptsDefaultPort() async throws {
     let fixture = try IssuerFixture()
     let keys = MemoryCredentialKeys()
     let pool = PidBatchPool(lowWaterMark: 0)
     let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
     await fixture.configurePIDNonce(mobile: true, batchSize: 2, explicitPort: true)
-    #expect(try await gateway.issuePIDBatch(count: 12) == 2)
-    #expect(await fixture.paths.filter { $0.contains("/advertised/") } == [
-        "pid.bg-open-wallet.test/advertised/mobile-nonce",
-        "pid.bg-open-wallet.test/advertised/mobile-nonce",
-    ])
-    #expect(keys.liveAliases.count == 2 + 1)
+    #expect(try await gateway.issuePIDBatch(count: 12) == 1)
+    #expect(await fixture.paths.filter { $0.hasSuffix("/nonce") }.count == 2)
+    #expect(keys.liveAliases.count == 2)
 }
 
 @Test func credentialNonceRejectsDuplicateMembersBeforeGeneratingKeys() async throws {
@@ -616,28 +624,28 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
     let fixture = try IssuerFixture()
     let withinLimit = liveGateway(fixture, keys: MemoryCredentialKeys(), pool: PidBatchPool(lowWaterMark: 0),
                                   storage: MemoryWalletStorage(), roots: await fixture.roots,
-                                  authorizer: GrantedAuthorizer(keyAttestationPadding: 96_000))
+                                  authorizer: GrantedAuthorizer(keyAttestationPadding: 48_000))
     #expect(try await withinLimit.issuePIDBatch(count: 1) == 1)
     let posted = await fixture.pidBatchRequestBytes
     let size = try #require(posted.first)
-    #expect((128_000...131_072).contains(size))
+    #expect((64_000...65_536).contains(size))
 
     let keys = MemoryCredentialKeys()
     let oversized = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
                                  storage: MemoryWalletStorage(), roots: await fixture.roots,
-                                 authorizer: GrantedAuthorizer(keyAttestationPadding: 100_000))
+                                 authorizer: GrantedAuthorizer(keyAttestationPadding: 50_000))
     await #expect(throws: LiveWalletError.unexpectedResponse) { try await oversized.issuePIDBatch(count: 1) }
     #expect(await fixture.pidBatchRequestBytes == posted)
     #expect(keys.liveAliases.isEmpty && keys.deletedAliases.count == 1)
 }
 
-@Test func pidBatchRequiresMobileNonceBeforeRequestingANonceOrGeneratingKeys() async throws {
+@Test func initialPIDRequiresNonceEndpointBeforeGeneratingKeys() async throws {
     let fixture = try IssuerFixture()
     let keys = MemoryCredentialKeys()
     let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
                               storage: MemoryWalletStorage(), roots: await fixture.roots)
     await fixture.configurePIDNonce(mobile: false)
-    await #expect(throws: LiveWalletError.missingMobileNonceEndpoint) { try await gateway.issuePIDBatch(count: 1) }
+    await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.issuePIDBatch(count: 1) }
     #expect(await fixture.paths == ["pid.bg-open-wallet.test/.well-known/openid-credential-issuer"])
     #expect(keys.liveAliases.isEmpty)
     #expect(keys.deletedAliases.isEmpty)
@@ -673,23 +681,17 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
     #expect(keys.deletedAliases.isEmpty)
 }
 
-@Test func pidBatchAcceptsLongSignedNonceAndRejectsNonceAboveOneKilobyteBeforeGeneratingKeys() async throws {
+@Test func pidNonceRejectsOversizeValueBeforeGeneratingKeys() async throws {
     let fixture = try IssuerFixture()
     let keys = MemoryCredentialKeys()
     let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
                               storage: MemoryWalletStorage(), roots: await fixture.roots)
-    #expect(try await fixture.signPIDNonce(padding: 360) == 602)
-    #expect(try await gateway.issuePIDBatch(count: 1) == 1)
-    #expect(try await fixture.signPIDNonce(padding: 677) == 1_024)
-    #expect(try await gateway.issuePIDBatch(count: 1) == 1)
-    let aliases = keys.liveAliases
     #expect(try await fixture.signPIDNonce(padding: 690) > 1_024)
     await #expect(throws: WalletContractError.rejected("c_nonce length is out of range")) {
         try await gateway.issuePIDBatch(count: 1)
     }
-    #expect(keys.liveAliases == aliases)
-    #expect(keys.deletedAliases.isEmpty)
-    #expect(await fixture.proofCount == 4)
+    #expect(keys.liveAliases.isEmpty && keys.deletedAliases.isEmpty)
+    #expect(await fixture.proofCount == 0)
 }
 
 @Test func issuerKeyAssuranceRefusalIsShownAndDestroysOnlyFreshKeysWithoutRetry() async throws {
@@ -703,8 +705,8 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
     let code = WalletIssuePresentation.code(for: LiveWalletError.insufficientKeyAssurance)
     #expect(WalletIssuePresentation.localizationKey(for: code) == "error.LIVE_INSUFFICIENT_KEY_ASSURANCE")
     #expect(keys.liveAliases == ["existing"])
-    #expect(keys.deletedAliases.count == LiveWalletHTTPGateway.defaultPIDBatch)
-    #expect(await fixture.paths.filter { $0.hasSuffix("/pid-batch-credential") }.count == 1)
+    #expect(keys.deletedAliases.count == 1)
+    #expect(await fixture.paths.filter { $0.hasSuffix("/credential") }.count == 1)
     #expect(pool.remainingCount == 0)
 }
 
@@ -1156,11 +1158,12 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
         activationStore: store, sessionKeys: services.unitKeys,
         credentialAuthorizer: LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: services.issuer.domains),
         credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
-        eaaIssuerTrustRoots: eaaRoots ?? roots)
+        eaaIssuerTrustRoots: eaaRoots ?? roots, pidActivationReceiptKey: services.issuer.receiptKey.publicKey,
+        pidSdJwtTrustRoots: [services.issuer.pidSdJwt.rootDER])
 }
 
 @Test(arguments: [false, true])
-func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd(production: Bool) async throws {
+func round3H2ProductionAuthorizerIssuesMdlAndEhicEndToEnd(production: Bool) async throws {
     let domains = production ? try LiveServiceDomains(
         base: "bg-open-wallet.bg", attestationAuthority: "issuer.bg-open-wallet.bg:443"
     ) : .synthetic
@@ -1176,7 +1179,7 @@ func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd(production: Bool) a
     await #expect(throws: LiveWalletError.authorizationRequired) { _ = try await gateway.issueMDL() }
     #expect(await issuer.paths.isEmpty && keys.liveAliases.isEmpty)
 
-    for kind in [CredentialKind.pid, .mdl, .ehic] {
+    for kind in [CredentialKind.mdl, .ehic] {
         let callback = try await services.authorize(await gateway.beginCredentialAuthorization(kind))
         let configuration = try await gateway.completeCredentialAuthorization(callback: callback)
         try await gateway.issueAuthorizedCredential(configurationID: configuration)
@@ -1186,13 +1189,13 @@ func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd(production: Bool) a
         }
     }
     #expect(await services.tokenKeys.count == 1)
-    #expect(Set(await gateway.snapshot().documents.map(\.kind)) == [.pid, .mdl, .ehic])
-    #expect(pool.remainingCount == LiveWalletHTTPGateway.defaultPIDBatch)
-    #expect(await services.providerPaths == ["instance", "key", "key", "instance", "key", "instance", "key"])
-    #expect(keys.liveAliases.count == LiveWalletHTTPGateway.defaultPIDBatch + 1 + 2 + 1)
+    #expect(Set(await gateway.snapshot().documents.map(\.kind)) == [.mdl, .ehic])
+    #expect(pool.remainingCount == 0)
+    #expect(await services.providerPaths == ["instance", "key", "instance", "key"])
+    #expect(keys.liveAliases.count == 3)
     let holderKeys = await services.attestedHolderKeys
-    #expect(holderKeys.map(\.count) == [LiveWalletHTTPGateway.defaultPIDBatch, 1, 1, 1])
-    #expect(Set(holderKeys.flatMap { $0.map(\.spkiDER) }).count == LiveWalletHTTPGateway.defaultPIDBatch + 1 + 2)
+    #expect(holderKeys.map(\.count) == [1, 1])
+    #expect(Set(holderKeys.flatMap { $0.map(\.spkiDER) }).count == 2)
     let paths = await issuer.paths
     let attest = LiveWalletService.attestation.authority(in: domains)
     let noncePath = production ? "/openid4vci/\(fixtureRunID)/extended/nonce" : "/advertised/extended/nonce"
@@ -1609,7 +1612,8 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
         transport: fixture, domains: fixture.domains, storage: MemoryWalletStorage(),
         credentialAuthorizer: GrantedAuthorizer(), credentialKeys: MemoryCredentialKeys(),
         pidBatchPool: PidBatchPool(lowWaterMark: 0),
-        issuerTrustRoots: [fixture.mdoc.rootDER])
+        issuerTrustRoots: [fixture.mdoc.rootDER], pidActivationReceiptKey: fixture.receiptKey.publicKey,
+        pidSdJwtTrustRoots: [fixture.pidSdJwt.rootDER])
     await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyDefaultGateway.issueMDL() }
     await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyDefaultGateway.issueEHIC() }
     #expect(try await pidOnlyDefaultGateway.issuePIDBatch(count: 1) == 1)
@@ -1695,7 +1699,7 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     let pool = PidBatchPool(lowWaterMark: 0)
     let gateway = try authorizedGateway(services, keys: keys, pool: pool, roots: await issuer.roots)
 
-    for kind in [CredentialKind.pid, .mdl, .ehic] {
+    for kind in [CredentialKind.mdl, .ehic] {
         let authorizeURL = try await gateway.beginCredentialAuthorization(kind)
         #expect(authorizeURL.absoluteString.hasPrefix(
             "https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/authorize?tenant=bg&client_id="))
@@ -1708,8 +1712,6 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/par?tenant=bg"))
     #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/token?tenant=bg"))
     let issuerURLs = await issuer.rawRequestURLs
-    #expect(issuerURLs.contains("https://pid.bg-open-wallet.bg/advertised/mobile-nonce?tenant=bg"))
-    #expect(issuerURLs.contains("https://pid.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/pid-batch-credential?tenant=bg"))
     #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/extended/nonce?tenant=bg"))
     #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/mdl-credential?tenant=bg"))
     #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/ehic-credential?tenant=bg"))
@@ -1718,7 +1720,6 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(!dpopHTUs.isEmpty)
     #expect(dpopHTUs.allSatisfy { !$0.contains("?") && !$0.contains("#") })
     #expect(dpopHTUs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/token"))
-    #expect(dpopHTUs.contains("https://pid.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/pid-batch-credential"))
     #expect(dpopHTUs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/mdl-credential"))
     #expect(dpopHTUs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/ehic-credential"))
 
@@ -1737,27 +1738,79 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     }
 }
 
-@Test func missingPidSummaryVaultStillMarksUsablePooledPidValid() async throws {
-    let now = Date()
-    let pool = PidBatchPool(lowWaterMark: 0)
-    try pool.addBatch([
-        SingleUsePidInstance(
-            instanceID: "pid-1", keyAlias: "alias-1", statusIndex: 1,
-            encodedCredential: Data("mdoc-1".utf8), validUntil: now.addingTimeInterval(3_600)),
-        SingleUsePidInstance(
-            instanceID: "pid-2", keyAlias: "alias-2", statusIndex: 2,
-            encodedCredential: Data("mdoc-2".utf8), validUntil: now.addingTimeInterval(7_200)),
-    ])
-    let emptyStorage = MemoryWalletStorage()
-    let gateway = LiveWalletHTTPGateway(
-        transport: IssuerFixtureRefusing(), domains: .synthetic, storage: emptyStorage,
-        pidBatchPool: pool, clock: { now })
-    let documents = await gateway.snapshot().documents
-    let pidDoc = try #require(documents.first { $0.kind == .pid })
-    #expect(pidDoc.remainingCount == 2)
-    #expect(pidDoc.issuedAt <= now)
-    #expect(pidDoc.expires == now.addingTimeInterval(7_200))
-    #expect(pidDoc.isValid(at: now))
+private final class Round17PIDPoolStore: PidBatchPoolPersistence, @unchecked Sendable {
+    private let lock = NSLock()
+    private var snapshot: PidBatchPoolSnapshot?
+    private var fails = false
+    func load() throws -> PidBatchPoolSnapshot? { lock.withLock { snapshot } }
+    func save(_ snapshot: PidBatchPoolSnapshot) throws {
+        try lock.withLock {
+            if fails { throw WalletIssue.storage }
+            self.snapshot = snapshot
+        }
+    }
+    func failWrites() { lock.withLock { fails = true } }
+}
+
+@Test func receiptlessPIDFromOlderWalletCannotBePresentedAfterReopen() async throws {
+    let store = Round17PIDPoolStore()
+    let legacy = SingleUsePidInstance(instanceID: "legacy", keyAlias: "legacy-key", statusIndex: 1,
+        encodedCredential: Data("old mdoc".utf8))
+    try store.save(PidBatchPoolSnapshot(available: [legacy], consumedInstanceIDs: [], consumedKeyAliases: []))
+    let pool = try PidBatchPool(persistence: store)
+    #expect(pool.remainingCount == 0)
+    #expect(try pool.peekNextAvailable(at: Date()) { $0.instanceID } == nil)
+    #expect(throws: PidBatchPoolError.exhausted) { try pool.consumeNextForPresentation() }
+    let gateway = LiveWalletHTTPGateway(transport: IssuerFixtureRefusing(), domains: .synthetic, pidBatchPool: pool)
+    #expect(await gateway.snapshot().documents.isEmpty)
+}
+
+@Test func lostPIDActivationResponseResendsExactRequestAndRestoresCompanionBinding() async throws {
+    let fixture = try IssuerFixture()
+    await fixture.configureReceipt(lost: true)
+    let store = Round17PIDPoolStore()
+    let vault = MemoryWalletStorage()
+    let keys = MemoryCredentialKeys()
+    let pool = try PidBatchPool(persistence: store)
+    let first = liveGateway(fixture, keys: keys, pool: pool, storage: vault, roots: await fixture.roots)
+    await #expect(throws: URLError.self) { try await first.issuePIDBatch() }
+    #expect(keys.liveAliases.count == 2 && keys.deletedAliases.isEmpty)
+    #expect(try pool.peekNextAvailable(at: Date()) { $0.instanceID } == nil)
+    let pending = try #require(try LiveCredentialVault(storage: vault).load().pendingPIDPair)
+    let reopened = try PidBatchPool(persistence: store)
+    let retry = liveGateway(fixture, keys: keys, pool: reopened, storage: vault, roots: await fixture.roots, authorizer: nil)
+    #expect(try await retry.issuePIDBatch() == 1)
+    #expect(await fixture.activationRequests == [pending.requestBody, pending.requestBody])
+    #expect(try LiveCredentialVault(storage: vault).load().pendingPIDPair == nil)
+    let restored = try PidBatchPool(persistence: store)
+    let pair = try #require(restored.latestActivatedPair)
+    #expect(pair.issuanceID == fixtureIssuanceID && pair.orderedPairDigest == pending.orderedPairDigest)
+    #expect(pair.sdJwt == pending.sdJwt && pair.sdJwtAlias == pending.sdJwtAlias)
+    #expect(keys.publicKey(alias: pair.sdJwtAlias) != nil)
+    #expect(pair.receiptDigest == (await retry.snapshot().documents.first?.receipt))
+    let extra = SingleUsePidInstance(instanceID: "outside-pair", keyAlias: "outside", statusIndex: 2,
+        encodedCredential: Data("extra".utf8))
+    #expect(throws: PidBatchPoolError.self) { try restored.addBatch([extra], verifiedPair: pair) }
+}
+
+@Test func failedPIDPoolAdmissionDoesNotChangeTheExistingReceipt() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let store = Round17PIDPoolStore()
+    let pool = try PidBatchPool(persistence: store)
+    let prior = SingleUsePidInstance(instanceID: "prior", keyAlias: "prior", statusIndex: 3,
+        encodedCredential: Data("prior-mdoc".utf8))
+    let receipt = String(repeating: "a", count: 64)
+    let binding = PIDPairBinding(issuanceID: "prior", issuer: pidIssuer, activatedAt: Date(),
+        receiptDigest: receipt, orderedPairDigest: String(repeating: "b", count: 64), mdocID: prior.instanceID,
+        mdocAlias: prior.keyAlias, mdocDigest: try WalletEncoding.sha256Hex(prior.encodedCredential),
+        sdJwt: "prior-sd-jwt", sdJwtAlias: "prior-sd-jwt-key")
+    _ = try pool.addBatch([prior], verifiedPair: binding)
+    store.failWrites()
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+    await #expect(throws: WalletIssue.storage) { try await gateway.issuePIDBatch() }
+    #expect(await gateway.snapshot().documents.first?.receipt == receipt)
+    #expect(try PidBatchPool(persistence: store).latestActivatedPair == binding)
 }
 
 @Test func pidIssuanceRefusesMdocOnlyAndInvalidPairActivationReceiptsWithoutAdmittingToPool() async throws {
@@ -1769,8 +1822,10 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
         ("forged_receipt_signature", { await $0.configurePIDPairActivation(tamperReceiptSignature: true) }),
         ("high_s_receipt_signature", { await $0.configurePIDPairActivation(tamperReceiptHighS: true) }),
         ("wrong_proof_digests", { await $0.configurePIDPairActivation(tamperReceiptProofDigests: true) }),
+        ("document_signer", { await $0.configureReceipt(documentSigner: true) }),
+        ("fractional_lifetime", { await $0.configureReceipt(fractional: true) }),
     ]
-    for (_, configure) in failureCases {
+    for (name, configure) in failureCases {
         let fixture = try IssuerFixture()
         await configure(fixture)
         let keys = MemoryCredentialKeys()
@@ -1778,48 +1833,20 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
         let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
         await #expect(throws: (any Error).self) { _ = try await gateway.beginPID(.standard) }
         #expect(pool.remainingCount == 0)
-        #expect(keys.liveAliases.isEmpty)
+        #expect(keys.liveAliases.count == (["companion_sd_jwt_failed", "activation_challenge_failed", "challenge_digest_mismatch"].contains(name) ? 0 : 2))
         #expect(await gateway.snapshot().documents.isEmpty)
     }
 }
 
-@Test func pidBatchUsesDiscoveredBatchEndpointWithQueryWhileDpopHtuOmitsQueryAndFailsClosedWhenMissing() async throws {
-    let fixture = try IssuerFixture()
-    await fixture.configurePIDNonce(
-        mobile: true, batchSize: 2,
-        batchEndpointOverride: "\(pidIssuer)/custom/pid-batch?tenant=bg")
-    let services = try OAuthServices(issuer: fixture)
-    let keys = MemoryCredentialKeys()
-    let pool = PidBatchPool(lowWaterMark: 0)
-    let gateway = try authorizedGateway(services, keys: keys, pool: pool, roots: await fixture.roots)
-
-    let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
-    let config = try await gateway.completeCredentialAuthorization(callback: callback)
-    try await gateway.issueAuthorizedCredential(configurationID: config)
-    #expect(pool.remainingCount == 2)
-    let urls = await fixture.rawRequestURLs
-    #expect(urls.contains("\(pidIssuer)/custom/pid-batch?tenant=bg"))
-    #expect(!urls.contains { $0.contains("/pid-batch-credential") })
-    let dpopHTUs = await services.dpopHTUs
-    #expect(dpopHTUs.contains("\(pidIssuer)/custom/pid-batch"))
-    #expect(dpopHTUs.allSatisfy { !$0.contains("?") })
-
-    // Missing, cross-origin, or insecure batch_credential_endpoint must fail closed before key generation.
-    let badCases: [(Bool, String?)] = [
-        (false, nil),
-        (true, "https://foreign.example/openid4vci/run-1/pid-batch-credential"),
-        (true, "http://pid.bg-open-wallet.test/openid4vci/run-1/pid-batch-credential"),
-    ]
-    for (advertise, override) in badCases {
-        let badFixture = try IssuerFixture()
-        await badFixture.configurePIDNonce(mobile: true, advertiseBatchEndpoint: advertise, batchEndpointOverride: override)
-        let badKeys = MemoryCredentialKeys()
-        let badPool = PidBatchPool(lowWaterMark: 0)
-        let badGateway = liveGateway(badFixture, keys: badKeys, pool: badPool, storage: MemoryWalletStorage(),
-                                     roots: await badFixture.roots)
-        await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await badGateway.issuePIDBatch(count: 1) }
-        #expect(badKeys.liveAliases.isEmpty)
-        #expect(badPool.remainingCount == 0)
+@Test func initialPIDRejectsMissingForeignOrInsecureCredentialEndpoint() async throws {
+    for (advertise, override) in [(false, nil), (true, "https://foreign.example/credential"), (true, "http://pid.bg-open-wallet.test/credential")] {
+        let fixture = try IssuerFixture()
+        await fixture.configurePIDNonce(mobile: true, advertiseBatchEndpoint: advertise, batchEndpointOverride: override)
+        let keys = MemoryCredentialKeys()
+        let pool = PidBatchPool(lowWaterMark: 0)
+        let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+        await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.issuePIDBatch(count: 1) }
+        #expect(keys.liveAliases.isEmpty && pool.remainingCount == 0)
     }
 }
 

@@ -79,6 +79,8 @@ internal class WalletGatewayFactory(private val application: Application, privat
             deferredMembership = deferredMembership,
             credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, transport),
             credentialKeys = credentialKeys,
+            pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
+            pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),
             credentialVault = credentialHooks.vault(
                 bg.openwallet.wallet.storage.EncryptedWalletStorage.android(
                     application,

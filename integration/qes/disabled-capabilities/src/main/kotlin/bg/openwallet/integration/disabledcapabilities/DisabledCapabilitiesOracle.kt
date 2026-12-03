@@ -335,6 +335,12 @@ private class CommentLexer(
                 out.append(terminator)
                 return i + terminator.length
             }
+            if (s[i] == '\\' && i + 1 < n) {
+                literal(s[i])
+                literal(s[i + 1])
+                i += 2
+                continue
+            }
             literal(s[i])
             i++
         }
@@ -541,13 +547,20 @@ internal object DisabledCapabilitiesOracle {
                 RegexOption.IGNORE_CASE,
             )
         }
-    private val disabledCoordinate: Regex
-        get() = when (selected) {
-            SelectedProfile.SYNTHETIC_E2E_V1 ->
-                Regex("(^|[:_.-])(qtsp|payment|adp-sca)([:_.-]|$)", RegexOption.IGNORE_CASE)
-            SelectedProfile.SYNTHETIC_FULL_V1 ->
-                Regex("(^|[:_.-])qtsp([:_.-]|$)", RegexOption.IGNORE_CASE)
+    private val disabledCoordinateTokens: Set<String>
+        get() {
+            val qualified = setOf("qtsp", "csc", "qes", "qseal", "qualified-signing", "qualified-sealing")
+            return when (selected) {
+                SelectedProfile.SYNTHETIC_E2E_V1 -> qualified + setOf("payment", "adp-sca")
+                SelectedProfile.SYNTHETIC_FULL_V1 -> qualified
+            }
         }
+
+    private val disabledCoordinate: Regex
+        get() = Regex(
+            "(^|[:_.-])(" + disabledCoordinateTokens.joinToString("|", transform = Regex::escape) + ")([:_.-]|$)",
+            RegexOption.IGNORE_CASE,
+        )
 
     // The evidence runtime must expose no disabled-capability callable. The
     // present callable set is owned by the evidence task, so freezing it here
@@ -1519,6 +1532,23 @@ internal object DisabledCapabilitiesOracle {
             "6a6bc3c7a39cdb58676d1993b863f972b593bfe7bdd48eb73834726a6e692f38"
     }
 
+    private val groovyQuotedMember = Regex("""\.\s*(["'])([ \t]*)\1""")
+    private val groovyBareMember = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
+
+    private fun revealGroovyQuotedMembers(stripped: String, masked: String): String {
+        val result = StringBuilder(masked)
+        for (match in groovyQuotedMember.findAll(masked)) {
+            val nameRange = requireNotNull(match.groups[2]).range
+            val name = stripped.substring(nameRange)
+            if (groovyBareMember.matches(name)) {
+                result.setCharAt(nameRange.first - 1, ' ')
+                result.replace(nameRange.first, nameRange.last + 1, name)
+                result.setCharAt(nameRange.last + 1, ' ')
+            }
+        }
+        return result.toString()
+    }
+
     private val qtspGradlePlainString = Regex("""(?:"[^"\\$\n]*"|'[^'\\$\n]*')""")
     private val reviewedNamedProjectCalls = setOf(
         """:svc-catalog|catalogueRuntime""", """:svc-catalog|catalogueTestFixtures""",
@@ -1530,7 +1560,9 @@ internal object DisabledCapabilitiesOracle {
     private fun qtspGradleCallViolations(relative: String, raw: String, script: Boolean): List<String> {
         val language = languageOf(relative)
         val stripped = code(raw, language)
-        val masked = code(raw, language, maskStrings = true)
+        val masked = code(raw, language, maskStrings = true).let {
+            if (language == SourceLanguage.GROOVY) revealGroovyQuotedMembers(stripped, it) else it
+        }
         val calls = mutableListOf<String>()
         if (qtspGradleReflection.containsMatchIn(masked.replace("`", "")) ||
             hasUnreviewedTaskDiscovery(relative, stripped, masked)
@@ -1822,8 +1854,8 @@ internal object DisabledCapabilitiesOracle {
     )
 
     private val swiftDeclarationPattern = Regex(
-        "\\b(class\\s+func|static\\s+func|enum|struct|class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|" +
-            "actor|protocol|func|typealias)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
+        "\\b((?:class|static)\\s+(?:func|let|var)|enum|struct|class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|" +
+            "actor|protocol|func|typealias|let|var)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
     )
 
     private fun skipBalanced(text: String, start: Int, open: Char, close: Char): Int? {
@@ -1834,6 +1866,10 @@ internal object DisabledCapabilitiesOracle {
             when (text[i]) {
                 open -> depth++
                 close -> {
+                    if (close == '>' && text.getOrNull(i - 1) == '-') {
+                        i++
+                        continue
+                    }
                     depth--
                     if (depth == 0) return i + 1
                 }
@@ -1941,6 +1977,51 @@ internal object DisabledCapabilitiesOracle {
         prove(disabledIos.isEmpty(), "IOS_DISABLED_DECLARATION_PRESENT actual=$disabledIos")
     }
 
+    // Bound the matcher's work even when a short pattern backtracks heavily.
+    private class VerificationRegexProbe(
+        private val value: String,
+        private val budget: IntArray = intArrayOf(20_000),
+    ) : CharSequence {
+        override val length: Int get() = value.length
+
+        override fun get(index: Int): Char {
+            if (--budget[0] < 0) throw IllegalArgumentException("regex match exceeds the probe budget")
+            return value[index]
+        }
+
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+            VerificationRegexProbe(value.substring(startIndex, endIndex), budget)
+    }
+
+    private fun verificationRegexMatchesDisabled(attributes: Map<String, String>, record: String): Boolean {
+        try {
+            val patterns = attributes.filterValues { it.isNotEmpty() }.mapValues { (_, value) ->
+                require(value.length <= 512) { "regex exceeds the pattern length limit" }
+                Regex(value)
+            }
+            val names = disabledCoordinateTokens + setOf(
+                "adp-qtsp", "qtsp-client", "qtsp-adapter", "qes-runtime", "eidas-qes",
+                "eidas-qseal", "qualified-signing-client", "qualified-signature",
+            )
+            val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it") }
+            val files = names.flatMap { name ->
+                listOf(name, "$name.jar", "$name-1.0.jar", "$name-1.0.0.jar", "$name-1.0.pom")
+            }
+            return patterns["group"]?.let { pattern ->
+                val candidates = if ("name" in patterns || "file" in patterns) groups else groups + "bg.openwallet"
+                candidates.any { pattern.matches(VerificationRegexProbe(it)) }
+            } == true || patterns["name"]?.let { pattern ->
+                names.any { pattern.matches(VerificationRegexProbe(it)) }
+            } == true || patterns["file"]?.let { pattern ->
+                files.any { pattern.matches(VerificationRegexProbe(it)) }
+            } == true
+        } catch (error: IllegalArgumentException) {
+            throw ProofFailure("VERIFICATION_METADATA_REGEX_INVALID rule=$record error=${error.message}")
+        } catch (_: StackOverflowError) {
+            throw ProofFailure("VERIFICATION_METADATA_REGEX_INVALID rule=$record error=regex exceeded stack capacity")
+        }
+    }
+
     fun inspectVerificationMetadata(source: String) {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
@@ -1958,35 +2039,24 @@ internal object DisabledCapabilitiesOracle {
             throw ProofFailure("VERIFICATION_METADATA_XML_INVALID error=${error.message}")
         }
         val coordinateElements = listOf("component", "trust", "trusting", "trusted-key")
-        val coordinates = buildList {
+        val disabled = buildList {
             for (tag in coordinateElements) {
                 val nodes = document.getElementsByTagNameNS("*", tag)
                 for (index in 0 until nodes.length) {
                     val element = nodes.item(index) as? Element ?: continue
-                    val group = element.getAttribute("group")
-                    val name = element.getAttribute("name")
-                    val version = element.getAttribute("version")
-                    val file = element.getAttribute("file")
-                    val isRegex = element.getAttribute("regex").equals("true", ignoreCase = true)
-                    if (group.isEmpty() && name.isEmpty() && file.isEmpty()) continue
-                    val record = if (file.isNotEmpty()) {
-                        "$tag:$group:$name:$version:$file"
+                    val attributes = listOf("group", "name", "version", "file").associateWith(element::getAttribute)
+                    val record = "$tag:${attributes.values.joinToString(":").trimEnd(':')}"
+                    val isDisabled = if (element.getAttribute("regex").equals("true", ignoreCase = true)) {
+                        verificationRegexMatchesDisabled(attributes, record)
                     } else {
-                        "$tag:$group:$name:$version"
+                        disabledCoordinate.containsMatchIn(
+                            listOf("group", "name", "file").joinToString(":") { attributes.getValue(it) },
+                        )
                     }
-                    val normalizedSubject = listOf(group, name, file)
-                        .filter { it.isNotEmpty() }
-                        .joinToString(":")
-                        .let { subject ->
-                            if (isRegex) subject.replace(Regex("""[\\^$*+?()\[\]{}|]"""), ":") else subject
-                        }
-                    add(record to normalizedSubject)
+                    if (isDisabled) add(record)
                 }
             }
-        }.sortedBy { it.first }
-        val disabled = coordinates.filter { (_, subject) ->
-            disabledCoordinate.containsMatchIn(subject)
-        }.map { it.first }
+        }.sorted()
         prove(disabled.isEmpty(), "DISABLED_GRADLE_COORDINATE_PRESENT actual=$disabled")
     }
 }

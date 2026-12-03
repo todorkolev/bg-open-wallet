@@ -401,20 +401,42 @@ public struct SingleUsePidInstance: Sendable, Equatable, Codable {
     }
 }
 
+/// Verified activation and companion credential committed in the same encrypted snapshot as its mdoc.
+public struct PIDPairBinding: Sendable, Equatable, Codable {
+    public let issuanceID: String
+    public let issuer: String
+    public let activatedAt: Date
+    public let receiptDigest: String
+    public let orderedPairDigest: String
+    public let mdocID: String
+    public let mdocAlias: String
+    public let mdocDigest: String
+    public let sdJwt: String
+    public let sdJwtAlias: String
+
+    fileprivate func covers(_ mdoc: SingleUsePidInstance) -> Bool {
+        mdocID == mdoc.instanceID && mdocAlias == mdoc.keyAlias &&
+            (try? WalletEncoding.sha256Hex(mdoc.encodedCredential)) == mdocDigest
+    }
+}
+
 /// Serializable snapshot of unconsumed PID instances plus durable burn-list across restarts.
 public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
     public let available: [SingleUsePidInstance]
     public let consumedInstanceIDs: Set<String>
     public let consumedKeyAliases: Set<String>
+    public let activatedPairs: [PIDPairBinding]?
 
     public init(
         available: [SingleUsePidInstance],
         consumedInstanceIDs: Set<String>,
-        consumedKeyAliases: Set<String>
+        consumedKeyAliases: Set<String>,
+        activatedPairs: [PIDPairBinding]? = nil
     ) {
         self.available = available
         self.consumedInstanceIDs = consumedInstanceIDs
         self.consumedKeyAliases = consumedKeyAliases
+        self.activatedPairs = activatedPairs
     }
 }
 
@@ -491,6 +513,7 @@ public final class PidBatchPool: @unchecked Sendable {
         let instanceID: String
         let keyAlias: String
         let statusIndex: Int
+        let statusURI: String?
         var encodedCredential: Data
         let validUntil: Date
 
@@ -501,7 +524,7 @@ public final class PidBatchPool: @unchecked Sendable {
                 keyAlias: keyAlias,
                 statusIndex: statusIndex,
                 encodedCredential: copiedBytes,
-                validUntil: validUntil
+                validUntil: validUntil, statusURI: statusURI
             )
         }
 
@@ -514,6 +537,8 @@ public final class PidBatchPool: @unchecked Sendable {
 
     private let lock = NSLock()
     private let lowWaterMark: Int
+    private let requiresPairActivation: Bool
+    private var activatedPairs: [PIDPairBinding] = []
     private let persistence: (any PidBatchPoolPersistence)?
     private let onDestroyKeyAlias: (@Sendable (String) -> Void)?
     private var available: [StoredInstance] = []
@@ -527,6 +552,7 @@ public final class PidBatchPool: @unchecked Sendable {
         onDestroyKeyAlias: (@Sendable (String) -> Void)? = nil
     ) {
         self.lowWaterMark = max(0, lowWaterMark)
+        self.requiresPairActivation = false
         self.persistence = nil
         self.onDestroyKeyAlias = onDestroyKeyAlias
     }
@@ -534,17 +560,21 @@ public final class PidBatchPool: @unchecked Sendable {
     public init(
         lowWaterMark: Int = PidBatchPool.defaultLowWaterMark,
         persistence: any PidBatchPoolPersistence,
+        requiresPairActivation: Bool = true,
         onDestroyKeyAlias: (@Sendable (String) -> Void)? = nil
     ) throws {
         self.lowWaterMark = max(0, lowWaterMark)
+        self.requiresPairActivation = requiresPairActivation
         self.persistence = persistence
         self.onDestroyKeyAlias = onDestroyKeyAlias
         if let restored = try persistence.load() {
             lock.withLock {
                 consumedInstanceIDs.formUnion(restored.consumedInstanceIDs)
                 consumedKeyAliases.formUnion(restored.consumedKeyAliases)
+                activatedPairs = restored.activatedPairs ?? []
                 for item in restored.available {
-                    if !consumedInstanceIDs.contains(item.instanceID),
+                    if (!requiresPairActivation || activatedPairs.contains { $0.covers(item) }),
+                       !consumedInstanceIDs.contains(item.instanceID),
                        !consumedKeyAliases.contains(item.keyAlias),
                        !queuedInstanceIDs.contains(item.instanceID),
                        !queuedKeyAliases.contains(item.keyAlias) {
@@ -554,7 +584,7 @@ public final class PidBatchPool: @unchecked Sendable {
                         available.append(StoredInstance(
                             instanceID: item.instanceID,
                             keyAlias: item.keyAlias,
-                            statusIndex: item.statusIndex,
+                            statusIndex: item.statusIndex, statusURI: item.statusURI,
                             encodedCredential: copied,
                             validUntil: item.validUntil
                         ))
@@ -562,6 +592,10 @@ public final class PidBatchPool: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func isAdmitted(_ item: StoredInstance) -> Bool {
+        !requiresPairActivation || activatedPairs.contains { $0.covers(item.detachedCopy()) }
     }
 
     /// Count of queued unused instances that are unexpired (`validUntil > now`) at `now`.
@@ -603,13 +637,13 @@ public final class PidBatchPool: @unchecked Sendable {
         at now: Date, matching: ((Data) -> Bool)? = nil, _ body: (SingleUsePidInstance) throws -> T
     ) throws -> T? {
         guard let stored = lock.withLock({
-            available.first { $0.validUntil > now && (matching?($0.encodedCredential) ?? true) }
+            available.first { isAdmitted($0) && $0.validUntil > now && (matching?($0.encodedCredential) ?? true) }
         }) else { return nil }
         var copy = stored.encodedCredential.withUnsafeBytes { Data($0) }
         defer { copy.resetBytes(in: copy.indices) }
         return try body(SingleUsePidInstance(
             instanceID: stored.instanceID, keyAlias: stored.keyAlias, statusIndex: stored.statusIndex,
-            encodedCredential: copy, validUntil: stored.validUntil))
+            encodedCredential: copy, validUntil: stored.validUntil, statusURI: stored.statusURI))
     }
 
     public func snapshot() -> PidBatchPoolSnapshot {
@@ -618,7 +652,30 @@ public final class PidBatchPool: @unchecked Sendable {
 
     @discardableResult
     public func addBatch(_ instances: [SingleUsePidInstance]) throws -> Int {
+        try addBatch(instances, verifiedPair: nil)
+    }
+
+    var latestActivatedPair: PIDPairBinding? { lock.withLock { activatedPairs.last } }
+
+    func hasActivatedPair(_ issuanceID: String) -> Bool {
+        lock.withLock { activatedPairs.contains { $0.issuanceID == issuanceID } }
+    }
+
+    func addBatch(_ instances: [SingleUsePidInstance], verifiedPair: PIDPairBinding?) throws -> Int {
         try lock.withLock {
+            var nextPairs = activatedPairs
+            if let verifiedPair {
+                guard instances.count == 1, verifiedPair.covers(instances[0]) else {
+                    throw PidBatchPoolError.invalidInstance(verifiedPair.mdocID)
+                }
+                if let existing = activatedPairs.first(where: { $0.issuanceID == verifiedPair.issuanceID }) {
+                    guard existing == verifiedPair else { throw PidBatchPoolError.invalidInstance(verifiedPair.mdocID) }
+                    return 1
+                }
+                nextPairs.append(verifiedPair)
+            } else if requiresPairActivation {
+                throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "")
+            }
             guard !instances.isEmpty else { throw PidBatchPoolError.emptyBatch }
             var seenIDs: Set<String> = []
             var seenAliases: Set<String> = []
@@ -645,7 +702,7 @@ public final class PidBatchPool: @unchecked Sendable {
                 return StoredInstance(
                     instanceID: item.instanceID,
                     keyAlias: item.keyAlias,
-                    statusIndex: item.statusIndex,
+                    statusIndex: item.statusIndex, statusURI: item.statusURI,
                     encodedCredential: copied,
                     validUntil: item.validUntil
                 )
@@ -654,7 +711,8 @@ public final class PidBatchPool: @unchecked Sendable {
                 try persistSnapshotLocked(
                     availableItems: available + candidateCopies,
                     consumedIDs: consumedInstanceIDs,
-                    consumedAliases: consumedKeyAliases
+                    consumedAliases: consumedKeyAliases,
+                    pairs: nextPairs
                 )
             } catch {
                 for index in candidateCopies.indices {
@@ -662,6 +720,7 @@ public final class PidBatchPool: @unchecked Sendable {
                 }
                 throw error
             }
+            activatedPairs = nextPairs
             for copy in candidateCopies {
                 available.append(copy)
                 queuedInstanceIDs.insert(copy.instanceID)
@@ -698,7 +757,7 @@ public final class PidBatchPool: @unchecked Sendable {
             var nextConsumedIDs = consumedInstanceIDs
             var nextConsumedAliases = consumedKeyAliases
             for (index, candidate) in available.enumerated() {
-                let expired = candidate.validUntil <= now
+                let expired = !isAdmitted(candidate) || candidate.validUntil <= now
                 if !expired, let matching, !matching(candidate.encodedCredential) { continue }
                 burned.append(index)
                 nextConsumedIDs.insert(candidate.instanceID)
@@ -762,20 +821,21 @@ public final class PidBatchPool: @unchecked Sendable {
         PidBatchPoolSnapshot(
             available: available.map { $0.detachedCopy() },
             consumedInstanceIDs: consumedInstanceIDs,
-            consumedKeyAliases: consumedKeyAliases
+            consumedKeyAliases: consumedKeyAliases, activatedPairs: activatedPairs
         )
     }
 
     private func persistSnapshotLocked(
         availableItems: [StoredInstance],
         consumedIDs: Set<String>,
-        consumedAliases: Set<String>
+        consumedAliases: Set<String>,
+        pairs: [PIDPairBinding]? = nil
     ) throws {
         guard let persistence else { return }
         let snap = PidBatchPoolSnapshot(
             available: availableItems.map { $0.detachedCopy() },
             consumedInstanceIDs: consumedIDs,
-            consumedKeyAliases: consumedAliases
+            consumedKeyAliases: consumedAliases, activatedPairs: pairs ?? activatedPairs
         )
         try persistence.save(snap)
     }

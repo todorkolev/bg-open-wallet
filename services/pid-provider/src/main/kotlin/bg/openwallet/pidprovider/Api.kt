@@ -698,7 +698,7 @@ class PidController @Autowired constructor(
             when {
                 failure.errorCode == "invalid_dpop_proof" -> HttpStatus.BAD_REQUEST to "invalid_dpop_proof"
                 failure.errorCode == "invalid_grant" -> HttpStatus.BAD_REQUEST to "invalid_grant"
-                failure.reason == FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED to "invalid_client"
+                failure.errorCode == "invalid_client" || failure.reason == FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED to "invalid_client"
                 failure.reason == FailureReason.WRONG_ATH -> HttpStatus.BAD_REQUEST to "invalid_dpop_proof"
                 failure.reason == FailureReason.WRONG_JKT -> HttpStatus.BAD_REQUEST to "invalid_grant"
                 failure.reason in setOf(

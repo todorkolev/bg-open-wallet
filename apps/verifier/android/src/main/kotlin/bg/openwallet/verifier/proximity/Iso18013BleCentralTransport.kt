@@ -94,6 +94,24 @@ object Iso18013BleCentralFramer {
         }
     }
 
+    fun requireDeviceEngagementVersion(deviceEngagementCbor: ByteArray) {
+        val cursor = CborSliceCursor(deviceEngagementCbor)
+        val entries = cursor.readHead(5)
+        var versionSeen = false
+        repeat(entries) {
+            if (cursor.readIntOrSkip() == 0) {
+                require(!versionSeen) { "Duplicate DeviceEngagement version" }
+                cursor.expectVersion()
+                versionSeen = true
+            } else {
+                cursor.skipItem(0)
+            }
+        }
+        require(versionSeen && cursor.position == deviceEngagementCbor.size) {
+            "Missing DeviceEngagement version or trailing CBOR"
+        }
+    }
+
     /**
      * Extracts `DeviceEngagement[1][1]` (`#6.24(bstr .cbor EDeviceKey)` raw CBOR bytes including
      * Tag 24 `0xD8 0x18`) from an ISO/IEC 18013-5 §8.2.1 `DeviceEngagement` CBOR map.
@@ -224,6 +242,12 @@ object Iso18013BleCentralFramer {
                     skipItem(0)
                     null
                 }
+            }
+        }
+
+        fun expectVersion() {
+            require(readHead(3) == 3 && nextByte() == '1'.code && nextByte() == '.'.code && nextByte() == '0'.code) {
+                "Unsupported DeviceEngagement version"
             }
         }
 

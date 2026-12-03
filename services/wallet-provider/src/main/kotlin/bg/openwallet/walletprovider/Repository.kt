@@ -40,6 +40,7 @@ interface WalletRepository {
     fun findUnit(unitHandle: String): UnitRecord?
     fun findUnitByCredentialId(credentialId: String): UnitRecord?
     fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord?
+    fun reserveWalletAttestationProof(sessionHash: String, jti: String, expiry: Instant, now: Instant): Boolean = false
     fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = false
     fun consumeUnitSessionChallenge(unitHandle: String, id: String, now: Instant): UnitSessionChallenge? = null
     fun rotateUnitSession(
@@ -195,6 +196,14 @@ class InMemoryWalletRepository internal constructor(
             Encoding.constantTimeEqual(candidate.sessionTokenHash.toByteArray(), sessionTokenHash.toByteArray())
         }
     }
+    private val walletAttestationProofs = mutableMapOf<Pair<String, String>, Instant>()
+
+    override fun reserveWalletAttestationProof(sessionHash: String, jti: String, expiry: Instant, now: Instant): Boolean =
+        synchronized(this) {
+            walletAttestationProofs.values.removeIf { it <= now }
+            walletAttestationProofs.putIfAbsent(sessionHash to jti, expiry) == null
+        }
+
     override fun commitActivation(
         attemptId: String,
         requestDigest: String,
@@ -362,6 +371,9 @@ class InMemoryWalletRepository internal constructor(
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val currentUnit = units[preparation.unit.unitHandle] ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        if (currentUnit.sessionHandle != preparation.unit.sessionHandle || !currentUnit.state.occupiesUnitSlot()) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
         val requestedKeys = preparation.targetKeys.map(DeviceKey::publicKey)
         if (requestedKeys.any(currentUnit::isWalletPopKey)) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         val otherUnitKeys = units.values.filter { it.unitHandle != currentUnit.unitHandle }
@@ -733,6 +745,23 @@ class JdbcWalletRepository internal constructor(
         queryOne(it, "SELECT * FROM wp_unit WHERE session_token_hash = ?", sessionTokenHash, mapper = ::unit)
     }
 
+    override fun reserveWalletAttestationProof(sessionHash: String, jti: String, expiry: Instant, now: Instant): Boolean =
+        connection().use { connection ->
+            connection.prepareStatement("DELETE FROM wp_attestation_request_proof WHERE expires_at <= ?").use {
+                it.setTimestamp(1, Timestamp.from(now))
+                it.executeUpdate()
+            }
+            connection.prepareStatement(
+                """INSERT INTO wp_attestation_request_proof(session_hash,jti,expires_at) VALUES (?,?,?)
+                   ON CONFLICT (session_hash,jti) DO NOTHING""",
+            ).use {
+                it.setString(1, sessionHash)
+                it.setString(2, jti)
+                it.setTimestamp(3, Timestamp.from(expiry))
+                it.executeUpdate() == 1
+            }
+        }
+
     override fun commitActivation(
         attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int,
         now: () -> Instant,
@@ -1055,8 +1084,11 @@ class JdbcWalletRepository internal constructor(
             }
             lifecycleStore?.lockAndRequireIssuanceEligible(connection, preparation.unit.unitHandle)
             val currentUnit = queryOne(
-                connection, "SELECT * FROM wp_unit WHERE unit_handle=?", preparation.unit.unitHandle, mapper = ::unit,
+                connection, "SELECT * FROM wp_unit WHERE unit_handle=? FOR UPDATE", preparation.unit.unitHandle, mapper = ::unit,
             ) ?: throw WalletProviderException("WUA_BINDING_FAILED")
+            if (currentUnit.sessionHandle != preparation.unit.sessionHandle || !currentUnit.state.occupiesUnitSlot()) {
+                throw WalletProviderException("WUA_BINDING_FAILED")
+            }
             if (preparation.targetKeys.any { currentUnit.isWalletPopKey(it.publicKey) }) {
                 throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             }
@@ -1091,6 +1123,7 @@ class JdbcWalletRepository internal constructor(
             }
             lifecycleStore?.registerIssued(connection, preparation.unit.unitHandle, commit.result.wia, commit.result.ka)
             issuanceCommitHook()
+            if (Thread.currentThread().isInterrupted) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
             connection.commit()
             commit.result
         } catch (error: Exception) {

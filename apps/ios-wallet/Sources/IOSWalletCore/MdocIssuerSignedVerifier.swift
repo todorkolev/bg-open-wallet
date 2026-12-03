@@ -8,6 +8,7 @@ public struct VerifiedIssuerSigned: Equatable, Sendable {
     public let elements: [String: Set<String>]
     public let statusIndex: Int64?
     public let statusURI: String?
+    public let issuerSigningKeySPKI: Data
 }
 
 /// Holder-side admission check for issued mdoc credentials. Before a credential is stored the
@@ -38,7 +39,7 @@ public enum MdocIssuerSignedVerifier {
         var top = MdocCBORCursor(issuerSigned)
         let fields = try top.readStringMap()
         try requireContract(Set(fields.keys) == ["nameSpaces", "issuerAuth"], "IssuerSigned must contain exactly nameSpaces and issuerAuth")
-        let msoBytes = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
+        let (msoBytes, issuerSigningKeySPKI) = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
 
         var msoCursor = MdocCBORCursor(msoBytes)
         let mso = try msoCursor.readStringMap()
@@ -118,11 +119,11 @@ public enum MdocIssuerSignedVerifier {
         }
         return VerifiedIssuerSigned(
             docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
-            statusIndex: statusIndex, statusURI: statusURI
+            statusIndex: statusIndex, statusURI: statusURI, issuerSigningKeySPKI: issuerSigningKeySPKI
         )
     }
 
-    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> Data {
+    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> (Data, Data) {
         var cursor = MdocCBORCursor(issuerAuth)
         try cursor.skipOptionalTag(18)
         try requireContract(try cursor.readHead(major: 4) == 4, "IssuerAuth COSE_Sign1 must be a 4-element array")
@@ -139,7 +140,8 @@ public enum MdocIssuerSignedVerifier {
         var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
         let unprotectedMap = try unprotectedCursor.readIntMap()
         let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(unprotectedMap[33] ?? protectedMap[33]))
-        let signer = try WalletECDSA.publicKey(fromSPKI: try documentSignerSPKI(chain, roots: roots, now: now))
+        let signerSPKI = try documentSignerSPKI(chain, roots: roots, now: now)
+        let signer = try WalletECDSA.publicKey(fromSPKI: signerSPKI)
         let sigStructure = CborEncoding.array(
             CborEncoding.text("Signature1"), CborEncoding.bytes(protectedHeader),
             CborEncoding.bytes(Data()), CborEncoding.bytes(payload)
@@ -151,7 +153,7 @@ public enum MdocIssuerSignedVerifier {
         var outer = MdocCBORCursor(payload)
         let mso = try outer.readTag24Bytes()
         try outer.requireEnd()
-        return mso
+        return (mso, signerSPKI)
     }
 
     /// Validates an issuer signing chain (trailing root copy tolerated) against each trusted IACA root.

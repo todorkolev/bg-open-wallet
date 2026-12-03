@@ -82,6 +82,15 @@ val productionRunId = providers.gradleProperty("bgowLiveRunId").orElse(providers
 val productionReleaseSpki = providers.gradleProperty("bgowLiveReleaseKeySpki")
     .orElse(providers.environmentVariable("BGOW_LIVE_RELEASE_KEY_SPKI")).orElse("")
 
+fun issuerMaterial(property: String, environment: String) =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orElse("").map { value ->
+        require(value.matches(Regex("[A-Za-z0-9+/=,]*"))) { "$property must contain base64 DER." }
+        value
+    }
+
+val pidActivationReceiptSpki = issuerMaterial("bgowPidActivationReceiptSpki", "BGOW_PID_ACTIVATION_RECEIPT_SPKI")
+val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
+
 android {
     namespace = "bg.openwallet.wallet"
     compileSdk = 37
@@ -92,6 +101,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "PID_ACTIVATION_RECEIPT_SPKI", "\"${pidActivationReceiptSpki.get()}\"")
+        buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")
     }
 
     flavorDimensions += "environment"

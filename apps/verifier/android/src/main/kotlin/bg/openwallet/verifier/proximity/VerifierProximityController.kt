@@ -119,6 +119,10 @@ internal class VerifierEphemeralMdocSession private constructor(
             eDeviceKeyBytes: ByteArray,
             handoverCbor: ByteArray? = null,
         ): VerifierEphemeralMdocSession {
+            Iso18013BleCentralFramer.requireDeviceEngagementVersion(deviceEngagementCbor)
+            require(Iso18013BleCentralFramer.extractEDeviceKeyBytes(deviceEngagementCbor).contentEquals(eDeviceKeyBytes)) {
+                "Device key does not match DeviceEngagement"
+            }
             val walletPublicKey = decodeTag24CoseP256Key(eDeviceKeyBytes)
             val readerKeyPair: KeyPair = KeyPairGenerator.getInstance("EC").run {
                 initialize(ECGenParameterSpec("secp256r1"))

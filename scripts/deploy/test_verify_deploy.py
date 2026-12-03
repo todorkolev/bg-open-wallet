@@ -666,6 +666,9 @@ import {{
         self.assertEqual(run("range(0, 1.5)", "terraform_data.counted[each.value]"), [])
         self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.value]"), [])
         self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.key]"), [])
+        for valid_call in ('range("2")', 'range(0, 2, "1")', "range(0, 2, 1 + 1)", "range(2, 0, -(1 + 1))"):
+            with self.subTest(valid_call=valid_call):
+                self.assertEqual(run(valid_call, "terraform_data.counted[each.value]"), [])
         # range(0, 1.5) still produces numbers, so keying a map/for_each resource fails.
         keyed_failures = run("range(0, 1.5)", "aws_s3_bucket.keyed[each.value]")
         self.assertEqual(len(keyed_failures), 1, keyed_failures)
@@ -673,7 +676,10 @@ import {{
 
         # Invalid range(...) calls (zero step, wrong-sign step, empty args) are collection errors
         # unconditionally regardless of whether each.key or each.value is referenced.
-        for bad_call in ("range(0, 2, 0)", "toset(range(0, 2, 0))", "range(0, 2, -1)", "range()"):
+        for bad_call in (
+            "range(0, 2, 0)", "toset(range(0, 2, 0))", "range(0, 2, -1)", "range()",
+            "range(0, 2, (1-1))", "toset(range(0, 2, 2 - 2))", 'range("two")',
+        ):
             for target in ("terraform_data.counted[each.key]", "terraform_data.counted[each.value]"):
                 with self.subTest(bad_call=bad_call, target=target):
                     failures = run(bad_call, target)
@@ -719,6 +725,35 @@ import {{
         self.assertNotEqual(no_create_grant[k8s_main], tf_files[k8s_main])
         failures = infrastructure_failures(no_create_grant, TERRAFORM)
         self.assertTrue(any("kms:CreateGrant" in f for f in failures), failures)
+
+    def test_root_cloudhsm_cluster_requires_fips(self):
+        files = {path: path.read_text(encoding="utf-8") for path in TERRAFORM.rglob("*.tf")}
+        path = TERRAFORM / "extra.tf"
+        files[path] = 'resource "aws_cloudhsm_v2_cluster" "extra" { mode = "FIPS" }\n'
+        self.assertEqual(infrastructure_failures(files, TERRAFORM), [])
+        files[path] = files[path].replace('"FIPS"', '"NON_FIPS"')
+        self.assertTrue(any('mode = "FIPS"' in f for f in infrastructure_failures(files, TERRAFORM)))
+
+    def test_pod_resource_controller_attachment_must_be_unconditional(self):
+        files = {path: path.read_text(encoding="utf-8") for path in TERRAFORM.rglob("*.tf")}
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        baseline = files[path]
+        opening = 'resource "aws_iam_role_policy_attachment" "pod_resource_controller" {'
+        for attribute in ("count = 0", "for_each = {}"):
+            with self.subTest(attribute=attribute):
+                files[path] = baseline.replace(opening, f"{opening}\n  {attribute}", 1)
+                self.assertNotEqual(files[path], baseline)
+                self.assertTrue(any("AmazonEKSVPCResourceController" in f for f in infrastructure_failures(files, TERRAFORM)))
+
+    def test_every_node_ebs_grant_needs_aws_resource_condition(self):
+        files = {path: path.read_text(encoding="utf-8") for path in TERRAFORM.rglob("*.tf")}
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        baseline = files[path]
+        for action in ("kms:CreateGrant", "kms:Create*", "kms:*", "KMS:CREAT?GRANT"):
+            with self.subTest(action=action):
+                files[path] = baseline.replace('"kms:DescribeKey"\n', f'"kms:DescribeKey",\n          "{action}"\n', 1)
+                self.assertNotEqual(files[path], baseline)
+                self.assertTrue(any("kms:CreateGrant" in f for f in infrastructure_failures(files, TERRAFORM)))
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
@@ -801,7 +836,10 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                     "serviceName": headless_name,
                     "volumeClaimTemplates": [{"metadata": {"name": name}} for name in vct_names],
                     "template": {
-                        "metadata": {"annotations": pod_annotations},
+                        "metadata": {
+                            "annotations": pod_annotations,
+                            "labels": {"app.kubernetes.io/component": "witness-service"},
+                        },
                         "spec": {
                             "initContainers": [
                                 {"name": "hsm-client-stage", "args": init_args or ['cp -RP "$entry" /staging/']},
@@ -1957,7 +1995,10 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                         "serviceName": "bgow-rp-registry-headless",
                         "volumeClaimTemplates": [{"metadata": {"name": "data"}}],
                         "template": {
-                            "metadata": {"annotations": {"prometheus.io/scrape": "false"}},
+                            "metadata": {
+                                "annotations": {"prometheus.io/scrape": "false"},
+                                "labels": {"app.kubernetes.io/component": "rp-registry"},
+                            },
                             "spec": {
                                 "containers": [{
                                     "name": "rp-registry",
@@ -2036,6 +2077,69 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         )
         self.assertTrue(any("must be distinct" in f for f in dup_rendered), dup_rendered)
 
+        mount = "/var/lib/bgow/rp-registry"
+        registry = f"{mount}/registry-state.json"
+        for access, audit in (
+            (f"{mount}/access.json", f"{registry}.commit-intent"),
+            (f"{registry}.lock", f"{mount}/audit.json"),
+            (f"{mount}/.registry-state.json.staging", f"{mount}/audit.json"),
+            (f"{registry}.commit-intent.lock", f"{mount}/audit.json"),
+            (f"{mount}/.registry-state.json.commit-intent.staging", f"{mount}/audit.json"),
+            (f"{mount}/audit.json.lock", f"{mount}/audit.json"),
+            (f"{mount}/.audit.json.staging", f"{mount}/audit.json"),
+        ):
+            with self.subTest(access=access, audit=audit):
+                variant = deep_merge(production, {"services": {"rp-registry": {"env": {
+                    "BGOW_RPREG_ACCESS_ARTIFACTS_PATH": access,
+                    "BGOW_RPREG_REGISTRY_STATE_PATH": registry,
+                    "BGOW_RPREG_AUDIT_STATE_PATH": audit,
+                }}}})
+                for failures in (render_guard_failures(variant), rp_rendered(access, registry, audit)):
+                    self.assertTrue(any("companion path" in f and "collides" in f for f in failures), failures)
+
+    def test_production_network_policies_must_select_pods_in_the_workload_namespace(self):
+        docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
+        values = self._witness_values(environment="production")
+        self.assertEqual(rendered_deployment_failures(docs, values), [])
+        for name, changes, expected in (
+            ("bgow-default-deny-all", {"namespace": "staging"}, "default-deny NetworkPolicy"),
+            ("bgow-witness-service-netpol", {"namespace": "staging"}, "workload NetworkPolicy"),
+            ("bgow-witness-service-netpol", {"stage": "canary"}, "workload NetworkPolicy"),
+        ):
+            with self.subTest(name=name, changes=changes):
+                variant = copy.deepcopy(docs)
+                policy = next(doc for doc in variant if doc["metadata"]["name"] == name)
+                if "namespace" in changes:
+                    policy["metadata"].update(changes)
+                else:
+                    policy["spec"]["podSelector"]["matchLabels"].update(changes)
+                failures = rendered_deployment_failures(variant, values)
+                self.assertTrue(any(expected in failure for failure in failures), failures)
+
+    def test_statefulset_baseline_pvc_requires_full_writable_mount(self):
+        for mutation in ({"readOnly": True}, {"subPath": "new-state"}, {"subPathExpr": "$(POD_NAME)"}):
+            with self.subTest(mutation=mutation):
+                docs = self._witness_docs(
+                    "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+                    volume_mounts=[{"name": "data", "mountPath": "/var/lib/bgow/witness-service", **mutation}],
+                )
+                failures = rendered_deployment_failures(docs, self._witness_values(environment="production"))
+                self.assertTrue(any("must be writable and use the full volume" in f for f in failures), failures)
+
+    def test_helm_source_rejects_rebinding_dot_for_root_values(self):
+        templates = {path.name: path.read_text(encoding="utf-8") for path in (CHART / "templates").iterdir()}
+        self.assertEqual(helm_template_source_failures(templates), [])
+        for template, original, replacement in (
+            ("_helpers.tpl", "($.Values.global.hsm | default dict).provider", "(.Values.global.hsm | default dict).provider"),
+            ("_podtemplate.tpl", "{{- with $svc.extraEnv }}", "{{- with $svc.extraEnv }}{{ .Values.global.hsm }}"),
+            ("networkpolicy.yaml", "$.Values.global.networkPolicy.dnsNamespace", ".Values.global.networkPolicy.dnsNamespace"),
+        ):
+            with self.subTest(template=template):
+                variant = {**templates, template: templates[template].replace(original, replacement, 1)}
+                self.assertNotEqual(variant, templates)
+                failures = helm_template_source_failures(variant)
+                self.assertTrue(any(f"{template} uses root .Values in a range/with body" in f for f in failures), failures)
+
     def test_production_cloudhsm_witness_requires_hsm_access_and_security_group_policy(self):
         production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
         # Setting services.witness-service.hsmAccess=False on enabled production CloudHSM witness fails pre-render.
@@ -2060,6 +2164,45 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         )
         valid_vals = self._witness_values(environment="production", hsm_provider="cloudhsm", hsm_access=True)
         self.assertEqual(rendered_deployment_failures(valid_docs, valid_vals), [])
+
+        for mutation in ("namespace", "extra-label", "wrong-group"):
+            with self.subTest(mutation=mutation):
+                variant = copy.deepcopy(valid_docs)
+                policy = next(doc for doc in variant if doc["kind"] == "SecurityGroupPolicy")
+                if mutation == "namespace":
+                    policy["metadata"]["namespace"] = "staging"
+                elif mutation == "extra-label":
+                    policy["spec"]["podSelector"]["matchLabels"]["stage"] = "canary"
+                else:
+                    policy["spec"]["securityGroups"]["groupIds"] = ["sg-abcdef00"]
+                failures = rendered_deployment_failures(variant, valid_vals)
+                self.assertTrue(any("matching SecurityGroupPolicy" in f for f in failures), failures)
+
+    def test_ebs_csi_dns_considers_driver_and_unmodeled_selectors(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(cidr) for cidr in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+        for labels in (
+            {"app.kubernetes.io/name": "aws-ebs-csi-driver"},
+            {"app.kubernetes.io/component": "csi-driver"},
+            {"stage": "canary"},
+        ):
+            with self.subTest(labels=labels):
+                policy = {
+                    "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+                    "metadata": {"namespace": "kube-system", "name": "other-dns-egress"},
+                    "spec": {
+                        "podSelector": {"matchLabels": labels}, "policyTypes": ["Egress"],
+                        "egress": [{
+                            "to": [{"podSelector": {"matchLabels": {"app": "rogue-dns"}}}],
+                            "ports": [{"protocol": "UDP", "port": 53}],
+                        }],
+                    },
+                }
+                failures = platform_policy_failures(documents + [policy], values, subnets, control_plane, resolver)
+                self.assertTrue(any("EBS CSI ebs-csi-controller DNS port-53 egress permits non-CoreDNS" in f for f in failures), failures)
 
     def test_ebs_csi_dns_egress_rejects_broad_selectors_and_extra_port53_peers(self):
         documents = load_yaml_documents(PLATFORM_POLICIES)
@@ -2140,6 +2283,18 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             production_values=production,
             documents=documents,
         )
+        self.assertEqual(findings.items, [])
+
+    def test_check_platform_policies_accepts_8443_only_ingress_allowlist(self):
+        values = deep_merge(load_yaml(VALUES), {"global": {"networkPolicy": {"ingressAllowedPorts": [8443]}}})
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        for doc in documents:
+            if doc["metadata"]["name"] == "ingress-nginx-controller":
+                for rule in doc["spec"]["egress"]:
+                    if {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}} in rule["to"]:
+                        rule["ports"] = [{"protocol": "TCP", "port": 8443}]
+        findings = Findings()
+        check_platform_policies(findings, values, documents=documents)
         self.assertEqual(findings.items, [])
 
 

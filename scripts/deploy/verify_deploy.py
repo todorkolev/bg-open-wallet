@@ -41,7 +41,8 @@ import tempfile
 import unicodedata
 import unittest
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, DecimalException
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Callable
 
@@ -632,31 +633,79 @@ def _hcl_scalar_kind(
     return None
 
 
-def _hcl_numeric_literal(
+HCL_NUMBER = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+CTY_NUMERIC_STRING = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _hcl_constant_number(
     expression: str,
     local_values: dict[str, str] | None = None,
     seen: set[str] | None = None,
 ) -> Decimal | None:
-    seen = set(seen or ())
-    current = expression.strip()
-    while current:
-        _, blank = blank_hcl(current)
-        pairs = hcl_delimiters(blank)
-        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
-            current = current[1:-1].strip()
-            _, blank = blank_hcl(current)
-            pairs = hcl_delimiters(blank)
-        compact = compact_hcl(current)
-        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
-            if ref[1] in seen or ref[1] not in local_values:
-                return None
-            seen.add(ref[1])
-            current = local_values[ref[1]].strip()
-            continue
-        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", compact):
-            return Decimal(compact)
+    code, blank = blank_hcl(expression.strip())
+    start = len(code) - len(code.lstrip())
+    end = len(code.rstrip())
+    code, blank = code[start:end], blank[start:end]
+    pairs = hcl_delimiters(blank)
+    if blank.startswith("(") and pairs.get(0) == len(blank) - 1:
+        return _hcl_constant_number(code[1:-1], local_values, seen)
+    if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", code)):
+        name = ref[1]
+        if name in local_values and name not in (seen or ()):
+            return _hcl_constant_number(local_values[name], local_values, (seen or set()) | {name})
         return None
-    return None
+    if re.fullmatch(rf"-?{HCL_NUMBER}", code):
+        return Decimal(code)
+    string = hcl_static_string(code)
+    if string is not None and CTY_NUMERIC_STRING.fullmatch(string):
+        return Decimal(string)
+
+    # Skip complete operands so signs in scientific notation and hyphens in
+    # local identifiers aren't mistaken for arithmetic operators.
+    operand = re.compile(rf'local\.{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"')
+    additive = multiplicative = None
+    expect_operand = True
+    i = 0
+    while i < len(code):
+        ch = code[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if expect_operand:
+            if ch == "-":
+                i += 1
+                continue
+            if ch == "(" and i in pairs:
+                i = pairs[i] + 1
+            elif match := operand.match(code, i):
+                i = match.end()
+            else:
+                return None
+        else:
+            if ch in "+-":
+                additive = i
+            elif ch in "*/%":
+                multiplicative = i
+            else:
+                return None
+            i += 1
+        expect_operand = not expect_operand
+    if expect_operand:
+        return None
+    split = additive if additive is not None else multiplicative
+    if split is None:
+        if code.startswith("-"):
+            value = _hcl_constant_number(code[1:], local_values, seen)
+            return -value if value is not None else None
+        return None
+    left = _hcl_constant_number(code[:split], local_values, seen)
+    right = _hcl_constant_number(code[split + 1:], local_values, seen)
+    if left is None or right is None:
+        return None
+    return {
+        "+": Decimal.__add__, "-": Decimal.__sub__, "*": Decimal.__mul__,
+        "/": Decimal.__truediv__, "%": Decimal.__mod__,
+    }[code[split]](left, right)
 
 
 def _range_analysis(
@@ -678,9 +727,13 @@ def _range_analysis(
     parsed: list[Decimal | None] = []
     for item in args:
         kind = _hcl_scalar_kind(item, local_values, variable_types, seen)
-        if kind in {"string", "bool", "null", "collection", "object"}:
-            return ("invalid", "invalid range(...) call: arguments must be numbers")
-        parsed.append(_hcl_numeric_literal(item, local_values, seen))
+        try:
+            number = _hcl_constant_number(item, local_values, seen)
+        except (DecimalException, RecursionError, ValueError):
+            return ("invalid", "invalid range(...) call: cannot evaluate numeric argument")
+        if number is None and kind in {"string", "bool", "null", "collection", "object"}:
+            return ("invalid", "invalid range(...) call: arguments must be numbers or convertible numeric strings")
+        parsed.append(number)
     if len(parsed) == 1:
         start: Decimal | None = Decimal(0)
         limit: Decimal | None = parsed[0]
@@ -690,6 +743,8 @@ def _range_analysis(
         step = (Decimal(1) if limit >= start else Decimal(-1)) if (start is not None and limit is not None) else None
     else:
         start, limit, step = parsed
+        if step is None:
+            return ("invalid", "invalid range(...) call: explicit step cannot be verified")
     if step is not None and step == 0:
         return ("invalid", "invalid range(...) call: step cannot be zero")
     if start is not None and limit is not None and step is not None:
@@ -1408,29 +1463,33 @@ def node_ebs_kms_policy_valid(kms_body: str) -> bool:
     for stmt_expr in statements_raw:
         stmt = hcl_object(stmt_expr)
         if not stmt:
+            return False
+        effect = hcl_static_string(stmt.get("Effect", ""))
+        if effect == "Deny":
             continue
-        if hcl_static_string(stmt.get("Effect", "")) != "Allow":
-            continue
-        if hcl_static_string(stmt.get("Principal", "")) != "*":
-            continue
-        if hcl_static_string(stmt.get("Resource", "")) != "*":
+        if effect != "Allow":
+            return False
+        principal = compact_hcl(stmt.get("Principal", ""))
+        if principal == '{AWS="arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"}':
+            # Account-root delegation is separate from direct grants to the Auto Scaling role.
             continue
         actions = _hcl_action_set(stmt.get("Action", ""))
         if not actions:
-            continue
-        cond = hcl_object(stmt.get("Condition", ""))
-        if not cond:
-            continue
-        arn_eq = hcl_object(cond.get("ArnEquals", ""), arbitrary_keys=True)
-        if not arn_eq or compact_hcl(arn_eq.get("aws:PrincipalArn", "")) != f'"{role}"':
-            continue
-        if required_key_use_actions <= actions:
-            has_key_use = True
-        if "kms:CreateGrant" in actions:
-            bool_cond = hcl_object(cond.get("Bool", ""), arbitrary_keys=True)
-            grant_for_aws = compact_hcl((bool_cond or {}).get("kms:GrantIsForAWSResource", ""))
-            if grant_for_aws in {'"true"', "true"}:
-                has_create_grant = True
+            return False
+        cond = hcl_object(stmt.get("Condition", "")) or {}
+        create_grant = any(fnmatchcase("kms:creategrant", action.lower()) for action in actions)
+        if create_grant:
+            bool_cond = hcl_object(cond.get("Bool", ""), arbitrary_keys=True) or {}
+            if compact_hcl(bool_cond.get("kms:GrantIsForAWSResource", "")) not in {'"true"', "true"}:
+                return False
+        arn_eq = hcl_object(cond.get("ArnEquals", ""), arbitrary_keys=True) or {}
+        if (
+            principal == '"*"'
+            and hcl_static_string(stmt.get("Resource", "")) == "*"
+            and compact_hcl(arn_eq.get("aws:PrincipalArn", "")) == f'"{role}"'
+        ):
+            has_key_use |= required_key_use_actions <= actions
+            has_create_grant |= "kms:CreateGrant" in actions
     return has_key_use and has_create_grant
 
 
@@ -1504,6 +1563,7 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     require(addon_env.get("ENABLE_POD_ENI") == '"true"' and addon_env.get("POD_SECURITY_GROUP_ENFORCING_MODE") == '"standard"'
             and pod_rc.get("policy_arn") == '"arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"'
             and pod_rc.get("role") == "aws_iam_role.cluster.name"
+            and not {"count", "for_each"} & pod_rc.keys()
             and eks_cluster_attrs.get("role_arn") == "aws_iam_role.cluster.arn",
             "terraform: VPC CNI must attach witness pod security groups while enforcing NetworkPolicies (AmazonEKSVPCResourceController must be attached to the EKS cluster role)")
     transport = dict(hcl_attributes(named_block(
@@ -1524,7 +1584,12 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     ]
     hsm_cluster_map = dict(hsm_clusters)
     require({"this", "witness"} <= set(hsm_cluster_map)
-            and all(attrs.get("mode") == '"FIPS"' for _, attrs in hsm_clusters),
+            and all(
+                [value for key, value in hcl_attributes(body) if key == "mode"] == ['"FIPS"']
+                for path, source in files.items() if path.suffix == ".tf"
+                for kind, labels, body in hcl_blocks(*blank_hcl(source))
+                if kind == "resource" and labels[:1] == ["aws_cloudhsm_v2_cluster"]
+            ),
             'terraform: every aws_cloudhsm_v2_cluster must enforce mode = "FIPS"')
     require(hsm_call.get("witness_hsm_subnet_ids") == "module.network.witness_hsm_subnet_ids" and
             (hsm_cluster_map.get("witness") or {}).get("subnet_ids") ==
@@ -2755,32 +2820,38 @@ def pod_selectors_overlap(selector_a: dict | None, selector_b: dict | None) -> b
 
 def selector_matches_labels(selector: dict | None, labels: dict[str, str]) -> bool:
     """Return True iff a Kubernetes LabelSelector matches a Pod carrying exactly ``labels``."""
-    if not selector:
+    if selector is None:
         return True
-    if not isinstance(selector, dict):
-        return True
-    for key, value in (selector.get("matchLabels") or {}).items():
-        if labels.get(str(key)) != str(value):
+    if not isinstance(selector, dict) or set(selector) - {"matchLabels", "matchExpressions"}:
+        return False
+    match_labels = selector.get("matchLabels", {})
+    expressions = selector.get("matchExpressions", [])
+    if not isinstance(match_labels, dict) or not isinstance(expressions, list):
+        return False
+    if any(not isinstance(value, str) or labels.get(key) != value for key, value in match_labels.items()):
+        return False
+    for expr in expressions:
+        if not isinstance(expr, dict) or not isinstance(expr.get("key"), str):
             return False
-    for expr in selector.get("matchExpressions") or []:
-        if not isinstance(expr, dict) or "key" not in expr or "operator" not in expr:
-            continue
-        key = str(expr["key"])
-        op = str(expr["operator"])
-        raw_vals = expr.get("values")
-        vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
+        key = expr["key"]
+        op = expr.get("operator")
+        vals = expr.get("values", [])
+        if not isinstance(vals, list) or not all(isinstance(value, str) for value in vals):
+            return False
         if op == "In":
             if key not in labels or labels[key] not in vals:
                 return False
         elif op == "NotIn":
-            if key in labels and labels[key] in vals:
+            if not vals or (key in labels and labels[key] in vals):
                 return False
         elif op == "Exists":
-            if key not in labels:
+            if vals or key not in labels:
                 return False
         elif op == "DoesNotExist":
-            if key in labels:
+            if vals or key in labels:
                 return False
+        else:
+            return False
     return True
 
 
@@ -3102,17 +3173,26 @@ def platform_policy_failures(
         if not found:
             failures.append(f"platform policies: no kube-system policy for the EBS CSI {app}")
             continue
+        # The v1.44.0 base manifests pin these two labels. The upstream Helm
+        # chart also adds component=csi-driver, version and release labels.
+        # Treat those and other optional keys as potential overlaps. The
+        # kube-dns identity is reserved for CoreDNS.
+        driver_labels = {**app_labels, "app.kubernetes.io/name": "aws-ebs-csi-driver"}
+        driver_selector = {
+            "matchLabels": driver_labels,
+            "matchExpressions": [{"key": "k8s-app", "operator": "NotIn", "values": ["kube-dns"]}],
+        }
         app_covering = [
             doc for (ns, _), doc in policies.items()
             if ns == "kube-system"
             and "Egress" in (doc["spec"].get("policyTypes") or [])
-            and selector_subsumes_labels(doc["spec"].get("podSelector"), app_labels)
+            and selector_subsumes_labels(doc["spec"].get("podSelector"), driver_labels)
         ]
         app_overlapping = [
             doc for (ns, _), doc in policies.items()
             if ns == "kube-system"
             and "Egress" in (doc["spec"].get("policyTypes") or [])
-            and _policy_applies_to_workload(doc["spec"].get("podSelector"), app_labels)
+            and pod_selectors_overlap(driver_selector, doc["spec"].get("podSelector"))
         ]
         ebs_dns_required_ports = {
             port
@@ -3409,14 +3489,16 @@ def check_platform_policies(
     mutations.append(("Prometheus without Alertmanager egress", mutated_rules(
         "monitoring", {"app.kubernetes.io/name": "prometheus"}, "egress",
         lambda rule: ("TCP", 9093) not in _ports(rule))))
-    mutations.append(("ingress-nginx drops exposed workload port", mutated_rules(
-        "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}, "egress",
-        lambda rule: ("TCP", 8080) not in _ports(rule))))
     allowed_ingress_ints = {
         int(port)
         for port in (((values.get("global") or {}).get("networkPolicy") or {}).get("ingressAllowedPorts") or [])
         if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
     }
+    if allowed_ingress_ints:
+        exposed_port = min(allowed_ingress_ints)
+        mutations.append(("ingress-nginx drops exposed workload port", mutated_rules(
+            "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"},
+            "egress", lambda rule: ("TCP", exposed_port) not in _ports(rule))))
     ingress_endport_variant = copy.deepcopy(documents)
     ingress_mutated_port: int | None = None
     for doc in ingress_endport_variant:
@@ -3821,6 +3903,28 @@ def _path_is_strict_descendant(path: str, mount_path: str) -> bool:
     if norm_mount == "/":
         return False
     return norm_path.startswith(norm_mount + "/")
+
+
+def _rp_registry_companion_paths(
+    configured: dict[str, str], mount_path: str,
+) -> tuple[set[str], list[str]]:
+    """Mirror the file paths used by RP Registry's LockedStateFile and commit journal."""
+    state_files = [(path, env) for path, env in configured.items() if env != "BGOW_RPREG_ACCESS_ARTIFACTS_PATH"]
+    companions = [(f"{path}.commit-intent", env) for path, env in state_files if env == "BGOW_RPREG_REGISTRY_STATE_PATH"]
+    for path, env in state_files + companions:
+        directory, filename = posixpath.split(path)
+        companions.extend(((f"{path}.lock", env), (posixpath.join(directory, f".{filename}.staging"), env)))
+
+    reserved = dict(configured)
+    failures = []
+    for path, env in companions:
+        if not _path_is_strict_descendant(path, mount_path):
+            failures.append(f"rp-registry: companion path {path!r} for {env} must be inside persistence.mountPath {mount_path!r}")
+        for existing, owner in reserved.items():
+            if _paths_overlap(path, existing):
+                failures.append(f"rp-registry: companion path {path!r} for {env} collides with {existing!r} for {owner}")
+        reserved[path] = env
+    return {path for path, _ in companions}, failures
 
 
 def _has_k8s_env_expansion(path: str) -> bool:
@@ -4299,6 +4403,10 @@ def render_guard_failures(values: dict) -> list[str]:
                                     )
                                 normalized_persistent[norm_val] = req_env
                             protected_paths.append(norm_val)
+            if name == "rp-registry" and mount_valid:
+                companions, companion_failures = _rp_registry_companion_paths(normalized_persistent, mount_path)
+                protected_paths.extend(sorted(companions))
+                failures.extend(companion_failures)
             non_pvc_mounts: list[tuple[str, Any]] = [("tmp", "/tmp")]
             if (g.get("spire") or {}).get("enabled"):
                 non_pvc_mounts.append(("spire-agent-socket", (g.get("spire") or {}).get("socketDir")))
@@ -4433,7 +4541,38 @@ def _non_string_map_entries(mapping: Any) -> list[tuple[Any, Any]]:
     return [(k, v) for k, v in mapping.items() if not (isinstance(k, str) and isinstance(v, str))]
 
 
-def rendered_deployment_failures(documents: list[dict], values: dict, *, release: str = HELM_RELEASE) -> list[str]:
+def _effective_namespace(document: dict, release_namespace: str) -> str:
+    return (document.get("metadata") or {}).get("namespace") or release_namespace
+
+
+def _rendered_policy_selects(policy: dict, workload: dict, release_namespace: str) -> bool:
+    selector = (policy.get("spec") or {}).get("podSelector")
+    template = (workload.get("spec") or {}).get("template") or {}
+    labels = (template.get("metadata") or {}).get("labels") or {}
+    return (
+        _effective_namespace(policy, release_namespace) == _effective_namespace(workload, release_namespace)
+        and isinstance(selector, dict)
+        and not _is_empty_selector(selector)
+        and selector_matches_labels(selector, labels)
+    )
+
+
+def witness_security_group_policy_matches(
+    policy: dict, witness: dict, expected_group: str, release_namespace: str,
+) -> bool:
+    spec = policy.get("spec") or {}
+    return (
+        isinstance(expected_group, str)
+        and re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", expected_group) is not None
+        and (spec.get("securityGroups") or {}).get("groupIds") == [expected_group]
+        and spec.get("podSelector") == witness["spec"].get("selector")
+        and _rendered_policy_selects(policy, witness, release_namespace)
+    )
+
+
+def rendered_deployment_failures(
+    documents: list[dict], values: dict, *, release: str = HELM_RELEASE, namespace: str = NAMESPACE,
+) -> list[str]:
     failures = []
     prefix = helm_fullname_prefix(values, release)
     g = values.get("global") or {}
@@ -4454,9 +4593,9 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
         if not isinstance(name, str) or not name:
             failures.append(f"{doc.get('kind')}: metadata.name must be a non-empty string (got {name!r})")
             continue
-        namespace = meta.get("namespace")
-        if namespace is not None and not isinstance(namespace, str):
-            failures.append(f"{name}: metadata.namespace must be a string (got {namespace!r})")
+        metadata_namespace = meta.get("namespace")
+        if metadata_namespace is not None and not isinstance(metadata_namespace, str):
+            failures.append(f"{name}: metadata.namespace must be a string (got {metadata_namespace!r})")
         for field_name, mapping in (
             ("metadata.labels", meta.get("labels")),
             ("metadata.annotations", meta.get("annotations")),
@@ -4529,6 +4668,8 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
                         f"{component}: StatefulSet primary container {component!r} PVC mount 'data' must mount at "
                         f"{expected_mount_path!r} (got {[m.get('mountPath') for m in data_mounts]!r})"
                     )
+                if any(m.get("readOnly") is True or m.get("subPath") or m.get("subPathExpr") for m in data_mounts):
+                    failures.append(f"{component}: baseline PVC mount 'data' must be writable and use the full volume (no subPath or subPathExpr)")
         if doc["kind"] in {"Deployment", "StatefulSet"}:
             for field_name, mapping in (
                 ("spec.selector.matchLabels", (doc["spec"].get("selector") or {}).get("matchLabels")),
@@ -4580,10 +4721,11 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
 
     workloads = rendered_workloads(documents)
     templates = rendered_workload_templates(documents)
-    workload_kinds = {
-        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["kind"]
+    workload_docs = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc
         for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}
     }
+    workload_kinds = {component: doc["kind"] for component, doc in workload_docs.items()}
     workload_vct_names = {
         doc["metadata"]["labels"]["app.kubernetes.io/component"]: {
             (vct.get("metadata") or {}).get("name")
@@ -4598,15 +4740,20 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
             failures.append("global.networkPolicy.enabled must be true in production")
         if netpol.get("defaultDenyAll") is not True:
             failures.append("global.networkPolicy.defaultDenyAll must be true in production")
-        has_default_deny = any(
-            isinstance(doc.get("spec"), dict)
+        workload_namespaces = {namespace} | {
+            _effective_namespace(doc, namespace)
+            for name, doc in workload_docs.items() if (values["services"].get(name) or {}).get("enabled")
+        }
+        default_deny_namespaces = {
+            _effective_namespace(doc, namespace)
+            for doc in netpol_docs
+            if isinstance(doc.get("spec"), dict)
             and doc["spec"].get("podSelector") == {}
             and set(doc["spec"].get("policyTypes") or []) == {"Ingress", "Egress"}
             and not doc["spec"].get("ingress")
             and not doc["spec"].get("egress")
-            for doc in netpol_docs
-        )
-        if not has_default_deny:
+        }
+        if workload_namespaces - default_deny_namespaces:
             failures.append("production manifests must include a namespace-wide default-deny NetworkPolicy (Ingress + Egress)")
         hsm = g.get("hsm") or {}
         witness_cfg = (values.get("services") or {}).get("witness-service") or {}
@@ -4614,27 +4761,10 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
             if witness_cfg.get("hsmAccess") is not True:
                 failures.append("witness-service: hsmAccess must be true in production when global.hsm.provider is cloudhsm")
             expected_sg = (hsm.get("witness") or {}).get("podSecurityGroupId") or ""
-            witness_sts = next(
-                (doc for doc in documents if doc.get("kind") == "StatefulSet"
-                 and ((doc.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/component") == "witness-service"),
-                None,
-            )
-            witness_selector = ((witness_sts or {}).get("spec") or {}).get("selector")
-            sgps = [doc for doc in documents if doc.get("kind") == "SecurityGroupPolicy"]
-            has_valid_sgp = any(
-                isinstance(sgp.get("spec"), dict)
-                and (
-                    (witness_selector is not None and sgp["spec"].get("podSelector") == witness_selector)
-                    or ((sgp["spec"].get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/component") == "witness-service"
-                )
-                and isinstance((sgp["spec"].get("securityGroups") or {}).get("groupIds"), list)
-                and bool((sgp["spec"].get("securityGroups") or {}).get("groupIds"))
-                and all(
-                    isinstance(gid, str) and re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", gid)
-                    for gid in sgp["spec"]["securityGroups"]["groupIds"]
-                )
-                and (not expected_sg or sgp["spec"]["securityGroups"]["groupIds"] == [expected_sg])
-                for sgp in sgps
+            witness_sts = workload_docs.get("witness-service")
+            has_valid_sgp = witness_sts is not None and witness_sts["kind"] == "StatefulSet" and any(
+                witness_security_group_policy_matches(sgp, witness_sts, expected_sg, namespace)
+                for sgp in documents if sgp.get("kind") == "SecurityGroupPolicy"
             )
             if not has_valid_sgp:
                 failures.append("witness-service: production CloudHSM witness requires a matching SecurityGroupPolicy")
@@ -4644,12 +4774,12 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
         if not config.get("enabled"):
             continue
         if production:
-            has_workload_netpol = any(
+            workload = workload_docs.get(name)
+            has_workload_netpol = workload is not None and any(
                 isinstance(doc.get("spec"), dict)
                 and ((doc.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/component") == name
                 and set(doc["spec"].get("policyTypes") or []) == {"Ingress", "Egress"}
-                and isinstance(doc["spec"].get("podSelector"), dict)
-                and not _is_empty_selector(doc["spec"].get("podSelector"))
+                and _rendered_policy_selects(doc, workload, namespace)
                 for doc in netpol_docs
             )
             if not has_workload_netpol:
@@ -4763,6 +4893,10 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
                                     f"{name}: persistent path envs {prev_env} and {req_env} must be distinct (both resolve to {norm_val!r})"
                                 )
                             normalized_persistent[norm_val] = req_env
+                if name == "rp-registry" and mount_valid:
+                    companions, companion_failures = _rp_registry_companion_paths(normalized_persistent, effective_mount)
+                    archive_paths.update(companions)
+                    failures.extend(companion_failures)
                 for mount in primary_mounts:
                     vol_name = mount.get("name")
                     mount_path = mount.get("mountPath")
@@ -4915,6 +5049,29 @@ def helm_block(source: str, header: str, *, containing: str = "") -> str:
     return bodies[0] if len(bodies) == 1 else ""
 
 
+def _helm_root_values_scope_failures(templates: dict[str, str]) -> list[str]:
+    failures = []
+    for name, source in templates.items():
+        scopes: list[str] = []
+        for match in HELM_ACTION.finditer(source):
+            action = re.sub(r'"(?:\\.|[^"\\])*"|`[^`]*`', '""', match[1])
+            command = action.split(maxsplit=1)[0]
+            if command == "end":
+                scopes.pop()
+                continue
+            if command == "else" and scopes:
+                # The else branch runs with the enclosing dot. An else-if only
+                # changes the condition, while an else-with sets dot again.
+                scopes[-1] = "else"
+            if {"range", "with"} & set(scopes) and re.search(r"(?<![\w.$])\.(?:root\.)?Values\b", action):
+                failures.append(f"Helm source: {name} uses root .Values in a range/with body: {match[1]}")
+            if command in {"define", "block", "if", "range", "with"}:
+                scopes.append(command)
+            if command == "else" and action.split()[1:2] == ["with"]:
+                scopes[-1] = "with"
+    return failures
+
+
 def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     """Verify that the security-sensitive template branches actually implement the values guards."""
     source = {name: HELM_COMMENT.sub("", text) for name, text in templates.items()}
@@ -4952,6 +5109,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     listener_helper = helm_block(helpers, 'define "bg-open-wallet.validateListenerEnv"')
     persistent_helper = helm_block(helpers, 'define "bg-open-wallet.validatePersistentPath"')
     persistent_names_helper = helm_block(helpers, 'define "bg-open-wallet.persistentPathEnvNames"')
+    rp_companions = helm_block(helpers, 'define "bg-open-wallet.rpRegistryCompanionPaths"')
     non_pvc_mount_helper = helm_block(helpers, 'define "bg-open-wallet.validateNonPvcMount"')
     upstream = helm_block(helpers, 'define "bg-open-wallet.validateUpstream"')
     inline_env = helm_block(pod, "range $name, $value := ($svc.env | default dict)")
@@ -5081,6 +5239,10 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and 'must be distinct (both resolve to' in service_loop
             and 'include "bg-open-wallet.validateNonPvcMount"' in service_loop
             and 'include "bg-open-wallet.validateNonPvcMount"' in pod
+            and 'include "bg-open-wallet.rpRegistryCompanionPaths"' in service_loop
+            and all(suffix in rp_companions for suffix in (".commit-intent", ".lock", ".staging"))
+            and 'include "bg-open-wallet.validatePersistentPath"' in rp_companions
+            and 'include "bg-open-wallet.pathsOverlap"' in rp_companions
             and service_loop.count('include "bg-open-wallet.validatePersistentPath"') >= 2
             and 'include "bg-open-wallet.validatePersistentPath"' in inline_env
             and 'include "bg-open-wallet.validatePersistentPath"' in extra_env
@@ -5157,7 +5319,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and "(lt $excSize $extSize)" in ext_https_egress
         ),
     }
-    return [f"Helm source: {name}" for name, valid in checks.items() if not valid]
+    return _helm_root_values_scope_failures(source) + [f"Helm source: {name}" for name, valid in checks.items() if not valid]
 
 
 def check_helm_template_sources(findings: Findings) -> None:
@@ -5443,6 +5605,12 @@ def check_render_guards(
         ("rp-registry duplicate normalized state paths rejected",
          mutated(["services", "rp-registry", "env", "BGOW_RPREG_AUDIT_STATE_PATH"], "/var/lib/bgow/rp-registry/./registry-state.json"),
          "must be distinct"),
+        ("rp-registry audit cannot overwrite the commit journal",
+         mutated(["services", "rp-registry", "env", "BGOW_RPREG_AUDIT_STATE_PATH"], "/var/lib/bgow/rp-registry/registry-state.json.commit-intent"),
+         "companion path"),
+        ("rp-registry access artifacts cannot collide with journal staging",
+         mutated(["services", "rp-registry", "env", "BGOW_RPREG_ACCESS_ARTIFACTS_PATH"], "/var/lib/bgow/rp-registry/.registry-state.json.commit-intent.staging"),
+         "companion path"),
         ("production CloudHSM witness with hsmAccess=false rejected",
          mutated(["services", "witness-service", "hsmAccess"], False),
          "hsmAccess"),
@@ -5612,8 +5780,9 @@ def check_render_guards(
                             and doc["metadata"]["name"].endswith("-witness-service")), None)
             findings.check(
                 len(groups) == 1 and witness is not None
-                and groups[0]["spec"]["podSelector"] == witness["spec"]["selector"]
-                and groups[0]["spec"]["securityGroups"]["groupIds"] == [production["global"]["hsm"]["witness"]["podSecurityGroupId"]],
+                and witness_security_group_policy_matches(
+                    groups[0], witness, production["global"]["hsm"]["witness"]["podSecurityGroupId"], NAMESPACE,
+                ),
                 "helm template: witness StatefulSet must select exactly the pods of the dedicated SecurityGroupPolicy",
             )
             for doc in documents:

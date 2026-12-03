@@ -99,10 +99,15 @@ struct BGOpenWalletApp: App {
     private func beginCredentialAuthorization(_ kind: CredentialKind) {
         guard let model, model.state.mode == .live else { return }
         Task { @MainActor in
-            guard let url = await model.perform(.issuance, { gateway in
+            let result: URL?? = await model.perform(.issuance) { gateway -> URL? in
                 guard let live = gateway as? LiveWalletHTTPGateway else { throw WalletIssue.liveUnavailable }
+                if kind == .pid, try await live.hasPendingPIDActivation() {
+                    _ = try await live.beginPID(.standard)
+                    return nil
+                }
                 return try await live.beginCredentialAuthorization(kind)
-            }) else { return }
+            }
+            guard let url = result ?? nil else { return }
             guard url.scheme == "https", url.host() != nil, url.user() == nil, url.fragment() == nil,
                   await UIApplication.shared.open(url) else {
                 model.reportIssue(LiveWalletError.authorizationRequired)
@@ -172,7 +177,11 @@ struct BGOpenWalletApp: App {
                 credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
                 pidBatchPool: pidPool,
                 issuerTrustRoots: issuerRoots,
-                eaaIssuerTrustRoots: eaaIssuerRoots
+                eaaIssuerTrustRoots: eaaIssuerRoots,
+                pidActivationReceiptKey: info("BGOWPIDActivationReceiptSPKI")
+                    .flatMap { Data(base64Encoded: $0) }
+                    .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) },
+                pidSdJwtTrustRoots: derRoots(infoKey: "BGOWPIDSDJWTIssuerRootsDERBase64")
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live

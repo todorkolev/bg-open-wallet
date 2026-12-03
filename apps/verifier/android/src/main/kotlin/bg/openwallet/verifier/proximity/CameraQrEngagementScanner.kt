@@ -70,6 +70,7 @@ object VerifierMdocQrParser {
             throw IllegalArgumentException("Invalid Base64URL in mdoc: QR", error)
         }
         require(cbor.size in 1..MAX_CBOR_BYTES) { "DeviceEngagement CBOR size out of bounds" }
+        Iso18013BleCentralFramer.requireDeviceEngagementVersion(cbor)
         val uuid = Iso18013BleCentralFramer.extractBleServiceUuid(cbor)
         val eDeviceKeyBytes = Iso18013BleCentralFramer.extractEDeviceKeyBytes(cbor)
         return ScannedMdocQrEngagement(

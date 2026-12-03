@@ -33,6 +33,7 @@ class ReaderRequestSigner private constructor(
         sessionTranscript: ByteArray,
         profile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION,
     ): ByteArray {
+        require(profile == AgeCheckProfile.AGE_VERIFICATION) { "Unsupported age-check docType" }
         require(sessionTranscript.isNotEmpty()) { "SessionTranscript is required for ReaderAuth" }
         val items = MdocReaderRequestBuilder.itemsRequestBytes(
             profile.docType,

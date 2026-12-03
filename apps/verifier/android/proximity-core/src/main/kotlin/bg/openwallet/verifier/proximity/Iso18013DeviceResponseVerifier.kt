@@ -127,7 +127,7 @@ object Iso18013DeviceResponseVerifier {
         statusExemptIacaRoots: List<X509Certificate> = emptyList(),
         expectedDocType: String = DisclosureMinimizer.AGE_DOCUMENT_TYPE,
     ): VerifiedAgeDeviceResponse {
-        require(expectedDocType in DisclosureMinimizer.AGE_PRESENTABLE_DOCUMENT_TYPES) { "Unsupported age-check docType" }
+        require(expectedDocType == DisclosureMinimizer.AGE_DOCUMENT_TYPE) { "Unsupported age-check docType" }
         if (trustedIacaRoots.isEmpty()) throw IacaTrustUnconfigured()
         require(deviceResponseCbor.isNotEmpty() && deviceResponseCbor.size <= MAX_DEVICE_RESPONSE_BYTES) {
             "DeviceResponse size out of bounds"

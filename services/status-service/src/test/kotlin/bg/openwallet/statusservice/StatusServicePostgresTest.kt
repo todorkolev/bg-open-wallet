@@ -664,7 +664,10 @@ private fun pidRestartRolloverAndPostTeardownProof(
             insertRestartedPidList(sdJwtList2, StatusListType.PID_SD_JWT_VC)
 
             clock.advanceSeconds(900)
-            val scheduledHeartbeat = config.heartbeat(restartedChain, restartedInputs, restartedSeal)
+            val scheduledHeartbeat = config.heartbeat(
+                restartedChain, restartedInputs, restartedSeal, restartedFinal,
+                config.walletStatusLists(restartedInputs, restartedDb, restartedSeal),
+            )
             scheduledHeartbeat.observeDue()
             check(restartedChain.current().sequence == 1L)
             val head1 = fetchAndVerifyHead()
@@ -825,7 +828,7 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     }
 
     // --- R16 #8: Immediate PID revocation publication driven by PID decision outbox (NOT waiting 900s) ---
-    clock.advanceSeconds(2) // only 2s after publish; heartbeatDue() is FALSE!
+    clock.advanceMillis(250) // Same whole second as the previous signed publication.
     check(!upgradedChain.heartbeatDue())
     val heartbeatScheduler = StatusHeartbeat(upgradedChain, upgradedPublisher, clock, seal, plannedTeardown)
     // No change yet -> must NOT publish.
@@ -843,7 +846,9 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
                 ).bind("at", clock.instant()).fetch().rowsUpdated(),
             )
     }.single().block()
-    // Next scheduler tick (still 898s before heartbeat!) MUST publish immediately!
+    heartbeatScheduler.observeDue()
+    check(upgradedChain.current().sequence == 1L) { "A changed list in the same whole second must be deferred" }
+    clock.advanceMillis(750)
     heartbeatScheduler.observeDue()
     check(upgradedChain.current().sequence == 2L) {
         "PID revocation + outbox must publish immediately without waiting 900s, got seq=${upgradedChain.current().sequence}"
@@ -863,9 +868,18 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     database.sql("INSERT INTO wp_status_index(kind, list_uri, index_value) VALUES('KA', :u, :i)")
         .bind("u", kaUri).bind("i", kaIdx).fetch().rowsUpdated().block()
 
+    val layoutDirectory = java.nio.file.Files.createTempDirectory("wallet-status-layout")
+    fun writeLayout(lane: String, uri: String, assigned: Int, conflict: Boolean = false) {
+        val bits = java.util.BitSet(STATUS_ENTRY_COUNT)
+        (0 until STATUS_ENTRY_COUNT).filter { conflict || it != assigned }.take(STATUS_DECOY_COUNT).forEach(bits::set)
+        java.nio.file.Files.write(layoutDirectory.resolve(".$lane-${sha256Hex(ascii(uri))}-layout"),
+            bits.toByteArray().copyOf(STATUS_ENTRY_COUNT / 8))
+    }
+    writeLayout("wia", wiaUri, wiaIdx)
+    writeLayout("ka", kaUri, kaIdx)
     val walletLists = WalletStatusListService(
         profileId, runId, issuer, plannedTeardown, allSigners, authority, objectStore,
-        statusDatabase = database, walletDatabase = database, seal = seal,
+        statusDatabase = database, walletDatabase = database, seal = seal, layoutDirectory = layoutDirectory,
     )
     val handler = StatusHttpHandler(
         upgradedChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal,
@@ -901,6 +915,14 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
             check(decodeStatusList(2, sdPayload["status_list"]["lst"].asString())[sdJwtSlot] == StatusCode.INVALID.code)
 
             // Verify WIA and KA GET routes return 200 + valid signed statuslist+jwt and pass VerifiedHttpStatusListReader!
+            val wiaPath = layoutDirectory.resolve(".wia-${sha256Hex(ascii(wiaUri))}-layout")
+            java.nio.file.Files.delete(wiaPath)
+            check(get("/wia/v1/$runId/list-1").statusCode() == 503)
+            java.nio.file.Files.write(wiaPath, byteArrayOf(1))
+            check(get("/wia/v1/$runId/list-1").statusCode() == 503)
+            writeLayout("wia", wiaUri, wiaIdx, conflict = true)
+            check(get("/wia/v1/$runId/list-1").statusCode() == 503)
+            writeLayout("wia", wiaUri, wiaIdx)
             val wiaResp = get("/wia/v1/$runId/list-1")
             val kaResp = get("/ka/v1/$runId/list-1")
             check(wiaResp.statusCode() == 200 && kaResp.statusCode() == 200) {
@@ -911,7 +933,7 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
             check(get("/wia/v1/$runId/list-99").statusCode() == 404)
             check(get("/ka/v1/$runId/list-99").statusCode() == 404)
 
-            val httpReader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { uri ->
+            val httpReader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock, issuer, profileId, runId) { uri ->
                 val resp = get(uri.rawPath)
                 if (resp.statusCode() == 200) resp.body() else null
             }
@@ -920,6 +942,12 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
             check(httpReader.status(StatusListType.WIA_CLIENT_STATUS, wiaRef) == UpstreamState.VALID)
             check(httpReader.status(StatusListType.KA_KEY_STORAGE_STATUS, kaRef) == UpstreamState.VALID)
 
+            val sameSecondWalletService = WalletStatusListService(
+                profileId, runId, issuer, plannedTeardown, allSigners, authority, objectStore,
+                statusDatabase = database, walletDatabase = database, seal = seal, layoutDirectory = layoutDirectory,
+            )
+            check(sameSecondWalletService.publish(StatusListType.WIA_CLIENT_STATUS, wiaUri, "list-1", clock.instant())!!
+                .compact.bytes().contentEquals(wiaResp.body()))
             // Register a PoA association bound to (wiaRef, kaRef); invalidate KA in wallet outbox -> cascade invalidates all 30!
             val poaCreated = clock.instant()
             val assocId = newAssociationId(random)
@@ -936,45 +964,71 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
                    VALUES('cmd-r16-ka', 'STATUS_SOURCE', :subj, 'PENDING', :at, :at, 0)""",
             ).bind("subj", "KA_KEY_STORAGE_STATUS:$kaUri#$kaIdx").bind("at", clock.instant().toString())
                 .fetch().rowsUpdated().block()
+            clock.advanceMillis(250)
+            val unchangedSecond = runCatching {
+                sameSecondWalletService.publish(StatusListType.KA_KEY_STORAGE_STATUS, kaUri, "list-1", clock.instant())
+            }.exceptionOrNull()
+            check(unchangedSecond is StatusRefusal && unchangedSecond.code == RefusalCode.SNAPSHOT_CAS_CONFLICT)
+            check(httpReader.status(StatusListType.KA_KEY_STORAGE_STATUS, kaRef) == UpstreamState.UNVERIFIABLE)
+            clock.advanceMillis(750)
             check(httpReader.status(StatusListType.KA_KEY_STORAGE_STATUS, kaRef) == UpstreamState.INVALID)
             val cascadeSvc = LifecycleCascadeService(repository, httpReader, seal, clock = clock)
             clock.advanceSeconds(DEFAULT_CASCADE_CHECK_INTERVAL.seconds + 1L)
             val cascaded = cascadeSvc.checkDue(clock.instant()).single()
             check(cascaded.associationId == assocId && cascaded.invalidated.size == 30)
 
-            // --- R16 #2: Teardown finalization -> public PID + WIA/KA routes serve final tombstone even after ordinary head expiry ---
-            clock.advanceSeconds(Duration.between(clock.instant(), plannedTeardown).seconds)
             val horizon = plannedTeardown.plus(Duration.ofDays(31))
             val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, plannedTeardown, horizon)
-            val coverages = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").associateWith { coverage }
-            val finalMdocList = pidReader.load(mdocUri)!!
-            val finalSdJwtList = pidReader.load(sdJwtUri)!!
-            val finalWiaList = StatusList.create(wiaUri, StatusListType.WIA_CLIENT_STATUS, random).also { it.allocate { b -> random.nextInt(b) } }
-            val finalKaList = StatusList.create(kaUri, StatusListType.KA_KEY_STORAGE_STATUS, random).also { it.allocate { b -> random.nextInt(b) } }
-            val finalPoaList = StatusList.create("$issuer/poa/v1/$runId/list-1", StatusListType.PROOF_OF_AGE_MDOC, random).also { it.allocate { b -> random.nextInt(b) } }
-            val teardownSvc = TeardownService(
-                start, plannedTeardown,
-                listOf(finalMdocList, finalSdJwtList, finalWiaList, finalKaList, finalPoaList),
-                StatusListPublisher(profileId, runId, issuer, allSigners, authority, seal),
-                FinalPidSnapshotBuilder(profileId, runId, pidSigner, authority),
-                finalPersistence,
-                seal,
+            val inputs = StatusRuntimeInputs(
+                profileId, runId, start, plannedTeardown, listOf(pidSigner, wiaSigner, kaSigner), authority,
+                persistence, objectStore, upgradedPublisher, httpReader, clock, poaSigner, issuer,
+                finalCoverage = { allSigners.associate { it.logicalKeyId to coverage } },
             )
-            val tombstone = teardownSvc.createFinal(
-                plannedTeardown,
-                mapOf(
-                    finalMdocList.id to mdocUri,
-                    finalSdJwtList.id to sdJwtUri,
-                    finalWiaList.id to wiaUri,
-                    finalKaList.id to kaUri,
-                    finalPoaList.id to "$issuer/poa/v1/$runId/list-1",
-                ),
-                coverages,
-            )
-            // Advance 48 hours past plannedTeardown (ordinary head 2 expired 24h ago, still inside 31-day tombstone window!).
+            val scheduler = StatusServiceConfiguration().heartbeat(upgradedChain, inputs, seal, finalPersistence, walletLists)
+            clock.advanceSeconds(Duration.between(clock.instant(), plannedTeardown).seconds)
+            check(get("/pid-pair-snapshot/v1/$runId/current.jws").statusCode() == 503)
+            check(get("/pid-pair-snapshot/v1/$runId/chain-page/0/through/2.json").statusCode() == 503)
+            check(get("/pid-pair-snapshot/v1/$runId/successors-after/1/through/2.json").statusCode() == 503)
+            check(get("/pid-mdoc/v1/$runId/list-1").statusCode() == 503)
+            check(get("/pid-sd-jwt/v1/$runId/list-1").statusCode() == 503)
+            clock.advanceSeconds(1)
+            scheduler.observeDue()
+            scheduler.observeDue()
+            val tombstone = checkNotNull(finalPersistence.loadFinal())
+
             clock.advanceSeconds(48L * 3600L)
-            // Clear published_status_object to ALSO prove final_status_publication fallback works!
-            database.sql("DELETE FROM published_status_object").fetch().rowsUpdated().block()
+            val sealedBroker = java.lang.reflect.Proxy.newProxyInstance(
+                bg.openwallet.infra.keys.OpaqueKeyOperations::class.java.classLoader,
+                arrayOf(bg.openwallet.infra.keys.OpaqueKeyOperations::class.java),
+            ) { _, _, _ -> error("The sealed broker refuses every operation") } as bg.openwallet.infra.keys.OpaqueKeyOperations
+            val leaf = selfSignedCa(pidSigner.keyPair, start, horizon)
+            database.sql("DELETE FROM published_status_object WHERE compact_jws_sha256 IN (:digests)")
+                .bind("digests", listOf(mdocUri, sdJwtUri).map { sha256Hex(tombstone.statusObjects.getValue(it).bytes()) })
+                .fetch().rowsUpdated().block()
+            val coldSigner = OpsKeysProjectionSigner(sealedBroker, bg.openwallet.infra.keys.WorkloadSvid(listOf(leaf.encoded)),
+                "pid-status-signer", "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", leaf.encoded)
+            val coldChain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(coldSigner)))
+            val coldHandler = StatusHttpHandler(coldChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal)
+            val coldRoutes = StatusServiceConfiguration().statusRoutes(coldHandler)
+            val coldServer = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+                .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+                    org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(coldRoutes),
+                )).bindNow()
+            try {
+                for ((path, expected) in mapOf(
+                    "/pid-pair-snapshot/v1/$runId/current.jws" to tombstone.finalPidSnapshot,
+                    "/pid-mdoc/v1/$runId/list-1" to tombstone.statusObjects.getValue(mdocUri),
+                    "/pid-sd-jwt/v1/$runId/list-1" to tombstone.statusObjects.getValue(sdJwtUri),
+                )) {
+                    val response = client.send(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${coldServer.port()}$path")).GET().build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                    )
+                    check(response.statusCode() == 200 && response.body().contentEquals(expected.bytes()))
+                }
+            } finally {
+                coldServer.disposeNow()
+            }
 
             val finalCurrentResp = get("/pid-pair-snapshot/v1/$runId/current.jws")
             check(finalCurrentResp.statusCode() == 200 && finalCurrentResp.body().contentEquals(tombstone.finalPidSnapshot.bytes())) {
@@ -1000,7 +1054,7 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
 
             // Past teardown + 31 days -> expired!
             clock.advanceSeconds(31L * 86400L)
-            check(get("/pid-pair-snapshot/v1/$runId/current.jws").statusCode() == 503)
+            check(get("/pid-pair-snapshot/v1/$runId/current.jws").statusCode() == 410)
             check(get("/pid-mdoc/v1/$runId/list-1").statusCode() == 410)
             check(get("/wia/v1/$runId/list-1").statusCode() == 410)
         }

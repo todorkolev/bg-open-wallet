@@ -87,6 +87,7 @@ private class TestContext(
         null
     }
     val activationRecoveryKeys = mutableMapOf<String, KeyPair>()
+    val activationPopKeys = mutableMapOf<String, KeyPair>()
     val config = WalletProviderConfig(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
@@ -154,7 +155,9 @@ private class TestContext(
         val webAuthnKey = ecKeyPair()
         activationRecoveryKeys[attemptId] = webAuthnKey
         val clientData = webAuthnClientData(start)
-        val evidenceKeys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk()))
+        val walletPop = ecKeyPair()
+        activationPopKeys[attemptId] = walletPop
+        val evidenceKeys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, walletPop.public.toJwk()))
         val targetKeys = List(keyCount) { index -> DeviceKey("target-$index", ecKeyPair().public.toJwk()) }
         val evidence = deviceEvidence(start, evidenceKeys)
         return ActivateCommand(
@@ -262,6 +265,7 @@ private data class RouteResponse(
     val contentEncoding: String?,
     val cacheControl: String?,
     val contentTypeOptions: String? = null,
+    val headerNames: Set<String> = emptySet(),
 ) {
     val body: String get() = bodyBytes.toString(StandardCharsets.UTF_8)
 }
@@ -312,7 +316,35 @@ private class RunningRoutes(
         body: ByteArray,
         contentType: String,
         headers: Map<String, String>,
-    ): RouteResponse = requestBytes(path, body, listOf(contentType), headers, "POST")
+    ): RouteResponse = if (path.endsWith("/wallet-attestations")) {
+        java.net.Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 7_000
+            val request = buildString {
+                append("POST $path HTTP/1.1\r\nHost: wallet-provider.bg-open-wallet.test\r\n")
+                append("Content-Type: $contentType\r\nContent-Length: ${body.size}\r\n")
+                headers.forEach { (name, value) -> append("$name: $value\r\n") }
+                append("\r\n")
+            }
+            socket.getOutputStream().apply { write(request.toByteArray(Charsets.US_ASCII)); write(body); flush() }
+            val input = socket.getInputStream().buffered()
+            fun line(): String {
+                val bytes = ByteArrayOutputStream()
+                while (true) {
+                    val byte = input.read()
+                    if (byte < 0) throw java.io.EOFException("Cover exchange aborted")
+                    if (byte == '\n'.code) return bytes.toString(Charsets.US_ASCII).trimEnd('\r')
+                    bytes.write(byte)
+                }
+            }
+            val status = line().split(' ')[1].toInt()
+            val responseHeaders = generateSequence(::line).takeWhile(String::isNotEmpty).associate {
+                it.substringBefore(':').lowercase() to it.substringAfter(':').trim()
+            }
+            val length = responseHeaders["content-length"]?.toInt() ?: 0
+            RouteResponse(status, input.readNBytes(length), responseHeaders["content-type"], responseHeaders["content-encoding"],
+                responseHeaders["cache-control"], responseHeaders["x-content-type-options"], responseHeaders.keys)
+        }
+    } else requestBytes(path, body, listOf(contentType), headers, "POST")
 
     fun get(path: String, body: String? = null, contentType: String? = null, headers: Map<String, String> = emptyMap()): RouteResponse =
         request(path, body, listOfNotNull(contentType), headers, "GET")
@@ -1130,12 +1162,34 @@ private fun attestationInner(
     return Json.objectOf(*fields.toTypedArray())
 }
 
-private fun attestationHeaders(activation: Activated) = mapOf(
-    "Accept-Encoding" to "bgow-pad-v1",
-    "Cache-Control" to "no-store",
-    "Content-Encoding" to "bgow-pad-v1",
-    "Wallet-Unit-Authorization" to activation.activation.sessionToken!!,
-)
+private fun attestationHeaders(activation: Activated, body: ByteArray): Map<String, String> {
+    val context = activation.context
+    val token = activation.activation.sessionToken!!
+    val iat = context.clock.instant().epochSecond
+    val header = Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote(WALLET_ATTESTATION_PROOF_TYPE))
+    val inner = runCatching { BgowPad.decode(body, 65_536) }.getOrDefault(body)
+    val payload = Json.objectOf(
+        "ath" to Json.quote(Encoding.base64Url(Encoding.sha256(token.toByteArray(Charsets.US_ASCII)))),
+        "body_sha256" to Json.quote(Encoding.sha256Hex(inner)),
+        "htm" to Json.quote("POST"),
+        "htu" to Json.quote("https://wallet-provider.bg-open-wallet.test/proof-of-age/v1/${context.config.runId}/wallet-attestations"),
+        "iat" to iat.toString(),
+        "exp" to (iat + 60).toString(),
+        "jti" to Json.quote(SecureValues().id128()),
+    )
+    val signingInput = listOf(header, payload).joinToString(".") { Encoding.base64Url(it.toByteArray(Charsets.UTF_8)) }
+    val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initSign(context.activationPopKeys.getValue(activation.bootstrap.attemptId).private)
+        update(signingInput.toByteArray(Charsets.US_ASCII))
+        sign()
+    }
+    return mapOf(
+        "Accept-Encoding" to "bgow-pad-v1",
+        "Cache-Control" to "no-store",
+        "Content-Encoding" to "bgow-pad-v1",
+        "Wallet-Unit-Authorization" to "$signingInput.${Encoding.base64Url(signature)}",
+    )
+}
 
 private fun paddedAttestation(inner: String): ByteArray =
     BgowPad.encode(inner.toByteArray(StandardCharsets.UTF_8), 65_536)
@@ -1374,11 +1428,12 @@ private fun testEveryRouteBodyRejectsUnknownFields() {
         (unknownCandidates - allowed).forEachIndexed { index, unknown ->
             val nonce = issuance.nonce()
             val body = attestationInner(issuance, activated, nonce, targetIndexes = listOf(index))
+            val padded = paddedAttestation(withUnknownMember(body, unknown))
             val rejected = routes.postBytes(
                 "/proof-of-age/v1/${issuance.config.runId}/wallet-attestations",
-                paddedAttestation(withUnknownMember(body, unknown)),
+                padded,
                 "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-                attestationHeaders(activated),
+                attestationHeaders(activated, padded),
             )
             check(rejected.status == 400)
             check((decodedAttestation(rejected)).string("code") == "WUA_WIA_WIRE_INVALID")
@@ -1397,17 +1452,34 @@ private fun testCanonicalWalletAttestationWire() {
     val encoded = paddedAttestation(inner)
     check(encoded.size == 65_536)
     RunningRoutes(context.service).use { routes ->
+        val headers = attestationHeaders(activated, encoded)
         val response = routes.postBytes(
             "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
             encoded,
             "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-            attestationHeaders(activated),
+            headers,
         )
         check(response.status == 200) { "canonical issuance returned ${response.status}: ${decodedAttestation(response).fields}" }
         check(response.bodyBytes.size == 65_536)
         check(response.contentType == "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json")
         check(response.contentEncoding == "bgow-pad-v1")
         check(response.cacheControl == "no-store")
+        check(response.headerNames == setOf("content-type", "content-encoding", "content-length", "cache-control"))
+        val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+        val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+        val replay = routes.postBytes(path, encoded, mediaType, headers)
+        check(replay.status == 409 && decodedAttestation(replay).string("code") == "WUA_REPLAY")
+        val freshRetry = routes.postBytes(path, encoded, mediaType, attestationHeaders(activated, encoded))
+        check(freshRetry.status == 200 && decodedAttestation(freshRetry) == decodedAttestation(response))
+        val rawToken = routes.postBytes(path, encoded, mediaType,
+            headers + ("Wallet-Unit-Authorization" to activated.activation.sessionToken!!))
+        check(rawToken.status == 401)
+        val mismatched = paddedAttestation(attestationInner(context, activated, context.nonce(), targetIndexes = listOf(1)))
+        check(routes.postBytes(path, mismatched, mediaType, attestationHeaders(activated, encoded)).status == 401)
+        for (extra in listOf("Cookie", "User-Agent", "X-Extra")) {
+            val rejected = routes.postBytes(path, encoded, mediaType, attestationHeaders(activated, encoded) + (extra to "extra"))
+            check(rejected.status == 400 && rejected.headerNames == response.headerNames)
+        }
         val result = decodedAttestation(response)
         check(result.fields.keys == setOf("issuance_process_id", "ka_compact_jwt", "wia_compact_jwt"))
         check(routes.post("/v1/issuance", "{}").status == 404)
@@ -1425,13 +1497,13 @@ private fun testCanonicalWalletAttestationWire() {
         ) {
             val candidateNonce = context.nonce(activation = activated)
             val targetIndex = nextTargetIndex++
+            val candidateBody = paddedAttestation(
+                attestationInner(context, activated, candidateNonce, targetIndexes = listOf(targetIndex), profileId = profileId),
+            )
             val candidate = routes.postBytes(
-                "/proof-of-age/v1/$runId/wallet-attestations",
-                paddedAttestation(
-                    attestationInner(context, activated, candidateNonce, targetIndexes = listOf(targetIndex), profileId = profileId),
-                ),
+                "/proof-of-age/v1/$runId/wallet-attestations", candidateBody,
                 mediaType,
-                attestationHeaders(activated) + mapOf(
+                attestationHeaders(activated, candidateBody) + mapOf(
                     "Content-Encoding" to contentEncoding,
                     "Cache-Control" to cacheControl,
                 ),
@@ -1453,7 +1525,7 @@ private fun testCanonicalWalletAttestationWire() {
             "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
             encoded.copyOf(65_535),
             "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-            attestationHeaders(activated),
+            attestationHeaders(activated, encoded),
         )
         check(malformed.status == 400)
         check(malformed.bodyBytes.size == 65_536)
@@ -1484,7 +1556,7 @@ private fun testWalletAttestationCoverExchangeContract() {
     ).use { routes ->
         val nonce1 = context.nonce(activation = activated)
         val body1 = paddedAttestation(attestationInner(context, activated, nonce1, targetIndexes = listOf(0)))
-        val missingAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated) - "Accept-Encoding")
+        val missingAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated, body1) - "Accept-Encoding")
         check(missingAccept.status == 400 && missingAccept.bodyBytes.size == 65_536 &&
             missingAccept.contentEncoding == "bgow-pad-v1" &&
             decodedAttestation(missingAccept).string("code") == "WUA_WIA_WIRE_INVALID") {
@@ -1494,20 +1566,20 @@ private fun testWalletAttestationCoverExchangeContract() {
             "missing Accept-Encoding error must still hold 5,000 ms cover release window, got $recordedDelays"
         }
 
-        val wrongAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated) + ("Accept-Encoding" to "gzip"))
+        val wrongAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated, body1) + ("Accept-Encoding" to "gzip"))
         check(wrongAccept.status == 400 && wrongAccept.bodyBytes.size == 65_536 &&
             decodedAttestation(wrongAccept).string("code") == "WUA_WIA_WIRE_INVALID")
         check(recordedDelays.size == 2 && recordedDelays[1] == Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS - 10L))
 
         // Valid request -> 200 padded response ALSO held for remaining 5,000 ms window after full body read!
-        val ok = routes.postBytes(path, body1, mediaType, attestationHeaders(activated))
+        val ok = routes.postBytes(path, body1, mediaType, attestationHeaders(activated, body1))
         check(ok.status == 200 && ok.bodyBytes.size == 65_536 && ok.contentEncoding == "bgow-pad-v1") {
             "valid wallet attestation with Accept-Encoding: bgow-pad-v1 must return 200, got ${ok.status}"
         }
         check(recordedDelays.size == 3 && recordedDelays[2] == Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS - 10L))
     }
 
-    // 2. Overrunning >5,100 ms cover window ceiling -> fail closed with padded 503 (never leaking delayed 200)!
+    // 2. Abort if the cover delay pushes the actual release boundary past 5,100 ms.
     val overrunCalls = java.util.concurrent.atomic.AtomicLong(0)
     RunningRoutes(
         context.service,
@@ -1515,19 +1587,41 @@ private fun testWalletAttestationCoverExchangeContract() {
         coverReleaseWindowMax = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS),
         coverNanoTime = {
             val c = overrunCalls.incrementAndGet()
-            // Call 1 = routeStarted, Call 2 = bodyCompleted, Call 3 = post-processing (+6,000 ms!)
-            if (c <= 2L) 1_000_000_000L else 7_000_000_000L
+            // Advance past the ceiling after the scheduled delay completes.
+            if (c <= 3L) 1_000_000_000L else 7_000_000_000L
         },
         coverDelay = {},
     ).use { routes ->
         val nonce2 = context.nonce(activation = activated)
         val body2 = paddedAttestation(attestationInner(context, activated, nonce2, targetIndexes = listOf(1)))
-        val overrun = routes.postBytes(path, body2, mediaType, attestationHeaders(activated))
-        check(overrun.status == 503 && overrun.bodyBytes.size == 65_536 && overrun.contentEncoding == "bgow-pad-v1") {
-            "overrunning >5,100 ms cover window must fail closed with padded 503, got ${overrun.status}"
+        val overrun = runCatching { routes.postBytes(path, body2, mediaType, attestationHeaders(activated, body2)) }
+        check(overrun.exceptionOrNull().let { it is java.io.EOFException || it is java.net.SocketException }) {
+            "Cover overrun must abort the exchange: $overrun"
         }
     }
-    println("PROOF R16-#11 wallet-attestations accept_encoding=mandatory release_window_ms=5000..5100 overrun=503")
+    val workerInterrupted = CountDownLatch(1)
+    val slowRepository = object : WalletRepository by context.repository {
+        override fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord? {
+            try {
+                Thread.sleep(6_000)
+            } catch (failure: InterruptedException) {
+                workerInterrupted.countDown()
+                throw failure
+            }
+            return context.repository.findUnitBySessionTokenHash(sessionTokenHash)
+        }
+    }
+    val slowService = context.newService(slowRepository, context.keyOperations)
+    val slowBody = paddedAttestation(attestationInner(context, activated, context.nonce(), targetIndexes = listOf(2)))
+    RunningRoutes(slowService, coverReleaseDelay = Duration.ofMillis(5_000)).use { routes ->
+        val start = System.nanoTime()
+        val response = routes.postBytes(path, slowBody, mediaType, attestationHeaders(activated, slowBody))
+        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        check(elapsed in 5_000..5_200) { "Cover deadline escaped the worker budget: ${elapsed}ms" }
+        check(response.status == 409 && decodedAttestation(response).string("code") == "WUA_AMBIGUOUS_RESULT")
+        check(workerInterrupted.await(100, TimeUnit.MILLISECONDS))
+    }
+    println("PROOF R16-#11 wallet-attestations accept_encoding=mandatory release_window_ms=5000..5100 overrun=aborted")
 }
 
 private data class MediaTypeShape(val name: String, val declarations: List<String>, val accepted: Boolean)
@@ -2022,14 +2116,12 @@ private fun testFreshAdapterEvidenceRequiredForTargetKeys() {
     val unaffiliated = targetKeyEvidence(ecKeyPair(), context.config.runId, activated.activation.unitHandle,
         processId, nonce.nonce, keys, context.clock.instant())
     RunningRoutes(context.service).use { routes ->
-        fun send(evidence: TargetKeyDeviceEvidence?, process: String = processId, issuerNonce: IssuerNonce = nonce) =
-            routes.postBytes(
-                "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
-                paddedAttestation(attestationInner(context.config.profileId, issuerNonce, issuerNonce.issuanceKind,
-                    process, keys, evidence)),
-                "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-                attestationHeaders(activated),
-            )
+        fun send(evidence: TargetKeyDeviceEvidence?, process: String = processId, issuerNonce: IssuerNonce = nonce): RouteResponse {
+            val body = paddedAttestation(attestationInner(context.config.profileId, issuerNonce, issuerNonce.issuanceKind,
+                process, keys, evidence))
+            return routes.postBytes("/proof-of-age/v1/${context.config.runId}/wallet-attestations",
+                body, "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json", attestationHeaders(activated, body))
+        }
         val signingCalls = context.keyOperations.signingInputs.size
         for (response in listOf(send(null), send(proof(cNonce = superseded.nonce)),
             send(proof(targets = keys.reversed())), send(unaffiliated))) {
@@ -2710,11 +2802,12 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
         routes.post("/v1/unit/credential-attestations/key",
             Json.objectOf("nonce" to Json.quote(nonce.nonce), "keys" to "[$pop]"), headers = bearer).requireStatus(401)
         routes.get("/v1/unit/trust-list", headers = bearer).requireStatus(401)
+        val body = paddedAttestation(attestationInner(terminalContext, activated, nonce))
         val issuanceResponse = routes.postBytes(
             "/proof-of-age/v1/${terminalContext.config.runId}/wallet-attestations",
-            paddedAttestation(attestationInner(terminalContext, activated, nonce)),
+            body,
             "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-            attestationHeaders(activated),
+            attestationHeaders(activated, body),
         )
         check(issuanceResponse.status == 409)
         check(decodedAttestation(issuanceResponse).string("code") == "WUA_ATTESTATION_REPLAY")
@@ -2735,11 +2828,12 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     val normalActivation = normalContext.activate()
     val normalNonce = normalContext.nonce(activation = normalActivation)
     RunningRoutes(normalContext.service, normalContext.lifecycle).use { routes ->
+        val body = paddedAttestation(attestationInner(normalContext, normalActivation, normalNonce))
         val response = routes.postBytes(
             "/proof-of-age/v1/${normalContext.config.runId}/wallet-attestations",
-            paddedAttestation(attestationInner(normalContext, normalActivation, normalNonce)),
+            body,
             "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-            attestationHeaders(normalActivation),
+            attestationHeaders(normalActivation, body),
         )
         check(response.status == 200)
         val result = decodedAttestation(response)

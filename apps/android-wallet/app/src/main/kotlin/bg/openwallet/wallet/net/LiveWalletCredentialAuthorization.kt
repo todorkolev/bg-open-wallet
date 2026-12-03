@@ -36,6 +36,7 @@ internal class LiveCredentialToken(
     val authorizationServer: String,
     /** The WIA the grant was pushed with; the issuer refuses the token next to any other one. */
     val attestation: LiveClientAttestation? = null,
+    val issuanceTransactionId: String? = null,
 )
 
 internal class LiveUnitPopKey(val unitHandle: String, val keyId: String, val publicKey: ECPublicKey)
@@ -109,6 +110,14 @@ internal class LiveWalletCredentialAuthorization(
     }
 
     override suspend fun extendedIssuer(): URI = extendedIssuerUri ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    override fun pidIssuanceTransactionId(): String {
+        val token = tokens.load(LiveCredentialWire.PID_MDOC_CONFIGURATION)
+            ?.takeIf { clock.instant().isBefore(it.expiresAt) }
+        val id = token?.issuanceTransactionId ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        return id.takeIf { it.matches(Regex("[A-Za-z0-9_-]{22}")) && Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(it)) == it }
+            ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+    }
 
     override suspend fun headers(scope: String, destination: URI): LiveMembershipHeaders {
         val token = tokens.load(scope)?.takeIf { clock.instant().isBefore(it.expiresAt) }
@@ -238,7 +247,7 @@ internal class LiveWalletCredentialAuthorization(
             tokens.toSet()
         } else request.scopes
         requireRefusal(request.scopes.containsAll(granted))
-        store(granted, token, expiresIn, request.issuer, attestation)
+        store(granted, token, expiresIn, request.issuer, attestation, response["issuance_transaction_id"] as? String)
         return granted
     }
 
@@ -247,8 +256,9 @@ internal class LiveWalletCredentialAuthorization(
      * pre-authorized code redeemed during onboarding). The token must already be DPoP-bound to this
      * wallet's hardware DPoP key; it is stored for [scopes] until it expires.
      */
-    fun accept(scopes: Set<String>, accessToken: String, expiresInSeconds: Long, authorizationServer: String) =
-        store(scopes, accessToken, expiresInSeconds, authorizationServer, null)
+    fun accept(scopes: Set<String>, accessToken: String, expiresInSeconds: Long, authorizationServer: String,
+               issuanceTransactionId: String? = null) =
+        store(scopes, accessToken, expiresInSeconds, authorizationServer, null, issuanceTransactionId)
 
     private fun store(
         scopes: Set<String>,
@@ -256,10 +266,11 @@ internal class LiveWalletCredentialAuthorization(
         expiresInSeconds: Long,
         authorizationServer: String,
         attestation: LiveClientAttestation?,
+        issuanceTransactionId: String?,
     ) {
         requireRefusal(scopes.isNotEmpty() && accessToken.length in 1..MAX_ACCESS_TOKEN_CHARS && accessToken.all { it in '!'..'~' })
         requireRefusal(expiresInSeconds in 1..86_400)
-        val token = LiveCredentialToken(accessToken, clock.instant().plusSeconds(expiresInSeconds), authorizationServer, attestation)
+        val token = LiveCredentialToken(accessToken, clock.instant().plusSeconds(expiresInSeconds), authorizationServer, attestation, issuanceTransactionId)
         scopes.forEach { tokens.save(it, token) }
     }
 
@@ -420,6 +431,22 @@ internal class LiveWalletCredentialAuthorization(
 internal object LiveCredentialWiring {
     /** Claimed HTTPS redirect (App Link) for the OpenID4VCI authorization code. */
     val REDIRECT_URI: URI = URI("https", BuildConfig.WALLET_DOMAIN, "/oauth2/android/callback", null)
+
+    fun receiptKey(encoded: String): ECPublicKey? = runCatching {
+        val der = Base64.getDecoder().decode(encoded)
+        java.security.KeyFactory.getInstance("EC")
+            .generatePublic(java.security.spec.X509EncodedKeySpec(der)) as ECPublicKey
+    }.getOrNull()
+
+    fun issuerRoots(encoded: String): List<java.security.cert.X509Certificate> {
+        if (encoded.isEmpty()) return emptyList()
+        return runCatching {
+            val factory = java.security.cert.CertificateFactory.getInstance("X.509")
+            encoded.split(',').map { item ->
+                factory.generateCertificate(Base64.getDecoder().decode(item).inputStream()) as java.security.cert.X509Certificate
+            }
+        }.getOrDefault(emptyList())
+    }
 
     fun authorization(
         keys: LiveCredentialKeys,

@@ -34,6 +34,8 @@ fun main(args: Array<String>) {
         "M2_TRANSIENT_UNVERIFIABLE_DOES_NOT_CASCADE_BEFORE_DEADLINE" to ::m2TransientUnverifiableBeforeDeadline,
         "M3_HANGING_LIST_NEVER_STARVES_HEALTHY_ASSOCIATIONS" to ::m3HangingListNeverStarvesHealthyAssociations,
         "PRODUCTION_RUNTIME_ENVIRONMENT_AND_VERIFIED_UPSTREAM" to ::productionRuntimeEnvironmentAndVerifiedUpstream,
+        "R17_SIGNER_DOMAIN_CONFIGURATION" to ::r17SignerConfiguration,
+        "R17_UPSTREAM_STATUS_ROLLBACK_AND_CLAIMS" to ::r17UpstreamStatusRollbackAndClaims,
         "R15_MISSED_DEADLINE_VALID_UPSTREAM_INVALIDATES_ALL_30" to ::r15MissedDeadlineValidUpstreamInvalidatesAll30,
         "R15_UPSTREAM_SIGNER_NAMESPACE_BINDING" to ::r15UpstreamSignerNamespaceBinding,
         "R15_HEARTBEAT_REFUSES_PUBLISH_AFTER_PLANNED_TEARDOWN" to ::r15HeartbeatRefusesPublishAfterPlannedTeardown,
@@ -821,7 +823,7 @@ private fun m3HangingListNeverStarvesHealthyAssociations() {
     // A hanging fetch costs its full 10 s deadline on this monotonic clock.
     var nanos = 0L
     val fetches = linkedMapOf<String, Int>()
-    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { uri ->
+    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock, "https://status.bg-open-wallet.test", "onboarding-synthetic-v1", "run") { uri ->
         fetches.merge(uri.toString(), 1, Int::plus)
         when (uri.toString()) {
             healthyWia -> compactWia
@@ -922,13 +924,13 @@ private fun productionRuntimeEnvironmentAndVerifiedUpstream() {
     val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test",
         listOf(wia), pinned, PrivateOperationSeal.inMemoryForTest())
     val compact = publisher.publish(list, uri, at).compact.bytes()
-    val reader = VerifiedHttpStatusListReader(listOf(wia), java.net.http.HttpClient.newHttpClient(), clock)
+    val reader = VerifiedHttpStatusListReader(listOf(wia), java.net.http.HttpClient.newHttpClient(), clock, "https://status.bg-open-wallet.test", "onboarding-synthetic-v1", "run")
     check(reader.classify(compact, StatusReference(uri, valid)) == UpstreamState.VALID)
     check(reader.classify(compact, StatusReference(uri, revoked)) == UpstreamState.INVALID)
     check(reader.classify(compact, StatusReference("https://status.bg-open-wallet.test/wia/run/list-2", valid)) == UpstreamState.UNVERIFIABLE)
     val tampered = compact.copyOf().also { it[it.size - 3] = (if (it[it.size - 3] == 'A'.code.toByte()) 'B' else 'A').code.toByte() }
     check(reader.classify(tampered, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
-    val stranger = VerifiedHttpStatusListReader(listOf(TestSigner("wia-status-signer")), java.net.http.HttpClient.newHttpClient(), clock)
+    val stranger = VerifiedHttpStatusListReader(listOf(TestSigner("wia-status-signer")), java.net.http.HttpClient.newHttpClient(), clock, "https://status.bg-open-wallet.test", "onboarding-synthetic-v1", "run")
     check(stranger.classify(compact, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
     clock.advanceSeconds(STATUS_EXPIRY_SECONDS + 1)
     check(reader.classify(compact, StatusReference(uri, revoked)) == UpstreamState.UNVERIFIABLE)
@@ -993,7 +995,7 @@ private fun r15UpstreamSignerNamespaceBinding() {
         "statuslist+jwt", statusHeader = true,
     ).bytes()
 
-    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { null }
+    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock, "https://status.bg-open-wallet.test", "onboarding-synthetic-v1", "run-1") { null }
     check(reader.classify(StatusListType.WIA_CLIENT_STATUS, validWiaCompact, StatusReference(wiaUri, wiaIdx)) == UpstreamState.VALID)
     check(reader.classify(StatusListType.KA_KEY_STORAGE_STATUS, validKaCompact, StatusReference(kaUri, kaIdx)) == UpstreamState.VALID)
     // Cross-namespace signer MUST be rejected in both directions!
@@ -1138,4 +1140,68 @@ private fun r16PidSnapshotSuccessorsAfterEndpoint() {
         server.disposeNow()
     }
     println("PROOF R16-#14 successors-after=200 paginated=1..120+121..124 continuity=exact invalid=400 wrong_run=404")
+}
+
+
+private fun r17SignerConfiguration() {
+    val env = mutableMapOf(
+        "BGOW_STATUS_OPS_KEYS_BROKER_ADDRESS" to "localhost:1001",
+        "BGOW_STATUS_OPS_KEYS_BROKER_SPIFFE_ID" to "spiffe://test/pid-broker",
+        "BGOW_STATUS_WORKLOAD_KEYSTORE" to "pid.p12",
+        "BGOW_STATUS_WORKLOAD_KEYSTORE_PASSWORD_FILE" to "pid.pass",
+        "BGOW_STATUS_WORKLOAD_TRUSTSTORE" to "pid-trust.p12",
+        "BGOW_STATUS_WIA_OPS_KEYS_BROKER_ADDRESS" to "localhost:1002",
+        "BGOW_STATUS_WIA_OPS_KEYS_BROKER_SPIFFE_ID" to "spiffe://test/wia-broker",
+        "BGOW_STATUS_KA_OPS_KEYS_BROKER_ADDRESS" to "localhost:1003",
+        "BGOW_STATUS_KA_OPS_KEYS_BROKER_SPIFFE_ID" to "spiffe://test/ka-broker",
+        "BGOW_STATUS_KA_WORKLOAD_KEYSTORE" to "ka.p12",
+        "BGOW_STATUS_KA_WORKLOAD_KEYSTORE_PASSWORD_FILE" to "ka.pass",
+        "BGOW_STATUS_KA_WORKLOAD_TRUSTSTORE" to "ka-trust.p12",
+    )
+    check(runCatching { ProductionStatusRuntime.signerConfiguration("WIA", env) }.isFailure)
+    env["BGOW_STATUS_WIA_SHARE_WORKLOAD_TLS"] = "true"
+    val (pid, wia, ka) = listOf("PID", "WIA", "KA").map { ProductionStatusRuntime.signerConfiguration(it, env) }
+    check(listOf(pid.domain, wia.domain, ka.domain) == listOf("pid-status", "wia-status", "ka-status"))
+    check(listOf(pid.purpose, wia.purpose, ka.purpose) ==
+        listOf("PID_PAIR_STATUS_LIST_SIGNING", "WIA_CLIENT_STATUS_LIST_SIGNING", "KA_KEY_STORAGE_STATUS_LIST_SIGNING"))
+    check(listOf(pid.address, wia.address, ka.address).toSet().size == 3)
+    check(listOf(pid.brokerIdentity, wia.brokerIdentity, ka.brokerIdentity).toSet().size == 3)
+    check(wia.keyStore == pid.keyStore && ka.keyStore != pid.keyStore && ka.trustStore != pid.trustStore)
+}
+
+private fun r17UpstreamStatusRollbackAndClaims() {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at.plusSeconds(5))
+    val signer = TestSigner("wia-status-signer")
+    val profile = "onboarding-synthetic-v1"
+    val run = "run"
+    val issuer = "https://status.bg-open-wallet.test"
+    val uri = "$issuer/wia/v1/$run/list-1"
+    val list = StatusList.create(uri, StatusListType.WIA_CLIENT_STATUS, SecureRandom())
+    val index = list.allocate(SecureRandom()::nextInt)
+    val ref = StatusReference(uri, index)
+    val publisher = StatusListPublisher(profile, run, issuer, listOf(signer), TestAuthority(), PrivateOperationSeal.inMemoryForTest())
+    val older = publisher.publish(list, uri, at).compact.bytes()
+    list.set(index, StatusCode.INVALID)
+    val newer = publisher.publish(list, uri, at.plusSeconds(1)).compact.bytes()
+    var supplied = newer
+    val reader = VerifiedHttpStatusListReader(listOf(signer), clock, issuer, profile, run) { supplied }
+    check(reader.sweep().status(ref) == UpstreamState.INVALID)
+    check(reader.sweep().status(ref) == UpstreamState.INVALID)
+    supplied = older
+    check(reader.sweep().status(ref) == UpstreamState.UNVERIFIABLE)
+    val fields = setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id")
+    val codec = CompactJwsCodec(signer)
+    val payload = codec.verify(newer, "statuslist+jwt", fields, statusHeader = true)
+    supplied = codec.sign(payload, "statuslist+jwt", statusHeader = true).bytes()
+    check(reader.sweep().status(ref) == UpstreamState.UNVERIFIABLE)
+    val fresh = payload.deepCopy().put("iat", at.plusSeconds(2).epochSecond)
+    val mismatched = listOf(
+        fresh.deepCopy().put("iss", "https://other.bg-open-wallet.test"), fresh.deepCopy().put("ttl", 899),
+        fresh.deepCopy().put("run_id", "different"), fresh.deepCopy().put("profile_id", "different"),
+    )
+    mismatched.forEach {
+        supplied = codec.sign(it, "statuslist+jwt", statusHeader = true).bytes()
+        check(reader.sweep().status(ref) == UpstreamState.UNVERIFIABLE)
+    }
 }

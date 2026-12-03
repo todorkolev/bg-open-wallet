@@ -47,6 +47,23 @@ data class SingleUsePidInstance(
     }
 }
 
+/** Receipt binding and companion SD-JWT stored atomically with the covered mdoc. */
+@ConsistentCopyVisibility
+data class PidPairBinding internal constructor(
+    val issuanceId: String,
+    val receiptDigest: String,
+    val orderedPairDigest: String,
+    val mdocId: String,
+    val mdocAlias: String,
+    val mdocDigest: String,
+    val sdJwt: String,
+    val sdJwtAlias: String,
+) {
+    internal fun covers(mdoc: SingleUsePidInstance): Boolean =
+        mdocId == mdoc.instanceId && mdocAlias == mdoc.keyAlias &&
+            mdocDigest == bg.openwallet.wallet.net.LivePidPairActivation.sha256Hex(mdoc.encodedCredential)
+}
+
 /** Durable metadata of the most recently admitted PID batch (survives exhaustion and restarts). */
 data class PidBatchMetadata(
     val issuer: String? = null,
@@ -70,6 +87,7 @@ data class PidBatchPoolSnapshot(
     val lastBatchGeneration: Long? = null,
     val lastBatchId: String? = null,
     val lastBatchReceiptDigest: String? = null,
+    val activatedPairs: List<PidPairBinding> = emptyList(),
 )
 
 /** Persistence contract for durable PID pool + burn-list storage across app restarts. */
@@ -101,22 +119,36 @@ internal class EncryptedPidBatchPoolStore(
     companion object {
         private val AAD = "bg.openwallet.pid.batch.pool.v1".toByteArray(Charsets.UTF_8)
 
+        internal fun encodeInstance(item: SingleUsePidInstance): Map<String, Any> = buildMap {
+            put("instance_id", item.instanceId)
+            put("key_alias", item.keyAlias)
+            put("status_index", item.statusIndex)
+            put("encoded_credential", Base64.getEncoder().encodeToString(item.encodedCredential))
+            put("valid_until", item.validUntil.toString())
+            item.statusUri?.let { put("status_uri", it) }
+        }
+
+        internal fun decodeInstance(item: Map<*, *>): SingleUsePidInstance = SingleUsePidInstance(
+            instanceId = item["instance_id"] as String,
+            keyAlias = item["key_alias"] as String,
+            statusIndex = (item["status_index"] as Number).toInt(),
+            encodedCredential = Base64.getDecoder().decode(item["encoded_credential"] as String),
+            validUntil = (item["valid_until"] as? String)?.takeIf(String::isNotBlank)?.let(Instant::parse) ?: Instant.MAX,
+            statusUri = item["status_uri"] as? String,
+        )
+
         internal fun encode(snapshot: PidBatchPoolSnapshot): Map<String, Any> {
-            val encoder = Base64.getEncoder()
             return buildMap {
                 put("version", 1)
-                put(
-                    "available",
-                    snapshot.available.map { item ->
-                        mapOf(
-                            "instance_id" to item.instanceId,
-                            "key_alias" to item.keyAlias,
-                            "status_index" to item.statusIndex,
-                            "encoded_credential" to encoder.encodeToString(item.encodedCredential),
-                            "valid_until" to item.validUntil.toString(),
-                        ).let { entry -> item.statusUri?.let { entry + ("status_uri" to it) } ?: entry }
-                    },
-                )
+                put("available", snapshot.available.map(::encodeInstance))
+                put("activated_pairs", snapshot.activatedPairs.map { pair ->
+                    mapOf(
+                        "issuance_id" to pair.issuanceId, "receipt_digest" to pair.receiptDigest,
+                        "ordered_pair_digest" to pair.orderedPairDigest, "mdoc_id" to pair.mdocId,
+                        "mdoc_alias" to pair.mdocAlias, "mdoc_digest" to pair.mdocDigest,
+                        "sd_jwt" to pair.sdJwt, "sd_jwt_alias" to pair.sdJwtAlias,
+                    )
+                })
                 put("consumed_instance_ids", snapshot.consumedInstanceIds.sorted())
                 put("consumed_key_aliases", snapshot.consumedKeyAliases.sorted())
                 snapshot.lastBatchIssuer?.let { put("last_batch_issuer", it) }
@@ -130,24 +162,13 @@ internal class EncryptedPidBatchPoolStore(
         }
 
         internal fun decode(map: Map<String, Any>): PidBatchPoolSnapshot {
-            val decoder = Base64.getDecoder()
-            val rawAvailable = (map["available"] as? List<*>).orEmpty().map { entry ->
-                val obj = entry as? Map<*, *> ?: throw IllegalArgumentException("Malformed PID pool entry")
-                val id = obj["instance_id"] as? String ?: throw IllegalArgumentException("Missing instance_id")
-                val alias = obj["key_alias"] as? String ?: throw IllegalArgumentException("Missing key_alias")
-                val statusIndex = (obj["status_index"] as? Number)?.toInt()
-                    ?: throw IllegalArgumentException("Missing status_index")
-                val credBase64 = obj["encoded_credential"] as? String
-                    ?: throw IllegalArgumentException("Missing encoded_credential")
-                val validUntilStr = obj["valid_until"] as? String
-                val validUntil = if (validUntilStr.isNullOrBlank()) Instant.MAX else Instant.parse(validUntilStr)
-                SingleUsePidInstance(
-                    instanceId = id,
-                    keyAlias = alias,
-                    statusIndex = statusIndex,
-                    encodedCredential = decoder.decode(credBase64),
-                    validUntil = validUntil,
-                    statusUri = obj["status_uri"] as? String,
+            val rawAvailable = (map["available"] as? List<*>).orEmpty().map { decodeInstance(it as Map<*, *>) }
+            val activatedPairs = (map["activated_pairs"] as? List<*>).orEmpty().map { value ->
+                val row = value as Map<*, *>
+                PidPairBinding(
+                    row["issuance_id"] as String, row["receipt_digest"] as String, row["ordered_pair_digest"] as String,
+                    row["mdoc_id"] as String, row["mdoc_alias"] as String, row["mdoc_digest"] as String,
+                    row["sd_jwt"] as String, row["sd_jwt_alias"] as String,
                 )
             }
             val consumedIds = (map["consumed_instance_ids"] as? List<*>).orEmpty()
@@ -167,6 +188,7 @@ internal class EncryptedPidBatchPoolStore(
                 lastBatchGeneration = (map["last_batch_generation"] as? Number)?.toLong(),
                 lastBatchId = map["last_batch_id"] as? String,
                 lastBatchReceiptDigest = map["last_batch_receipt_digest"] as? String,
+                activatedPairs = activatedPairs,
             )
         }
     }
@@ -211,6 +233,7 @@ class PidBatchPool(
     private val lowWaterMark: Int = DEFAULT_LOW_WATER_MARK,
     private val store: PidBatchPoolStore? = null,
     private val onDestroyKeyAlias: ((String) -> Unit)? = null,
+    private val requiresPairActivation: Boolean = store != null,
 ) {
     companion object {
         const val DEFAULT_LOW_WATER_MARK: Int = 3
@@ -233,6 +256,7 @@ class PidBatchPool(
     private var lastBatchGeneration: Long = 0L
     private var lastBatchId: String? = null
     private var lastBatchReceiptDigest: String? = null
+    private var activatedPairs: List<PidPairBinding> = emptyList()
 
     init {
         store?.load()?.let { restored ->
@@ -246,8 +270,9 @@ class PidBatchPool(
                 lastBatchGeneration = restored.lastBatchGeneration ?: if (restored.lastBatchCount != null) 1L else 0L
                 lastBatchId = restored.lastBatchId
                 lastBatchReceiptDigest = restored.lastBatchReceiptDigest
+                activatedPairs = restored.activatedPairs
                 for (item in restored.available) {
-                    if (item.instanceId !in consumedInstanceIds &&
+                    if (isAdmitted(item) && item.instanceId !in consumedInstanceIds &&
                         item.keyAlias !in consumedKeyAliases &&
                         item.instanceId !in queuedInstanceIds &&
                         item.keyAlias !in queuedKeyAliases
@@ -262,6 +287,8 @@ class PidBatchPool(
             }
         }
     }
+
+    private fun isAdmitted(item: SingleUsePidInstance) = !requiresPairActivation || activatedPairs.any { it.covers(item) }
 
     val remainingCount: Int
         get() = synchronized(lock) { available.size }
@@ -291,6 +318,9 @@ class PidBatchPool(
             )
         }
 
+    internal fun hasActivatedPair(issuanceId: String): Boolean =
+        synchronized(lock) { activatedPairs.any { it.issuanceId == issuanceId } }
+
     fun snapshot(): PidBatchPoolSnapshot = synchronized(lock) { snapshotLocked() }
 
     /** Count of queued non-expired instances at [now], optionally filtered by [docType]. */
@@ -318,7 +348,7 @@ class PidBatchPool(
         block: (SingleUsePidInstance) -> T,
     ): T? {
         val copy = synchronized(lock) {
-            available.firstOrNull { !it.isExpiredAt(now) && it.hasDocType(docType) }
+            available.firstOrNull { isAdmitted(it) && !it.isExpiredAt(now) && it.hasDocType(docType) }
                 ?.let { it.copy(encodedCredential = it.encodedCredential.copyOf()) }
         } ?: return null
         return try {
@@ -334,8 +364,18 @@ class PidBatchPool(
         issuedAt: Instant? = null,
         batchId: String? = null,
         receiptDigest: String? = null,
+        verifiedPair: PidPairBinding? = null,
     ): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
+        require(!requiresPairActivation || verifiedPair != null) { "A verified pair is required" }
+        if (verifiedPair != null) {
+            require(instances.size == 1 && verifiedPair.covers(instances.single())) { "PID mdoc is outside the verified pair" }
+            activatedPairs.firstOrNull { it.issuanceId == verifiedPair.issuanceId }?.let {
+                require(it == verifiedPair) { "Conflicting PID activation binding" }
+                return@synchronized 1
+            }
+        }
+        val nextPairs = if (verifiedPair == null) activatedPairs else activatedPairs + verifiedPair
         val seenIds = HashSet<String>(instances.size)
         val seenAliases = HashSet<String>(instances.size)
         for (item in instances) {
@@ -357,8 +397,8 @@ class PidBatchPool(
             .maxOrNull()?.epochSecond ?: lastBatchExpiresAtEpochSeconds
         val nextIssuedAt = issuedAt?.epochSecond ?: lastBatchIssuedAtEpochSeconds ?: nextExpiresAt
         val nextGeneration = lastBatchGeneration + 1L
-        val nextBatchId = batchId ?: lastBatchId
-        val nextReceiptDigest = receiptDigest ?: lastBatchReceiptDigest
+        val nextBatchId = verifiedPair?.issuanceId ?: batchId ?: lastBatchId
+        val nextReceiptDigest = verifiedPair?.receiptDigest ?: receiptDigest ?: lastBatchReceiptDigest
         try {
             persistSnapshotLocked(
                 availableItems = available + candidateCopies,
@@ -371,6 +411,7 @@ class PidBatchPool(
                 batchGeneration = nextGeneration,
                 batchId = nextBatchId,
                 batchReceiptDigest = nextReceiptDigest,
+                pairs = nextPairs,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -388,6 +429,7 @@ class PidBatchPool(
         lastBatchGeneration = nextGeneration
         lastBatchId = nextBatchId
         lastBatchReceiptDigest = nextReceiptDigest
+        activatedPairs = nextPairs
         instances.size
     }
 
@@ -420,7 +462,7 @@ class PidBatchPool(
             val pendingConsumedIds = HashSet(consumedInstanceIds)
             val pendingConsumedAliases = HashSet(consumedKeyAliases)
             for (candidate in available) {
-                val expired = candidate.isExpiredAt(now)
+                val expired = !isAdmitted(candidate) || candidate.isExpiredAt(now)
                 if (!expired && !candidate.hasDocType(docType)) continue
                 burned += candidate
                 check(pendingConsumedIds.add(candidate.instanceId)) {
@@ -497,6 +539,7 @@ class PidBatchPool(
         lastBatchGeneration = lastBatchGeneration.takeIf { it > 0L },
         lastBatchId = lastBatchId,
         lastBatchReceiptDigest = lastBatchReceiptDigest,
+        activatedPairs = activatedPairs,
     )
 
     private fun persistSnapshotLocked(
@@ -510,6 +553,7 @@ class PidBatchPool(
         batchGeneration: Long? = lastBatchGeneration.takeIf { it > 0L },
         batchId: String? = lastBatchId,
         batchReceiptDigest: String? = lastBatchReceiptDigest,
+        pairs: List<PidPairBinding> = activatedPairs,
     ) {
         val currentStore = store ?: return
         val snap = PidBatchPoolSnapshot(
@@ -523,6 +567,7 @@ class PidBatchPool(
             lastBatchGeneration = batchGeneration,
             lastBatchId = batchId,
             lastBatchReceiptDigest = batchReceiptDigest,
+            activatedPairs = pairs,
         )
         try {
             currentStore.save(snap)

@@ -160,6 +160,24 @@ class ProximityTransportTest {
     }
 
     @Test
+    fun qrAndSessionRejectMissingAndUnsupportedEngagementVersions() {
+        val wallet = WalletOwnedMdocEngagement.start()
+        val engagement = wallet.encodedDeviceEngagement
+        val qr = VerifierMdocQrParser.parse(wallet.qrUri)
+        val wrongVersion = engagement.copyOf().apply { this[5] = '1'.code.toByte() }
+        val missingVersion = byteArrayOf(0xa2.toByte()) + engagement.copyOfRange(6, engagement.size)
+        val nonTextVersion = byteArrayOf(0xa3.toByte(), 0, 1) + engagement.copyOfRange(6, engagement.size)
+        listOf(wrongVersion, missingVersion, nonTextVersion).forEach { invalid ->
+            val uri = "mdoc:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(invalid)
+            assertThrows(IllegalArgumentException::class.java) { VerifierMdocQrParser.parse(uri) }
+            assertThrows(IllegalArgumentException::class.java) {
+                VerifierEphemeralMdocSession.establish(invalid, qr.eDeviceKeyBytes).close()
+            }
+        }
+        VerifierEphemeralMdocSession.establish(engagement, qr.eDeviceKeyBytes).close()
+    }
+
+    @Test
     fun verifierProximityControllerDisablesNfcHandoverAndHandlesMissingBleRadios() {
         val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest)
         val wallet = WalletOwnedMdocEngagement.start()

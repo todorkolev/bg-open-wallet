@@ -701,12 +701,19 @@ class WalletProviderService(
     private fun authenticateUnitForIssuance(command: IssueCommand, now: Instant): UnitRecord {
         requireId(command.processId, "WUA_BINDING_FAILED")
         if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
-        val presentedHash = Encoding.sha256(command.unitAuthorization.toByteArray(StandardCharsets.US_ASCII))
-        val tokenHash = presentedHash.joinToString("") { "%02x".format(it) }
-        val unit = repository.findUnitBySessionTokenHash(tokenHash)
-            ?: throw WalletProviderException("WUA_BINDING_FAILED")
-        if (!Encoding.constantTimeEqual(presentedHash, hex(unit.sessionTokenHash))) {
-            throw WalletProviderException("WUA_BINDING_FAILED")
+        val proof = command.walletAttestationEndpoint?.let { endpoint ->
+            verifyWalletAttestationAuthorization(command.unitAuthorization, endpoint, command.requestDigest, now,
+                repository::findUnitBySessionTokenHash)
+        }
+        val unit = proof?.unit ?: run {
+            val presentedHash = Encoding.sha256(command.unitAuthorization.toByteArray(StandardCharsets.US_ASCII))
+            val tokenHash = java.util.HexFormat.of().formatHex(presentedHash)
+            val found = repository.findUnitBySessionTokenHash(tokenHash)
+                ?: throw WalletProviderException("WUA_BINDING_FAILED")
+            if (!Encoding.constantTimeEqual(presentedHash, hex(found.sessionTokenHash))) {
+                throw WalletProviderException("WUA_BINDING_FAILED")
+            }
+            found
         }
         if (!now.isBefore(config.plannedTeardown)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
         if (!now.isBefore(unit.sessionExpiresAt)) throw WalletProviderException("WUA_BINDING_FAILED")
@@ -714,6 +721,9 @@ class WalletProviderService(
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
         lifecycle?.requireIssuanceAllowed(unit.unitHandle)
+        if (proof != null && !repository.reserveWalletAttestationProof(unit.sessionTokenHash, proof.jti, proof.expiresAt, now)) {
+            throw WalletProviderException("WUA_REPLAY")
+        }
         return unit
     }
 
@@ -1118,6 +1128,7 @@ class WalletProviderService(
                 )
                 requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
                 val ka = issueKa(targetKeys, nonce.nonce, now, kaStatus, resolvedAssurance)
+                if (Thread.currentThread().isInterrupted) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
                 val process = IssuanceProcess(
                     command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
                     existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,

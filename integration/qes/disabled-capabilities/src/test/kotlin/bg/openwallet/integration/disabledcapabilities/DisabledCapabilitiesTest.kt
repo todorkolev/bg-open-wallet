@@ -882,6 +882,23 @@ private fun mutationLoadBearing() {
             ),
         )
     }
+    for ((tag, rule) in listOf(
+        "trust" to """<trust group="bg[.]openwallet" name="q[t]sp-client" regex="true"/>""",
+        "trusting" to """<trusting name="eidas-q[e]s" regex="true"/>""",
+        "component" to """<component name="qualified-s[i]gning" regex="true"/>""",
+    )) {
+        expectRedWith("AC2_DISABLED_REGEX_${tag}_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+            DisabledCapabilitiesOracle.inspectVerificationMetadata("<verification-metadata>$rule</verification-metadata>")
+        }
+    }
+    expectRedWith("AC2_VERIFICATION_METADATA_INVALID_REGEX_RED", "VERIFICATION_METADATA_REGEX_INVALID") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            """<verification-metadata><trust name="q[tsp-client" regex="true"/></verification-metadata>""",
+        )
+    }
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(
+        """<verification-metadata><trust group="bg[.]openwallet" name="wallet-[c]ore" regex="true"/></verification-metadata>""",
+    )
     expectRedWith("AC2_QTSP_TRUSTED_KEY_TRUSTING_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
         DisabledCapabilitiesOracle.inspectVerificationMetadata(
             verificationMetadata.replace(
@@ -1045,6 +1062,12 @@ private fun mutationLoadBearing() {
             ios,
         )
     }
+    expectRedWith("AC4_ANDROID_FUNCTION_TYPE_RECEIVER_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            mapOf("Probe.kt" to "fun List<() -> Unit>.qualifiedSigningIntent() = Unit"),
+            ios,
+        )
+    }
     expectRedWith("AC4_ANDROID_CALLABLE_VAL_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
@@ -1067,6 +1090,9 @@ private fun mutationLoadBearing() {
         "CLASS_FUNC" to "public class func qualifiedSigningIntent() {}",
         "STATIC_FUNC" to "public static func qualifiedSigningIntent() {}",
         "OVERRIDE_CLASS_FUNC" to "override class func qualifiedSigningIntent() {}",
+        "STATIC_LET" to "public static let qualifiedSigningIntent: () -> Void = {}",
+        "CLASS_VAR" to "override class var qualifiedSigningIntent: () -> Void { {} }",
+        "PRIVATE_VAR" to "private lazy var qualifiedSigningIntent = {}",
     )) {
         val swiftInv = DisabledCapabilitiesOracle.declarationInventory(mapOf("Probe.swift" to decl), "swift")
         checkThat(
@@ -1091,8 +1117,18 @@ private fun mutationLoadBearing() {
             sources[path] = sources.getValue(path) + "\n" +
                 "let regexOne = #/class QesSigner/#\n" +
                 "let regexTwo = ##/func qualifiedSigningIntent/##\n" +
-                "let regexMulti = #/\n  class QesSigner\n  func qualifiedSigningIntent\n/#\n"
+                "let regexMulti = #/\n  class QesSigner\n  func qualifiedSigningIntent\n/#\n" +
+                "let regexEscapedSlash = #/\\/#class QesSigner/#\n" +
+                "let regexEscapedBackslash = #/\\\\/#\n" +
+                "func regularEntryPoint() {}\n"
         },
+    )
+    checkThat(
+        DisabledCapabilitiesOracle.declarationInventory(
+            mapOf("Probe.swift" to "let regex = #/\\\\/#\nfunc regularEntryPoint() {}"),
+            "swift",
+        ).any { it.endsWith(":func:regularEntryPoint") },
+        "Swift regex escaped backslash hid the following declaration",
     )
     // Round 3 L1: a bare carriage return ends a line for kotlinc/swiftc but
     // not for the lexer, so it is refused rather than read as comment text.
@@ -1327,6 +1363,24 @@ private fun mutationLoadBearing() {
         // Round 16 F13: ordinary log string mentioning subprojects must not trigger a false positive.
         Files.writeString(wpBuild, "logger.info(\"No subprojects found\")\n")
         DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        val quotedMemberBuild = wpBuild.resolveSibling("build.gradle")
+        for ((label, access) in listOf(
+            "SINGLE" to "rootProject.'subprojects'",
+            "DOUBLE" to """project."allprojects"""",
+            "SAFE" to "rootProject?. 'subprojects'",
+            "SPREAD" to "rootProject*. 'allprojects'",
+        )) {
+            Files.writeString(quotedMemberBuild, "$access\n")
+            expectRedWith(
+                "AC2_QTSP_GROOVY_QUOTED_${label}_MEMBER_RED",
+                "QTSP_GRADLE_DEPENDENCY_OUTSIDE_ADAPTER actual=[services/wallet-provider/build.gradle:project-enumeration-or-reflection]",
+            ) {
+                DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+            }
+        }
+        Files.writeString(quotedMemberBuild, """logger.info("No subprojects found"); logger.info("rootProject.'subprojects'")""")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
+        Files.delete(quotedMemberBuild)
         val opsKeysBuild = depRoot.resolve("infra/key-management/build.gradle.kts")
         Files.createDirectories(opsKeysBuild.parent)
         val opsKeysBuildSource = Files.readString(ROOT.resolve("infra/key-management/build.gradle.kts"))

@@ -349,7 +349,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     model.open(.feature(.migration))
     #expect(model.state.routes[.home]?.count == 2)
 
-    // Short background (30s < 120s grace): preserves navigation stack on return to active.
+    // Short background (30s < 120s grace): retains navigation stack on return to active.
     model.noteEnteredBackground()
     clock.set(clock.read().addingTimeInterval(30))
     await model.handleReturnedToActive()

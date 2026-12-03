@@ -538,14 +538,19 @@ class PidIssuanceService(
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val suppliedDigest = sha256Hex(command.refreshToken.toByteArray(Charsets.US_ASCII))
-        val transaction = store.findByPoaRefreshTokenDigest(suppliedDigest) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val transaction = store.findByPoaRefreshTokenDigest(suppliedDigest) ?: throw ProtocolFailure(FailureReason.WRONG_BODY, "invalid_grant")
         val now = clock.instant()
         val teardown = teardownAt
         val absoluteExpiry = transaction.poaRefreshAbsoluteExpiry ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (!now.isBefore(teardown) || !now.isBefore(absoluteExpiry) || !transaction.hasActivePoaAuthorization()) {
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
-        val wia = certificateVerifier.verifyWia(command.wia, command.runId)
+        val wia = try {
+            certificateVerifier.verifyWia(command.wia, command.runId)
+        } catch (failure: ProtocolFailure) {
+            if (failure.reason == FailureReason.WRONG_TIME) throw ProtocolFailure(failure.reason, "invalid_client")
+            throw failure
+        }
         val pop = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
         val dpop = try {
             Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.poaDpopJkt, null, store::replaySeen)

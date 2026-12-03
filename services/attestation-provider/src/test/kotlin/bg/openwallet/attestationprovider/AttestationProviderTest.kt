@@ -62,7 +62,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import java.security.KeyStore
 
-private class MutableClock(private var value: Instant) : Clock() {
+private class MutableClock(@Volatile private var value: Instant) : Clock() {
     override fun getZone(): ZoneId = ZoneOffset.UTC
     override fun withZone(zone: ZoneId): Clock = this
     override fun instant(): Instant = value
@@ -425,6 +425,7 @@ private class Fixture(
     fixtureRunId: String? = null,
     teardownDays: Long = 10,
     statusEvidenceSigner: KeyPair? = null,
+    private val retirementSweepInterval: Duration? = null,
 ) : AutoCloseable {
     val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
@@ -469,7 +470,7 @@ private class Fixture(
         walletTerminalKey.public, mdoc.material, statePath,
         statusCounterpart ?: if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
-        upstreamStatusResolver = upstreamStatusResolver), tls.material)
+        upstreamStatusResolver = upstreamStatusResolver), tls.material, retirementSweepInterval = retirementSweepInterval)
     fun restart() { application.close(); application = newApplication() }
     fun spawnPeer(): AttestationApplication = newApplication()
     fun invalidRunStartup(candidate: String): Throwable? = runCatching {
@@ -2675,7 +2676,7 @@ private fun testExpiredPreparedLostReplyRetiresCounterpart() {
     val externallyCommitted = linkedMapOf<Long, List<StatusReference>>()
     val externallyRetired = linkedSetOf<Long>()
     var dropNextCommitReply = false
-    var statusRetireUnavailable = false
+    val statusRetireUnavailable = java.util.concurrent.atomic.AtomicBoolean(false)
     val statusPort = object : StatusLifecycleCounterpart {
         override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus = delegate.resolveWiaStatus(runId, wiaDigest)
         override fun findAllocationValidity(runId: String, associationId: String): Instant? = delegate.findAllocationValidity(runId, associationId)
@@ -2697,14 +2698,15 @@ private fun testExpiredPreparedLostReplyRetiresCounterpart() {
             return evidence
         }
         override fun retire(command: RetirementCommand): RetirementEvidence {
-            if (statusRetireUnavailable) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            if (statusRetireUnavailable.get()) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
             val evidence = delegate.retire(command)
             externallyRetired += command.generationId
             return evidence
         }
     }
 
-    Fixture("expired-prepared-lost-reply", initial = initial, statusCounterpart = statusPort, statusEvidenceSigner = statusKey).use { fixture ->
+    Fixture("expired-prepared-lost-reply", initial = initial, statusCounterpart = statusPort, statusEvidenceSigner = statusKey,
+        retirementSweepInterval = Duration.ofMillis(100)).use { fixture ->
         val familyKey = ecKey()
         // 1. Commit gen 1 cleanly.
         val req1 = fixture.prepare(dpopKey = familyKey)
@@ -2718,26 +2720,21 @@ private fun testExpiredPreparedLostReplyRetiresCounterpart() {
         check(gen2Prepared.phase == BatchPhase.PREPARED && gen2Prepared.statusEvidenceDigest == null)
         check(2L in externallyCommitted && 2L !in externallyRetired)
 
-        // 3. Advance clock past gen 2's grant expiry while SVC-STATUS retirement is temporarily unreachable.
+        statusRetireUnavailable.set(true)
         clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
         fixture.clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
-        statusRetireUnavailable = true
-        val req3Blocked = fixture.prepare(dpopKey = familyKey)
-        expectHttpReason("status_unavailable", fixture.issue(req3Blocked))
-        val gen2TerminalUnretired = fixture.service.state().single { it.generationId == 2L }
-        check(gen2TerminalUnretired.phase == BatchPhase.TERMINAL && gen2TerminalUnretired.retiredAt == null) {
-            "expired PREPARED batch must remain unretired TERMINAL while SVC-STATUS is unavailable"
+        fun awaitState(predicate: (BatchRecord) -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!predicate(fixture.service.state().single { it.generationId == 2L })) {
+                check(System.nanoTime() < deadline) { "scheduled retirement did not transition generation 2" }
+                Thread.sleep(25)
+            }
         }
-        check(fixture.service.state().none { it.generationId == 3L }) {
-            "family must remain blocked until potentially committed counterpart is retired"
-        }
-
-        // 4. SVC-STATUS recovers -> retireDueGenerations retires gen 2 even though statusEvidenceDigest == null!
-        statusRetireUnavailable = false
-        val retiredCount = fixture.service.retireDueGenerations(clock.instant())
-        check(retiredCount == 1 && 2L in externallyRetired) {
-            "terminal retirement sweep must retire expired PREPARED batch with null statusEvidenceDigest (retired=$retiredCount)"
-        }
+        awaitState { it.phase == BatchPhase.TERMINAL }
+        check(fixture.service.state().single { it.generationId == 2L }.retiredAt == null)
+        statusRetireUnavailable.set(false)
+        awaitState { it.retiredAt != null }
+        check(2L in externallyRetired)
         val gen2Retired = fixture.service.state().single { it.generationId == 2L }
         check(gen2Retired.phase == BatchPhase.TERMINAL && gen2Retired.retiredAt != null)
 

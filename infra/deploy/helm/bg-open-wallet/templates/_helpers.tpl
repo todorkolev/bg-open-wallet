@@ -226,6 +226,38 @@ Deployment name for a specific BGOW microservice.
 {{- toJson (dict "names" (get $map . | default list)) -}}
 {{- end -}}
 
+{{- define "bg-open-wallet.rpRegistryCompanionPaths" -}}
+{{- $files := deepCopy .configured -}}
+{{- $companions := list -}}
+{{- $stateFiles := list -}}
+{{- range $path, $env := .configured -}}
+{{- if eq $env "BGOW_RPREG_REGISTRY_STATE_PATH" -}}
+{{- $journal := printf "%s.commit-intent" $path -}}
+{{- $companions = append $companions (dict "path" $journal "owner" $env) -}}
+{{- $stateFiles = append $stateFiles (dict "path" $journal "owner" $env) -}}
+{{- end -}}
+{{- if ne $env "BGOW_RPREG_ACCESS_ARTIFACTS_PATH" -}}
+{{- $stateFiles = append $stateFiles (dict "path" $path "owner" $env) -}}
+{{- end -}}
+{{- end -}}
+{{- range $file := $stateFiles -}}
+{{- $companions = append $companions (dict "path" (printf "%s.lock" $file.path) "owner" $file.owner) -}}
+{{- $companions = append $companions (dict "path" (printf "%s/.%s.staging" (dir $file.path) (base $file.path) | clean) "owner" $file.owner) -}}
+{{- end -}}
+{{- $paths := list -}}
+{{- range $file := $companions -}}
+{{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" "rp-registry" "envName" $file.owner "value" $file.path "mountPath" $.mountPath) -}}
+{{- range $path, $owner := $files -}}
+{{- if eq (include "bg-open-wallet.pathsOverlap" (dict "a" $path "b" $file.path)) "true" -}}
+{{- fail (printf "Service rp-registry companion path %q for %s collides with %q for %s" $file.path $file.owner $path $owner) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $files $file.path $file.owner -}}
+{{- $paths = append $paths $file.path -}}
+{{- end -}}
+{{- toJson (dict "paths" $paths) -}}
+{{- end -}}
+
 {{- define "bg-open-wallet.pathsOverlap" -}}
 {{- $a := clean .a -}}
 {{- $b := clean .b -}}
@@ -646,7 +678,7 @@ true
 {{- fail (printf "Service %s is a StatefulSet and must declare persistence.mountPath and persistence.size" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- if and $prod (eq ((.Values.global.hsm | default dict).provider | default "") "cloudhsm") (eq $name "witness-service") (not (and (kindIs "bool" $svc.hsmAccess) $svc.hsmAccess)) -}}
+{{- if and $prod (eq (($.Values.global.hsm | default dict).provider | default "") "cloudhsm") (eq $name "witness-service") (not (and (kindIs "bool" $svc.hsmAccess) $svc.hsmAccess)) -}}
 {{- fail "witness-service requires hsmAccess: true in production when global.hsm.provider is cloudhsm" -}}
 {{- end -}}
 {{- if and $prod (has $name (list "witness-service" "transparency-service" "rp-registry")) -}}
@@ -688,6 +720,10 @@ true
 {{- if not (hasKey $persistentSeen $reqPathEnv) -}}
 {{- fail (printf "Service %s must set persistent path env %s inside persistence.mountPath %v" $name $reqPathEnv $mountPath) -}}
 {{- end -}}
+{{- end -}}
+{{- if eq $name "rp-registry" -}}
+{{- $companions := include "bg-open-wallet.rpRegistryCompanionPaths" (dict "configured" $persistentNormalized "mountPath" $mountPath) | fromJson -}}
+{{- $protectedPaths = concat $protectedPaths $companions.paths -}}
 {{- end -}}
 {{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "tmp" "mountPath" "/tmp" "protectedPaths" $protectedPaths) -}}
 {{- if and $.Values.global.spire $.Values.global.spire.enabled -}}

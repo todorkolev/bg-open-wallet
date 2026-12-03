@@ -146,6 +146,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         factory.credentialHooks.admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
             storeIssuedPidBatch(instances, issuer = issuer, batchId = batchId, receiptDigest = receiptDigest)
         }
+        factory.credentialHooks.hasActivatedPair = pidBatchPool::hasActivatedPair
+        factory.credentialHooks.admitVerifiedPair = { pair, mdoc, issuer, at ->
+            pidBatchPool.addBatch(listOf(mdoc), issuer = issuer, issuedAt = at, verifiedPair = pair)
+        }
         factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
         factory.credentialHooks.pidLastMetadata = { pidBatchPool.lastAdmittedMetadata }
@@ -305,7 +309,15 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     fun beginCredentialAuthorization(kind: CredentialKind, openBrowser: (URI) -> Unit) {
         if (connectionMode != ConnectionMode.LIVE) return
-        run(onDone = openBrowser) { liveIssuanceGateway().beginCredentialAuthorization(kind) }
+        run(onDone = { url: URI? -> url?.let(openBrowser) }) {
+            val live = liveIssuanceGateway()
+            if (kind == CredentialKind.PID && live.hasPendingPidActivation()) {
+                live.beginPid(PidScenario.STANDARD)
+                null
+            } else {
+                live.beginCredentialAuthorization(kind)
+            }
+        }
     }
 
     private var queuedAuthorizationCallback: URI? = null

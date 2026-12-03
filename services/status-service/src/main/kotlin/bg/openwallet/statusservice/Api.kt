@@ -25,20 +25,89 @@ class StatusHttpHandler(
     private fun hasQuery(request: ServerRequest): Boolean =
         runCatching { request.uri().rawQuery != null }.getOrDefault(false)
 
+    private fun pidHead(target: Long? = null): PairSnapshotHead {
+        val now = clock.instant()
+        val teardown = plannedTeardown
+        if (teardown != null && !now.isBefore(teardown)) {
+            if (!now.isBefore(teardown.plus(Duration.ofDays(31)))) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+            val final = chain.finalHeadOrNull() ?: run {
+                try {
+                    chain.resync()
+                } catch (failure: RuntimeException) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, failure)
+                }
+                chain.finalHeadOrNull()
+            } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            if (final.issuedAt != teardown || final.expiresAt != teardown.plus(Duration.ofDays(31)) ||
+                (target != null && target != final.sequence)
+            ) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            requireFinalPidObjects(final)
+            return final
+        }
+        if (target == null || target >= chain.size()) runCatching { chain.resync() }
+        val head = if (target != null) chain.currentOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID) else chain.current()
+        if (teardown != null && !clock.instant().isBefore(teardown)) return pidHead(target)
+        if (head.issuedAt > now) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        return head
+    }
+
+    private fun requireFinalPidObjects(head: PairSnapshotHead) {
+        val payload = compactPayload(head.compact.bytes()) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val seen = mutableSetOf<String>()
+        for ((field, lane) in mapOf("pid_mdoc_lists" to "pid-mdoc", "pid_sd_jwt_vc_lists" to "pid-sd-jwt")) {
+            val rows = payload[field]
+            if (rows == null || !rows.isArray || rows.isEmpty) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            val prefix = "${issuer.trimEnd('/')}/$lane/v1/$runId/"
+            for (row in rows) {
+                val uri = row["uri"]?.asString()?.takeIf {
+                    it.startsWith(prefix) && LIST_ID_PATTERN.matches(it.removePrefix(prefix)) && seen.add(it)
+                } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                val digest = row["compact_jws_sha256"]?.asString()
+                    ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                val list = objectStore?.get(digest) ?: finalReader?.statusObject(uri)
+                    ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                if (sha256Hex(list.bytes()) != digest) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+        }
+    }
+
+    private fun compactPayload(bytes: ByteArray): tools.jackson.databind.JsonNode? {
+        val segments = bytes.toString(Charsets.US_ASCII).split('.')
+        if (segments.size != 3) return null
+        return runCatching { JSON.readTree(decodeB64(segments[1])) }.getOrNull()
+    }
+
+    private fun pidReadError(failure: StatusRefusal, defaultStatus: Int): Mono<ServerResponse> {
+        val status = when (failure.code) {
+            RefusalCode.TEARDOWN_SEALED -> 410
+            RefusalCode.SNAPSHOT_INCOMPLETE -> 503
+            else -> defaultStatus
+        }
+        return ServerResponse.status(status).cacheControl(CacheControl.noStore()).build()
+    }
+
+    private fun requireStillServeable(head: PairSnapshotHead) {
+        val now = clock.instant()
+        if (plannedTeardown != null && !now.isBefore(plannedTeardown)) {
+            if (head.issuedAt != plannedTeardown) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            if (!now.isBefore(head.expiresAt)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        }
+    }
+
     fun current(request: ServerRequest): Mono<ServerResponse> {
         if (request.pathVariable("run_id") != runId) return ServerResponse.notFound().build()
         if (hasQuery(request)) return ServerResponse.badRequest().build()
         return Mono.fromCallable {
-            if (chain.finalHeadOrNull() == null) runCatching { chain.resync() }
-            chain.current().compact.bytes()
+            pidHead()
         }.subscribeOn(Schedulers.boundedElastic())
-            .flatMap { bytes ->
+            .flatMap { head ->
+                requireStillServeable(head)
                 ServerResponse.ok()
                     .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain-object.v1+jws"))
                     .cacheControl(CacheControl.noCache().mustRevalidate())
-                    .bodyValue(bytes)
+                    .bodyValue(head.compact.bytes())
             }
-            .onErrorResume(StatusRefusal::class.java) { ServerResponse.status(503).build() }
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
     }
 
     fun chainPage(request: ServerRequest): Mono<ServerResponse> {
@@ -55,17 +124,18 @@ class StatusHttpHandler(
             return ServerResponse.badRequest().build()
         }
         return Mono.fromCallable {
-            if (target >= chain.size()) runCatching { chain.resync() }
-            Jcs.encode(chain.chainPage(first, target))
+            val head = pidHead(target)
+            head to Jcs.encode(chain.chainPage(first, target))
         }
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap { encoded ->
+            .flatMap { (head, encoded) ->
+                requireStillServeable(head)
                 ServerResponse.ok()
                     .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain.v1+jcs"))
                     .cacheControl(CacheControl.noCache().mustRevalidate())
                     .bodyValue(encoded)
             }
-            .onErrorResume(StatusRefusal::class.java) { ServerResponse.badRequest().build() }
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 400) }
             .onErrorResume(IllegalArgumentException::class.java) { ServerResponse.badRequest().build() }
     }
 
@@ -83,17 +153,18 @@ class StatusHttpHandler(
             return ServerResponse.badRequest().build()
         }
         return Mono.fromCallable {
-            if (target >= chain.size()) runCatching { chain.resync() }
-            Jcs.encode(chain.successorsPage(after, target))
+            val head = pidHead(target)
+            head to Jcs.encode(chain.successorsPage(after, target))
         }
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap { encoded ->
+            .flatMap { (head, encoded) ->
+                requireStillServeable(head)
                 ServerResponse.ok()
                     .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain.v1+jcs"))
                     .cacheControl(CacheControl.noCache().mustRevalidate())
                     .bodyValue(encoded)
             }
-            .onErrorResume(StatusRefusal::class.java) { ServerResponse.badRequest().build() }
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 400) }
             .onErrorResume(IllegalArgumentException::class.java) { ServerResponse.badRequest().build() }
     }
 
@@ -113,15 +184,9 @@ class StatusHttpHandler(
         }
         val uri = "${issuer.trimEnd('/')}/$kind/v1/$runId/$listId"
         return Mono.fromCallable {
-            if (chain.finalHeadOrNull() == null) runCatching { chain.resync() }
-            var isFinal = chain.finalHeadOrNull() != null
-            var digest = digestInCurrentHead(field, uri)
-            if (digest == null) {
-                runCatching { chain.resync() }
-                isFinal = chain.finalHeadOrNull() != null
-                digest = digestInCurrentHead(field, uri)
-            }
-            if (digest == null) return@fromCallable null
+            val head = pidHead()
+            val isFinal = plannedTeardown == head.issuedAt || chain.finalHeadOrNull()?.sequence == head.sequence
+            val digest = digestInHead(head, field, uri) ?: return@fromCallable null
             val stored = store?.get(digest)
                 ?: (if (isFinal) finalReader?.statusObject(uri) else null)
                 ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
@@ -129,8 +194,9 @@ class StatusHttpHandler(
             if (sha256Hex(bytes) != digest) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
             val responseNow = clock.instant()
             val maxAge = remainingCacheSeconds(bytes, responseNow, isFinal)
-            bytes to maxAge
-        }.subscribeOn(Schedulers.boundedElastic()).flatMap { (bytes, maxAge) ->
+            Triple(head, bytes, maxAge)
+        }.subscribeOn(Schedulers.boundedElastic()).flatMap { (head, bytes, maxAge) ->
+            requireStillServeable(head)
             val cache = if (maxAge >= 1L) CacheControl.maxAge(maxAge, TimeUnit.SECONDS).cachePublic().mustRevalidate()
             else CacheControl.noStore()
             ServerResponse.ok()
@@ -161,9 +227,9 @@ class StatusHttpHandler(
             val now = clock.instant()
             val sealedNow = seal?.isOpen() == false || (plannedTeardown != null && !now.isBefore(plannedTeardown))
             if (sealedNow) {
-                val tombstone = walletStatusLists?.loadFinalTombstone(type, uri)
-                    ?: finalReader?.statusObject(uri)
-                    ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                val tombstone = if (walletStatusLists != null) walletStatusLists.loadFinalTombstone(type, uri)
+                    else finalReader?.statusObject(uri)
+                if (tombstone == null) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
                 val bytes = tombstone.bytes()
                 val maxAge = remainingCacheSeconds(bytes, clock.instant(), isFinal = true)
                 return@fromCallable bytes to maxAge
@@ -191,11 +257,8 @@ class StatusHttpHandler(
             }
     }
 
-    private fun digestInCurrentHead(field: String, uri: String): String? {
-        val head = chain.currentOrNull() ?: return null
-        val segments = head.compact.bytes().toString(Charsets.US_ASCII).split('.')
-        if (segments.size != 3) return null
-        val payload = runCatching { JSON.readTree(decodeB64(segments[1])) }.getOrNull() ?: return null
+    private fun digestInHead(head: PairSnapshotHead, field: String, uri: String): String? {
+        val payload = compactPayload(head.compact.bytes()) ?: return null
         val rows = payload[field] ?: return null
         if (!rows.isArray) return null
         for (row in rows) {

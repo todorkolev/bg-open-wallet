@@ -226,7 +226,13 @@ fun main() {
         environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true) 8444 else null
     require(extendedPort != listener.port) { "Extended and PoA ingress require distinct ports" }
     AttestationApplication.start(configuration, tlsMaterial, bindAddress = listener.bindAddress, port = listener.port,
-        extendedPort = extendedPort).use {
-        CountDownLatch(1).await()
+        extendedPort = extendedPort, retirementSweepInterval = java.time.Duration.ofSeconds(1)).use { application ->
+        val shutdown = Thread(application::close, "attestation-shutdown")
+        Runtime.getRuntime().addShutdownHook(shutdown)
+        try {
+            CountDownLatch(1).await()
+        } finally {
+            runCatching { Runtime.getRuntime().removeShutdownHook(shutdown) }
+        }
     }
 }

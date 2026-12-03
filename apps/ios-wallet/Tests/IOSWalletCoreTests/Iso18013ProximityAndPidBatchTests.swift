@@ -234,7 +234,7 @@ final class DestroyedAliasRecorder: @unchecked Sendable {
 
     let pool1 = try PidBatchPool(
         lowWaterMark: 1,
-        persistence: store,
+        persistence: store, requiresPairActivation: false,
         onDestroyKeyAlias: { destroyed.record($0) }
     )
     try pool1.addBatch([
@@ -275,7 +275,7 @@ final class DestroyedAliasRecorder: @unchecked Sendable {
     // Restart with fresh pool backed by same store: burned IDs remain rejected
     let pool2 = try PidBatchPool(
         lowWaterMark: 1,
-        persistence: store,
+        persistence: store, requiresPairActivation: false,
         onDestroyKeyAlias: { destroyed.record($0) }
     )
     #expect(pool2.availableCount(at: now) == 1)
@@ -313,7 +313,7 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
 }
 
 @Test func pidBatchPoolRollsBackOnSaveFailureAndFailsClosedOnCorruptLoad() throws {
-    let pool = try PidBatchPool(lowWaterMark: 1, persistence: FailingPidPoolStore(failOnLoad: false))
+    let pool = try PidBatchPool(lowWaterMark: 1, persistence: FailingPidPoolStore(failOnLoad: false), requiresPairActivation: false)
     #expect(throws: FailingPidPoolStore.SaveFailure.self) {
         _ = try pool.addBatch([
             SingleUsePidInstance(
@@ -556,22 +556,16 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
 @Test func pidBatchPoolCountsOnlyUnexpiredInstancesForAvailabilityAndReplenishment() async throws {
     let now = Date()
     let pool = PidBatchPool(lowWaterMark: 1)
-    try pool.addBatch([
-        SingleUsePidInstance(
-            instanceID: "pid-expired",
-            keyAlias: "alias-expired",
-            statusIndex: 1,
-            encodedCredential: Data("expired-mdoc".utf8),
-            validUntil: now.addingTimeInterval(-60)
-        ),
-        SingleUsePidInstance(
-            instanceID: "pid-usable",
-            keyAlias: "alias-usable",
-            statusIndex: 2,
-            encodedCredential: Data("usable-mdoc".utf8),
-            validUntil: now.addingTimeInterval(3_600)
-        ),
-    ])
+    let expired = SingleUsePidInstance(instanceID: "pid-expired", keyAlias: "alias-expired", statusIndex: 1,
+        encodedCredential: Data("expired-mdoc".utf8), validUntil: now.addingTimeInterval(-60))
+    let usable = SingleUsePidInstance(instanceID: "pid-usable", keyAlias: "alias-usable", statusIndex: 2,
+        encodedCredential: Data("usable-mdoc".utf8), validUntil: now.addingTimeInterval(3_600))
+    try pool.addBatch([expired])
+    let pair = PIDPairBinding(issuanceID: "issuance", issuer: "https://pid.bg-open-wallet.test", activatedAt: now,
+        receiptDigest: String(repeating: "a", count: 64), orderedPairDigest: String(repeating: "b", count: 64),
+        mdocID: usable.instanceID, mdocAlias: usable.keyAlias, mdocDigest: try WalletEncoding.sha256Hex(usable.encodedCredential),
+        sdJwt: "sd-jwt", sdJwtAlias: "sd-key")
+    _ = try pool.addBatch([usable], verifiedPair: pair)
 
     #expect(pool.availableCount(at: now) == 1)
     #expect(pool.remainingCount == 1)

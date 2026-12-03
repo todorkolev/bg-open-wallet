@@ -64,18 +64,6 @@ internal class VerifierSession internal constructor(
      */
     @Volatile internal var statusCheckerSource: () -> CredentialStatusChecker? = { null }
 
-    private val selectedProfile = MutableStateFlow(AgeCheckProfile.AGE_VERIFICATION)
-
-    /** Operator-selected docType for the next proximity age check (`av.1` or a PID instance). */
-    val ageProfile = selectedProfile.asStateFlow()
-
-    /** Profile actually signed into the last DeviceRequest; the response must match it. */
-    @Volatile private var requestedProfile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION
-
-    fun selectAgeProfile(profile: AgeCheckProfile) {
-        if (current.value is VerifierScreen.Home) selectedProfile.value = profile
-    }
-
     /**
      * Reader-signed `DeviceRequest` (ReaderAuth with x5chain) for the live proximity session. Only a
      * provisioned reader signs in release builds; debug builds may fall back to the synthetic demo
@@ -83,14 +71,13 @@ internal class VerifierSession internal constructor(
      */
     fun signedReaderRequest(
         sessionTranscript: ByteArray,
-        profile: AgeCheckProfile = selectedProfile.value,
+        profile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION,
     ): ByteArray {
+        require(profile == AgeCheckProfile.AGE_VERIFICATION) { "Unsupported age-check docType" }
         val signer = provisionedReaderSigner()
             ?: if (SyntheticDemo.enabled) activeVerifier().readerRequestSigner() else null
-        val request = (signer ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE))
+        return (signer ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE))
             .signedAgeDeviceRequest(sessionTranscript, profile)
-        requestedProfile = profile
-        return request
     }
 
     @Synchronized
@@ -209,7 +196,7 @@ internal class VerifierSession internal constructor(
         verificationTime: Instant = Instant.now(),
         eReaderPrivateKey: PrivateKey? = null,
         statusChecker: CredentialStatusChecker? = statusCheckerSource(),
-        expectedProfile: AgeCheckProfile = requestedProfile,
+        expectedProfile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION,
     ): CompletedCheck {
         val responseCopy = responsePayload.copyOf()
         val transcriptCopy = sessionTranscript.copyOf()

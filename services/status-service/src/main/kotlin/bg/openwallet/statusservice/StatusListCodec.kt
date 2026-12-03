@@ -244,7 +244,7 @@ class StatusListPublisher(
         at: Instant,
         epoch: Long?,
         expiry: Instant,
-    ): PublishedStatusList = sign(list, uri, at, epoch, expiry)
+    ): PublishedStatusList = sign(list, uri, at, epoch, expiry, final = true)
 
     private fun sign(
         list: StatusList,
@@ -252,6 +252,7 @@ class StatusListPublisher(
         at: Instant,
         epoch: Long?,
         expiry: Instant,
+        final: Boolean = false,
     ): PublishedStatusList {
         if (PidStatusLists.isPidListUri(uri) && (!list.authoritativePidLayout || list.id != uri)) {
             throw StatusRefusal(RefusalCode.INVALID_WIRE)
@@ -266,8 +267,16 @@ class StatusListPublisher(
             .put("exp", expiry.epochSecond).put("ttl", STATUS_TTL_SECONDS).set("status_list", status)
             .put("profile_id", profileId).put("run_id", runId)
         epoch?.let { payload.put("pid_status_epoch", it) }
-        val compact = CompactJwsCodec(signer).sign(payload, "statuslist+jwt", statusHeader = true)
+        val compact = CompactJwsCodec(signer).sign(payload, "statuslist+jwt", statusHeader = true, final = final)
         return PublishedStatusList(list.type, uri, epoch, at, expiry, compact)
+    }
+
+    internal fun requireFinalCapacity(lists: Collection<StatusList>) {
+        val signatures = lists.groupingBy { it.type.logicalSigner }.eachCount().toMutableMap()
+        signatures.merge("pid-status-signer", 1, Int::plus)
+        if (signatures.any { (id, count) -> count > (signerByLogical[id]?.maximumFinalSignatures ?: 0) }) {
+            throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE, IllegalStateException("Status signers cannot sign the complete final set"))
+        }
     }
 
     internal fun sealPrivateOperations() = operationSeal.seal()

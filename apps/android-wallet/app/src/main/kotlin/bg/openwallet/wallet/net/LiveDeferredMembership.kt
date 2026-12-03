@@ -13,6 +13,7 @@ internal data class DeferredMembership(
     val nextPollAt: Long,
     val credentials: List<String> = emptyList(),
     val authorizationExpiresAt: Long? = null,
+    val holderKey: String? = null,
 )
 
 /** Serializes polling and installation over the same durable wallet journal. */
@@ -30,7 +31,7 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
                     row["reference"] as String, row["issuer"] as String,
                     row["account"] as String, row["interval"] as Long,
                     row["next_poll"] as Long, (row["credentials"] as List<*>).map { it as String },
-                    row["authorization_expires_at"] as Long?,
+                    row["authorization_expires_at"] as Long?, row["holder_key"] as String?,
                 )
             }
         } finally {
@@ -53,6 +54,7 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
                 put("next_poll", it.nextPollAt)
                 put("credentials", it.credentials)
                 it.authorizationExpiresAt?.let { expiry -> put("authorization_expires_at", expiry) }
+                it.holderKey?.let { holderKey -> put("holder_key", holderKey) }
             }
         }))
         vault.write(vault.seal(plaintext, aad))

@@ -36,6 +36,7 @@ public struct LiveCredentialToken: Sendable, Equatable {
     public let accessToken: String
     public let expiresAt: Date
     public let attestation: LiveClientAttestation?
+    public let issuanceTransactionID: String?
 }
 
 public protocol LiveCredentialTokenStore: Sendable {
@@ -107,6 +108,15 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     public func requireAuthorized(configurationID: String) async throws { _ = try token(configurationID) }
 
     public func isAuthorized(configurationID: String) -> Bool { (try? token(configurationID)) != nil }
+
+    public func pidIssuanceTransactionID() async throws -> String {
+        guard let id = try token(LiveCredentialWire.pidConfiguration).issuanceTransactionID,
+              fullyMatches(id, "[A-Za-z0-9_-]{22}"),
+              let bytes = try? WalletEncoding.decodeBase64URL(id, field: "PID issuance transaction"),
+              bytes.count == 16, WalletEncoding.base64URL(bytes) == id
+        else { throw LiveWalletError.authorizationRequired }
+        return id
+    }
 
     public func runID() throws -> String {
         guard fullyMatches(run, "[A-Za-z0-9_-]{1,64}") else { throw LiveWalletError.authorizationRequired }
@@ -225,14 +235,16 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         else { throw LiveWalletError.unexpectedResponse }
         let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
         try store(try text(reply["access_token"], limit: 16_384), lifetime: TimeInterval(lifetime),
-                  configurationID: request.configurationID, attestation: request.attestation)
+                  configurationID: request.configurationID, attestation: request.attestation,
+                  issuanceTransactionID: reply["issuance_transaction_id"] as? String)
         return request.configurationID
     }
 
     /// Handoff of a token another authenticated wallet flow obtained for this wallet's DPoP key.
     public func accept(accessToken: String, expiresIn: TimeInterval, configurationID: String,
-                       attestation: LiveClientAttestation? = nil) throws {
-        try store(accessToken, lifetime: expiresIn, configurationID: configurationID, attestation: attestation)
+                       attestation: LiveClientAttestation? = nil, issuanceTransactionID: String? = nil) throws {
+        try store(accessToken, lifetime: expiresIn, configurationID: configurationID, attestation: attestation,
+                  issuanceTransactionID: issuanceTransactionID)
     }
 
     public func signOut() {
@@ -242,11 +254,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     private func store(_ accessToken: String, lifetime: TimeInterval, configurationID: String,
-                       attestation: LiveClientAttestation?) throws {
+                       attestation: LiveClientAttestation?, issuanceTransactionID: String?) throws {
         try WalletEncoding.requireVisibleASCII(accessToken, bytes: 1...16_384, field: "access token")
         guard (1...86_400).contains(lifetime) else { throw LiveWalletError.unexpectedResponse }
         tokens.save(LiveCredentialToken(accessToken: accessToken, expiresAt: clock().addingTimeInterval(lifetime),
-                                        attestation: attestation), for: configurationID)
+                                        attestation: attestation, issuanceTransactionID: issuanceTransactionID), for: configurationID)
     }
 
     private func token(_ configurationID: String) throws -> LiveCredentialToken {

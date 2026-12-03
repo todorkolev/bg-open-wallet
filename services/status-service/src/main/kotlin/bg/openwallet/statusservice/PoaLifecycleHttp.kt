@@ -286,7 +286,7 @@ internal class PoaInternalLifecycle(
             return JSON.createObjectNode().put("retirement_authorization_receipt", receipt)
         }
         val (committedReceipt, committedAt) = commitAssociation(
-            association, preparedDigest, request.text("retirement_authorization_receipt"), retirement, now,
+            association, preparedDigest, request.text("retirement_authorization_receipt"), retirement,
         )
         val digest = sha256Hex(Jcs.encode(JSON.createObjectNode().put("association_sha256", sha256Hex(Jcs.encode(node)))
             .put("retirement_authorization_receipt", committedReceipt)))
@@ -341,10 +341,9 @@ internal class PoaInternalLifecycle(
         digest: String,
         presentedReceipt: String,
         retirement: ObjectNode?,
-        now: Instant,
     ): Pair<String, Instant> {
-        val commitTime = Instant.ofEpochSecond(now.epochSecond)
-        return transactions.execute {
+        val commitTime = inputs.clock.instant()
+        val committed = transactions.execute {
             database.sql(
                 """SELECT preparation_sha256,retirement_receipt,committed_receipt,committed_at,reference_json
                    FROM poa_lifecycle_reservation
@@ -446,6 +445,8 @@ internal class PoaInternalLifecycle(
                     })
             }
         }.single().block()!!
+        observePoaAssociationCommit(database, association.associationId, inputs.runId, inputs.clock.instant())
+        return committed
     }
 
     private companion object {

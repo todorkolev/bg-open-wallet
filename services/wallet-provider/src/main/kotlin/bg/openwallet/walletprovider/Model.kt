@@ -203,6 +203,7 @@ data class IssueCommand(
     val targetKeys: List<P256PublicJwk>,
     val requestDigest: String,
     val deviceEvidence: TargetKeyDeviceEvidence? = null,
+    val walletAttestationEndpoint: String? = null,
 )
 
 class TargetKeyDeviceEvidence(payload: ByteArray, signature: ByteArray) {

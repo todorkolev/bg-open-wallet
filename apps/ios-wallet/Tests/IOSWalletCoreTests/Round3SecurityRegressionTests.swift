@@ -185,7 +185,7 @@ import Testing
     #expect(r256.isAtEnd)
 }
 
-// MARK: - MOB-04: PDFSignatureTemplate handles binary PDFs (>= 0x80) and preserves ISO-8859-1 dictionaries
+// MARK: - MOB-04: PDFSignatureTemplate handles binary PDFs (>= 0x80) and retains ISO-8859-1 dictionaries
 
 @Test func mob04PadesSignsAndVerifiesBinaryPDFWithHighByteHeaderAndIsoLatin1Dictionaries() throws {
     let fixedDate = Date(timeIntervalSince1970: 1_903_867_200) // 2030-05-01T12:00:00Z
@@ -242,7 +242,7 @@ import Testing
         freshAuthorization: try adapter.freshAuthorization(for: stage.handle, operation: "SIGN", sequence: 2),
         pdfBytes: pdf
     )
-    // Verify CMS signature over the binary PDF and check ISO-8859-1 bytes in appended dictionaries were preserved verbatim.
+    // Verify CMS signature over the binary PDF and check ISO-8859-1 bytes in appended dictionaries were retained verbatim.
     try SyntheticDeviceSigningClient.verify(signed, chain: chain)
     #expect(signed.prefix(pdf.count) == pdf)
     let incremental = try #require(String(data: signed.dropFirst(pdf.count), encoding: .isoLatin1))

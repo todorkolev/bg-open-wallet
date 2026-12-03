@@ -73,6 +73,37 @@ private fun verifyMobileBindingProof(
     }
 }
 
+internal const val WALLET_ATTESTATION_PROOF_TYPE = "bgow-wallet-unit-authorization+jwt"
+
+internal data class WalletAttestationAuthorization(val unit: UnitRecord, val jti: String, val expiresAt: Instant)
+
+internal fun verifyWalletAttestationAuthorization(
+    compact: String, endpoint: String, requestDigest: String, now: Instant, findUnit: (String) -> UnitRecord?,
+): WalletAttestationAuthorization {
+    try {
+        val jws = Es256Jws(compact, WALLET_ATTESTATION_PROOF_TYPE, MAX_KEY_PROOF_BYTES)
+        val claims = jws.claims
+        require(claims.fields.keys == setOf("ath", "body_sha256", "htm", "htu", "iat", "exp", "jti"))
+        require(claims.string("htm") == "POST" && claims.string("htu") == endpoint &&
+            claims.string("body_sha256") == requestDigest)
+        val tokenHash = Encoding.decodeBase64Url(claims.string("ath"))
+        val replayId = claims.string("jti")
+        require(tokenHash.size == 32 && Encoding.decodeBase64Url(replayId).size == 16)
+        val issued = claims.epoch("iat")
+        val expires = claims.epoch("exp")
+        require(issued >= now.minusSeconds(60) && issued <= now.plusSeconds(5) &&
+            expires > now && expires <= issued.plusSeconds(60))
+        val unit = requireNotNull(findUnit(java.util.HexFormat.of().formatHex(tokenHash)))
+        val key = requireNotNull(unit.deviceKeys[WalletProviderService.WIA_POP_HANDLE])
+        require(key.expiresAt?.let(now::isBefore) != false)
+        jws.verify(key.publicKey.toPublicKey())
+        return WalletAttestationAuthorization(unit, replayId, expires)
+    } catch (failure: Exception) {
+        if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+        throw WalletProviderException("WUA_BINDING_FAILED")
+    }
+}
+
 class VerifiedIssuerNonce internal constructor(val issuer: String, val id: String, val issuedAt: Instant, val expiresAt: Instant) {
     val replayId: String = replayIdFor(issuer, id)
 

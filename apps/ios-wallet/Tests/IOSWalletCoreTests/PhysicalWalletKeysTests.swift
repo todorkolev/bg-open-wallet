@@ -903,7 +903,7 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     #expect(state.pending == nil && state.unit == nil)
     #expect(state.revoked == true)
 
-    // MOB-09: Restarting after REVOKED preserves .reenrollmentRequired until explicitly cleared.
+    // MOB-09: Restarting after REVOKED retains .reenrollmentRequired until explicitly cleared.
     let restartedAfterRevoked = LiveWalletHTTPGateway(
         transport: transport, domains: .synthetic, enrollmentKeys: fixture.staging, activationStore: store,
         recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
@@ -1293,7 +1293,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     try await gateway.finishActivation(failBootstrap: false)
     #expect(await gateway.snapshot().activation == .reenrollmentRequired)
 
-    // First failed /v1/bootstrap (timeout) preserves .reenrollmentRequired in memory and across restart.
+    // First failed /v1/bootstrap (timeout) retains .reenrollmentRequired in memory and across restart.
     await #expect(throws: URLError(.timedOut)) { _ = try await gateway.beginActivation() }
     #expect(await gateway.snapshot().activation == .reenrollmentRequired)
     let afterTimeout = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
@@ -1305,7 +1305,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     )
     #expect(await restartedAfterTimeout.snapshot().activation == .reenrollmentRequired)
 
-    // Second failed /v1/bootstrap (503) also preserves .reenrollmentRequired across restart.
+    // Second failed /v1/bootstrap (503) also retains .reenrollmentRequired across restart.
     await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await restartedAfterTimeout.beginActivation() }
     #expect(await restartedAfterTimeout.snapshot().activation == .reenrollmentRequired)
     let restartedAfter503 = LiveWalletHTTPGateway(
@@ -1338,7 +1338,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     }
     await #expect(throws: CancellationError.self) { _ = try await cancelledErrorTask.value }
 
-    // When the task is not cancelled, performSign's original error is preserved.
+    // When the task is not cancelled, performSign's original error is retained.
     let nonCancelledErrorTask = Task {
         try hardware.signUnitFresh(payload, unitID: "u-cancel-err", expectedDigest: digest) { _, _ in
             throw PlatformFailure.sign

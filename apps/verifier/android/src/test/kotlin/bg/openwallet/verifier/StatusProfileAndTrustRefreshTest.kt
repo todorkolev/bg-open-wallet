@@ -106,46 +106,49 @@ class StatusProfileAndTrustRefreshTest {
     }
 
     @Test
-    fun pidProfileRequestsAndVerifiesOnlyAgeOver18FromThePidNamespace() {
+    fun ageRouteRejectsFullPidAndAcceptsOnlyTheAgeAttestation() {
         val device = TestX509.p256()
-        val pid = credential(device, DisclosureMinimizer.PID_DOCUMENT_TYPE, status = 9L to statusUri)
         val valid = offlineChecker(token(statusList(0)))
-        var verified: CompletedCheck? = null
-        var wrongProfile: CompletedCheck? = null
-        var parsed: ParsedMdocDeviceRequest? = null
-        var disclosed = ByteArray(0)
-        present(pid, device, profile = AgeCheckProfile.PID, inspect = { request, response -> parsed = request; disclosed = response }) { session, payload, transcript ->
-            wrongProfile = session.verifyProximityResponse(payload, transcript, statusChecker = valid, expectedProfile = AgeCheckProfile.AGE_VERIFICATION)
-            verified = session.verifyProximityResponse(payload, transcript, statusChecker = valid)
+        val age = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, status = 9L to statusUri)
+        val pid = credential(device, DisclosureMinimizer.PID_DOCUMENT_TYPE, status = 9L to statusUri)
+        assertThrows(IllegalArgumentException::class.java) {
+            VerifierSession().signedReaderRequest(byteArrayOf(1), AgeCheckProfile.PID)
         }
-        val request = requireNotNull(parsed)
-        assertEquals(DisclosureMinimizer.PID_DOCUMENT_TYPE, request.docType)
-        assertEquals(mapOf(DisclosureMinimizer.PID_DOCUMENT_TYPE to listOf(DisclosureMinimizer.AGE_ATTRIBUTE)), request.requestedElements)
-        assertTrue(request.readerAuthVerified)
-        assertTrue(!request.anyIntentToRetain)
-        val text = String(disclosed, Charsets.ISO_8859_1)
-        assertTrue(text.contains(DisclosureMinimizer.AGE_ATTRIBUTE))
-        assertTrue("PID attributes beyond age_over_18 are never released", !text.contains("family_name") && !text.contains("Ivanova"))
-        assertEquals(CheckOutcome.Verified(ageOver18 = true), verified?.outcome)
-        assertEquals("docType must equal the requested profile", CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), wrongProfile?.outcome)
+        present(age, device, inspect = { request, _ ->
+            val namespace = DisclosureMinimizer.AGE_DOCUMENT_TYPE
+            assertEquals(namespace, request.docType)
+            assertEquals(mapOf(namespace to listOf(DisclosureMinimizer.AGE_ATTRIBUTE)), request.requestedElements)
+            assertTrue(request.readerAuthVerified)
+            assertTrue(!request.anyIntentToRetain)
+        }) { session, payload, transcript ->
+            assertEquals(CheckOutcome.Verified(ageOver18 = true),
+                session.verifyProximityResponse(payload, transcript, statusChecker = valid).outcome)
+        }
+        val pidNamespace = DisclosureMinimizer.PID_DOCUMENT_TYPE
+        present(pid, device, mutate = { request ->
+            request.copy(docType = pidNamespace,
+                requestedElements = mapOf(pidNamespace to listOf(DisclosureMinimizer.AGE_ATTRIBUTE)))
+        }) { session, payload, transcript ->
+            assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                session.verifyProximityResponse(payload, transcript, statusChecker = valid).outcome)
+        }
     }
 
     @Test
     fun extraAttributesAndMismatchedDocTypesAreRejectedOnBothSides() {
         val device = TestX509.p256()
-        val pid = credential(device, DisclosureMinimizer.PID_DOCUMENT_TYPE, status = 9L to statusUri)
+        val ageNamespace = DisclosureMinimizer.AGE_DOCUMENT_TYPE
+        val age = credential(device, ageNamespace, status = 9L to statusUri)
         val valid = offlineChecker(token(statusList(0)))
-        val pidNs = DisclosureMinimizer.PID_DOCUMENT_TYPE
         var overDisclosure: CheckOutcome? = null
         present(
-            pid, device, profile = AgeCheckProfile.PID,
-            // A non-conforming holder releases an extra PID attribute alongside age_over_18.
-            mutate = { it.copy(requestedElements = mapOf(pidNs to listOf(DisclosureMinimizer.AGE_ATTRIBUTE, "family_name"))) },
-            enforceProfile = false,
+            age, device,
+            mutate = { it.copy(requestedElements = mapOf(ageNamespace to listOf(DisclosureMinimizer.AGE_ATTRIBUTE, "family_name"))) },
         ) { session, payload, transcript ->
             overDisclosure = session.verifyProximityResponse(payload, transcript, statusChecker = valid).outcome
         }
         assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), overDisclosure)
+        val pidNs = DisclosureMinimizer.PID_DOCUMENT_TYPE
 
         // Wallet side: the age profile admits exactly {docType: [age_over_18]} for av.1 or pid.1.
         val base = ParsedMdocDeviceRequest(
@@ -172,7 +175,6 @@ class StatusProfileAndTrustRefreshTest {
         assertNull(VerifierRadioState().cameraLabel())
         assertEquals(R.string.radio_camera_scanning, VerifierRadioState(cameraStatus = VerifierRadioStatus.SCANNING).cameraLabel())
         assertEquals(R.string.radio_camera_permission, VerifierRadioState(cameraStatus = VerifierRadioStatus.PERMISSION_REQUIRED).cameraLabel())
-        assertNotEquals(AgeCheckProfile.PID.label(), AgeCheckProfile.AGE_VERIFICATION.label())
 
         val source = String(Files.readAllBytes(java.io.File(System.getProperty("verifier.mainSources"), "kotlin/bg/openwallet/verifier/VerifierApp.kt").toPath()))
         assertTrue("radio refusal is rendered through RefusalCode.label()", source.contains("radioState.refusal?.let") && source.contains("code.label()"))
@@ -231,7 +233,6 @@ class StatusProfileAndTrustRefreshTest {
     private fun present(
         issuerSigned: ByteArray,
         device: KeyPair,
-        profile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION,
         mutate: (ParsedMdocDeviceRequest) -> ParsedMdocDeviceRequest = { it },
         enforceProfile: Boolean = true,
         inspect: (ParsedMdocDeviceRequest, ByteArray) -> Unit = { _, _ -> },
@@ -241,8 +242,6 @@ class StatusProfileAndTrustRefreshTest {
         val session = VerifierSession(scheduleExpiryOverride = {})
         session.provisionedReaderSigner = { provisioning.signer() }
         session.trustedIacaSource = { listOf(issuer.iaca) }
-        session.selectAgeProfile(profile)
-        assertEquals(profile, session.ageProfile.value)
         var delivered = false
         val controller = VerifierProximityController(
             context = Application(),

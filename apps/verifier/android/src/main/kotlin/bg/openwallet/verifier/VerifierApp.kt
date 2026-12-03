@@ -65,7 +65,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import bg.openwallet.verifier.proximity.AgeCheckProfile
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.ExchangeStage
@@ -90,7 +89,6 @@ internal fun VerifierApp(
     onImportReaderCertificate: () -> Unit = {},
 ) {
     val screen by session.screen.collectAsState()
-    val ageProfile by session.ageProfile.collectAsState()
     BackHandler(enabled = screen !is VerifierScreen.Home, onBack = session::reset)
 
     Scaffold(
@@ -114,8 +112,6 @@ internal fun VerifierApp(
                         is VerifierScreen.Home -> Home(
                             fixture = page.fixture,
                             onSelect = session::select,
-                            ageProfile = ageProfile,
-                            onSelectAgeProfile = session::selectAgeProfile,
                             onStart = session::start,
                             setup = setup,
                             onImportTrustList = onImportTrustList,
@@ -213,8 +209,6 @@ private fun LocaleOption(
 private fun Home(
     fixture: ProximityFixture,
     onSelect: (ProximityFixture) -> Unit,
-    ageProfile: AgeCheckProfile,
-    onSelectAgeProfile: (AgeCheckProfile) -> Unit,
     onStart: () -> Unit,
     setup: VerifierSetupState,
     onImportTrustList: () -> Unit,
@@ -262,22 +256,6 @@ private fun Home(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
-            // Which credential the wallet answers from: a dedicated age attestation or a PID instance.
-            // Either way only age_over_18 is requested, with intentToRetain=false.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AgeCheckProfile.entries.forEach { option ->
-                    val chosen = option == ageProfile
-                    OutlinedButton(
-                        onClick = { onSelectAgeProfile(option) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            .testTag("verifier_profile_${option.name.lowercase(java.util.Locale.ROOT)}")
-                            .semantics { selected = chosen },
-                    ) {
-                        if (chosen) Glyph(Symbol.CHECK, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
-                        Text(stringResource(option.label()))
-                    }
-                }
-            }
         }
         // The synthetic fixture picker exists only in debug builds; release builds never offer it.
         if (SyntheticDemo.enabled) {
@@ -653,11 +631,6 @@ private fun ProximityFixture.label() = when (this) {
     ProximityFixture.EXPIRED_CERTIFICATE -> R.string.scenario_expired
 }
 
-@StringRes
-internal fun AgeCheckProfile.label(): Int = when (this) {
-    AgeCheckProfile.AGE_VERIFICATION -> R.string.profile_age_attestation
-    AgeCheckProfile.PID -> R.string.profile_pid
-}
 
 /** Camera/QR status for the live scan; `null` while the camera is idle. */
 @StringRes

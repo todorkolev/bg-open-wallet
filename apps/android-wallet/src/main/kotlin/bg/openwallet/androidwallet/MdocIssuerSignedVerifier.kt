@@ -22,6 +22,7 @@ data class VerifiedIssuerSigned(
     val elements: Map<String, Set<String>>,
     val statusIndex: Long?,
     val statusUri: String?,
+    val issuerSigningKey: PublicKey,
 )
 
 /**
@@ -66,7 +67,7 @@ object MdocIssuerSignedVerifier {
         require(issuerSigned.isNotEmpty() && issuerSigned.size <= MAX_ISSUER_SIGNED_BYTES) { "IssuerSigned size out of bounds" }
         val top = MdocStrictCbor(issuerSigned).readStringMap()
         require(top.keys == setOf("nameSpaces", "issuerAuth")) { "IssuerSigned must contain exactly nameSpaces and issuerAuth" }
-        val msoBytes = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
+        val (msoBytes, issuerSigningKey) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
         val mso = MdocStrictCbor(msoBytes).readStringMap()
         require(MdocStrictCbor(requireNotNull(mso["version"]) { "MSO version absent" }).onlyText() == "1.0") { "Unsupported MSO version" }
         require(MdocStrictCbor(requireNotNull(mso["digestAlgorithm"]) { "MSO digestAlgorithm absent" }).onlyText() == "SHA-256") {
@@ -121,10 +122,10 @@ object MdocIssuerSignedVerifier {
             statusIndex = MdocStrictCbor(requireNotNull(list["idx"]) { "MSO status idx absent" }).onlyInt().toLong()
             statusUri = MdocStrictCbor(requireNotNull(list["uri"]) { "MSO status uri absent" }).onlyText()
         }
-        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri)
+        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri, issuerSigningKey)
     }
 
-    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): ByteArray {
+    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): Pair<ByteArray, PublicKey> {
         val reader = MdocStrictCbor(issuerAuth)
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
@@ -148,7 +149,7 @@ object MdocIssuerSignedVerifier {
         )
         require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
         val outer = MdocStrictCbor(payload)
-        return outer.expectTag24Bytes().also { outer.requireEnd() }
+        return outer.expectTag24Bytes().also { outer.requireEnd() } to signer.publicKey
     }
 
     private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {

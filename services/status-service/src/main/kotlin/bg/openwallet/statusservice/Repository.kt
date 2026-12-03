@@ -170,6 +170,27 @@ class R2dbcStatusRepository(
                 }
             }
 
+    /** Wallet retirement covers every predecessor slot, including expired and already-invalid entries. */
+    internal fun retirePredecessorInTransaction(associationId: String, at: Instant): Mono<Void> =
+        database.sql("UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id")
+            .bind("id", associationId).fetch().rowsUpdated().flatMap { count ->
+                if (count != 30L) return@flatMap Mono.error(StatusRefusal(RefusalCode.RETIREMENT_INVALID))
+                database.sql(
+                    """UPDATE status_index_allocation allocation SET status_value=1
+                       FROM status_list list, poa_status_reference ref
+                       WHERE ref.association_id=:id AND list.list_uri=ref.list_uri
+                       AND list.list_type='PROOF_OF_AGE_MDOC' AND allocation.list_id=list.list_id
+                       AND allocation.status_index=ref.status_index AND allocation.index_state='ASSIGNED'""",
+                ).bind("id", associationId).fetch().rowsUpdated().flatMap verifyAllocations@{ allocations ->
+                    if (allocations != count) return@verifyAllocations Mono.error(StatusRefusal(RefusalCode.RETIREMENT_INVALID))
+                    database.sql("UPDATE poa_association SET cascaded_at=COALESCE(cascaded_at,:at) WHERE association_id=:id")
+                        .bind("id", associationId).bind("at", at).fetch().rowsUpdated()
+                }.then(database.sql(
+                    """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
+                       VALUES('POA_WALLET_RETIREMENT_INVALID',:id,:payload,:at)""",
+                ).bind("id", associationId).bind("payload", count.toString()).bind("at", at).fetch().rowsUpdated()).then()
+            }
+
     override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
         val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
         if (association.poa != ordered) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
@@ -370,6 +391,8 @@ class R2dbcSnapshotPersistence(
                         """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,exact_compact_jws,issued_at,expires_at)
                            SELECT :profile,:run,:sequence,:prior,:digest,:compact,:issued,:expires
                            WHERE NOT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
+                             AND NOT EXISTS (SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run
+                                             AND sequence=:sequence - 1 AND issued_at >= :issued)
                              AND NOT EXISTS (SELECT 1 FROM status_run_publication WHERE profile_id=:profile AND run_id=:run
                                              AND early_shutdown_at IS NOT NULL)""",
                         client,
@@ -406,4 +429,18 @@ class R2dbcPublishedObjectStore(
     ).bind("digest", digest)
         .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }
         .one().block()
+}
+
+
+/** Record a conservative, durable observation of an already committed association. */
+internal fun observePoaAssociationCommit(database: DatabaseClient, associationId: String, runId: String, now: Instant): Instant {
+    val truncated = now.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+    val observed = if (truncated < now) truncated.plusNanos(1_000) else truncated
+    return database.sql(
+        """UPDATE poa_lifecycle_reservation SET post_commit_observed_at=COALESCE(post_commit_observed_at,:at)
+           WHERE association_id=:id AND run_id=:run AND committed_receipt IS NOT NULL
+           RETURNING post_commit_observed_at""",
+    ).bind("id", associationId).bind("run", runId).bind("at", observed)
+        .map { row, _ -> row.get("post_commit_observed_at", Instant::class.java)!! }.one().block()
+        ?: throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
 }

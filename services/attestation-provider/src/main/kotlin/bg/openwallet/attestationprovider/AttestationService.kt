@@ -261,20 +261,25 @@ internal class AttestationService(
     }
 
     fun retireDueGenerations(now: Instant = clock.instant()): Int {
-        requireLive()
-        store.expiredInFlight(now).forEach { store.terminal(it.grantJti) }
-        var count = 0
-        val dueCommitted = store.committedGenerations()
-            .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
-        val dueTerminal = store.unretiredTerminal()
-        (dueCommitted + dueTerminal).distinctBy(BatchRecord::generationId)
-            .sortedBy(BatchRecord::generationId).forEach { generation ->
-                val command = RetirementCommand(runId, generation.generationId, generation.association.references.toList())
-                val evidence = statusLifecycle.retire(command); val digest = retirementDigest(command)
-                verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
-                store.markRetired(generation.generationId, evidence.committedAt); count++
-            }
-        return count
+        issuanceLock.lockInterruptibly()
+        try {
+            requireLive()
+            store.expiredInFlight(now).forEach { store.terminal(it.grantJti) }
+            var count = 0
+            val dueCommitted = store.committedGenerations()
+                .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
+            val dueTerminal = store.unretiredTerminal()
+            (dueCommitted + dueTerminal).distinctBy(BatchRecord::generationId)
+                .sortedBy(BatchRecord::generationId).forEach { generation ->
+                    val command = RetirementCommand(runId, generation.generationId, generation.association.references.toList())
+                    val evidence = statusLifecycle.retire(command); val digest = retirementDigest(command)
+                    verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
+                    store.markRetired(generation.generationId, evidence.committedAt); count++
+                }
+            return count
+        } finally {
+            issuanceLock.unlock()
+        }
     }
 
     private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {

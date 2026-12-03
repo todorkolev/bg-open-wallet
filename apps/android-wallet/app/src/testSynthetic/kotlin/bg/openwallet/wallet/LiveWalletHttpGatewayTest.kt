@@ -189,7 +189,7 @@ class LiveWalletHttpGatewayTest {
             assertEquals(MEMBERSHIP_ORIGIN, WalletWireJson.decodeResponseObject(offer)["credential_issuer"])
             assertEquals("fresh-nonce", nonce)
             val proofTarget = if (wrongProofTarget) URI("https://other.example.org/issue") else destination
-            return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf("holder-jwt"),
+            return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf(MembershipAuthorization.proof(0)),
                 clock.instant(), tokenExpiresInSeconds)
         }
 
@@ -207,6 +207,25 @@ class LiveWalletHttpGatewayTest {
         }
 
         companion object {
+            private val holders = List(3) { p256() }
+            private val issuerKey = p256()
+            private val proofs = holders.map { key ->
+                jws(
+                    mapOf("alg" to "ES256", "typ" to LiveCredentialProofs.PROOF_TYP,
+                        "jwk" to LiveCredentialProofs.jwk(key.public as java.security.interfaces.ECPublicKey), "key_attestation" to "test.ka.jwt"),
+                    mapOf("aud" to MEMBERSHIP_ORIGIN, "iat" to 1_800_000_000, "nonce" to "fresh-nonce"), key.private,
+                )
+            }
+            private val credentials = holders.map { key ->
+                jws(
+                    mapOf("alg" to "ES256", "typ" to "dc+sd-jwt"),
+                    mapOf("cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(key.public as java.security.interfaces.ECPublicKey))),
+                    issuerKey.private,
+                ) + "~"
+            }
+            fun proof(index: Int) = proofs[index]
+            fun credential(index: Int) = credentials[index]
+
             fun headers(destination: URI) = LiveMembershipHeaders("test-token",
                 "e30.${b64(json(mapOf("htu" to destination.toASCIIString(), "htm" to "POST")))}.signature")
         }
@@ -397,7 +416,7 @@ class LiveWalletHttpGatewayTest {
                 assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
                 assertEquals("wallet-attestation", it.requestHeaders.getFirst("OAuth-Client-Attestation"))
                 assertEquals(mapOf("credential_configuration_id" to CATALOGUE_MEMBERSHIP_PROFILE,
-                    "proofs" to mapOf("jwt" to listOf("holder-jwt"))), objectOf(it.requestBody.readBytes()))
+                    "proofs" to mapOf("jwt" to listOf(MembershipAuthorization.proof(0)))), objectOf(it.requestBody.readBytes()))
                 Services.respond(it, 202, json(mapOf("transaction_id" to "deferred-transaction", "interval" to 5)))
             }
             runtime.route("/membership/collect") {
@@ -405,7 +424,7 @@ class LiveWalletHttpGatewayTest {
                 val destination = URI("http://127.0.0.1:${runtime.port}/membership/collect")
                 assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
                 assertEquals("deferred-transaction", objectOf(it.requestBody.readBytes())["transaction_id"])
-                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to "verified-by-live-session")))))
+                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to MembershipAuthorization.credential(0))))))
             }
             assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
                 runtime.gateway().startMembership(runtime.issuer, MembershipMode.DEFERRED)
@@ -428,8 +447,8 @@ class LiveWalletHttpGatewayTest {
                 runtime.gateway(authorization).finishMembership(pending.reference)
             }.exceptionOrNull()?.message)
             assertEquals(1, polls)
-            assertEquals(listOf("verified-by-live-session"), runtime.journal().entries().single().credentials)
-            assertFalse(String(requireNotNull(runtime.journalBytes)).contains("verified-by-live-session"))
+            assertEquals(listOf(MembershipAuthorization.credential(0)), runtime.journal().entries().single().credentials)
+            assertFalse(String(requireNotNull(runtime.journalBytes)).contains(MembershipAuthorization.credential(0)))
             runtime.clock.now = runtime.clock.now.plusSeconds(5)
             assertEquals("Interrupted after local commit", runCatching {
                 runtime.gateway(authorization).finishMembership(pending.reference)
@@ -439,7 +458,7 @@ class LiveWalletHttpGatewayTest {
             val result = runtime.gateway(authorization).finishMembership(pending.reference)
             assertFalse(result.pending)
             assertEquals(1, result.count)
-            assertEquals(listOf("verified-by-live-session"), installed.getValue(pending.reference))
+            assertEquals(listOf(MembershipAuthorization.credential(0)), installed.getValue(pending.reference))
             assertEquals(1, polls)
             assertEquals(3, calls)
             assertTrue(runtime.journal().entries().isEmpty())
@@ -496,13 +515,13 @@ class LiveWalletHttpGatewayTest {
                 runtime.catalogue = successor
                 // Preserve the newly staged response when the post-poll refresh fails.
                 if (refreshFails) runtime.catalogueStatus = 503
-                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to "staged")))))
+                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to MembershipAuthorization.credential(0))))))
             }
             if (refreshFails) {
                 assertEquals(LiveIssue.SERVICE_UNAVAILABLE, liveFailure {
                     runtime.gateway(authorization).finishMembership(pending.reference)
                 })
-                assertEquals(listOf("staged"), runtime.journal().entries().single().credentials)
+                assertEquals(listOf(MembershipAuthorization.credential(0)), runtime.journal().entries().single().credentials)
                 runtime.catalogueStatus = 200
             }
             val refusal = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
@@ -947,6 +966,48 @@ class LiveWalletHttpGatewayTest {
     }
 
     @Test
+    fun membershipRejectsIncorrectModeCardinalityAndDuplicateHolderKeys() = runBlocking {
+        val first = MembershipAuthorization.proof(0)
+        val second = MembershipAuthorization.proof(1)
+        for ((proofs, returned) in listOf(
+            listOf(first) to emptyList(),
+            listOf(first, first) to emptyList(),
+            listOf(first, second) to listOf(0),
+            listOf(first, second) to listOf(0, 0),
+        )) Services().use { runtime ->
+            val batch = objectOf(runtime.issuerMetadata()) + ("batch_credential_issuance" to mapOf("batch_size" to 2))
+            runtime.route("/.well-known/openid-credential-issuer/membership") { Services.respond(it, 200, json(batch)) }
+            runtime.route("/membership/credential-offer") { Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) }
+            runtime.route("/membership/fresh-proof") { Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
+            runtime.route("/membership/issue") { exchange ->
+                assertTrue(returned.isNotEmpty())
+                Services.respond(exchange, 200, json(mapOf("credentials" to returned.map {
+                    mapOf("credential" to MembershipAuthorization.credential(it))
+                })))
+            }
+            val auth = object : MembershipAuthorization(runtime.clock) {
+                override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI) =
+                    LiveMembershipProofs(headers(destination), "wallet-attestation", proofs, runtime.clock.instant())
+            }
+            val gateway = runtime.gateway(auth)
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure { gateway.startMembership(runtime.issuer, MembershipMode.BATCH) })
+        }
+        Services().use { runtime ->
+            runtime.deferredIssuance()
+            runtime.route("/membership/collect") { exchange ->
+                Services.respond(exchange, 200, json(mapOf("credentials" to (0..1).map {
+                    mapOf("credential" to MembershipAuthorization.credential(it))
+                })))
+            }
+            val wallet = runtime.gateway(MembershipAuthorization(runtime.clock))
+            val pending = wallet.startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure { wallet.finishMembership(pending.reference) })
+            assertTrue(runtime.journal().entries().single().credentials.isEmpty())
+        }
+    }
+
+    @Test
     fun membershipEnforcesBatchCredentialIssuanceMetadata() = runBlocking {
         // Finding 7 (OpenID4VCI §12.2.4): reject batch_size < 2 / malformed, cap omitted to 1, accept <= batch_size.
         for (badBatch in listOf(
@@ -981,7 +1042,7 @@ class LiveWalletHttpGatewayTest {
             runtime.route("/membership/fresh-proof") { Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
             val twoProofAuth = object : MembershipAuthorization(runtime.clock) {
                 override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs =
-                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf("proof-1", "proof-2"), runtime.clock.instant())
+                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf(MembershipAuthorization.proof(0), MembershipAuthorization.proof(1)), runtime.clock.instant())
             }
             val gateway = runtime.gateway(twoProofAuth)
             val issuer = gateway.issuerCatalogue().single()
@@ -1003,12 +1064,12 @@ class LiveWalletHttpGatewayTest {
             runtime.route("/membership/issue") {
                 Services.respond(
                     it, 200,
-                    json(mapOf("credentials" to listOf(mapOf("credential" to "c1"), mapOf("credential" to "c2")))),
+                    json(mapOf("credentials" to listOf(mapOf("credential" to MembershipAuthorization.credential(0)), mapOf("credential" to MembershipAuthorization.credential(1))))),
                 )
             }
             val twoProofAuth = object : MembershipAuthorization(runtime.clock) {
                 override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs =
-                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf("proof-1", "proof-2"), runtime.clock.instant())
+                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf(MembershipAuthorization.proof(0), MembershipAuthorization.proof(1)), runtime.clock.instant())
 
                 override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) {
                     installed += credentials
@@ -1019,7 +1080,7 @@ class LiveWalletHttpGatewayTest {
             val progress = gateway.startMembership(issuer, MembershipMode.BATCH)
             assertFalse(progress.pending)
             assertEquals(2, progress.count)
-            assertEquals(listOf(listOf("c1", "c2")), installed)
+            assertEquals(listOf(listOf(MembershipAuthorization.credential(0), MembershipAuthorization.credential(1))), installed)
         }
     }
 

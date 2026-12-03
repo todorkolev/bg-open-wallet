@@ -34,7 +34,7 @@ internal class TestAuthority : TrustProjectionAuthority {
     }
 }
 
-internal class MutableClock(private var now: Instant) : Clock() {
+internal class MutableClock(@Volatile private var now: Instant) : Clock() {
     override fun getZone(): ZoneId = ZoneId.of("UTC")
     override fun withZone(zone: ZoneId): Clock = this
     override fun instant(): Instant = now

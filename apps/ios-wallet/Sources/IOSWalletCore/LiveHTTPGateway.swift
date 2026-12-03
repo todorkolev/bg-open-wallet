@@ -213,6 +213,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let issuerTrustRoots: [Data]
     private let eaaIssuerTrustRoots: [Data]
     private let pidActivationReceiptKey: WalletECPublicKey?
+    private let pidSdJwtTrustRoots: [Data]
     private var issuanceBusy = false
 
     public static let defaultPIDBatch = 10
@@ -274,6 +275,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         let issuer: FullIssuer
         let mode: MembershipMode?
         let holderKeys: [[String: String]]?
+        let catalogueReference: String?
         var phase: Phase
 
         var poll: MembershipPoll? {
@@ -317,6 +319,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 issuerTrustRoots: [Data] = [],
                 eaaIssuerTrustRoots: [Data] = [],
                 pidActivationReceiptKey: WalletECPublicKey? = nil,
+                pidSdJwtTrustRoots: [Data] = [],
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -335,6 +338,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
         self.eaaIssuerTrustRoots = eaaIssuerTrustRoots.filter { !$0.isEmpty }
         self.pidActivationReceiptKey = pidActivationReceiptKey
+        self.pidSdJwtTrustRoots = pidSdJwtTrustRoots.filter { !$0.isEmpty }
         self.clock = clock
     }
 
@@ -742,6 +746,8 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         } else {
             maxBatchProofs = 1
         }
+        let expectedCount = mode == .batch ? 2 : 1
+        guard expectedCount <= maxBatchProofs else { throw WalletIssue.invalidIssuanceMode }
         let offerURL = try metadata["credential_offer_endpoint"].map {
             try membershipEndpoint($0)
         } ?? serviceURL(.membership, path: "/credential-offer")
@@ -764,10 +770,11 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         )
         let proofs = try await membership.authorize(offer: offer, nonce: nonce, mode: mode, destination: credentialURL)
         try requireMembershipSession(epoch)
-        guard (1...maxBatchProofs).contains(proofs.credentialProofs.count), clock() < proofs.accessTokenExpiresAt,
+        guard proofs.credentialProofs.count == expectedCount, clock() < proofs.accessTokenExpiresAt,
               proofs.accessTokenExpiresAt.timeIntervalSinceReferenceDate.isFinite
         else { throw LiveWalletError.authorizationRequired }
         let holderKeys = try Self.extractMembershipHolderKeys(from: proofs.credentialProofs)
+        guard Set(holderKeys).count == expectedCount else { throw LiveWalletError.authorizationRequired }
         if mode == .deferred {
             guard let authorization = proofs.deferredAuthorizationReference,
                   fullyMatches(authorization, "[A-Za-z0-9_-]{1,128}") else { throw LiveWalletError.authorizationRequired }
@@ -796,14 +803,15 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                                       interval: interval, nextPollAt: min(now.addingTimeInterval(TimeInterval(interval)),
                                                                           proofs.accessTokenExpiresAt))
             let pending = PendingMembership(reference: reference, issuer: issuer, mode: mode,
-                                            holderKeys: holderKeys, phase: .awaiting(poll))
+                                            holderKeys: holderKeys, catalogueReference: snapshot.checkpoint.digest, phase: .awaiting(poll))
             try setPendingMembership(pending)
             try requireMembershipSession(epoch)
             return pending.progress
         }
         let credentials = try parseCredentials(fields)
+        guard mode != .deferred, credentials.count == expectedCount else { throw LiveWalletError.unexpectedResponse }
         let pending = PendingMembership(reference: try walletReference(), issuer: issuer, mode: mode,
-                                        holderKeys: holderKeys, phase: .received(credentials))
+                                        holderKeys: holderKeys, catalogueReference: snapshot.checkpoint.digest, phase: .received(credentials))
         try stageReceivedMembership(pending)
         return try await installMembership(pending, credentials: credentials, admission: snapshot, authorizer: membership, epoch: epoch)
     }
@@ -900,8 +908,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         let fields = try parseResponse(response.body)
         if response.status == 200 {
             let credentials = try parseCredentials(fields)
+            guard credentials.count == 1 else { throw LiveWalletError.unexpectedResponse }
             let received = PendingMembership(reference: reference, issuer: pending.issuer, mode: pending.mode ?? .deferred,
-                                             holderKeys: pending.holderKeys, phase: .received(credentials))
+                                             holderKeys: pending.holderKeys, catalogueReference: pending.catalogueReference, phase: .received(credentials))
             try stageReceivedMembership(received)
             return try await installMembership(received, credentials: credentials,
                                                admission: current, authorizer: authorizer, epoch: epoch)
@@ -950,12 +959,16 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         }
         let now = clock()
         do {
-            guard let holderKeys = pending.holderKeys, holderKeys.count == credentials.count else {
+            let expectedCount = pending.mode == .batch ? 2 : 1
+            guard let holderKeys = pending.holderKeys, let catalogueReference = pending.catalogueReference,
+                  Set(holderKeys).count == expectedCount,
+                  credentials.count == expectedCount else {
                 throw WalletIssue.invalidSignature
             }
             for (credential, expectedHolderKey) in zip(credentials, holderKeys) {
                 try Self.verifyMembershipCredential(
-                    credential, issuer: issuer, expectedHolderKey: expectedHolderKey, key: key, keyID: keyID, now: now)
+                    credential, issuer: issuer, expectedHolderKey: expectedHolderKey, key: key, keyID: keyID,
+                    roots: eaaIssuerTrustRoots, catalogue: current, catalogueReference: catalogueReference, now: now)
             }
         } catch {
             try setPendingMembership(nil)
@@ -994,7 +1007,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                   let header = try? LiveResponseJSON.object(headerBytes),
                   header["alg"] as? String == "ES256",
                   header["typ"] as? String == LiveCredentialWire.proofType,
-                  let jwk = header["jwk"] as? [String: Any],
+                  let jwk = header["jwk"] as? [String: Any], Set(jwk.keys) == ["kty", "crv", "x", "y"],
                   jwk["kty"] as? String == "EC", jwk["crv"] as? String == "P-256",
                   let x = jwk["x"] as? String, let y = jwk["y"] as? String,
                   let xBytes = try? WalletEncoding.decodeBase64URL(x, field: "holder jwk x"), xBytes.count == 32,
@@ -1006,11 +1019,25 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
     private static func verifyMembershipCredential(_ credential: String, issuer: String,
                                                     expectedHolderKey: [String: String],
-                                                    key: WalletECPublicKey, keyID: String, now: Date) throws {
+                                                    key: WalletECPublicKey, keyID: String, roots: [Data],
+                                                    catalogue: AdmittedCatalogueSnapshot, catalogueReference: String, now: Date) throws {
         let parts = credential.split(separator: "~", omittingEmptySubsequences: false)
         // The membership profile issues exactly one disclosed Boolean and no key-binding JWT at issuance.
         guard parts.count == 3, parts[2].isEmpty else { throw WalletIssue.invalidSignature }
-        let claims = try WalletFixtureJWS.verify(Data(parts[0].utf8), type: "dc+sd-jwt", key: key, kid: keyID)
+        let claims = try HolderSdJwtVerifier.verifyIssuerJWS(
+            String(parts[0]), roots: roots, issuer: issuer, now: now, keyID: keyID, pinnedKey: key)
+        let definition = try LiveResponseJSON.object(catalogue.document("definition"))
+        guard Set(claims.keys) == ["iss", "vct", "iat", "nbf", "exp", "_sd_alg", "_sd", "cnf", "status", "disclosure_policy"],
+              let policy = claims["disclosure_policy"] as? [String: Any],
+              Set(policy.keys) == ["rulebook", "catalogue_reference", "standard_pin", "claims"],
+              let cataloguePolicy = definition["membership"] as? [String: Any],
+              let rulebook = cataloguePolicy["rulebook"] as? String,
+              let standardPin = cataloguePolicy["standard_pin"] as? String,
+              policy["rulebook"] as? String == rulebook, policy["standard_pin"] as? String == standardPin,
+              policy["catalogue_reference"] as? String == catalogueReference,
+              policy["claims"] as? [String] == ["member"],
+              (cataloguePolicy["disclosure_claims"] as? [String])?.contains("member") == true
+        else { throw WalletIssue.invalidSignature }
         let digest = try WalletEncoding.base64URL(WalletCrypto.sha256(Data(parts[1].utf8)))
         guard claims["iss"] as? String == issuer,
               claims["vct"] as? String == DemoMembershipIssuer.credentialType,
@@ -1020,19 +1047,16 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
         // DEC-022: require iat, enforce 24-hour maximum validity (exp - iat <= 86,400), and valid window at now.
         let nowEpoch = Int(now.timeIntervalSince1970)
-        guard claims["iat"] != nil else { throw WalletIssue.invalidSignature }
         let iat = try CanonicalJSON.integer(claims, "iat")
         let exp = try CanonicalJSON.integer(claims, "exp")
-        guard iat <= nowEpoch + 5, exp > iat, exp - iat <= 86_400 else { throw WalletIssue.invalidSignature }
-        if claims["nbf"] != nil {
-            let nbf = try CanonicalJSON.integer(claims, "nbf")
-            guard nbf <= nowEpoch + 5, nbf < exp else { throw WalletIssue.invalidSignature }
-        }
+        let nbf = try CanonicalJSON.integer(claims, "nbf")
+        guard iat == nbf, iat <= nowEpoch + 5, exp > iat, exp - iat <= 86_400
+        else { throw WalletIssue.invalidSignature }
         guard nowEpoch < exp else { throw WalletIssue.requestExpired }
 
         // DEC-022: require cnf.jwk matching the exact holder public key bound in the issuance proof.
-        guard let cnf = claims["cnf"] as? [String: Any],
-              let jwk = cnf["jwk"] as? [String: Any],
+        guard let cnf = claims["cnf"] as? [String: Any], Set(cnf.keys) == ["jwk"],
+              let jwk = cnf["jwk"] as? [String: Any], Set(jwk.keys) == ["kty", "crv", "x", "y"],
               jwk["kty"] as? String == expectedHolderKey["kty"],
               jwk["crv"] as? String == expectedHolderKey["crv"],
               jwk["x"] as? String == expectedHolderKey["x"],
@@ -1040,7 +1064,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         else { throw WalletIssue.invalidSignature }
 
         // DEC-022: require valid status.status_list reference.
-        guard let status = claims["status"] as? [String: Any],
+        guard let status = claims["status"] as? [String: Any], Set(status.keys) == ["status_list"],
               let statusList = status["status_list"] as? [String: Any],
               Set(statusList.keys) == ["idx", "uri"],
               let statusIdx = try? LiveCredentialWire.integer(statusList["idx"]), statusIdx >= 0,
@@ -1267,11 +1291,9 @@ extension LiveWalletHTTPGateway {
                               eDeviceKeyBytes: engagement.eDeviceKeyBytes, mdocEngagement: engagement)
     }
 
-    /// A granted PID authorization completes mdoc batch + companion SD-JWT issuance and verifies
-    /// the atomic pair-activation receipt before admitting the batch into the PID pool (WAL-003, WAL-017).
+    /// Completes the initial PID pair using the issuer's two ordered single-credential requests.
     public func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState {
-        guard scenario == .standard, let credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
-        try await credentialAuthorizer.requireAuthorized(configurationID: LiveCredentialWire.pidConfiguration)
+        guard scenario == .standard else { throw LiveWalletError.authorizationRequired }
         try await issuePIDBatch()
         return .active
     }
@@ -1279,199 +1301,167 @@ extension LiveWalletHTTPGateway {
     public func issueMDL() async throws -> WalletDocument { try await issueExtended(.mdl) }
     public func issueEHIC() async throws -> WalletDocument { try await issueExtended(.ehic) }
 
-    /// OpenID4VCI PID pair + batch issuance (WAL-003, WAL-017):
-    /// 1. Discover `mobile_nonce_endpoint` and `batch_credential_endpoint` from verified metadata.
-    /// 2. Issue `count` fresh hardware keys and single-use mdoc instances, pre-verifying every MSO,
-    ///    chain, status binding, and deviceKey WITHOUT admitting to the pool yet.
-    /// 3. Issue and verify the companion PID SD-JWT VC (`urn:eudi:pid:1`) on a fresh hardware key.
-    /// 4. Complete the pair-activation handshake (challenge, two target-key activation proofs,
-    ///    and verified ES256 pair-activation receipt).
-    /// 5. Only after receipt verification succeeds, persist the receipt and admit the batch into
-    ///    the presentation pool. Any failure destroys all fresh keys and leaves the pool untouched.
     @discardableResult
     public func issuePIDBatch(count: Int = LiveWalletHTTPGateway.defaultPIDBatch) async throws -> Int {
-        guard (1...Self.maxPIDBatch).contains(count) else { throw WalletIssue.invalidTransition }
-        guard let authorizer = credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
+        guard (1...Self.maxPIDBatch).contains(count), !issuanceBusy else { throw WalletIssue.invalidTransition }
         guard let keys = credentialKeys, let pool = pidBatchPool else { throw WalletIssue.liveUnavailable }
-        guard !issuerTrustRoots.isEmpty else { throw LiveWalletError.trustRequired }
-        guard !issuanceBusy else { throw WalletIssue.invalidTransition }
+        guard let receiptKey = pidActivationReceiptKey else { throw LiveWalletError.trustRequired }
         issuanceBusy = true
         defer { issuanceBusy = false }
 
+        let vault = LiveCredentialVault(storage: storage)
+        if let pending = try vault.load().pendingPIDPair {
+            return try await completePIDActivation(pending, receiptKey: receiptKey, keys: keys, pool: pool, vault: vault)
+        }
+        guard let authorizer = credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
+        guard !issuerTrustRoots.isEmpty, !pidSdJwtTrustRoots.isEmpty,
+              !pidSdJwtTrustRoots.contains(where: issuerTrustRoots.contains)
+        else { throw LiveWalletError.trustRequired }
         await authorizer.bind(channel: self)
         try await authorizer.requireAuthorized(configurationID: LiveCredentialWire.pidConfiguration)
+        let issuanceID = try await authorizer.pidIssuanceTransactionID()
         let runID = try await credentialRunID(authorizer)
         let metadata = try parseResponse(await request(.pid, path: "/.well-known/openid-credential-issuer"))
         let issuer = try CanonicalJSON.string(metadata, "credential_issuer")
         guard Self.matchesDiscoveryIssuer(issuer, target: domains.issuerIdentifier(LiveWalletService.pid.rawValue))
         else { throw LiveWalletError.unexpectedResponse }
-        let advertisedSize: Int
-        if let advertised = metadata["batch_credential_issuance"] {
-            guard let batch = advertised as? [String: Any],
-                  let size = try? CanonicalJSON.integer(batch, "batch_size"), size >= 2
-            else { throw LiveWalletError.unexpectedResponse }
-            advertisedSize = size
-        } else {
-            advertisedSize = 1
-        }
-        guard let mobileNonceEndpoint = metadata["mobile_nonce_endpoint"] else { throw LiveWalletError.missingMobileNonceEndpoint }
-        let batchEndpointURL = try sameOriginEndpoint(metadata["batch_credential_endpoint"], service: .pid, allowQuery: true)
-        guard let batchComponents = URLComponents(url: batchEndpointURL, resolvingAgainstBaseURL: false),
-              batchComponents.percentEncodedPath.hasPrefix("/"), batchComponents.percentEncodedPath.count > 1
-        else { throw LiveWalletError.unexpectedResponse }
-        let activationEndpointURL: URL
-        if let rawActivationEndpoint = metadata["pid_pair_activation_endpoint"] {
-            activationEndpointURL = try sameOriginEndpoint(rawActivationEndpoint, service: .pid, allowQuery: true)
-            guard let actComponents = URLComponents(url: activationEndpointURL, resolvingAgainstBaseURL: false),
-                  actComponents.percentEncodedPath.hasPrefix("/"), actComponents.percentEncodedPath.count > 1
-            else { throw LiveWalletError.unexpectedResponse }
-        } else {
-            activationEndpointURL = try serviceURL(.pid, path: "/openid4vci/\(runID)/pid-pair-activation")
-        }
+        let destination = try sameOriginEndpoint(metadata["credential_endpoint"], service: .pid)
+        let nonceEndpoint = try sameOriginEndpoint(metadata["nonce_endpoint"], service: .pid)
+        let mdocNonce = try parseCredentialNonce(await exchange(.pid, url: nonceEndpoint, body: Data(), requestType: nil).body)
+        let activation = try serviceURL(.pid, path: "/openid4vci/\(runID)/pid-pair-activation")
 
-        let nonce = try await credentialNonce(mobileNonceEndpoint, service: .pid)
-        let aliases = try (0..<min(count, advertisedSize, Self.maxPIDBatch)).map { _ in "pid." + (try walletReference()) }
-        var sdJwtAlias: String?
-        var admitted = false
+        let mdocAlias = "pid." + (try walletReference())
+        let sdJwtAlias = "pid." + (try walletReference())
+        var staged = false
         defer {
-            if !admitted {
-                aliases.forEach { keys.delete(alias: $0) }
-                if let sdJwtAlias { keys.delete(alias: sdJwtAlias) }
+            if !staged {
+                if keys.publicKey(alias: mdocAlias) != nil { keys.delete(alias: mdocAlias) }
+                if keys.publicKey(alias: sdJwtAlias) != nil { keys.delete(alias: sdJwtAlias) }
             }
         }
 
-        let holders = try aliases.map { LiveHolderKey(alias: $0, publicKey: try keys.generate(alias: $0)) }
-        let keyAttestation = try await authorizer.keyAttestation(holders: holders, nonce: nonce)
-        let now = clock()
-        let proofs = try holders.map { holder in
-            try LiveCredentialWire.proof(keys: keys, alias: holder.alias, publicKey: holder.publicKey,
-                                         keyAttestation: keyAttestation, audience: issuer, nonce: nonce, issuedAt: now)
-        }
-        let body = try CanonicalJSON.encode(["credential_configuration_id": LiveCredentialWire.pidConfiguration,
-                                             "proofs": ["jwt": proofs]] as [String: Any])
-        guard body.count <= Self.maxPIDBatchRequestBytes else { throw LiveWalletError.unexpectedResponse }
-        var headers = try await credentialHeaders(
-            authorizer, configurationID: LiveCredentialWire.pidConfiguration, url: batchEndpointURL)
-        headers.merge(try await clientAttestationHeaders(
-            authorizer, configurationID: LiveCredentialWire.pidConfiguration, audience: issuer)) { $1 }
-        let response = try await exchange(
-            .pid, url: batchEndpointURL, body: body, requestType: "application/json",
+        let mdocKey = try keys.generate(alias: mdocAlias)
+        let mdoc = try await issueSinglePIDCredential(LiveCredentialWire.pidConfiguration,
+            holder: LiveHolderKey(alias: mdocAlias, publicKey: mdocKey), issuer: issuer,
+            nonce: mdocNonce, destination: destination, keys: keys, authorizer: authorizer)
+        let mdocBytes = try WalletEncoding.decodeBase64URL(mdoc, field: "PID mdoc")
+        guard WalletEncoding.base64URL(mdocBytes) == mdoc else { throw WalletIssue.invalidSignature }
+        let verifiedMdoc = try MdocIssuerSignedVerifier.verify(mdocBytes, trustedIssuerRoots: issuerTrustRoots,
+            expectedDeviceKey: mdocKey, admittedDocTypes: [MdocIssuerSignedVerifier.pidDocType], now: clock())
+        guard verifiedMdoc.issuerSigningKeySPKI != receiptKey.spkiDER,
+              let index = verifiedMdoc.statusIndex, (0...Int64(Int32.max)).contains(index),
+              let statusURI = verifiedMdoc.statusURI else { throw WalletIssue.invalidSignature }
+        let mdocInstance = SingleUsePidInstance(instanceID: issuanceID, keyAlias: mdocAlias, statusIndex: Int(index),
+            encodedCredential: mdocBytes, validUntil: verifiedMdoc.validUntil, statusURI: statusURI)
+
+        let sdJwtNonce = try parseCredentialNonce(await exchange(.pid, url: nonceEndpoint, body: Data(), requestType: nil).body)
+        let sdJwtKey = try keys.generate(alias: sdJwtAlias)
+        guard mdocKey != sdJwtKey else { throw WalletIssue.invalidSignature }
+        let sdJwt = try await issueSinglePIDCredential(LiveCredentialWire.pidSdJwtConfiguration,
+            holder: LiveHolderKey(alias: sdJwtAlias, publicKey: sdJwtKey), issuer: issuer,
+            nonce: sdJwtNonce, destination: destination, keys: keys, authorizer: authorizer)
+        _ = try HolderSdJwtVerifier.verify(sdJwt, expectedVCT: LiveCredentialWire.pidSdJwtVCT,
+            expectedIssuer: issuer, deviceKey: sdJwtKey, roots: pidSdJwtTrustRoots, now: clock(), forbidSubAndJti: true, excludedSignerSPKI: verifiedMdoc.issuerSigningKeySPKI)
+        let digest = try LivePIDPairActivation.orderedPairDigest(mdocBytes: mdocBytes, mdocKey: mdocKey,
+            sdJwtBytes: Data(sdJwt.utf8), sdJwtKey: sdJwtKey)
+        let challengeURL = try Self.appendPathSegment(issuanceID, to: activation)
+        let fields = try parseResponse(await exchange(.pid, url: challengeURL, body: nil, requestType: nil).body)
+        let requestID = try CanonicalJSON.string(fields, "activation_request_id")
+        let challenge = try CanonicalJSON.string(fields, "activation_challenge")
+        let expiry = try CanonicalJSON.string(fields, "expires_at")
+        guard let expiresAt = LivePIDPairActivation.parseRFC3339(expiry), clock() < expiresAt,
+              fields["ordered_pair_digest"] as? String == digest else { throw WalletIssue.invalidSignature }
+        let payload = try LivePIDPairActivation.activationPayloadBytes(runID: runID, issuanceTransactionID: issuanceID,
+            activationRequestID: requestID, activationChallenge: challenge, orderedPairDigest: digest)
+        let proofs = try [
+            LivePIDPairActivation.signProof(keys: keys, alias: mdocAlias, publicKey: mdocKey, payloadBytes: payload),
+            LivePIDPairActivation.signProof(keys: keys, alias: sdJwtAlias, publicKey: sdJwtKey, payloadBytes: payload),
+        ]
+        let idempotencyKey = WalletEncoding.base64URL(try WalletCrypto.sha256(payload))
+        let body = try CanonicalJSON.encode([
+            "idempotency_key": idempotencyKey, "issuance_transaction_id": issuanceID, "proofs": proofs,
+        ] as [String: Any])
+        let pending = PendingPIDPair(runID: runID, issuer: issuer, endpoint: activation, issuanceID: issuanceID,
+            requestID: requestID, challenge: challenge, orderedPairDigest: digest,
+            proofDigests: try proofs.map { try WalletEncoding.sha256Hex(Data($0.utf8)) }, requestBody: body,
+            mdoc: mdocInstance, sdJwt: sdJwt, sdJwtAlias: sdJwtAlias)
+        try vault.savePendingPIDPair(pending)
+        staged = true
+        return try await completePIDActivation(pending, receiptKey: receiptKey, keys: keys, pool: pool, vault: vault)
+    }
+
+    private func issueSinglePIDCredential(_ configuration: String, holder: LiveHolderKey, issuer: String,
+                                          nonce: String, destination: URL, keys: any LiveCredentialKeys,
+                                          authorizer: any LiveCredentialAuthorizer) async throws -> String {
+        let attestation = try await authorizer.keyAttestation(holders: [holder], nonce: nonce)
+        let proof = try LiveCredentialWire.proof(keys: keys, alias: holder.alias, publicKey: holder.publicKey,
+            keyAttestation: attestation, audience: issuer, nonce: nonce, issuedAt: clock())
+        let body = try CanonicalJSON.encode([
+            "credential_configuration_id": configuration, "proofs": ["jwt": [proof]],
+        ] as [String: Any])
+        guard body.count <= 65_536 else { throw LiveWalletError.unexpectedResponse }
+        let headers = try await credentialHeaders(authorizer, configurationID: LiveCredentialWire.pidConfiguration, url: destination)
+        let response = try await exchange(.pid, url: destination, body: body, requestType: "application/json",
             limit: Self.maxBatchResponseBytes, headers: headers, credentialIssuance: true)
-        let parsedBatch = try LiveCredentialWire.pidBatchParsed(parseResponse(response.body), aliases: aliases, now: now)
-        let instances = parsedBatch.instances
+        return try LiveCredentialWire.singlePIDCredential(parseResponse(response.body))
+    }
 
-        // Pre-verify every mdoc instance BEFORE requesting companion SD-JWT or activating;
-        // do NOT admit into PidBatchPool until the pair-activation receipt is verified.
-        let verifiedMdocInstances: [SingleUsePidInstance] = try instances.map { instance in
-            guard !instance.isExpired(at: now), let deviceKey = keys.publicKey(alias: instance.keyAlias),
-                  let verified = try? MdocIssuerSignedVerifier.verify(
-                      instance.encodedCredential, trustedIssuerRoots: issuerTrustRoots,
-                      expectedDeviceKey: deviceKey, admittedDocTypes: PidBatchIssuance.admittedDocTypes, now: now),
-                  let statusURI = instance.statusURI, let signedStatusURI = verified.statusURI,
-                  signedStatusURI.utf8.elementsEqual(statusURI.utf8),
-                  verified.statusIndex == Int64(instance.statusIndex)
-            else { throw PidBatchPoolError.invalidInstance(instance.instanceID) }
-            return SingleUsePidInstance(
-                instanceID: instance.instanceID, keyAlias: instance.keyAlias, statusIndex: instance.statusIndex,
-                encodedCredential: instance.encodedCredential, validUntil: min(instance.validUntil, verified.validUntil),
-                statusURI: statusURI)
+    private func completePIDActivation(_ pending: PendingPIDPair, receiptKey: WalletECPublicKey,
+                                       keys: any LiveCredentialKeys, pool: PidBatchPool, vault: LiveCredentialVault) async throws -> Int {
+        if pool.hasActivatedPair(pending.issuanceID) {
+            try vault.savePendingPIDPair(nil)
+            return 1
         }
-
-        // Step 2 (WAL-003): obtain and verify the companion PID SD-JWT VC.
-        let sdNonce = try await credentialNonce(mobileNonceEndpoint, service: .pid)
-        let companionAlias = "pid." + (try walletReference())
-        sdJwtAlias = companionAlias
-        let sdPublicKey = try keys.generate(alias: companionAlias)
-        let sdKeyAttestation = try await authorizer.keyAttestation(
-            holders: [LiveHolderKey(alias: companionAlias, publicKey: sdPublicKey)], nonce: sdNonce)
-        let sdNow = clock()
-        let sdProof = try LiveCredentialWire.proof(
-            keys: keys, alias: companionAlias, publicKey: sdPublicKey,
-            keyAttestation: sdKeyAttestation, audience: issuer, nonce: sdNonce, issuedAt: sdNow)
-        let sdBody = try CanonicalJSON.encode(["credential_configuration_id": LiveCredentialWire.pidSdJwtConfiguration,
-                                               "proofs": ["jwt": [sdProof]]] as [String: Any])
-        guard sdBody.count <= Self.maxPIDBatchRequestBytes else { throw LiveWalletError.unexpectedResponse }
-        var sdHeaders = try await credentialHeaders(
-            authorizer, configurationID: LiveCredentialWire.pidConfiguration, url: batchEndpointURL)
-        sdHeaders.merge(try await clientAttestationHeaders(
-            authorizer, configurationID: LiveCredentialWire.pidConfiguration, audience: issuer)) { $1 }
-        let sdResponse = try await exchange(
-            .pid, url: batchEndpointURL, body: sdBody, requestType: "application/json",
-            limit: Self.maxBatchResponseBytes, headers: sdHeaders, credentialIssuance: true)
-        let companionSdJwt = try LiveCredentialWire.pidSdJwtBatch(
-            parseResponse(sdResponse.body), issuer: issuer, deviceKey: sdPublicKey, roots: issuerTrustRoots, now: sdNow)
-
-        // Step 3 (WAL-017): atomic PID pair activation with both target keys and receipt verification.
-        guard let primaryMdoc = verifiedMdocInstances.first, let primaryHolder = holders.first else {
+        guard pending.endpoint == (try serviceURL(.pid, path: "/openid4vci/\(pending.runID)/pid-pair-activation")),
+              let mdocKey = keys.publicKey(alias: pending.mdoc.keyAlias),
+              let sdJwtKey = keys.publicKey(alias: pending.sdJwtAlias),
+              try LivePIDPairActivation.orderedPairDigest(mdocBytes: pending.mdoc.encodedCredential, mdocKey: mdocKey,
+                sdJwtBytes: Data(pending.sdJwt.utf8), sdJwtKey: sdJwtKey) == pending.orderedPairDigest
+        else { throw WalletIssue.invalidSignature }
+        let response = try await exchange(.pid, url: pending.endpoint, body: pending.requestBody, requestType: "application/json",
+            statuses: [200, 400])
+        let result = try parseResponse(response.body)
+        if response.status == 400 {
+            let code = result["error"] as? String
+            if ["WRONG_KEY", "WRONG_HEADER", "WRONG_BODY", "WRONG_RUN", "PARTIAL_ACTIVATION"].contains(code ?? "") {
+                try vault.savePendingPIDPair(nil)
+                keys.delete(alias: pending.mdoc.keyAlias)
+                keys.delete(alias: pending.sdJwtAlias)
+            }
             throw LiveWalletError.unexpectedResponse
         }
-        let localOrderedPairDigest = try LivePIDPairActivation.orderedPairDigest(
-            mdocBytes: primaryMdoc.encodedCredential, mdocKey: primaryHolder.publicKey,
-            sdJwtBytes: Data(companionSdJwt.credential.utf8), sdJwtKey: sdPublicKey)
-        let issuanceTransactionID = parsedBatch.batchID
-        let challengeURL = try Self.appendPathSegment(issuanceTransactionID, to: activationEndpointURL)
-        let challengeResponse = try await exchange(.pid, url: challengeURL, body: nil, requestType: nil)
-        let challengeFields = try parseResponse(challengeResponse.body)
-        let activationRequestID = try CanonicalJSON.string(challengeFields, "activation_request_id")
-        let activationChallenge = try CanonicalJSON.string(challengeFields, "activation_challenge")
-        let serverOrderedPairDigest = try CanonicalJSON.string(challengeFields, "ordered_pair_digest")
-        let challengeExpiresAtText = try CanonicalJSON.string(challengeFields, "expires_at")
-        guard let challengeExpiresAt = LivePIDPairActivation.parseRFC3339(challengeExpiresAtText),
-              serverOrderedPairDigest == localOrderedPairDigest,
-              clock() < challengeExpiresAt
-        else { throw WalletIssue.invalidSignature }
-
-        let activationPayload = try LivePIDPairActivation.activationPayloadBytes(
-            runID: runID, issuanceTransactionID: issuanceTransactionID,
-            activationRequestID: activationRequestID, activationChallenge: activationChallenge,
-            orderedPairDigest: localOrderedPairDigest)
-        let activationProofs = [
-            try LivePIDPairActivation.signProof(
-                keys: keys, alias: primaryMdoc.keyAlias, publicKey: primaryHolder.publicKey, payloadBytes: activationPayload),
-            try LivePIDPairActivation.signProof(
-                keys: keys, alias: companionAlias, publicKey: sdPublicKey, payloadBytes: activationPayload),
-        ]
-        let activationProofDigests = try activationProofs.map { try WalletEncoding.sha256Hex(Data($0.utf8)) }
-        let activationBody = try CanonicalJSON.encode([
-            "idempotency_key": try walletReference(),
-            "issuance_transaction_id": issuanceTransactionID,
-            "proofs": activationProofs,
-        ] as [String: Any])
-        let activationResponse = try await exchange(
-            .pid, url: activationEndpointURL, body: activationBody, requestType: "application/json",
-            credentialIssuance: true)
-        let activationResult = try parseResponse(activationResponse.body)
-        let receiptCompactJWS = try CanonicalJSON.string(activationResult, "receipt")
-        let activatedAtText = try CanonicalJSON.string(activationResult, "activatedAt")
-        let receiptExpiresAtText = try CanonicalJSON.string(activationResult, "expiresAt")
-        guard let idempotentValue = activationResult["idempotent"] as? NSNumber,
-              CFGetTypeID(idempotentValue) == CFBooleanGetTypeID(),
-              let activatedAt = LivePIDPairActivation.parseRFC3339(activatedAtText),
-              let receiptExpiresAt = LivePIDPairActivation.parseRFC3339(receiptExpiresAtText)
+        let activatedAtText = try CanonicalJSON.string(result, "activatedAt")
+        let expiresAtText = try CanonicalJSON.string(result, "expiresAt")
+        guard let idempotent = result["idempotent"] as? NSNumber, CFGetTypeID(idempotent) == CFBooleanGetTypeID(),
+              let activatedAt = LivePIDPairActivation.parseRFC3339(activatedAtText)
         else { throw LiveWalletError.unexpectedResponse }
-        let receiptDigest = try LivePIDPairActivation.verifyReceipt(
-            receiptCompactJWS,
-            expectedRunID: runID,
-            expectedIssuanceID: issuanceTransactionID,
-            expectedRequestID: activationRequestID,
-            expectedChallenge: activationChallenge,
-            expectedOrderedPairDigest: localOrderedPairDigest,
-            expectedProofDigests: activationProofDigests,
-            expectedActivatedAt: activatedAt,
-            expectedExpiresAt: receiptExpiresAt,
-            expectedIssuer: issuer,
-            pinnedReceiptKey: pidActivationReceiptKey,
-            pidRoots: issuerTrustRoots,
-            now: clock())
+        let receiptDigest = try LivePIDPairActivation.verifyReceipt(try CanonicalJSON.string(result, "receipt"),
+            expectedRunID: pending.runID, expectedIssuanceID: pending.issuanceID, expectedRequestID: pending.requestID,
+            expectedChallenge: pending.challenge, expectedOrderedPairDigest: pending.orderedPairDigest,
+            expectedProofDigests: pending.proofDigests, expectedActivatedAt: activatedAtText,
+            expectedExpiresAt: expiresAtText, pinnedReceiptKey: receiptKey, now: clock())
+        let pair = PIDPairBinding(issuanceID: pending.issuanceID, issuer: pending.issuer, activatedAt: activatedAt,
+            receiptDigest: receiptDigest, orderedPairDigest: pending.orderedPairDigest, mdocID: pending.mdoc.instanceID,
+            mdocAlias: pending.mdoc.keyAlias, mdocDigest: try WalletEncoding.sha256Hex(pending.mdoc.encodedCredential),
+            sdJwt: pending.sdJwt, sdJwtAlias: pending.sdJwtAlias)
+        let admitted = try pool.addBatch([pending.mdoc], verifiedPair: pair)
+        try vault.savePendingPIDPair(nil)
+        return admitted
+    }
 
-        // Step 4: persist verified receipt and admit into the presentation pool ONLY after verification succeeds.
-        try LiveCredentialVault(storage: storage).recordPIDBatch(
-            issuer: issuer, at: now, batchID: issuanceTransactionID, receiptDigest: receiptDigest)
-        let pooled = try PidBatchIssuance.admit(
-            verifiedMdocInstances, into: pool, trustedIssuerRoots: issuerTrustRoots,
-            deviceKeyFor: { keys.publicKey(alias: $0) }, now: now)
-        admitted = true
-        return pooled
+    public func hasPendingPIDActivation() throws -> Bool {
+        try LiveCredentialVault(storage: storage).load().pendingPIDPair != nil
+    }
+
+    public func cancelPID() async {
+        guard !issuanceBusy, let keys = credentialKeys else { return }
+        let vault = LiveCredentialVault(storage: storage)
+        guard let pending = try? vault.load().pendingPIDPair else { return }
+        do { try vault.savePendingPIDPair(nil) } catch { return }
+        if pidBatchPool?.hasActivatedPair(pending.issuanceID) != true {
+            keys.delete(alias: pending.mdoc.keyAlias)
+            keys.delete(alias: pending.sdJwtAlias)
+        }
     }
 
     private func issueExtended(_ kind: CredentialKind) async throws -> WalletDocument {
@@ -1547,15 +1537,13 @@ extension LiveWalletHTTPGateway {
         let contents = (try? LiveCredentialVault(storage: storage).load()) ?? LiveCredentialVault.Contents()
         var documents = contents.credentials.map(\.document)
         let now = clock()
-        if let pool = pidBatchPool {
+        if let pool = pidBatchPool, let pair = pool.latestActivatedPair {
             let remaining = pool.availableCount(at: now)
             if remaining > 0, let expires = pool.latestValidUntil {
-                let fallbackIssuedAt = min(now, expires.addingTimeInterval(-1))
-                let issuedAt = contents.pidIssuedAt.map { $0 < expires ? $0 : fallbackIssuedAt } ?? fallbackIssuedAt
                 documents.insert(WalletDocument(
-                    id: "pid-batch", kind: .pid, issuer: contents.pidIssuer ?? "https://" + LiveWalletService.pid.authority(in: domains),
-                    issuedAt: issuedAt, expires: expires, formats: ["mso_mdoc", "dc+sd-jwt"],
-                    receipt: contents.pidReceiptDigest, count: remaining, remainingCount: remaining), at: 0)
+                    id: "pid-batch", kind: .pid, issuer: pair.issuer, issuedAt: pair.activatedAt,
+                    expires: expires, formats: ["mso_mdoc", "dc+sd-jwt"],
+                    receipt: pair.receiptDigest, count: remaining, remainingCount: remaining), at: 0)
             }
         }
         return documents

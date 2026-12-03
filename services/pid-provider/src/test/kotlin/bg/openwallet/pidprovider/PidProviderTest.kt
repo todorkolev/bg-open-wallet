@@ -5146,6 +5146,22 @@ private fun testPoaRefreshRfc6749Errors() {
         "expected RFC 9110 WWW-Authenticate challenge on 401 invalid_client, got ${wrongClientErr.wwwAuthenticate}"
     }
 
+    val unknown = B64.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
+    val unknownError = expectRefreshOAuthError(400, "invalid_grant") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, unknown,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), f.dpop(epoch.flow.poaDpop, endpoint)),
+            paddedForm(unknown))
+    }
+    check(unknownError.wwwAuthenticate == null)
+
+    f.clock.advance(Duration.ofSeconds(901))
+    val expiredClient = expectRefreshOAuthError(401, "invalid_client") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), f.dpop(epoch.flow.poaDpop, endpoint)),
+            paddedForm(epoch.rotatedRefreshToken))
+    }
+    check(expiredClient.wwwAuthenticate?.contains("invalid_client") == true)
+
     // 3. Conflicting replay binding (changed WIA on prior refresh token) -> HTTP 400 invalid_grant (NOT 409 CONFLICT!)
     val conflict = Fixture()
     val conflictEpoch = activePoaEpoch(conflict)

@@ -490,7 +490,7 @@ class ProximityAndPidBatchTest {
 
         val pool1 = PidBatchPool(
             lowWaterMark = 1,
-            store = makeStore(),
+            store = makeStore(), requiresPairActivation = false,
             onDestroyKeyAlias = { destroyedAliases += it },
         )
         pool1.addBatch(
@@ -523,7 +523,7 @@ class ProximityAndPidBatchTest {
         assertEquals(1, pool1.remainingCount)
 
         // Simulate process restart with a fresh PidBatchPool instance backed by the same encrypted store
-        val pool2 = PidBatchPool(lowWaterMark = 1, store = makeStore(), onDestroyKeyAlias = { destroyedAliases += it })
+        val pool2 = PidBatchPool(lowWaterMark = 1, store = makeStore(), requiresPairActivation = false, onDestroyKeyAlias = { destroyedAliases += it })
         assertEquals(1, pool2.remainingCount)
         assertTrue(pool2.isConsumed("pid-expired"))
         assertTrue(pool2.isConsumed("pid-valid-1"))
@@ -760,7 +760,7 @@ class ProximityAndPidBatchTest {
                 throw java.io.IOException("Simulated disk write failure")
             }
         }
-        val pool = PidBatchPool(lowWaterMark = 1, store = failingStore)
+        val pool = PidBatchPool(lowWaterMark = 1, store = failingStore, requiresPairActivation = false)
         val item = SingleUsePidInstance("pid-fail-1", "alias-fail-1", 1, "secret".toByteArray())
         assertThrows(java.io.IOException::class.java) {
             pool.addBatch(listOf(item))
