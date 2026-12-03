@@ -65,7 +65,8 @@ class WalletProviderConfig(
         require(issuerNonceVerificationKeys.keys.all { issuer ->
             val uri = URI.create(issuer)
             uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
-                uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null
+                uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null &&
+                (uri.port == -1 || uri.port in 1..65535)
         }) { "Nonce verification keys must be pinned to HTTPS issuer origins" }
         require(issuerNonceVerificationKeys.values.all { (it as? ECPublicKey)?.params?.order == P256_ORDER } &&
             issuerNonceVerificationKeys.values.map { Encoding.sha256Hex(it.encoded) }.distinct().size == issuerNonceVerificationKeys.size) {
@@ -405,7 +406,7 @@ class WalletProviderService(
         val unit = requireUnitForSessionRecovery(unitHandle, now)
         val challenge = repository.consumeUnitSessionChallenge(unitHandle, challengeId, now)
             ?: throw WalletProviderException("WUA_BINDING_FAILED")
-        val popKey = enrolledWalletPop(unit)
+        val popKey = unit.enrolledWalletPop()
         if (popKey == null || keyId != popKey.handle) throw WalletProviderException("WUA_BINDING_FAILED")
         val transcript = "bgow-unit-session-v1\n$unitHandle\n$challengeId\n${challenge.value}"
         verifyHardwareEvidence("WUA_BINDING_FAILED") {
@@ -507,7 +508,7 @@ class WalletProviderService(
         unit: UnitRecord, requestedKey: P256PublicJwk, proof: String? = null, unitAuthorizationProof: String? = null,
     ): String {
         val now = clock.instant()
-        val primary = enrolledWalletPop(unit)
+        val primary = unit.enrolledWalletPop()
         val enrolled = unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == requestedKey }
         if (proof != null) verifyMobileKeyProof(proof, requestedKey, unit, nonce = null, now)
         val added = if (primary?.publicKey == requestedKey || enrolled) emptyMap() else {
@@ -534,12 +535,10 @@ class WalletProviderService(
         hardwareAttestation: JsonValue.Object? = null,
     ): String {
         val now = clock.instant()
-        val pop = enrolledWalletPop(unit)
         if (requested.isEmpty() || requested.size > MAX_MOBILE_HOLDER_KEYS_PER_REQUEST || requested.distinct().size != requested.size ||
-            requested.any { key ->
-                key == unit.webAuthn.publicKey || key == pop?.publicKey ||
-                    unit.deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == key }
-            }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            unit.webAuthn.publicKey in requested || requested.any(unit::isWalletPopKey)) {
+            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
         val statusExpiry = mobileStatusExpiry(now)
         val signed = if ('.' in nonceValue) verifySignedIssuerNonce(nonceValue, config.issuerNonceVerificationKeys, now) else null
         val registered = if (signed == null) {
@@ -590,9 +589,6 @@ class WalletProviderService(
             MobileAttestation(ka.compactJwt, StatusIndexKind.KA_KEY_STORAGE_STATUS, status)
         }
     }
-
-    private fun enrolledWalletPop(unit: UnitRecord): DeviceKey? = unit.deviceKeys[WIA_POP_HANDLE]
-        ?: unit.deviceKeys.values.singleOrNull { !it.handle.startsWith(MOBILE_WIA_PREFIX) && !it.handle.startsWith(MOBILE_TARGET_PREFIX) }
 
     private fun mobileDeviceKey(prefix: String, key: P256PublicJwk): DeviceKey =
         DeviceKey(prefix + Encoding.sha256Hex(key.canonicalJson().toByteArray(Charsets.UTF_8)), key)
@@ -721,8 +717,7 @@ class WalletProviderService(
     private fun validateRequestedTargetKeys(command: IssueCommand, unit: UnitRecord): List<P256PublicJwk> {
         val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
         val requestedKeys = command.targetKeys.toList()
-        val popKey = enrolledWalletPop(unit)?.publicKey
-        if (requestedKeys.size != count || requestedKeys.distinct().size != count || (popKey != null && popKey in requestedKeys)) {
+        if (requestedKeys.size != count || requestedKeys.distinct().size != count || requestedKeys.any(unit::isWalletPopKey)) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
         return requestedKeys.map { it.requireValid() }
@@ -1278,7 +1273,7 @@ class WalletProviderService(
         now: Instant,
         statusExpiry: Instant,
         reservations: WalletStatusReservations,
-        popKey: P256PublicJwk = enrolledWalletPop(unit)?.publicKey ?: throw WalletProviderException("WUA_BINDING_FAILED"),
+        popKey: P256PublicJwk = unit.enrolledWalletPop()?.publicKey ?: throw WalletProviderException("WUA_BINDING_FAILED"),
     ): IssuedWia {
         val status = allocateWalletStatus(WalletStatusKind.WIA, config.wiaStatusUri, statusExpiry, statusCandidates, reservations)
         val payload = Json.objectOf(
@@ -1396,7 +1391,6 @@ class WalletProviderService(
 
     companion object {
         const val WIA_POP_HANDLE = "wallet-instance-pop"
-        private const val MOBILE_WIA_PREFIX = "$WIA_POP_HANDLE-"
         private const val KEY_ATTESTATION_TTL_SECONDS = 900L
         private const val MAX_MOBILE_INSTANCE_KEYS = 4
         private const val MAX_MOBILE_TARGET_KEYS = 256

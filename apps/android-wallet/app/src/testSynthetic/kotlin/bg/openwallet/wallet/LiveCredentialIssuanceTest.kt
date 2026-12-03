@@ -209,6 +209,7 @@ class LiveCredentialIssuanceTest {
         var trustList: Any = ""
         var chunkedTrustList = false
         var tokenScopeJson: ((String) -> String)? = null
+        var tokenLifetimeJson = "600"
         var keyAttestationPadding = ""
         val credentialRequestSizes = mutableListOf<Int>()
 
@@ -290,7 +291,7 @@ class LiveCredentialIssuanceTest {
                     tokenBindings[token] = jkt
                     tokenWias[token] = par.wia
                     val scopeField = tokenScopeJson?.invoke(scope) ?: ",\"scope\":\"$scope\""
-                    respondRaw(exchange, """{"access_token":"$token","expires_in":600,"token_type":"DPoP"$scopeField}""")
+                    respondRaw(exchange, """{"access_token":"$token","expires_in":$tokenLifetimeJson,"token_type":"DPoP"$scopeField}""")
                 }
             }
             route("/v1/unit/credential-attestations/wallet-instance") { exchange ->
@@ -1082,21 +1083,49 @@ class LiveCredentialIssuanceTest {
     }
 
     @Test
-    fun oauthScopeMustBeOmittedOrAnExplicitNonblankString() = runBlocking {
+    fun oauthScopeMustBeOmittedOrMatchTheScopeTokenGrammar() = runBlocking {
         Services().use { services ->
-            for (scopeField in listOf("", ",\"scope\":null", ",\"scope\":123", ",\"scope\":\"\"", ",\"scope\":\"   \"")) {
-                services.tokenScopeJson = { scopeField }
+            val scopes = listOf(null, "123", "\"\"", "\"   \"", """"bgow_pid_mdoc \t"""",
+                """" bgow_pid_mdoc"""", """"bgow_pid_mdoc  other"""", """"bgow_pid_mdoc\tother"""",
+                """"bgow_pid_mdoc\nother"""", """"bgow_pid_mdoc\"other"""", """"bgow_pid_mdoc\\other"""")
+            for (scope in listOf("") + scopes.map { ",\"scope\":${it ?: "null"}" }) {
+                services.tokenScopeJson = { scope }
                 val wallet = Wallet(services, productionAuthorizer = true)
                 wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
-                val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.MDL))
+                val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
                 val grant = runCatching { wallet.gateway.completeCredentialAuthorization(callback) }
-                if (scopeField.isEmpty()) {
-                    assertEquals(setOf(LiveCredentialWire.MDL_CONFIGURATION), grant.getOrThrow())
+                if (scope.isEmpty()) {
+                    assertEquals(setOf(LiveCredentialWire.PID_MDOC_CONFIGURATION), grant.getOrThrow())
                 } else {
                     assertEquals(LiveIssue.MALFORMED_RESPONSE, (grant.exceptionOrNull() as LiveRefusal).issue)
-                    assertFalse(requireNotNull(wallet.liveAuthorization).isAuthorized(LiveCredentialWire.MDL_CONFIGURATION))
+                    assertFalse(requireNotNull(wallet.liveAuthorization).isAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION))
                 }
             }
+        }
+    }
+
+    @Test
+    fun wireNumbersAllowIgnoredExtensionsButRequireIntegerTokenLifetimes() = runBlocking {
+        val wire = bg.openwallet.androidwallet.WalletWireJson
+        val nonce = """{"c_nonce":"n","extension":{"ratio":0.5,"sci":1e2,"neg":-3.14,"tiny":1E-3}}"""
+        assertEquals("n", wire.decodeResponseObject(nonce.encodeToByteArray())["c_nonce"])
+        assertThrows(IllegalArgumentException::class.java) {
+            wire.decode("""{"ratio":0.5}""".encodeToByteArray())
+        }
+        for (invalid in listOf("1.", "1e", "1E-", "01", ".5", "1e+")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                wire.decodeResponseObject("""{"extension":$invalid}""".encodeToByteArray())
+            }
+        }
+
+        Services().use { services ->
+            services.tokenLifetimeJson = "1.5"
+            val wallet = Wallet(services, productionAuthorizer = true)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+            val error = runCatching { wallet.gateway.completeCredentialAuthorization(callback) }.exceptionOrNull()
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, (error as LiveRefusal).issue)
+            assertFalse(requireNotNull(wallet.liveAuthorization).isAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION))
         }
     }
 

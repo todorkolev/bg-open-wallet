@@ -16,6 +16,7 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.zip.Inflater
+import tools.jackson.databind.node.ObjectNode
 
 internal fun runExtendedIssuanceTests() {
     testListenerAuthorityAndStatusOriginValidation()
@@ -55,7 +56,8 @@ private fun testListenerAuthorityAndStatusOriginValidation() {
     }
     for (good in listOf("https://status.example.bg", "https://attest.example.bg:8443")) check(requireStatusBaseUri(good) == good)
     for (bad in listOf("http://status.example.bg", "https://status.example.bg/", "https://status.example.bg/status", "https://u@status.example.bg",
-        "https://status.example.bg?x=1", "https://status.example.bg#f", "status.example.bg", "https:///x")) {
+        "https://status.example.bg?x=1", "https://status.example.bg#f", "status.example.bg", "https:///x",
+        "https://status.example.bg:0", "https://status.example.bg:65536", "https://status.example.bg:99999")) {
         check(refusedWith { requireStatusBaseUri(bad) } is IllegalArgumentException) { "status origin '$bad' must be refused" }
     }
 }
@@ -161,7 +163,7 @@ private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
         val path = directory.resolve("nested").resolve("extended-status.jcs")
         val base = "https://attest.example.bg"
         fun open(runId: String = "run-1", origin: String = base) = ExtendedCredentialStatusAllocator(
-            runId = runId, shards = 2, statusBaseUri = origin, entriesPerList = 8, clock = clock,
+            runId = runId, shards = 2, statusBaseUri = origin, entriesPerList = 8,
             persistence = FileExtendedStatusStore(path, runId, origin),
         )
         val validUntil = clock.now.plusSeconds(3600)
@@ -180,23 +182,46 @@ private fun testFileExtendedStatusStoreRestartWithoutCollisions() {
         val restarted = open()
         check(restarted.allocatedCount() == 11 && restarted.entry("mdl", before[3].uri.substringAfterLast('/'), before[3].index)?.revoked == true)
         val after = (1..6).map { restarted.allocate("mdl", validUntil) }
-        val all = (before + after).map { it.uri to it.index }
+        val original = before + after
+        val all = original.map { it.uri to it.index }
         check(all.toSet().size == 16) { "status index collision across restart: $all" }
-        check((refusedWith { restarted.allocate("mdl", validUntil) } as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
-        check((refusedWith { restarted.requireCapacity("mdl") } as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
-        restarted.requireCapacity("ehic")
         val packed = restarted.packed("mdl", before[3].uri.substringAfterLast('/')).first
         check(packed[before[3].index / 8].toInt() and (1 shl (before[3].index % 8)) != 0)
 
-        // Expired entries release their indices; the next mutation prunes them durably.
         clock.now = validUntil
-        restarted.requireCapacity("mdl")
-        restarted.allocate("mdl", validUntil.plusSeconds(3600))
-        check(open().allocatedCount() == 1)
+        check(original.none { clock.instant().isBefore(it.validUntil) })
+        val replacement = restarted.allocate("mdl", clock.instant().plusSeconds(3600))
+        val replacementList = replacement.uri.substringAfterLast('/')
+        check(replacementList == "list-3" && all.none { it.first == replacement.uri })
+        val expired = original.first { it.index == replacement.index && it != before[3] }
+        val expiredList = expired.uri.substringAfterLast('/')
+
+        val rolledOver = open()
+        check(rolledOver.allocatedCount() == 18 && rolledOver.isKnownList("mdl", replacementList))
+        check(!rolledOver.isKnownList("ehic", replacementList))
+        check(rolledOver.entry("mdl", expiredList, expired.index)?.revoked == false)
+        check(rolledOver.revoke(expired.uri, expired.index))
+        val reloaded = open()
+        check(reloaded.entry("mdl", expiredList, expired.index)?.revoked == true)
+        val replacementBits = reloaded.packed("mdl", replacementList).first
+        check(replacementBits[replacement.index / 8].toInt() and (1 shl (replacement.index % 8)) == 0)
+        val filled = List(7) { reloaded.allocate("mdl", replacement.validUntil) }
+        check((filled + replacement).all { it.uri == replacement.uri })
+        check((filled + replacement).map { it.index }.toSet().size == 8)
+        check(open().allocate("mdl", replacement.validUntil).uri.endsWith("/list-4"))
 
         // A store bound to another run or status origin is never reused.
         check(refusedWith { open(runId = "run-2") } is IllegalStateException)
         check(refusedWith { open(origin = "https://other.example.bg") } is IllegalStateException)
+        val legacy = (JSON.readTree(persisted) as ObjectNode).apply {
+            put("version", 1)
+            remove("sealed_through")
+        }
+        Files.write(path, Jcs.encode(legacy))
+        val upgraded = open()
+        check(upgraded.entry("mdl", before[3].uri.substringAfterLast('/'), before[3].index)?.revoked == true)
+        check(upgraded.allocate("mdl", replacement.validUntil).uri.endsWith("/list-3"))
+        check(open().allocate("ehic", replacement.validUntil).uri.endsWith("/list-3"))
         Files.writeString(path, String(persisted).replace("{", "{ "))
         check(refusedWith { open() } is IllegalStateException)
     } finally {
@@ -391,10 +416,10 @@ private fun testStatusReservationFailureLeavesProofUsable() {
         val persistence = InMemoryExtendedStatusPersistence()
         val allocator = ExtendedCredentialStatusAllocator("run", persistence = persistence)
         val reference = allocator.allocate("mdl", Instant.now().plusSeconds(600))
-        check(allocator.allocatedCount() == 1 && persistence.load().size == 1)
+        check(allocator.allocatedCount() == 1 && persistence.load().entries.size == 1)
         allocator.release(reference)
         allocator.release(reference)
-        check(allocator.allocatedCount() == 0 && persistence.load().isEmpty())
+        check(allocator.allocatedCount() == 0 && persistence.load().entries.isEmpty())
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }

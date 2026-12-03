@@ -142,13 +142,31 @@ object VerifierQrDecoder {
 
         val centers = locateFinderPatterns(dark, width, height)
         if (centers.size < 3) return null
-        val ordered = orderFinderPatterns(centers.sortedByDescending { it.count }.take(3)) ?: return null
+        val topCenters = centers.sortedByDescending { it.count }.take(8)
+        for (i in 0 until topCenters.size - 2) {
+            for (j in i + 1 until topCenters.size - 1) {
+                for (k in j + 1 until topCenters.size) {
+                    val decoded = tryDecodeTriple(dark, width, height, listOf(topCenters[i], topCenters[j], topCenters[k]))
+                    if (decoded != null) return decoded
+                }
+            }
+        }
+        return null
+    }
+
+    private fun tryDecodeTriple(dark: BooleanArray, width: Int, height: Int, triple: List<FinderCenter>): String? {
+        val ordered = orderFinderPatterns(triple) ?: return null
         val (tl, tr, bl) = ordered
         val avgModule = (tl.moduleSize + tr.moduleSize + bl.moduleSize) / 3.0
         if (avgModule <= 0.5) return null
+        if (abs(tl.moduleSize - avgModule) > avgModule * 0.5 ||
+            abs(tr.moduleSize - avgModule) > avgModule * 0.5 ||
+            abs(bl.moduleSize - avgModule) > avgModule * 0.5
+        ) return null
 
         val topDist = hypot(tr.x - tl.x, tr.y - tl.y)
         val leftDist = hypot(bl.x - tl.x, bl.y - tl.y)
+        if (topDist <= 0.0 || leftDist <= 0.0) return null
         val approxDim = (((topDist + leftDist) / (2.0 * avgModule)) + 7.0).roundToInt()
         val version = ((approxDim - 17 + 2) / 4).coerceIn(1, 12)
         val dim = 4 * version + 17
@@ -181,10 +199,16 @@ object VerifierQrDecoder {
         formatBits = formatBits or ((if (modules[8][7]) 1 else 0) shl 8)
         for (i in 9..14) formatBits = formatBits or ((if (modules[8][14 - i]) 1 else 0) shl i)
 
+        // The second copy spans the top-right row and bottom-left column.
+        var secondFormatBits = 0
+        for (i in 0..7) if (modules[8][dim - 1 - i]) secondFormatBits = secondFormatBits or (1 shl i)
+        for (i in 8..14) if (modules[dim - 15 + i][8]) secondFormatBits = secondFormatBits or (1 shl i)
+
         var bestFormat = -1
         var bestDist = 4
         for (candidate in 0 until 32) {
-            val dist = Integer.bitCount(formatBits xor FORMAT_INFO_TABLE[candidate])
+            val code = FORMAT_INFO_TABLE[candidate]
+            val dist = minOf(Integer.bitCount(formatBits xor code), Integer.bitCount(secondFormatBits xor code))
             if (dist < bestDist) {
                 bestDist = dist
                 bestFormat = candidate

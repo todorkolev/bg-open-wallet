@@ -78,7 +78,7 @@ final class PlatformRecoveryRegistrar: NSObject, LiveRecoveryRegistrar,
         let response = try await transport.exchange(request, limit: 16_384)
         guard response.status == 200, response.contentType?.split(separator: ";").first?.lowercased() == "application/json"
         else { throw WalletIssue.reauthentication }
-        return try JSONDecoder().decode(Reply.self, from: response.body)
+        return try LiveResponseJSON.decodeObject(Reply.self, from: response.body)
     }
 
     private func register(user: String, challenge: String) async throws -> (Data, LiveWebAuthnRegistration) {

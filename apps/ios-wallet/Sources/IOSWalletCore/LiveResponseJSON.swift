@@ -1,7 +1,14 @@
 import Foundation
 
 /// Checks the original wire bytes before Foundation can discard duplicate object members.
-enum LiveResponseJSON {
+public enum LiveResponseJSON {
+    public static func decodeObject<T: Decodable>(_ type: T.Type, from data: Data,
+                                                  using decoder: JSONDecoder = JSONDecoder()) throws -> T {
+        _ = try object(data)
+        do { return try decoder.decode(type, from: data) }
+        catch { throw LiveWalletError.unexpectedResponse }
+    }
+
     static func object(_ data: Data) throws -> [String: Any] {
         guard let object = try decode(data) as? [String: Any]
         else { throw LiveWalletError.unexpectedResponse }

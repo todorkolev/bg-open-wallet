@@ -46,6 +46,7 @@ public struct LiveServiceDomains: Sendable, Equatable {
         switch label {
         case "wallet": walletDomain
         case "selfcare": selfCareDomain
+        case "attest": attestationDomain
         default: label + "." + base
         }
     }

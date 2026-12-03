@@ -23,6 +23,13 @@ class QrErrorCorrectionTest {
     }
 
     @Test
+    fun walletUsesIntactSecondFormatCopy() {
+        val modules = EngagementQr.encode(uri)
+        for (row in 0..3) modules[row][8] = !modules[row][8]
+        assertEquals(uri, PureKotlinQrDecoder.decodeModules(modules))
+    }
+
+    @Test
     fun version8And9CorrectUpToCapacityAndRefuseBeyond() {
         var tested = 0
         for (version in 8..9) for (ecBits in 0..3) {

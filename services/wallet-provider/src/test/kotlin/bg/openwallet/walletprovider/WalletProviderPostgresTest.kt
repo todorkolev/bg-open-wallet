@@ -76,6 +76,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testCrossPathHolderKeyReuse(database)
         reset(database)
+        testSecondaryPopCannotBeAttestedAsHolder(database)
+        reset(database)
         testMobileHolderQuotaRetainsReuseHistory(database)
     }
 }
@@ -97,6 +99,9 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     val fallbackKeyPair = postgresKeyPair()
     val fallbackPop = DeviceKey("legacy-single-pop", fallbackKeyPair.public.toPostgresJwk())
     val fallback = seedFixture(database, jdbcUrl = jdbcUrl, popKey = fallbackPop)
+    fun fingerprint(key: DeviceKey): String =
+        Encoding.sha256Hex(key.publicKey.canonicalJson().toByteArray(Charsets.UTF_8))
+
     fun history(): Set<String> = DriverManager.getConnection(jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use { statement ->
             statement.executeQuery("SELECT fingerprint FROM wp_mobile_holder_key_history").use { rows ->
@@ -106,14 +111,25 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     }
 
     check(history().isEmpty())
-    val upgraded = flyway("14")
-    val result = upgraded.migrate()
-    check(result.targetSchemaVersion == "14" && result.migrationsExecuted == 1)
-    upgraded.validate()
-    val retiredFingerprints = listOf(secondary, fallbackPop).map {
-        Encoding.sha256Hex(it.publicKey.canonicalJson().toByteArray(Charsets.UTF_8))
-    }.toSet()
-    check(history() == retiredFingerprints)
+    val v14 = flyway("14")
+    val v14Result = v14.migrate()
+    check(v14Result.targetSchemaVersion == "14" && v14Result.migrationsExecuted == 1)
+    v14.validate()
+    check(history() == setOf(fingerprint(secondary)))
+    check(fallback.repository.findUnit(fallback.unit.unitHandle)?.deviceKeys == mapOf(fallbackPop.handle to fallbackPop))
+    DriverManager.getConnection(jdbcUrl, database.user, database.password).use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("""SELECT checksum FROM "flyway_schema_history" WHERE version = '14' AND success""").use { rows ->
+                check(rows.next() && rows.getInt("checksum") == 554711943 && !rows.next())
+            }
+        }
+    }
+
+    val v15 = flyway("15")
+    val v15Result = v15.migrate()
+    check(v15Result.targetSchemaVersion == "15" && v15Result.migrationsExecuted == 1)
+    v15.validate()
+    check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
     val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -158,7 +174,7 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     val confirmation = jwtPartForPostgres(issued.wia.compactJwt, 1).fields.getValue("cnf") as JsonValue.Object
     check(Json.canonical(confirmation.fields.getValue("jwk")) == fallbackPop.publicKey.canonicalJson())
     check(issued.ka.targetKeys.single().publicKey == freshKey)
-    println("PROOF flyway-v14 legacy-keys=recorded fallback-pop=authenticated holder-reuse=refused fresh-key=accepted")
+    println("PROOF flyway-v13-v14-v15 checksum-v14=554711943 fallback-pop=authenticated holder-reuse=refused fresh-key=accepted")
 }
 
 private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
@@ -890,6 +906,26 @@ private fun testCrossPathHolderKeyReuse(database: EmbeddedPostgres) {
     check(count(database, "wp_target_key") == 2L)
     check(count(database, "wp_mobile_holder_key_history") == 2L)
     println("PROOF postgres-holder-key-reuse canonical-to-mobile=refused mobile-to-canonical=refused")
+}
+
+private fun testSecondaryPopCannotBeAttestedAsHolder(database: EmbeddedPostgres) {
+    val primary = postgresKeyPair()
+    val secondary = postgresKeyPair()
+    val target = secondary.public.toPostgresJwk()
+    val fixture = seedFixture(database, popKey = DeviceKey(WalletProviderService.WIA_POP_HANDLE, primary.public.toPostgresJwk()))
+    val other = seedFixture(database)
+    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+    enrollSecondaryWalletPop(wallet, fixture.unit, fixture.clock.instant(), primary, secondary, target)
+    val enrolled = checkNotNull(fixture.repository.findUnit(fixture.unit.unitHandle))
+    check(enrolled.deviceKeys.getValue(MOBILE_WIA_PREFIX + Encoding.sha256Hex(target.canonicalJson().toByteArray())).publicKey == target)
+
+    for ((owner, code) in listOf(fixture to "WUA_KEY_BINDING_MISMATCH", other to "UNIT_KEY_CLONING_FORBIDDEN")) {
+        val nonce = nonce(owner.unit, owner.clock, "secondary-pop-${owner.unit.unitHandle}")
+        check(owner.repository.saveNonce(nonce))
+        val command = issueCommand(owner.token, SecureValues().id128(), nonce, target)
+        assertSecondaryWalletPopRefused(owner.repository, wallet, owner.unit, nonce, command, code)
+    }
+    println("PROOF postgres-secondary-wallet-pop same-unit=refused other-unit=refused stale-commit=refused")
 }
 
 private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres) {

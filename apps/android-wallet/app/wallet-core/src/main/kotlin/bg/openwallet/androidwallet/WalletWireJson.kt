@@ -6,7 +6,7 @@ object WalletWireJson {
     fun decode(bytes: ByteArray): Any = decode(CanonicalJson.parseCanonical(bytes, "wallet wire object"))
 
     fun decodeResponseObject(bytes: ByteArray): Map<String, Any?> =
-        (CanonicalJson.parse(bytes, "wallet response") as JsonObject).values
+        (CanonicalJson.parseResponse(bytes, "wallet response") as JsonObject).values
             .mapValues { (_, value) -> decodeResponseValue(value) }
 
     fun decodePasskeyResponse(bytes: ByteArray): Pair<String, Map<String, String>> {
@@ -42,6 +42,7 @@ object WalletWireJson {
 
     private fun decodeResponseValue(value: JsonValue): Any? = when (value) {
         JsonNull -> null
+        is JsonResponseNumber -> value
         is JsonArray -> value.values.map(::decodeResponseValue)
         is JsonObject -> value.values.mapValues { decodeResponseValue(it.value) }
         else -> decode(value)

@@ -21,7 +21,9 @@ class IssuerNonceTokens(
         val uri = URI.create(base)
         require(uri.scheme in setOf("http", "https") && uri.host != null &&
             uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
-            uri.rawPath in setOf("", "/")) { "BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin" }
+            uri.rawPath in setOf("", "/") && (uri.port == -1 || uri.port in 1..65535)) {
+            "BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin with a valid port"
+        }
         URI.create(base.trimEnd('/') + "/internal/v1/issuer-nonces")
     }
     private val secret = callbackSecret?.copyOf()

@@ -584,8 +584,8 @@ resource "aws_security_group" "witness_pod" {
 resource "aws_security_group_rule" "witness_pod_ingress" {
   type                     = "ingress"
   description              = "Witness mTLS from workload and kubelet network"
-  from_port                = 8080
-  to_port                  = 8080
+  from_port                = var.witness_service_port
+  to_port                  = var.witness_service_port
   protocol                 = "tcp"
   security_group_id        = aws_security_group.witness_pod.id
   source_security_group_id = aws_security_group.kubernetes.id

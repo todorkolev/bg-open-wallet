@@ -190,6 +190,7 @@ object LocalHistoryFieldOracle {
         is JsonObject -> value.values.isEmpty()
         is JsonNumber, is JsonBoolean -> false
         JsonNull -> true
+        is JsonResponseNumber -> error("Response number in local history")
         is JsonCredential -> throw HistoryContractViolation("CREDENTIAL_VALUE", "local history")
     }
 }

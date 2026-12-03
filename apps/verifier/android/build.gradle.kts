@@ -155,8 +155,23 @@ abstract class ProvisionTrustAssets : DefaultTask() {
         private fun ByteArray.hasUtf8Bom() =
             size >= 3 && this[0] == 0xEF.toByte() && this[1] == 0xBB.toByte() && this[2] == 0xBF.toByte()
 
+        private fun ByteArray.hasUnicodeEscape(): Boolean {
+            var inString = false
+            var index = 0
+            while (index < size) {
+                when (this[index++].toInt()) {
+                    0x22 -> inString = !inString
+                    0x5C -> if (inString && index < size) {
+                        if (this[index++].toInt() == 0x75) return true
+                    }
+                }
+            }
+            return false
+        }
+
         private fun statusString(bytes: ByteArray, part: String, member: String): String {
             require(!bytes.hasUtf8Bom()) { "Status snapshot $part must not start with a UTF-8 BOM" }
+            require(!bytes.hasUnicodeEscape()) { "Status snapshot $part must not contain Unicode escapes" }
             return JsonReader(InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
                 json.strictness = Strictness.STRICT
                 json.beginObject()
@@ -266,12 +281,21 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
         val malformedHeaders = mapOf(
             """{"alg":"ES256","alg":"ES256"}""" to "Duplicate status snapshot header field",
             """${0xFEFF.toChar()}{"alg":"ES256"}""" to "Status snapshot header must not start with a UTF-8 BOM",
+            """{"alg":"${0x5C.toChar()}${'u'}0045S256"}""" to "Status snapshot header must not contain Unicode escapes",
         )
         for ((header, message) in malformedHeaders) {
             statusBundle.writeText("${encoded(header)}.${first.substringAfter('.')}")
             check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
                 .exceptionOrNull()?.message == message)
         }
+        val backslash = 0x5C.toChar()
+        val escapedSubject = snapshot("https://status.example.test/${backslash}${'u'}0070id")
+        statusBundle.writeText(escapedSubject)
+        check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
+            .exceptionOrNull()?.message == "Status snapshot payload must not contain Unicode escapes")
+        val escapedBackslash = """{"alg":"ES256","extension":"${backslash}${backslash}${'u'}0045"}"""
+        statusBundle.writeText("${encoded(escapedBackslash)}.${first.substringAfter('.')}")
+        ProvisionTrustAssets.validate(statusBundle.name, statusBundle)
         statusBundle.writeText("${0xFEFF.toChar()}$snapshots")
         check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
             .exceptionOrNull()?.message == "status-lists.jws must not start with a UTF-8 BOM")

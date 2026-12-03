@@ -12,6 +12,41 @@ import org.junit.Test
 /** Round-2 B-M2: the verifier's QR decoder Reed-Solomon-corrects every block before parsing. */
 class QrErrorCorrectionTest {
     @Test
+    fun verifierUsesIntactSecondFormatCopy() {
+        val uri = WalletOwnedMdocEngagement.start().qrUri
+        val modules = TestQrEncoder.encode(uri, 10, 0, VerifierQrDecoder.BLOCK_DATA_COUNTS[0][9])
+        for (row in 0..3) modules[row][8] = !modules[row][8]
+        assertEquals(uri, VerifierQrDecoder.decodeModules(modules))
+    }
+
+    @Test
+    fun cameraDecodesVersionTenWithALargerSpuriousFinder() {
+        val uri = WalletOwnedMdocEngagement.start().qrUri
+        val modules = TestQrEncoder.encode(uri, 10, 0, VerifierQrDecoder.BLOCK_DATA_COUNTS[0][9])
+        val decoy = Array(7) { y ->
+            BooleanArray(7) { x ->
+                val distance = maxOf(kotlin.math.abs(x - 3), kotlin.math.abs(y - 3))
+                distance != 2
+            }
+        }
+        val width = 400
+        val height = 330
+        val frame = ByteArray(width * height) { 0xFF.toByte() }
+        fun paint(symbol: Array<BooleanArray>, left: Int, top: Int, scale: Int) {
+            for (y in symbol.indices) for (x in symbol[y].indices) {
+                if (!symbol[y][x]) continue
+                for (dy in 0 until scale) {
+                    val start = (top + y * scale + dy) * width + left + x * scale
+                    frame.fill(0, start, start + scale)
+                }
+            }
+        }
+        paint(modules, left = 20, top = 60, scale = 4)
+        paint(decoy, left = 290, top = 20, scale = 9)
+        assertEquals(uri, VerifierQrDecoder.decode(frame, width, height))
+    }
+
+    @Test
     fun version8And9EngagementQrSurvivesMaximumCorrectableCodewordErrors() {
         val uri = WalletOwnedMdocEngagement.start().qrUri
         var tested = 0

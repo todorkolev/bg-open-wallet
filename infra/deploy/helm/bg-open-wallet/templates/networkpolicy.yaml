@@ -123,7 +123,7 @@ spec:
           port: {{ $hsmPort }}
         {{- end }}
     {{- end }}
-    {{- if $svc.egressExternalHttps }}
+    {{- if and $svc.egressExternalHttps $.Values.global.networkPolicy.externalHttpsCidrs }}
     - to:
         {{- range $extCidr := $.Values.global.networkPolicy.externalHttpsCidrs }}
         - ipBlock:
@@ -138,6 +138,11 @@ spec:
           port: 443
     {{- end }}
     {{- with $svc.extraEgress }}
+    {{- range . }}
+    {{- if not .to }}
+    {{- fail (printf "Service %s extraEgress requires explicit destinations" $serviceName) }}
+    {{- end }}
+    {{- end }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 {{- end }}

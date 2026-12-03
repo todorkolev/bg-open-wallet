@@ -36,7 +36,8 @@ internal class SelfCareBffServer(
     private val origin = "https://$rpId"
     private val proxy = PortalProxy(trustedProxyCidrs)
     private val mailbox = URI.create(mailboxUrl).also {
-        require(it.scheme in setOf("http", "https") && it.host != null && it.userInfo == null) {
+        require(it.scheme in setOf("http", "https") && it.host != null && it.userInfo == null &&
+            (it.port == -1 || it.port in 1..65535)) {
             "BGOW_SELFCARE_MAILBOX_URL must be an absolute HTTP(S) URL without credentials"
         }
     }.toASCIIString()

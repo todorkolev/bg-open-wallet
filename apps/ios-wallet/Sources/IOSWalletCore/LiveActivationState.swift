@@ -11,7 +11,7 @@ public struct LiveWebAuthnRegistration: Codable, Sendable {
 
     func requireChallenge(_ challenge: String) throws {
         guard (1...16_384).contains(clientDataJSON.count), (1...65_536).contains(attestationObject.count),
-              let client = try? JSONSerialization.jsonObject(with: clientDataJSON) as? [String: Any],
+              let client = try? LiveResponseJSON.object(clientDataJSON),
               client["type"] as? String == "webauthn.create",
               client["challenge"] as? String == challenge
         else { throw WalletIssue.reauthentication }

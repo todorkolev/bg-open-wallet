@@ -27,6 +27,10 @@ class HttpKeyOperations(
         .followRedirects(HttpClient.Redirect.NEVER)
         .build(),
 ) : KeyOperations {
+    init {
+        require(baseUri.port == -1 || baseUri.port in 1..65535) { "BGOW_WP_OPS_KEYS_URL must use a valid port" }
+    }
+
     override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
         val requestBody = Json.objectOf(
             "algorithm" to Json.quote("ES256"),

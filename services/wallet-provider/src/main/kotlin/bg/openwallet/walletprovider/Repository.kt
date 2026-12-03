@@ -11,6 +11,7 @@ import java.util.Properties
 import java.util.concurrent.Executor
 
 internal const val MOBILE_TARGET_PREFIX = "mobile-credential-target-"
+internal const val MOBILE_WIA_PREFIX = "${WalletProviderService.WIA_POP_HANDLE}-"
 internal const val FULL_MAX_ACTIVE_UNITS = 2
 internal const val DEFAULT_MAX_ACTIVE_BOOTSTRAPS = 4096
 internal const val DEFAULT_MAX_ACTIVE_UNIT_SESSION_CHALLENGES = 4096
@@ -360,12 +361,15 @@ class InMemoryWalletRepository internal constructor(
         if (preparation.targetKeys.any { target -> enrollments.values.any { it.publicKey == target.publicKey } }) {
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
-        val canonicalKeys = preparation.targetKeys.map { it.publicKey.canonicalJson() }
-        if (preparation.enforceUnitKeyIsolation) {
-            val otherUnitKeys = units.values.filter { it.unitHandle != preparation.unit.unitHandle }
-                .flatMap { it.deviceKeys.values }.map { it.publicKey.canonicalJson() }.toSet()
-            if (canonicalKeys.any { it in otherUnitKeys }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        val currentUnit = units[preparation.unit.unitHandle] ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val requestedKeys = preparation.targetKeys.map(DeviceKey::publicKey)
+        if (requestedKeys.any(currentUnit::isWalletPopKey)) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        val otherUnitKeys = units.values.filter { it.unitHandle != currentUnit.unitHandle }
+            .flatMap { it.deviceKeys.values }.map(DeviceKey::publicKey).toSet()
+        if (requestedKeys.any { it in otherUnitKeys }) {
+            throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         }
+        val canonicalKeys = requestedKeys.map(P256PublicJwk::canonicalJson)
         val holderFingerprints = canonicalKeys.map(::fingerprint)
         if (canonicalKeys.any { it in targetKeys } || holderFingerprints.any { it in mobileHolderFingerprints }) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
@@ -1003,7 +1007,6 @@ class JdbcWalletRepository internal constructor(
             lockRecoveryKeys(connection)
             if (fullSelfCareEnabled || preparation.enforceUnitKeyIsolation) {
                 requireSeparateWalletKeys(connection, preparation.targetKeys)
-                requireKeysNotUsedByOtherUnits(connection, preparation.targetKeys, preparation.unit.unitHandle)
             }
             val claimed = connection.prepareStatement(
                 """INSERT INTO wp_issuance_leg(process_id,issuance_kind,request_digest,state,invalidated)
@@ -1022,6 +1025,13 @@ class JdbcWalletRepository internal constructor(
                 return@use stored.result
             }
             lifecycleStore?.lockAndRequireIssuanceEligible(connection, preparation.unit.unitHandle)
+            val currentUnit = queryOne(
+                connection, "SELECT * FROM wp_unit WHERE unit_handle=?", preparation.unit.unitHandle, mapper = ::unit,
+            ) ?: throw WalletProviderException("WUA_BINDING_FAILED")
+            if (preparation.targetKeys.any { currentUnit.isWalletPopKey(it.publicKey) }) {
+                throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            }
+            requireKeysNotUsedByOtherUnits(connection, preparation.targetKeys, currentUnit.unitHandle)
             val currentNonce = queryOne(
                 connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE",
                 preparation.nonce.receiptId, mapper = ::nonce,
@@ -1452,6 +1462,13 @@ class JdbcWalletRepository internal constructor(
         val compactReceipt: String,
     )
 }
+
+internal fun UnitRecord.enrolledWalletPop(): DeviceKey? = deviceKeys[WalletProviderService.WIA_POP_HANDLE]
+    ?: deviceKeys.values.singleOrNull { !it.handle.startsWith(MOBILE_WIA_PREFIX) && !it.handle.startsWith(MOBILE_TARGET_PREFIX) }
+
+internal fun UnitRecord.isWalletPopKey(key: P256PublicJwk): Boolean =
+    key == enrolledWalletPop()?.publicKey ||
+        deviceKeys.values.any { it.handle.startsWith(MOBILE_WIA_PREFIX) && it.publicKey == key }
 
 private fun UnitRecord.activeDeviceKeys(now: Instant): Map<String, DeviceKey> =
     deviceKeys.filterValues { it.expiresAt?.isAfter(now) != false }

@@ -610,6 +610,7 @@ private fun JsonValue.toOracle(): Any? = when (this) {
     is JsonNumber -> value
     is JsonBoolean -> value
     JsonNull -> null
+    is JsonResponseNumber -> error("unexpected response number")
     is JsonCredential -> error("unexpected migration credential")
     is JsonArray -> values.map { it.toOracle() }
     is JsonObject -> values.mapValues { it.value.toOracle() }

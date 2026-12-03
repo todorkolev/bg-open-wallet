@@ -174,7 +174,9 @@ internal class LiveWalletHttpGateway(
     ): MembershipProgress {
         val offer = exchangeAt(routes.offer, "POST", json(mapOf("mode" to wireMode))).body
         val proofs = try {
-            requireRefusal(admittedUri(parseObject(offer).string("credential_issuer")).hasSameIssuer(routes.issuer))
+            // Parsing consumes its buffer, while authorization still needs the original offer.
+            val offeredIssuer = parseResponseObject(offer.copyOf()).string("credential_issuer")
+            requireRefusal(admittedUri(offeredIssuer).hasSameIssuer(routes.issuer))
             val nonce = parseResponseObject(exchangeAt(routes.nonce, "POST", byteArrayOf()).body).credentialNonce()
             authorizer.authorize(offer, nonce, mode, routes.credential)
         } finally { offer.fill(0) }

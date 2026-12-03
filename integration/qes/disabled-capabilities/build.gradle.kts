@@ -68,7 +68,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, mainClasses)
     outputs.dir(testClasses)
     doFirst {
         val friendPaths = listOf(
@@ -109,7 +109,13 @@ val disabledCapabilitiesMutationTest by tasks.registering(JavaExec::class) {
     workingDir(rootProject.projectDir)
     environment("BGOW_DISABLED_CAPABILITIES_TEST_FILTER", "mutation-load-bearing")
     systemProperty("bgow.disabled-capabilities.repository-root", repositoryInputRoot.absolutePath)
-    systemProperty("user.home", "/work")
+    val mutationHome = layout.buildDirectory.dir("tmp/mutation-home")
+    doFirst {
+        val directory = mutationHome.get().asFile
+        directory.mkdirs()
+        systemProperty("user.home", directory.absolutePath)
+        systemProperty("jansi.tmpdir", directory.absolutePath)
+    }
 }
 
 val disabledCapabilitiesCheck = tasks.named("check") {

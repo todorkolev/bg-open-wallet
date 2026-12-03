@@ -96,11 +96,11 @@ class LiveWalletHttpGatewayTest {
                 ),
             ))
 
-        fun deferredIssuance() {
+        fun deferredIssuance(offer: ByteArray = json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) {
             var requests = 0
             route("/membership/.well-known/openid-credential-issuer") { respond(it, 200, issuerMetadata()) }
             route("/membership/credential-offer") {
-                respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
+                respond(it, 200, offer)
             }
             route("/membership/fresh-proof") { respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
             route("/membership/issue") {
@@ -186,7 +186,7 @@ class LiveWalletHttpGatewayTest {
 
         override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs {
             authorizations++
-            assertEquals(MEMBERSHIP_ORIGIN, objectOf(offer)["credential_issuer"])
+            assertEquals(MEMBERSHIP_ORIGIN, WalletWireJson.decodeResponseObject(offer)["credential_issuer"])
             assertEquals("fresh-nonce", nonce)
             val proofTarget = if (wrongProofTarget) URI("https://other.example.org/issue") else destination
             return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf("holder-jwt"),
@@ -209,6 +209,20 @@ class LiveWalletHttpGatewayTest {
         companion object {
             fun headers(destination: URI) = LiveMembershipHeaders("test-token",
                 "e30.${b64(json(mapOf("htu" to destination.toASCIIString(), "htm" to "POST")))}.signature")
+        }
+    }
+
+    @Test
+    fun membershipOfferAllowsWireFormattingAndIgnoredNullExtensions() = runBlocking {
+        Services().use { runtime ->
+            runtime.deferredIssuance(
+                ("""{"extension":[null], "credential_issuer":"$MEMBERSHIP_ORIGIN"}""" + "\n").encodeToByteArray(),
+            )
+            val authorizer = MembershipAuthorization(runtime.clock)
+            val gateway = runtime.gateway(authorizer)
+            val pending = gateway.startMembership(gateway.issuerCatalogue().single(), MembershipMode.DEFERRED)
+            assertEquals("deferred-transaction", pending.reference)
+            assertEquals(1, authorizer.authorizations)
         }
     }
 

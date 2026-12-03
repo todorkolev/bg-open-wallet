@@ -287,7 +287,7 @@ internal class AttestationService(
      *
      * Order: access token, DPoP signature/binding and a read-only replay check, proof-of-possession + KA and a read-only
      * c_nonce check, live upstream KA/WIA status, then the caller's [precondition] (signer availability, authoritative
-     * record availability, status capacity) and finally [reserve], which durably allocates what the credential needs
+     * record availability) and finally [reserve], which durably allocates what the credential needs
      * (its status entry). Only when all of these succeed are the token and DPoP `jti` and the c_nonce consumed. The
      * reservation and the consumption share one critical section with respect to other issuance on this service. A
      * failed precondition or reservation therefore leaves the nonce and DPoP proof unconsumed so the wallet can retry
@@ -350,7 +350,7 @@ internal class AttestationService(
                 store.consumeExtendedIssuance(token.jti, token.expiresAt, dpop.jkt, dpop.jti, dpop.expiresAt,
                     verifiedProof.nonce, proofAndStatusDeadline)
             } catch (failure: Exception) {
-                // The reservation was never disclosed; a failed hand-back only leaves an unused entry until it expires.
+                // A failed hand-back leaves the undisclosed slot reserved.
                 try { release(reserved) } catch (secondary: Exception) { failure.addSuppressed(secondary) }
                 throw failure
             }

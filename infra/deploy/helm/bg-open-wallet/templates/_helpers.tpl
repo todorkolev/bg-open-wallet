@@ -26,8 +26,9 @@ Release-qualified fullname helper.
 {{/* Keep the purpose suffix and hash the full name when shortening a DNS label. */}}
 {{- define "bg-open-wallet.suffixedName" -}}
 {{- $full := printf "%s-%s" .prefix .suffix -}}
-{{- if gt (len $full) 63 -}}
-{{- $room := int (sub 53 (len .suffix)) -}}
+{{- $limit := int (.limit | default 63) -}}
+{{- if gt (len $full) $limit -}}
+{{- $room := int (sub (sub $limit 10) (len .suffix)) -}}
 {{- printf "%s-%s-%s" (trunc $room .prefix | trimAll "-") (sha256sum $full | trunc 8) .suffix -}}
 {{- else -}}
 {{- $full -}}
@@ -83,7 +84,7 @@ Release-qualified Kubernetes Service name for a specific BGOW microservice.
 {{- end -}}
 
 {{- define "bg-open-wallet.headlessServiceName" -}}
-{{- include "bg-open-wallet.suffixedName" (dict "prefix" . "suffix" "headless") -}}
+{{- printf "%s-headless" (include "bg-open-wallet.statefulSetName" .) -}}
 {{- end -}}
 
 {{/*
@@ -168,10 +169,15 @@ Usage: include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageR
 {{- end -}}
 
 {{/*
-Workload (Deployment/StatefulSet) name for a specific BGOW microservice.
+Deployment name for a specific BGOW microservice.
 */}}
 {{- define "bg-open-wallet.workloadName" -}}
 {{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
+{{- end -}}
+
+{{/* Leave room for pod ordinals and the 11-character ControllerRevision suffix. */}}
+{{- define "bg-open-wallet.statefulSetName" -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .serviceName "limit" 52) -}}
 {{- end -}}
 
 {{/*
@@ -244,12 +250,15 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $headless := dict -}}
 {{- range $name, $target := $root.Values.services -}}
 {{- if not $target.enabled -}}
-{{- $service := include "bg-open-wallet.serviceName" (dict "root" $root "serviceName" $name) -}}
+{{- $context := dict "root" $root "serviceName" $name -}}
+{{- $service := include "bg-open-wallet.serviceName" $context -}}
 {{- $names := list $service (printf "%s-%s" $root.Release.Name $name) -}}
-{{- range $dns := $names -}}
 {{- if $target.statefulSet -}}
-{{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $dns -}}
-{{- $pattern := printf "(^|[.])%s([.]%s([.]svc([.].+)?)?)?$" (regexQuoteMeta (lower $headlessDNS)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
+{{- $statefulSet := include "bg-open-wallet.statefulSetName" $context -}}
+{{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $context -}}
+{{- $legacy := printf "%s-%s" $root.Release.Name $name -}}
+{{- range $sts, $dns := dict $statefulSet $headlessDNS $legacy (printf "%s-headless" ($legacy | trunc 54 | trimSuffix "-")) -}}
+{{- $pattern := printf "^(%s-[0-9]+[.])?%s([.]%s([.]svc([.]cluster[.]local)?)?)?$" (regexQuoteMeta (lower $sts)) (regexQuoteMeta (lower $dns)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
 {{- $_ := set $headless $pattern $name -}}
 {{- end -}}
 {{- end -}}
@@ -340,6 +349,10 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- if $svc.enabled -}}
+{{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "wallet-unit-services" 8080 -}}
+{{- if and (hasKey $fixedPorts $name) (ne (int $svc.port) (index $fixedPorts $name)) -}}
+{{- fail (printf "Service %s requires port %d with the current runtime" $name (index $fixedPorts $name)) -}}
+{{- end -}}
 {{- if has $name (list "selfcare-portal" "wallet-provider") -}}
 {{- $envNames := keys ($svc.env | default dict) -}}
 {{- range $entry := ($svc.extraEnv | default list) -}}

@@ -167,11 +167,12 @@ enum LiveCredentialWire {
                 encoded, trustedIssuerRoots: roots, expectedDeviceKey: deviceKey,
                 admittedDocTypes: [mdlConfiguration], now: now)
         } catch { throw WalletIssue.invalidSignature }
-        try refuseUnless(verified.statusIndex == index && verified.statusURI == uri)
+        guard let signedURI = verified.statusURI, verified.statusIndex == index,
+              uri.utf8.elementsEqual(signedURI.utf8) else { throw LiveWalletError.unexpectedResponse }
         return StoredLiveCredential(
             id: id, kind: .mdl, issuer: issuer, validFrom: verified.validFrom, validUntil: verified.validUntil,
             keyAlias: keyAlias, format: "mso_mdoc", credential: encoded.base64EncodedString(),
-            statusIndex: index, statusURI: uri)
+            statusIndex: index, statusURI: signedURI)
     }
 
     /// EHIC: `{format: dc+sd-jwt, vct, credential, status:{idx, uri}}`, verified as an issuer-signed SD-JWT VC.
@@ -184,10 +185,11 @@ enum LiveCredentialWire {
         else { throw LiveWalletError.unexpectedResponse }
         let verified = try HolderSdJwtVerifier.verify(
             sdJWT, expectedVCT: ehicConfiguration, expectedIssuer: issuer, deviceKey: deviceKey, roots: roots, now: now)
-        try refuseUnless(verified.statusIndex == index && verified.statusURI == uri)
+        guard let signedURI = verified.statusURI, verified.statusIndex == index,
+              uri.utf8.elementsEqual(signedURI.utf8) else { throw LiveWalletError.unexpectedResponse }
         return StoredLiveCredential(
             id: id, kind: .ehic, issuer: issuer, validFrom: verified.validFrom, validUntil: verified.validUntil,
-            keyAlias: keyAlias, format: ehicFormat, credential: sdJWT, statusIndex: index, statusURI: uri)
+            keyAlias: keyAlias, format: ehicFormat, credential: sdJWT, statusIndex: index, statusURI: signedURI)
     }
 
     private static func status(_ value: Any?) throws -> (Int64, String) {
@@ -261,8 +263,8 @@ enum HolderSdJwtVerifier {
         guard let headerBytes = try? WalletEncoding.decodeBase64URL(jws[0], field: "SD-JWT header"),
               let payloadBytes = try? WalletEncoding.decodeBase64URL(jws[1], field: "SD-JWT payload"),
               let signature = try? WalletEncoding.decodeBase64URL(jws[2], field: "SD-JWT signature"),
-              let header = (try? JSONSerialization.jsonObject(with: headerBytes)) as? [String: Any],
-              let payload = (try? JSONSerialization.jsonObject(with: payloadBytes)) as? [String: Any]
+              let header = try? LiveResponseJSON.object(headerBytes),
+              let payload = try? LiveResponseJSON.object(payloadBytes)
         else { throw refused }
         guard header["alg"] as? String == "ES256", header["typ"] as? String == LiveCredentialWire.ehicFormat,
               let x5c = header["x5c"] as? [String], (1...4).contains(x5c.count)
@@ -296,7 +298,7 @@ enum HolderSdJwtVerifier {
             guard let digest = try? WalletCrypto.sha256(Data(disclosure.utf8)),
                   committed.contains(WalletEncoding.base64URL(digest)),
                   let decoded = try? WalletEncoding.decodeBase64URL(disclosure, field: "SD-JWT disclosure"),
-                  let array = (try? JSONSerialization.jsonObject(with: decoded)) as? [Any], array.count == 3,
+                  let array = try? LiveResponseJSON.array(decoded), array.count == 3,
                   array[0] is String, let name = array[1] as? String
             else { throw refused }
             claims.append(name)

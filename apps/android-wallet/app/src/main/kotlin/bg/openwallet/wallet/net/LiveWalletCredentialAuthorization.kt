@@ -186,7 +186,10 @@ internal class LiveWalletCredentialAuthorization(
             clientAuthentication(attestation, issuerId),
         )
         val requestUri = response.text("request_uri")
-        val expiresIn = (response["expires_in"] as? Number)?.toLong()?.takeIf { it in 1..600 } ?: 60L
+        val expiresIn = if ("expires_in" in response) {
+            (response["expires_in"] as? Long)?.takeIf { it in 1..600 }
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        } else 60L
         synchronized(pending) {
             pending.entries.removeIf { !clock.instant().isBefore(it.value.expiresAt) }
             pending[state] = PendingAuthorization(scopes, verifier, issuerId, tokenEndpoint, clock.instant().plusSeconds(expiresIn + 300), attestation)
@@ -221,11 +224,15 @@ internal class LiveWalletCredentialAuthorization(
         )
         requireRefusal((response["token_type"] as? String).equals("DPoP", ignoreCase = true))
         val token = response.text("access_token")
-        val expiresIn = (response["expires_in"] as? Number)?.toLong()?.takeIf { it in 1..86_400 }
+        val expiresIn = (response["expires_in"] as? Long)?.takeIf { it in 1..86_400 }
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val granted = if ("scope" in response) {
-            (response["scope"] as? String)?.split(' ')?.filter(String::isNotBlank)?.toSet()
-                ?.takeIf { it.isNotEmpty() } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val tokens = (response["scope"] as? String)?.split(' ')
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            if (tokens.any { token -> token.isEmpty() || token.any { it != '!' && it !in '#'..'[' && it !in ']'..'~' } }) {
+                throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            }
+            tokens.toSet()
         } else request.scopes
         requireRefusal(request.scopes.containsAll(granted))
         store(granted, token, expiresIn, request.issuer, attestation)

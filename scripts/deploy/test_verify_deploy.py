@@ -8,6 +8,16 @@ from verify_deploy import (
 
 
 ROOT = Path("/terraform-test")
+WITNESS_INGRESS = """
+resource "aws_security_group_rule" "witness_pod_ingress" {
+  type                     = "ingress"
+  from_port                = var.witness_service_port
+  to_port                  = var.witness_service_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.witness_pod.id
+  source_security_group_id = aws_security_group.kubernetes.id
+}
+"""
 NETWORK = """
 resource "aws_security_group" "witness_pod" {}
 resource "aws_security_group" "data" {}
@@ -27,12 +37,23 @@ resource "aws_vpc_security_group_ingress_rule" "extra" {
 
 
 class WitnessGroupTests(unittest.TestCase):
-    def failures(self, parent, child):
+    def failures(self, parent, child, ingress=WITNESS_INGRESS):
         return cross_module_witness_rule_failures({
             ROOT / "main.tf": NETWORK_CALL + parent,
-            ROOT / "modules/network/main.tf": NETWORK,
+            ROOT / "modules/network/main.tf": NETWORK + ingress,
             ROOT / "relay/main.tf": child,
         }, ROOT)
+
+    def test_witness_pod_ingress_must_exist(self):
+        failures = self.failures("", "", ingress="")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("missing aws_security_group_rule.witness_pod_ingress", failures[0])
+
+    def test_witness_ingress_cannot_be_replaced_with_an_ordinary_rule(self):
+        wrong_ingress = WITNESS_INGRESS.replace("aws_security_group.witness_pod.id", "aws_security_group.data.id")
+        failures = self.failures("", "", ingress=wrong_ingress)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("witness_pod_ingress must allow TCP on witness_service_port", failures[0])
 
     def test_child_data_lookups_by_id_and_group_id_filter(self):
         lookups = (
@@ -81,6 +102,26 @@ data "aws_security_group" "lookup" {{
                 self.assertEqual(len(failures), 1, failures)
                 self.assertIn("unresolved security group endpoint", failures[0])
 
+    def test_group_lookup_remains_resolved_with_an_additional_filter(self):
+        lookup = '''
+data "aws_security_group" "lookup" {
+  filter {
+    name   = "group-id"
+    values = [module.network.GROUP]
+  }
+  filter {
+    name   = "vpc-id"
+    values = ["vpc-fixture"]
+  }
+}
+'''
+        rule = RULE.replace("TARGET", "module.network.data_id").replace("PEER", "data.aws_security_group.lookup.id")
+        self.assertEqual(self.failures(lookup.replace("GROUP", "data_id") + rule, ""), [])
+        failures = self.failures(lookup.replace("GROUP", "witness_id") + rule, "")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("unreviewed rule", failures[0])
+        self.assertNotIn("unresolved", failures[0])
+
     def test_module_calls_keep_their_own_input_and_output_identities(self):
         calls = """
 module "mod_a" {
@@ -105,6 +146,53 @@ output "group" { value = data.aws_security_group.selected.id }
         self.assertIn("unreviewed rule aws_vpc_security_group_ingress_rule.extra", failures[0])
         self.assertNotIn("unresolved", failures[0])
 
+    def test_for_each_module_outputs_keep_instance_keys(self):
+        calls = """
+module "relay" {
+  source = "./relay"
+  for_each = {
+    ordinary = { group = module.network.data_id }
+    witness = { group = module.network.witness_id }
+  }
+  sg_id = each.value.group
+}
+"""
+        child = """
+variable "sg_id" { type = string }
+output "group" { value = var.sg_id }
+"""
+        rule = RULE.replace("PEER", "module.network.data_id")
+        self.assertEqual(self.failures(calls + rule.replace("TARGET", 'module.relay["ordinary"].group'), child), [])
+        failures = self.failures(calls + rule.replace("TARGET", 'module.relay["witness"].group'), child)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("unreviewed rule", failures[0])
+        self.assertNotIn("unresolved", failures[0])
+
+    def test_set_module_instances_can_select_group_by_each_key(self):
+        calls = """
+locals {
+  groups = {
+    ordinary = module.network.data_id
+    witness = module.network.witness_id
+  }
+}
+module "relay" {
+  source = "./relay"
+  for_each = toset(["ordinary", "witness"])
+  sg_id = local.groups[each.key]
+}
+"""
+        child = """
+variable "sg_id" { type = string }
+output "group" { value = var.sg_id }
+"""
+        rule = RULE.replace("PEER", "module.network.data_id")
+        self.assertEqual(self.failures(calls + rule.replace("TARGET", 'module.relay["ordinary"].group'), child), [])
+        failures = self.failures(calls + rule.replace("TARGET", 'module.relay["witness"].group'), child)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("unreviewed rule", failures[0])
+        self.assertNotIn("unresolved", failures[0])
+
 
 class ImportAddressTests(unittest.TestCase):
     def failures(self, address, identifier="each.value.id"):
@@ -115,6 +203,8 @@ module "child" {{
   for_each = {{ example = true }}
 }}
 resource "aws_s3_bucket" "fixture" {{}}
+resource "aws_s3_bucket" "counted" {{ count = 1 }}
+resource "aws_s3_bucket" "keyed" {{ for_each = {{ example = true }} }}
 import {{
   for_each = {{ example = {{ index = 0, id = "test-bucket" }} }}
   to       = {address}
@@ -136,14 +226,43 @@ import {{
 
     def test_each_members_are_checked_in_target_and_id(self):
         for address, identifier in (
-            ("aws_s3_bucket.fixture[each.index]", "each.value.id"),
-            ("aws_s3_bucket.fixture[each.key]", "each.index"),
-            ("aws_s3_bucket.fixture[each.key]", "each.unknown"),
+            ("aws_s3_bucket.keyed[each.index]", "each.value.id"),
+            ("aws_s3_bucket.keyed[each.key]", "each.index"),
+            ("aws_s3_bucket.keyed[each.key]", "each.unknown"),
         ):
             with self.subTest(address=address, identifier=identifier):
                 failures = self.failures(address, identifier)
                 self.assertEqual(len(failures), 1, failures)
                 self.assertIn("import may reference only each.key or each.value", failures[0])
+
+    def test_import_address_must_match_resource_repetition(self):
+        for address, error in (
+            ("fixture[0]", "singleton resource"),
+            ("counted", "requires an integer index"),
+            ("counted[true]", "requires an integer index"),
+            ("counted[(true)]", "requires an integer index"),
+            ("counted[0.5]", "requires an integer index"),
+            ('counted["example"]', "requires an integer index"),
+            ("counted[each.key]", "requires an integer index"),
+            ("keyed", "requires a string key"),
+            ("keyed[true]", "requires a string key"),
+            ("keyed[0]", "requires a string key"),
+        ):
+            with self.subTest(address=address):
+                failures = self.failures(f"aws_s3_bucket.{address}")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(error, failures[0])
+
+    def test_valid_singleton_counted_and_keyed_import_addresses(self):
+        for address in ("fixture", "counted[0]", "counted[0.0]", "counted[0 + 0]", 'keyed["example"]', "keyed[each.key]"):
+            with self.subTest(address=address):
+                self.assertEqual(self.failures(f"aws_s3_bucket.{address}"), [])
+
+    def test_literal_each_key_and_attribute_are_not_iterator_references(self):
+        self.assertEqual(self.failures("aws_s3_bucket.fixture", "({ each = each.value }).each"), [])
+        failures = self.failures("aws_s3_bucket.fixture", "({ each = each.index }).each")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("import may reference only each.key or each.value", failures[0])
 
 
 if __name__ == "__main__":

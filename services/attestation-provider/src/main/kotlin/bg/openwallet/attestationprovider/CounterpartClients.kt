@@ -114,7 +114,7 @@ private fun requireHttpsUri(raw: String?, envName: String): URI {
         ?: throw IllegalArgumentException("required counterpart URL is missing: $envName")
     val uri = URI(value)
     require(uri.scheme == "https" && !uri.host.isNullOrBlank() &&
-        uri.rawQuery == null && uri.rawFragment == null && uri.rawUserInfo == null) {
+        uri.rawQuery == null && uri.rawFragment == null && uri.rawUserInfo == null && (uri.port == -1 || uri.port in 1..65535)) {
         "$envName must be a plain HTTPS URI without credentials, query, or fragment"
     }
     return uri

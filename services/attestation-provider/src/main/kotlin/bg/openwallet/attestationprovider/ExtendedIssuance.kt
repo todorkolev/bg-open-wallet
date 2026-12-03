@@ -273,7 +273,7 @@ class HttpAuthoritativeExtendedRecordProvider(
 ) : AuthoritativeExtendedRecordProvider {
     init {
         require(baseUri.scheme == "https" && !baseUri.host.isNullOrBlank() && baseUri.rawQuery == null &&
-            baseUri.rawFragment == null && baseUri.rawUserInfo == null) {
+            baseUri.rawFragment == null && baseUri.rawUserInfo == null && (baseUri.port == -1 || baseUri.port in 1..65535)) {
             "extended record source must be a plain HTTPS URI without credentials, query, or fragment"
         }
         require(client.followRedirects() == HttpClient.Redirect.NEVER) { "extended record client must not follow redirects" }
@@ -410,15 +410,19 @@ internal data class ExtendedStatusEntry(
 )
 
 /** Persistence for allocated extended-credential status entries. */
+internal data class ExtendedStatusState(val entries: List<ExtendedStatusEntry>, val sealedThrough: Int? = 0)
+
 internal interface ExtendedStatusPersistence {
-    fun load(): List<ExtendedStatusEntry>
-    fun persist(entries: Collection<ExtendedStatusEntry>)
+    fun load(): ExtendedStatusState
+    fun persist(entries: Collection<ExtendedStatusEntry>, sealedThrough: Int)
 }
 
 internal class InMemoryExtendedStatusPersistence : ExtendedStatusPersistence {
-    private var rows: List<ExtendedStatusEntry> = emptyList()
-    @Synchronized override fun load(): List<ExtendedStatusEntry> = rows.toList()
-    @Synchronized override fun persist(entries: Collection<ExtendedStatusEntry>) { rows = entries.toList() }
+    private var state = ExtendedStatusState(emptyList())
+    @Synchronized override fun load(): ExtendedStatusState = state
+    @Synchronized override fun persist(entries: Collection<ExtendedStatusEntry>, sealedThrough: Int) {
+        state = ExtendedStatusState(entries.toList(), sealedThrough)
+    }
 }
 
 /**
@@ -430,22 +434,25 @@ internal class FileExtendedStatusStore(
     private val runId: String,
     private val statusBaseUri: String,
 ) : ExtendedStatusPersistence {
-    @Synchronized override fun load(): List<ExtendedStatusEntry> {
-        if (!Files.exists(path)) return emptyList()
+    @Synchronized override fun load(): ExtendedStatusState {
+        if (!Files.exists(path)) return ExtendedStatusState(emptyList())
         val bytes = Files.readAllBytes(path)
         val root = try { JSON.readTree(bytes.copyOf()) as? ObjectNode } catch (_: Exception) { null }
             ?: throw IllegalStateException("extended status store is not a JSON object: $path")
         try { Jcs.requireExact(bytes, root) } catch (_: ProtocolFailure) {
             throw IllegalStateException("extended status store is not canonical JCS: $path")
         }
-        check(root.propertyNames().toSet() == setOf("entries", "run_id", "status_base_uri", "version")) {
+        val version = root["version"]?.asInt()
+        val fields = setOf("entries", "run_id", "status_base_uri", "version")
+        val expectedFields = if (version == 1) fields else fields + "sealed_through"
+        check(version in setOf(1, 2) && root.propertyNames().toSet() == expectedFields) {
             "extended status store has unexpected members: $path"
         }
-        check(root["version"].asInt() == 1 && root["run_id"].asString() == runId && root["status_base_uri"].asString() == statusBaseUri) {
+        check(root["run_id"].asString() == runId && root["status_base_uri"].asString() == statusBaseUri) {
             "extended status store belongs to another run or status origin: $path"
         }
         val rows = root["entries"] as? ArrayNode ?: throw IllegalStateException("extended status entries must be an array")
-        return (0 until rows.size()).map { index ->
+        val entries = (0 until rows.size()).map { index ->
             val row = rows[index] as? ObjectNode ?: throw IllegalStateException("extended status entry $index is not an object")
             check(row.propertyNames().toSet() == setOf("index", "list_id", "revoked", "status_type", "valid_until")) {
                 "extended status entry $index has unexpected members"
@@ -458,9 +465,14 @@ internal class FileExtendedStatusStore(
                 revoked = row["revoked"].asBoolean(),
             )
         }
+        val sealedThrough = if (version == 1) null else root["sealed_through"].let {
+            check(it.isIntegralNumber && it.canConvertToInt() && it.asInt() >= 0) { "invalid sealed list range: $path" }
+            it.asInt()
+        }
+        return ExtendedStatusState(entries, sealedThrough)
     }
 
-    @Synchronized override fun persist(entries: Collection<ExtendedStatusEntry>) {
+    @Synchronized override fun persist(entries: Collection<ExtendedStatusEntry>, sealedThrough: Int) {
         val root = JSON.createObjectNode()
         root.set("entries", JSON.createArrayNode().also { rows ->
             entries.sortedWith(compareBy(ExtendedStatusEntry::statusType, ExtendedStatusEntry::listId, ExtendedStatusEntry::index)).forEach { entry ->
@@ -468,7 +480,7 @@ internal class FileExtendedStatusStore(
                     .put("status_type", entry.statusType).put("valid_until", entry.validUntil.epochSecond))
             }
         })
-        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 1)
+        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 2).put("sealed_through", sealedThrough)
         val bytes = Jcs.encode(root)
         val parent = Files.createDirectories(path.toAbsolutePath().parent)
         val temporary = Files.createTempFile(parent, ".extended-status-", ".new")
@@ -489,9 +501,9 @@ internal class FileExtendedStatusStore(
 }
 
 /**
- * Allocates privacy-preserving random status indices for mDL / EHIC credentials over a fixed set of lists per
- * credential type (`list-1` .. `list-<shards>`), each holding `entriesPerList` one-bit entries. Every allocation and
- * revocation is persisted before it becomes visible, so no index is ever handed out twice, including across restarts.
+ * Allocates random status indices for mDL / EHIC credentials over an initial set of shards per credential type.
+ * When those shards fill, allocation rolls over one list at a time. Issued indices stay assigned after expiry,
+ * so a delayed revocation always refers to its original credential. Older lists remain available for publication.
  * Status list URIs are `<statusBaseUri>/status/<runId>/extended/<statusType>/<listId>`.
  */
 internal class ExtendedCredentialStatusAllocator(
@@ -500,13 +512,12 @@ internal class ExtendedCredentialStatusAllocator(
     private val shards: Int = 16,
     private val statusBaseUri: String = DEFAULT_ATTESTATION_ISSUER_ID,
     private val entriesPerList: Int = CanonicalAttestationProfile.statusEntriesPerList,
-    private val clock: Clock = Clock.systemUTC(),
     private val persistence: ExtendedStatusPersistence = InMemoryExtendedStatusPersistence(),
 ) {
-    private data class Key(val statusType: String, val listId: String, val index: Int)
+    private data class Key(val statusType: String, val generation: Int, val index: Int)
 
     private val entries = linkedMapOf<Key, ExtendedStatusEntry>()
-    private val maxCapacityPerType: Long = shards.toLong() * entriesPerList.toLong()
+    private val sealedThrough: Int
     private var version = 0L
 
     init {
@@ -514,82 +525,79 @@ internal class ExtendedCredentialStatusAllocator(
         require(shards >= 1) { "shards must be >= 1" }
         require(entriesPerList >= 8 && entriesPerList % 8 == 0) { "entriesPerList must be a positive multiple of 8" }
         requireStatusBaseUri(statusBaseUri)
-        persistence.load().forEach { entry ->
-            check(entry.statusType in STATUS_TYPES && isKnownList(entry.listId) && entry.index in 0 until entriesPerList) {
+        val state = persistence.load()
+        // Version 1 pruned expired rows, so any slot in its original list range may have been issued already.
+        sealedThrough = state.sealedThrough ?: shards
+        state.entries.forEach { entry ->
+            val generation = listGeneration(entry.listId)
+            check(entry.statusType in STATUS_TYPES && generation != null && entry.index in 0 until entriesPerList) {
                 "persisted extended status entry is out of range: $entry"
             }
-            val key = Key(entry.statusType, entry.listId, entry.index)
+            val key = Key(entry.statusType, generation, entry.index)
             check(entries.put(key, entry) == null) { "persisted extended status entry is duplicated: $entry" }
         }
     }
 
     fun listUri(statusType: String, listId: String): String = "$statusBaseUri/status/$runId/extended/$statusType/$listId"
 
-    fun isKnownList(listId: String): Boolean =
-        LIST_ID.matchEntire(listId)?.groupValues?.get(1)?.toIntOrNull()?.let { it in 1..shards && listId == "list-$it" } == true
+    private fun listGeneration(listId: String): Int? =
+        LIST_ID.matchEntire(listId)?.groupValues?.get(1)?.toIntOrNull()
 
     @Synchronized
-    fun requireCapacity(statusType: String) {
-        require(statusType in STATUS_TYPES) { "invalid status type: $statusType" }
-        val now = clock.instant()
-        if (entries.values.count { it.statusType == statusType && now.isBefore(it.validUntil) }.toLong() >= maxCapacityPerType) {
-            throw ProtocolFailure(FailureReason.CONFLICT)
-        }
-    }
+    fun isKnownList(statusType: String, listId: String): Boolean =
+        listGeneration(listId)?.let { generation ->
+            generation <= maxOf(shards, sealedThrough) || entries.keys.any { it.statusType == statusType && it.generation == generation }
+        } == true
 
     @Synchronized
     fun allocate(statusType: String, validUntil: Instant): StatusReference {
         require(statusType in STATUS_TYPES) { "invalid status type: $statusType" }
-        val now = clock.instant()
-        // Expired credentials no longer need a status entry; their indices may be released for reuse.
-        val staged = LinkedHashMap(entries).apply { values.removeIf { !now.isBefore(it.validUntil) } }
-        if (staged.values.count { it.statusType == statusType }.toLong() >= maxCapacityPerType) {
-            throw ProtocolFailure(FailureReason.CONFLICT)
-        }
-        val key = pickFree(staged, statusType) ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        val entry = ExtendedStatusEntry(statusType, key.listId, key.index, validUntil)
-        staged[key] = entry
-        persistence.persist(staged.values)
-        entries.clear()
-        entries.putAll(staged)
+        val active = allocationRange(statusType)
+        val key = pickFree(statusType, active)
+        val entry = ExtendedStatusEntry(statusType, "list-${key.generation}", key.index, validUntil)
+        persistence.persist(entries.values + entry, sealedThrough)
+        entries[key] = entry
         version++
-        return StatusReference(ordinal = 0, uri = listUri(statusType, key.listId), index = key.index, validUntil = validUntil)
+        return StatusReference(ordinal = 0, uri = listUri(statusType, entry.listId), index = key.index, validUntil = validUntil)
     }
 
     /** Returns an allocation that was never handed out (its request failed to commit); unknown references are ignored. */
     @Synchronized
     fun release(reference: StatusReference) {
-        val key = entries.keys.firstOrNull { listUri(it.statusType, it.listId) == reference.uri && it.index == reference.index } ?: return
+        val key = referenceKey(reference.uri, reference.index) ?: return
+        if (key !in entries) return
         val staged = LinkedHashMap(entries).apply { remove(key) }
-        persistence.persist(staged.values)
+        persistence.persist(staged.values, sealedThrough)
         entries.remove(key)
         version++
     }
 
-    /** Sets the INVALID bit of an allocated entry. Returns false when the reference is unknown (or already pruned). */
+    /** Revokes by the exact status reference (`uri`, `idx`) embedded in an issued credential. */
     @Synchronized
-    fun revoke(statusType: String, listId: String, index: Int): Boolean {
-        val key = Key(statusType, listId, index)
+    fun revoke(uri: String, index: Int): Boolean {
+        val key = referenceKey(uri, index) ?: return false
         val existing = entries[key] ?: return false
         if (existing.revoked) return true
-        val staged = LinkedHashMap(entries).apply { put(key, existing.copy(revoked = true)) }
-        persistence.persist(staged.values)
-        entries[key] = existing.copy(revoked = true)
+        val revoked = existing.copy(revoked = true)
+        val staged = LinkedHashMap(entries).apply { put(key, revoked) }
+        persistence.persist(staged.values, sealedThrough)
+        entries[key] = revoked
         version++
         return true
     }
 
-    /** Revokes by the exact status reference (`uri`, `idx`) embedded in an issued credential. */
-    fun revoke(uri: String, index: Int): Boolean {
+    private fun referenceKey(uri: String, index: Int): Key? {
         val prefix = "$statusBaseUri/status/$runId/extended/"
-        if (!uri.startsWith(prefix)) return false
+        if (!uri.startsWith(prefix)) return null
         val parts = uri.removePrefix(prefix).split('/')
-        if (parts.size != 2 || parts[0] !in STATUS_TYPES || !isKnownList(parts[1])) return false
-        return revoke(parts[0], parts[1], index)
+        if (parts.size != 2 || parts[0] !in STATUS_TYPES) return null
+        val generation = listGeneration(parts[1]) ?: return null
+        return Key(parts[0], generation, index)
     }
 
     @Synchronized
-    fun entry(statusType: String, listId: String, index: Int): ExtendedStatusEntry? = entries[Key(statusType, listId, index)]
+    fun entry(statusType: String, listId: String, index: Int): ExtendedStatusEntry? =
+        listGeneration(listId)?.let { entries[Key(statusType, it, index)] }
 
     @Synchronized
     fun allocatedCount(): Int = entries.size
@@ -604,25 +612,40 @@ internal class ExtendedCredentialStatusAllocator(
         return packed to version
     }
 
-    private fun pickFree(staged: Map<Key, ExtendedStatusEntry>, statusType: String): Key? {
+    private fun allocationRange(statusType: String): IntRange {
+        val keys = entries.keys.filter { it.statusType == statusType }
+        val latest = keys.maxOfOrNull(Key::generation) ?: 0
+        val initialEnd = maxOf(sealedThrough, shards)
+        if (sealedThrough == 0 && latest <= shards && keys.size.toLong() < shards.toLong() * entriesPerList) {
+            return 1..shards
+        }
+        if (latest > initialEnd && keys.count { it.generation == latest } < entriesPerList) return latest..latest
+        val previous = maxOf(initialEnd, latest)
+        if (previous == Int.MAX_VALUE) throw ProtocolFailure(FailureReason.CONFLICT)
+        val next = previous + 1
+        return next..next
+    }
+
+    private fun pickFree(statusType: String, active: IntRange): Key {
         repeat(256) {
-            val candidate = Key(statusType, "list-${1 + random.nextInt(shards)}", random.nextInt(entriesPerList))
-            if (candidate !in staged) return candidate
+            val candidate = Key(statusType, active.first + random.nextInt(active.last - active.first + 1), random.nextInt(entriesPerList))
+            if (candidate !in entries) return candidate
         }
         // Dense lists: deterministic scan from a random starting point guarantees a free slot is found if one exists.
-        val total = maxCapacityPerType
+        val total = (active.last.toLong() - active.first + 1) * entriesPerList
         val start = (random.nextLong() and Long.MAX_VALUE) % total
-        for (offset in 0 until total) {
-            val position = (start + offset) % total
-            val candidate = Key(statusType, "list-${1 + (position / entriesPerList).toInt()}", (position % entriesPerList).toInt())
-            if (candidate !in staged) return candidate
-        }
-        return null
+        var position = start
+        do {
+            val candidate = Key(statusType, active.first + (position / entriesPerList).toInt(), (position % entriesPerList).toInt())
+            if (candidate !in entries) return candidate
+            position = (position + 1) % total
+        } while (position != start)
+        error("No free slot in the active extended status list range")
     }
 
     companion object {
         val STATUS_TYPES: Set<String> = ExtendedCredentialKind.entries.map(ExtendedCredentialKind::statusType).toSet()
-        private val LIST_ID = Regex("^list-([1-9][0-9]{0,3})$")
+        private val LIST_ID = Regex("^list-([1-9][0-9]{0,9})$")
     }
 }
 
@@ -631,8 +654,9 @@ internal fun requireStatusBaseUri(value: String): String {
         throw IllegalArgumentException("statusBaseUri is not a URI", failure)
     }
     require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawQuery == null &&
-        uri.rawFragment == null && (uri.rawPath.isNullOrEmpty()) && !value.endsWith("/")) {
-        "statusBaseUri must be an https:// origin without path, trailing slash, credentials, query or fragment"
+        uri.rawFragment == null && uri.rawPath.isNullOrEmpty() && !value.endsWith("/") &&
+        (uri.port == -1 || uri.port in 1..65535)) {
+        "statusBaseUri must be an HTTPS origin with a valid port and without path, credentials, query or fragment"
     }
     return value
 }
@@ -698,7 +722,7 @@ internal class ExtendedStatusListPublisher(
 
     @Synchronized
     fun publish(kind: ExtendedCredentialKind, listId: String): String {
-        require(allocator.isKnownList(listId)) { "unknown extended status list: $listId" }
+        require(allocator.isKnownList(kind.statusType, listId)) { "unknown extended status list: $listId" }
         val now = clock.instant()
         val (packed, version) = allocator.packed(kind.statusType, listId)
         cache[kind to listId]?.let { cached ->

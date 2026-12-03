@@ -719,6 +719,80 @@ private fun testFallbackPopCannotBeAttestedAsHolder() {
     check(issued.ka.targetKeys.single().publicKey == holderKeys.single().publicKey)
 }
 
+internal fun enrollSecondaryWalletPop(
+    wallet: WalletProviderService, unit: UnitRecord, now: Instant, primary: KeyPair, secondary: KeyPair, target: P256PublicJwk,
+) {
+    fun proof(type: String, key: KeyPair, extraClaims: Map<String, String> = emptyMap()): String {
+        val header = Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote(type))
+        val claims = Json.objectOf(
+            "ath" to Json.quote(Encoding.base64Url(java.util.HexFormat.of().parseHex(unit.sessionTokenHash))),
+            "iat" to now.epochSecond.toString(),
+            "exp" to now.plusSeconds(60).epochSecond.toString(),
+            *extraClaims.entries.map { (name, value) -> name to Json.quote(value) }.toTypedArray(),
+        )
+        val input = "${Encoding.base64Url(header.toByteArray())}.${Encoding.base64Url(claims.toByteArray())}"
+        val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initSign(key.private)
+            update(input.toByteArray(Charsets.US_ASCII))
+            sign()
+        }
+        return "$input.${Encoding.base64Url(signature)}"
+    }
+
+    val thumbprint = Encoding.base64Url(Encoding.sha256(target.canonicalJson().toByteArray(Charsets.UTF_8)))
+    val attestation = wallet.mobileWalletInstanceAttestation(
+        unit, target, proof("bgow-wallet-key-proof+jwt", secondary),
+        proof("bgow-wallet-key-authorization+jwt", primary, mapOf("jkt" to thumbprint)),
+    )
+    val claims = Json.parse(String(Encoding.decodeBase64Url(attestation.split('.')[1]))) as JsonValue.Object
+    val confirmation = claims.fields.getValue("cnf") as JsonValue.Object
+    check(Json.canonical(confirmation.fields.getValue("jwk")) == target.canonicalJson())
+}
+
+internal fun assertSecondaryWalletPopRefused(
+    repository: WalletRepository, wallet: WalletProviderService, staleUnit: UnitRecord,
+    nonce: IssuerNonce, command: IssueCommand, code: String,
+) {
+    refusedWith(code) { wallet.issue(command) }
+    val preparation = IssuancePreparation(
+        command.requestDigest, command.processId, command.kind, staleUnit, nonce,
+        listOf(DeviceKey("target-0", command.targetKeys.single())),
+    )
+    refusedWith(code) { repository.commitIssuance(preparation) { _, _ -> error("holder key reached issuance") } }
+    check(repository.findNonce(nonce.receiptId)?.consumed == false)
+    check(repository.findStoredIssuance(command.processId, command.kind) == null)
+}
+
+private fun testSecondaryPopCannotBeAttestedAsHolder() {
+    val context = TestContext()
+    val primary = ecKeyPair()
+    val secondary = ecKeyPair()
+    val target = secondary.public.toJwk()
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val (command, _) = context.activationCommand(start.attemptId, start, keyCount = 0)
+    val evidence = context.deviceEvidence(start, listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, primary.public.toJwk())))
+    val activation = context.service.activate(command.copy(deviceEvidence = evidence,
+        deviceEvidenceSignature = sign(context.adapterKeyPair.private, evidence)))
+    val staleUnit = checkNotNull(context.repository.findUnit(start.unitHandle))
+    val holder = DeviceKey("target-0", target)
+    val owner = Activated(context, start, activation, listOf(holder), context.activationRecoveryKeys.getValue(start.attemptId))
+    val other = context.activate(keyCount = 0).copy(targetKeys = listOf(holder))
+
+    enrollSecondaryWalletPop(context.service, staleUnit, context.clock.instant(), primary, secondary, target)
+    val enrolled = checkNotNull(context.repository.findUnit(start.unitHandle))
+    check(enrolled.deviceKeys.getValue(MOBILE_WIA_PREFIX + Encoding.sha256Hex(target.canonicalJson().toByteArray())).publicKey == target)
+
+    val ownNonce = context.nonce(activation = owner)
+    assertSecondaryWalletPopRefused(
+        context.repository, context.service, staleUnit, ownNonce, context.issueCommand(owner, ownNonce), "WUA_KEY_BINDING_MISMATCH",
+    )
+    val otherNonce = context.nonce(activation = other)
+    val otherUnit = checkNotNull(context.repository.findUnit(other.activation.unitHandle))
+    assertSecondaryWalletPopRefused(
+        context.repository, context.service, otherUnit, otherNonce, context.issueCommand(other, otherNonce), "UNIT_KEY_CLONING_FORBIDDEN",
+    )
+}
+
 private fun testMobileUnitCredentialRoutes() {
     val context = TestContext(withLifecycle = true, mobileTrustList = "eyJhbGciOiJFUzI1NiJ9.e30.YQ")
     val lifecycle = checkNotNull(context.lifecycle)
@@ -3667,6 +3741,7 @@ fun main(args: Array<String>) {
         put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
         put("fallback-pop-holder-key-refusal", ::testFallbackPopCannotBeAttestedAsHolder)
+        put("secondary-pop-holder-key-refusal", ::testSecondaryPopCannotBeAttestedAsHolder)
         put("mobile-unit-credential-routes", ::testMobileUnitCredentialRoutes)
         put("mobile-holder-hardware-attestation", ::testMobileHolderHardwareAttestation)
         put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)

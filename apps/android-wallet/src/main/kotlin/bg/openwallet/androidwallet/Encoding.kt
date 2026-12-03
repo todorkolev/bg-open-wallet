@@ -118,6 +118,8 @@ internal data class JsonObject(val values: LinkedHashMap<String, JsonValue>) : J
 internal data class JsonArray(val values: List<JsonValue>) : JsonValue
 internal data class JsonString(val value: String) : JsonValue
 internal data class JsonNumber(val value: Long) : JsonValue
+// A response-only number that cannot satisfy a field requiring a Long.
+internal data class JsonResponseNumber(val spelling: String) : JsonValue
 internal data class JsonBoolean(val value: Boolean) : JsonValue
 internal data object JsonNull : JsonValue
 
@@ -137,6 +139,9 @@ internal object CanonicalJson {
     }
 
     fun parse(bytes: ByteArray, label: String): JsonValue = Parser(Encoding.strictUtf8(bytes, label)).parse()
+
+    fun parseResponse(bytes: ByteArray, label: String): JsonValue =
+        Parser(Encoding.strictUtf8(bytes, label), responseNumbers = true).parse()
 
     fun <T> withParsedCredentials(bytes: ByteArray, action: (JsonValue) -> T): T {
         val chars = CharArray(bytes.size)
@@ -162,6 +167,7 @@ internal object CanonicalJson {
     private fun render(value: JsonValue): String = when (value) {
         is JsonString -> quote(value.value)
         is JsonNumber -> value.value.toString()
+        is JsonResponseNumber -> error("Response number cannot be encoded as canonical wallet JSON")
         is JsonBoolean -> value.value.toString()
         JsonNull -> "null"
         is JsonCredential -> error("Use the credential serializer")
@@ -190,6 +196,7 @@ internal object CanonicalJson {
     private class Parser(
         private val text: CharSequence,
         private val secrets: MutableList<ByteArray>? = null,
+        private val responseNumbers: Boolean = false,
     ) {
         private var position = 0
 
@@ -307,7 +314,7 @@ internal object CanonicalJson {
             return code.toChar()
         }
 
-        private fun numberValue(): JsonNumber {
+        private fun numberValue(): JsonValue {
             val start = position
             if (take('-')) require(position < text.length) { "incomplete JSON number" }
             if (take('0')) {
@@ -316,8 +323,22 @@ internal object CanonicalJson {
                 require(position < text.length && text[position] in '1'..'9') { "invalid JSON number" }
                 while (position < text.length && text[position] in '0'..'9') position++
             }
-            require(position == text.length || text[position] !in setOf('.', 'e', 'E')) { "non-integer JSON number" }
+            if (responseNumbers) {
+                if (take('.')) digits()
+                if (take('e') || take('E')) {
+                    if (!take('+')) take('-')
+                    digits()
+                }
+                val spelling = text.substring(start, position)
+                return spelling.toLongOrNull()?.let(::JsonNumber) ?: JsonResponseNumber(spelling)
+            }
             return JsonNumber(text.substring(start, position).toLong())
+        }
+
+        private fun digits() {
+            val start = position
+            while (position < text.length && text[position] in '0'..'9') position++
+            require(position > start) { "incomplete JSON number" }
         }
 
         private fun literal(token: String, value: JsonValue): JsonValue {

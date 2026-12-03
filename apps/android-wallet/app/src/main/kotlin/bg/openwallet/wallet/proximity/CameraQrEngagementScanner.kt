@@ -315,10 +315,16 @@ object PureKotlinQrDecoder {
         formatBits = formatBits or ((if (modules[8][7]) 1 else 0) shl 8)
         for (i in 9..14) formatBits = formatBits or ((if (modules[8][14 - i]) 1 else 0) shl i)
 
+        // The second copy spans the top-right row and bottom-left column.
+        var secondFormatBits = 0
+        for (i in 0..7) if (modules[8][dim - 1 - i]) secondFormatBits = secondFormatBits or (1 shl i)
+        for (i in 8..14) if (modules[dim - 15 + i][8]) secondFormatBits = secondFormatBits or (1 shl i)
+
         var bestFormat = -1
         var bestDist = 4
         for (candidate in 0 until 32) {
-            val dist = Integer.bitCount(formatBits xor FORMAT_INFO_DECODE_TABLE[candidate])
+            val code = FORMAT_INFO_DECODE_TABLE[candidate]
+            val dist = minOf(Integer.bitCount(formatBits xor code), Integer.bitCount(secondFormatBits xor code))
             if (dist < bestDist) {
                 bestDist = dist
                 bestFormat = candidate

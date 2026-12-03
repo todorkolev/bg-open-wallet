@@ -23,6 +23,7 @@ module "network" {
   availability_zones        = var.availability_zones
   allowed_egress_domains    = var.allowed_egress_domains
   container_registry_domain = var.container_registry_domain
+  witness_service_port      = var.witness_service_port
 }
 
 module "kubernetes" {

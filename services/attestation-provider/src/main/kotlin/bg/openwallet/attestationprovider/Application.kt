@@ -187,7 +187,6 @@ internal class AttestationApplication private constructor(
             val allocator = ExtendedCredentialStatusAllocator(
                 runId = runId,
                 statusBaseUri = statusBaseUri,
-                clock = configuration.clock,
                 persistence = FileExtendedStatusStore(statusPath, runId, statusBaseUri),
             )
             val documentSigners = buildMap {
@@ -589,7 +588,7 @@ private class AttestationH2Ingress(
             return generic(404)
         }
         val kind = ExtendedCredentialKind.fromStatusType(statusType)
-        if (pathRunId != service.runId() || kind == null || !extended.allocator.isKnownList(listId)) return generic(404)
+        if (pathRunId != service.runId() || kind == null || !extended.allocator.isKnownList(statusType, listId)) return generic(404)
         val token = try {
             extended.publisher.publish(kind, listId)
         } catch (failure: ProtocolFailure) {
@@ -613,7 +612,7 @@ private class AttestationH2Ingress(
 
     /**
      * Issuance preconditions evaluated after authentication but BEFORE the c_nonce and DPoP `jti` are consumed:
-     * live window, document signer chain/CRL validity, status list signer availability, status capacity and the
+     * live window, document signer chain/CRL validity, status list signer availability and the
      * authoritative record. Any failure leaves the wallet's single-use material intact.
      */
     private fun <R : Any> prepareExtendedIssuance(kind: ExtendedCredentialKind, resolve: () -> R?): PreparedExtendedIssuance<R> {
@@ -622,7 +621,6 @@ private class AttestationH2Ingress(
         val signer = extended.signers[kind] ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val certificate = signer.validateAt(now)
         extended.publisher.requireAvailable(kind, now)
-        extended.allocator.requireCapacity(kind.statusType)
         val record = try {
             resolve()
         } catch (_: ExtendedRecordSourceUnavailable) {

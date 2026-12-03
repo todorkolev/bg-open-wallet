@@ -208,6 +208,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
     public static let defaultPIDBatch = 10
     static let maxPIDBatch = 12
+    private static let maxPIDBatchRequestBytes = 131_072
     private static let maxBatchResponseBytes = 4 * 1024 * 1024
 
     private struct ActivationReply: Decodable {
@@ -672,8 +673,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
             guard let date = formatter.date(from: value) else { throw LiveWalletError.unexpectedResponse }
             return date
         }
-        do { return try decoder.decode(type, from: body) }
-        catch { throw LiveWalletError.unexpectedResponse }
+        return try LiveResponseJSON.decodeObject(type, from: body, using: decoder)
     }
 
     public func cancelDisclosure() async {
@@ -710,13 +710,21 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
         let epoch = revision
         let snapshot = try await refreshCatalogue()
-        guard issuer == .membershipA, snapshot.membershipIssuer == "https://" + issuer.authority(in: domains),
+        let issuerOrigin = "https://" + issuer.authority(in: domains)
+        guard issuer == .membershipA, snapshot.membershipIssuer == issuerOrigin,
               snapshot.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         var offer = try await request(.membership, path: "/credential-offer", body: CanonicalJSON.encode(["mode": mode.rawValue]))
         defer { offer.eraseWalletBytes() }
-        let offerFields = try parseResponse(offer)
-        guard offerFields["credential_issuer"] as? String == "https://" + issuer.authority(in: domains) else {
+        var offerFields = try parseResponse(offer)
+        guard let offeredIssuer = offerFields["credential_issuer"] as? String,
+              offeredIssuer == issuerOrigin || offeredIssuer == issuerOrigin + ":443" else {
             throw LiveWalletError.unexpectedResponse
+        }
+        if offeredIssuer != issuerOrigin {
+            offerFields["credential_issuer"] = issuerOrigin
+            let normalized = try JSONSerialization.data(withJSONObject: offerFields, options: [.withoutEscapingSlashes])
+            offer.eraseWalletBytes()
+            offer = normalized
         }
         let nonce = try parseCredentialNonce(await request(.membership, path: "/nonce", body: Data()))
         let proofs = try await membership.authorize(offer: offer, nonce: nonce, mode: mode)
@@ -1220,14 +1228,15 @@ extension LiveWalletHTTPGateway {
             try LiveCredentialWire.proof(keys: keys, alias: holder.alias, publicKey: holder.publicKey,
                                          keyAttestation: keyAttestation, audience: issuer, nonce: nonce, issuedAt: now)
         }
+        let body = try CanonicalJSON.encode(["credential_configuration_id": LiveCredentialWire.pidConfiguration,
+                                             "proofs": ["jwt": proofs]] as [String: Any])
+        guard body.count <= Self.maxPIDBatchRequestBytes else { throw LiveWalletError.unexpectedResponse }
         var headers = try await credentialHeaders(
             authorizer, configurationID: LiveCredentialWire.pidConfiguration, service: .pid, path: path)
         headers.merge(try await clientAttestationHeaders(
             authorizer, configurationID: LiveCredentialWire.pidConfiguration, audience: issuer)) { $1 }
         let response = try await exchange(
-            .pid, path: path,
-            body: CanonicalJSON.encode(["credential_configuration_id": LiveCredentialWire.pidConfiguration,
-                                        "proofs": ["jwt": proofs]] as [String: Any]),
+            .pid, path: path, body: body,
             limit: Self.maxBatchResponseBytes, headers: headers, credentialIssuance: true)
         let instances = try LiveCredentialWire.pidBatch(parseResponse(response.body), aliases: aliases, now: now)
         let pooled = try PidBatchIssuance.admit(

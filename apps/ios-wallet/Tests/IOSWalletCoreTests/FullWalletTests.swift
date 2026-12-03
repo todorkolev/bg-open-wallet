@@ -664,6 +664,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         steps.removeFirst()
         #expect(request.url?.scheme == "https")
         #expect(request.url?.host == step.service.authority(in: .synthetic))
+        #expect(request.url?.port == nil)
         #expect(request.url?.path == step.path)
         #expect(request.httpMethod == step.method)
         #expect(step.body.count <= limit)
@@ -796,12 +797,29 @@ private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String =
 }
 
 private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
-                                 body: String, nonce: String = "synthetic-nonce") -> [ScriptedLiveTransport.Step] {
+                                 body: String, nonce: String = "synthetic-nonce",
+                                 offeredIssuer: String = DemoMembershipIssuer.origin) -> [ScriptedLiveTransport.Step] {
     [catalogueStep,
      .init(service: .membership, path: "/credential-offer", method: "POST", status: 200,
-           body: Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8)),
+           body: Data("{\"credential_issuer\":\"\(offeredIssuer)\"}".utf8)),
      .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"\(nonce)\"}".utf8)),
      .init(service: .membership, path: "/credential", method: "POST", status: status, body: Data(body.utf8))]
+}
+
+@Test func liveMembershipNormalizesExplicitHTTPSDefaultPortBeforeAuthorization() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let catalogueStep = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let transport = ScriptedLiveTransport(liveMembershipStart(
+        catalogueStep, status: 202, body: #"{"transaction_id":"transaction-reference","interval":5}"#,
+        offeredIssuer: DemoMembershipIssuer.origin + ":443"))
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
+                                        membership: authorizer, storage: MemoryWalletStorage(), clock: { now })
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    #expect(pending.pending && pending.reference == "transaction-reference")
+    #expect(await authorizer.authorizationAttempts == 1)
+    #expect(await transport.isEmpty)
 }
 
 private func liveDeferredStart(_ catalogueStep: ScriptedLiveTransport.Step, reference: String = "transaction-reference",

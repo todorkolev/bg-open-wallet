@@ -145,6 +145,18 @@ variable "helm_release_fullname" {
   default     = "bgow"
 }
 
+variable "witness_service_port" {
+  description = "Witness pod TCP listener port. Set to the Helm services.witness-service.port value."
+  type        = number
+  default     = 8080
+  nullable    = false
+
+  validation {
+    condition     = var.witness_service_port >= 1 && var.witness_service_port <= 65535 && floor(var.witness_service_port) == var.witness_service_port
+    error_message = "witness_service_port must be an integer between 1 and 65535."
+  }
+}
+
 variable "workload_namespace" {
   description = "Kubernetes namespace hosting BG Open Wallet workloads (created with PodSecurity Admission restricted in the Kubernetes/Helm deployment stage)."
   type        = string
