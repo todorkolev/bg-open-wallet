@@ -1,5 +1,7 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalJwsDigestTemplate
+
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Flux
@@ -51,24 +53,63 @@ class FinalPidSnapshotBuilder(
                 payload["iat"]?.asLong() != at.epochSecond || payload["exp"]?.asLong() != expiresAt.epochSecond
             ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
         }
-        val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
-            .put("sequence", epoch.sequence).put("issued_at", at.toString()).put("expires_at", expiresAt.toString())
-            .put("previous_digest", epoch.previousDigest)
-            .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
+        val payload = snapshotPayload(at, expiresAt, epoch,
+            mdoc.map { it.uri to sha256Hex(it.compact.bytes()) }, sdJwt.map { it.uri to sha256Hex(it.compact.bytes()) })
         val compact = CompactJwsCodec(signer).sign(
-            payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false, final = true,
+            payload, SNAPSHOT_TYP, statusHeader = false, final = true,
         )
         return PairSnapshotHead(epoch.sequence, at, expiresAt, epoch.previousDigest, compact)
     }
 
-    private fun rows(lists: List<PublishedStatusList>) = JSON.createArrayNode().also { array ->
-        val sorted = lists.sortedBy(PublishedStatusList::uri)
-        if (sorted.map(PublishedStatusList::uri).distinct().size != sorted.size) {
-            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+    internal fun prepare(
+        at: Instant, expiresAt: Instant, epoch: FinalEpoch, lists: List<StatusListPublisher.PreparedList>,
+    ): FinalJwsDigestTemplate {
+        authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
+        val (mdoc, sdJwt) = lists.partition { it.type == StatusListType.PID_MDOC }
+        if (mdoc.isEmpty() || sdJwt.isEmpty() || sdJwt.any { it.type != StatusListType.PID_SD_JWT_VC } ||
+            lists != mdoc.sortedBy { it.uri } + sdJwt.sortedBy { it.uri } ||
+            lists.any { it.epoch != epoch.sequence || it.at != at || it.expiry != expiresAt ||
+                it.signer.keyVersionId != signer.keyVersionId }
+        ) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val placeholder = "~".repeat(64)
+        val payload = snapshotPayload(at, expiresAt, epoch, mdoc.map { it.uri to placeholder }, sdJwt.map { it.uri to placeholder })
+        val fragments = Jcs.encode(payload).toString(Charsets.UTF_8).split(placeholder)
+        if (fragments.size != lists.size + 1) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        return FinalJwsDigestTemplate(
+            CompactJwsCodec(signer).protectedHeader(SNAPSHOT_TYP, statusHeader = false),
+            fragments.map { it.toByteArray(Charsets.UTF_8) },
+        )
+    }
+
+    internal fun complete(
+        at: Instant, expiresAt: Instant, epoch: FinalEpoch, template: FinalJwsDigestTemplate,
+        lists: List<PublishedStatusList>, signature: ByteArray,
+    ): PairSnapshotHead {
+        val input = template.signingInput(lists.map { sha256Hex(it.compact.bytes()) })
+        val compact = assembleCompactJws(input, signature)
+        CompactJwsCodec(signer).verify(compact.bytes(), SNAPSHOT_TYP, setOf(
+            "profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists",
+        ), statusHeader = false)
+        return PairSnapshotHead(epoch.sequence, at, expiresAt, epoch.previousDigest, compact)
+    }
+
+    private fun snapshotPayload(
+        at: Instant, expiresAt: Instant, epoch: FinalEpoch, mdoc: List<Pair<String, String>>, sdJwt: List<Pair<String, String>>,
+    ) = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
+        .put("sequence", epoch.sequence).put("issued_at", at.toString()).put("expires_at", expiresAt.toString())
+        .put("previous_digest", epoch.previousDigest)
+        .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
+
+    private fun rows(lists: List<Pair<String, String>>) = JSON.createArrayNode().also { array ->
+        val sorted = lists.sortedBy { it.first }
+        if (sorted.map { it.first }.distinct().size != sorted.size) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        sorted.forEach { (uri, digest) ->
+            array.add(JSON.createObjectNode().put("uri", uri).put("compact_jws_sha256", digest))
         }
-        sorted.forEach { list ->
-            array.add(JSON.createObjectNode().put("uri", list.uri).put("compact_jws_sha256", sha256Hex(list.compact.bytes())))
-        }
+    }
+
+    private companion object {
+        const val SNAPSHOT_TYP = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
     }
 }
 
@@ -134,25 +175,36 @@ class TeardownService(
         coverages.forEach { (logical, coverage) -> requireFiveCover(logical, coverage, horizon) }
         publisher.requireFinalCapacity(lists)
         val epoch = persistence.currentEpoch()
-        val stagedLists = lists.map(StatusList::stagedFinalization)
-        val published = stagedLists.map { staged ->
-            val uri = uris[staged.id] ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
-            val pidEpoch = if (staged.type == StatusListType.PID_MDOC || staged.type == StatusListType.PID_SD_JWT_VC) {
-                epoch.sequence
-            } else null
-            publisher.publishFinalTombstone(staged, uri, at, pidEpoch, horizon)
+        val prepared = lists.map { source ->
+            val list = source.stagedFinalization()
+            val uri = uris[list.id] ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+            publisher.prepare(list, uri, at, epoch.sequence.takeIf { list.type.isPid }, horizon)
         }
-        val snapshot = snapshotBuilder.build(
-            at, horizon, epoch,
-            published.filter { it.type == StatusListType.PID_MDOC },
-            published.filter { it.type == StatusListType.PID_SD_JWT_VC },
-        )
+        if (prepared.map { it.uri }.distinct().size != prepared.size) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val bySigner = prepared.groupBy { it.signer.logicalKeyId }.toSortedMap()
+            .mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.type.name }, { it.uri })) }
+        val pidLists = bySigner["pid-status-signer"] ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val snapshotTemplate = snapshotBuilder.prepare(at, horizon, epoch, pidLists)
+        val published = mutableListOf<PublishedStatusList>()
+        var snapshot: PairSnapshotHead? = null
+        operationSeal.seal()
+        bySigner.forEach { (logical, rows) ->
+            val template = snapshotTemplate.takeIf { logical == "pid-status-signer" }
+            val signatures = rows.first().signer.signFinalSetP1363(rows.map { it.signingInput }, template)
+            if (signatures.size != rows.size + if (template == null) 0 else 1) {
+                throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+            }
+            val signed = rows.mapIndexed { index, row -> row.complete(signatures[index]) }
+            published += signed
+            if (template != null) snapshot = snapshotBuilder.complete(at, horizon, epoch, template, signed, signatures.last())
+        }
+        val finalSnapshot = checkNotNull(snapshot)
         val tombstone = FinalTombstone(
             plannedTeardown, horizon, coverages.keys.sorted(),
-            published.associate { it.uri to ExactBytes(it.compact.bytes()) }, ExactBytes(snapshot.compact.bytes()),
+            published.associate { it.uri to ExactBytes(it.compact.bytes()) }, ExactBytes(finalSnapshot.compact.bytes()),
         )
         try {
-            persistence.commit(published, snapshot)
+            persistence.commit(published, finalSnapshot)
         } catch (failure: StatusRefusal) {
             if (failure.code == RefusalCode.SNAPSHOT_CAS_CONFLICT) restoreFinal()?.let { return copy(it) }
             throw failure
@@ -182,8 +234,8 @@ class TeardownService(
 
     private fun requireFiveCover(logical: String, coverage: TombstoneCoverage, horizon: Instant) {
         if (coverage.rootNotBefore != runStart || coverage.leafNotBefore != runStart || coverage.keyNotBefore != runStart ||
-            coverage.rootNotAfter < horizon || coverage.leafNotAfter < horizon || coverage.keyNotAfter < horizon ||
-            coverage.iat != plannedTeardown || coverage.exp < horizon
+            coverage.rootNotAfter != horizon || coverage.leafNotAfter != horizon || coverage.keyNotAfter < horizon ||
+            coverage.iat != plannedTeardown || coverage.exp != horizon
         ) throw StatusRefusal(RefusalCode.TOMBSTONE_COVERAGE, IllegalArgumentException(logical))
     }
 }

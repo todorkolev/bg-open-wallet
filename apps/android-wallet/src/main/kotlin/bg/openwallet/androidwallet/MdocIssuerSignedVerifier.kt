@@ -22,8 +22,10 @@ data class VerifiedIssuerSigned(
     val elements: Map<String, Set<String>>,
     val statusIndex: Long?,
     val statusUri: String?,
-    val issuerSigningKey: PublicKey,
-)
+    val issuerSigningCertificate: X509Certificate,
+) {
+    val issuerSigningKey: PublicKey get() = issuerSigningCertificate.publicKey
+}
 
 /**
  * Holder-side admission check for issued mdoc credentials. Before a credential is stored, the
@@ -40,6 +42,9 @@ object MdocIssuerSignedVerifier {
     const val AGE_DOC_TYPE = "eu.europa.ec.av.1"
     const val MDL_DOC_TYPE = "org.iso.18013.5.1.mDL"
     const val DS_EKU_OID = "1.0.18013.5.1.2"
+    private val pidClaims = setOf("family_name", "given_name", "birth_date", "place_of_birth",
+        "nationality", "issuing_authority", "issuing_country", "personal_administrative_number")
+    private val countryCode = Regex("[A-Z]{2}")
     private const val MAX_ISSUER_SIGNED_BYTES = 256 * 1024
     private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
         "2.5.29.19", // BasicConstraints
@@ -67,7 +72,7 @@ object MdocIssuerSignedVerifier {
         require(issuerSigned.isNotEmpty() && issuerSigned.size <= MAX_ISSUER_SIGNED_BYTES) { "IssuerSigned size out of bounds" }
         val top = MdocStrictCbor(issuerSigned).readStringMap()
         require(top.keys == setOf("nameSpaces", "issuerAuth")) { "IssuerSigned must contain exactly nameSpaces and issuerAuth" }
-        val (msoBytes, issuerSigningKey) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
+        val (msoBytes, issuerSigningCertificate) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
         val mso = MdocStrictCbor(msoBytes).readStringMap()
         require(MdocStrictCbor(requireNotNull(mso["version"]) { "MSO version absent" }).onlyText() == "1.0") { "Unsupported MSO version" }
         require(MdocStrictCbor(requireNotNull(mso["digestAlgorithm"]) { "MSO digestAlgorithm absent" }).onlyText() == "SHA-256") {
@@ -97,10 +102,15 @@ object MdocIssuerSignedVerifier {
 
         val namespaces = MdocStrictCbor(requireNotNull(top["nameSpaces"])).readStringMap()
         require(namespaces.isNotEmpty()) { "IssuerSigned has no namespace" }
+        val isPid = docType == PID_DOC_TYPE
+        if (isPid) require(namespaces.keys == setOf(PID_DOC_TYPE) && digests.keys == namespaces.keys) {
+            "PID requires its canonical namespace"
+        }
         val elements = namespaces.mapValues { (namespace, encodedItems) ->
             val expected = requireNotNull(digests[namespace]) { "Namespace $namespace has no MSO digests" }
             val seenDigestIds = HashSet<Int>()
-            MdocStrictCbor(encodedItems).readEncodedArray().map { tagged ->
+            val names = mutableSetOf<String>()
+            MdocStrictCbor(encodedItems).readEncodedArray().forEach { tagged ->
                 val itemBytes = MdocStrictCbor(tagged).expectTag24Bytes()
                 val item = MdocStrictCbor(itemBytes).readStringMap()
                 require(item.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) {
@@ -108,11 +118,20 @@ object MdocIssuerSignedVerifier {
                 }
                 val digestId = MdocStrictCbor(requireNotNull(item["digestID"])).onlyInt()
                 require(seenDigestIds.add(digestId)) { "Duplicate digestID" }
-                require(MdocStrictCbor(requireNotNull(item["random"])).readBytes().size >= 16) { "IssuerSignedItem random is too short" }
+                val saltSize = MdocStrictCbor(requireNotNull(item["random"])).readBytes().size
+                require(if (isPid) saltSize == 32 else saltSize >= 16) { "IssuerSignedItem random has invalid length" }
                 val digest = requireNotNull(expected[digestId]) { "IssuerSignedItem digestID is not in the MSO" }
                 require(java.security.MessageDigest.isEqual(Encoding.sha256(tagged), digest)) { "IssuerSignedItem digest mismatch" }
-                MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
-            }.toSet()
+                val name = MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
+                val unique = names.add(name)
+                if (isPid) require(unique && validPidClaim(name, requireNotNull(item["elementValue"]))) {
+                    "Invalid PID element"
+                }
+            }
+            if (isPid) require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) {
+                "PID lacks a mandatory element"
+            }
+            names
         }
         var statusIndex: Long? = null
         var statusUri: String? = null
@@ -122,10 +141,39 @@ object MdocIssuerSignedVerifier {
             statusIndex = MdocStrictCbor(requireNotNull(list["idx"]) { "MSO status idx absent" }).onlyInt().toLong()
             statusUri = MdocStrictCbor(requireNotNull(list["uri"]) { "MSO status uri absent" }).onlyText()
         }
-        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri, issuerSigningKey)
+        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri, issuerSigningCertificate)
     }
 
-    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): Pair<ByteArray, PublicKey> {
+    private fun validPidClaim(name: String, encoded: ByteArray): Boolean {
+        val value = MdocStrictCbor(encoded)
+        return when (name) {
+            "birth_date" -> {
+                if (value.readHead(6) != 1004) return false
+                val date = value.onlyText()
+                date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) &&
+                    runCatching { java.time.LocalDate.parse(date) }.isSuccess
+            }
+            "place_of_birth" -> {
+                val place = value.readStringMap()
+                place.isNotEmpty() && place.keys.all { it in setOf("country", "region", "locality") } &&
+                    place.values.all { MdocStrictCbor(it).onlyText().isNotBlank() }
+            }
+            "nationality" -> value.readEncodedArray().let { codes ->
+                codes.isNotEmpty() && codes.all { MdocStrictCbor(it).onlyText().matches(countryCode) }
+            }
+            "issuing_country" -> value.onlyText().matches(countryCode)
+            "portrait" -> {
+                val jpeg = value.readBytes()
+                value.requireEnd()
+                jpeg.size >= 4 && jpeg[0] == 0xff.toByte() && jpeg[1] == 0xd8.toByte() &&
+                    jpeg[jpeg.lastIndex - 1] == 0xff.toByte() && jpeg.last() == 0xd9.toByte()
+            }
+            in pidClaims -> value.onlyText().isNotBlank()
+            else -> false
+        }
+    }
+
+    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): Pair<ByteArray, X509Certificate> {
         val reader = MdocStrictCbor(issuerAuth)
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
@@ -149,7 +197,7 @@ object MdocIssuerSignedVerifier {
         )
         require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
         val outer = MdocStrictCbor(payload)
-        return outer.expectTag24Bytes().also { outer.requireEnd() } to signer.publicKey
+        return outer.expectTag24Bytes().also { outer.requireEnd() } to signer
     }
 
     private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {

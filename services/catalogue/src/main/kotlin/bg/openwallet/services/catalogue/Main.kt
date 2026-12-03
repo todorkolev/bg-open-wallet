@@ -159,7 +159,7 @@ class CatalogueLauncher internal constructor(
                 try {
                     val path = exchange.requestURI.rawPath
                     when {
-                        path.startsWith("/snapshots/") -> reads.handle(exchange)
+                        path.startsWith("/snapshots/") || path.startsWith("/catalogue/v1/releases/") -> reads.handle(exchange)
                         path == "/health" || path == "/ready" -> probe(exchange, path == "/ready")
                         else -> respond(exchange, 404, """{"error":"ROUTE_NOT_FOUND"}""")
                     }

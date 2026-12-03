@@ -41,15 +41,17 @@ object ProductionStatusRuntime {
     val REQUIRED_ENVIRONMENT: List<String> = listOf(
         "BGOW_STATUS_PROFILE_ID",
         "BGOW_STATUS_RUN_ID",
-        "BGOW_STATUS_RUN_START",
-        "BGOW_STATUS_PLANNED_TEARDOWN",
+        "BGOW_STATUS_BOOTSTRAP_PATH",
+        "BGOW_STATUS_BOOTSTRAP_SIGNER_SPKI_PATH",
+        "BGOW_STATUS_BOOTSTRAP_SIGNER_SPKI_SHA256",
+        "BGOW_STATUS_TRUST_PROJECTION_CHAIN_PATH",
+        "BGOW_STATUS_STATUS_ROOT_CERT",
         "BGOW_STATUS_ISSUER",
         "BGOW_STATUS_OPS_KEYS_BROKER_ADDRESS",
         "BGOW_STATUS_OPS_KEYS_BROKER_SPIFFE_ID",
         "BGOW_STATUS_WORKLOAD_KEYSTORE",
         "BGOW_STATUS_WORKLOAD_KEYSTORE_PASSWORD_FILE",
         "BGOW_STATUS_WORKLOAD_TRUSTSTORE",
-        "BGOW_STATUS_PID_SIGNER_PURPOSE",
         "BGOW_STATUS_PID_SIGNER_LEAF_CERT",
         "BGOW_STATUS_TRUSTED_KEY_VERSIONS",
         "BGOW_STATUS_PID_MDOC_LIST_URIS",
@@ -77,9 +79,21 @@ object ProductionStatusRuntime {
         fun value(name: String): String = environment.getValue(name).trim()
         val profileId = value("BGOW_STATUS_PROFILE_ID")
         val runId = value("BGOW_STATUS_RUN_ID")
-        val runStart = Instant.parse(value("BGOW_STATUS_RUN_START"))
-        val plannedTeardown = Instant.parse(value("BGOW_STATUS_PLANNED_TEARDOWN"))
-        require(runStart < plannedTeardown && plannedTeardown.nano == 0) { "$FAIL_CLOSED_MESSAGE: run start must precede an exact whole-second planned teardown" }
+        listOf("PID", "WIA", "KA", "POA").forEach { signerPurpose(it, environment) }
+        fun optionalInstant(name: String): Instant? = environment[name]?.trim()?.takeIf(String::isNotEmpty)?.let(Instant::parse)
+        val bootstrap = VerifiedStatusBootstrap.verify(
+            readStatusTrustFile(Path.of(value("BGOW_STATUS_BOOTSTRAP_PATH")), 262_144),
+            readStatusTrustFile(Path.of(value("BGOW_STATUS_BOOTSTRAP_SIGNER_SPKI_PATH")), 1_024),
+            value("BGOW_STATUS_BOOTSTRAP_SIGNER_SPKI_SHA256"), profileId, runId,
+            optionalInstant("BGOW_STATUS_RUN_START"), optionalInstant("BGOW_STATUS_PLANNED_TEARDOWN"),
+        )
+        val runStart = bootstrap.horizon.runStart
+        val plannedTeardown = bootstrap.horizon.expiresAt
+        val root = readCertificate(Path.of(value("BGOW_STATUS_STATUS_ROOT_CERT")))
+        bootstrap.requireStatusRoot(root)
+        val projectionFeed = StatusTrustProjectionFeed(
+            bootstrap, Path.of(value("BGOW_STATUS_TRUST_PROJECTION_CHAIN_PATH")), database, clock,
+        )
 
         val pidSigner = loadSigner("PID", environment)
         fun optionalSigner(lane: String) = environment["BGOW_STATUS_${lane}_SIGNER_LEAF_CERT"]
@@ -101,9 +115,10 @@ object ProductionStatusRuntime {
             plannedTeardown = plannedTeardown,
         )
         val upstream = VerifiedHttpStatusListReader(
-            parseUpstreamSigners(value("BGOW_STATUS_UPSTREAM_SIGNERS")),
+            parseUpstreamSigners(value("BGOW_STATUS_UPSTREAM_SIGNERS"), root),
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build(),
             clock, issuer, profileId, runId,
+            signingAuthority = projectionFeed,
             remember = { uri, iat, digest ->
                 database.sql(
                     """INSERT INTO accepted_upstream_status_head(profile_id,run_id,list_uri,iat,digest)
@@ -119,16 +134,16 @@ object ProductionStatusRuntime {
             profileId, runId, runStart, plannedTeardown, listOfNotNull(pidSigner, wiaSigner, kaSigner), authority,
             R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock, poaSigner, issuer,
             finalCoverage = {
-                val root = readCertificate(Path.of(value("BGOW_STATUS_STATUS_ROOT_CERT")))
                 val horizon = plannedTeardown.plus(Duration.ofDays(31))
                 listOfNotNull(pidSigner, wiaSigner, kaSigner, poaSigner).associate { signer ->
                     val leaf = CertificateFactory.getInstance("X.509")
                         .generateCertificate(ByteArrayInputStream(signer.leafCertificateDer())) as X509Certificate
                     leaf.verify(root.publicKey)
+                    val interval = bootstrap.signingInterval(signer)
                     signer.logicalKeyId to TombstoneCoverage(
                         root.notBefore.toInstant(), root.notAfter.toInstant(),
                         leaf.notBefore.toInstant(), leaf.notAfter.toInstant(),
-                        leaf.notBefore.toInstant(), leaf.notAfter.toInstant(), plannedTeardown, horizon,
+                        interval.notBefore, interval.notAfter, plannedTeardown, horizon,
                     )
                 }
             },
@@ -146,13 +161,8 @@ object ProductionStatusRuntime {
     )
 
     internal fun signerConfiguration(lane: String, environment: Map<String, String>): SignerConfiguration {
-        val (domain, purpose) = when (lane) {
-            "PID" -> PID_STATUS_DOMAIN to "PID_PAIR_STATUS_LIST_SIGNING"
-            "WIA" -> "wia-status" to "WIA_CLIENT_STATUS_LIST_SIGNING"
-            "KA" -> "ka-status" to "KA_KEY_STORAGE_STATUS_LIST_SIGNING"
-            "POA" -> "poa-status" to "PROOF_OF_AGE_STATUS_LIST_SIGNING"
-            else -> error("Unknown status signer: $lane")
-        }
+        val domain = "${lane.lowercase()}-status"
+        val purpose = signerPurpose(lane, environment)
         fun setting(suffix: String, shared: Boolean = false): String {
             val prefix = if (lane == "PID") "BGOW_STATUS_" else "BGOW_STATUS_${lane}_"
             val name = prefix + suffix
@@ -162,11 +172,19 @@ object ProductionStatusRuntime {
                 }
                 ?: error("$FAIL_CLOSED_MESSAGE: missing $name")
         }
-        return SignerConfiguration(domain, environment["BGOW_STATUS_${lane}_SIGNER_PURPOSE"]?.trim()
-            ?.takeIf(String::isNotEmpty) ?: purpose,
+        return SignerConfiguration(domain, purpose,
             setting("OPS_KEYS_BROKER_ADDRESS"), setting("OPS_KEYS_BROKER_SPIFFE_ID"),
             setting("WORKLOAD_KEYSTORE", shared = true), setting("WORKLOAD_KEYSTORE_PASSWORD_FILE", shared = true),
             setting("WORKLOAD_TRUSTSTORE", shared = true))
+    }
+
+    private fun signerPurpose(lane: String, environment: Map<String, String>): String {
+        val canonical = statusSigningPurpose("${lane.lowercase()}-status-signer")
+        val setting = "BGOW_STATUS_${lane}_SIGNER_PURPOSE"
+        require(environment[setting]?.trim()?.let { it == canonical } != false) {
+            "$FAIL_CLOSED_MESSAGE: $setting must be $canonical"
+        }
+        return canonical
     }
 
     private fun loadSigner(lane: String, environment: Map<String, String>): OpsKeysProjectionSigner {
@@ -207,13 +225,19 @@ object ProductionStatusRuntime {
         return InetSocketAddress(value.substring(0, separator).removeSurrounding("[", "]"), port)
     }
 
-    internal fun parseUpstreamSigners(value: String): List<ProjectionSigner> = csv(value).map { entry ->
+    internal fun parseUpstreamSigners(value: String, root: X509Certificate? = null): List<ProjectionSigner> = csv(value).map { entry ->
         val logical = entry.substringBefore('=', "")
         val path = entry.substringAfter('=', "")
         require(logical in UPSTREAM_SIGNERS && path.isNotBlank()) {
             "$FAIL_CLOSED_MESSAGE: upstream signer entries must be <wia|ka>-status-signer=<leaf certificate path>"
         }
-        VerificationOnlySigner(logical, readCertificate(Path.of(path)))
+        val leaf = readCertificate(Path.of(path))
+        if (root != null) {
+            require(leaf.issuerX500Principal == root.subjectX500Principal && leaf.basicConstraints == -1 &&
+                leaf.keyUsage?.getOrNull(0) == true && leaf.extendedKeyUsage == null && !leaf.hasUnsupportedCriticalExtension())
+            leaf.verify(root.publicKey)
+        }
+        VerificationOnlySigner(logical, leaf)
     }.also { require(it.isNotEmpty()) }
 
     private val UPSTREAM_SIGNERS = setOf("wia-status-signer", "ka-status-signer")
@@ -238,6 +262,7 @@ class PinnedTrustProjectionAuthority(private val allowedKeyVersions: Set<String>
 internal class VerificationOnlySigner(override val logicalKeyId: String, private val leaf: X509Certificate) : ProjectionSigner {
     private val spki = leaf.publicKey.encoded.copyOf()
     override val keyVersionId: String = "$logicalKeyId.${B64.encodeToString(sha256(spki))}"
+    fun certificateValidAt(instant: Instant): Boolean = instant in leaf.notBefore.toInstant()..leaf.notAfter.toInstant()
     override fun publicKeySpki(): ByteArray = spki.copyOf()
     override fun leafCertificateDer(): ByteArray = leaf.encoded
     override fun signP1363(signingInput: ByteArray): ByteArray = throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
@@ -255,12 +280,14 @@ class VerifiedHttpStatusListReader internal constructor(
     private val profileId: String,
     private val runId: String,
     private val remember: ((String, Long, String) -> Boolean)? = null,
+    private val signingAuthority: UpstreamSigningAuthority? = null,
     private val fetch: (URI) -> ByteArray?,
 ) : UpstreamStatusReader {
     internal constructor(
         signers: List<ProjectionSigner>, client: HttpClient, clock: Clock,
         issuer: String, profileId: String, runId: String, remember: ((String, Long, String) -> Boolean)? = null,
-    ) : this(signers, clock, issuer, profileId, runId, remember, { uri -> fetchBounded(client, uri, FETCH_DEADLINE) })
+        signingAuthority: UpstreamSigningAuthority? = null,
+    ) : this(signers, clock, issuer, profileId, runId, remember, signingAuthority, { uri -> fetchBounded(client, uri, FETCH_DEADLINE) })
 
     private val accepted = mutableMapOf<String, Pair<Long, String>>()
 
@@ -332,9 +359,9 @@ class VerifiedHttpStatusListReader internal constructor(
         if (expectedType != StatusListType.WIA_CLIENT_STATUS && expectedType != StatusListType.KA_KEY_STORAGE_STATUS) return null
         if (inferUpstreamType(listUri) != expectedType) return null
         val expectedLogicalSigner = expectedType.logicalSigner
-        val payload = signers.filter { it.logicalKeyId == expectedLogicalSigner }.firstNotNullOfOrNull { signer ->
+        val (signer, payload) = signers.filter { it.logicalKeyId == expectedLogicalSigner }.firstNotNullOfOrNull { signer ->
             runCatching {
-                CompactJwsCodec(signer).verify(compact, "statuslist+jwt", STATUS_LIST_FIELDS, statusHeader = true)
+                signer to CompactJwsCodec(signer).verify(compact, "statuslist+jwt", STATUS_LIST_FIELDS, statusHeader = true)
             }.getOrNull()
         } ?: return null
         val now = clock.instant().epochSecond
@@ -347,6 +374,10 @@ class VerifiedHttpStatusListReader internal constructor(
             payload["ttl"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() != STATUS_TTL_SECONDS ||
             exp <= now || exp <= iat || iat < now - STATUS_EXPIRY_SECONDS || iat > now + CLOCK_SKEW_SECONDS ||
             list == null || !list.isObject || list.propertyNames().toSet() != setOf("bits", "lst")
+        ) return null
+        val issuedAt = Instant.ofEpochSecond(iat)
+        if (signer is VerificationOnlySigner && !signer.certificateValidAt(issuedAt) ||
+            signingAuthority?.permits(expectedType, signer, issuedAt) == false
         ) return null
         val bits = list["bits"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt() ?: return null
         if (bits != expectedType.bits) return null
@@ -428,7 +459,7 @@ class ProductionPairSnapshotHeartbeat(
     fun bind(chain: PairSnapshotChain, seal: PrivateOperationSeal) {
         check(bound == null) { "production heartbeat is already bound" }
         val poaLists = if (poaSigner != null && database != null) {
-            PoaStatusListService(profileId, runId, issuer, plannedTeardown, poaSigner, authority, objectStore, database, seal)
+            PoaStatusListService(profileId, runId, issuer, plannedTeardown, poaSigner, authority, database, seal)
         } else null
         bound = Bound(
             chain,
@@ -614,8 +645,8 @@ class WalletStatusListService(
         signers.filter { it.logicalKeyId == StatusListType.WIA_CLIENT_STATUS.logicalSigner || it.logicalKeyId == StatusListType.KA_KEY_STORAGE_STATUS.logicalSigner },
         authority, seal,
     )
-    private data class CachedList(val packedSha256: String?, val published: PublishedStatusList)
-    private val cache = HashMap<String, CachedList>()
+    private val publicationHeads = statusDatabase?.let { StatusListPublicationHeads(profileId, runId, it, objectStore) }
+    private val cache = HashMap<String, StatusListPublicationHeads.Head>()
 
     fun loadFinalTombstone(type: StatusListType, uri: String): ExactBytes? {
         val db = statusDatabase ?: return null
@@ -700,7 +731,11 @@ class WalletStatusListService(
             states[index] = state
             values[index] = value
         }
-        return StatusList.restoreOneBit(dbListId, type, states, values, assignedCount, allocationFrozen)
+        return try {
+            StatusList.restoreOneBit(dbListId, type, states, values, assignedCount, allocationFrozen)
+        } catch (failure: IllegalArgumentException) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, failure)
+        }
     }
 
     private fun loadFromWalletDatabase(type: StatusListType, uri: String, listId: String): StatusList? {
@@ -760,7 +795,7 @@ class WalletStatusListService(
         val values = IntArray(STATUS_ENTRY_COUNT) { index ->
             if (decoys[index] || index in invalidated) StatusCode.INVALID.code else StatusCode.VALID.code
         }
-        val assignedCount = states.count { it == IndexState.ASSIGNED }.coerceAtMost(STATUS_ROLLOVER_ASSIGNMENTS)
+        val assignedCount = states.count { it == IndexState.ASSIGNED }
         return StatusList.restoreOneBit(uri, type, states, values, assignedCount, assignedCount == STATUS_ROLLOVER_ASSIGNMENTS)
     }
 
@@ -784,7 +819,7 @@ class WalletStatusListService(
     @Synchronized
     private fun signAndStore(list: StatusList, uri: String, at: Instant): PublishedStatusList {
         val packedDigest = sha256Hex(list.packed())
-        val cached = loadPublished(list.type, uri) ?: cache[uri]
+        val cached = publicationHeads?.load(list.type, uri) ?: cache[uri]
         if (cached != null && cached.packedSha256 == packedDigest &&
             !at.isBefore(cached.published.issuedAt) &&
             at.isBefore(cached.published.expiresAt) &&
@@ -801,34 +836,44 @@ class WalletStatusListService(
         val published = publisher.publish(list, uri, at, epoch = null, expiry = expiry)
         val digest = sha256Hex(published.compact.bytes())
         if (!objectStore.putIfAbsent(digest, published.compact)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        val db = statusDatabase
-        if (db != null) {
-            val updated = db.sql(
-                """INSERT INTO wallet_status_publication_head(profile_id,run_id,list_uri,iat,expires_at,packed_digest,digest)
-                   VALUES(:profile,:run,:uri,:iat,:expires,:packed,:digest)
-                   ON CONFLICT (profile_id,run_id,list_uri) DO UPDATE SET
-                       iat=excluded.iat,expires_at=excluded.expires_at,packed_digest=excluded.packed_digest,digest=excluded.digest
-                   WHERE wallet_status_publication_head.iat < excluded.iat""",
-            ).bind("profile", profileId).bind("run", runId).bind("uri", uri)
-                .bind("iat", at.epochSecond).bind("expires", expiry).bind("packed", packedDigest).bind("digest", digest)
-                .fetch().rowsUpdated().block()
-            if (updated != 1L) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
-        }
-        cache[uri] = CachedList(packedDigest, published)
+        publicationHeads?.advance(published, packedDigest, digest)
+        cache[uri] = StatusListPublicationHeads.Head(packedDigest, published)
         return published
     }
+}
 
-    private fun loadPublished(type: StatusListType, uri: String): CachedList? = statusDatabase?.sql(
-        """SELECT iat,expires_at,packed_digest,digest FROM wallet_status_publication_head
-           WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri""",
-    )?.bind("profile", profileId)?.bind("run", runId)?.bind("uri", uri)?.map { row, _ ->
-        WalletPublicationHead(row.get("iat", Long::class.javaObjectType)!!, row.get("expires_at", Instant::class.java)!!,
-            row.get("packed_digest", String::class.java), row.get("digest", String::class.java)!!)
-    }?.one()?.block()?.let { head ->
-        val compact = objectStore.get(head.digest) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        if (sha256Hex(compact.bytes()) != head.digest) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        CachedList(head.packedDigest, PublishedStatusList(type, uri, null, Instant.ofEpochSecond(head.iat), head.expiry, compact))
+internal class StatusListPublicationHeads(
+    private val profileId: String,
+    private val runId: String,
+    private val database: DatabaseClient,
+    private val objects: PublishedObjectStore,
+) {
+    data class Head(val packedSha256: String?, val published: PublishedStatusList)
+
+    fun advance(published: PublishedStatusList, packedDigest: String, digest: String) {
+        val updated = database.sql(
+            """INSERT INTO wallet_status_publication_head(profile_id,run_id,list_uri,iat,expires_at,packed_digest,digest)
+               VALUES(:profile,:run,:uri,:iat,:expires,:packed,:digest)
+               ON CONFLICT (profile_id,run_id,list_uri) DO UPDATE SET
+                   iat=excluded.iat,expires_at=excluded.expires_at,packed_digest=excluded.packed_digest,digest=excluded.digest
+               WHERE wallet_status_publication_head.iat < excluded.iat""",
+        ).bind("profile", profileId).bind("run", runId).bind("uri", published.uri)
+            .bind("iat", published.issuedAt.epochSecond).bind("expires", published.expiresAt)
+            .bind("packed", packedDigest).bind("digest", digest).fetch().rowsUpdated().block()
+        if (updated != 1L) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
     }
 
-    private data class WalletPublicationHead(val iat: Long, val expiry: Instant, val packedDigest: String?, val digest: String)
+    fun load(type: StatusListType, uri: String): Head? = database.sql(
+        """SELECT iat,expires_at,packed_digest,digest FROM wallet_status_publication_head
+           WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri""",
+    ).bind("profile", profileId).bind("run", runId).bind("uri", uri).map { row, _ ->
+        StoredHead(row.get("iat", Long::class.javaObjectType)!!, row.get("expires_at", Instant::class.java)!!,
+            row.get("packed_digest", String::class.java), row.get("digest", String::class.java)!!)
+    }.one().block()?.let { head ->
+        val compact = objects.get(head.digest) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        if (sha256Hex(compact.bytes()) != head.digest) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        Head(head.packedDigest, PublishedStatusList(type, uri, null, Instant.ofEpochSecond(head.iat), head.expiry, compact))
+    }
+
+    private data class StoredHead(val iat: Long, val expiry: Instant, val packedDigest: String?, val digest: String)
 }

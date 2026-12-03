@@ -212,6 +212,18 @@ struct TestMdocIssuer {
         ])
     }
 
+    static let pidElements: [(String, Data)] = [
+        ("family_name", CborEncoding.text("Petrova")),
+        ("given_name", CborEncoding.text("Elena")),
+        ("birth_date", CborEncoding.tag(1004, CborEncoding.text("2000-01-01"))),
+        ("place_of_birth", CborEncoding.map([(CborEncoding.text("country"), CborEncoding.text("BG"))])),
+        ("nationality", CborEncoding.array(CborEncoding.text("BG"))),
+        ("issuing_authority", CborEncoding.text("Synthetic issuer")),
+        ("issuing_country", CborEncoding.text("BG")),
+        ("portrait", CborEncoding.bytes(Data([0xff, 0xd8, 0xff, 0xd9]))),
+        ("personal_administrative_number", CborEncoding.text("SYN-1234")),
+    ]
+
     /// `tamperElement` re-encodes the first item's value after the digest was computed.
     func issuerSigned(
         docType: String = DisclosureMinimizer.ageDocumentType,
@@ -221,13 +233,15 @@ struct TestMdocIssuer {
         validFrom: Date = Date().addingTimeInterval(-60),
         validUntil: Date = Date().addingTimeInterval(86_400),
         status: (index: Int64, uri: String)? = nil,
-        tamperElement: Bool = false
+        tamperElement: Bool = false,
+        saltBytes: Int? = nil
     ) throws -> Data {
         let namespace = namespace ?? docType
+        let saltBytes = saltBytes ?? (docType == MdocIssuerSignedVerifier.pidDocType ? 32 : 16)
         func item(_ index: Int, _ element: (String, Data)) -> Data {
             testTag24(CborEncoding.map([
                 (CborEncoding.text("digestID"), CborEncoding.integer(Int64(index))),
-                (CborEncoding.text("random"), CborEncoding.bytes(Data(repeating: UInt8(index + 1), count: 16))),
+                (CborEncoding.text("random"), CborEncoding.bytes(Data(repeating: UInt8(index + 1), count: saltBytes))),
                 (CborEncoding.text("elementIdentifier"), CborEncoding.text(element.0)),
                 (CborEncoding.text("elementValue"), element.1),
             ]))

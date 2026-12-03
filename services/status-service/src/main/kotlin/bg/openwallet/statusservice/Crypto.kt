@@ -1,5 +1,7 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalJwsDigestTemplate
+import bg.openwallet.infra.keys.MAX_FINAL_STATUS_LISTS
 import bg.openwallet.infra.keys.OpaqueKeyOperations
 import bg.openwallet.infra.keys.TemporalRunOperations
 import bg.openwallet.infra.keys.WorkloadSvid
@@ -27,6 +29,12 @@ interface ProjectionSigner {
     fun signP1363(signingInput: ByteArray): ByteArray
     val maximumFinalSignatures: Int get() = Int.MAX_VALUE
     fun signFinalP1363(signingInput: ByteArray): ByteArray = signP1363(signingInput)
+    fun signFinalSetP1363(inputs: List<ByteArray>, snapshot: FinalJwsDigestTemplate? = null): List<ByteArray> {
+        val signatures = inputs.map(::signFinalP1363)
+        if (snapshot == null) return signatures
+        val digests = inputs.zip(signatures).map { (input, sig) -> sha256Hex(assembleCompactJws(input, sig).bytes()) }
+        return signatures + listOf(signFinalP1363(snapshot.signingInput(digests)))
+    }
 }
 
 /** Exact typed CTR-036 operation: status private keys never enter this service. */
@@ -48,11 +56,19 @@ class OpsKeysProjectionSigner(
     override fun signP1363(signingInput: ByteArray): ByteArray =
         verifyBrokerSignature(broker.sign(svid, logicalKeyId, purpose, domain, signingInput.copyOf()))
 
-    override val maximumFinalSignatures: Int get() = 1
+    override val maximumFinalSignatures: Int get() = MAX_FINAL_STATUS_LISTS + if (domain == "pid-status") 1 else 0
 
     override fun signFinalP1363(signingInput: ByteArray): ByteArray {
         val temporal = broker as? TemporalRunOperations ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         return verifyBrokerSignature(temporal.finalSign(svid, logicalKeyId, keyVersionId, purpose, domain, signingInput.copyOf()))
+    }
+
+    override fun signFinalSetP1363(inputs: List<ByteArray>, snapshot: FinalJwsDigestTemplate?): List<ByteArray> {
+        val temporal = broker as? TemporalRunOperations ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        val signatures = if (snapshot == null) {
+            temporal.finalSignSet(svid, logicalKeyId, keyVersionId, purpose, domain, inputs)
+        } else temporal.finalSignPidSet(svid, logicalKeyId, keyVersionId, purpose, domain, inputs, snapshot)
+        return signatures.map(::verifyBrokerSignature)
     }
 
     private fun verifyBrokerSignature(signed: bg.openwallet.infra.keys.OpaqueSignature): ByteArray {
@@ -74,14 +90,21 @@ internal class CompactJwsCodec(private val signer: ProjectionSigner) {
     init { require(signer.keyVersionId == expectedKid) { "signer version is not SPKI-bound" } }
 
     fun sign(payload: ObjectNode, typ: String, statusHeader: Boolean, final: Boolean = false): ExactBytes {
+        val input = signingInput(payload, typ, statusHeader)
+        val signature = if (final) signer.signFinalP1363(input.copyOf()) else signer.signP1363(input.copyOf())
+        return assembleCompactJws(input, signature)
+    }
+
+    fun protectedHeader(typ: String, statusHeader: Boolean): ByteArray {
         val header = JSON.createObjectNode().put("alg", "ES256").put("kid", expectedKid).put("typ", typ)
         if (statusHeader) header.set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(signer.leafCertificateDer())))
-        val left = B64.encodeToString(Jcs.encode(header))
+        return Jcs.encode(header)
+    }
+
+    fun signingInput(payload: ObjectNode, typ: String, statusHeader: Boolean): ByteArray {
+        val left = B64.encodeToString(protectedHeader(typ, statusHeader))
         val right = B64.encodeToString(Jcs.encode(payload))
-        val input = ascii("$left.$right")
-        val signature = if (final) signer.signFinalP1363(input.copyOf()) else signer.signP1363(input.copyOf())
-        if (signature.size != 64 || highS(signature)) throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
-        return ExactBytes(ascii("$left.$right.${B64.encodeToString(signature)}"))
+        return ascii("$left.$right")
     }
 
     fun verify(compact: ByteArray, typ: String, payloadFields: Set<String>, statusHeader: Boolean): ObjectNode {
@@ -109,6 +132,11 @@ internal class CompactJwsCodec(private val signer: ProjectionSigner) {
         if (!verifier.verify(signature)) throw StatusRefusal(RefusalCode.INVALID_WIRE)
         return payload
     }
+}
+
+internal fun assembleCompactJws(input: ByteArray, signature: ByteArray): ExactBytes {
+    if (signature.size != 64 || highS(signature)) throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+    return ExactBytes(input + ascii(".${B64.encodeToString(signature)}"))
 }
 
 internal fun derEcdsaToLowP1363(der: ByteArray): ByteArray {

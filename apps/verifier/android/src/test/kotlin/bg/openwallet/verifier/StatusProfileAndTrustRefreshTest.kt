@@ -135,6 +135,16 @@ class StatusProfileAndTrustRefreshTest {
     }
 
     @Test
+    fun aGenuinelySignedFalseAgeClaimIsNeverVerified() {
+        val device = TestX509.p256()
+        val underage = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, 9L to statusUri, MdocTestIssuer.FALSE)
+        present(underage, device) { session, payload, transcript ->
+            assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                session.verifyProximityResponse(payload, transcript, statusChecker = offlineChecker(token(statusList(0)))).outcome)
+        }
+    }
+
+    @Test
     fun extraAttributesAndMismatchedDocTypesAreRejectedOnBothSides() {
         val device = TestX509.p256()
         val ageNamespace = DisclosureMinimizer.AGE_DOCUMENT_TYPE
@@ -218,11 +228,11 @@ class StatusProfileAndTrustRefreshTest {
         VerifierStatusListBundle.parse(token.toString(Charsets.US_ASCII))
     }
 
-    private fun credential(device: KeyPair, docType: String, status: Pair<Long, String>?): ByteArray =
+    private fun credential(device: KeyPair, docType: String, status: Pair<Long, String>?, age: ByteArray = MdocTestIssuer.TRUE): ByteArray =
         MdocTestIssuer.issuerSigned(
             issuer, docType, docType,
             listOf(
-                DisclosureMinimizer.AGE_ATTRIBUTE to MdocTestIssuer.TRUE,
+                DisclosureMinimizer.AGE_ATTRIBUTE to age,
                 "family_name" to CborEncoding.text("Ivanova"),
             ),
             device.public as ECPublicKey, now.minusSeconds(60), now.plusSeconds(86_400),

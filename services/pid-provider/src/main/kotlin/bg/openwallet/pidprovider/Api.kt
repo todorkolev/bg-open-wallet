@@ -69,6 +69,7 @@ class PidController @Autowired constructor(
     }
 
     companion object {
+        private const val ISSUANCE_TRANSACTION_HEADER = "BGOW-Issuance-Transaction-Id"
         private const val SAML_COOKIE = "__Host-bgow-eauth"
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private const val MAX_BATCH_CREDENTIAL_REQUEST_BYTES = 131_072
@@ -182,7 +183,8 @@ class PidController @Autowired constructor(
                 values["proof_of_age_replenishment_dpop_proof"].orEmpty(), values.getValue("scope").split(' '),
                 values.getValue("client_id"), values.getValue("code_challenge"), values.getValue("code_challenge_method"),
                 values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state")))
-            noStore(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
+            ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
         }
     }
 
@@ -243,7 +245,7 @@ class PidController @Autowired constructor(
         return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
             if (headerCandidate) {
                 val bodyCompleted = System.nanoTime()
-                blocking {
+                blockingPadded {
                     requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
                         CanonicalPidProfile.poaRefreshRequestBytes, CanonicalPidProfile.poaRefreshRequestHeaderNames)
                     val wia = exactHeader(exchange, "OAuth-Client-Attestation")
@@ -262,9 +264,9 @@ class PidController @Autowired constructor(
                         .contentLength(CanonicalPidProfile.poaRefreshResponseBytes.toLong())
                         .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
                         .body(result.paddedBody.bytes())
-                }.flatMap { releasePadded(it, bodyCompleted) }
+                }.flatMap { releasePadded(exchange, it, bodyCompleted) }
                     .onErrorResume(ProtocolFailure::class.java) {
-                        paddedProtocolFailure(it, grant = false, bodyCompleted)
+                        paddedProtocolFailure(exchange, it, grant = false, bodyCompleted)
                     }.map { it.asAnyResponse() }
             } else {
                 blocking {
@@ -287,7 +289,9 @@ class PidController @Autowired constructor(
                         values["proof_of_age_replenishment_dpop_proof"].orEmpty()))
                     val scope = token.scope
                     if (scope == null) {
-                        noStore<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
+                        ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                            .header(ISSUANCE_TRANSACTION_HEADER, token.issuanceId!!)
+                            .body<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
                             "refresh_token" to token.refreshToken, "token_type" to "DPoP"))
                     } else {
                         // B-C2: an extended grant has no refresh token; the scope tells the wallet which
@@ -298,7 +302,7 @@ class PidController @Autowired constructor(
                 }
             }
         }.onErrorResume(ProtocolFailure::class.java) {
-            if (headerCandidate) paddedProtocolFailure(it, grant = false, routeStarted).map { response -> response.asAnyResponse() }
+            if (headerCandidate) paddedProtocolFailure(exchange, it, grant = false, routeStarted).map { response -> response.asAnyResponse() }
             else Mono.error(it)
         }
     }
@@ -311,7 +315,7 @@ class PidController @Autowired constructor(
         val routeStarted = System.nanoTime()
         return exactBodyBytes(exchange, CanonicalPidProfile.poaGrantRequestBytes).flatMap { body ->
             val bodyCompleted = System.nanoTime()
-            blocking {
+            blockingPadded {
                 requireCoverHeaders(exchange, "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
                     CanonicalPidProfile.poaGrantRequestBytes, CanonicalPidProfile.poaGrantRequestHeaderNames)
                 val authorization = exactHeader(exchange, HttpHeaders.AUTHORIZATION)
@@ -327,11 +331,11 @@ class PidController @Autowired constructor(
                     .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
                     .contentLength(CanonicalPidProfile.poaGrantResponseBytes.toLong())
                     .cacheControl(CacheControl.noStore()).body(result.paddedBody.bytes())
-            }.flatMap { releasePadded(it, bodyCompleted) }
+            }.flatMap { releasePadded(exchange, it, bodyCompleted) }
                 .onErrorResume(ProtocolFailure::class.java) {
-                    paddedProtocolFailure(it, grant = true, bodyCompleted)
+                    paddedProtocolFailure(exchange, it, grant = true, bodyCompleted)
                 }
-        }.onErrorResume(ProtocolFailure::class.java) { paddedProtocolFailure(it, grant = true, routeStarted) }
+        }.onErrorResume(ProtocolFailure::class.java) { paddedProtocolFailure(exchange, it, grant = true, routeStarted) }
     }
 
     @PostMapping("/openid4vci/{runId}/nonce")
@@ -436,13 +440,15 @@ class PidController @Autowired constructor(
                 if (!proofs.isArray || proofs.size() != 1 || proofs[0] !is StringNode) {
                     reject(FailureReason.MIXED_BATCH)
                 }
-                val issued = service.credential(CredentialCommand(runId, service.issuanceIdForToken(accessToken), endpoint,
+                val issuanceId = service.issuanceIdForToken(accessToken)
+                val issued = service.credential(CredentialCommand(runId, issuanceId, endpoint,
                     accessToken, dpop, listOf(configurationNode.asString()), proofs[0].asString()))
                 val credential = when (issued.configuration) {
                     PidConfiguration.MDOC -> B64.encodeToString(issued.encoded.bytes())
                     PidConfiguration.SD_JWT -> issued.encoded.bytes().toString(Charsets.US_ASCII)
                 }
-                noStore(mapOf("credentials" to listOf(mapOf("credential" to credential))))
+                ResponseEntity.ok().cacheControl(CacheControl.noStore()).header(ISSUANCE_TRANSACTION_HEADER, issuanceId)
+                    .body(mapOf("credentials" to listOf(mapOf("credential" to credential))))
             } }
     }
 
@@ -685,7 +691,7 @@ class PidController @Autowired constructor(
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>
-    private fun paddedProtocolFailure(failure: ProtocolFailure, grant: Boolean, started: Long): Mono<ResponseEntity<ByteArray>> {
+    private fun paddedProtocolFailure(exchange: ServerWebExchange, failure: ProtocolFailure, grant: Boolean, started: Long): Mono<ResponseEntity<ByteArray>> {
         val (status, errorCode) = if (grant) {
             val s = when (failure.reason) {
                 FailureReason.WRONG_ATH, FailureReason.WRONG_JKT, FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED
@@ -723,11 +729,24 @@ class PidController @Autowired constructor(
                 builder = builder.header(HttpHeaders.WWW_AUTHENTICATE, challenge)
             }
         }
-        return releasePadded(builder.body(body), started)
+        return releasePadded(exchange, builder.body(body), started)
     }
-    private fun <T : Any> releasePadded(response: ResponseEntity<T>, started: Long): Mono<ResponseEntity<T>> {
+    private fun <T : Any> blockingPadded(body: () -> ResponseEntity<T>): Mono<ResponseEntity<T>> =
+        blocking(body).timeout(Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis - 50),
+            Mono.error(ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)))
+
+    private fun <T : Any> releasePadded(
+        exchange: ServerWebExchange, response: ResponseEntity<T>, started: Long,
+    ): Mono<ResponseEntity<T>> {
         val remaining = service.poaReleaseDelay().minusNanos((System.nanoTime() - started).coerceAtLeast(0))
-        return if (remaining.isNegative || remaining.isZero) Mono.just(response) else Mono.delay(remaining).map { response }
+        val release = Mono.defer {
+            if (System.nanoTime() - started > Duration.ofMillis(CanonicalPidProfile.poaReleaseMaximumMillis).toNanos()) {
+                ServerHttpRequestDecorator.getNativeRequest<HttpServerRequest>(exchange.request)
+                    .withConnection { it.dispose() }
+                Mono.empty()
+            } else Mono.just(response)
+        }
+        return if (remaining <= Duration.ZERO) release else Mono.delay(remaining).then(release)
     }
     private fun credentialRequestBytes(exchange: ServerWebExchange): Mono<ByteArray> =
         DataBufferUtils.join(exchange.request.body, MAX_CREDENTIAL_REQUEST_BYTES)

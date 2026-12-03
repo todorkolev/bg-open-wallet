@@ -387,7 +387,7 @@ class PidIssuanceService(
         } else premises
         store.save(transaction, listOfNotNull(predecessorGuard), boundedPremises)
         metrics = metrics.copy(token = metrics.token + 1)
-        return TokenResult(token, expiry, refreshToken)
+        return TokenResult(token, expiry, refreshToken, issuanceId = transaction.issuanceId)
     }
 
     private fun issueStandalonePidToken(

@@ -945,7 +945,7 @@ private fun testBatchPidHttpEndpointLoopback() {
                 "OAuth-Client-Attestation-PoP" to wiaPop(),
             ),
         )
-        check(parRes.statusCode() == 200) { "PAR failed: ${parRes.statusCode()} ${String(parRes.body())}" }
+        check(parRes.statusCode() == 201) { "PAR failed: ${parRes.statusCode()} ${String(parRes.body())}" }
         val requestUri = JSON.readTree(parRes.body())["request_uri"].asString()
 
         val authRes = send(
@@ -1150,7 +1150,7 @@ private fun testBatchPidHttpEndpointLoopback() {
                     "OAuth-Client-Attestation-PoP" to freshWiaPop(),
                 ),
             )
-            check(pRes.statusCode() == 200)
+            check(pRes.statusCode() == 201)
             val rUri = JSON.readTree(pRes.body())["request_uri"].asString()
             val aRes = send(
                 "GET",

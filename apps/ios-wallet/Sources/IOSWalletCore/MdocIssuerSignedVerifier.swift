@@ -9,6 +9,7 @@ public struct VerifiedIssuerSigned: Equatable, Sendable {
     public let statusIndex: Int64?
     public let statusURI: String?
     public let issuerSigningKeySPKI: Data
+    public let issuerSigningCertificate: Data
 }
 
 /// Holder-side admission check for issued mdoc credentials. Before a credential is stored the
@@ -23,6 +24,8 @@ public enum MdocIssuerSignedVerifier {
     public static let pidDocType = "eu.europa.ec.eudi.pid.1"
     public static let ageDocType = DisclosureMinimizer.ageDocumentType
     public static let mdlDocType = "org.iso.18013.5.1.mDL"
+    private static let pidClaims: Set<String> = ["family_name", "given_name", "birth_date", "place_of_birth",
+        "nationality", "issuing_authority", "issuing_country", "personal_administrative_number"]
     private static let maxIssuerSignedBytes = 256 * 1024
     private static let maxDigestsPerNamespace = 256
 
@@ -39,7 +42,7 @@ public enum MdocIssuerSignedVerifier {
         var top = MdocCBORCursor(issuerSigned)
         let fields = try top.readStringMap()
         try requireContract(Set(fields.keys) == ["nameSpaces", "issuerAuth"], "IssuerSigned must contain exactly nameSpaces and issuerAuth")
-        let (msoBytes, issuerSigningKeySPKI) = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
+        let (msoBytes, issuerSigningKeySPKI, issuerSigningCertificate) = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
 
         var msoCursor = MdocCBORCursor(msoBytes)
         let mso = try msoCursor.readStringMap()
@@ -74,6 +77,11 @@ public enum MdocIssuerSignedVerifier {
         var namespacesCursor = MdocCBORCursor(try required(fields["nameSpaces"]))
         let namespaces = try namespacesCursor.readStringMap()
         try requireContract(!namespaces.isEmpty, "IssuerSigned has no namespace")
+        let isPID = docType == pidDocType
+        if isPID {
+            try requireContract(Set(namespaces.keys) == [pidDocType] && Set(digests.keys) == [pidDocType],
+                                "PID requires its canonical namespace")
+        }
         var elements: [String: Set<String>] = [:]
         for (namespace, encodedItems) in namespaces {
             let expected = try required(digests[namespace])
@@ -95,11 +103,19 @@ public enum MdocIssuerSignedVerifier {
                 try idCursor.requireEnd()
                 try requireContract(seen.insert(digestID).inserted, "Duplicate digestID")
                 var randomCursor = MdocCBORCursor(try required(item["random"]))
-                try requireContract(try randomCursor.readBytes().count >= 16, "IssuerSignedItem random is too short")
+                let saltCount = try randomCursor.readBytes().count
+                try requireContract(isPID ? saltCount == 32 : saltCount >= 16, "IssuerSignedItem random has invalid length")
                 try randomCursor.requireEnd()
                 let digest = try required(expected[digestID])
                 try requireContract(try WalletCrypto.sha256(tagged) == digest, "IssuerSignedItem digest mismatch")
-                names.insert(try MdocCBORCursor.onlyText(try required(item["elementIdentifier"])))
+                let name = try MdocCBORCursor.onlyText(try required(item["elementIdentifier"]))
+                let unique = names.insert(name).inserted
+                if isPID {
+                    try requireContract(unique && (try validPIDClaim(name, encoded: required(item["elementValue"]))), "Invalid PID element")
+                }
+            }
+            if isPID {
+                try requireContract(pidClaims.isSubset(of: names) && Set(expected.keys) == seen, "PID lacks a mandatory element")
             }
             elements[namespace] = names
         }
@@ -119,11 +135,40 @@ public enum MdocIssuerSignedVerifier {
         }
         return VerifiedIssuerSigned(
             docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
-            statusIndex: statusIndex, statusURI: statusURI, issuerSigningKeySPKI: issuerSigningKeySPKI
+            statusIndex: statusIndex, statusURI: statusURI, issuerSigningKeySPKI: issuerSigningKeySPKI,
+            issuerSigningCertificate: issuerSigningCertificate
         )
     }
 
-    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> (Data, Data) {
+    private static func validPIDClaim(_ name: String, encoded: Data) throws -> Bool {
+        var value = MdocCBORCursor(encoded)
+        switch name {
+        case "birth_date":
+            guard try value.readHead(major: 6) == 1004 else { return false }
+            let date = try value.readText()
+            try value.requireEnd()
+            return HolderSdJwtVerifier.validPIDDisclosure("birthdate", date)
+        case "place_of_birth":
+            let place = try value.readStringMap()
+            guard !place.isEmpty, Set(place.keys).isSubset(of: ["country", "region", "locality"]) else { return false }
+            return try place.values.allSatisfy { try !MdocCBORCursor.onlyText($0).isEmpty }
+        case "nationality":
+            let countries = try value.readEncodedArray()
+            guard !countries.isEmpty else { return false }
+            return try countries.allSatisfy { try fullyMatches(MdocCBORCursor.onlyText($0), "[A-Z]{2}") }
+        case "issuing_country":
+            return try fullyMatches(MdocCBORCursor.onlyText(encoded), "[A-Z]{2}")
+        case "portrait":
+            let jpeg = try value.readBytes()
+            try value.requireEnd()
+            return jpeg.count >= 4 && jpeg.prefix(2) == Data([0xff, 0xd8]) && jpeg.suffix(2) == Data([0xff, 0xd9])
+        default:
+            guard pidClaims.contains(name) else { return false }
+            return try !MdocCBORCursor.onlyText(encoded).isEmpty
+        }
+    }
+
+    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> (Data, Data, Data) {
         var cursor = MdocCBORCursor(issuerAuth)
         try cursor.skipOptionalTag(18)
         try requireContract(try cursor.readHead(major: 4) == 4, "IssuerAuth COSE_Sign1 must be a 4-element array")
@@ -153,7 +198,7 @@ public enum MdocIssuerSignedVerifier {
         var outer = MdocCBORCursor(payload)
         let mso = try outer.readTag24Bytes()
         try outer.requireEnd()
-        return (mso, signerSPKI)
+        return (mso, signerSPKI, chain[0])
     }
 
     /// Validates an issuer signing chain (trailing root copy tolerated) against each trusted IACA root.

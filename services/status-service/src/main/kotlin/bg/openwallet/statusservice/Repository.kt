@@ -171,7 +171,11 @@ class R2dbcStatusRepository(
             }
 
     /** Wallet retirement covers every predecessor slot, including expired and already-invalid entries. */
-    internal fun retirePredecessorInTransaction(associationId: String, at: Instant): Mono<Void> =
+    internal fun retirePredecessorInTransaction(
+        associationId: String,
+        at: Instant,
+        eventType: String = "POA_WALLET_RETIREMENT_INVALID",
+    ): Mono<Void> =
         database.sql("UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id")
             .bind("id", associationId).fetch().rowsUpdated().flatMap { count ->
                 if (count != 30L) return@flatMap Mono.error(StatusRefusal(RefusalCode.RETIREMENT_INVALID))
@@ -187,14 +191,28 @@ class R2dbcStatusRepository(
                         .bind("id", associationId).bind("at", at).fetch().rowsUpdated()
                 }.then(database.sql(
                     """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
-                       VALUES('POA_WALLET_RETIREMENT_INVALID',:id,:payload,:at)""",
-                ).bind("id", associationId).bind("payload", count.toString()).bind("at", at).fetch().rowsUpdated()).then()
+                       VALUES(:event,:id,:payload,:at)""",
+                ).bind("event", eventType).bind("id", associationId).bind("payload", count.toString()).bind("at", at)
+                    .fetch().rowsUpdated()).then()
             }
 
     override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
         val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
         if (association.poa != ordered) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
-        return cascade(association, at)
+        val eventType = "POA_INTERNAL_RETIREMENT_INVALID"
+        val changed = transactions.execute {
+            database.sql("SELECT association_id FROM poa_association WHERE association_id=:id FOR UPDATE")
+                .bind("id", associationId).map { row, _ -> row.get("association_id", String::class.java)!! }.one()
+                .flatMap {
+                    database.sql("SELECT EXISTS(SELECT 1 FROM status_outbox WHERE aggregate_id=:id AND event_type=:event) AS done")
+                        .bind("id", associationId).bind("event", eventType)
+                        .map { row, _ -> row.get("done", Boolean::class.javaObjectType)!! }.one()
+                }.flatMap { done ->
+                    if (done) Mono.just(false)
+                    else retirePredecessorInTransaction(associationId, at, eventType).thenReturn(true)
+                }
+        }.single().block() ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+        return CascadeResult(associationId, ordered.map { StatusReference(it.listUri, it.statusIndex) }, changed)
     }
 
     fun outboxCount(aggregateId: String, eventType: String): Long = database.sql(
@@ -216,8 +234,8 @@ class R2dbcStatusRepository(
         val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.OUTBOX_COMMIT_INVALID)
         val invalidated = database.sql(
             """SELECT list_uri,status_index FROM poa_status_reference
-               WHERE association_id=:id AND status_value=1 ORDER BY credential_ordinal""",
-        ).bind("id", associationId).map { row, _ -> StatusReference(
+               WHERE association_id=:id AND status_value=1 AND credential_valid_until>:at ORDER BY credential_ordinal""",
+        ).bind("id", associationId).bind("at", committed.second).map { row, _ -> StatusReference(
             row.get("list_uri", String::class.java)!!, row.get("status_index", Int::class.javaObjectType)!!,
         ) }.all().collectList().block().orEmpty()
         val expected = association.poa.filter { it.credentialValidUntil > committed.second }

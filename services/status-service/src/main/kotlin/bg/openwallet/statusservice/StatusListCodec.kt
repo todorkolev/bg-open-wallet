@@ -145,6 +145,15 @@ class StatusList private constructor(
             require(type.bits == 1)
             require(states.size == STATUS_ENTRY_COUNT && values.size == STATUS_ENTRY_COUNT)
             require(assignedCount in 0..STATUS_ROLLOVER_ASSIGNMENTS)
+            require(states.count { it == IndexState.ASSIGNED } == assignedCount)
+            require(states.count { it == IndexState.RESERVED_DECOY } == STATUS_DECOY_COUNT)
+            require(states.indices.all { index ->
+                when (states[index]) {
+                    IndexState.RESERVED_DECOY -> values[index] == StatusCode.INVALID.code
+                    IndexState.UNUSED_ALLOCATABLE -> values[index] == StatusCode.VALID.code
+                    IndexState.ASSIGNED -> values[index] in StatusCode.VALID.code..StatusCode.INVALID.code
+                }
+            })
             return StatusList(id, type, states.copyOf(), values.copyOf()).also {
                 it.assignments = assignedCount
                 it.allocationFrozen = allocationFrozen
@@ -236,39 +245,44 @@ class StatusListPublisher(
     init { operationSeal.requireRun(run) }
 
     fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList =
-        withOpenPublication { sign(list, uri, at, epoch, expiry) }
+        withOpenPublication {
+            val prepared = prepare(list, uri, at, epoch, expiry)
+            prepared.complete(prepared.signer.signP1363(prepared.signingInput.copyOf()))
+        }
 
-    internal fun publishFinalTombstone(
+    internal fun prepare(
         list: StatusList,
         uri: String,
         at: Instant,
         epoch: Long?,
         expiry: Instant,
-    ): PublishedStatusList = sign(list, uri, at, epoch, expiry, final = true)
-
-    private fun sign(
-        list: StatusList,
-        uri: String,
-        at: Instant,
-        epoch: Long?,
-        expiry: Instant,
-        final: Boolean = false,
-    ): PublishedStatusList {
+    ): PreparedList {
         if (PidStatusLists.isPidListUri(uri) && (!list.authoritativePidLayout || list.id != uri)) {
             throw StatusRefusal(RefusalCode.INVALID_WIRE)
         }
         val signer = signerByLogical[list.type.logicalSigner] ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
-        if ((list.type == StatusListType.PID_MDOC || list.type == StatusListType.PID_SD_JWT_VC) != (epoch != null)) {
-            throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
-        }
+        if (list.type.isPid != (epoch != null)) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
         val status = JSON.createObjectNode().put("bits", list.type.bits).put("lst", zlibBase64Url(list.packed()))
         val payload = JSON.createObjectNode().put("iss", issuer).put("sub", uri).put("iat", at.epochSecond)
             .put("exp", expiry.epochSecond).put("ttl", STATUS_TTL_SECONDS).set("status_list", status)
             .put("profile_id", profileId).put("run_id", runId)
         epoch?.let { payload.put("pid_status_epoch", it) }
-        val compact = CompactJwsCodec(signer).sign(payload, "statuslist+jwt", statusHeader = true, final = final)
-        return PublishedStatusList(list.type, uri, epoch, at, expiry, compact)
+        val input = CompactJwsCodec(signer).signingInput(payload, "statuslist+jwt", statusHeader = true)
+        return PreparedList(list.type, uri, epoch, at, expiry, signer, input)
+    }
+
+    internal data class PreparedList(
+        val type: StatusListType,
+        val uri: String,
+        val epoch: Long?,
+        val at: Instant,
+        val expiry: Instant,
+        val signer: ProjectionSigner,
+        val signingInput: ByteArray,
+    ) {
+        fun complete(signature: ByteArray): PublishedStatusList =
+            PublishedStatusList(type, uri, epoch, at, expiry, assembleCompactJws(signingInput, signature))
     }
 
     internal fun requireFinalCapacity(lists: Collection<StatusList>) {

@@ -110,6 +110,21 @@ class CataloguePublication(
         refuse(CatalogueReason.UNKNOWN)
     }
 
+    fun readHistorical(release: String): CatalogueEnvelope = readLocked {
+        val version = release.toLongOrNull()?.takeIf { it > 0 && it.toString() == release }
+        if (version == null && !hexDigest.matches(release)) refuse(CatalogueReason.UNKNOWN)
+        val allFiles = files()
+        verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
+        val path = allFiles.asReversed().firstOrNull {
+            if (version != null) parseSnapshotKey(it)?.first == version else cachedReferenceFor(it) == release
+        } ?: refuse(CatalogueReason.UNKNOWN)
+        val (envelope, record) = readRecord(path)
+        if (version != null && record.version != version || version == null && record.reference != release) {
+            refuse(CatalogueReason.INVALID_DOCUMENT)
+        }
+        envelope
+    }
+
     private fun snapshotFilename(version: Long, issuedAt: Instant): String =
         if (issuedAt.nano == 0) {
             "%016d-%019d.snapshot".format(java.util.Locale.ROOT, version, issuedAt.epochSecond)

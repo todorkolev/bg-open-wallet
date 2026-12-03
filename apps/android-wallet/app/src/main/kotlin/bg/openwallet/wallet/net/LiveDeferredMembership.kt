@@ -39,13 +39,24 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
         }
     }
 
+    fun recoverableEntries(): List<DeferredMembership> {
+        val rows = entries()
+        val recoverable = rows.filter { !it.holderKey.isNullOrBlank() }
+        if (recoverable.size != rows.size) write(recoverable)
+        return recoverable
+    }
+
     fun put(entry: DeferredMembership) = update(entry.reference, entry.issuer, entry.account, listOf(entry))
 
     fun remove(entry: DeferredMembership) = update(entry.reference, entry.issuer, entry.account, emptyList())
 
     private fun update(reference: String, issuer: String, account: String, replacement: List<DeferredMembership>) {
         val rows = entries().filterNot { it.reference == reference && it.issuer == issuer && it.account == account }
-        val plaintext = json(mapOf("pending" to (rows + replacement).map {
+        write(rows + replacement)
+    }
+
+    private fun write(rows: List<DeferredMembership>) {
+        val plaintext = json(mapOf("pending" to rows.map {
             buildMap {
                 put("reference", it.reference)
                 put("issuer", it.issuer)
@@ -57,7 +68,11 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
                 it.holderKey?.let { holderKey -> put("holder_key", holderKey) }
             }
         }))
-        vault.write(vault.seal(plaintext, aad))
+        try {
+            vault.write(vault.seal(plaintext, aad))
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     private companion object {

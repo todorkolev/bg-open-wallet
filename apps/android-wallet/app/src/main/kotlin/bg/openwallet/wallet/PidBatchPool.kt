@@ -288,7 +288,9 @@ class PidBatchPool(
         }
     }
 
-    private fun isAdmitted(item: SingleUsePidInstance) = !requiresPairActivation || activatedPairs.any { it.covers(item) }
+    private fun isAdmitted(item: SingleUsePidInstance) =
+        !requiresPairActivation || item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) ||
+            activatedPairs.any { it.covers(item) }
 
     val remainingCount: Int
         get() = synchronized(lock) { available.size }
@@ -367,7 +369,7 @@ class PidBatchPool(
         verifiedPair: PidPairBinding? = null,
     ): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
-        require(!requiresPairActivation || verifiedPair != null) { "A verified pair is required" }
+        require(verifiedPair != null || instances.all(::isAdmitted)) { "A verified pair is required" }
         if (verifiedPair != null) {
             require(instances.size == 1 && verifiedPair.covers(instances.single())) { "PID mdoc is outside the verified pair" }
             activatedPairs.firstOrNull { it.issuanceId == verifiedPair.issuanceId }?.let {

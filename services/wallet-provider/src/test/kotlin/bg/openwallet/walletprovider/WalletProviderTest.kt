@@ -69,6 +69,7 @@ private class TestContext(
     terminalizationBearer: String? = null,
     syntheticWireHighCompat: Boolean = true,
     selfCareHost: String = SELFCARE_RP_ID,
+    plannedTeardownOffset: Duration = Duration.ofDays(teardownOffsetDays),
 ) {
     val testClock = MutableClock(now)
     val clock = clockOverride ?: testClock
@@ -92,7 +93,7 @@ private class TestContext(
         profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
         runId = "AAAAAAAAAAAAAAAAAAAAAA",
-        plannedTeardown = clock.instant().plus(Duration.ofDays(teardownOffsetDays)),
+        plannedTeardown = clock.instant().plus(plannedTeardownOffset),
         statusRootNotAfter = clock.instant().plus(Duration.ofDays(statusRootOffsetDays)),
         wiaStatusUri = "https://status.bg-open-wallet.test/wia/v1/AAAAAAAAAAAAAAAAAAAAAA/list",
         kaStatusUri = "https://status.bg-open-wallet.test/ka/v1/AAAAAAAAAAAAAAAAAAAAAA/list",
@@ -1165,30 +1166,43 @@ private fun attestationInner(
 private fun attestationHeaders(activation: Activated, body: ByteArray): Map<String, String> {
     val context = activation.context
     val token = activation.activation.sessionToken!!
-    val iat = context.clock.instant().epochSecond
-    val header = Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote(WALLET_ATTESTATION_PROOF_TYPE))
     val inner = runCatching { BgowPad.decode(body, 65_536) }.getOrDefault(body)
+    val signingKey = context.activationPopKeys.getValue(activation.bootstrap.attemptId).private
+    val endpoint = "https://wallet-provider.bg-open-wallet.test/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val authorization = walletAttestationAuthorization(token, endpoint, Encoding.sha256Hex(inner), signingKey, context.clock.instant())
+    return mapOf(
+        "Accept-Encoding" to "bgow-pad-v1",
+        "Cache-Control" to "no-store",
+        "Content-Encoding" to "bgow-pad-v1",
+        "Wallet-Unit-Authorization" to authorization,
+    )
+}
+
+internal fun walletAttestationAuthorization(
+    token: String,
+    endpoint: String,
+    digest: String,
+    key: java.security.PrivateKey,
+    now: Instant,
+): String {
+    val iat = now.epochSecond
+    val header = Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote(WALLET_ATTESTATION_PROOF_TYPE))
     val payload = Json.objectOf(
         "ath" to Json.quote(Encoding.base64Url(Encoding.sha256(token.toByteArray(Charsets.US_ASCII)))),
-        "body_sha256" to Json.quote(Encoding.sha256Hex(inner)),
+        "body_sha256" to Json.quote(digest),
         "htm" to Json.quote("POST"),
-        "htu" to Json.quote("https://wallet-provider.bg-open-wallet.test/proof-of-age/v1/${context.config.runId}/wallet-attestations"),
+        "htu" to Json.quote(endpoint),
         "iat" to iat.toString(),
         "exp" to (iat + 60).toString(),
         "jti" to Json.quote(SecureValues().id128()),
     )
     val signingInput = listOf(header, payload).joinToString(".") { Encoding.base64Url(it.toByteArray(Charsets.UTF_8)) }
     val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
-        initSign(context.activationPopKeys.getValue(activation.bootstrap.attemptId).private)
+        initSign(key)
         update(signingInput.toByteArray(Charsets.US_ASCII))
         sign()
     }
-    return mapOf(
-        "Accept-Encoding" to "bgow-pad-v1",
-        "Cache-Control" to "no-store",
-        "Content-Encoding" to "bgow-pad-v1",
-        "Wallet-Unit-Authorization" to "$signingInput.${Encoding.base64Url(signature)}",
-    )
+    return "$signingInput.${Encoding.base64Url(signature)}"
 }
 
 private fun paddedAttestation(inner: String): ByteArray =
@@ -1470,7 +1484,7 @@ private fun testCanonicalWalletAttestationWire() {
         val replay = routes.postBytes(path, encoded, mediaType, headers)
         check(replay.status == 409 && decodedAttestation(replay).string("code") == "WUA_REPLAY")
         val freshRetry = routes.postBytes(path, encoded, mediaType, attestationHeaders(activated, encoded))
-        check(freshRetry.status == 200 && decodedAttestation(freshRetry) == decodedAttestation(response))
+        check(freshRetry.status == 200 && freshRetry.bodyBytes.contentEquals(response.bodyBytes))
         val rawToken = routes.postBytes(path, encoded, mediaType,
             headers + ("Wallet-Unit-Authorization" to activated.activation.sessionToken!!))
         check(rawToken.status == 401)
@@ -1534,6 +1548,52 @@ private fun testCanonicalWalletAttestationWire() {
             "PROOF canonical-wallet-attestation route=present old-route=absent request-bytes=${encoded.size} " +
                 "response-bytes=${response.bodyBytes.size} content-encoding=${response.contentEncoding} cache=${response.cacheControl}",
         )
+    }
+}
+
+private fun testCanonicalHardwareAttestationConsumesProofOnce() {
+    val hardware = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = hardware.verifier, syntheticWireHighCompat = false)
+    val wallet = context.activate()
+    val nonce = context.nonce()
+    val holder = ecKeyPair()
+    val keys = listOf(holder.public.toJwk())
+    val processId = SecureValues().id128()
+    val evidence = targetKeyEvidence(context.adapterKeyPair, context.config.runId, wallet.activation.unitHandle,
+        processId, nonce.nonce, keys, context.clock.instant())
+    val base = Json.parse(attestationInner(context.config.profileId, nonce, nonce.issuanceKind, processId, keys, evidence)) as JsonValue.Object
+    val attestation = Json.parse(hardware.androidHolderAttestation(listOf(holder), Encoding.decodeBase64Url(nonce.nonce)))
+    val body = paddedAttestation(Json.canonical(JsonValue.Object(base.fields + ("hardware_attestation" to attestation))))
+    val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+    val headers = attestationHeaders(wallet, body)
+    RunningRoutes(context.service).use { routes ->
+        val issued = routes.postBytes(path, body, mediaType, headers)
+        check(issued.status == 200) { decodedAttestation(issued).fields }
+        val replay = routes.postBytes(path, body, mediaType, headers)
+        check(replay.status == 409 && decodedAttestation(replay).string("code") == "WUA_REPLAY")
+    }
+}
+
+private fun testWalletAttestationClosesAtCoverRelease() {
+    val context = TestContext(plannedTeardownOffset = Duration.ofSeconds(6))
+    val wallet = context.activate()
+    val nonce = context.nonce()
+    val processId = SecureValues().id128()
+    val padded = paddedAttestation(attestationInner(context, wallet, nonce, processId = processId))
+    val service = context.service
+    val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+    RunningRoutes(service, coverReleaseDelay = Duration.ofSeconds(5), coverDelay = {
+        context.testClock.advance(Duration.ofSeconds(6))
+    }).use { routes ->
+        val late = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
+        check(late.status == 400 && decodedAttestation(late).string("code") == "WUA_ATTESTATION_EXPIRED")
+        check(context.repository.findStoredIssuance(processId, nonce.issuanceKind)?.result?.paddedResponse != null)
+    }
+    RunningRoutes(service).use { routes ->
+        val replay = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
+        check(replay.status == 400 && decodedAttestation(replay).string("code") == "WUA_ATTESTATION_EXPIRED")
     }
 }
 
@@ -3874,6 +3934,8 @@ fun main(args: Array<String>) {
         "issuer-established-values" to ::testIssuerNonceAuthenticationAndServerEstablishedValues,
         "route-unknown-fields" to ::testEveryRouteBodyRejectsUnknownFields,
         "canonical-wallet-attestation-wire" to ::testCanonicalWalletAttestationWire,
+        "round18-canonical-hardware-proof-once" to ::testCanonicalHardwareAttestationConsumesProofOnce,
+        "round18-wallet-attestation-cover-teardown" to ::testWalletAttestationClosesAtCoverRelease,
         "wallet-attestation-cover-exchange-r16" to ::testWalletAttestationCoverExchangeContract,
         "route-json-content-type" to ::testEveryPostRouteEnforcesJsonContentType,
         "health-unexpected-bodies" to ::testHealthRoutesRejectUnexpectedBodiesStably,

@@ -264,17 +264,29 @@ internal class AttestationService(
         issuanceLock.lockInterruptibly()
         try {
             requireLive()
-            store.expiredInFlight(now).forEach { store.terminal(it.grantJti) }
+            val expiredInFlight = store.expiredInFlight(now)
+            val committed = store.committedGenerations()
+            val expiredUnclaimed = store.expiredUnclaimed(now)
+            val expiring = (expiredInFlight + expiredUnclaimed).map(BatchRecord::generationId).toSet()
+            val drained = committed.filter {
+                it.retiredAt == null && it.cutoverAt?.plusSeconds(120)?.let { due -> !now.isBefore(due) } == true
+            }
             var count = 0
-            val dueCommitted = store.committedGenerations()
-                .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
-            val dueTerminal = store.unretiredTerminal()
-            (dueCommitted + dueTerminal).distinctBy(BatchRecord::generationId)
-                .sortedBy(BatchRecord::generationId).forEach { generation ->
-                    val command = RetirementCommand(runId, generation.generationId, generation.association.references.toList())
-                    val evidence = statusLifecycle.retire(command); val digest = retirementDigest(command)
-                    verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
-                    store.markRetired(generation.generationId, evidence.committedAt); count++
+            (expiredInFlight + expiredUnclaimed + drained + store.unretiredTerminal())
+                .distinctBy(BatchRecord::generationId).sortedBy(BatchRecord::generationId).forEach { generation ->
+                    try {
+                        if (generation.generationId in expiring &&
+                            !store.terminalIfUnclaimed(generation.grantJti, generation.phase)
+                        ) return@forEach
+                        retireGeneration(generation)
+                        count++
+                    } catch (failure: Exception) {
+                        if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+                        System.getLogger(AttestationService::class.java.name).log(
+                            System.Logger.Level.WARNING,
+                            "Scheduled retirement failed for generation ${generation.generationId} (${failure.javaClass.simpleName})",
+                        )
+                    }
                 }
             return count
         } finally {
@@ -283,17 +295,18 @@ internal class AttestationService(
     }
 
     private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {
-        store.terminal(record.grantJti)
+        if (record.phase != BatchPhase.TERMINAL && !store.terminalIfUnclaimed(record.grantJti, record.phase)) return
         if (record.retiredAt == null) {
-            val outcome = runCatching {
-                val command = RetirementCommand(runId, record.generationId, record.association.references.toList())
-                val evidence = statusLifecycle.retire(command)
-                val digest = retirementDigest(command)
-                verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
-                store.markRetired(record.generationId, evidence.committedAt)
-            }
+            val outcome = runCatching { retireGeneration(record) }
             if (rethrowOnFailure) outcome.getOrThrow()
         }
+    }
+
+    private fun retireGeneration(record: BatchRecord) {
+        val command = RetirementCommand(runId, record.generationId, record.association.references.toList())
+        val evidence = statusLifecycle.retire(command)
+        verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, retirementDigest(command), statusEvidenceKey)
+        store.markRetired(record.generationId, evidence.committedAt)
     }
 
     internal fun state(): List<BatchRecord> = store.snapshot()
@@ -740,7 +753,7 @@ internal class AttestationService(
         val committed = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false)
         val firstSlot = committed.committedAt!!.truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
-        if (now.isBefore(firstSlot) || !now.isBefore(firstSlot.plusSeconds(60))) {
+        if (now.isBefore(firstSlot) || !now.isBefore(committed.recoveryDeadline())) {
             terminalizeUnclaimed(committed); throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         val replayResponse = ExactBytes(committed.response.bytes())

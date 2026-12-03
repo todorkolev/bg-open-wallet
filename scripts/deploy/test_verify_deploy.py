@@ -1,4 +1,5 @@
 import copy
+import re
 import unittest
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from verify_deploy import (
     terraform_reference_failures,
     tier_subnets,
     vpc_resolver,
+    witness_security_group_policy_matches,
 )
 
 
@@ -666,7 +668,10 @@ import {{
         self.assertEqual(run("range(0, 1.5)", "terraform_data.counted[each.value]"), [])
         self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.value]"), [])
         self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.key]"), [])
-        for valid_call in ('range("2")', 'range(0, 2, "1")', "range(0, 2, 1 + 1)", "range(2, 0, -(1 + 1))"):
+        for valid_call in (
+            'range("2")', 'range(0, 2, "1")', "range(0, 2, 1 + 1)", "range(2, 0, -(1 + 1))",
+            "range(0, 2, (10000000000000000000000000000 + 1) - 10000000000000000000000000000)",
+        ):
             with self.subTest(valid_call=valid_call):
                 self.assertEqual(run(valid_call, "terraform_data.counted[each.value]"), [])
         # range(0, 1.5) still produces numbers, so keying a map/for_each resource fails.
@@ -678,7 +683,7 @@ import {{
         # unconditionally regardless of whether each.key or each.value is referenced.
         for bad_call in (
             "range(0, 2, 0)", "toset(range(0, 2, 0))", "range(0, 2, -1)", "range()",
-            "range(0, 2, (1-1))", "toset(range(0, 2, 2 - 2))", 'range("two")',
+            "range(0, 2, (1-1))", "toset(range(0, 2, 2 - 2))", 'range("two")', 'range(0, "two" + 1)',
         ):
             for target in ("terraform_data.counted[each.key]", "terraform_data.counted[each.value]"):
                 with self.subTest(bad_call=bad_call, target=target):
@@ -754,6 +759,52 @@ import {{
                 files[path] = baseline.replace('"kms:DescribeKey"\n', f'"kms:DescribeKey",\n          "{action}"\n', 1)
                 self.assertNotEqual(files[path], baseline)
                 self.assertTrue(any("kms:CreateGrant" in f for f in infrastructure_failures(files, TERRAFORM)))
+
+    def test_node_ebs_key_preserves_only_the_reviewed_account_delegation(self):
+        files = {path: path.read_text(encoding="utf-8") for path in TERRAFORM.rglob("*.tf")}
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        baseline = files[path]
+        root = re.search(r'      \{\n        Sid    = "EnableRootAccountPermissions".*?\n      \},\n', baseline, re.S)[0]
+        for replacement in (
+            root + root,
+            root + root.replace("EnableRootAccountPermissions", "ExtraRootAccess").replace("kms:*", "kms:CreateGrant"),
+            root.replace('Resource = "*"', 'Resource = "other"'),
+        ):
+            with self.subTest(replacement=replacement):
+                files[path] = baseline.replace(root, replacement, 1)
+                self.assertTrue(any("reviewed account delegation" in f for f in infrastructure_failures(files, TERRAFORM)))
+
+    def test_ebs_csi_role_create_grant_requires_aws_resource_condition(self):
+        files = {path: path.read_text(encoding="utf-8") for path in TERRAFORM.rglob("*.tf")}
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        head, csi = files[path].split('resource "aws_iam_role_policy" "ebs_csi_kms"', 1)
+        opening = 'resource "aws_iam_role_policy" "ebs_csi_kms"'
+        condition = re.search(r'        Condition = \{\n.*?\n        \}\n', csi, re.S)[0]
+        variants = [csi.replace(condition, "", 1)] + [
+            csi.replace('"kms:DescribeKey"]', f'"kms:DescribeKey", "{action}"]', 1)
+            for action in ("kms:CreateGrant", "kms:*", "KMS:CREAT?GRANT")
+        ]
+        for index, variant in enumerate(variants):
+            with self.subTest(variant=index):
+                self.assertNotEqual(csi, variant)
+                files[path] = head + opening + variant
+                failures = infrastructure_failures(files, TERRAFORM)
+                self.assertTrue(any("EBS CSI role" in f and "GrantIsForAWSResource=true" in f for f in failures), failures)
+
+        files[path] = head + opening + csi
+        files[path.with_name("extra.tf")] = '''
+resource "aws_iam_role_policy" "extra_csi_kms" {
+  role = aws_iam_role.ebs_csi.id
+  policy = jsonencode({
+    Statement = [{
+      Effect = "Allow"
+      Action = "kms:CreateGrant"
+      Resource = aws_kms_key.pv_ebs.arn
+    }]
+  })
+}
+'''
+        self.assertTrue(any("extra_csi_kms" in f for f in infrastructure_failures(files, TERRAFORM)))
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
@@ -2079,9 +2130,17 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
 
         mount = "/var/lib/bgow/rp-registry"
         registry = f"{mount}/registry-state.json"
+        for access in (f"{registry}/access.json", f"{mount}/nested/../registry-state.json/access.json"):
+            with self.subTest(nested_access=access):
+                variant = deep_merge(production, {"services": {"rp-registry": {"env": {
+                    "BGOW_RPREG_ACCESS_ARTIFACTS_PATH": access,
+                }}}})
+                for failures in (render_guard_failures(variant), rp_rendered(access, registry, f"{mount}/audit.json")):
+                    self.assertTrue(any("persistent path" in f and "overlaps" in f for f in failures), failures)
         for access, audit in (
             (f"{mount}/access.json", f"{registry}.commit-intent"),
             (f"{registry}.lock", f"{mount}/audit.json"),
+            (f"{registry}.lock/access.json", f"{mount}/audit.json"),
             (f"{mount}/.registry-state.json.staging", f"{mount}/audit.json"),
             (f"{registry}.commit-intent.lock", f"{mount}/audit.json"),
             (f"{mount}/.registry-state.json.commit-intent.staging", f"{mount}/audit.json"),
@@ -2115,6 +2174,32 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                     policy["spec"]["podSelector"]["matchLabels"].update(changes)
                 failures = rendered_deployment_failures(variant, values)
                 self.assertTrue(any(expected in failure for failure in failures), failures)
+
+    def test_production_workload_policy_needs_component_and_cannot_select_another_workload(self):
+        docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
+        values = self._witness_values(environment="production")
+        witness = next(doc for doc in docs if doc["kind"] == "StatefulSet")
+        policy = next(doc for doc in docs if doc["metadata"]["name"] == "bgow-witness-service-netpol")
+        labels = witness["spec"]["template"]["metadata"]["labels"]
+        labels["app.kubernetes.io/instance"] = "bgow"
+        selector = policy["spec"]["podSelector"]["matchLabels"]
+        selector["app.kubernetes.io/instance"] = "bgow"
+        other_labels = {**labels, "app.kubernetes.io/component": "operator-portal"}
+        docs.append({
+            "kind": "Deployment",
+            "metadata": {"name": "bgow-operator-portal", "labels": {"app.kubernetes.io/component": "operator-portal"}},
+            "spec": {"template": {"metadata": {"labels": other_labels}, "spec": {}}},
+        })
+        self.assertEqual(rendered_deployment_failures(docs, values), [])
+
+        selector.pop("app.kubernetes.io/component")
+        failures = rendered_deployment_failures(docs, values)
+        self.assertTrue(any("selects only its workload by component" in f for f in failures), failures)
+
+        selector["app.kubernetes.io/component"] = "witness-service"
+        other_labels["app.kubernetes.io/component"] = "witness-service"
+        failures = rendered_deployment_failures(docs, values)
+        self.assertTrue(any("selects only its workload by component" in f for f in failures), failures)
 
     def test_statefulset_baseline_pvc_requires_full_writable_mount(self):
         for mutation in ({"readOnly": True}, {"subPath": "new-state"}, {"subPathExpr": "$(POD_NAME)"}):
@@ -2165,7 +2250,19 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         valid_vals = self._witness_values(environment="production", hsm_provider="cloudhsm", hsm_access=True)
         self.assertEqual(rendered_deployment_failures(valid_docs, valid_vals), [])
 
-        for mutation in ("namespace", "extra-label", "wrong-group"):
+        group = next(doc for doc in valid_docs if doc["kind"] == "SecurityGroupPolicy")
+        witness = next(doc for doc in valid_docs if doc["kind"] == "StatefulSet")
+        witness["spec"]["template"]["spec"]["serviceAccountName"] = "bgow-witness-service"
+        valid_docs.append({
+            "kind": "ServiceAccount",
+            "metadata": {"name": "bgow-witness-service", "labels": {"component": "witness"}},
+        })
+        group["spec"]["serviceAccountSelector"] = {"matchLabels": {"component": "witness"}}
+        self.assertEqual(rendered_deployment_failures(valid_docs, valid_vals), [])
+        group_id = group["spec"]["securityGroups"]["groupIds"][0]
+        self.assertTrue(witness_security_group_policy_matches(group, witness, group_id, "bg-open-wallet", valid_docs))
+
+        for mutation in ("namespace", "extra-label", "wrong-group", "wrong-account"):
             with self.subTest(mutation=mutation):
                 variant = copy.deepcopy(valid_docs)
                 policy = next(doc for doc in variant if doc["kind"] == "SecurityGroupPolicy")
@@ -2173,8 +2270,11 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                     policy["metadata"]["namespace"] = "staging"
                 elif mutation == "extra-label":
                     policy["spec"]["podSelector"]["matchLabels"]["stage"] = "canary"
-                else:
+                elif mutation == "wrong-group":
                     policy["spec"]["securityGroups"]["groupIds"] = ["sg-abcdef00"]
+                else:
+                    policy["spec"]["serviceAccountSelector"] = {"matchLabels": {"component": "operator"}}
+                self.assertFalse(witness_security_group_policy_matches(policy, witness, group_id, "bg-open-wallet", variant))
                 failures = rendered_deployment_failures(variant, valid_vals)
                 self.assertTrue(any("matching SecurityGroupPolicy" in f for f in failures), failures)
 
@@ -2285,17 +2385,57 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         )
         self.assertEqual(findings.items, [])
 
-    def test_check_platform_policies_accepts_8443_only_ingress_allowlist(self):
-        values = deep_merge(load_yaml(VALUES), {"global": {"networkPolicy": {"ingressAllowedPorts": [8443]}}})
+    def test_platform_port_allowlists_include_combined_and_empty_peers(self):
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(cidr) for cidr in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+        for policy in ("ingress-nginx-controller", "prometheus"):
+            for peer in (
+                {
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/component": "operator-portal"}},
+                },
+                {},
+            ):
+                with self.subTest(policy=policy, peer=peer):
+                    documents = load_yaml_documents(PLATFORM_POLICIES)
+                    target = next(doc for doc in documents if doc["metadata"]["name"] == policy)
+                    target["spec"]["egress"].append({"to": [peer], "ports": [{"protocol": "TCP", "port": 9091}]})
+                    failures = platform_policy_failures(documents, values, subnets, control_plane, resolver)
+                    self.assertTrue(any(f"{policy} egress to bg-open-wallet" in f and "9091" in f for f in failures), failures)
+
+    def test_ebs_csi_privatelink_requires_full_effective_cidr_coverage(self):
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(cidr) for cidr in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
         documents = load_yaml_documents(PLATFORM_POLICIES)
-        for doc in documents:
-            if doc["metadata"]["name"] == "ingress-nginx-controller":
-                for rule in doc["spec"]["egress"]:
-                    if {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}} in rule["to"]:
-                        rule["ports"] = [{"protocol": "TCP", "port": 8443}]
-        findings = Findings()
-        check_platform_policies(findings, values, documents=documents)
-        self.assertEqual(findings.items, [])
+        controller = next(doc for doc in documents if doc["metadata"]["name"] == "ebs-csi-controller")
+        target = subnets[0]
+        halves = [str(half) for half in target.subnets(prefixlen_diff=1)]
+        rule = next(rule for rule in controller["spec"]["egress"] if {"ipBlock": {"cidr": str(target)}} in rule["to"])
+        block = next(peer["ipBlock"] for peer in rule["to"] if peer.get("ipBlock", {}).get("cidr") == str(target))
+        block["except"] = halves
+        failures = platform_policy_failures(documents, values, subnets, control_plane, resolver)
+        self.assertTrue(any("EBS CSI ebs-csi-controller" in f and "PrivateLink" in f for f in failures), failures)
+        block["except"] = halves[:1]
+        rule["to"].append({"ipBlock": {"cidr": str(target), "except": halves[1:]}})
+        self.assertEqual(platform_policy_failures(documents, values, subnets, control_plane, resolver), [])
+
+    def test_check_platform_policies_accepts_single_ingress_port_including_one(self):
+        for port in (8443, 1):
+            with self.subTest(port=port):
+                values = deep_merge(load_yaml(VALUES), {"global": {"networkPolicy": {"ingressAllowedPorts": [port]}}})
+                documents = load_yaml_documents(PLATFORM_POLICIES)
+                for doc in documents:
+                    if doc["metadata"]["name"] == "ingress-nginx-controller":
+                        for rule in doc["spec"]["egress"]:
+                            if {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}} in rule["to"]:
+                                rule["ports"] = [{"protocol": "TCP", "port": port}]
+                findings = Findings()
+                check_platform_policies(findings, values, documents=documents)
+                self.assertEqual(findings.items, [])
 
 
 if __name__ == "__main__":

@@ -89,6 +89,7 @@ fun issuerMaterial(property: String, environment: String) =
     }
 
 val pidActivationReceiptSpki = issuerMaterial("bgowPidActivationReceiptSpki", "BGOW_PID_ACTIVATION_RECEIPT_SPKI")
+val pidSigningHistory = issuerMaterial("bgowPidSigningHistory", "BGOW_PID_SIGNING_HISTORY_BASE64")
 val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
 
 android {
@@ -102,6 +103,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "PID_ACTIVATION_RECEIPT_SPKI", "\"${pidActivationReceiptSpki.get()}\"")
+        buildConfigField("String", "PID_SIGNING_HISTORY", "\"${pidSigningHistory.get()}\"")
         buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")
     }
 

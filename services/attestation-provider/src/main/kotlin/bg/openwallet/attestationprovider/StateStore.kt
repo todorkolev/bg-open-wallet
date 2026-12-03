@@ -167,6 +167,11 @@ internal const val MAX_LIVE_NONCES_PER_SOURCE = 64
 private const val MAX_DPOP_REPLAY = 4096
 private const val RETAINED_NONCE_FACTOR = 4
 
+internal fun BatchRecord.recoveryDeadline(): Instant = minOf(
+    checkNotNull(committedAt).truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(120),
+    grantExpiresAt, accessTokenExpiresAt, nonceExpiresAt, proofExpiresAt,
+)
+
 internal class AttestationStateStore(
     private val path: Path,
     private val clock: Clock = Clock.systemUTC(),
@@ -369,6 +374,24 @@ internal class AttestationStateStore(
         }.map(BatchRecord::copySafe)
     }
 
+    @Synchronized fun expiredUnclaimed(now: Instant): List<BatchRecord> = withLockedState {
+        batches.values.filter { record ->
+            record.phase == BatchPhase.COMMITTED && record.retiredAt == null &&
+                !now.isBefore(record.recoveryDeadline()) && isUnclaimed(record)
+        }.map(BatchRecord::copySafe)
+    }
+
+    private fun isUnclaimed(record: BatchRecord): Boolean {
+        if (record.cutoverAt != null) return false
+        // Confirming a predecessor's drain also confirms its already-committed successor cut over.
+        val priorId = record.priorGenerationId ?: return true
+        val committedAt = record.committedAt ?: return true
+        return batches.values.none { prior ->
+            prior.generationId == priorId && prior.dpopJkt == record.dpopJkt &&
+                prior.cutoverAt?.let { !it.isBefore(committedAt) } == true
+        }
+    }
+
     @Synchronized fun unretiredTerminal(dpopJkt: String? = null): List<BatchRecord> = withLockedState {
         batches.values.filter { record ->
             (dpopJkt == null || record.dpopJkt == dpopJkt) &&
@@ -510,8 +533,11 @@ internal class AttestationStateStore(
         batches[jti] = committed
     }
 
-    @Synchronized fun terminal(jti: String) = withLockedState {
-        val record = batches[jti] ?: return@withLockedState
+    @Synchronized fun terminalIfUnclaimed(jti: String, expectedPhase: BatchPhase): Boolean = withLockedState {
+        val record = batches[jti] ?: return@withLockedState false
+        if (record.phase != expectedPhase || record.retiredAt != null || !isUnclaimed(record)) {
+            return@withLockedState false
+        }
         val purged = record.copy(
             phase = BatchPhase.TERMINAL,
             replayed = true,
@@ -521,6 +547,7 @@ internal class AttestationStateStore(
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, purged) }
         persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = purged
+        true
     }
 
     @Synchronized fun markReplayed(jti: String) = withLockedState {

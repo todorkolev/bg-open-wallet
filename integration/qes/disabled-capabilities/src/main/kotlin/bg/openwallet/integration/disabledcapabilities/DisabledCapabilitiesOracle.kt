@@ -1532,18 +1532,20 @@ internal object DisabledCapabilitiesOracle {
             "6a6bc3c7a39cdb58676d1993b863f972b593bfe7bdd48eb73834726a6e692f38"
     }
 
-    private val groovyQuotedMember = Regex("""\.\s*(["'])([ \t]*)\1""")
+    private val groovyQuotedMember = Regex("\\.\\s*(\"\"\"|'''|[\"'])([ \\t]*)\\1")
     private val groovyBareMember = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
 
     private fun revealGroovyQuotedMembers(stripped: String, masked: String): String {
         val result = StringBuilder(masked)
         for (match in groovyQuotedMember.findAll(masked)) {
             val nameRange = requireNotNull(match.groups[2]).range
+            val quoteLength = match.groupValues[1].length
             val name = stripped.substring(nameRange)
             if (groovyBareMember.matches(name)) {
-                result.setCharAt(nameRange.first - 1, ' ')
+                val spacing = " ".repeat(quoteLength)
+                result.replace(nameRange.first - quoteLength, nameRange.first, spacing)
                 result.replace(nameRange.first, nameRange.last + 1, name)
-                result.setCharAt(nameRange.last + 1, ' ')
+                result.replace(nameRange.last + 1, nameRange.last + 1 + quoteLength, spacing)
             }
         }
         return result.toString()
@@ -1885,7 +1887,7 @@ internal object DisabledCapabilitiesOracle {
         return i
     }
 
-    private fun readKotlinIdentifier(text: String, start: Int): Pair<String, Int>? {
+    private fun readDeclarationIdentifier(text: String, start: Int): Pair<String, Int>? {
         if (start >= text.length) return null
         if (text[start] == '`') {
             val end = text.indexOf('`', start + 1)
@@ -1898,6 +1900,33 @@ internal object DisabledCapabilitiesOracle {
         var i = start + 1
         while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
         return text.substring(start, i) to i
+    }
+
+    private fun skipKotlinReceiverAnnotations(text: String, start: Int): Int? {
+        var i = start
+        while (text.getOrNull(i) == '@') {
+            i = skipWhitespace(text, i + 1)
+            val target = readDeclarationIdentifier(text, i)
+            if (target != null && text.getOrNull(target.second) == ':') {
+                i = skipWhitespace(text, target.second + 1)
+            }
+            if (text.getOrNull(i) == '[') {
+                i = skipWhitespace(text, skipBalanced(text, i, '[', ']') ?: return null)
+                continue
+            }
+            i = readDeclarationIdentifier(text, i)?.second ?: return null
+            while (text.getOrNull(i) == '.') {
+                i = readDeclarationIdentifier(text, i + 1)?.second ?: return null
+            }
+            if (text.getOrNull(i) == '<') {
+                i = skipBalanced(text, i, '<', '>') ?: return null
+            }
+            i = skipWhitespace(text, i)
+            if (text.getOrNull(i) == '(') {
+                i = skipWhitespace(text, skipBalanced(text, i, '(', ')') ?: return null)
+            }
+        }
+        return i
     }
 
     private fun extractKotlinDeclarations(path: String, masked: String): List<String> {
@@ -1914,6 +1943,7 @@ internal object DisabledCapabilitiesOracle {
             }
             var name: String? = null
             if (kind in setOf("fun", "val", "var")) {
+                i = skipKotlinReceiverAnnotations(masked, i) ?: continue
                 while (i < masked.length) {
                     if (masked[i] == '(') {
                         val afterParen = skipBalanced(masked, i, '(', ')') ?: break
@@ -1927,7 +1957,7 @@ internal object DisabledCapabilitiesOracle {
                         }
                         break
                     } else {
-                        val ident = readKotlinIdentifier(masked, i) ?: break
+                        val ident = readDeclarationIdentifier(masked, i) ?: break
                         i = skipWhitespace(masked, ident.second)
                         if (i < masked.length && masked[i] == '<') {
                             val afterGeneric = skipBalanced(masked, i, '<', '>') ?: break
@@ -1945,7 +1975,7 @@ internal object DisabledCapabilitiesOracle {
                     }
                 }
             } else {
-                val ident = readKotlinIdentifier(masked, i)
+                val ident = readDeclarationIdentifier(masked, i)
                 if (ident != null) name = ident.first
             }
             if (name != null) {
@@ -1955,15 +1985,79 @@ internal object DisabledCapabilitiesOracle {
         return results
     }
 
+    private fun nextSwiftBinding(text: String, start: Int): Int? {
+        var i = start
+        var previous = ' '
+        while (i < text.length) {
+            val ch = text[i]
+            when (ch) {
+                ',' -> return skipWhitespace(text, i + 1)
+                ';', ')', ']', '}' -> return null
+                '\n' -> {
+                    val next = text.getOrNull(skipWhitespace(text, i + 1))
+                    if (next != ',' && previous !in "=:") return null
+                }
+                '(', '[', '{' -> {
+                    val close = when (ch) {
+                        '(' -> ')'
+                        '[' -> ']'
+                        else -> '}'
+                    }
+                    i = skipBalanced(text, i, ch, close) ?: return null
+                    previous = close
+                    continue
+                }
+                '<' -> {
+                    if (text.getOrNull(i - 1)?.isWhitespace() == false) {
+                        val end = skipBalanced(text, i, '<', '>')
+                        if (end != null) {
+                            i = end
+                            previous = '>'
+                            continue
+                        }
+                    }
+                }
+            }
+            if (!ch.isWhitespace()) previous = ch
+            i++
+        }
+        return null
+    }
+
+    private fun isSwiftConditionalBinding(text: String, start: Int): Boolean {
+        var i = start - 1
+        while (i >= 0 && text[i].isWhitespace()) i--
+        if (text.getOrNull(i) == ',') return true
+        val end = i + 1
+        while (i >= 0 && (text[i].isLetterOrDigit() || text[i] == '_')) i--
+        return text.substring(i + 1, end) in setOf("if", "guard", "while", "case", "for")
+    }
+
+    private fun extractSwiftDeclarations(path: String, masked: String): List<String> = buildList {
+        for (match in swiftDeclarationPattern.findAll(masked)) {
+            val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
+            add("$path:$kind:${match.groupValues[2].trim('`')}")
+            if (kind.substringAfterLast(' ') !in setOf("let", "var") ||
+                isSwiftConditionalBinding(masked, match.range.first)
+            ) continue
+            var end = match.range.last + 1
+            while (true) {
+                val start = nextSwiftBinding(masked, end) ?: break
+                val (name, nameEnd) = readDeclarationIdentifier(masked, start) ?: break
+                val separator = masked.getOrNull(skipWhitespace(masked, nameEnd))
+                if (separator !in listOf(':', '=', ',')) break
+                add("$path:$kind:$name")
+                end = nameEnd
+            }
+        }
+    }
+
     fun declarationInventory(sources: Map<String, String>, language: String): List<String> = when (language) {
         "kotlin" -> sources.flatMap { (path, source) ->
             extractKotlinDeclarations(path, code(source, SourceLanguage.KOTLIN, maskStrings = true))
         }.sorted()
         "swift" -> sources.flatMap { (path, source) ->
-            swiftDeclarationPattern.findAll(code(source, SourceLanguage.SWIFT, maskStrings = true)).map { match ->
-                val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
-                "$path:$kind:${match.groupValues[2].trim('`')}"
-            }.toList()
+            extractSwiftDeclarations(path, code(source, SourceLanguage.SWIFT, maskStrings = true))
         }.sorted()
         else -> throw ProofFailure("unknown declaration language: $language")
     }
@@ -1993,17 +2087,30 @@ internal object DisabledCapabilitiesOracle {
             VerificationRegexProbe(value.substring(startIndex, endIndex), budget)
     }
 
+    private val coordinateFields = listOf("group", "name", "file")
+    private val singleRegexCharacter = Regex("""\[([a-zA-Z0-9])\]""")
+    private val literalRegexGroup = Regex("""\((?:\?:)?([a-zA-Z0-9_.-]+)\)""")
+
+    private fun hasDisabledCoordinate(attributes: Map<String, String>): Boolean =
+        disabledCoordinate.containsMatchIn(coordinateFields.joinToString(":") { attributes.getValue(it) })
+
     private fun verificationRegexMatchesDisabled(attributes: Map<String, String>, record: String): Boolean {
         try {
             val patterns = attributes.filterValues { it.isNotEmpty() }.mapValues { (_, value) ->
                 require(value.length <= 512) { "regex exceeds the pattern length limit" }
                 Regex(value)
             }
-            val names = disabledCoordinateTokens + setOf(
-                "adp-qtsp", "qtsp-client", "qtsp-adapter", "qes-runtime", "eidas-qes",
-                "eidas-qseal", "qualified-signing-client", "qualified-signature",
-            )
-            val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it") }
+            val simplified = attributes.mapValues { (_, value) ->
+                val singleCharacters = singleRegexCharacter.replace(value, "$1")
+                literalRegexGroup.replace(singleCharacters, "$1")
+            }
+            if (hasDisabledCoordinate(attributes) || hasDisabledCoordinate(simplified)) return true
+
+            val names = disabledCoordinateTokens.flatMap { token ->
+                listOf(token, "adp-$token", "eidas-$token", "$token-client", "$token-adapter",
+                    "$token-provider", "$token-runtime", "vendor-$token-provider")
+            } + "qualified-signature"
+            val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it", "com.vendor.$it") }
             val files = names.flatMap { name ->
                 listOf(name, "$name.jar", "$name-1.0.jar", "$name-1.0.0.jar", "$name-1.0.pom")
             }
@@ -2049,9 +2156,7 @@ internal object DisabledCapabilitiesOracle {
                     val isDisabled = if (element.getAttribute("regex").equals("true", ignoreCase = true)) {
                         verificationRegexMatchesDisabled(attributes, record)
                     } else {
-                        disabledCoordinate.containsMatchIn(
-                            listOf("group", "name", "file").joinToString(":") { attributes.getValue(it) },
-                        )
+                        hasDisabledCoordinate(attributes)
                     }
                     if (isDisabled) add(record)
                 }

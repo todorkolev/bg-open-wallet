@@ -573,7 +573,7 @@ public final class PidBatchPool: @unchecked Sendable {
                 consumedKeyAliases.formUnion(restored.consumedKeyAliases)
                 activatedPairs = restored.activatedPairs ?? []
                 for item in restored.available {
-                    if (!requiresPairActivation || activatedPairs.contains { $0.covers(item) }),
+                    if isAdmitted(item),
                        !consumedInstanceIDs.contains(item.instanceID),
                        !consumedKeyAliases.contains(item.keyAlias),
                        !queuedInstanceIDs.contains(item.instanceID),
@@ -594,8 +594,14 @@ public final class PidBatchPool: @unchecked Sendable {
         }
     }
 
+    private func isAdmitted(_ item: SingleUsePidInstance) -> Bool {
+        !requiresPairActivation ||
+            (try? MdocDeviceResponseBuilder.issuerSignedDocType(item.encodedCredential)) == MdocIssuerSignedVerifier.ageDocType ||
+            activatedPairs.contains { $0.covers(item) }
+    }
+
     private func isAdmitted(_ item: StoredInstance) -> Bool {
-        !requiresPairActivation || activatedPairs.contains { $0.covers(item.detachedCopy()) }
+        isAdmitted(item.detachedCopy())
     }
 
     /// Count of queued unused instances that are unexpired (`validUntil > now`) at `now`.
@@ -673,7 +679,7 @@ public final class PidBatchPool: @unchecked Sendable {
                     return 1
                 }
                 nextPairs.append(verifiedPair)
-            } else if requiresPairActivation {
+            } else if !instances.allSatisfy(isAdmitted) {
                 throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "")
             }
             guard !instances.isEmpty else { throw PidBatchPoolError.emptyBatch }

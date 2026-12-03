@@ -785,6 +785,75 @@ class Pkcs11KeyBroker(
         }
     }
 
+    override fun finalSignSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payloads: List<ByteArray>): List<OpaqueSignature> =
+        signFinalBatch(svid, keyId, keyVersionId, purpose, domain, payloads, null)
+
+    override fun finalSignPidSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate): List<OpaqueSignature> =
+        signFinalBatch(svid, keyId, keyVersionId, purpose, domain, payloads, snapshot)
+
+    private fun signFinalBatch(
+        svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String, domain: String,
+        payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?,
+    ): List<OpaqueSignature> {
+        val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        return synchronized(key) {
+            val statusDomain = domain in setOf("wia-status", "ka-status", "pid-status", "poa-status")
+            if (domain !in setOf("trusted-time", "trust") && !statusDomain ||
+                !statusDomain && payloads.size != 1 ||
+                snapshot != null && (domain != "pid-status" || !snapshot.validFor(payloads.size)) ||
+                payloads.size !in 1..MAX_FINAL_STATUS_LISTS ||
+                payloads.any { it.size !in 1..MAX_FINAL_PAYLOAD_BYTES } ||
+                payloads.sumOf { it.size.toLong() } > MAX_FINAL_SET_BYTES ||
+                domain != this.domain || key.definition.domain != domain || purpose != key.definition.purpose ||
+                key.versionId != keyVersionId || key.status.get() != KeyStatus.CURRENT
+            ) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) {
+                refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+            }
+            val inputs = payloads.map(ByteArray::copyOf)
+            if (domain == "trusted-time") state.requireFinalAnchorInput(inputs.single(), key.versionId)
+            val snapshotFrames = snapshot?.frames().orEmpty()
+            state.reserveFinalOperation(keyId, finalBatchDigest(inputs, snapshotFrames))
+            fun sign(input: ByteArray): OpaqueSignature {
+                val signature = try { token.signP256(key.tokenObjectId, input.copyOf()) }
+                catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+                return OpaqueSignature(key.versionId, signature, key.publicSpki)
+            }
+            val signed = inputs.map(::sign).toMutableList()
+            val signingInputs = inputs.toMutableList()
+            if (snapshot != null) {
+                val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+                val compactDigests = inputs.zip(signed).map { (input, sig) ->
+                    val compactSuffix = "." + encoder.encodeToString(RunBootstrapJws.derToJose(sig.signature))
+                    java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                        .digest(input + compactSuffix.toByteArray(Charsets.US_ASCII)))
+                }
+                val input = snapshot.signingInput(compactDigests)
+                signingInputs += input
+                signed += sign(input)
+            }
+            state.sealFinalSet(finalBatchDigest(signingInputs, signed.map(OpaqueSignature::signature)))
+            signed
+        }
+    }
+
+    private fun finalBatchDigest(payloads: List<ByteArray>, relatedFrames: List<ByteArray>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun updateFrames(frames: List<ByteArray>) {
+            digest.update(java.nio.ByteBuffer.allocate(Int.SIZE_BYTES).putInt(frames.size).array())
+            frames.forEach {
+                digest.update(java.nio.ByteBuffer.allocate(Int.SIZE_BYTES).putInt(it.size).array())
+                digest.update(it)
+            }
+        }
+        updateFrames(payloads)
+        updateFrames(relatedFrames)
+        return java.util.HexFormat.of().formatHex(digest.digest())
+    }
+
     override fun retainSignedReference(svid: WorkloadSvid, compactProof: String): Boolean {
         val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
         state.requireVerifiedRun()

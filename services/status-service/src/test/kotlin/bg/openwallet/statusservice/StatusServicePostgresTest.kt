@@ -30,6 +30,12 @@ fun main() {
         val database = DatabaseClient.create(factory)
         val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
         val repository = R2dbcStatusRepository(database, transactions)
+        val startup = ProductionStatusRuntime.REQUIRED_ENVIRONMENT.associateWith { "configured" } +
+            ("BGOW_STATUS_WIA_SIGNER_PURPOSE" to "WIA_CLIENT_STATUS_SIGNING")
+        val badPurpose = runCatching {
+            ProductionStatusRuntime.load(database, transactions, PidStatusListReader(database), startup)
+        }.exceptionOrNull()
+        check(badPurpose is IllegalArgumentException && badPurpose.message!!.contains("BGOW_STATUS_WIA_SIGNER_PURPOSE"))
         poaLifecycleHttpProof(database, transactions, repository)
         allocationProof(database, repository)
         finalAllocationRace(database, repository, postgres)
@@ -39,6 +45,8 @@ fun main() {
         concurrentFinalAndHeartbeatProof(database, factory)
         ordinaryPublicationSigningLockProof(database, factory, postgres)
         durableTeardownProof(database, factory)
+        realBrokerFinalPidSetProof(database, factory)
+        oneBitPublicationHeadProof(database)
         pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
         r16StatusServicePostgresProof(postgres)
         productionCompositionProbe(postgres)
@@ -501,6 +509,166 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
     println("PROOF AC#4-postgres final-lists=5 pid-epoch=7 equal-epoch=true snapshot=signed durable-transaction=status+snapshot+one-outbox attack=missing-list,unequal-epoch red=SNAPSHOT_INCOMPLETE+SNAPSHOT_EPOCH_MISMATCH")
 }
 
+private fun oneBitPublicationHeadProof(database: DatabaseClient) {
+    val profile = "onboarding-synthetic-v1"
+    val run = "round18-one-bit"
+    val issuer = "https://status.bg-open-wallet.test"
+    val now = Instant.parse("2026-08-01T14:00:00Z")
+    val teardown = now.plusSeconds(60)
+    fun insertList(type: StatusListType, lane: String, decoys: Int): String {
+        val uri = "$issuer/$lane/v1/$run/list-1"
+        database.sql(
+            """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,assigned_count,created_at)
+               VALUES(:uri,:profile,:run,:type,:uri,1,1,:now)""",
+        ).bind("uri", uri).bind("profile", profile).bind("run", run).bind("type", type.name).bind("now", now)
+            .fetch().rowsUpdated().block()
+        database.sql(
+            """INSERT INTO status_index_allocation(list_id,status_index,index_state,status_value,assigned_at)
+               SELECT :uri, n, CASE WHEN n=0 THEN 'ASSIGNED' WHEN n<=:decoys THEN 'RESERVED_DECOY' ELSE 'UNUSED_ALLOCATABLE' END,
+                   CASE WHEN n BETWEEN 1 AND :decoys THEN 1 ELSE 0 END, CASE WHEN n=0 THEN :now ELSE NULL END
+               FROM generate_series(0,16383) n""",
+        ).bind("uri", uri).bind("decoys", decoys).bind("now", now).fetch().rowsUpdated().block()
+        return uri
+    }
+    val poa = insertList(StatusListType.PROOF_OF_AGE_MDOC, "poa", STATUS_DECOY_COUNT)
+    val wia = insertList(StatusListType.WIA_CLIENT_STATUS, "wia", 0)
+    val authority = TestAuthority()
+    val poaSigner = TestSigner("poa-status-signer")
+    fun publisher() = PoaStatusListService(profile, run, issuer, teardown, poaSigner, authority,
+        database, PrivateOperationSeal.inMemoryForTest())
+    val first = checkNotNull(publisher().publish(poa, now.plusMillis(100)))
+    database.sql("UPDATE status_index_allocation SET status_value=1 WHERE list_id=:uri AND status_index=0")
+        .bind("uri", poa).fetch().rowsUpdated().block()
+    val replica = publisher()
+    check(replica.publishAll(now.plusMillis(500)).single().compact == first.compact)
+    val next = checkNotNull(replica.publish(poa, now.plusSeconds(1)))
+    check(next.issuedAt.epochSecond == first.issuedAt.epochSecond + 1 && next.compact != first.compact)
+    check(publisher().publish(poa, now.plusSeconds(1))?.compact == next.compact)
+    val claims = CompactJwsCodec(poaSigner).verify(next.compact.bytes(), "statuslist+jwt",
+        setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id"), statusHeader = true)
+    check(decodeStatusList(1, claims["status_list"]["lst"].asString())[0] == 1)
+
+    val wallet = WalletStatusListService(profile, run, issuer, teardown, listOf(TestSigner("wia-status-signer")), authority,
+        R2dbcPublishedObjectStore(database), statusDatabase = database, seal = PrivateOperationSeal.inMemoryForTest())
+    expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) { wallet.publish(StatusListType.WIA_CLIENT_STATUS, wia, "list-1", now) }
+    println("PASS POSTGRES_ROUND18_POA_HEAD_AND_WIA_DECOYS")
+}
+
+private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val root = Path.of(requireNotNull(System.getProperty("bgow.repository.root")))
+    val catalogue = bg.openwallet.infra.keys.KeyCatalogue.load(root.resolve("infra/key-management/catalogue.json"))
+    val scratch = java.nio.file.Files.createTempDirectory("status-final-broker-")
+    try {
+        val broker = bg.openwallet.infra.keys.FinalStatusBrokerFixture(catalogue, scratch)
+        val horizon = broker.horizon
+        val run = horizon.runId
+        val profile = horizon.profileId
+        val teardown = horizon.expiresAt
+        val expiry = teardown.plus(Duration.ofDays(31))
+        val issuer = "https://status.bg-open-wallet.test"
+        val leaf = selfSignedCa(broker.pidKey, horizon.runStart, expiry)
+        val otherSigners = listOf("wia-status-signer", "ka-status-signer", "poa-status-signer").map(::TestSigner)
+        val authority = TestAuthority()
+        val sources = listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PROOF_OF_AGE_MDOC)
+            .map { type ->
+                val uri = "$issuer/final/$run/${type.name}"
+                StatusListSource(StatusList.create(uri, type, SecureRandom()), uri)
+            } + listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).flatMap { type ->
+            (1..2).map { number ->
+                val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
+                val uri = "$issuer/$lane/v1/$run/list-$number"
+                val decoys = ByteArray(STATUS_ENTRY_COUNT) { if (it < 2048) 1 else if (it < 4096) 2 else 0 }
+                StatusListSource(StatusList.restorePid(uri, type, decoys, mapOf(5000 to StatusCode.VALID)), uri)
+            }
+        }
+        fun signer(client: bg.openwallet.infra.keys.RemoteKeyBrokerClient) = OpsKeysProjectionSigner(
+            client, broker.svid, "pid-status-signer", "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", leaf.encoded,
+        )
+        fun persistence() = R2dbcFinalPublicationPersistence(profile, run, database,
+            TransactionalOperator.create(R2dbcTransactionManager(factory)))
+        val saved = broker.serve { client ->
+            val pidSigner = signer(client)
+            val store = persistence()
+            val seal = PrivateOperationSeal.durable(store)
+            val signers = otherSigners + pidSigner
+            val publisher = StatusListPublisher(profile, run, issuer, signers, authority, seal)
+            val coverage = TombstoneCoverage(horizon.runStart, expiry, horizon.runStart, expiry,
+                horizon.runStart, expiry, teardown, expiry)
+            val finalizer = TeardownService(horizon.runStart, teardown, sources.map { it.list }, publisher,
+                FinalPidSnapshotBuilder(profile, run, pidSigner, authority), store, seal)
+            val result = finalizer.createFinal(teardown, sources.associate { it.list.id to it.uri },
+                signers.associate { it.logicalKeyId to coverage })
+            check(broker.calls.get() == 5 && result.statusObjects.size == 7)
+            check(runCatching { pidSigner.signFinalP1363(ascii("another set")) }.isFailure)
+            check(runCatching { pidSigner.signP1363(ascii("ordinary")) }.isFailure)
+            result
+        }
+        broker.serve(restart = true) { client ->
+            val pidSigner = signer(client)
+            val coldStore = persistence()
+            check(coldStore.loadFinal() == saved)
+            check(coldStore.isSealed())
+            check(runCatching { pidSigner.signFinalSetP1363(listOf(ascii("another set"))) }.isFailure)
+            val clock = MutableClock(teardown.plus(Duration.ofHours(48)))
+            val chain = PairSnapshotChain(profile, run,
+                R2dbcSnapshotPersistence(profile, run, database, TransactionalOperator.create(R2dbcTransactionManager(factory))),
+                clock, SignedSnapshotHeadVerifier(profile, run, listOf(pidSigner)))
+            val handler = StatusHttpHandler(chain, run, issuer = issuer, clock = clock, plannedTeardown = teardown,
+                finalReader = R2dbcFinalPublicationReader(profile, run, database))
+            val router = StatusServiceConfiguration().statusRoutes(handler)
+            val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0).handle(
+                org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+                    org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(router),
+                ),
+            ).bindNow()
+            try {
+                java.net.http.HttpClient.newHttpClient().use { http ->
+                    fun get(path: String): ByteArray = http.send(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path")).GET().build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                    ).also { check(it.statusCode() == 200) { "Final publication GET $path returned ${it.statusCode()}" } }.body()
+                    val exactHead = get("/pid-pair-snapshot/v1/$run/current.jws")
+                    check(exactHead.contentEquals(saved.finalPidSnapshot.bytes()))
+                    val claims = CompactJwsCodec(pidSigner).verify(exactHead,
+                        "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+                        setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest",
+                            "pid_mdoc_lists", "pid_sd_jwt_vc_lists"), statusHeader = false)
+                    listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists").forEach { field ->
+                        check(claims[field].size() == 2)
+                        for (member in claims[field]) {
+                            val uri = member["uri"].asString()
+                            val exact = get(java.net.URI(uri).rawPath)
+                            check(exact.contentEquals(saved.statusObjects.getValue(uri).bytes()) &&
+                                sha256Hex(exact) == member["compact_jws_sha256"].asString())
+                        }
+                    }
+                }
+            } finally {
+                server.disposeNow()
+            }
+            check(broker.calls.get() == 5)
+        }
+        val interrupted = bg.openwallet.infra.keys.FinalStatusBrokerFixture(catalogue, scratch.resolve("interrupted"), failSigningAt = 2)
+        val version = "pid-status-signer.${B64.encodeToString(sha256(interrupted.pidKey.public.encoded))}"
+        fun attempt(client: bg.openwallet.infra.keys.RemoteKeyBrokerClient): Throwable? = runCatching {
+            client.finalSignSet(interrupted.svid, "pid-status-signer", version, "PID_PAIR_STATUS_LIST_SIGNING", "pid-status",
+                listOf(ascii("one"), ascii("two")))
+        }.exceptionOrNull()
+        interrupted.serve { client ->
+            check((attempt(client) as? bg.openwallet.infra.keys.KeyBrokerRefusalException)?.reason ==
+                bg.openwallet.infra.keys.KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
+        }
+        interrupted.serve(restart = true) { client ->
+            check((attempt(client) as? bg.openwallet.infra.keys.KeyBrokerRefusalException)?.reason ==
+                bg.openwallet.infra.keys.KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        check(interrupted.calls.get() == 2)
+        println("PASS POSTGRES_ROUND18_BROKER_FINAL_PID_SET")
+    } finally {
+        scratch.toFile().deleteRecursively()
+    }
+}
+
 private fun repositoryCount(database: DatabaseClient, aggregateId: String, eventType: String): Long = database.sql(
     "SELECT count(*) AS n FROM status_outbox WHERE aggregate_id=:id AND event_type=:type",
 ).bind("id", aggregateId).bind("type", eventType).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
@@ -813,8 +981,13 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     heartbeatPublisher.publishGenesisIfAbsent(clock.instant())
     check(chain.current().sequence == 0L)
 
-    // --- R16 #9: V7 in-place upgrade recovery when published_status_object is empty for existing durable head ---
-    database.sql("DELETE FROM published_status_object").fetch().rowsUpdated().block()
+    // Simulate a head created before V7 without touching objects used by other runs' durable heads.
+    val genesis = JSON.readTree(decodeB64(chain.current().compact.bytes().toString(Charsets.US_ASCII).split('.')[1]))
+    val genesisDigests = listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists").flatMap { format ->
+        genesis[format].values().map { it["compact_jws_sha256"].asString() }
+    }
+    check(database.sql("DELETE FROM published_status_object WHERE compact_jws_sha256 IN (:digests)")
+        .bind("digests", genesisDigests).fetch().rowsUpdated().block() == 2L)
     val upgradedChain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, allSigners))
     val upgradedPublisher = ProductionPairSnapshotHeartbeat(
         profileId, runId, issuer, pidSigner, authority, objectStore, pidReader,

@@ -37,12 +37,19 @@ internal fun catalogueLauncherServes() {
             check(send("/snapshots/current").statusCode() == 404)
 
             val envelope = f.envelope()
-            val admitted = CataloguePublication(directory, f.verifier(), FourEyes("CATALOGUE", emptyList()), f.clock, 1)
-                .publishFixture(envelope)
+            val store = CataloguePublication(directory, f.verifier(), FourEyes("CATALOGUE", emptyList()), f.clock, 1)
+            val admitted = store.publishFixture(envelope)
             check(send("/ready").statusCode() == 200)
             val current = send("/snapshots/current")
             check(current.statusCode() == 200 && current.body().contentEquals(CataloguePublication.encode(envelope)))
             check(send("/snapshots/${admitted.reference}").statusCode() == 200)
+            store.publishFixture(f.envelope(2, admitted.reference))
+            check(send("/snapshots/${admitted.reference}").statusCode() == 410)
+            listOf("1", admitted.reference).forEach { release ->
+                val historical = send("/catalogue/v1/releases/$release")
+                check(historical.statusCode() == 200 && historical.body().contentEquals(CataloguePublication.encode(envelope)))
+            }
+
             check(send("/snapshots/${"0".repeat(64)}").statusCode() == 404)
             check(send("/health", "POST").statusCode() == 405)
             check(send("/snapshots/current", "DELETE").statusCode() == 404)

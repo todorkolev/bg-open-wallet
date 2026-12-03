@@ -554,10 +554,13 @@ internal fun poaLifecycleHttpProof(
             // --- R16 #6 (status-service): Internal POST /retire also invalidates allocated-but-uncommitted reservations ---
             val uncommittedId = newAssociationId()
             val uncommittedRefs = actualClient.allocate(runId, uncommittedId, 30, validUntil)
-            val bitsBeforeUncommittedRetire = decodePoaListBits(getPoaList(runId, 1), uri)
+            val beforeUncommittedRetire = getPoaList(runId, 1)
+            val bitsBeforeUncommittedRetire = decodePoaListBits(beforeUncommittedRetire, uri)
             check(uncommittedRefs.all { bitsBeforeUncommittedRetire[it.index] == 0 })
             val uncommittedEvidence = actualClient.retire(RetirementCommand(runId, 99L, uncommittedRefs))
             check(!highS(uncommittedEvidence.signature.bytes()))
+            check(getPoaList(runId, 1).body().contentEquals(beforeUncommittedRetire.body()))
+            clock.advanceSeconds(1)
             val bitsAfterUncommittedRetire = decodePoaListBits(getPoaList(runId, 1), uri)
             check(uncommittedRefs.all { bitsAfterUncommittedRetire[it.index] == 1 }) {
                 "retiring an allocated-but-uncommitted reservation must invalidate all 30 status slots"
@@ -740,7 +743,7 @@ internal fun poaLifecycleHttpProof(
                         walletRetireBody, slowServer.port())
                 }.exceptionOrNull()
                 val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                check(failure is java.io.IOException && elapsed in 4_800..5_200) {
+                check(failure is java.io.IOException && elapsed in 5_000..5_100) {
                     "Slow retirement DB work must abort promptly, elapsed=${elapsed}ms, outcome=$failure"
                 }
             } finally {
@@ -799,6 +802,50 @@ internal fun poaLifecycleHttpProof(
                 check(late.statusCode() == 410)
             } finally {
                 boundaryServer.disposeNow()
+            }
+            clock.advanceMillis(Duration.between(clock.instant(), validUntil.minusSeconds(10)).toMillis())
+            fun prepareShortAssociation(expiresAt: Instant): Pair<String, ObjectNode> {
+                val associationId = newAssociationId()
+                val allocated = post("allocate", JSON.createObjectNode().put("run_id", runId).put("association_id", associationId)
+                    .put("count", 30).put("valid_until", expiresAt.epochSecond))["references"]
+                val node = association.deepCopy().put("association_id", associationId).put("created_at", clock.instant().epochSecond)
+                    .put("expires_at", expiresAt.epochSecond).set("proof_of_age_status_references", allocated)
+                val command = JSON.createObjectNode().set("association", node)
+                val prepared = post("associations/prepare", command)["retirement_authorization_receipt"].asString()
+                return associationId to command.put("retirement_authorization_receipt", prepared)
+            }
+            val (expiredId, expiredCommit) = prepareShortAssociation(validUntil.minusSeconds(5))
+            requireEvidence(post("associations/commit", expiredCommit), "commit_digest")
+            clock.advanceSeconds(6)
+            val expiredRefs = expiredCommit["association"]["proof_of_age_status_references"]
+            requireEvidence(post("retire", JSON.createObjectNode().put("run_id", runId).put("generation_id", 100)
+                .set("references", expiredRefs)), "command_digest")
+            check(repository.poaInvalidCount(expiredId) == 30L)
+
+            val (lockedId, lockedCommit) = prepareShortAssociation(validUntil.minusSeconds(1))
+            val connection = reactor.core.publisher.Mono.from(database.connectionFactory.create()).block()!!
+            try {
+                Mono.from(connection.beginTransaction()).block()
+                reactor.core.publisher.Flux.from(connection.createStatement(
+                    "SELECT association_id FROM poa_lifecycle_reservation WHERE association_id=$1 FOR UPDATE",
+                ).bind(0, lockedId).execute()).flatMap { result -> result.map { row, _ -> row.get(0)!! } }.single().block()
+                val trying = java.util.concurrent.CompletableFuture.supplyAsync { send("associations/commit", lockedCommit) }
+                val timeout = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+                while (database.sql(
+                        """SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock'
+                           AND query LIKE '%poa_lifecycle_reservation%FOR UPDATE%') AS waiting""",
+                    ).map { row, _ -> row.get("waiting", Boolean::class.javaObjectType)!! }.one().block() != true
+                ) {
+                    check(System.nanoTime() < timeout) { "Association commit did not reach its locked reservation" }
+                    Thread.sleep(10)
+                }
+                clock.advanceSeconds(70)
+                Mono.from(connection.commitTransaction()).block()
+                val rejected = trying.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                check(rejected.statusCode() == 503 && JSON.readTree(rejected.body())["error"].asString() == "TEARDOWN_SEALED")
+                check(repository.loadAssociation(lockedId) == null && repository.outboxCount(lockedId, "ASSOCIATION_REGISTERED") == 0L)
+            } finally {
+                Mono.from(connection.close()).block()
             }
             println("PROOF R15+R16-poa-http drain_barrier_120s=enforced null_committed_receipt=401 pending_binding_durable=true cover_overrun_5100ms=aborted max_age_resampled=true")
         }

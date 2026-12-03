@@ -292,6 +292,32 @@ class ProximityTransportTest {
     }
 
     @Test
+    fun verifierQrAdmissionRejectsOriginInfoAndNonBleRetrievalMethods() {
+        val wallet = WalletOwnedMdocEngagement.start()
+        val uuid = UUID.fromString(wallet.bleServiceUuid)
+        val uuidBytes = ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+        val ble = CborEncoding.array(CborEncoding.integer(2), CborEncoding.integer(1), CborEncoding.map(
+            CborEncoding.integer(0) to byteArrayOf(0xf5.toByte()), CborEncoding.integer(10) to CborEncoding.bytes(uuidBytes),
+        ))
+        val nfc = CborEncoding.array(CborEncoding.integer(1), CborEncoding.integer(1), CborEncoding.map())
+        fun engagement(methods: List<ByteArray>, vararg extra: Pair<ByteArray, ByteArray>) = CborEncoding.map(
+            CborEncoding.integer(0) to CborEncoding.text("1.0"),
+            CborEncoding.integer(1) to CborEncoding.array(CborEncoding.integer(1), wallet.eDeviceKeyBytes),
+            CborEncoding.integer(2) to CborEncoding.array(*methods.toTypedArray()),
+            *extra,
+        )
+        for (cbor in listOf(
+            engagement(listOf(ble), CborEncoding.integer(3) to CborEncoding.array()),
+            engagement(listOf(ble), CborEncoding.integer(4) to CborEncoding.nullValue()),
+            engagement(listOf(ble, nfc)), engagement(listOf(nfc, ble)), engagement(listOf(nfc)),
+        )) {
+            val qr = "mdoc:" + Base64.getUrlEncoder().withoutPadding().encodeToString(cbor)
+            assertThrows(IllegalArgumentException::class.java) { VerifierMdocQrParser.parse(qr) }
+        }
+        assertEquals(uuid, Iso18013BleCentralFramer.extractBleServiceUuid(engagement(listOf(ble))))
+    }
+
+    @Test
     fun activeSessionDeadlineAndFailedSendClearTheHandover() = kotlinx.coroutines.runBlocking {
         val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest, sessionDeadlineMillis = 250)
         val wallet = WalletOwnedMdocEngagement.start()

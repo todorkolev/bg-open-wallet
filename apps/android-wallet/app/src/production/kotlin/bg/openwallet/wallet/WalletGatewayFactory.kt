@@ -100,6 +100,7 @@ internal class WalletGatewayFactory(
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
             pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),
+            pidSigningHistory = bg.openwallet.wallet.net.PidSigningHistory.fromRelease(BuildConfig.PID_SIGNING_HISTORY),
             credentialVault = (scope ?: configuration { keyScope(settings) })?.let {
                 credentialHooks.vault(credentialStorage(it), settings.bases[LiveService.PID].orEmpty())
             },

@@ -48,7 +48,12 @@ final class PinnedWalletTransport: NSObject, URLSessionTaskDelegate, WalletHTTPT
             guard body.count < limit else { throw LiveWalletError.unexpectedResponse }
             body.append(byte)
         }
-        return WalletHTTPResponse(status: http.statusCode, contentType: http.value(forHTTPHeaderField: "Content-Type"), body: body)
+        var headers: [String: String] = [:]
+        if let transaction = http.value(forHTTPHeaderField: "BGOW-Issuance-Transaction-Id") {
+            headers["BGOW-Issuance-Transaction-Id"] = transaction
+        }
+        return WalletHTTPResponse(status: http.statusCode, contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                                  body: body, headers: headers)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

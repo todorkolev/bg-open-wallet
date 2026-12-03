@@ -90,20 +90,19 @@ internal class PoaStatusListService(
     private val plannedTeardown: Instant?,
     private val poaSigner: ProjectionSigner,
     private val authority: TrustProjectionAuthority,
-    private val objectStore: PublishedObjectStore,
     private val database: DatabaseClient,
     private val seal: PrivateOperationSeal,
 ) {
     private val publisher = StatusListPublisher(profileId, runId, issuer, listOf(poaSigner), authority, seal)
-    private data class CachedList(val packedSha256: String, val published: PublishedStatusList)
-    private val cache = HashMap<String, CachedList>()
+    private val coordinator = RunPublicationHead(profileId, runId, database)
 
-    fun publish(uri: String, at: Instant): PublishedStatusList? {
-        val list = loadList(uri) ?: return null
-        return signAndStore(list, uri, at)
+    fun publish(uri: String, at: Instant): PublishedStatusList? = publisher.withOpenPublication {
+        coordinator.withLock { loadList(uri)?.let { signAndStore(it, uri, at) } }
     }
 
-    fun publishAll(at: Instant): List<PublishedStatusList> = sources().map { signAndStore(it.list, it.uri, at) }
+    fun publishAll(at: Instant): List<PublishedStatusList> = publisher.withOpenPublication {
+        coordinator.withLock { sources().map { signAndStore(it.list, it.uri, at) } }
+    }
 
     internal fun sources(): List<StatusListSource> {
         val uris = database.sql(
@@ -154,24 +153,27 @@ internal class PoaStatusListService(
         return StatusList.restorePoa(listId, states, values, assignedCount, allocationFrozen)
     }
 
-    @Synchronized
     private fun signAndStore(list: StatusList, uri: String, at: Instant): PublishedStatusList {
+        val transaction = coordinator.databaseClient
+        val objects = R2dbcPublishedObjectStore(transaction)
+        val heads = StatusListPublicationHeads(profileId, runId, transaction, objects)
+        val head = heads.load(list.type, uri)
         val packedDigest = sha256Hex(list.packed())
-        val cached = cache[uri]
-        if (cached != null && cached.packedSha256 == packedDigest &&
-            !at.isBefore(cached.published.issuedAt) &&
-            at.isBefore(cached.published.expiresAt) &&
-            at.isBefore(Instant.ofEpochSecond(cached.published.issuedAt.epochSecond).plusSeconds(STATUS_TTL_SECONDS))
-        ) {
-            return cached.published
+        if (head != null) {
+            val issuedAt = head.published.issuedAt
+            if (at.isBefore(issuedAt)) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+            if (at.isBefore(head.published.expiresAt) &&
+                (at.epochSecond == issuedAt.epochSecond ||
+                    (head.packedSha256 == packedDigest && at.isBefore(issuedAt.plusSeconds(STATUS_TTL_SECONDS))))
+            ) return head.published
         }
         val baseExpiry = at.plusSeconds(STATUS_EXPIRY_SECONDS)
         val expiry = plannedTeardown?.let { minOf(baseExpiry, it) } ?: baseExpiry
         if (!expiry.isAfter(at)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
         val published = publisher.publish(list, uri, at, epoch = null, expiry = expiry)
         val digest = sha256Hex(published.compact.bytes())
-        objectStore.putIfAbsent(digest, published.compact)
-        cache[uri] = CachedList(packedDigest, published)
+        if (!objects.putIfAbsent(digest, published.compact)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        heads.advance(published, packedDigest, digest)
         return published
     }
 }
@@ -208,7 +210,7 @@ internal class PoaPublicHttp(
     private val listService: PoaStatusListService? = inputs.poaLifecycleSigner?.let { signer ->
         PoaStatusListService(
             inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
-            signer, inputs.authority, inputs.objectStore, database, seal,
+            signer, inputs.authority, database, seal,
         )
     }
 
@@ -322,10 +324,14 @@ internal class PoaPublicHttp(
                         .bodyValue(paddedResponse)
                 }.onErrorResume(::mapRetirementError)
                 outcome.flatMap { response -> releasePadded(request, Mono.just(response), bodyCompleted) }
+                    .onErrorResume(CoverTransportFailure::class.java) {
+                        releasePadded(request, Mono.defer { abortCoverExchange(request) }, bodyCompleted)
+                    }
             }
             .onErrorResume { failure ->
-                if (failure is CoverTransportFailure) abortCoverExchange(request)
-                else releasePadded(request, mapRetirementError(failure), routeStarted)
+                releasePadded(request, mapRetirementError(failure).onErrorResume(CoverTransportFailure::class.java) {
+                    abortCoverExchange(request)
+                }, routeStarted)
             }
     }
 

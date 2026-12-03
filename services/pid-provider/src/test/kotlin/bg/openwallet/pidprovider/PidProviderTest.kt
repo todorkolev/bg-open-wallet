@@ -569,7 +569,9 @@ private class Fixture(
             runId, issuanceId, parEndpoint, wia, wiaPop(wiaKey, parEndpoint), jwk(ordinary).thumbprint(),
             jwk(poa).thumbprint(), poaParProof,
             canonicalScopes(), codeChallenge = oracleSha256B64(verifier), stateValue = state,
-        ))
+        )) { response ->
+            check(response.statusCode() == 201 && response.headers().firstValue("Cache-Control").orElse(null) == "no-store")
+        }
         predecessors[par.issuanceId] = predecessor
         reissuanceKinds[par.issuanceId] = reissuanceKind
         lostStatusCommits[par.issuanceId] = lostStatusCommit
@@ -582,6 +584,7 @@ private class Fixture(
         val tokenEndpoint = service.oauthEndpoint(runId, "token")
         val token = http.token(TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
             dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = poaDpop(poa, ordinary, tokenEndpoint)))
+        check(token.issuanceId == par.issuanceId)
         return Flow(par.issuanceId, wia, wiaKey, ordinary, poa, token)
     }
 
@@ -3883,6 +3886,22 @@ private fun testPoaReleaseTimingAndExactHeaders() {
         check(ORACLE_JSON.readTree(oracleUnpad(response, BaselineOracle.poaRefreshResponseBytes))["token_type"].asString() == "DPoP")
     }
 
+    val slowRefresh = Fixture()
+    val slowPrepared = preparePoaRefresh(slowRefresh)
+    slowRefresh.onStatusRead = { Thread.sleep(6_000) }
+    val slowRefreshHttp = HttpContractHarness(slowRefresh.restartedService(canonicalDelay))
+    val slowRefreshMillis = timed {
+        expectRefreshOAuthError(400, "invalid_grant") {
+            slowRefreshHttp.poaRefresh(slowPrepared.command, slowPrepared.exactPaddedBody)
+        }
+    }
+
+    val slowGrant = Fixture()
+    val (slowCommand, _) = poaGrantRequest(slowGrant, activePoaEpoch(slowGrant))
+    slowGrant.onStatusRead = { Thread.sleep(6_000) }
+    val slowGrantHttp = HttpContractHarness(slowGrant.restartedService(canonicalDelay))
+    val slowGrantMillis = timed { expectReason(FailureReason.AMBIGUOUS_FAILURE) { slowGrantHttp.poaGrant(slowCommand) } }
+
     val granted = Fixture()
     val grantedEpoch = activePoaEpoch(granted)
     val (grantedCommand, _) = poaGrantRequest(granted, grantedEpoch)
@@ -3968,7 +3987,8 @@ private fun testPoaReleaseTimingAndExactHeaders() {
     val refusedMillis = timed { timedRefusalHttp.poaGrant(refusedCommand) }
 
     val timings = linkedMapOf("successful_refresh" to refreshMillis, "true_grant" to grantedMillis,
-        "no_grant" to refusedMillis, "protocol_error" to invalidMillis)
+        "no_grant" to refusedMillis, "protocol_error" to invalidMillis,
+        "slow_refresh" to slowRefreshMillis, "slow_grant" to slowGrantMillis)
     val releaseWindow = BaselineOracle.poaReleaseMinimumMillis..BaselineOracle.poaReleaseMaximumMillis
     check((timings.values + frameworkRejections.values).all { it in releaseWindow }) {
         "CTR-002 release profile diverged: responses=$timings framework=$frameworkRejections"

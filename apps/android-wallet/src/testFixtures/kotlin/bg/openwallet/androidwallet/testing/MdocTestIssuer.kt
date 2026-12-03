@@ -264,6 +264,18 @@ object MdocTestIssuer {
         CborEncoding.integer(-3) to CborEncoding.bytes(TestX509.fixed32(pub.w.affineY)),
     )
 
+    fun pidElements(): List<Pair<String, ByteArray>> = listOf(
+        "family_name" to CborEncoding.text("Petrova"),
+        "given_name" to CborEncoding.text("Elena"),
+        "birth_date" to (byteArrayOf(0xd9.toByte(), 0x03, 0xec.toByte()) + CborEncoding.text("2000-01-01")),
+        "place_of_birth" to CborEncoding.map(CborEncoding.text("country") to CborEncoding.text("BG")),
+        "nationality" to CborEncoding.array(CborEncoding.text("BG")),
+        "issuing_authority" to CborEncoding.text("Synthetic issuer"),
+        "issuing_country" to CborEncoding.text("BG"),
+        "portrait" to CborEncoding.bytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())),
+        "personal_administrative_number" to CborEncoding.text("SYN-1234"),
+    )
+
     fun issuerSigned(
         pki: MdocTestPki,
         docType: String,
@@ -274,13 +286,14 @@ object MdocTestIssuer {
         validUntil: Instant,
         status: Pair<Long, String>? = null,
         corruptDigestOf: String? = null,
+        saltBytes: Int = if (docType == "eu.europa.ec.eudi.pid.1") 32 else 16,
     ): ByteArray {
         val items = elements.mapIndexed { index, (name, value) ->
             tag24(
                 CborEncoding.bytes(
                     CborEncoding.map(
                         CborEncoding.text("digestID") to CborEncoding.integer(index.toLong()),
-                        CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (31 * index + it).toByte() }),
+                        CborEncoding.text("random") to CborEncoding.bytes(ByteArray(saltBytes) { (31 * index + it).toByte() }),
                         CborEncoding.text("elementIdentifier") to CborEncoding.text(name),
                         CborEncoding.text("elementValue") to value,
                     ),

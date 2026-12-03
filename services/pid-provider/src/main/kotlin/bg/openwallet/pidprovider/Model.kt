@@ -109,6 +109,7 @@ data class TokenResult(
     /** B-C2: the granted extended scope; null for the canonical PID pair token. */
     val scope: String? = null,
     val expiresInSeconds: Long = 900,
+    val issuanceId: String? = null,
 )
 data class ActivationResult(val receipt: String, val activatedAt: Instant, val expiresAt: Instant, val idempotent: Boolean)
 

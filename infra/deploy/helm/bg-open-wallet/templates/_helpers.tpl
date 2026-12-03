@@ -227,10 +227,16 @@ Deployment name for a specific BGOW microservice.
 {{- end -}}
 
 {{- define "bg-open-wallet.rpRegistryCompanionPaths" -}}
-{{- $files := deepCopy .configured -}}
+{{- $files := dict -}}
 {{- $companions := list -}}
 {{- $stateFiles := list -}}
 {{- range $path, $env := .configured -}}
+{{- range $existing, $owner := $files -}}
+{{- if eq (include "bg-open-wallet.pathsOverlap" (dict "a" $path "b" $existing)) "true" -}}
+{{- fail (printf "Service rp-registry persistent path %q for %s overlaps %q for %s" $path $env $existing $owner) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $files $path $env -}}
 {{- if eq $env "BGOW_RPREG_REGISTRY_STATE_PATH" -}}
 {{- $journal := printf "%s.commit-intent" $path -}}
 {{- $companions = append $companions (dict "path" $journal "owner" $env) -}}

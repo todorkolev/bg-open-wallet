@@ -41,8 +41,9 @@ import tempfile
 import unicodedata
 import unittest
 from collections import Counter
-from decimal import Decimal, DecimalException
+from decimal import Decimal, DecimalException, localcontext
 from fnmatch import fnmatchcase
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Callable
 
@@ -657,12 +658,16 @@ def _hcl_constant_number(
     if re.fullmatch(rf"-?{HCL_NUMBER}", code):
         return Decimal(code)
     string = hcl_static_string(code)
-    if string is not None and CTY_NUMERIC_STRING.fullmatch(string):
-        return Decimal(string)
+    if string is not None:
+        if CTY_NUMERIC_STRING.fullmatch(string):
+            return Decimal(string)
+        raise ValueError("string is not convertible to number")
+    if _hcl_scalar_kind(code) in {"bool", "null", "collection", "object"}:
+        raise ValueError("argument is not convertible to number")
 
     # Skip complete operands so signs in scientific notation and hyphens in
     # local identifiers aren't mistaken for arithmetic operators.
-    operand = re.compile(rf'local\.{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"')
+    operand = re.compile(rf'(?:local|var)\.{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"|(?:true|false|null)\b')
     additive = multiplicative = None
     expect_operand = True
     i = 0
@@ -675,7 +680,7 @@ def _hcl_constant_number(
             if ch == "-":
                 i += 1
                 continue
-            if ch == "(" and i in pairs:
+            if ch in "([{" and i in pairs:
                 i = pairs[i] + 1
             elif match := operand.match(code, i):
                 i = match.end()
@@ -721,6 +726,15 @@ def _range_analysis(
       zero step, wrong-sign step, or >1024 elements) regardless of whether each.key or each.value is used.
     - element_kind is 'count' when all generated numbers are non-negative integers, 'invalid' otherwise.
     """
+    # Allow cancellation at the precision of cty's 512-bit numbers.
+    with localcontext(prec=200):
+        return _range_analysis_at_precision(arg_str, local_values, variable_types, seen)
+
+
+def _range_analysis_at_precision(
+    arg_str: str, local_values: dict[str, str] | None, variable_types: dict[str, str] | None,
+    seen: set[str] | None,
+) -> tuple[str | None, str | None]:
     args = hcl_tuple(f"[{arg_str}]")
     if args is None or not args or len(args) > 3:
         return ("invalid", "invalid range(...) call: requires 1 to 3 arguments")
@@ -1436,21 +1450,35 @@ def _hcl_action_set(expr: str) -> set[str] | None:
     return actions
 
 
+def _iam_policy_statements(body: str) -> list[dict[str, str]]:
+    attrs = dict(hcl_attributes(body))
+    match = re.fullmatch(r"jsonencode\s*\((.*)\)", attrs.get("policy", "").strip(), re.DOTALL)
+    if not match:
+        return []
+    policy_obj = hcl_object(match[1]) or {}
+    statements = [hcl_object(stmt) for stmt in hcl_tuple(policy_obj.get("Statement", "")) or []]
+    return [stmt for stmt in statements if stmt is not None] if all(statements) else []
+
+
+def _kms_grant_is_scoped(actions: set[str], condition: dict[str, str]) -> bool:
+    if not any(fnmatchcase("kms:creategrant", action.lower()) for action in actions):
+        return True
+    bool_condition = hcl_object(condition.get("Bool", ""), arbitrary_keys=True) or {}
+    return compact_hcl(bool_condition.get("kms:GrantIsForAWSResource", "")) in {'"true"', "true"}
+
+
 def node_ebs_kms_policy_valid(kms_body: str) -> bool:
     role = 'arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling'
     if f'AWS="{role}"' in compact_hcl(kms_body):
         return False
-    attrs = dict(hcl_attributes(kms_body))
-    policy_expr = attrs.get("policy", "").strip()
-    match = re.match(r"jsonencode\s*\((.*)\)$", policy_expr, re.DOTALL)
-    if not match:
-        return False
-    policy_obj = hcl_object(match.group(1).strip())
-    if not policy_obj or "Statement" not in policy_obj:
-        return False
-    statements_raw = hcl_tuple(policy_obj["Statement"])
-    if not statements_raw:
-        return False
+    # This account principal enables IAM delegation. Permit its exact reviewed statement once.
+    root_delegation = {
+        "Sid": '"EnableRootAccountPermissions"',
+        "Effect": '"Allow"',
+        "Principal": '{AWS="arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"}',
+        "Action": '"kms:*"',
+        "Resource": '"*"',
+    }
     required_key_use_actions = {
         "kms:Encrypt",
         "kms:Decrypt",
@@ -1458,30 +1486,23 @@ def node_ebs_kms_policy_valid(kms_body: str) -> bool:
         "kms:GenerateDataKey*",
         "kms:DescribeKey",
     }
-    has_key_use = False
-    has_create_grant = False
-    for stmt_expr in statements_raw:
-        stmt = hcl_object(stmt_expr)
-        if not stmt:
-            return False
+    has_key_use = has_create_grant = has_root_delegation = False
+    for stmt in _iam_policy_statements(kms_body):
+        principal = compact_hcl(stmt.get("Principal", ""))
+        if ':root"' in principal or principal == '{AWS=data.aws_caller_identity.current.account_id}':
+            if has_root_delegation or {key: compact_hcl(value) for key, value in stmt.items()} != root_delegation:
+                return False
+            has_root_delegation = True
+            continue
         effect = hcl_static_string(stmt.get("Effect", ""))
         if effect == "Deny":
             continue
         if effect != "Allow":
             return False
-        principal = compact_hcl(stmt.get("Principal", ""))
-        if principal == '{AWS="arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"}':
-            # Account-root delegation is separate from direct grants to the Auto Scaling role.
-            continue
         actions = _hcl_action_set(stmt.get("Action", ""))
-        if not actions:
-            return False
         cond = hcl_object(stmt.get("Condition", "")) or {}
-        create_grant = any(fnmatchcase("kms:creategrant", action.lower()) for action in actions)
-        if create_grant:
-            bool_cond = hcl_object(cond.get("Bool", ""), arbitrary_keys=True) or {}
-            if compact_hcl(bool_cond.get("kms:GrantIsForAWSResource", "")) not in {'"true"', "true"}:
-                return False
+        if not actions or "NotAction" in stmt or not _kms_grant_is_scoped(actions, cond):
+            return False
         arn_eq = hcl_object(cond.get("ArnEquals", ""), arbitrary_keys=True) or {}
         if (
             principal == '"*"'
@@ -1490,7 +1511,24 @@ def node_ebs_kms_policy_valid(kms_body: str) -> bool:
         ):
             has_key_use |= required_key_use_actions <= actions
             has_create_grant |= "kms:CreateGrant" in actions
-    return has_key_use and has_create_grant
+    return has_root_delegation and has_key_use and has_create_grant
+
+
+def _iam_kms_grants_valid(body: str, *, required_key: str | None = None) -> bool:
+    statements = _iam_policy_statements(body)
+    if not statements:
+        return False
+    has_required_grant = required_key is None
+    for stmt in statements:
+        effect = hcl_static_string(stmt.get("Effect", ""))
+        if effect == "Deny":
+            continue
+        actions = _hcl_action_set(stmt.get("Action", ""))
+        condition = hcl_object(stmt.get("Condition", "")) or {}
+        if effect != "Allow" or not actions or "NotAction" in stmt or not _kms_grant_is_scoped(actions, condition):
+            return False
+        has_required_grant |= "kms:CreateGrant" in actions and stmt.get("Resource") == required_key
+    return has_required_grant
 
 
 def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
@@ -1552,7 +1590,24 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
             "terraform: interface endpoints must apply the exact scoped service permissions")
     kms_body = named_block(kubernetes, "resource", "aws_kms_key", "node_ebs")
     require(node_ebs_kms_policy_valid(kms_body),
-            "terraform: node EBS KMS policy must grant the Auto Scaling role key use and kms:CreateGrant (with kms:GrantIsForAWSResource=true) via ArnEquals without requiring a pre-existing principal")
+            "terraform: node EBS KMS policy must preserve the reviewed account delegation and grant the Auto Scaling role key use and kms:CreateGrant (with kms:GrantIsForAWSResource=true) via ArnEquals")
+    csi_kms = named_block(kubernetes, "resource", "aws_iam_role_policy", "ebs_csi_kms")
+    require(dict(hcl_attributes(csi_kms)).get("role") == "aws_iam_role.ebs_csi.id"
+            and _iam_kms_grants_valid(csi_kms, required_key="aws_kms_key.pv_ebs.arn"),
+            "terraform: EBS CSI role must allow kms:CreateGrant on the PV key with kms:GrantIsForAWSResource=true")
+    for path, source in files.items():
+        for kind, labels, body in hcl_blocks(*blank_hcl(source)):
+            if kind != "resource" or len(labels) != 2:
+                continue
+            resource_type, resource_name = labels
+            if resource_type in {"aws_iam_role_policy", "aws_iam_policy"} and body != csi_kms:
+                require(_iam_kms_grants_valid(body),
+                        f"terraform: {path.name} {resource_name} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+            if resource_type == "aws_iam_role":
+                for block, _, inline in hcl_blocks(*blank_hcl(body)):
+                    if block == "inline_policy":
+                        require(_iam_kms_grants_valid(inline),
+                                f"terraform: {path.name} {resource_name} inline policy must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
     config = hcl_blocks(*blank_hcl(named_block(blocks("versions.tf"), "terraform")))
     require(any(kind == "backend" and labels == ["s3"] and not body.strip() for kind, labels, body in config),
             "terraform: require a partial S3 backend")
@@ -2747,22 +2802,21 @@ def is_internal_cidr(cidr: str) -> bool:
     return net.prefixlen > 0 and (net.is_private or net.is_loopback or net.is_link_local)
 
 
-def is_internal_ip_block(block: dict) -> bool:
-    """Return True iff every effective subnet of ipBlock (cidr minus all excepts) is internal."""
+def _effective_ip_block_networks(block: dict) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network] | None:
     if not isinstance(block, dict):
-        return False
+        return None
     try:
         net = ipaddress.ip_network(str(block.get("cidr", "")), strict=False)
     except ValueError:
-        return False
+        return None
     remaining = [net]
     for exc_cidr in block.get("except") or []:
         try:
             exc = ipaddress.ip_network(str(exc_cidr), strict=False)
         except ValueError:
-            return False
+            return None
         if exc.version != net.version:
-            return False
+            return None
         updated = []
         for sub in remaining:
             if sub.subnet_of(exc):
@@ -2772,7 +2826,13 @@ def is_internal_ip_block(block: dict) -> bool:
             else:
                 updated.append(sub)
         remaining = updated
-    return all(is_internal_cidr(str(sub)) for sub in remaining)
+    return remaining
+
+
+def is_internal_ip_block(block: dict) -> bool:
+    """Return True iff every effective subnet of ipBlock (cidr minus all excepts) is internal."""
+    remaining = _effective_ip_block_networks(block)
+    return remaining is not None and all(is_internal_cidr(str(sub)) for sub in remaining)
 
 
 def pod_selectors_overlap(selector_a: dict | None, selector_b: dict | None) -> bool:
@@ -2993,34 +3053,33 @@ def _cidrs(rule: dict, key: str) -> set[str]:
     return {str(peer["ipBlock"]["cidr"]) for peer in _peers(rule, key) if "ipBlock" in peer}
 
 
-def _rule_covers_cidr(rule: dict, key: str, target_cidr: str) -> bool:
-    """Return True iff any ipBlock peer in ``rule[key]`` covers ``target_cidr`` without excluding it."""
+def _peers_cover_cidr(peers: list[dict], target_cidr: str) -> bool:
+    """Check that the union of effective ipBlock networks covers the entire target CIDR."""
     try:
-        target = ipaddress.IPv4Network(target_cidr, strict=False)
+        target = ipaddress.ip_network(target_cidr, strict=False)
     except ValueError:
         return False
-    for peer in _peers(rule, key):
-        if "ipBlock" not in peer:
-            continue
-        block = peer["ipBlock"] or {}
-        try:
-            net = ipaddress.IPv4Network(str(block.get("cidr", "")), strict=False)
-        except ValueError:
-            continue
-        if not target.subnet_of(net):
-            continue
-        excluded = False
-        for exc_cidr in block.get("except") or []:
-            try:
-                exc = ipaddress.IPv4Network(str(exc_cidr), strict=False)
-            except ValueError:
-                continue
-            if target.subnet_of(exc):
-                excluded = True
-                break
-        if not excluded:
-            return True
-    return False
+    effective_networks = (net for peer in peers for net in _effective_ip_block_networks(peer.get("ipBlock")) or []
+                          if net.version == target.version and net.overlaps(target))
+    return any(target.subnet_of(net) for net in ipaddress.collapse_addresses(effective_networks))
+
+
+def _rule_covers_cidr(rule: dict, key: str, target_cidr: str) -> bool:
+    return _peers_cover_cidr(_peers(rule, key), target_cidr)
+
+
+def _peer_can_target_namespace(peer: dict, policy_namespace: str, target_namespace: str) -> bool:
+    if "ipBlock" in peer:
+        return False
+    if not peer:
+        return True
+    namespace_selector = peer.get("namespaceSelector")
+    if namespace_selector is None and policy_namespace != target_namespace:
+        return False
+    return (
+        pod_selectors_overlap(namespace_selector, {"matchLabels": {"kubernetes.io/metadata.name": target_namespace}})
+        and pod_selectors_overlap(peer.get("podSelector"), None)
+    )
 
 
 def vpc_resolver(terraform_root: Path) -> set[str]:
@@ -3251,7 +3310,13 @@ def platform_policy_failures(
                         f"platform policies: EBS CSI {app} DNS egress in policy {policy_name!r} permits extra ports {sorted(rule_ports - expected_dns_ports_exact)}"
                     )
         egress = found[0]["spec"].get("egress") or []
-        if not any(("TCP", 443) in _ports(rule) and subnet_cidrs and _cidrs(rule, "to") == subnet_cidrs for rule in egress):
+        endpoint_peers = [
+            peer
+            for rule in egress if ("TCP", 443) in _ports(rule)
+            for peer in _peers(rule, "to")
+            if (peer.get("ipBlock") or {}).get("cidr") in subnet_cidrs
+        ]
+        if not subnet_cidrs or not all(_peers_cover_cidr(endpoint_peers, cidr) for cidr in subnet_cidrs):
             failures.append(f"platform policies: EBS CSI {app} has no egress to the AWS API/PrivateLink endpoints (services subnets, 443)")
         if app == "ebs-csi-controller" and not any(
             ("TCP", 80) in _ports(rule) and _cidrs(rule, "to") == {"169.254.170.23/32"} for rule in egress
@@ -3260,47 +3325,33 @@ def platform_policy_failures(
     for ns in (network_policy.get("ingressControllerNamespace"), network_policy.get("monitoringNamespace")):
         if ns and not any(namespace == ns and name != "default-deny-all" for namespace, name in policies):
             failures.append(f"platform policies: chart namespace {ns} has no platform allow policy")
-    allowed_ingress_ports = {("TCP", int(port)) for port in (network_policy.get("ingressAllowedPorts") or [])}
-    ingress_controller_labels = PLATFORM_API_POLICIES[("ingress-nginx", "ingress-nginx-controller")]
-    workload_egress_ports = {
-        port
-        for (ns, _), doc in policies.items()
-        if ns == "ingress-nginx"
-        and "Egress" in (doc["spec"].get("policyTypes") or [])
-        and selector_matches_labels(doc["spec"].get("podSelector"), ingress_controller_labels)
-        for rule in doc["spec"].get("egress") or []
-        if any(
-            peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
-            for peer in _peers(rule, "to")
-        )
-        for port in _ports(rule)
-    }
-    if not allowed_ingress_ports or workload_egress_ports != allowed_ingress_ports:
-        failures.append(
-            f"platform policies: ingress-nginx-controller egress to {NAMESPACE} permits {sorted(workload_egress_ports)}, "
-            f"expected global.networkPolicy.ingressAllowedPorts {sorted(allowed_ingress_ports)}"
-        )
-    allowed_metrics_ports = {("TCP", int(port)) for port in (network_policy.get("metricsAllowedPorts") or [])}
-    monitoring_namespace = network_policy.get("monitoringNamespace") or "monitoring"
-    prometheus_labels = PLATFORM_API_POLICIES[("monitoring", "prometheus")]
-    prometheus_workload_egress_ports = {
-        port
-        for (ns, _), doc in policies.items()
-        if ns == monitoring_namespace
-        and "Egress" in (doc["spec"].get("policyTypes") or [])
-        and selector_matches_labels(doc["spec"].get("podSelector"), prometheus_labels)
-        for rule in doc["spec"].get("egress") or []
-        if any(
-            peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
-            for peer in _peers(rule, "to")
-        )
-        for port in _ports(rule)
-    }
-    if not allowed_metrics_ports or prometheus_workload_egress_ports != allowed_metrics_ports:
-        failures.append(
-            f"platform policies: prometheus egress to {NAMESPACE} permits {sorted(prometheus_workload_egress_ports)}, "
-            f"expected global.networkPolicy.metricsAllowedPorts {sorted(allowed_metrics_ports)}"
-        )
+    namespace_peer = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
+    for source_namespace, source_name, labels, setting in (
+        ("ingress-nginx", "ingress-nginx-controller", PLATFORM_API_POLICIES[("ingress-nginx", "ingress-nginx-controller")],
+         "ingressAllowedPorts"),
+        (network_policy.get("monitoringNamespace") or "monitoring", "prometheus",
+         PLATFORM_API_POLICIES[("monitoring", "prometheus")], "metricsAllowedPorts"),
+    ):
+        allowed_ports = {("TCP", int(port)) for port in network_policy.get(setting) or []}
+        namespace_wide_ports = set()
+        all_workload_ports = set()
+        for (ns, _), doc in policies.items():
+            spec = doc["spec"]
+            if (ns != source_namespace or "Egress" not in (spec.get("policyTypes") or [])
+                    or not selector_matches_labels(spec.get("podSelector"), labels)):
+                continue
+            for rule in spec.get("egress") or []:
+                peers = _peers(rule, "to")
+                if namespace_peer in peers:
+                    namespace_wide_ports.update(_ports(rule))
+                if any(_peer_can_target_namespace(peer, ns, NAMESPACE) for peer in peers):
+                    all_workload_ports.update(_ports(rule))
+        if not allowed_ports or namespace_wide_ports != allowed_ports or all_workload_ports != allowed_ports:
+            failures.append(
+                f"platform policies: {source_name} egress to {NAMESPACE} permits {sorted(all_workload_ports)} "
+                f"(namespace-wide {sorted(namespace_wide_ports)}), "
+                f"expected global.networkPolicy.{setting} {sorted(allowed_ports)}"
+            )
     api_cidrs = control_plane | {API_CLUSTER_IP}
     for key, labels in PLATFORM_API_POLICIES.items():
         spec = policies.get(key, {}).get("spec") or {}
@@ -3522,17 +3573,19 @@ def check_platform_policies(
                         ingress_mutated_port = unlisted
     mutations.append((f"ingress-nginx widens workload port via unauthorized port {ingress_mutated_port}", ingress_endport_variant))
 
-    ingress_invalid_endport_variant = copy.deepcopy(documents)
-    for doc in ingress_invalid_endport_variant:
-        if selects(doc, "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}):
-            for rule in doc["spec"].get("egress", []):
-                if any(peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}} for peer in _peers(rule, "to")):
-                    for port_entry in rule.get("ports", []):
-                        raw_port = port_entry.get("port")
-                        if isinstance(raw_port, int) and not isinstance(raw_port, bool) and raw_port > 1:
-                            port_entry["endPort"] = raw_port - 1
-                            break
-    mutations.append(("ingress-nginx invalid endPort < port", ingress_invalid_endport_variant))
+    # Port 1 has no valid smaller port. The upward range mutation above covers that allowlist.
+    if allowed_ingress_ints - {1}:
+        ingress_invalid_endport_variant = copy.deepcopy(documents)
+        for doc in ingress_invalid_endport_variant:
+            if selects(doc, "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}):
+                for rule in doc["spec"].get("egress", []):
+                    if any(peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}} for peer in _peers(rule, "to")):
+                        for port_entry in rule.get("ports", []):
+                            raw_port = port_entry.get("port")
+                            if isinstance(raw_port, int) and not isinstance(raw_port, bool) and raw_port > 1:
+                                port_entry["endPort"] = raw_port - 1
+                                break
+        mutations.append(("ingress-nginx invalid endPort < port", ingress_invalid_endport_variant))
     coredns_endport_variant = copy.deepcopy(documents)
     for doc in coredns_endport_variant:
         if selects(doc, "kube-system", {"k8s-app": "kube-dns"}):
@@ -3916,7 +3969,11 @@ def _rp_registry_companion_paths(
         companions.extend(((f"{path}.lock", env), (posixpath.join(directory, f".{filename}.staging"), env)))
 
     reserved = dict(configured)
-    failures = []
+    failures = [
+        f"rp-registry: persistent path {path!r} for {env} overlaps {other!r} for {owner}"
+        for (path, env), (other, owner) in combinations(configured.items(), 2)
+        if _paths_overlap(path, other)
+    ]
     for path, env in companions:
         if not _path_is_strict_descendant(path, mount_path):
             failures.append(f"rp-registry: companion path {path!r} for {env} must be inside persistence.mountPath {mount_path!r}")
@@ -4547,7 +4604,10 @@ def _effective_namespace(document: dict, release_namespace: str) -> str:
 
 def _rendered_policy_selects(policy: dict, workload: dict, release_namespace: str) -> bool:
     selector = (policy.get("spec") or {}).get("podSelector")
-    template = (workload.get("spec") or {}).get("template") or {}
+    spec = workload.get("spec") or {}
+    if workload.get("kind") == "CronJob":
+        spec = (spec.get("jobTemplate") or {}).get("spec") or {}
+    template = workload if workload.get("kind") == "Pod" else spec.get("template") or {}
     labels = (template.get("metadata") or {}).get("labels") or {}
     return (
         _effective_namespace(policy, release_namespace) == _effective_namespace(workload, release_namespace)
@@ -4557,10 +4617,42 @@ def _rendered_policy_selects(policy: dict, workload: dict, release_namespace: st
     )
 
 
+def _rendered_workload_network_policy_matches(
+    policy: dict, workload: dict, component: str, namespace: str, other_workloads: list[dict],
+) -> bool:
+    if set((policy.get("spec") or {}).get("policyTypes") or []) != {"Ingress", "Egress"}:
+        return False
+    if not _rendered_policy_selects(policy, workload, namespace):
+        return False
+    selector = policy["spec"]["podSelector"]
+    component_key = "app.kubernetes.io/component"
+    selects_component = selector.get("matchLabels", {}).get(component_key) == component or any(
+        expr["key"] == component_key and expr["operator"] == "In" and set(expr["values"]) == {component}
+        for expr in selector.get("matchExpressions", [])
+    )
+    return selects_component and not any(
+        other is not workload and _rendered_policy_selects(policy, other, namespace)
+        for other in other_workloads
+    )
+
+
 def witness_security_group_policy_matches(
-    policy: dict, witness: dict, expected_group: str, release_namespace: str,
+    policy: dict, witness: dict, expected_group: str, release_namespace: str, documents: list[dict],
 ) -> bool:
     spec = policy.get("spec") or {}
+    if "serviceAccountSelector" in spec:
+        selector = spec["serviceAccountSelector"]
+        pod_spec = witness["spec"]["template"]["spec"]
+        account_name = pod_spec.get("serviceAccountName") or "default"
+        account_namespace = _effective_namespace(witness, release_namespace)
+        if not isinstance(selector, dict) or not any(
+            doc.get("kind") == "ServiceAccount"
+            and (doc.get("metadata") or {}).get("name") == account_name
+            and _effective_namespace(doc, release_namespace) == account_namespace
+            and selector_matches_labels(selector, (doc["metadata"].get("labels") or {}))
+            for doc in documents
+        ):
+            return False
     return (
         isinstance(expected_group, str)
         and re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", expected_group) is not None
@@ -4736,6 +4828,9 @@ def rendered_deployment_failures(
     }
     netpol_docs = [doc for doc in documents if doc.get("kind") == "NetworkPolicy"]
     if production:
+        pod_workloads = [doc for doc in documents if doc["kind"] in {
+            "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "Job", "CronJob", "Pod",
+        }]
         if netpol.get("enabled") is not True:
             failures.append("global.networkPolicy.enabled must be true in production")
         if netpol.get("defaultDenyAll") is not True:
@@ -4763,7 +4858,7 @@ def rendered_deployment_failures(
             expected_sg = (hsm.get("witness") or {}).get("podSecurityGroupId") or ""
             witness_sts = workload_docs.get("witness-service")
             has_valid_sgp = witness_sts is not None and witness_sts["kind"] == "StatefulSet" and any(
-                witness_security_group_policy_matches(sgp, witness_sts, expected_sg, namespace)
+                witness_security_group_policy_matches(sgp, witness_sts, expected_sg, namespace, documents)
                 for sgp in documents if sgp.get("kind") == "SecurityGroupPolicy"
             )
             if not has_valid_sgp:
@@ -4775,15 +4870,17 @@ def rendered_deployment_failures(
             continue
         if production:
             workload = workload_docs.get(name)
-            has_workload_netpol = workload is not None and any(
-                isinstance(doc.get("spec"), dict)
-                and ((doc.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/component") == name
-                and set(doc["spec"].get("policyTypes") or []) == {"Ingress", "Egress"}
-                and _rendered_policy_selects(doc, workload, namespace)
-                for doc in netpol_docs
+            component_key = "app.kubernetes.io/component"
+            workload_policies = [
+                doc for doc in netpol_docs
+                if ((doc.get("metadata") or {}).get("labels") or {}).get(component_key) == name
+            ]
+            has_workload_netpol = workload is not None and workload_policies and all(
+                _rendered_workload_network_policy_matches(doc, workload, name, namespace, pod_workloads)
+                for doc in workload_policies
             )
             if not has_workload_netpol:
-                failures.append(f"{name}: production manifests must include a workload NetworkPolicy with Ingress and Egress policyTypes")
+                failures.append(f"{name}: production manifests must include a workload NetworkPolicy with Ingress and Egress policyTypes that selects only its workload by component")
         if name not in workloads:
             failures.append(f"{name}: missing workload")
             continue
@@ -5242,7 +5339,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and 'include "bg-open-wallet.rpRegistryCompanionPaths"' in service_loop
             and all(suffix in rp_companions for suffix in (".commit-intent", ".lock", ".staging"))
             and 'include "bg-open-wallet.validatePersistentPath"' in rp_companions
-            and 'include "bg-open-wallet.pathsOverlap"' in rp_companions
+            and rp_companions.count('include "bg-open-wallet.pathsOverlap"') >= 2
             and service_loop.count('include "bg-open-wallet.validatePersistentPath"') >= 2
             and 'include "bg-open-wallet.validatePersistentPath"' in inline_env
             and 'include "bg-open-wallet.validatePersistentPath"' in extra_env
@@ -5605,6 +5702,10 @@ def check_render_guards(
         ("rp-registry duplicate normalized state paths rejected",
          mutated(["services", "rp-registry", "env", "BGOW_RPREG_AUDIT_STATE_PATH"], "/var/lib/bgow/rp-registry/./registry-state.json"),
          "must be distinct"),
+        ("rp-registry access artifacts cannot nest inside the registry state file",
+         mutated(["services", "rp-registry", "env", "BGOW_RPREG_ACCESS_ARTIFACTS_PATH"],
+                 "/var/lib/bgow/rp-registry/registry-state.json/access.json"),
+         "overlaps"),
         ("rp-registry audit cannot overwrite the commit journal",
          mutated(["services", "rp-registry", "env", "BGOW_RPREG_AUDIT_STATE_PATH"], "/var/lib/bgow/rp-registry/registry-state.json.commit-intent"),
          "companion path"),
@@ -5781,7 +5882,7 @@ def check_render_guards(
             findings.check(
                 len(groups) == 1 and witness is not None
                 and witness_security_group_policy_matches(
-                    groups[0], witness, production["global"]["hsm"]["witness"]["podSecurityGroupId"], NAMESPACE,
+                    groups[0], witness, production["global"]["hsm"]["witness"]["podSecurityGroupId"], NAMESPACE, documents,
                 ),
                 "helm template: witness StatefulSet must select exactly the pods of the dedicated SecurityGroupPolicy",
             )

@@ -886,6 +886,11 @@ private fun mutationLoadBearing() {
         "trust" to """<trust group="bg[.]openwallet" name="q[t]sp-client" regex="true"/>""",
         "trusting" to """<trusting name="eidas-q[e]s" regex="true"/>""",
         "component" to """<component name="qualified-s[i]gning" regex="true"/>""",
+        "wrapped_literal" to """<trust name="vendor-qes-provider"/>""",
+        "wrapped_regex" to """<trust name="vendor-qes-provider" regex="true"/>""",
+        "wrapped_character_class" to """<trust name="custom-q[t]sp-provider" regex="true"/>""",
+        "wrapped_group" to """<trust name="custom-q(?:t)sp-provider" regex="true"/>""",
+        "compiled_wrapped_regex" to """<trust name="vend.r-q[eE]s-prov.der" regex="true"/>""",
     )) {
         expectRedWith("AC2_DISABLED_REGEX_${tag}_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
             DisabledCapabilitiesOracle.inspectVerificationMetadata("<verification-metadata>$rule</verification-metadata>")
@@ -1068,6 +1073,22 @@ private fun mutationLoadBearing() {
             ios,
         )
     }
+    for ((label, annotation) in listOf(
+        "USE_SITE" to """@receiver:Suppress("UNUSED")""",
+        "CHAINED" to """@receiver:kotlin.Suppress("UNUSED") @Mark""",
+        "GROUPED" to """@[Suppress("UNUSED") Mark]""",
+    )) {
+        expectRedWith("AC4_ANDROID_${label}_RECEIVER_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+                mapOf("Probe.kt" to "fun $annotation List<() -> Unit>.qualifiedSigningIntent() = Unit"),
+                ios,
+            )
+        }
+    }
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+        android,
+        mapOf("Probe.swift" to "if let enabled = optionalFlag, qualifiedSigningIntent, enabled { use(enabled) }"),
+    )
     expectRedWith("AC4_ANDROID_CALLABLE_VAL_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
@@ -1091,6 +1112,10 @@ private fun mutationLoadBearing() {
         "STATIC_FUNC" to "public static func qualifiedSigningIntent() {}",
         "OVERRIDE_CLASS_FUNC" to "override class func qualifiedSigningIntent() {}",
         "STATIC_LET" to "public static let qualifiedSigningIntent: () -> Void = {}",
+        "MULTI_STATIC_LET" to "static let enabled = true, qualifiedSigningIntent: () -> Void = {}",
+        "MULTI_VAR" to ("var enabled = pair(true, false),\n" +
+            "    values: Dictionary<String, Int> = [\"a\": 1, \"b\": 2],\n" +
+            "    qualifiedSigningIntent: () -> Void = { use(1, 2) }"),
         "CLASS_VAR" to "override class var qualifiedSigningIntent: () -> Void { {} }",
         "PRIVATE_VAR" to "private lazy var qualifiedSigningIntent = {}",
     )) {
@@ -1369,6 +1394,10 @@ private fun mutationLoadBearing() {
             "DOUBLE" to """project."allprojects"""",
             "SAFE" to "rootProject?. 'subprojects'",
             "SPREAD" to "rootProject*. 'allprojects'",
+            "TRIPLE_SINGLE" to "rootProject.'''subprojects'''",
+            "TRIPLE_DOUBLE" to "rootProject.\"\"\"subprojects\"\"\"",
+            "TRIPLE_SAFE" to "rootProject?. \"\"\"subprojects\"\"\"",
+            "TRIPLE_SPREAD" to "rootProject*. '''allprojects'''",
         )) {
             Files.writeString(quotedMemberBuild, "$access\n")
             expectRedWith(

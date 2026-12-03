@@ -698,6 +698,16 @@ class WalletProviderService(
         val errorCode: String,
     )
 
+    internal fun walletAttestationReleaseAt(delay: Duration): Instant = clock.instant().plus(delay)
+
+    internal fun issuanceOpen(earliestReleaseAt: Instant? = null): Boolean =
+        clock.instant().isBefore(config.plannedTeardown) &&
+            (earliestReleaseAt == null || earliestReleaseAt.isBefore(config.plannedTeardown))
+
+    private fun requireIssuanceOpen(earliestReleaseAt: Instant?) {
+        if (!issuanceOpen(earliestReleaseAt)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+    }
+
     private fun authenticateUnitForIssuance(command: IssueCommand, now: Instant): UnitRecord {
         requireId(command.processId, "WUA_BINDING_FAILED")
         if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
@@ -715,7 +725,7 @@ class WalletProviderService(
             }
             found
         }
-        if (!now.isBefore(config.plannedTeardown)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+        requireIssuanceOpen(command.earliestResponseReleaseAt)
         if (!now.isBefore(unit.sessionExpiresAt)) throw WalletProviderException("WUA_BINDING_FAILED")
         if (unit.state != UnitState.OPERATIONAL && unit.state != UnitState.VALID) {
             throw WalletProviderException("WUA_BINDING_FAILED")
@@ -739,7 +749,16 @@ class WalletProviderService(
     fun issueWithHardwareEvidence(command: IssueCommand, evidence: HardwareKeyEvidence): IssuanceResult {
         val now = clock.instant()
         val unit = authenticateUnitForIssuance(command, now)
-        val requestedKeys = validateRequestedTargetKeys(command, unit)
+        return issueWithAuthenticatedHardwareEvidence(command, evidence, now, unit, validateRequestedTargetKeys(command, unit))
+    }
+
+    private fun issueWithAuthenticatedHardwareEvidence(
+        command: IssueCommand,
+        evidence: HardwareKeyEvidence,
+        now: Instant,
+        unit: UnitRecord,
+        requestedKeys: List<P256PublicJwk>,
+    ): IssuanceResult {
         val targetSpkis = requestedKeys.map { it.toPublicKey().encoded }
         when (evidence) {
             is HardwareKeyEvidence.AndroidKeyAttestationEvidence,
@@ -872,7 +891,7 @@ class WalletProviderService(
         val unit = authenticateUnitForIssuance(command, now)
         val requestedKeys = validateRequestedTargetKeys(command, unit)
         val evidence = verifyHttpHardwareAttestation(unit, command.processId, command.nonce, requestedKeys, hardwareAttestation, now)
-        return issueWithHardwareEvidence(command, evidence)
+        return issueWithAuthenticatedHardwareEvidence(command, evidence, now, unit, requestedKeys)
     }
 
     private fun verifyHttpHardwareAttestation(
@@ -1080,6 +1099,7 @@ class WalletProviderService(
             if (!now.isBefore(stored.result.wia.expiresAt) || !now.isBefore(stored.result.ka.expiresAt)) {
                 throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
             }
+            requireIssuanceOpen(command.earliestResponseReleaseAt)
             return stored.result
         }
         val nonce = repository.findNonceByValue(command.issuer, command.nonce)
@@ -1114,6 +1134,7 @@ class WalletProviderService(
         }
         val preparation = IssuancePreparation(
             requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
+            requireCommitOpen = { requireIssuanceOpen(command.earliestResponseReleaseAt) },
         )
         return try {
             repository.commitIssuance(preparation) { existing, reservations ->
@@ -1134,7 +1155,8 @@ class WalletProviderService(
                     existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,
                     existing?.completedKinds.orEmpty() + command.kind,
                 )
-                IssuanceCommit(process, IssuanceResult(command.processId, wia, ka))
+                val response = command.walletAttestationEndpoint?.let { WalletAttestationResponse(command.processId, wia, ka) }
+                IssuanceCommit(process, IssuanceResult(command.processId, wia, ka, response))
             }
         } catch (failure: Throwable) {
             if (replayReservation != null) {

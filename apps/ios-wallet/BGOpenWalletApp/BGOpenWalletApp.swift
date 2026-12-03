@@ -181,7 +181,10 @@ struct BGOpenWalletApp: App {
                 pidActivationReceiptKey: info("BGOWPIDActivationReceiptSPKI")
                     .flatMap { Data(base64Encoded: $0) }
                     .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) },
-                pidSdJwtTrustRoots: derRoots(infoKey: "BGOWPIDSDJWTIssuerRootsDERBase64")
+                pidSdJwtTrustRoots: derRoots(infoKey: "BGOWPIDSDJWTIssuerRootsDERBase64"),
+                pidSigningHistory: info("BGOWPIDSigningHistoryBase64")
+                    .flatMap { Data(base64Encoded: $0) }
+                    .flatMap { try? PIDSigningHistory.fromRelease($0) }
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live

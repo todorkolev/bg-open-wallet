@@ -356,6 +356,7 @@ class InMemoryWalletRepository internal constructor(
             if (existing.requestDigest != preparation.requestDigest || existing.invalidated) {
                 throw WalletProviderException("WUA_ATTESTATION_REPLAY")
             }
+            preparation.requireCommitOpen()
             return@synchronized existing.result
         }
         if (issuances.any { (leg, stored) -> leg.first == preparation.processId && stored.invalidated }) {
@@ -400,6 +401,7 @@ class InMemoryWalletRepository internal constructor(
         })
         require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
         if (failBeforeIssuanceCommit) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+        preparation.requireCommitOpen()
         lifecycleStore?.let { store ->
             store.save(store.load().registerIssued(preparation.unit.unitHandle, commit.result.wia, commit.result.ka))
         }
@@ -515,7 +517,7 @@ class InMemoryWalletRepository internal constructor(
         }
         if (matched.size != 1) throw WalletProviderException("WUA_BINDING_FAILED")
         issuances.entries.filter { it.key.first == command.issuanceId }
-            .forEach { it.setValue(it.value.copy(invalidated = true)) }
+            .forEach { it.setValue(it.value.copy(invalidated = true, result = it.value.result.copy(paddedResponse = null))) }
         cleanups[command.commandDigest] = command to compactReceipt
         CleanupCommit(compactReceipt, true)
     }
@@ -1079,6 +1081,7 @@ class JdbcWalletRepository internal constructor(
                 if (stored.requestDigest != preparation.requestDigest || stored.invalidated) {
                     throw WalletProviderException("WUA_ATTESTATION_REPLAY")
                 }
+                preparation.requireCommitOpen()
                 connection.commit()
                 return@use stored.result
             }
@@ -1124,6 +1127,7 @@ class JdbcWalletRepository internal constructor(
             lifecycleStore?.registerIssued(connection, preparation.unit.unitHandle, commit.result.wia, commit.result.ka)
             issuanceCommitHook()
             if (Thread.currentThread().isInterrupted) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+            preparation.requireCommitOpen()
             connection.commit()
             commit.result
         } catch (error: Exception) {
@@ -1346,7 +1350,7 @@ class JdbcWalletRepository internal constructor(
                     }.distinct()
                 }
             }
-            connection.prepareStatement("UPDATE wp_issuance_leg SET invalidated=true WHERE process_id=?").use {
+            connection.prepareStatement("UPDATE wp_issuance_leg SET invalidated=true,padded_response=NULL WHERE process_id=?").use {
                 it.setString(1, processId); check(it.executeUpdate() > 0)
             }
             val now = Instant.now().toString()
@@ -1400,15 +1404,16 @@ class JdbcWalletRepository internal constructor(
         val ka = result.ka
         connection.prepareStatement(
             """UPDATE wp_issuance_leg SET state='COMMITTED',ka_jwt=?,ka_digest=?,ka_issued_at=?,ka_expires_at=?,
-                ka_status_uri=?,ka_status_index=?,ka_status_expires_at=?,target_keys=?
+                ka_status_uri=?,ka_status_index=?,ka_status_expires_at=?,target_keys=?,padded_response=?
                 WHERE process_id=? AND issuance_kind=? AND request_digest=? AND state='CLAIMED'""",
         ).use { statement ->
             statement.setString(1, ka.compactJwt); statement.setString(2, ka.digest)
             statement.setString(3, ka.issuedAt.toString()); statement.setString(4, ka.expiresAt.toString())
             statement.setString(5, ka.status.uri); statement.setInt(6, ka.status.index)
             statement.setString(7, ka.status.expiresAt.toString()); statement.setString(8, encodeKeys(ka.targetKeys))
-            statement.setString(9, preparation.processId); statement.setString(10, preparation.kind.name)
-            statement.setString(11, preparation.requestDigest); check(statement.executeUpdate() == 1)
+            statement.setBytes(9, result.paddedResponse?.bytes())
+            statement.setString(10, preparation.processId); statement.setString(11, preparation.kind.name)
+            statement.setString(12, preparation.requestDigest); check(statement.executeUpdate() == 1)
         }
     }
 
@@ -1429,7 +1434,9 @@ class JdbcWalletRepository internal constructor(
                         Instant.parse(row.getString("ka_expires_at")), kaStatus, decodeKeys(row.getString("target_keys")),
                     )
                     StoredIssuance(
-                        row.getString("request_digest"), IssuanceResult(processId, process.wia, ka), row.getBoolean("invalidated"),
+                        row.getString("request_digest"),
+                        IssuanceResult(processId, process.wia, ka, row.getBytes("padded_response")?.let(::WalletAttestationResponse)),
+                        row.getBoolean("invalidated"),
                     )
                 }
             }

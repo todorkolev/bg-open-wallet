@@ -79,6 +79,8 @@ private fun lifecycle() = withPublication { f, _, store, _ ->
     val next = store.publishFixture(f.envelope(2, start.reference))
     refusal(CatalogueReason.ROLLBACK) { store.publishFixture(first) }
     refusal(CatalogueReason.SUPERSEDED) { store.read(start.reference) }
+    check(CataloguePublication.encode(store.readHistorical(start.reference)).contentEquals(CataloguePublication.encode(first)))
+    check(CataloguePublication.encode(store.readHistorical("1")).contentEquals(CataloguePublication.encode(first)))
     store.publishFixture(f.envelope(3, next.reference, state = "WITHDRAWN"))
     refusal(CatalogueReason.WITHDRAWN) { store.read() }
 }

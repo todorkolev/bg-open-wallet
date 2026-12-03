@@ -174,7 +174,7 @@ internal class HttpContractHarness(
     private val base = URI("http://127.0.0.1:$startedServerPort")
     private val client = sharedClient
 
-    fun par(command: ParCommand): ParResult {
+    fun par(command: ParCommand, verifyResponse: (HttpResponse<ByteArray>) -> Unit = {}): ParResult {
         val body = form(linkedMapOf(
             "client_id" to command.clientId, "code_challenge" to command.codeChallenge,
             "code_challenge_method" to command.codeChallengeMethod, "dpop_jkt" to command.dpopJkt,
@@ -185,6 +185,8 @@ internal class HttpContractHarness(
         val response = exchange("POST", requestTarget(URI(command.endpoint)), body,
             mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
                 "OAuth-Client-Attestation-PoP" to command.wiaPop), command.endpoint)
+        check(response.statusCode() == 201)
+        verifyResponse(response)
         val requestUri = JSON.readTree(response.body())["request_uri"].asString()
         return ParResult(service.issuanceIdForRequestUri(requestUri), requestUri)
     }
@@ -210,8 +212,11 @@ internal class HttpContractHarness(
             "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
         val body = JSON.readTree(response.body())
         check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "token_type"))
-        return TokenResult(body["access_token"].asString(), service.storeView(service.issuanceIdForToken(body["access_token"].asString())).accessTokenExpiresAt!!,
-            body["refresh_token"].asString())
+        val accessToken = body["access_token"].asString()
+        val issuanceId = response.headers().firstValue("BGOW-Issuance-Transaction-Id").orElseThrow()
+        check(issuanceId == service.issuanceIdForToken(accessToken))
+        return TokenResult(accessToken, service.storeView(issuanceId).accessTokenExpiresAt!!,
+            body["refresh_token"].asString(), issuanceId = issuanceId)
     }
 
     /** B-C2: an extended (mDL/EHIC) PAR has no proof-of-age replenishment fields. */
@@ -225,6 +230,7 @@ internal class HttpContractHarness(
         val response = exchange("POST", requestTarget(URI(command.endpoint)), body,
             mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
                 "OAuth-Client-Attestation-PoP" to command.wiaPop), command.endpoint)
+        check(response.statusCode() == 201)
         val requestUri = JSON.readTree(response.body())["request_uri"].asString()
         return ParResult(service.issuanceIdForRequestUri(requestUri), requestUri)
     }
@@ -315,7 +321,11 @@ internal class HttpContractHarness(
     fun credential(command: CredentialCommand): IssuedCredential {
         val response = credentialExchange(command, JSON.writeValueAsBytes(credentialBody(command)))
         val configuration = PidConfiguration.entries.single { it.wireId == command.configurations.single() }
-        val wireCredential = JSON.readTree(response.body())["credentials"][0]["credential"].asString()
+        val body = JSON.readTree(response.body())
+        check(body.propertyNames().toSet() == setOf("credentials") && body["credentials"].size() == 1 &&
+            body["credentials"][0].propertyNames().toSet() == setOf("credential"))
+        check(response.headers().firstValue("BGOW-Issuance-Transaction-Id").orElseThrow() == command.issuanceId)
+        val wireCredential = body["credentials"][0]["credential"].asString()
         val encoded = when (configuration) {
             PidConfiguration.MDOC -> decodeBase64UrlNoPadding(wireCredential).also {
                 check('~' !in wireCredential && '.' !in wireCredential) { "mdoc response is not base64url CBOR" }

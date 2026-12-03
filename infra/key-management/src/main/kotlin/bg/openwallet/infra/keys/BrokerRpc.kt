@@ -202,6 +202,29 @@ class RemoteKeyBrokerClient(
             writeUTF(keyId); writeUTF(keyVersionId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
         }, { OpaqueSignature(readUTF(), readBounded(), readBounded()) })
 
+    override fun finalSignSet(svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String,
+        domain: String, payloads: List<ByteArray>): List<OpaqueSignature> =
+        callFinalSet(svid, keyId, keyVersionId, purpose, domain, payloads, null)
+
+    override fun finalSignPidSet(svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String,
+        domain: String, payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate): List<OpaqueSignature> =
+        callFinalSet(svid, keyId, keyVersionId, purpose, domain, payloads, snapshot)
+
+    private fun callFinalSet(svid: WorkloadSvid, keyId: String, version: String, purpose: String, domain: String,
+        payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?): List<OpaqueSignature> {
+        require(payloads.size in 1..MAX_FINAL_STATUS_LISTS && payloads.sumOf { it.size.toLong() } <= MAX_FINAL_SET_BYTES)
+        require(snapshot == null || snapshot.validFor(payloads.size))
+        val expected = payloads.size + if (snapshot == null) 0 else 1
+        return call(svid, if (snapshot == null) 30 else 31, {
+            writeUTF(keyId); writeUTF(version); writeUTF(purpose); writeUTF(domain); writeInt(payloads.size)
+            payloads.forEach { writeBounded(it, MAX_FINAL_PAYLOAD_BYTES) }
+            snapshot?.frames()?.forEach { writeBounded(it, MAX_FINAL_PAYLOAD_BYTES) }
+        }, {
+            if (readInt() != expected) throw IOException("invalid final signature count")
+            List(expected) { OpaqueSignature(readUTF(), readBounded(128), readBounded(1_024)) }
+        })
+    }
+
     override fun retainSignedReference(svid: WorkloadSvid, compactProof: String) =
         call(svid, 23, { writeBounded(compactProof.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
 
@@ -310,7 +333,7 @@ class BrokerRpcServer(
         try {
             val response = ByteArrayOutputStream()
             val result = DataOutputStream(response)
-            when (input.readUnsignedByte()) {
+            when (val operation = input.readUnsignedByte()) {
                 1 -> {
                     val keyId = input.readUTF()
                     val purpose = input.readUTF()
@@ -526,6 +549,34 @@ class BrokerRpcServer(
                         if (tags.size !in 1..2 || tags.any { it.size != MAC_TAG_BYTES }) throw IOException("invalid MAC lookup result")
                         result.writeByte(tags.size)
                         tags.forEach(result::writeBounded)
+                    }
+                }
+                30, 31 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    val keyId = input.readUTF()
+                    val version = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    val count = input.readInt()
+                    if (count !in 1..MAX_FINAL_STATUS_LISTS) throw IOException("invalid final set length")
+                    var remaining = MAX_FINAL_SET_BYTES
+                    val payloads = List(count) {
+                        input.readBounded(minOf(remaining, MAX_FINAL_PAYLOAD_BYTES)).also { remaining -= it.size }
+                    }
+                    val signed = if (operation == 31) {
+                        var templateRemaining = MAX_FINAL_PAYLOAD_BYTES
+                        val frames = List(count + 2) {
+                            input.readBounded(templateRemaining).also { templateRemaining -= it.size }
+                        }
+                        temporal.finalSignPidSet(svid, keyId, version, purpose, domain, payloads,
+                            FinalJwsDigestTemplate(frames.first(), frames.drop(1)))
+                    } else temporal.finalSignSet(svid, keyId, version, purpose, domain, payloads)
+                    result.writeInt(signed.size)
+                    signed.forEach {
+                        result.writeUTF(it.keyVersionId)
+                        result.writeBounded(it.signature, 128)
+                        result.writeBounded(it.publicKeySpki, 1_024)
                     }
                 }
                 else -> throw IOException("unknown broker operation")

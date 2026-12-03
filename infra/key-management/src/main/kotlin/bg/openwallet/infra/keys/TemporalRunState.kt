@@ -445,7 +445,7 @@ internal class TemporalRunState(
         if (keyId != expected || !payloadDigest.matches(hex) || state.finalUsed.containsKey(keyId) ||
             state.phase != requiredPhase ||
             !atSecond(binding().horizon.expiresAt)) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
-        // A crash after this point cannot produce a second final signature.
+        // A crash after this point cannot authorize a second final operation, including a batch.
         persist(state.copy(phase = TemporalPhase.FINAL_PENDING,
             finalUsed = state.finalUsed + (keyId to payloadDigest)))
     }

@@ -73,11 +73,15 @@ internal open class TestKeyOperations : KeyOperations {
     override fun ready(): Boolean = available
 }
 
-internal fun testWalletProviderConfig(clock: java.time.Clock, pidCleanupKey: PublicKey? = null) = WalletProviderConfig(
+internal fun testWalletProviderConfig(
+    clock: java.time.Clock,
+    pidCleanupKey: PublicKey? = null,
+    plannedTeardown: java.time.Instant = clock.instant().plusSeconds(86_400),
+) = WalletProviderConfig(
     profileId = "onboarding-synthetic-v1",
     clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
     runId = "AAAAAAAAAAAAAAAAAAAAAA",
-    plannedTeardown = clock.instant().plusSeconds(86_400),
+    plannedTeardown = plannedTeardown,
     statusRootNotAfter = clock.instant().plusSeconds(61L * 86_400),
     wiaStatusUri = "https://status.bg-open-wallet.test/wia/test",
     kaStatusUri = "https://status.bg-open-wallet.test/ka/test",

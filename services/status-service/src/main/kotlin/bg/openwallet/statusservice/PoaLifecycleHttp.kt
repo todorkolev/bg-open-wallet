@@ -342,7 +342,6 @@ internal class PoaInternalLifecycle(
         presentedReceipt: String,
         retirement: ObjectNode?,
     ): Pair<String, Instant> {
-        val commitTime = inputs.clock.instant()
         val committed = transactions.execute {
             database.sql(
                 """SELECT preparation_sha256,retirement_receipt,committed_receipt,committed_at,reference_json
@@ -357,6 +356,7 @@ internal class PoaInternalLifecycle(
                     row.get("reference_json", ByteArray::class.java)!!,
                 )
             }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { row ->
+                val commitTime = requireAssociationCommitOpen()
                 if (references(JSON.readTree(row.referenceJson)["references"]) != association.poa ||
                     (row.preparationSha256 != null && row.preparationSha256 != digest)
                 ) {
@@ -376,6 +376,7 @@ internal class PoaInternalLifecycle(
                     .bind("id", association.associationId)
                     .map { existingRow, _ -> existingRow.get("created_at", Instant::class.java)!! }.one()
                     .flatMap { existingCreatedAt ->
+                        requireAssociationCommitOpen()
                         // Pre-V6 committed association whose committed_receipt/committed_at were null:
                         // backfill deterministically from the historical prepared receipt & created_at without re-signing with now.
                         val historicalCommittedAt = Instant.ofEpochSecond(existingCreatedAt.epochSecond)
@@ -389,7 +390,10 @@ internal class PoaInternalLifecycle(
                         ).bind("digest", digest).bind("prepared", expectedPrepared)
                             .bind("committed", expectedPrepared).bind("at", historicalCommittedAt)
                             .bind("id", association.associationId).fetch().rowsUpdated()
-                            .thenReturn(expectedPrepared to historicalCommittedAt)
+                            .then(Mono.fromCallable {
+                                requireAssociationCommitOpen()
+                                expectedPrepared to historicalCommittedAt
+                            })
                     }
                     .switchIfEmpty(Mono.defer {
                         Mono.fromCallable {
@@ -411,6 +415,7 @@ internal class PoaInternalLifecycle(
                                 }
                             }
                         }.subscribeOn(Schedulers.boundedElastic()).flatMap { committedReceipt ->
+                            requireAssociationCommitOpen()
                             database.sql(
                                 """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
                                    ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
@@ -440,13 +445,20 @@ internal class PoaInternalLifecycle(
                                     ).bind("digest", digest).bind("prepared", expectedPrepared)
                                         .bind("committed", committedReceipt).bind("at", commitTime)
                                         .bind("id", association.associationId).fetch().rowsUpdated(),
-                                ).thenReturn(committedReceipt to commitTime)
+                                ).then(Mono.fromCallable {
+                                    requireAssociationCommitOpen()
+                                    committedReceipt to commitTime
+                                })
                         }
                     })
             }
         }.single().block()!!
         observePoaAssociationCommit(database, association.associationId, inputs.runId, inputs.clock.instant())
         return committed
+    }
+
+    private fun requireAssociationCommitOpen(): Instant = inputs.clock.instant().also {
+        if (!it.isBefore(inputs.plannedTeardown)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
     }
 
     private companion object {

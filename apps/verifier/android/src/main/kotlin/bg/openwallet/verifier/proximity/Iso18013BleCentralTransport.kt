@@ -154,51 +154,45 @@ object Iso18013BleCentralFramer {
     fun extractBleServiceUuid(deviceEngagementCbor: ByteArray): UUID {
         require(deviceEngagementCbor.isNotEmpty()) { "DeviceEngagement CBOR must not be empty" }
         val cursor = CborSliceCursor(deviceEngagementCbor)
-        val mapEntries = cursor.readHead(5)
-        repeat(mapEntries) {
-            val key = cursor.readIntOrSkip()
-            if (key == 2) {
-                val methodsCount = cursor.readHead(4)
-                repeat(methodsCount) {
-                    val methodLen = cursor.readHead(4)
-                    require(methodLen == 3) { "DeviceRetrievalMethod must have 3 elements" }
-                    val type = cursor.readIntOrSkip()
-                    val version = cursor.readIntOrSkip()
-                    if (type == 2 && version == 1) {
-                        val optCount = cursor.readHead(5)
-                        var peripheralServerSupported: Boolean? = null
-                        var uuid: UUID? = null
-                        repeat(optCount) {
-                            val optKey = cursor.readIntOrSkip()
-                            when (optKey) {
-                                0 -> {
-                                    require(peripheralServerSupported == null) { "Duplicate BLE peripheral-server option" }
-                                    peripheralServerSupported = cursor.readBoolean()
-                                }
-                                10 -> {
-                                    require(uuid == null) { "Duplicate BLE peripheral-server UUID option" }
-                                    val uuidBytes = cursor.readBytes()
-                                    require(uuidBytes.size == 16) { "BLE service UUID must be 16 bytes" }
-                                    val bb = ByteBuffer.wrap(uuidBytes)
-                                    uuid = UUID(bb.long, bb.long)
-                                }
-                                else -> cursor.skipItem(0)
-                            }
-                        }
-                        if (peripheralServerSupported == true && uuid != null) {
-                            return uuid
-                        }
-                    } else {
-                        cursor.skipItem(0)
+        require(cursor.readHead(5) == 3) { "Unexpected QR DeviceEngagement field count" }
+        val fields = mutableSetOf<Int>()
+        var serviceUuid: UUID? = null
+        repeat(3) {
+            val key = cursor.readHead(0)
+            require(fields.add(key)) { "Duplicate DeviceEngagement field" }
+            when (key) {
+                0 -> cursor.expectVersion()
+                1 -> cursor.skipItem(0)
+                2 -> {
+                    require(cursor.readHead(4) == 1) { "QR engagement requires one BLE retrieval method" }
+                    require(cursor.readHead(4) == 3 && cursor.readHead(0) == 2 && cursor.readHead(0) == 1) {
+                        "Unsupported QR retrieval method"
                     }
+                    val optionCount = cursor.readHead(5)
+                    val options = mutableSetOf<Int>()
+                    var peripheral = false
+                    repeat(optionCount) {
+                        val option = cursor.readHead(0)
+                        require(options.add(option)) { "Duplicate BLE retrieval option" }
+                        when (option) {
+                            0 -> peripheral = cursor.readBoolean()
+                            1 -> require(!cursor.readBoolean()) { "BLE central client mode is disabled" }
+                            10 -> {
+                                val bytes = cursor.readBytes()
+                                require(bytes.size == 16) { "BLE service UUID must be 16 bytes" }
+                                val buffer = ByteBuffer.wrap(bytes)
+                                serviceUuid = UUID(buffer.long, buffer.long)
+                            }
+                            else -> throw IllegalArgumentException("Unsupported BLE retrieval option")
+                        }
+                    }
+                    require(peripheral) { "BLE peripheral server mode is required" }
                 }
-            } else {
-                cursor.skipItem(0)
+                else -> throw IllegalArgumentException("Unsupported QR DeviceEngagement field")
             }
         }
-        throw IllegalArgumentException(
-            "DeviceEngagement CBOR missing BLE Peripheral Server Mode (option 0 == true and option 10 UUID)",
-        )
+        require(cursor.position == deviceEngagementCbor.size) { "Trailing DeviceEngagement CBOR" }
+        return requireNotNull(serviceUuid) { "BLE service UUID is required" }
     }
 
     private class CborSliceCursor(private val source: ByteArray) {

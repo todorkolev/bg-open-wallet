@@ -134,6 +134,9 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     v15.validate()
     check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
+    val current = flyway("17").migrate()
+    check(current.targetSchemaVersion == "17" && current.migrationsExecuted == 2)
+
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
     val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
     check(unit.deviceKeys[secondary.handle] == secondary)
@@ -263,6 +266,9 @@ private fun testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database: Embe
         check(repairedMigrate.targetSchemaVersion == "15" && repairedMigrate.migrationsExecuted == 1)
         repositoryFlyway.validate()
         check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
+
+        val current = flywayAt(migrations, "17").migrate()
+        check(current.targetSchemaVersion == "17" && current.migrationsExecuted == 2)
 
         val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
         val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -751,7 +757,8 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     val bootstrap = bootstrap(clock)
     check(failedRepository.insertBootstrap(bootstrap))
     val token = SecureValues().sessionToken()
-    val unit = unit(bootstrap, token, clock)
+    val pop = postgresKeyPair()
+    val unit = unit(bootstrap, token, clock, DeviceKey(WalletProviderService.WIA_POP_HANDLE, pop.public.toPostgresJwk()))
     check(runCatching { failedRepository.commitActivation(bootstrap.attemptId, "a".repeat(64), unit) }.isFailure)
     check(count(database, "wp_unit") == 0L)
     check(failedRepository.findBootstrap(bootstrap.attemptId)?.disposition == BootstrapDisposition.OPEN)
@@ -786,14 +793,35 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     check(repository.findNonce(nonce.receiptId)?.consumed == false)
     check(lifecycleStore.load().statusSources[unit.unitHandle].isNullOrEmpty())
 
+    val nearTeardown = testWalletProviderConfig(clock, postgresPidWorkload.public, plannedTeardown = clock.instant().plusSeconds(6))
+    val crossingRepository = JdbcWalletRepository(
+        database.jdbcUrl, database.user, database.password,
+        issuanceCommitHook = { clock.advance(Duration.ofSeconds(6)) }, lifecycleStore = lifecycleStore,
+    )
+    val crossing = service(crossingRepository, lifecycleStore, TestKeyOperations(), clock, config = nearTeardown)
+    val acrossBoundary = runCatching { crossing.issue(command.copy(earliestResponseReleaseAt = clock.instant().plusSeconds(5))) }
+    check((acrossBoundary.exceptionOrNull() as? WalletProviderException)?.code == "WUA_ATTESTATION_EXPIRED")
+    check(count(database, "wp_issuance_leg") == 0L && count(database, "wp_status_index") == 0L)
+    check(repository.findNonce(nonce.receiptId)?.consumed == false)
+    clock.advance(Duration.ofSeconds(-6))
+
     val keys = TestKeyOperations()
     val issuingService = service(repository, lifecycleStore, keys, clock)
-    val committed = issuingService.issue(command)
+    val endpoint = "https://wallet-provider.bg-open-wallet.test/proof-of-age/v1/${nearTeardown.runId}/wallet-attestations"
+    fun canonicalCommand() = command.copy(
+        walletAttestationEndpoint = endpoint,
+        unitAuthorization = walletAttestationAuthorization(token, endpoint, command.requestDigest, pop.private, clock.instant()),
+    )
+    val committed = issuingService.issue(canonicalCommand())
+    val exactResponse = checkNotNull(committed.paddedResponse).bytes()
+    check(exactResponse.size == 65_536 && count(database, "wp_issuance_leg", "octet_length(padded_response)=65536") == 1L)
     check(count(database, "wp_issuance_leg", "state='COMMITTED' AND ka_jwt IS NOT NULL AND ka_digest IS NOT NULL") == 1L)
     check(lifecycleStore.load().statusSources.getValue(unit.unitHandle).size == 2)
     val signingCalls = keys.signingInputs.size
     clock.advance(Duration.ofMinutes(5))
-    val recovered = issuingService.issue(command)
+    val reopened = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = lifecycleStore)
+    val recovered = service(reopened, lifecycleStore, keys, clock).issue(canonicalCommand())
+    check(checkNotNull(recovered.paddedResponse).bytes().contentEquals(exactResponse))
     check(recovered == committed && keys.signingInputs.size == signingCalls)
     println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical")
 
@@ -1291,6 +1319,7 @@ private fun service(
     clock: Clock,
     statusOffset: Int = 0,
     statusCandidates: WalletStatusCandidates? = null,
+    config: WalletProviderConfig = testWalletProviderConfig(clock, postgresPidWorkload.public),
 ): WalletProviderService {
     var status = 100 + statusOffset
     return WalletProviderService(
@@ -1298,7 +1327,7 @@ private fun service(
         WebAuthnVerifier(clock),
         DeviceEvidenceVerifier(postgresDeviceAdapter.public),
         keys,
-        testWalletProviderConfig(clock, postgresPidWorkload.public),
+        config,
         clock,
         lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { 7 })),
         statusCandidates = statusCandidates ?: defaultWalletStatusCandidates { status++ },

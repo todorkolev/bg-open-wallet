@@ -316,6 +316,7 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
     var refuseAllocation = false
     var statusUriFault = StatusUriFault.NONE
     var corruptAssociationSignature = false; var corruptRetirementSignature = false
+    var failRetirementGeneration: Long? = null
     var wrongAssociationDigest = false; var futureAssociationTime = false; var wrongAssociationReceipt = false
     var wrongRetirementDigest = false; var futureRetirementTime = false
     var wiaStatusUriFault = StatusUriFault.NONE
@@ -378,6 +379,7 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
         return StatusCommitEvidence(presentedDigest, committedAt, signature, receipt)
     }
     override fun retire(command: RetirementCommand): RetirementEvidence {
+        if (command.generationId == failRetirementGeneration) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         retirementCommits++; retired += command.copy(references = command.references.toList())
         val digest = oracleRetirementDigest(command)
         val signature = detachedSignature(key, digest).let { if (corruptRetirementSignature) corruptSignature(it) else it }
@@ -1081,8 +1083,11 @@ private fun testFixedRecoveryAndInvalidNonce() {
 
 private fun testAll30Retirement() {
     Fixture("retirement").use { fixture ->
-        val first = fixture.prepare(); check(fixture.issue(first).status == 200); fixture.service.confirmCutover(1, fixture.clock.instant())
-        val second = fixture.prepare(); check(fixture.issue(second).status == 200)
+        val first = fixture.prepare()
+        check(fixture.issue(first).status == 200)
+        val second = fixture.prepare(dpopKey = first.dpopKey)
+        check(fixture.issue(second).status == 200)
+        fixture.service.confirmCutover(1, fixture.clock.instant())
         fixture.clock.advance(Duration.ofSeconds(119)); check(fixture.service.retireDueGenerations() == 0)
         fixture.clock.advance(Duration.ofSeconds(1)); check(fixture.service.retireDueGenerations() == 1)
         val command = fixture.status.retired.single(); check(command.generationId == 1L && command.references.map(StatusReference::ordinal) == (0..29).toList())
@@ -1095,10 +1100,23 @@ private fun testAll30Retirement() {
     ).forEach { (fault, configure) -> Fixture("retirement-$fault").use { fixture ->
         val first = fixture.prepare(); check(fixture.issue(first).status == 200); fixture.service.confirmCutover(1, fixture.clock.instant())
         fixture.clock.advance(Duration.ofSeconds(120)); configure(fixture.status)
-        val rejected = runCatching { fixture.service.retireDueGenerations() }
-        check((rejected.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.STATUS_UNAVAILABLE)
+        check(fixture.service.retireDueGenerations() == 0)
         check(fixture.service.state().single().retiredAt == null)
     }
+    }
+    Fixture("retirement-unclaimed-sweep").use { fixture ->
+        check(fixture.issue(fixture.prepare()).status == 200)
+        check(fixture.issue(fixture.prepare()).status == 200)
+        fixture.status.failRetirementGeneration = 1L
+        fixture.clock.advance(Duration.ofSeconds(120))
+        check(fixture.service.retireDueGenerations() == 1)
+        val rows = fixture.service.state().sortedBy(BatchRecord::generationId)
+        check(rows.all { it.phase == BatchPhase.TERMINAL && it.response.bytes().isEmpty() && it.credentials.isEmpty() })
+        check(rows[0].retiredAt == null && rows[1].retiredAt != null)
+        check(fixture.status.retired.single().references.size == 30)
+        fixture.status.failRetirementGeneration = null
+        check(fixture.service.retireDueGenerations() == 1)
+        check(fixture.service.state().all { it.retiredAt != null })
     }
     println("PROOF all-30-retirement before_120s=closed at_120s=committed rows=30 ordered=true evidence=signature,digest,time-verified corrupt_evidence=rejected")
 }

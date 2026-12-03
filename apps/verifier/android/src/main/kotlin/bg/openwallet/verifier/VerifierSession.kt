@@ -213,8 +213,9 @@ internal class VerifierSession internal constructor(
                 statusExemptIacaRoots = SyntheticDemo.iacaRoots(),
                 expectedDocType = expectedProfile.docType,
             )
+            require(verified.ageOver18) { "Proof of age requires age_over_18=true" }
             CompletedCheck(
-                outcome = CheckOutcome.Verified(ageOver18 = verified.ageOver18),
+                outcome = CheckOutcome.Verified(ageOver18 = true),
                 stage = ExchangeStage.SESSION_ESTABLISHED,
                 sessionBytesErased = true,
             )

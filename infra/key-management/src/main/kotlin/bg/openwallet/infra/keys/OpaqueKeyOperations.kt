@@ -228,6 +228,40 @@ class PreparedSignerPublic internal constructor(val keyVersionId: String, spki: 
     val spki: ByteArray get() = storedSpki.clone()
 }
 
+/**
+ * A dependent compact JWS whose payload contains the SHA-256 hex digests of
+ * the preceding compact JWSs, exactly once each and in signing order.
+ */
+class FinalJwsDigestTemplate(protectedHeader: ByteArray, payloadFragments: List<ByteArray>) {
+    private val header = protectedHeader.copyOf()
+    private val fragments = payloadFragments.map(ByteArray::copyOf)
+    internal fun frames(): List<ByteArray> = listOf(header.copyOf()) + fragments.map(ByteArray::copyOf)
+
+    fun signingInput(compactJwsDigests: List<String>): ByteArray {
+        require(fragments.size == compactJwsDigests.size + 1)
+        val payload = java.io.ByteArrayOutputStream()
+        fragments.forEachIndexed { index, fragment ->
+            if (index > 0) {
+                val digest = compactJwsDigests[index - 1]
+                require(digest.matches(Regex("[0-9a-f]{64}")))
+                payload.write(digest.toByteArray(Charsets.US_ASCII))
+            }
+            payload.write(fragment)
+        }
+        val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+        return "${encoder.encodeToString(header)}.${encoder.encodeToString(payload.toByteArray())}"
+            .toByteArray(Charsets.US_ASCII)
+    }
+
+    internal fun validFor(count: Int): Boolean =
+        header.isNotEmpty() && fragments.size == count + 1 &&
+            header.size.toLong() + fragments.sumOf { it.size.toLong() } + count * 64L <= MAX_FINAL_PAYLOAD_BYTES * 3L / 4L - 4
+}
+
+const val MAX_FINAL_STATUS_LISTS = 512
+internal const val MAX_FINAL_PAYLOAD_BYTES = 1_000_000
+internal const val MAX_FINAL_SET_BYTES = 16 * 1024 * 1024
+
 /** These management calls exist only on the normal SPIFFE-authenticated broker endpoint. */
 interface TemporalRunOperations {
     fun prepareProspective(svid: WorkloadSvid, horizon: RunHorizon, lockSha256: String): Boolean
@@ -241,6 +275,10 @@ interface TemporalRunOperations {
     fun cutoverTrust(svid: WorkloadSvid, expectedVersionId: String): Boolean
     fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
         purpose: String, domain: String, payload: ByteArray): OpaqueSignature
+    fun finalSignSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payloads: List<ByteArray>): List<OpaqueSignature>
+    fun finalSignPidSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate): List<OpaqueSignature>
     fun retainSignedReference(svid: WorkloadSvid, compactProof: String): Boolean
     fun canRemoveVerification(svid: WorkloadSvid, keyVersionId: String): Boolean
     fun acceptTimeAnchor(svid: WorkloadSvid, compactAnchor: String): Boolean

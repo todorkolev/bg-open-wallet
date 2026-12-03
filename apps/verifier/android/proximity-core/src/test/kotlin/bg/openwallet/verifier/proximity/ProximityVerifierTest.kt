@@ -393,6 +393,33 @@ class ProximityVerifierTest {
         }
     }
 
+    @Test fun rejectsIssuerAndDeviceSignedFalseAge() {
+        val now = java.time.Instant.now()
+        val pki = bg.openwallet.androidwallet.testing.MdocTestPki.create(now)
+        val device = p256KeyPair()
+        val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
+        val issuerSigned = bg.openwallet.androidwallet.testing.MdocTestIssuer.issuerSigned(
+            pki, AGE_DOCUMENT, AGE_DOCUMENT, listOf("age_over_18" to byteArrayOf(0xf4.toByte())),
+            device.public as java.security.interfaces.ECPublicKey, now.minusSeconds(30), now.plusSeconds(60),
+        )
+        val request = bg.openwallet.androidwallet.ParsedMdocDeviceRequest(
+            docType = AGE_DOCUMENT, requestedElements = mapOf(AGE_DOCUMENT to listOf("age_over_18")),
+            version = "1.0", readerAuthPresent = true, readerIdentity = "Test verifier", readerAuthVerified = true,
+        )
+        val response = bg.openwallet.androidwallet.MdocDeviceResponseBuilder.build(request, issuerSigned, transcript) { bytes ->
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(device.private)
+                update(bytes)
+                sign()
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                response, transcript, listOf(pki.iaca), now, requireStatusCheck = false,
+            )
+        }
+    }
+
     @Test fun deviceResponseVerifierEnforcesX509PathLenConstraint() {
         val now = java.time.Instant.parse("2026-12-01T12:00:00Z")
         val notBefore = now.minusSeconds(3600)

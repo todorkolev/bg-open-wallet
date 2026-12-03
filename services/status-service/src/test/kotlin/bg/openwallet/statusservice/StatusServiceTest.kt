@@ -35,6 +35,8 @@ fun main(args: Array<String>) {
         "M3_HANGING_LIST_NEVER_STARVES_HEALTHY_ASSOCIATIONS" to ::m3HangingListNeverStarvesHealthyAssociations,
         "PRODUCTION_RUNTIME_ENVIRONMENT_AND_VERIFIED_UPSTREAM" to ::productionRuntimeEnvironmentAndVerifiedUpstream,
         "R17_SIGNER_DOMAIN_CONFIGURATION" to ::r17SignerConfiguration,
+        "R18_VERIFIED_BOOTSTRAP_STATUS_HORIZON" to ::r18VerifiedBootstrapStatusHorizon,
+        "R18_UPSTREAM_SIGNING_HISTORY" to ::r18UpstreamSigningHistory,
         "R17_UPSTREAM_STATUS_ROLLBACK_AND_CLAIMS" to ::r17UpstreamStatusRollbackAndClaims,
         "R15_MISSED_DEADLINE_VALID_UPSTREAM_INVALIDATES_ALL_30" to ::r15MissedDeadlineValidUpstreamInvalidatesAll30,
         "R15_UPSTREAM_SIGNER_NAMESPACE_BINDING" to ::r15UpstreamSignerNamespaceBinding,
@@ -238,6 +240,8 @@ private fun ac4() {
     val attacks = linkedMapOf<String, (TombstoneCoverage) -> TombstoneCoverage>(
         "root" to { it.copy(rootNotAfter = horizon.minusSeconds(1)) },
         "leaf" to { it.copy(leafNotAfter = horizon.minusSeconds(1)) },
+        "root-excess" to { it.copy(rootNotAfter = horizon.plusSeconds(1)) },
+        "leaf-excess" to { it.copy(leafNotAfter = horizon.plusSeconds(1)) },
         "key" to { it.copy(keyNotAfter = horizon.minusSeconds(1)) },
         "iat" to { it.copy(iat = teardown.minusSeconds(1)) },
         "exp" to { it.copy(exp = horizon.minusSeconds(1)) },
@@ -248,7 +252,7 @@ private fun ac4() {
         expectRefusal(RefusalCode.TOMBSTONE_COVERAGE) {
             fixture.service.createFinal(teardown, fixture.uris, coverage)
         }
-        println("PROOF AC#4 five-cover-$name attacked=below-horizon red=TOMBSTONE_COVERAGE")
+        println("PROOF AC#4 five-cover-$name attacked=coverage-boundary red=TOMBSTONE_COVERAGE")
     }
     val fixture = tombstoneFixture(start, teardown)
     val decoys = fixture.lists.associate { it.id to it.decoySnapshot() }
@@ -1167,6 +1171,10 @@ private fun r17SignerConfiguration() {
     check(listOf(pid.address, wia.address, ka.address).toSet().size == 3)
     check(listOf(pid.brokerIdentity, wia.brokerIdentity, ka.brokerIdentity).toSet().size == 3)
     check(wia.keyStore == pid.keyStore && ka.keyStore != pid.keyStore && ka.trustStore != pid.trustStore)
+    env["BGOW_STATUS_WIA_SIGNER_PURPOSE"] = "WIA_CLIENT_STATUS_SIGNING"
+    val invalidPurpose = runCatching { ProductionStatusRuntime.signerConfiguration("WIA", env) }.exceptionOrNull()
+    check(invalidPurpose is IllegalArgumentException && invalidPurpose.message!!.contains("BGOW_STATUS_WIA_SIGNER_PURPOSE"))
+
 }
 
 private fun r17UpstreamStatusRollbackAndClaims() {
@@ -1204,4 +1212,71 @@ private fun r17UpstreamStatusRollbackAndClaims() {
         supplied = codec.sign(it, "statuslist+jwt", statusHeader = true).bytes()
         check(reader.sweep().status(ref) == UpstreamState.UNVERIFIABLE)
     }
+}
+
+
+private fun r18VerifiedBootstrapStatusHorizon() {
+    val bootstrap = TestSigner("synthetic-run-bootstrap-signer")
+    val projection = TestSigner("trust-projection-signer")
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val teardown = start.plus(Duration.ofDays(30))
+    val profile = "onboarding-synthetic-v1"
+    val run = newAssociationId()
+    val pin = sha256Hex(bootstrap.publicKeySpki())
+    val payload = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile)
+        .put("execution_overlay", "SYNTHETIC_E2E_V1").put("run_id", run)
+        .put("generated_at", start.minusSeconds(60).toString()).put("run_start", start.toString())
+        .put("expires_at", teardown.toString()).put("bootstrap_signer_spki_sha256", pin)
+        .put("initial_trust_projection_signer_key_version_id", projection.keyVersionId)
+        .set("trust_roots", JSON.createArrayNode().add(JSON.createObjectNode().put("trust_domain_id", "TOKEN_STATUS_LISTS")))
+        .set("key_history", JSON.createArrayNode().also { rows ->
+            listOf(bootstrap, projection).forEach {
+                rows.add(JSON.createObjectNode().put("logical_key_id", it.logicalKeyId).put("key_version_id", it.keyVersionId)
+                    .put("spki_sha256", sha256Hex(it.publicKeySpki())).put("state", "CURRENT"))
+            }
+        }).set("initial_monotonic_chain_genesis_digests", JSON.createObjectNode())
+    val signed = CompactJwsCodec(bootstrap).sign(payload,
+        "application/vnd.bg-open-wallet.synthetic-run-trust-bootstrap.v1+jws", statusHeader = false).bytes()
+    fun verify(override: Instant?) =
+        VerifiedStatusBootstrap.verify(signed, bootstrap.publicKeySpki(), pin, profile, run, start, override)
+    check(verify(null).horizon.expiresAt == teardown && verify(teardown).horizon.runStart == start)
+    check(runCatching { verify(teardown.plusSeconds(1)) }.exceptionOrNull()?.message?.contains("expires_at") == true)
+}
+
+private fun r18UpstreamSigningHistory() {
+    val at = Instant.parse("2026-08-01T12:00:00Z")
+    val signer = TestSigner("wia-status-signer")
+    val issuer = "https://status.bg-open-wallet.test"
+    val profile = "onboarding-synthetic-v1"
+    val run = newAssociationId()
+    val uri = "$issuer/wia/v1/$run/list-1"
+    val type = StatusListType.WIA_CLIENT_STATUS
+    val list = StatusList.create(uri, type, SecureRandom())
+    val index = list.allocate(SecureRandom()::nextInt)
+    val publisher = StatusListPublisher(profile, run, issuer, listOf(signer), TestAuthority(), PrivateOperationSeal.inMemoryForTest())
+    val jwt = publisher.publish(list, uri, at).compact.bytes()
+    val artifact = "STATUS_WIA_TOKEN_STATUS_LIST_JWT"
+    val spki = sha256Hex(signer.publicKeySpki())
+    val leaf = sha256Hex(signer.leafCertificateDer())
+    val root = "a".repeat(64)
+    val domain = JSON.createObjectNode().put("root_der_sha256", root).set("leaf_records", JSON.createArrayNode().add(
+        JSON.createObjectNode().put("artifact_id", artifact).put("key_version_id", signer.keyVersionId)
+            .put("logical_key_id", signer.logicalKeyId).put("purpose", "VERIFY_WIA_STATUS_LIST_JWT")
+            .put("leaf_der_sha256", leaf).put("leaf_spki_sha256", spki).put("issuer_root_der_sha256", root)
+            .put("status", "CURRENT").put("not_before", at.minusSeconds(20).toString()).put("not_after", at.plusSeconds(20).toString()),
+    ))
+    val row = JSON.createObjectNode().put("logical_key_id", signer.logicalKeyId).put("key_version_id", signer.keyVersionId)
+        .put("purpose", "WIA_CLIENT_STATUS_LIST_SIGNING").put("algorithm", "ES256").put("certificate_der_sha256", leaf)
+        .put("spki_sha256", spki).put("valid_from", at.minusSeconds(20).toString()).put("valid_until", at.plusSeconds(20).toString())
+        .set("artifact_ids", JSON.createArrayNode().add(artifact))
+    fun classify(state: String, end: Instant): UpstreamState {
+        val history = JSON.createArrayNode().add(row.deepCopy().put("state", state)
+            .put("signing_not_before", at.minusSeconds(10).toString()).put("signing_not_after", end.toString()))
+        return VerifiedHttpStatusListReader(listOf(signer), MutableClock(at), issuer, profile, run,
+            signingAuthority = StatusSignerHistory(domain, history)) { jwt }.status(StatusReference(uri, index))
+    }
+    check(classify("CURRENT", at.plusSeconds(1)) == UpstreamState.VALID)
+    check(classify("RETIRED_VALIDATION_ONLY", at) == UpstreamState.VALID)
+    check(classify("REVOKED", at.plusSeconds(1)) == UpstreamState.UNVERIFIABLE)
+    check(classify("CURRENT", at.minusSeconds(1)) == UpstreamState.UNVERIFIABLE)
 }

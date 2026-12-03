@@ -444,13 +444,10 @@ object Iso18013DeviceResponseVerifier {
                 }
 
                 require(identifier == DisclosureMinimizer.AGE_ATTRIBUTE) { "Unexpected disclosed element" }
-                if (identifier == DisclosureMinimizer.AGE_ATTRIBUTE) {
-                    val value = StrictCborReader(elementValueBytes).onlyBoolean()
-                    require(verifiedAge == null || verifiedAge == value) {
-                        "Conflicting age_over_18 claims in DeviceResponse"
-                    }
-                    verifiedAge = value
+                require(StrictCborReader(elementValueBytes).onlyBoolean()) {
+                    "Proof of age requires age_over_18=true"
                 }
+                verifiedAge = true
             }
         }
         return verifiedAge

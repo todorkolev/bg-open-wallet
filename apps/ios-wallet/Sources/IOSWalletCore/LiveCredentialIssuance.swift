@@ -10,7 +10,7 @@ public protocol LiveCredentialAuthorizer: Sendable {
     func requireAuthorized(configurationID: String) async throws
     /// Opaque run identifier of the granted OpenID4VCI authorization (one URL path segment).
     func runID() async throws -> String
-    func pidIssuanceTransactionID() async throws -> String
+    func pidIssuanceTransactionID() async throws -> String?
     /// DPoP-bound access token and a fresh DPoP proof (`htm=POST`, `htu=destination`) for `configurationID`.
     func headers(configurationID: String, destination: String) async throws -> (accessToken: String, dpop: String)
     /// Wallet Instance Attestation of the grant for `configurationID`, sent as `OAuth-Client-Attestation`.
@@ -24,7 +24,7 @@ public protocol LiveCredentialAuthorizer: Sendable {
 public extension LiveCredentialAuthorizer {
     func bind(channel: any LiveCredentialAuthorizationChannel) async {}
     func requireAuthorized(configurationID: String) async throws {}
-    func pidIssuanceTransactionID() async throws -> String { throw LiveWalletError.authorizationRequired }
+    func pidIssuanceTransactionID() async throws -> String? { nil }
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? { nil }
 }
 
@@ -104,11 +104,12 @@ struct PendingPIDPair: Codable, Equatable, Sendable {
     let issuer: String
     let endpoint: URL
     let issuanceID: String
-    let requestID: String
-    let challenge: String
     let orderedPairDigest: String
-    let proofDigests: [String]
-    let requestBody: Data
+    var requestID: String? = nil
+    var challenge: String? = nil
+    var proofDigests: [String]? = nil
+    var requestBody: Data? = nil
+    var challengeExpiresAt: Date? = nil
     let mdoc: SingleUsePidInstance
     let sdJwt: String
     let sdJwtAlias: String
@@ -124,6 +125,22 @@ enum LiveCredentialWire {
     static let ehicFormat = "dc+sd-jwt"
     static let proofType = "openid4vci-proof+jwt"
     static let maxCredentialChars = 512 * 1024
+    static let issuanceTransactionHeader = "BGOW-Issuance-Transaction-Id"
+
+    static func canonicalBase64URL(_ value: String, bytes: Int) throws -> Data {
+        guard let decoded = try? WalletEncoding.decodeBase64URL(value, field: "PID binding"),
+              decoded.count == bytes, WalletEncoding.base64URL(decoded) == value
+        else { throw LiveWalletError.unexpectedResponse }
+        return decoded
+    }
+
+    static func pidStatusReference(_ value: String, index: Int64, format: String, runID: String) throws {
+        guard let components = URLComponents(string: try httpsURI(value)),
+              components.percentEncodedQuery == nil,
+              fullyMatches(components.percentEncodedPath, "/\(format)/v1/\(runID)/list-[1-9][0-9]*"),
+              (0...16_383).contains(index)
+        else { throw WalletIssue.invalidSignature }
+    }
     /// Upper bound before admission clamps each instance to its MSO `validUntil`.
     static let maxInstanceSeconds: TimeInterval = 400 * 86_400
 
@@ -336,6 +353,59 @@ enum LiveCredentialWire {
 /// Holder-side verification of an issuer-signed SD-JWT VC (`dc+sd-jwt`, ES256, `x5c`) before storage:
 /// the issuer chain reaches a trusted root at `now`, the signature verifies, `vct`/`iss`/validity match,
 /// `cnf.jwk` is exactly the fresh holder key, and every disclosure digest is committed in `_sd`.
+/// PID signer rows supplied by the release build for the configured run.
+public struct PIDSigningHistory: Sendable {
+    enum Role: String, Sendable {
+        case mdoc = "pid-mdoc-document-signer"
+        case sdJwt = "pid-sd-jwt-signer"
+    }
+
+    struct Row: Sendable {
+        let role: Role
+        let keyVersionID: String
+        let certificateDigest: String
+        let spkiDigest: String
+        let state: String
+        let signingNotBefore: Date
+        let signingNotAfter: Date
+    }
+
+    let runID: String
+    let rows: [Row]
+
+    public static func fromRelease(_ data: Data) throws -> PIDSigningHistory {
+        let payload = try LiveResponseJSON.object(data)
+        let runID = try CanonicalJSON.string(payload, "run_id")
+        _ = try LiveCredentialWire.canonicalBase64URL(runID, bytes: 16)
+        guard let raw = payload["key_history"] as? [[String: Any]] else { throw LiveWalletError.trustRequired }
+        let rows: [Row] = try raw.compactMap { row in
+            guard let role = Role(rawValue: try CanonicalJSON.string(row, "logical_key_id")) else { return nil }
+            let start = try CanonicalJSON.string(row, "signing_not_before")
+            let end = try CanonicalJSON.string(row, "signing_not_after")
+            guard let from = LivePIDPairActivation.parseRFC3339(start),
+                  let until = LivePIDPairActivation.parseRFC3339(end), from < until
+            else { throw LiveWalletError.trustRequired }
+            return try Row(role: role, keyVersionID: CanonicalJSON.string(row, "key_version_id"),
+                           certificateDigest: CanonicalJSON.string(row, "certificate_der_sha256"),
+                           spkiDigest: CanonicalJSON.string(row, "spki_sha256"), state: CanonicalJSON.string(row, "state"),
+                           signingNotBefore: from, signingNotAfter: until)
+        }
+        guard Set(rows.map(\.keyVersionID)).count == rows.count else { throw LiveWalletError.trustRequired }
+        return PIDSigningHistory(runID: runID, rows: rows)
+    }
+
+    func requireAuthorized(runID: String, role: Role, certificate: Data, spki: Data, issuedAt: Date) throws {
+        let certDigest = try WalletEncoding.sha256Hex(certificate)
+        let spkiDigest = try WalletEncoding.sha256Hex(spki)
+        let keyVersionID = role.rawValue + "." + WalletEncoding.base64URL(try WalletCrypto.sha256(spki))
+        guard self.runID == runID, rows.filter({
+            $0.role == role && $0.keyVersionID == keyVersionID && $0.certificateDigest == certDigest &&
+                $0.spkiDigest == spkiDigest && ["CURRENT", "RETIRED_VALIDATION_ONLY"].contains($0.state) &&
+                $0.signingNotBefore <= issuedAt && issuedAt < $0.signingNotAfter
+        }).count == 1 else { throw LiveWalletError.trustRequired }
+    }
+}
+
 enum HolderSdJwtVerifier {
     struct Verified: Equatable {
         let validFrom: Date
@@ -380,7 +450,7 @@ enum HolderSdJwtVerifier {
         "issuing_authority", "issuing_country", "personal_administrative_number"]
     private static let pidClearClaims: Set<String> = ["iss", "iat", "nbf", "exp", "vct", "cnf", "status", "_sd_alg", "_sd"]
 
-    private static func validPIDDisclosure(_ name: String, _ value: Any) -> Bool {
+    static func validPIDDisclosure(_ name: String, _ value: Any) -> Bool {
         switch name {
         case "birthdate":
             guard let date = value as? String, fullyMatches(date, "[0-9]{4}-[0-9]{2}-[0-9]{2}") else { return false }
@@ -408,7 +478,8 @@ enum HolderSdJwtVerifier {
 
     static func verify(_ sdJWT: String, expectedVCT: String, expectedIssuer: String, deviceKey: WalletECPublicKey,
                        roots: [Data], now: Date, forbidSubAndJti: Bool = false,
-                       excludedSignerSPKI: Data? = nil) throws -> Verified {
+                       excludedSignerSPKI: Data? = nil, pidRunID: String? = nil,
+                       receiptSignerSPKI: Data? = nil, pidSigningHistory: PIDSigningHistory? = nil) throws -> Verified {
         let refused = WalletIssue.invalidSignature
         let isPID = expectedVCT == LiveCredentialWire.pidSdJwtVCT
         let trusted = roots.filter { !$0.isEmpty }
@@ -432,7 +503,7 @@ enum HolderSdJwtVerifier {
             return der
         }
         guard let spki = try? MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: trusted, now: now, leafEKU: nil),
-              spki != excludedSignerSPKI, matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer),
+              spki != excludedSignerSPKI, spki != receiptSignerSPKI, matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer),
               let signer = try? WalletECDSA.publicKey(fromSPKI: spki),
               signature.count == 64,
               WalletECDSA.verifyRaw(signature, data: Data("\(jws[0]).\(jws[1])".utf8), publicKey: signer)
@@ -470,8 +541,14 @@ enum HolderSdJwtVerifier {
                   let status = payload["status"] as? [String: Any], Set(status.keys) == ["status_list"],
                   let list = status["status_list"] as? [String: Any], Set(list.keys) == ["idx", "uri"],
                   let index = try? LiveCredentialWire.integer(list["idx"]), (0...16_383).contains(index),
-                  (try? LiveCredentialWire.httpsURI(list["uri"])) != nil
+                  let uri = try? LiveCredentialWire.httpsURI(list["uri"])
             else { throw refused }
+            if let pidRunID {
+                try LiveCredentialWire.pidStatusReference(uri, index: index, format: "pid-sd-jwt", runID: pidRunID)
+                guard let pidSigningHistory else { throw LiveWalletError.trustRequired }
+                try pidSigningHistory.requireAuthorized(runID: pidRunID, role: .sdJwt, certificate: chain[0], spki: spki,
+                                                        issuedAt: validFrom)
+            }
         }
 
         var disclosuresByDigest: [String: ParsedDisclosure] = [:]

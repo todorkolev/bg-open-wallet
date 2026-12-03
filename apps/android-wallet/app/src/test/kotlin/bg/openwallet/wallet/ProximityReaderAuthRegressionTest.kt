@@ -289,7 +289,8 @@ class ProximityReaderAuthRegressionTest {
             corrupt: String? = null,
         ) = MdocTestIssuer.issuerSigned(
             pki, docType, docType,
-            listOf("age_over_18" to MdocTestIssuer.TRUE, "age_over_21" to MdocTestIssuer.FALSE),
+            if (docType == "eu.europa.ec.eudi.pid.1") MdocTestIssuer.pidElements()
+            else listOf("age_over_18" to MdocTestIssuer.TRUE, "age_over_21" to MdocTestIssuer.FALSE),
             keys.getValue(boundTo).public as ECPublicKey,
             now.minusSeconds(60), until, status = alias.last().digitToInt().toLong() to statusUri, corruptDigestOf = corrupt,
         )

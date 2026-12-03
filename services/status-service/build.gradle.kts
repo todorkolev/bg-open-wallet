@@ -65,19 +65,24 @@ val attestationHttpFixtures = files(
     project(":svc-attest").layout.buildDirectory.dir("resources/main"),
 ).builtBy(":svc-attest:compileTestKotlin", ":svc-attest:processResources")
 
+val opsKeysTestFixtures = files(
+    project(":ops-keys").layout.buildDirectory.dir("classes/test"),
+    project(":ops-keys").layout.buildDirectory.dir("classes/raw-java"),
+).builtBy(":ops-keys:compileTestKotlin")
+
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles status publication and PostgreSQL regressions"
-    dependsOn(compileKotlin, attestationCounterpartClasses, attestationHttpFixtures)
+    dependsOn(compileKotlin, attestationCounterpartClasses, attestationHttpFixtures, opsKeysTestFixtures)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources, attestationCounterpartClasses, attestationHttpFixtures)
+    inputs.files(testSources, attestationCounterpartClasses, attestationHttpFixtures, opsKeysTestFixtures)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror", "-java-parameters", "-no-stdlib", "-no-reflect",
-            "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures).asPath,
+            "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures, opsKeysTestFixtures).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath},${attestationCounterpartClasses.asPath}", "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -103,9 +108,11 @@ val statusServicePostgresTest by tasks.registering(JavaExec::class) {
     description = "Runs PostgreSQL allocation, association, cascade and outbox atomicity proofs"
     dependsOn(compileTestKotlin, processResources)
     mainClass.set("bg.openwallet.statusservice.StatusServicePostgresTestKt")
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime, opsKeysClasses, attestationCounterpartClasses, attestationHttpFixtures, opsKeysTestFixtures)
     workingDir(repositoryRoot)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "--add-modules=jdk.crypto.cryptoki",
+        "--add-exports=jdk.crypto.cryptoki/sun.security.pkcs11.wrapper=ALL-UNNAMED")
+    systemProperty("bgow.repository.root", repositoryRoot.absolutePath)
     systemProperty("bgow.status-service.postgres-scratch", layout.buildDirectory.dir("embedded-postgres").get().asFile.absolutePath)
     systemProperty("bgow.status-service.main-classpath", files(mainClasses, mainResources, componentRuntime, opsKeysClasses).asPath)
 }
@@ -137,4 +144,7 @@ val membershipStatusJar by tasks.registering(Jar::class) {
     dependsOn(compileKotlin)
     from(mainClasses)
 }
+val opsKeysClient = files(project(":ops-keys").layout.buildDirectory.file("libs/ops-keys-client.jar"))
+    .builtBy(":ops-keys:clientJar")
+dependencies.add(membershipStatusRuntime.name, opsKeysClient)
 artifacts.add(membershipStatusRuntime.name, membershipStatusJar)

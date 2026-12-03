@@ -5,9 +5,17 @@ import Foundation
 public protocol LiveCredentialAuthorizationChannel: AnyObject, Sendable {
     func authorizationServerGet(path: String) async throws -> Data
     func authorizationServerPost(path: String, form: Data, headers: [String: String]) async throws -> Data
+    func authorizationServerForm(path: String, form: Data, headers: [String: String]) async throws -> WalletHTTPResponse
     func walletInstanceAttestation() async throws -> (key: LiveUnitPopKey, response: Data)
     func signUnitPop(key: LiveUnitPopKey, payload: Data) async throws -> Data
     func holderKeyAttestation(request: @Sendable (String) throws -> Data) async throws -> Data
+}
+
+public extension LiveCredentialAuthorizationChannel {
+    func authorizationServerForm(path: String, form: Data, headers: [String: String]) async throws -> WalletHTTPResponse {
+        WalletHTTPResponse(status: 200, contentType: "application/json",
+                           body: try await authorizationServerPost(path: path, form: form, headers: headers))
+    }
 }
 
 /// The enrolled key used to request the attestation and sign its OAuth proofs.
@@ -37,6 +45,12 @@ public struct LiveCredentialToken: Sendable, Equatable {
     public let expiresAt: Date
     public let attestation: LiveClientAttestation?
     public let issuanceTransactionID: String?
+    let pidKeys: PIDOAuthKeys?
+}
+
+struct PIDOAuthKeys: Sendable, Equatable {
+    let ordinaryAlias: String
+    let replenishmentAlias: String
 }
 
 public protocol LiveCredentialTokenStore: Sendable {
@@ -64,12 +78,15 @@ public final class MemoryLiveCredentialTokenStore: LiveCredentialTokenStore, @un
 /// every credential request fails closed with `authorizationRequired`.
 public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     static let dpopAlias = "credential.dpop"
+    static let pidScope = "pid_mdoc pid_sd_jwt_vc proof_of_age_replenishment"
+    private static let poaJKT = "proof_of_age_replenishment_dpop_jkt"
+    private static let poaProof = "proof_of_age_replenishment_dpop_proof"
     static let instanceAttestationPath = "/v1/unit/credential-attestations/wallet-instance"
     static let keyAttestationPath = "/v1/unit/credential-attestations/key"
     static let metadataPath = "/.well-known/oauth-authorization-server"
 
     public nonisolated static func keyPurpose(for alias: String) -> WalletKeyPurpose {
-        alias == dpopAlias ? .transport : .holder
+        alias == dpopAlias || alias.hasPrefix(dpopAlias + ".") ? .transport : .holder
     }
 
     private struct Pending {
@@ -79,6 +96,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let tokenPath: String
         let expiresAt: Date
         let attestation: LiveClientAttestation
+        let pidKeys: PIDOAuthKeys?
     }
 
     private let keys: any LiveCredentialKeys
@@ -109,13 +127,8 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     public func isAuthorized(configurationID: String) -> Bool { (try? token(configurationID)) != nil }
 
-    public func pidIssuanceTransactionID() async throws -> String {
-        guard let id = try token(LiveCredentialWire.pidConfiguration).issuanceTransactionID,
-              fullyMatches(id, "[A-Za-z0-9_-]{22}"),
-              let bytes = try? WalletEncoding.decodeBase64URL(id, field: "PID issuance transaction"),
-              bytes.count == 16, WalletEncoding.base64URL(bytes) == id
-        else { throw LiveWalletError.authorizationRequired }
-        return id
+    public func pidIssuanceTransactionID() async throws -> String? {
+        try token(LiveCredentialWire.pidConfiguration).issuanceTransactionID
     }
 
     public func runID() throws -> String {
@@ -124,8 +137,9 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     public func headers(configurationID: String, destination: String) throws -> (accessToken: String, dpop: String) {
-        let accessToken = try token(configurationID).accessToken
-        return (accessToken, try dpopProof(destination: destination, accessToken: accessToken))
+        let token = try token(configurationID)
+        return (token.accessToken, try dpopProof(destination: destination, accessToken: token.accessToken,
+                                                alias: token.pidKeys?.ordinaryAlias ?? Self.dpopAlias))
     }
 
     public func clientAttestation(configurationID: String) async throws -> String {
@@ -178,21 +192,47 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let state = Self.random(32)
         // A WIA is admitted for one pushed request only.
         let attestation = try await fetchAttestation()
-        let reply = try object(await channel.authorizationServerPost(
-            path: par,
-            form: Self.form([
+        let pidKeys: PIDOAuthKeys?
+        if configurationID == LiveCredentialWire.pidConfiguration {
+            _ = try LiveCredentialWire.canonicalBase64URL(run, bytes: 16)
+            pidKeys = PIDOAuthKeys(ordinaryAlias: Self.dpopAlias + ".pid." + state,
+                                   replenishmentAlias: Self.dpopAlias + ".poa." + state)
+        } else {
+            pidKeys = nil
+        }
+        let requestURI: String
+        do {
+            if let pidKeys {
+                _ = try keys.generate(alias: pidKeys.ordinaryAlias)
+                _ = try keys.generate(alias: pidKeys.replenishmentAlias)
+            }
+            var fields = [
                 "client_id": attestation.clientID, "code_challenge": try Self.digest(verifier),
-                "code_challenge_method": "S256", "dpop_jkt": try Self.thumbprint(key(Self.dpopAlias)),
-                "redirect_uri": redirect, "response_type": "code", "scope": configurationID, "state": state,
-            ]),
-            headers: clientAuthentication(attestation, audience: issuer)))
-        let requestURI = try text(reply["request_uri"])
-        let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
-        let now = clock()
-        pending = pending.filter { now < $0.value.expiresAt }
-        pending[state] = Pending(
-            configurationID: configurationID, verifier: verifier, issuer: issuer, tokenPath: tokenPath,
-            expiresAt: now.addingTimeInterval(TimeInterval(lifetime) + 300), attestation: attestation)
+                "code_challenge_method": "S256", "dpop_jkt": try Self.thumbprint(dpopKey(alias: pidKeys?.ordinaryAlias ?? Self.dpopAlias)),
+                "redirect_uri": redirect, "response_type": "code",
+                "scope": pidKeys == nil ? configurationID : Self.pidScope, "state": state,
+            ]
+            if let pidKeys {
+                fields[Self.poaJKT] = try Self.thumbprint(dpopKey(alias: pidKeys.replenishmentAlias))
+                fields[Self.poaProof] = try replenishmentProof(pidKeys, issuer: issuer, path: par, clientID: attestation.clientID)
+            }
+            let reply = try object(await channel.authorizationServerPost(
+                path: par, form: Self.form(fields), headers: clientAuthentication(attestation, audience: issuer)))
+            requestURI = try text(reply["request_uri"])
+            let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
+            let now = clock()
+            pending = pending.filter {
+                let current = now < $0.value.expiresAt
+                if !current { discard($0.value.pidKeys) }
+                return current
+            }
+            pending[state] = Pending(
+                configurationID: configurationID, verifier: verifier, issuer: issuer, tokenPath: tokenPath,
+                expiresAt: now.addingTimeInterval(TimeInterval(lifetime) + 300), attestation: attestation, pidKeys: pidKeys)
+        } catch {
+            discard(pidKeys)
+            throw error
+        }
         let query = String(decoding: Self.form(["client_id": attestation.clientID, "request_uri": requestURI]), as: UTF8.self)
         guard let authorizeComponents = URLComponents(string: "https://\(authorizationServer)\(authorize)")
         else { throw LiveWalletError.unexpectedResponse }
@@ -218,26 +258,41 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         guard query.count == items.count, let state = query["state"],
               let request = pending.removeValue(forKey: state) else { throw LiveWalletError.unexpectedResponse }
-        guard clock() < request.expiresAt, query["error"] == nil else { throw LiveWalletError.authorizationRequired }
-        guard query["iss"] == request.issuer, let code = query["code"], (1...512).contains(code.utf8.count)
-        else { throw LiveWalletError.unexpectedResponse }
-        var headers = try await clientAuthentication(request.attestation, audience: request.issuer)
-        headers["DPoP"] = try dpopProof(destination: "https://\(authorizationServer)\(request.tokenPath)", accessToken: nil)
-        let reply = try object(await requireChannel().authorizationServerPost(
-            path: request.tokenPath,
-            form: Self.form([
+        do {
+            guard clock() < request.expiresAt, query["error"] == nil else { throw LiveWalletError.authorizationRequired }
+            guard query["iss"] == request.issuer, let code = query["code"], (1...512).contains(code.utf8.count)
+            else { throw LiveWalletError.unexpectedResponse }
+            var headers = try await clientAuthentication(request.attestation, audience: request.issuer)
+            headers["DPoP"] = try dpopProof(destination: "https://\(authorizationServer)\(request.tokenPath)", accessToken: nil,
+                                            alias: request.pidKeys?.ordinaryAlias ?? Self.dpopAlias)
+            var fields = [
                 "client_id": request.attestation.clientID, "code": code, "code_verifier": request.verifier,
                 "grant_type": "authorization_code", "redirect_uri": redirect,
-            ]),
-            headers: headers))
-        guard (reply["token_type"] as? String)?.lowercased() == "dpop",
-              reply["scope"] == nil || reply["scope"] as? String == request.configurationID
-        else { throw LiveWalletError.unexpectedResponse }
-        let lifetime = try positiveInteger(reply["expires_in"], range: 1...86_400)
-        try store(try text(reply["access_token"], limit: 16_384), lifetime: TimeInterval(lifetime),
-                  configurationID: request.configurationID, attestation: request.attestation,
-                  issuanceTransactionID: reply["issuance_transaction_id"] as? String)
-        return request.configurationID
+            ]
+            if let pidKeys = request.pidKeys {
+                fields[Self.poaProof] = try replenishmentProof(pidKeys, issuer: request.issuer, path: request.tokenPath,
+                                                               clientID: request.attestation.clientID)
+            }
+            let http = try await requireChannel().authorizationServerForm(path: request.tokenPath, form: Self.form(fields), headers: headers)
+            let reply = try object(http.body)
+            guard (reply["token_type"] as? String)?.lowercased() == "dpop" else { throw LiveWalletError.unexpectedResponse }
+            if request.pidKeys != nil {
+                guard (reply["token_type"] as? String) == "DPoP",
+                      Set(reply.keys) == ["access_token", "expires_in", "refresh_token", "token_type"]
+                else { throw LiveWalletError.unexpectedResponse }
+                _ = try text(reply["refresh_token"], limit: 16_384)
+            } else if let scope = reply["scope"], (scope as? String) != request.configurationID {
+                throw LiveWalletError.unexpectedResponse
+            }
+            let lifetime = try positiveInteger(reply["expires_in"], range: request.pidKeys == nil ? 1...86_400 : 900...900)
+            try store(try text(reply["access_token"], limit: 16_384), lifetime: TimeInterval(lifetime),
+                      configurationID: request.configurationID, attestation: request.attestation,
+                      issuanceTransactionID: try http.issuanceTransactionID(), pidKeys: request.pidKeys)
+            return request.configurationID
+        } catch {
+            discard(request.pidKeys)
+            throw error
+        }
     }
 
     /// Handoff of a token another authenticated wallet flow obtained for this wallet's DPoP key.
@@ -248,17 +303,21 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     public func signOut() {
+        discard(tokens.load(LiveCredentialWire.pidConfiguration)?.pidKeys)
         tokens.clear()
+        for request in pending.values { discard(request.pidKeys) }
         pending.removeAll()
         attestation = nil
     }
 
     private func store(_ accessToken: String, lifetime: TimeInterval, configurationID: String,
-                       attestation: LiveClientAttestation?, issuanceTransactionID: String?) throws {
+                       attestation: LiveClientAttestation?, issuanceTransactionID: String?, pidKeys: PIDOAuthKeys? = nil) throws {
         try WalletEncoding.requireVisibleASCII(accessToken, bytes: 1...16_384, field: "access token")
         guard (1...86_400).contains(lifetime) else { throw LiveWalletError.unexpectedResponse }
+        let previous = tokens.load(configurationID)
         tokens.save(LiveCredentialToken(accessToken: accessToken, expiresAt: clock().addingTimeInterval(lifetime),
-                                        attestation: attestation, issuanceTransactionID: issuanceTransactionID), for: configurationID)
+                                        attestation: attestation, issuanceTransactionID: issuanceTransactionID, pidKeys: pidKeys), for: configurationID)
+        discard(previous?.pidKeys)
     }
 
     private func token(_ configurationID: String) throws -> LiveCredentialToken {
@@ -305,7 +364,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return try Self.compactProof(input, signature: signature, publicKey: attestation.key.publicKey)
     }
 
-    private func dpopProof(destination: String, accessToken: String?) throws -> String {
+    private func dpopProof(destination: String, accessToken: String?, alias: String) throws -> String {
         guard var url = URLComponents(string: destination), url.scheme?.lowercased() == "https",
               let host = url.host, url.user == nil, url.password == nil, url.fragment == nil
         else { throw LiveWalletError.unexpectedResponse }
@@ -318,11 +377,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         var claims: [String: Any] = ["htm": "POST", "htu": htu, "iat": Int(clock().timeIntervalSince1970),
                                      "jti": Self.random(16)]
         if let accessToken { claims["ath"] = try Self.digest(accessToken) }
-        let publicKey = try key(Self.dpopAlias)
+        let publicKey = try dpopKey(alias: alias)
         let input = try Self.signingInput(header: [
             "alg": "ES256", "jwk": LiveCredentialWire.jwk(publicKey), "typ": "dpop+jwt",
         ], claims: claims)
-        let signature = try keys.sign(alias: Self.dpopAlias, payload: Data(input.utf8))
+        let signature = try keys.sign(alias: alias, payload: Data(input.utf8))
         return try Self.compactProof(input, signature: signature, publicKey: publicKey)
     }
 
@@ -337,8 +396,32 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return input + "." + WalletEncoding.base64URL(signature)
     }
 
-    private func key(_ alias: String) throws -> WalletECPublicKey {
-        try keys.publicKey(alias: alias) ?? keys.generate(alias: alias)
+    private func replenishmentProof(_ material: PIDOAuthKeys, issuer: String, path: String, clientID: String) throws -> String {
+        let publicKey = try dpopKey(alias: material.replenishmentAlias)
+        let input = try Self.signingInput(header: [
+            "alg": "ES256", "jwk": LiveCredentialWire.jwk(publicKey),
+            "typ": "application/vnd.bg-open-wallet.proof-of-age-replenishment-dpop-proof+jwt",
+        ], claims: [
+            "aud": issuer, "client_id": clientID, "htm": "POST", "htu": "https://\(authorizationServer)\(path)",
+            "iat": Int(clock().timeIntervalSince1970), "jti": Self.random(16),
+            "ordinary_transaction_dpop_jkt": try Self.thumbprint(dpopKey(alias: material.ordinaryAlias)),
+            "profile_id": "onboarding-synthetic-v1", Self.poaJKT: try Self.thumbprint(publicKey),
+            "run_id": run, "scope": "proof_of_age_replenishment",
+        ])
+        return try Self.compactProof(input, signature: keys.sign(alias: material.replenishmentAlias, payload: Data(input.utf8)),
+                                     publicKey: publicKey)
+    }
+
+    private func dpopKey(alias: String) throws -> WalletECPublicKey {
+        if let key = keys.publicKey(alias: alias) { return key }
+        guard alias == Self.dpopAlias else { throw LiveWalletError.authorizationRequired }
+        return try keys.generate(alias: alias)
+    }
+
+    private func discard(_ material: PIDOAuthKeys?) {
+        guard let material else { return }
+        keys.delete(alias: material.ordinaryAlias)
+        keys.delete(alias: material.replenishmentAlias)
     }
 
     private func requireChannel() throws -> any LiveCredentialAuthorizationChannel {

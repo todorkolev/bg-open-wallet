@@ -117,7 +117,29 @@ data class IssuanceProcess(
     val completedKinds: Set<IssuanceKind>,
 )
 
-data class IssuanceResult(val processId: String, val wia: IssuedWia, val ka: IssuedKa)
+data class IssuanceResult(
+    val processId: String,
+    val wia: IssuedWia,
+    val ka: IssuedKa,
+    val paddedResponse: WalletAttestationResponse? = null,
+)
+
+class WalletAttestationResponse internal constructor(bytes: ByteArray) {
+    private val encoded = bytes.copyOf()
+    init { require(encoded.size == WALLET_ATTESTATION_BODY_BYTES) }
+    internal fun bytes(): ByteArray = encoded.copyOf()
+    override fun equals(other: Any?): Boolean = other is WalletAttestationResponse && encoded.contentEquals(other.encoded)
+    override fun hashCode(): Int = encoded.contentHashCode()
+
+    internal constructor(processId: String, wia: IssuedWia, ka: IssuedKa) : this(BgowPad.encode(
+        Json.objectOf(
+            "issuance_process_id" to Json.quote(processId),
+            "ka_compact_jwt" to Json.quote(ka.compactJwt),
+            "wia_compact_jwt" to Json.quote(wia.compactJwt),
+        ).toByteArray(Charsets.UTF_8),
+        WALLET_ATTESTATION_BODY_BYTES,
+    ))
+}
 
 data class StoredIssuance(
     val requestDigest: String,
@@ -204,6 +226,7 @@ data class IssueCommand(
     val requestDigest: String,
     val deviceEvidence: TargetKeyDeviceEvidence? = null,
     val walletAttestationEndpoint: String? = null,
+    val earliestResponseReleaseAt: Instant? = null,
 )
 
 class TargetKeyDeviceEvidence(payload: ByteArray, signature: ByteArray) {
@@ -221,6 +244,7 @@ data class IssuancePreparation(
     val nonce: IssuerNonce,
     val targetKeys: List<DeviceKey>,
     val enforceUnitKeyIsolation: Boolean = false,
+    val requireCommitOpen: () -> Unit = {},
 )
 
 data class IssuanceCommit(val process: IssuanceProcess, val result: IssuanceResult)

@@ -105,10 +105,15 @@ class InMemoryAssociationRepository : AssociationRepository {
         return result
     }
 
+    private val retiredAssociations = mutableSetOf<String>()
+
     @Synchronized override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
         val association = associations[associationId] ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
         if (ordered != association.poa) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
-        return cascade(association, at)
+        val result = CascadeResult(associationId, ordered.map { StatusReference(it.listUri, it.statusIndex) },
+            retiredAssociations.add(associationId))
+        cascadeResults[associationId] = result
+        return result
     }
 }
 

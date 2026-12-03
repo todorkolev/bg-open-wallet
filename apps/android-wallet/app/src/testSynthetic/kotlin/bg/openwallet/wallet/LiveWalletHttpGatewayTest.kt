@@ -532,6 +532,22 @@ class LiveWalletHttpGatewayTest {
     }
 
     @Test
+    fun deferredMembershipEvictsLegacyRowsWithoutHolderBinding() = runBlocking {
+        for (missing in listOf(null, "")) Services().use { runtime ->
+            runtime.deferredIssuance()
+            val auth = MembershipAuthorization(runtime.clock)
+            val gateway = runtime.gateway(auth)
+            val row = gateway.startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            val journal = runtime.journal()
+            journal.put(journal.entries().single().copy(holderKey = missing))
+            val refusal = runCatching { runtime.gateway(auth).finishMembership(row.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.REQUEST_EXPIRED, (refusal as FullRefusal).issue)
+            assertTrue(journal.entries().isEmpty())
+            assertEquals("fresh-transaction", runtime.gateway(auth).startMembership(runtime.issuer, MembershipMode.DEFERRED).reference)
+        }
+    }
+
+    @Test
     fun deferredMembershipDiscardsOnlyTheExpiredTransactionAndCanStartAgain() = runBlocking {
         Services().use { runtime ->
             val authorization = MembershipAuthorization(runtime.clock, tokenExpiresInSeconds = 60)
