@@ -98,7 +98,9 @@ internal class WalletGatewayFactory(
             activationStore = resolvedActivationStore,
             credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport),
             credentialKeys = credentialKeys,
-            credentialVault = (scope ?: configuration { keyScope(settings) })?.let { credentialHooks.vault(credentialStorage(it)) },
+            credentialVault = (scope ?: configuration { keyScope(settings) })?.let {
+                credentialHooks.vault(credentialStorage(it), settings.bases[LiveService.PID].orEmpty())
+            },
         )
     }
 

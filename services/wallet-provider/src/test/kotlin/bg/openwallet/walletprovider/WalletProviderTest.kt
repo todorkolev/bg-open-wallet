@@ -4115,6 +4115,49 @@ fun main(args: Array<String>) {
             check(replayErr is WalletProviderException && replayErr.code == "WUA_NONCE_BINDING_MISMATCH") {
                 "expected WUA_NONCE_BINDING_MISMATCH for legacy :443 replay, got $replayErr"
             }
+            // Verify registerSignedNonce also backfills the canonical consumed replay ID in-memory.
+            val legacyCallbackJti = "jti_legacy_443_callback_002"
+            val legacyCallbackConsumed = VerifiedIssuerNonce(
+                issuer = "https://attest.example.bg:443",
+                id = legacyCallbackJti,
+                issuedAt = replayNow,
+                expiresAt = replayNow.plusSeconds(120),
+            )
+            replayContext.repository.commitMobileAttestation(
+                unit = replayUnit,
+                nonce = null,
+                now = replayNow,
+                signedNonce = legacyCallbackConsumed,
+                holderKeys = listOf(ecKeyPair().public.toJwk()),
+            ) {
+                MobileAttestation(
+                    "legacy-callback-ka",
+                    StatusIndexKind.KA_KEY_STORAGE_STATUS,
+                    StatusReference(replayContext.config.kaStatusUri, 3, replayNow.plusSeconds(3600)),
+                )
+            }
+            val upgradedCallbackNonce = verifySignedIssuerNonce(
+                signIssuerNonce("https://attest.example.bg:443", legacyCallbackJti),
+                pinned,
+                replayNow,
+            )
+            replayContext.repository.registerSignedNonce(upgradedCallbackNonce, replayNow)
+            val callbackReplayErr = runCatching {
+                replayContext.repository.commitMobileAttestation(
+                    unit = replayUnit,
+                    nonce = null,
+                    now = replayNow,
+                    signedNonce = upgradedCallbackNonce,
+                    holderKeys = listOf(ecKeyPair().public.toJwk()),
+                ) {
+                    MobileAttestation(
+                        "replayed-callback-ka",
+                        StatusIndexKind.KA_KEY_STORAGE_STATUS,
+                        StatusReference(replayContext.config.kaStatusUri, 4, replayNow.plusSeconds(3600)),
+                    )
+                }
+            }.exceptionOrNull()
+            check(callbackReplayErr is WalletProviderException && callbackReplayErr.code == "WUA_NONCE_BINDING_MISMATCH")
 
             for (badIssuer in listOf(
                 "http://attest.example.bg",

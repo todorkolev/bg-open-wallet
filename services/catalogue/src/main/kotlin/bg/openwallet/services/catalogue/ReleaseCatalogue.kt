@@ -275,11 +275,17 @@ internal fun requireCatalogueDigest(bytes: ByteArray, digest: String) {
     if (!hexDigest.matches(digest) || catalogueSha256(bytes) != digest) refuse(CatalogueReason.DIGEST_MISMATCH)
 }
 
-internal fun checkCatalogueSuccessor(prior: VerifiedCatalogue?, next: VerifiedCatalogue, minimumVersion: Long) {
+internal fun checkCatalogueSuccessor(
+    prior: VerifiedCatalogue?,
+    priorManifest: String?,
+    next: VerifiedCatalogue,
+    nextManifest: String,
+    minimumVersion: Long,
+): Boolean {
     if (next.version < minimumVersion || prior != null && next.version < prior.version) refuse(CatalogueReason.ROLLBACK)
     if (prior == null) {
         if (next.version == 1L && next.ageProof?.previousStateSha256 != null) refuse(CatalogueReason.CONFLICT)
-        return
+        return false
     }
     if (next.releaseIssuedAt < prior.releaseIssuedAt) refuse(CatalogueReason.ROLLBACK)
     if (next.version == prior.version && next.reference != prior.reference ||
@@ -295,6 +301,11 @@ internal fun checkCatalogueSuccessor(prior: VerifiedCatalogue?, next: VerifiedCa
     } else if (nextProof?.previousStateSha256 != null) {
         refuse(CatalogueReason.CONFLICT)
     }
+    if (next.version == prior.version) {
+        if (priorManifest == nextManifest) return true
+        if (next.releaseIssuedAt <= prior.releaseIssuedAt) refuse(CatalogueReason.CONFLICT)
+    }
+    return false
 }
 
 /** Process-local consumer state. Refresh is called by the composition or scheduler, never by a credential request. */
@@ -304,6 +315,7 @@ class CatalogueCache(
     private val minimumVersion: Long,
 ) {
     private var highWater: VerifiedCatalogue? = null
+    private var highWaterManifest: String? = null
     private var current: VerifiedCatalogue? = null
     private var refusal = CatalogueReason.MISSING
 
@@ -314,11 +326,13 @@ class CatalogueCache(
         current = null
         try {
             val now = clock.instant()
-            val next = verifier.verify(envelope ?: refuse(CatalogueReason.MISSING), now)
-            checkCatalogueSuccessor(highWater, next, minimumVersion)
+            val candidate = envelope ?: refuse(CatalogueReason.MISSING)
+            val next = verifier.verify(candidate, now)
+            checkCatalogueSuccessor(highWater, highWaterManifest, next, candidate.releaseManifest, minimumVersion)
             if (now < next.effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
             if (now >= next.effectiveUntil) refuse(CatalogueReason.EXPIRED)
             highWater = next
+            highWaterManifest = candidate.releaseManifest
             next.requireCurrent(now)
             current = next
             return next

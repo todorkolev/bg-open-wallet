@@ -277,6 +277,14 @@ internal object LiveCredentialWire {
 internal object HolderSdJwtVerifier {
     data class Verified(val validFrom: Instant, val validUntil: Instant, val claims: Set<String>, val statusIndex: Long?, val statusUri: String?)
 
+    private const val MAX_DISCLOSURES = 128
+    private const val MAX_NESTING_DEPTH = 16
+
+    private sealed interface ParsedDisclosure {
+        data class ObjectClaim(val name: String, val value: Any?) : ParsedDisclosure
+        data class ArrayElement(val value: Any?) : ParsedDisclosure
+    }
+
     fun verify(
         sdJwt: String,
         expectedVct: String,
@@ -291,7 +299,7 @@ internal object HolderSdJwtVerifier {
         val parts = sdJwt.split('~')
         val jws = parts.first().split('.')
         val disclosures = parts.subList(1, parts.size - 1)
-        if (jws.size != 3 || disclosures.any(String::isEmpty)) refuse()
+        if (jws.size != 3 || disclosures.size > MAX_DISCLOSURES || disclosures.any(String::isEmpty)) refuse()
         val decoder = Base64.getUrlDecoder()
         val header = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(decoder.decode(jws[0])) }.getOrElse { refuse() }
         val payload = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(decoder.decode(jws[1])) }.getOrElse { refuse() }
@@ -311,31 +319,97 @@ internal object HolderSdJwtVerifier {
             }
         }.getOrDefault(false)
         if (!signatureOk) refuse()
-        if (payload["vct"] != expectedVct || payload["iss"] != expectedIssuer || payload["_sd_alg"] != "sha-256") refuse()
+        if (payload["vct"] != expectedVct || payload["iss"] != expectedIssuer) refuse()
+        // RFC 9901 §4.1.1: when _sd_alg is omitted, the default hash algorithm is "sha-256".
+        if ("_sd_alg" in payload && payload["_sd_alg"] != "sha-256") refuse()
         val notBefore = Instant.ofEpochSecond((payload["nbf"] ?: payload["iat"]) as? Long ?: refuse())
         val expiry = Instant.ofEpochSecond(payload["exp"] as? Long ?: refuse())
         if (now.isBefore(notBefore) || !now.isBefore(expiry)) refuse()
         val jwk = ((payload["cnf"] as? Map<*, *>)?.get("jwk") as? Map<*, *>) ?: refuse()
         val expected = LiveCredentialProofs.jwk(deviceKey as? ECPublicKey ?: refuse())
         if (jwk["kty"] != "EC" || jwk["crv"] != "P-256" || jwk["x"] != expected["x"] || jwk["y"] != expected["y"]) refuse()
-        val rawDigests = (payload["_sd"] as? List<*>)?.map { it as? String ?: refuse() } ?: refuse()
-        val digests = HashSet<String>(rawDigests.size)
-        for (digest in rawDigests) {
-            if (!digests.add(digest)) refuse()
-        }
-        val plaintextKeys = payload.keys
-        val claims = HashSet<String>(disclosures.size)
+
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val disclosuresByDigest = LinkedHashMap<String, ParsedDisclosure>(disclosures.size)
         for (disclosure in disclosures) {
-            val digest = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(MessageDigest.getInstance("SHA-256").digest(disclosure.toByteArray(Charsets.US_ASCII)))
-            if (digest !in digests) refuse()
+            val digest = encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(disclosure.toByteArray(Charsets.US_ASCII)))
             val array = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseArray(decoder.decode(disclosure)) }.getOrElse { refuse() }
-            if (array.size != 3) refuse()
+            if (array.size != 2 && array.size != 3) refuse()
             val salt = array[0] as? String
             if (salt.isNullOrEmpty()) refuse()
-            val name = array[1] as? String ?: refuse()
-            if (name == "_sd" || name == "..." || name in plaintextKeys || !claims.add(name)) refuse()
+            val parsed = if (array.size == 3) {
+                val name = array[1] as? String ?: refuse()
+                if (name == "_sd" || name == "...") refuse()
+                ParsedDisclosure.ObjectClaim(name, array[2])
+            } else {
+                ParsedDisclosure.ArrayElement(array[1])
+            }
+            if (disclosuresByDigest.put(digest, parsed) != null) refuse()
         }
+
+        val seenDigests = HashSet<String>()
+        val usedDigests = HashSet<String>(disclosuresByDigest.size)
+        val claims = HashSet<String>(disclosuresByDigest.size)
+
+        val resolver = object {
+            fun resolveObjectNode(raw: Map<*, *>, depth: Int, pathPrefix: String): Map<String, Any?> {
+                if (depth > MAX_NESTING_DEPTH) refuse()
+                val result = LinkedHashMap<String, Any?>()
+                for ((rawKey, value) in raw) {
+                    val key = rawKey as? String ?: refuse()
+                    if (key == "_sd") continue
+                    val childPath = if (pathPrefix.isEmpty()) key else "$pathPrefix.$key"
+                    result[key] = resolveNode(value, depth + 1, childPath)
+                }
+                if ("_sd" in raw) {
+                    val sdEntries = raw["_sd"] as? List<*> ?: refuse()
+                    for (entry in sdEntries) {
+                        val digest = entry as? String ?: refuse()
+                        if (!seenDigests.add(digest)) refuse()
+                        val disclosure = disclosuresByDigest[digest] ?: continue
+                        if (disclosure !is ParsedDisclosure.ObjectClaim) refuse()
+                        if (!usedDigests.add(digest)) refuse()
+                        if (disclosure.name == "_sd" || disclosure.name == "..." || disclosure.name in result) refuse()
+                        val childPath = if (pathPrefix.isEmpty()) disclosure.name else "$pathPrefix.${disclosure.name}"
+                        claims.add(childPath)
+                        result[disclosure.name] = resolveNode(disclosure.value, depth + 1, childPath)
+                    }
+                }
+                return result
+            }
+
+            fun resolveArrayNode(raw: List<*>, depth: Int, pathPrefix: String): List<Any?> {
+                if (depth > MAX_NESTING_DEPTH) refuse()
+                val result = ArrayList<Any?>(raw.size)
+                for (element in raw) {
+                    if (element is Map<*, *> && "..." in element) {
+                        if (element.size != 1) refuse()
+                        val digest = element["..."] as? String ?: refuse()
+                        if (!seenDigests.add(digest)) refuse()
+                        val disclosure = disclosuresByDigest[digest] ?: continue
+                        if (disclosure !is ParsedDisclosure.ArrayElement) refuse()
+                        if (!usedDigests.add(digest)) refuse()
+                        val elemPath = if (pathPrefix.isEmpty()) "[${result.size}]" else "$pathPrefix[${result.size}]"
+                        claims.add(elemPath)
+                        result.add(resolveNode(disclosure.value, depth + 1, elemPath))
+                    } else {
+                        val elemPath = if (pathPrefix.isEmpty()) "[${result.size}]" else "$pathPrefix[${result.size}]"
+                        result.add(resolveNode(element, depth + 1, elemPath))
+                    }
+                }
+                return result
+            }
+
+            fun resolveNode(value: Any?, depth: Int, pathPrefix: String): Any? = when (value) {
+                is Map<*, *> -> resolveObjectNode(value, depth, pathPrefix)
+                is List<*> -> resolveArrayNode(value, depth, pathPrefix)
+                else -> value
+            }
+        }
+
+        resolver.resolveObjectNode(payload, 0, "")
+        if (usedDigests.size != disclosuresByDigest.size) refuse()
+
         val statusList = ((payload["status"] as? Map<*, *>)?.get("status_list") as? Map<*, *>)
         return Verified(notBefore, expiry, claims, statusList?.get("idx") as? Long, statusList?.get("uri") as? String)
     }
@@ -368,12 +442,14 @@ internal object HolderSdJwtVerifier {
 internal class EncryptedLiveCredentialVault(
     private val storage: EncryptedWalletStorage,
     private val admitPid: (List<SingleUsePidInstance>) -> Int,
-    private val pidRemaining: () -> Int,
+    private val pidRemaining: (Instant) -> Int,
     private val roots: () -> List<X509Certificate>,
     private val pidValidUntil: () -> Instant? = { null },
+    private val pidIssuerFallback: () -> String = { "" },
     private val clock: Clock = Clock.systemUTC(),
 ) : LiveIssuedCredentialVault {
     private val lock = Mutex()
+    private var lastAdmittedPid: PidSummary? = null
 
     override fun issuerRoots(): List<X509Certificate> = roots()
 
@@ -385,24 +461,29 @@ internal class EncryptedLiveCredentialVault(
         } catch (_: java.security.GeneralSecurityException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
+        val issuedAt = clock.instant().epochSecond
+        val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
+        val batchExpiry = instances.map { it.validUntil }.filter { it != Instant.MAX }.maxOrNull()?.epochSecond
+        val fallbackSummary = PidSummary(
+            issuer = issuer,
+            batchCount = (lastAdmittedPid?.batchCount ?: 0) + admitted,
+            issuedAt = issuedAt,
+            validUntil = poolExpiry ?: batchExpiry ?: lastAdmittedPid?.validUntil ?: issuedAt,
+        )
+        lastAdmittedPid = fallbackSummary
         // The instances are pooled (and own their keys) from here on. The display summary is
         // best-effort: a storage failure must never make the caller destroy already-pooled keys.
         runCatching {
             val state = load()
-            val issuedAt = clock.instant().epochSecond
-            val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
-            val batchExpiry = instances.map { it.validUntil }.filter { it != Instant.MAX }.maxOrNull()?.epochSecond
             val validUntil = poolExpiry ?: batchExpiry ?: state.pid?.validUntil ?: issuedAt
-            save(
-                state.copy(
-                    pid = PidSummary(
-                        issuer = issuer,
-                        batchCount = (state.pid?.batchCount ?: 0) + admitted,
-                        issuedAt = issuedAt,
-                        validUntil = validUntil,
-                    ),
-                ),
+            val summary = PidSummary(
+                issuer = issuer,
+                batchCount = (state.pid?.batchCount ?: 0) + admitted,
+                issuedAt = issuedAt,
+                validUntil = validUntil,
             )
+            lastAdmittedPid = summary
+            save(state.copy(pid = summary))
         }
         admitted
     }
@@ -416,16 +497,34 @@ internal class EncryptedLiveCredentialVault(
 
     override suspend fun credentials(): List<WalletCredential> = lock.withLock {
         val state = load()
+        val now = clock.instant()
+        val remaining = pidRemaining(now)
+        val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
         buildList {
-            state.pid?.let { pid ->
-                val validUntil = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
-                    ?: pid.validUntil
-                    ?: pid.issuedAt
-                val validFrom = minOf(pid.issuedAt, validUntil)
+            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null) {
+                val fallback = lastAdmittedPid
+                val validUntil = poolExpiry ?: fallback?.validUntil ?: now.epochSecond
+                PidSummary(
+                    issuer = fallback?.issuer ?: pidIssuerFallback(),
+                    batchCount = maxOf(fallback?.batchCount ?: remaining, remaining),
+                    issuedAt = fallback?.issuedAt ?: minOf(now.epochSecond, validUntil),
+                    validUntil = validUntil,
+                )
+            } else {
+                null
+            }
+            pid?.let { summary ->
+                val validUntil = poolExpiry ?: summary.validUntil ?: summary.issuedAt
+                val validFrom = minOf(summary.issuedAt, validUntil)
                 add(
                     WalletCredential(
-                        kind = CredentialKind.PID, issuer = pid.issuer, validFrom = validFrom, validUntil = validUntil,
-                        claims = emptyMap(), batchCount = pid.batchCount, remainingCount = pidRemaining(),
+                        kind = CredentialKind.PID,
+                        issuer = summary.issuer,
+                        validFrom = validFrom,
+                        validUntil = validUntil,
+                        claims = emptyMap(),
+                        batchCount = maxOf(summary.batchCount, remaining),
+                        remainingCount = remaining,
                     ),
                 )
             }
@@ -453,12 +552,14 @@ internal class EncryptedLiveCredentialVault(
         val plain = storage.open(sealed, AAD)
         return try {
             val root = objectOf(plain)
+            val explicitSeconds = (root["v"] as? Long)?.let { it >= SCHEMA_VERSION } == true ||
+                root["time_unit"] == TIME_UNIT_SECONDS
             val pid = (root["pid"] as? Map<*, *>)?.let {
                 PidSummary(
                     issuer = it["issuer"] as String,
                     batchCount = (it["batch_count"] as Long).toInt(),
-                    issuedAt = normalizeEpochSeconds(it["issued_at"] as Long),
-                    validUntil = (it["valid_until"] as? Long)?.let(::normalizeEpochSeconds),
+                    issuedAt = normalizeEpochSeconds(it["issued_at"] as Long, explicitSeconds),
+                    validUntil = (it["valid_until"] as? Long)?.let { raw -> normalizeEpochSeconds(raw, explicitSeconds) },
                 )
             }
             val extended = (root["extended"] as? List<*>).orEmpty().map { entry ->
@@ -466,8 +567,8 @@ internal class EncryptedLiveCredentialVault(
                 StoredLiveCredential(
                     kind = CredentialKind.valueOf(item["kind"] as String),
                     issuer = item["issuer"] as String,
-                    validFrom = instantFromEpoch(item["valid_from"] as Long),
-                    validUntil = instantFromEpoch(item["valid_until"] as Long),
+                    validFrom = instantFromEpoch(item["valid_from"] as Long, explicitSeconds),
+                    validUntil = instantFromEpoch(item["valid_until"] as Long, explicitSeconds),
                     keyAlias = item["key_alias"] as String,
                     format = item["format"] as String,
                     credential = item["credential"] as String,
@@ -483,7 +584,8 @@ internal class EncryptedLiveCredentialVault(
 
     private fun save(state: State) {
         val document = buildMap<String, Any> {
-            put("v", 1L)
+            put("v", SCHEMA_VERSION)
+            put("time_unit", TIME_UNIT_SECONDS)
             state.pid?.let { pid ->
                 put(
                     "pid",
@@ -517,14 +619,25 @@ internal class EncryptedLiveCredentialVault(
 
     private companion object {
         val AAD = "bg.openwallet.wallet.live.credentials.v1".toByteArray(Charsets.US_ASCII)
-        // Values above 10^10 are legacy epoch-millisecond timestamps (10^10 seconds is year 2286).
-        private const val EPOCH_MILLIS_THRESHOLD = 10_000_000_000L
+        private const val SCHEMA_VERSION = 2L
+        private const val TIME_UNIT_SECONDS = "seconds"
+        // Legacy v1 records without an explicit time_unit may contain modern epoch-millisecond
+        // timestamps (>= 10^12 = 2001-09-09 in ms; 10^12 seconds is year 33,658).
+        private const val LEGACY_EPOCH_MILLIS_THRESHOLD = 1_000_000_000_000L
 
-        private fun normalizeEpochSeconds(raw: Long): Long =
-            if (raw > EPOCH_MILLIS_THRESHOLD || raw < -EPOCH_MILLIS_THRESHOLD) Math.floorDiv(raw, 1_000L) else raw
+        private fun normalizeEpochSeconds(raw: Long, explicitSeconds: Boolean): Long =
+            if (!explicitSeconds && (raw >= LEGACY_EPOCH_MILLIS_THRESHOLD || raw <= -LEGACY_EPOCH_MILLIS_THRESHOLD)) {
+                Math.floorDiv(raw, 1_000L)
+            } else {
+                raw
+            }
 
-        private fun instantFromEpoch(raw: Long): Instant =
-            if (raw > EPOCH_MILLIS_THRESHOLD || raw < -EPOCH_MILLIS_THRESHOLD) Instant.ofEpochMilli(raw) else Instant.ofEpochSecond(raw)
+        private fun instantFromEpoch(raw: Long, explicitSeconds: Boolean): Instant =
+            if (!explicitSeconds && (raw >= LEGACY_EPOCH_MILLIS_THRESHOLD || raw <= -LEGACY_EPOCH_MILLIS_THRESHOLD)) {
+                Instant.ofEpochMilli(raw)
+            } else {
+                Instant.ofEpochSecond(raw)
+            }
     }
 }
 
@@ -620,12 +733,19 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
 /** Session-owned hooks the gateway factory uses to build the live credential vault. */
 internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
-    @Volatile var pidRemaining: () -> Int = { 0 }
+    @Volatile var pidRemaining: (Instant) -> Int = { 0 }
     @Volatile var pidValidUntil: () -> Instant? = { null }
     @Volatile var issuerRoots: () -> List<X509Certificate> = { emptyList() }
 
-    fun vault(storage: EncryptedWalletStorage): LiveIssuedCredentialVault =
-        EncryptedLiveCredentialVault(storage, { admitPid(it) }, { pidRemaining() }, { issuerRoots() }, { pidValidUntil() })
+    fun vault(storage: EncryptedWalletStorage, defaultPidIssuer: String = ""): LiveIssuedCredentialVault =
+        EncryptedLiveCredentialVault(
+            storage,
+            { admitPid(it) },
+            { now -> pidRemaining(now) },
+            { issuerRoots() },
+            { pidValidUntil() },
+            { defaultPidIssuer },
+        )
 
     companion object {
         fun storageId(scope: String): String = Base64.getUrlEncoder().withoutPadding()

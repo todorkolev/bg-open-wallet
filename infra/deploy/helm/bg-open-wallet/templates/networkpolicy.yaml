@@ -4,12 +4,12 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "default-deny-all") }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "default-deny-all") | quote }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
-    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/part-of: bg-open-wallet
+    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    app.kubernetes.io/part-of: "bg-open-wallet"
 spec:
   podSelector: {}
   policyTypes:
@@ -24,8 +24,8 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-netpol" $serviceName)) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-netpol" $serviceName)) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:
@@ -41,7 +41,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.ingressControllerNamespace }}
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.ingressControllerNamespace | quote }}
           podSelector:
             matchLabels:
               {{- toYaml $.Values.global.networkPolicy.ingressControllerPodSelector | nindent 14 }}
@@ -53,7 +53,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.monitoringNamespace }}
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.monitoringNamespace | quote }}
           podSelector:
             matchLabels:
               {{- toYaml $.Values.global.networkPolicy.monitoringPodSelector | nindent 14 }}
@@ -77,7 +77,7 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.dnsNamespace }}
+              kubernetes.io/metadata.name: {{ $.Values.global.networkPolicy.dnsNamespace | quote }}
           podSelector:
             matchLabels:
               {{- toYaml $.Values.global.networkPolicy.dnsPodSelector | nindent 14 }}
@@ -163,10 +163,12 @@ spec:
           port: 443
     {{- end }}
     {{- with $svc.extraEgress }}
+    {{- $externalHttpsDenied := not $.Values.global.networkPolicy.externalHttpsCidrs }}
     {{- range . }}
     {{- if not .to }}
     {{- fail (printf "Service %s extraEgress requires explicit destinations" $serviceName) }}
     {{- end }}
+    {{- $permits443 := eq (include "bg-open-wallet.rulePermitsTcp443" .) "true" }}
     {{- range $peer := .to }}
     {{- if hasKey $peer "ipBlock" }}
     {{- $block := $peer.ipBlock | default dict }}
@@ -182,6 +184,9 @@ spec:
     {{- if not (and (ge $excStart $start) (le $excEnd $end) (lt $excSize $size)) }}
     {{- fail (printf "Service %s extraEgress ipBlock except %q is not a strict subset of %q" $serviceName $exc $block.cidr) }}
     {{- end }}
+    {{- end }}
+    {{- if and $externalHttpsDenied $permits443 (ne (include "bg-open-wallet.ipBlockIsInternal" $block) "true") }}
+    {{- fail (printf "Service %s extraEgress permits external TCP 443 to %q while global.networkPolicy.externalHttpsCidrs is empty" $serviceName $block.cidr) }}
     {{- end }}
     {{- end }}
     {{- end }}

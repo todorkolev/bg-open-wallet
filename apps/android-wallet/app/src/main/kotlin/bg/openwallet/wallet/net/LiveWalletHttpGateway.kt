@@ -456,12 +456,17 @@ internal class LiveWalletHttpGateway(
     }
 
     internal suspend fun membershipMetadata() = parseResponseObject(
-        exchange(LiveService.MEMBERSHIP, "/.well-known/openid-credential-issuer").body,
+        exchangeWellKnown(LiveService.MEMBERSHIP, "openid-credential-issuer").body,
     )
 
     internal suspend fun pidMetadata() = parseResponseObject(
-        exchange(LiveService.PID, "/.well-known/openid-credential-issuer").body,
+        exchangeWellKnown(LiveService.PID, "openid-credential-issuer").body,
     )
+
+    private suspend fun exchangeWellKnown(service: LiveService, suffix: String): WireResponse {
+        val base = endpoints[service] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+        return exchangeAt(base.wellKnownDiscoveryUri(suffix), "GET", null)
+    }
 
     internal suspend fun walletProviderReady() {
         walletProvider.exchange("/readyz").requireSuccess()
@@ -1138,7 +1143,7 @@ internal class LiveWalletHttpGateway(
         val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"))
         // The extended profile may advertise a different nonce endpoint from the issuer's default profile.
         val nonceMetadata = if ("nonce_endpoint" in metadata) metadata else parseResponseObject(
-            exchangeAt(sameOrigin(issuer, "/.well-known/openid-credential-issuer"), "GET", null).body,
+            exchangeAt(issuer.wellKnownDiscoveryUri("openid-credential-issuer"), "GET", null).body,
         )
         val nonceIssuer = admittedSameOrigin(issuer, nonceMetadata.string("credential_issuer"))
         requireRefusal(nonceIssuer.hasSameIssuer(advertisedIssuer))

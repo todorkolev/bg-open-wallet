@@ -6,8 +6,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "bg-open-wallet.workloadName" (dict "root" $ "serviceName" $serviceName) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.workloadName" (dict "root" $ "serviceName" $serviceName) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:

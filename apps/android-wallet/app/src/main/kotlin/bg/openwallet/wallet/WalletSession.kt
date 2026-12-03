@@ -133,7 +133,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     init {
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
-        factory.credentialHooks.pidRemaining = { pidBatchPool.remainingCount }
+        factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
         factory.credentialHooks.issuerRoots = { trustStore.issuerRoots() }
     }

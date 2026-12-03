@@ -1116,8 +1116,10 @@ private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: Emb
     }
 
     val consumedJti = "jti_pg_legacy_consumed_443_001"
+    val consumedDirectJti = "jti_pg_legacy_consumed_443_direct_003"
     val openJti = "jti_pg_legacy_open_443_002"
     val legacyConsumedReplayId = VerifiedIssuerNonce.replayIdFor("https://attest.example.bg:443", consumedJti)
+    val legacyConsumedDirectReplayId = VerifiedIssuerNonce.replayIdFor("https://attest.example.bg:443", consumedDirectJti)
     val legacyOpenReplayId = VerifiedIssuerNonce.replayIdFor("https://attest.example.bg:443", openJti)
     val expiresAt = now.plusSeconds(120)
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
@@ -1125,6 +1127,10 @@ private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: Emb
             "INSERT INTO wp_signed_issuer_nonce (replay_id, expires_at, consumed) VALUES (?,?,?)",
         ).use { insert ->
             insert.setString(1, legacyConsumedReplayId)
+            insert.setTimestamp(2, java.sql.Timestamp.from(expiresAt))
+            insert.setBoolean(3, true)
+            check(insert.executeUpdate() == 1)
+            insert.setString(1, legacyConsumedDirectReplayId)
             insert.setTimestamp(2, java.sql.Timestamp.from(expiresAt))
             insert.setBoolean(3, true)
             check(insert.executeUpdate() == 1)
@@ -1140,8 +1146,12 @@ private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: Emb
     check(replayedNonce.issuer == "https://attest.example.bg" && replayedNonce.replayId != legacyConsumedReplayId)
     val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
 
-    // Registering a callback for an already-consumed legacy `:443` nonce must not allow later replay.
+    // Registering a callback for an already-consumed legacy `:443` nonce must backfill the canonical consumed row
+    // so mixed-version 850e04ae replicas checking only canonical replay_id also reject replay.
     fixture.repository.registerSignedNonce(replayedNonce, now)
+    check(count(database, "wp_signed_issuer_nonce", "replay_id='${replayedNonce.replayId}' AND consumed=true") == 1L) {
+        "registerSignedNonce must backfill canonical consumed row for already-consumed legacy :443 nonce"
+    }
     val replayFailure = runCatching {
         fixture.repository.commitMobileAttestation(
             unit = fixture.unit,
@@ -1155,6 +1165,26 @@ private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: Emb
     }.exceptionOrNull()
     check(replayFailure is WalletProviderException && replayFailure.code == "WUA_NONCE_BINDING_MISMATCH") {
         "expected WUA_NONCE_BINDING_MISMATCH for Postgres legacy :443 replay, got $replayFailure"
+    }
+
+    // Even without a prior registerSignedNonce callback, a direct consume attempt against a legacy `:443` consumed
+    // nonce must reject AND durably backfill the canonical consumed row (surviving the outer transaction rollback).
+    val directReplayedNonce = verifySignedIssuerNonce(signIssuerNonce("https://attest.example.bg:443", consumedDirectJti), pinned, now)
+    check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}'") == 0L)
+    val directReplayFailure = runCatching {
+        fixture.repository.commitMobileAttestation(
+            unit = fixture.unit,
+            nonce = null,
+            now = now,
+            signedNonce = directReplayedNonce,
+            holderKeys = listOf(p256Jwk()),
+        ) {
+            MobileAttestation("replayed-pg-direct-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 904, now.plusSeconds(3600)))
+        }
+    }.exceptionOrNull()
+    check(directReplayFailure is WalletProviderException && directReplayFailure.code == "WUA_NONCE_BINDING_MISMATCH")
+    check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}' AND consumed=true") == 1L) {
+        "commitMobileAttestation must backfill canonical consumed row after observing legacy :443 consumed nonce"
     }
 
     // An unconsumed legacy `:443` nonce can be consumed once, marking both canonical and legacy rows consumed.

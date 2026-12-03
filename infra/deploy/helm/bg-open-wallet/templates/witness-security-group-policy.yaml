@@ -8,8 +8,8 @@
 apiVersion: vpcresources.k8s.aws/v1beta1
 kind: SecurityGroupPolicy
 metadata:
-  name: {{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "witness-service") }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "witness-service") | quote }}
+  namespace: {{ .Release.Namespace | quote }}
 spec:
   podSelector:
     matchLabels:

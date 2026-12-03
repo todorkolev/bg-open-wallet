@@ -86,10 +86,23 @@ private fun sameSecondRenewal() = withPublication { f, approvals, store, directo
     val renewedIssuedAt = java.time.Instant.parse("2026-08-01T11:59:00.100Z")
     val first = f.envelope(releaseIssuedAt = baseIssuedAt, releaseExpiresAt = baseIssuedAt.plusSeconds(3600))
     val initial = store.publishFixture(first)
+    val cache = f.cache()
+    check(cache.refresh(first).releaseIssuedAt == baseIssuedAt)
+    // Idempotent exact manifest replay succeeds in both publication and consumer cache.
+    check(store.publishFixture(first).releaseIssuedAt == baseIssuedAt)
+    check(cache.refresh(first).releaseIssuedAt == baseIssuedAt)
+
+    // Equal issued_at with a different expires_at (different manifest) MUST be refused identically with CONFLICT
+    // in BOTH CataloguePublication and CatalogueCache.
+    val equalTimestampDifferentExpiry = f.envelope(releaseIssuedAt = baseIssuedAt, releaseExpiresAt = baseIssuedAt.plusSeconds(7200))
+    refusal(CatalogueReason.CONFLICT) { store.publishFixture(equalTimestampDifferentExpiry) }
+    refusal(CatalogueReason.CONFLICT) { cache.refresh(equalTimestampDifferentExpiry) }
+
     val renewed = f.envelope(releaseIssuedAt = renewedIssuedAt, releaseExpiresAt = baseIssuedAt.plusSeconds(7200))
     val accepted = store.publishFixture(renewed)
     check(accepted.version == initial.version && accepted.reference == initial.reference)
     check(accepted.releaseIssuedAt == renewedIssuedAt)
+    check(cache.refresh(renewed).releaseIssuedAt == renewedIssuedAt)
 
     val reopened = CataloguePublication(directory, f.verifier(), approvals, f.clock, 1)
     val read = reopened.read(initial.reference)
@@ -97,11 +110,13 @@ private fun sameSecondRenewal() = withPublication { f, approvals, store, directo
 
     // Re-publishing the exact same sub-second renewal is idempotent; an earlier instant in the same second is rejected.
     check(reopened.publishFixture(renewed).releaseIssuedAt == renewedIssuedAt)
+    check(cache.refresh(renewed).releaseIssuedAt == renewedIssuedAt)
     val earlierSameSecond = f.envelope(
         releaseIssuedAt = java.time.Instant.parse("2026-08-01T11:59:00.050Z"),
         releaseExpiresAt = baseIssuedAt.plusSeconds(7200),
     )
     refusal(CatalogueReason.ROLLBACK) { reopened.publishFixture(earlierSameSecond) }
+    refusal(CatalogueReason.ROLLBACK) { cache.refresh(earlierSameSecond) }
 }
 
 private fun approvalAndEgress() = withPublication { f, _, store, _ ->

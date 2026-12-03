@@ -92,6 +92,24 @@ internal fun URI.withoutDefaultHttpsPort(): URI {
     return URI("https://$userInfo${host.lowercase(Locale.ROOT)}$portSuffix${toString().substring(authorityEnd)}")
 }
 
+/**
+ * Builds an RFC 8414 §3.1 / OpenID4VCI §12.2.2 `.well-known` discovery URI by inserting
+ * `/.well-known/[suffix]` immediately after the origin and before any non-empty issuer path.
+ */
+internal fun URI.wellKnownDiscoveryUri(suffix: String): URI {
+    val cleanSuffix = suffix.trim('/')
+    require(cleanSuffix.isNotEmpty() && scheme != null && host != null) { "Invalid well-known discovery base URI" }
+    val normalizedPath = rawPath.orEmpty().trimEnd('/')
+    val discoveryPath = if (normalizedPath.isEmpty()) {
+        "/.well-known/$cleanSuffix"
+    } else {
+        val prefixedPath = if (normalizedPath.startsWith('/')) normalizedPath else "/$normalizedPath"
+        "/.well-known/$cleanSuffix$prefixedPath"
+    }
+    val portSuffix = if (port == -1) "" else ":$port"
+    return URI("$scheme://$host$portSuffix$discoveryPath").withoutDefaultHttpsPort()
+}
+
 internal fun parseUri(value: String): URI? = try {
     URI(value)
 } catch (_: java.net.URISyntaxException) {

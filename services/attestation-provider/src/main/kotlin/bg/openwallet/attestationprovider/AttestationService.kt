@@ -177,11 +177,11 @@ internal class AttestationService(
         if (!verified.proofExpiresAt.isAfter(now) || !grant.expiresAt.isAfter(now)) throw ProtocolFailure(FailureReason.EXPIRED)
         store.bindNonce(verified.nonce, requestDigest)
 
-        val generationId = (store.snapshot().maxOfOrNull(BatchRecord::generationId) ?: 0L) + 1L
         val proposedValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
         val intent = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil))
         val associationId = intent.associationId
+        val generationId = checkNotNull(intent.generationId)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
         validateUpstreamStatus(wiaStatus, "wia", now)
         upstreamStatusResolver.requireValid(UpstreamStatusRole.WIA, wiaStatus, runId, now)
@@ -196,11 +196,12 @@ internal class AttestationService(
         }
         val references = statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
         validateReferences(references, batchValidUntil)
+        val (preparedIntent, priorRecord) = store.beginAssociationPrepare(grant.jti, requestDigest, dpopJkt, now)
+        val associationCreatedAt = checkNotNull(preparedIntent.createdAt)
         val credentials = verified.keys.mapIndexed { ordinal, key -> mdocIssuer.issue(key, references[ordinal], now) }
         val association = StatusAssociation(CanonicalAttestationProfile.profileId, runId, associationId, wiaStatus,
-            verified.kaStatus, references.toList(), now, references.maxOf(StatusReference::validUntil))
-        val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.retiredAt == null }.maxByOrNull(BatchRecord::generationId)
-            ?.let { RetirementCommand(runId, it.generationId, it.association.references.toList()) }
+            verified.kaStatus, references.toList(), associationCreatedAt, references.maxOf(StatusReference::validUntil))
+        val prior = priorRecord?.let { RetirementCommand(runId, it.generationId, it.association.references.toList()) }
         val workloadAssociation = if (prior == null) association else
             association.copy(retirementBinding = RetirementAuthorizationBinding(dpopJkt, generationId))
         val preparedReceipt = statusLifecycle.prepareAssociation(workloadAssociation, prior)

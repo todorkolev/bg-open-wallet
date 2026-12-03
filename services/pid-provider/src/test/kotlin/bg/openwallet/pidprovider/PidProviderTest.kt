@@ -4543,6 +4543,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "eauth-regix-record-translation" to ::testEAuthRegiXRecordTranslation,
     "eauth-regix-adapter-bridges" to ::testEAuthRegiXAdapterBridges,
     "eauth-regix-credential-validity" to ::testEAuthRegiXCredentialValidity,
+    "issuer-nonce-callback-origin-validation" to ::testIssuerNonceCallbackOriginValidation,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -5903,4 +5904,29 @@ private fun testEAuthRegiXRecordTranslation() {
         check(subject == record.sourceId && egn !in subject)
     }
     println("PROOF eauth-regix-translation exact_match=true refusals=fail_closed pid_pair=active extended_sub=pseudonymous")
+}
+
+private fun testIssuerNonceCallbackOriginValidation() {
+    val signer = ecKey()
+    val secret = ByteArray(32) { (it + 1).toByte() }
+    for (valid in listOf("http://127.0.0.1:8080", "https://wp.internal.bg:8443", "http://127.0.0.1", "https://[::1]:8443/")) {
+        IssuerNonceTokens(signer, valid, secret)
+    }
+    for (invalid in listOf(
+        "http://127.0.0.1:65536",
+        "http://127.0.0.1:2147483648",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:08080",
+        "http://user@127.0.0.1:8080",
+        "http://127.0.0.1:8080/internal",
+        "http://127.0.0.1:8080?x=1",
+        "ftp://127.0.0.1:8080",
+    )) {
+        val failure = runCatching { IssuerNonceTokens(signer, invalid, secret) }.exceptionOrNull()
+        check(failure is IllegalArgumentException) {
+            "expected IllegalArgumentException for BGOW_WP_INTERNAL_BASE_URL='$invalid', got $failure"
+        }
+    }
+    println("PROOF issuer-nonce-callback-origin-validation invalid_ports=rejected")
 }

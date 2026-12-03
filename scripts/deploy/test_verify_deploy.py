@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from verify_deploy import (
+    CHART,
     CI_FIXTURE,
     PLATFORM_POLICIES,
     PRODUCTION_VALUES,
@@ -12,10 +13,14 @@ from verify_deploy import (
     deep_merge,
     helm_headless_service_name,
     helm_suffixed_name,
+    helm_template_source_failures,
+    is_internal_ip_block,
     load_yaml,
     load_yaml_documents,
+    permits_external_https,
     permits_tcp_port,
     platform_policy_failures,
+    pod_selectors_overlap,
     render_guard_failures,
     rendered_deployment_failures,
     terraform_reference_failures,
@@ -468,12 +473,54 @@ import {{
 ''',
             }, ROOT)
 
-        # Numeric sets like toset([0]) and numeric string sets are valid for count resources in Terraform.
+        # Per Terraform 1.10.5: toset([0]) -> set(number) (count-only), toset(["0"]) -> set(string) (for_each-only).
         self.assertEqual(run("toset([0])", "terraform_data.counted[each.key]"), [])
-        self.assertEqual(run('toset(["0", "1"])', "terraform_data.counted[each.key]"), [])
-        failures = run('toset(["a"])', "terraform_data.counted[each.key]")
+        failures = run("toset([0])", "aws_s3_bucket.keyed[each.key]")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires a string key", failures[0])
+
+        self.assertEqual(run('toset(["0"])', "aws_s3_bucket.keyed[each.key]"), [])
+        self.assertEqual(run('toset(["0", "1"])', "aws_s3_bucket.keyed[each.key]"), [])
+        for str_set in ('toset(["0"])', 'toset(["0", "1"])', 'toset(["a"])', 'toset([0, "1"])'):
+            with self.subTest(str_set=str_set):
+                failures = run(str_set, "terraform_data.counted[each.key]")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("requires an integer index", failures[0])
+
+        # local.ids = [0] -> toset(local.ids) resolves to set(number) (count-only).
+        local_nums = "locals {\n  ids = [0]\n}\n"
+        self.assertEqual(run("toset(local.ids)", "terraform_data.counted[each.key]", local_nums), [])
+        failures = run("toset(local.ids)", "aws_s3_bucket.keyed[each.key]", local_nums)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires a string key", failures[0])
+
+        local_strs = 'locals {\n  strs = ["0"]\n}\n'
+        self.assertEqual(run("toset(local.strs)", "aws_s3_bucket.keyed[each.key]", local_strs), [])
+        failures = run("toset(local.strs)", "terraform_data.counted[each.key]", local_strs)
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("requires an integer index", failures[0])
+
+        # var.x with list(number)/set(number) vs list(string)/set(string) inside toset(...) and direct set(number).
+        for num_type in ("list(number)", "set(number)"):
+            with self.subTest(num_type=num_type):
+                num_var = f'variable "nums" {{\n  type = {num_type}\n}}\n'
+                self.assertEqual(run("toset(var.nums)", "terraform_data.counted[each.key]", num_var), [])
+                failures = run("toset(var.nums)", "aws_s3_bucket.keyed[each.key]", num_var)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("requires a string key", failures[0])
+        set_num_var = 'variable "nums" {\n  type = set(number)\n}\n'
+        self.assertEqual(run("var.nums", "terraform_data.counted[each.key]", set_num_var), [])
+        failures = run("var.nums", "aws_s3_bucket.keyed[each.key]", set_num_var)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires a string key", failures[0])
+
+        for str_type in ("list(string)", "set(string)"):
+            with self.subTest(str_type=str_type):
+                str_var = f'variable "strs" {{\n  type = {str_type}\n}}\n'
+                self.assertEqual(run("toset(var.strs)", "aws_s3_bucket.keyed[each.key]", str_var), [])
+                failures = run("toset(var.strs)", "terraform_data.counted[each.key]", str_var)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("requires an integer index", failures[0])
 
         # list(string) and tuple([...]) variables iterate with numeric indices ("count"), not map keys.
         list_var = 'variable "ids" {\n  type = list(string)\n}\n'
@@ -490,13 +537,14 @@ import {{
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
-    def _witness_values(self, prefix="bgow", external_https=None, metrics_port=None):
+    def _witness_values(self, prefix="bgow", external_https=None, metrics_port=None, metrics_allowed_ports=None):
         return {
             "fullnameOverride": prefix,
             "global": {
                 "networkPolicy": {
                     "enabled": True,
                     "externalHttpsCidrs": external_https if external_https is not None else [],
+                    "metricsAllowedPorts": metrics_allowed_ports if metrics_allowed_ports is not None else [9090],
                 },
             },
             "services": {
@@ -512,7 +560,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
     def _witness_docs(
         self, sts_name, headless_name, svc_name, *,
         init_args=None, egress_rules=None, listen_value="0.0.0.0:8080",
-        metrics_port=None, annotations=None,
+        metrics_port=None, annotations=None, vct_names=("data",), volume_mounts=None,
     ):
         svc_ports = [{"name": "http", "port": 8080, "targetPort": "http"}]
         ctr_ports = [{"name": "http", "containerPort": 8080}]
@@ -523,6 +571,10 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         if metrics_port is not None:
             svc_ports.append({"name": "metrics", "port": metrics_port, "targetPort": "metrics"})
             ctr_ports.append({"name": "metrics", "containerPort": metrics_port})
+        mounts = volume_mounts if volume_mounts is not None else [
+            {"name": "tmp", "mountPath": "/tmp"},
+            {"name": "data", "mountPath": "/var/lib/bgow/witness-service"},
+        ]
         return [
             {
                 "kind": "Service",
@@ -539,6 +591,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 "metadata": {"name": sts_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
                 "spec": {
                     "serviceName": headless_name,
+                    "volumeClaimTemplates": [{"metadata": {"name": name}} for name in vct_names],
                     "template": {
                         "metadata": {"annotations": pod_annotations},
                         "spec": {
@@ -549,6 +602,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                                 "name": "witness-service",
                                 "ports": ctr_ports,
                                 "env": [{"name": "BGOW_WITNESS_LISTEN", "value": listen_value}],
+                                "volumeMounts": mounts,
                                 "startupProbe": {"tcpSocket": {"port": "http"}},
                                 "readinessProbe": {"tcpSocket": {"port": "http"}},
                                 "livenessProbe": {"tcpSocket": {"port": "http"}},
@@ -734,6 +788,228 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         # Wildcard Go listener :8080 passes offline render guard.
         wildcard = deep_merge(production, {"services": {"witness-service": {"env": {"BGOW_WITNESS_LISTEN": ":8080"}}}})
         self.assertEqual(render_guard_failures(wildcard), [])
+
+    def test_extra_egress_external_443_blocked_when_external_https_empty_and_except_respected(self):
+        self.assertTrue(permits_external_https({"ports": [{"protocol": "TCP", "port": "https"}]}))
+        self.assertTrue(permits_external_https({"ports": [{"protocol": "TCP", "port": 440, "endPort": 445}]}))
+        self.assertTrue(is_internal_ip_block({"cidr": "10.0.0.0/7", "except": ["11.0.0.0/8"]}))
+        self.assertFalse(is_internal_ip_block({"cidr": "10.0.0.0/7"}))
+        self.assertFalse(is_internal_ip_block({"cidr": "10.0.0.0/7", "except": ["11.0.0.0/9"]}))
+        self.assertFalse(is_internal_ip_block({"cidr": "192.0.2.10/32"}))
+
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        # 10.0.0.0/7 minus 11.0.0.0/8 equals pure private 10.0.0.0/8 -> allowed with empty externalHttpsCidrs.
+        internal_rule = {
+            "to": [{"ipBlock": {"cidr": "10.0.0.0/7", "except": ["11.0.0.0/8"]}}],
+            "ports": [{"protocol": "TCP", "port": 443}],
+        }
+        internal_values = deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [internal_rule]}},
+        })
+        self.assertEqual(render_guard_failures(internal_values), [])
+        docs_internal = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            egress_rules=[internal_rule],
+        )
+        self.assertEqual(rendered_deployment_failures(docs_internal, self._witness_values(external_https=[])), [])
+
+        # External TCP 443 (explicit, omitted/empty ports, named "https", range, or 10.0.0.0/7 without except) fails closed.
+        for label, egress_rule in (
+            ("explicit 443", {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": [{"protocol": "TCP", "port": 443}]}),
+            ("omitted ports", {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}]}),
+            ("empty ports", {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": []}),
+            ("named https", {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": [{"protocol": "TCP", "port": "https"}]}),
+            ("range covering 443", {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": [{"protocol": "TCP", "port": 440, "endPort": 445}]}),
+            ("10.0.0.0/7 without except", {"to": [{"ipBlock": {"cidr": "10.0.0.0/7"}}], "ports": [{"protocol": "TCP", "port": 443}]}),
+        ):
+            with self.subTest(label=label):
+                variant = deep_merge(production, {
+                    "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+                    "services": {"trust-publication": {"extraEgress": [egress_rule]}},
+                })
+                guard_failures = render_guard_failures(variant)
+                self.assertTrue(any("externalHttpsCidrs" in f for f in guard_failures), guard_failures)
+                leaked_docs = self._witness_docs(
+                    "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+                    egress_rules=[egress_rule],
+                )
+                rendered_failures = rendered_deployment_failures(leaked_docs, self._witness_values(external_https=[]))
+                self.assertTrue(any("external TCP 443 egress" in f for f in rendered_failures), rendered_failures)
+
+    def test_custom_metrics_port_must_match_metrics_allowed_ports_and_platform_policy(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        # Custom metricsPort 9191 rejected against default metricsAllowedPorts [9090] in both pre-render and rendered checks.
+        custom_variant = deep_merge(production, {"services": {"witness-service": {"metricsPort": 9191}}})
+        guard_failures = render_guard_failures(custom_variant)
+        self.assertTrue(any("metricsAllowedPorts" in f for f in guard_failures), guard_failures)
+
+        docs_9191 = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            metrics_port=9191,
+        )
+        rendered_failures = rendered_deployment_failures(docs_9191, self._witness_values(metrics_port=9191))
+        self.assertTrue(any("metricsAllowedPorts" in f for f in rendered_failures), rendered_failures)
+
+        # Explicitly adding 9191 to metricsAllowedPorts allows it in Helm/rendered checks.
+        allowed_variant = deep_merge(custom_variant, {"global": {"networkPolicy": {"metricsAllowedPorts": [9090, 9191]}}})
+        self.assertEqual(render_guard_failures(allowed_variant), [])
+        self.assertEqual(
+            rendered_deployment_failures(docs_9191, self._witness_values(metrics_port=9191, metrics_allowed_ports=[9090, 9191])),
+            [],
+        )
+
+        # Platform policy verifier rejects Prometheus egress port mismatch and endPort expansion.
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+        mismatch_values = deep_merge(values, {"global": {"networkPolicy": {"metricsAllowedPorts": [9191]}}})
+        failures = platform_policy_failures(documents, mismatch_values, subnets, control_plane, resolver)
+        self.assertTrue(any("metricsAllowedPorts" in f for f in failures), failures)
+
+        widened = copy.deepcopy(documents)
+        for doc in widened:
+            if (doc.get("metadata") or {}).get("name") == "prometheus":
+                for rule in doc["spec"].get("egress", []):
+                    for peer in rule.get("to", []):
+                        if peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}}:
+                            rule["ports"][0]["endPort"] = 9091
+        failures = platform_policy_failures(widened, values, subnets, control_plane, resolver)
+        self.assertTrue(any("metricsAllowedPorts" in f for f in failures), failures)
+
+    def test_statefulset_pvc_template_and_volume_mount_rename_rejected(self):
+        # Renaming volumeClaimTemplates[0].metadata.name data -> journal (even with matching mount rename) breaks PVC continuity.
+        renamed_both = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            vct_names=("journal",),
+            volume_mounts=[{"name": "tmp", "mountPath": "/tmp"}, {"name": "journal", "mountPath": "/var/lib/bgow/witness-service"}],
+        )
+        failures = rendered_deployment_failures(renamed_both, self._witness_values())
+        self.assertTrue(any("volumeClaimTemplates" in f and "journal" in f for f in failures), failures)
+        self.assertTrue(any("volumeMounts" in f and "data" in f for f in failures), failures)
+
+        # Renaming only volumeClaimTemplates[0].metadata.name data -> journal is caught.
+        renamed_vct = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            vct_names=("journal",),
+        )
+        failures = rendered_deployment_failures(renamed_vct, self._witness_values())
+        self.assertTrue(any("volumeClaimTemplates" in f for f in failures), failures)
+
+        # Renaming only container volumeMount data -> journal is caught.
+        renamed_mount = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            volume_mounts=[{"name": "tmp", "mountPath": "/tmp"}, {"name": "journal", "mountPath": "/var/lib/bgow/witness-service"}],
+        )
+        failures = rendered_deployment_failures(renamed_mount, self._witness_values())
+        self.assertTrue(any("volumeMounts" in f for f in failures), failures)
+
+    def test_coredns_ingress_port_range_expansion_rejected(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+        for proto in ("TCP", "UDP"):
+            with self.subTest(proto=proto):
+                mutated = copy.deepcopy(documents)
+                for doc in mutated:
+                    if (doc.get("metadata") or {}).get("name") == "coredns":
+                        for rule in doc["spec"].get("ingress", []):
+                            if {"namespaceSelector": {}} in (rule.get("from") or []):
+                                for port_entry in rule.get("ports", []):
+                                    if port_entry.get("protocol") == proto and port_entry.get("port") == 53:
+                                        port_entry["endPort"] = 54
+                failures = platform_policy_failures(mutated, values, subnets, control_plane, resolver)
+                self.assertTrue(any("CoreDNS ingress" in f for f in failures), failures)
+
+    def test_platform_selector_overlap_evaluates_match_expressions(self):
+        prom_sel = {"matchLabels": {"app.kubernetes.io/name": "prometheus"}}
+        self.assertFalse(pod_selectors_overlap(prom_sel, {
+            "matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "In", "values": ["scrape-helper"]}],
+        }))
+        self.assertTrue(pod_selectors_overlap(prom_sel, {
+            "matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "In", "values": ["prometheus", "scrape-helper"]}],
+        }))
+        self.assertFalse(pod_selectors_overlap(prom_sel, {
+            "matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "NotIn", "values": ["prometheus"]}],
+        }))
+        self.assertFalse(pod_selectors_overlap(prom_sel, {
+            "matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "DoesNotExist"}],
+        }))
+        self.assertFalse(pod_selectors_overlap(prom_sel, {
+            "matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "In", "values": []}],
+        }))
+        self.assertFalse(pod_selectors_overlap(
+            {"matchExpressions": [{"key": "role", "operator": "Exists"}]},
+            {"matchExpressions": [{"key": "role", "operator": "DoesNotExist"}]},
+        ))
+
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+
+        disjoint_policy = {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "scrape-helper", "namespace": "monitoring"},
+            "spec": {
+                "podSelector": {
+                    "matchExpressions": [
+                        {"key": "app.kubernetes.io/name", "operator": "In", "values": ["scrape-helper"]},
+                    ],
+                },
+                "policyTypes": ["Ingress"],
+                "ingress": [{
+                    "from": [{"ipBlock": {"cidr": str(subnets[0])}}],
+                    "ports": [{"protocol": "TCP", "port": 9090}],
+                }],
+            },
+        }
+        self.assertEqual(platform_policy_failures(documents + [disjoint_policy], values, subnets, control_plane, resolver), [])
+
+        overlapping_policy = copy.deepcopy(disjoint_policy)
+        overlapping_policy["spec"]["podSelector"]["matchExpressions"][0]["values"] = ["prometheus", "scrape-helper"]
+        failures = platform_policy_failures(documents + [overlapping_policy], values, subnets, control_plane, resolver)
+        self.assertTrue(any("scrape-helper also admits TCP 9090 to pods selected by prometheus" in f for f in failures), failures)
+
+    def test_quoted_yaml_labels_and_boolean_label_rejection(self):
+        templates = {
+            path.name: path.read_text(encoding="utf-8")
+            for path in sorted((CHART / "templates").iterdir())
+            if path.is_file()
+        }
+        self.assertEqual(helm_template_source_failures(templates), [])
+        unquoted = templates["_helpers.tpl"].replace(
+            'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}',
+            'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root }}',
+            1,
+        )
+        failures = helm_template_source_failures({**templates, "_helpers.tpl": unquoted})
+        self.assertIn("Helm source: quoted string labels and metadata", failures)
+
+        # Rendered check rejects YAML-decoded boolean labels (e.g. unquoted nameOverride=true or release=yes).
+        bool_docs = self._witness_docs(
+            "yes-true-witness-service", "yes-true-witness-service-headless", "yes-true-witness-service",
+        )
+        bool_docs[0]["metadata"]["labels"]["app.kubernetes.io/name"] = True
+        bool_docs[0]["metadata"]["labels"]["app.kubernetes.io/instance"] = True
+        bool_values = {
+            "nameOverride": "true",
+            "global": {"networkPolicy": {"enabled": True, "externalHttpsCidrs": [], "metricsAllowedPorts": [9090]}},
+            "services": {"witness-service": {"enabled": True, "statefulSet": True, "port": 8080, "metricsPort": None}},
+        }
+        failures = rendered_deployment_failures(bool_docs, bool_values, release="yes")
+        self.assertTrue(any("metadata.labels must contain only string" in f for f in failures), failures)
+
+        # Quoted strings "true" and "yes" pass cleanly.
+        bool_docs[0]["metadata"]["labels"]["app.kubernetes.io/name"] = "true"
+        bool_docs[0]["metadata"]["labels"]["app.kubernetes.io/instance"] = "yes"
+        self.assertEqual(rendered_deployment_failures(bool_docs, bool_values, release="yes"), [])
 
 
 if __name__ == "__main__":

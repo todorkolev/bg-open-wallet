@@ -68,6 +68,8 @@
     <string name="validity_dates">От %1$s до %2$s</string>
     <string name="valid_until">Валиден до %1$s</string>
     <string name="credential_expired">Изтекла валидност</string>
+    <string name="credential_exhausted">Нужно е подновяване</string>
+    <string name="credential_pid_exhausted_detail">Няма оставащи използвания</string>
     <string name="claims_heading">Проверени данни</string>
     <string name="claim_family">Фамилия</string>
     <string name="claim_given">Име</string>

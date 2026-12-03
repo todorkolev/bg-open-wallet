@@ -542,11 +542,10 @@ internal class FileExtendedStatusStore(
             entries.sortedWith(compareBy(ExtendedStatusEntry::statusType, ExtendedStatusEntry::listId, ExtendedStatusEntry::index)).forEach { entry ->
                 val row = JSON.createObjectNode().put("index", entry.index).put("list_id", entry.listId).put("revoked", entry.revoked)
                     .put("status_type", entry.statusType).put("valid_until", entry.validUntil.epochSecond)
-                if (!entry.exactValidUntil) row.put("exact_valid_until", false)
                 rows.add(row)
             }
         })
-        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 3).put("sealed_through", sealedThrough)
+        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 2).put("sealed_through", sealedThrough)
         val bytes = Jcs.encode(root)
         val parent = Files.createDirectories(absolutePath.parent)
         val temporary = Files.createTempFile(parent, ".extended-status-", ".new")
@@ -701,9 +700,9 @@ internal class ExtendedCredentialStatusAllocator(
         currentSealed: Int,
     ): Boolean {
         if (expectedValidUntil == existing.validUntil) return true
-        if (existing.exactValidUntil || expectedValidUntil.isAfter(existing.validUntil)) return false
-        // Pre-upgrade v2 lists (generation > currentSealed) never recycled slots, so a signed expiry
-        // clamped at or before the persisted upper bound uniquely identifies this credential.
+        if (expectedValidUntil.isAfter(existing.validUntil)) return false
+        // Non-recycled lists (generation > currentSealed) uniquely assign each (listUri, index) to at most one
+        // credential ever issued, so any expectedValidUntil <= existing.validUntil cannot refer to another credential.
         if (key.generation > currentSealed) return true
         // Legacy v1 lists (generation <= currentSealed) only recycled slots after the previous entry's
         // persisted deadline had passed (oldSignedExpiry <= oldValidUntil <= reuseTime <= now). A still-live
@@ -817,7 +816,13 @@ class ExtendedStatusSigner(val keyPair: KeyPair, certificateChainDer: List<ByteA
     init {
         require(chain.isNotEmpty()) { "status signer certificate chain must not be empty" }
         requireP256PublicKey(keyPair.public, FailureReason.SIGNER_UNAVAILABLE)
-        val leafPublicKey = leaf().publicKey
+        val leafCert = leaf()
+        require(leafCert.basicConstraints == -1) { "status signer certificate must be an end-entity (non-CA) certificate" }
+        val keyUsage = leafCert.keyUsage
+        require(keyUsage != null && keyUsage.getOrNull(0) == true && keyUsage.getOrNull(5) != true) {
+            "status signer certificate must assert digitalSignature KeyUsage and must not assert keyCertSign"
+        }
+        val leafPublicKey = leafCert.publicKey
         require(leafPublicKey.encoded.contentEquals(keyPair.public.encoded)) { "status signer key does not match its certificate" }
         require(ecP256KeyPairMatches(keyPair, leafPublicKey)) { "status signer private key does not match its certificate" }
     }
@@ -851,18 +856,20 @@ internal class ExtendedStatusListPublisher(
     private data class Cached(val version: Long, val issuedAt: Instant, val expiresAt: Instant, val compact: String)
     private val cache = mutableMapOf<Pair<ExtendedCredentialKind, String>, Cached>()
 
-    private fun signer(kind: ExtendedCredentialKind, now: Instant): Pair<KeyPair, List<ByteArray>> {
+    private fun signer(kind: ExtendedCredentialKind, now: Instant): Triple<KeyPair, List<ByteArray>, Instant> {
         if (statusSigner != null) {
+            val leaf = statusSigner.leaf()
             try {
-                statusSigner.leaf().checkValidity(Date.from(now))
+                leaf.checkValidity(Date.from(now))
             } catch (_: CertificateException) {
                 throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
             }
-            return statusSigner.keyPair to statusSigner.certificateChainDer()
+            return Triple(statusSigner.keyPair, statusSigner.certificateChainDer(), leaf.notAfter.toInstant())
         }
         val material = documentSigners[kind] ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val leaf = material.validateAt(now)
-        return material.keyPair to listOf(leaf.encoded)
+        val notAfter = minOf(leaf.notAfter.toInstant(), material.iaca().notAfter.toInstant())
+        return Triple(material.keyPair, listOf(leaf.encoded), notAfter)
     }
 
     /** Throws [ProtocolFailure] (SIGNER_UNAVAILABLE / EXPIRED) when this kind's list cannot currently be published. */
@@ -875,19 +882,23 @@ internal class ExtendedStatusListPublisher(
     fun publish(kind: ExtendedCredentialKind, listId: String): String {
         require(allocator.isKnownList(kind.statusType, listId)) { "unknown extended status list: $listId" }
         val now = clock.instant()
+        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val (keyPair, chain, signerNotAfter) = signer(kind, now)
         val (packed, version) = allocator.packed(kind.statusType, listId)
         cache[kind to listId]?.let { cached ->
             if (cached.version == version && now.isBefore(cached.expiresAt) && !now.isBefore(cached.issuedAt) &&
-                now.isBefore(cached.issuedAt.plusSeconds(EXTENDED_STATUS_CACHE_SECONDS))
+                now.isBefore(cached.issuedAt.plusSeconds(EXTENDED_STATUS_CACHE_SECONDS)) &&
+                !now.isAfter(signerNotAfter) && !cached.expiresAt.isAfter(signerNotAfter)
             ) {
                 return cached.compact
             }
         }
-        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
-        val (keyPair, chain) = signer(kind, now)
         val issuedAt = Instant.ofEpochSecond(now.epochSecond)
-        val expiresAt = Instant.ofEpochSecond(minOf(issuedAt.plusSeconds(EXTENDED_STATUS_TOKEN_LIFETIME_SECONDS), teardown).epochSecond)
-        if (!expiresAt.isAfter(issuedAt)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val teardownBound = Instant.ofEpochSecond(minOf(issuedAt.plusSeconds(EXTENDED_STATUS_TOKEN_LIFETIME_SECONDS), teardown).epochSecond)
+        if (!teardownBound.isAfter(issuedAt)) throw ProtocolFailure(FailureReason.EXPIRED)
+        val certBound = Instant.ofEpochSecond(signerNotAfter.epochSecond)
+        if (!certBound.isAfter(issuedAt)) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val expiresAt = minOf(teardownBound, certBound)
         val header = JSON.createObjectNode().put("alg", "ES256")
             .put("kid", deriveKeyVersionId("$EXTENDED_STATUS_LOGICAL_KEY_PREFIX-${kind.name}", keyPair.public))
             .put("typ", "statuslist+jwt")

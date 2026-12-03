@@ -116,6 +116,43 @@ internal fun DocumentsScreen(
 internal fun isCredentialExpired(validUntilEpochSeconds: Long, nowEpochSeconds: Long = Instant.now().epochSecond): Boolean =
     nowEpochSeconds >= validUntilEpochSeconds
 
+internal enum class CredentialCardStatus { VALID, EXPIRED, EXHAUSTED }
+
+internal fun credentialCardStatus(
+    item: WalletCredential,
+    nowEpochSeconds: Long = Instant.now().epochSecond,
+): CredentialCardStatus = when {
+    isCredentialExpired(item.validUntil, nowEpochSeconds) -> CredentialCardStatus.EXPIRED
+    item.kind == CredentialKind.PID && item.remainingCount == 0 -> CredentialCardStatus.EXHAUSTED
+    else -> CredentialCardStatus.VALID
+}
+
+internal fun isCredentialValidForDisplay(
+    item: WalletCredential,
+    nowEpochSeconds: Long = Instant.now().epochSecond,
+): Boolean = credentialCardStatus(item, nowEpochSeconds) == CredentialCardStatus.VALID
+
+internal fun canIssueCredential(
+    credentials: List<WalletCredential>,
+    kind: CredentialKind,
+    live: Boolean,
+    pidAvailableCount: Int = 0,
+    nowEpochSeconds: Long = Instant.now().epochSecond,
+): Boolean = when (kind) {
+    CredentialKind.PID -> {
+        val pid = credentials.firstOrNull { it.kind == CredentialKind.PID }
+        when {
+            pid == null -> true
+            live -> pidAvailableCount == 0 || !isCredentialValidForDisplay(pid, nowEpochSeconds)
+            else -> isCredentialExpired(pid.validUntil, nowEpochSeconds)
+        }
+    }
+    CredentialKind.MDL, CredentialKind.EHIC -> {
+        credentials.none { it.kind == kind && !isCredentialExpired(it.validUntil, nowEpochSeconds) }
+    }
+    else -> false
+}
+
 @Composable
 internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: () -> Unit) {
     val startColor = when (item.kind) {
@@ -146,7 +183,9 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
         CredentialKind.AGE -> R.string.credential_badge_age
         CredentialKind.MEMBERSHIP -> R.string.credential_badge_membership
     }
-    val expired = isCredentialExpired(item.validUntil)
+    val cardStatus = credentialCardStatus(item)
+    val expired = cardStatus == CredentialCardStatus.EXPIRED
+    val exhausted = cardStatus == CredentialCardStatus.EXHAUSTED
     val givenDisplay = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
         item.claims["given_name"]?.let { claimValue("given_name", it) }.orEmpty()
     } else ""
@@ -327,20 +366,31 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        stringResource(
-                            if (expired) R.string.expired_on else R.string.valid_until,
-                            instantLabel(item.validUntil, dateOnly = true),
-                        ),
+                        when {
+                            expired -> stringResource(R.string.expired_on, instantLabel(item.validUntil, dateOnly = true))
+                            exhausted -> stringResource(R.string.credential_pid_exhausted_detail)
+                            else -> stringResource(R.string.valid_until, instantLabel(item.validUntil, dateOnly = true))
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = WalletIce,
                     )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (expired) Color(0xFF991B1B) else Color(0xFF065F46).copy(alpha = 0.72f),
+                        color = when (cardStatus) {
+                            CredentialCardStatus.EXPIRED -> Color(0xFF991B1B)
+                            CredentialCardStatus.EXHAUSTED -> Color(0xFF92400E)
+                            CredentialCardStatus.VALID -> Color(0xFF065F46).copy(alpha = 0.72f)
+                        },
                         contentColor = Color.White,
                     ) {
                         Text(
-                            stringResource(if (expired) R.string.credential_expired else R.string.credential_valid),
+                            stringResource(
+                                when (cardStatus) {
+                                    CredentialCardStatus.EXPIRED -> R.string.credential_expired
+                                    CredentialCardStatus.EXHAUSTED -> R.string.credential_exhausted
+                                    CredentialCardStatus.VALID -> R.string.credential_valid
+                                },
+                            ),
                             Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -602,10 +652,30 @@ internal fun IssueScreen(
 ) {
     var demos by remember { mutableStateOf(false) }
     val live = session.connectionMode == bg.openwallet.wallet.net.ConnectionMode.LIVE
+    val nowEpochSeconds = Instant.now().epochSecond
     val hasPid = wallet.credentials.any { it.kind == CredentialKind.PID }
-    val canIssuePid = !hasPid || (live && session.pidBatchPool.remainingCount == 0)
-    val hasMdl = wallet.credentials.any { it.kind == CredentialKind.MDL }
-    val hasEhic = wallet.credentials.any { it.kind == CredentialKind.EHIC }
+    val hasValidPid = wallet.credentials.any {
+        it.kind == CredentialKind.PID && isCredentialValidForDisplay(it, nowEpochSeconds)
+    }
+    val canIssuePid = canIssueCredential(
+        credentials = wallet.credentials,
+        kind = CredentialKind.PID,
+        live = live,
+        pidAvailableCount = session.pidBatchPool.availableCountAt(),
+        nowEpochSeconds = nowEpochSeconds,
+    )
+    val canIssueMdl = canIssueCredential(
+        credentials = wallet.credentials,
+        kind = CredentialKind.MDL,
+        live = live,
+        nowEpochSeconds = nowEpochSeconds,
+    )
+    val canIssueEhic = canIssueCredential(
+        credentials = wallet.credentials,
+        kind = CredentialKind.EHIC,
+        live = live,
+        nowEpochSeconds = nowEpochSeconds,
+    )
     val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
     val ageRemaining = ageCredential?.remainingCount ?: ageCredential?.batchCount ?: 0
     val ageTotal = ageCredential?.batchCount ?: 30
@@ -647,7 +717,7 @@ internal fun IssueScreen(
                         SectionHeading(R.string.pid_active, Modifier.testTag("pid_activation_result"))
                         BodyText(R.string.pid_active_age_prepared)
                         ActionButton(R.string.activation_go_documents, "pid_documents", onClick = onDocuments)
-                        if (!hasMdl || !hasEhic) {
+                        if (canIssueMdl || canIssueEhic) {
                             ActionButton(R.string.add_another_document, "pid_add_another", secondary = true) { onPid(null) }
                         }
                     }
@@ -677,10 +747,10 @@ internal fun IssueScreen(
                     ActionButton(R.string.activation_go_documents, "mdl_documents", onClick = onDocuments)
                 } else {
                     ActionButton(
-                        if (hasMdl) R.string.already_issued else R.string.mdl_issue,
+                        if (canIssueMdl) R.string.mdl_issue else R.string.already_issued,
                         "mdl_issue",
-                        !session.busy && !hasMdl,
-                        secondary = !hasPid,
+                        !session.busy && canIssueMdl,
+                        secondary = !hasValidPid,
                     ) {
                         if (live) session.beginCredentialAuthorization(CredentialKind.MDL, openAuthorization)
                         else session.run(onDone = onMdl) { issueDrivingLicence() }
@@ -695,10 +765,10 @@ internal fun IssueScreen(
                     ActionButton(R.string.activation_go_documents, "ehic_documents", onClick = onDocuments)
                 } else {
                     ActionButton(
-                        if (hasEhic) R.string.already_issued else R.string.ehic_issue,
+                        if (canIssueEhic) R.string.ehic_issue else R.string.already_issued,
                         "ehic_issue",
-                        !session.busy && !hasEhic,
-                        secondary = !hasPid,
+                        !session.busy && canIssueEhic,
+                        secondary = !hasValidPid,
                     ) {
                         if (live) session.beginCredentialAuthorization(CredentialKind.EHIC, openAuthorization)
                         else session.run(onDone = onEhic) { issueHealthCard() }
@@ -712,7 +782,7 @@ internal fun IssueScreen(
                     R.string.full_issuers_open,
                     "issue_open_catalogue",
                     !session.busy,
-                    secondary = !(hasPid && hasMdl && hasEhic),
+                    secondary = !(hasValidPid && !canIssueMdl && !canIssueEhic),
                     onClick = onIssuers,
                 )
             }

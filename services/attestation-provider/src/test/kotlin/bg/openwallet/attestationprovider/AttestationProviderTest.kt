@@ -471,6 +471,7 @@ private class Fixture(
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
         upstreamStatusResolver = upstreamStatusResolver), tls.material)
     fun restart() { application.close(); application = newApplication() }
+    fun spawnPeer(): AttestationApplication = newApplication()
     fun invalidRunStartup(candidate: String): Throwable? = runCatching {
         AttestationApplication.start(AttestationConfiguration(candidate, clock, mdoc.teardown,
             grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
@@ -1461,6 +1462,9 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "environment-counterpart-wiring" to ::testEnvironmentCounterpartWiring,
     "state-store-persist-atomicity-all-mutations" to ::testStateStorePersistAtomicityAllMutations,
     "upstream-status-multi-block-zlib" to ::testUpstreamStatusMultiBlockZlib,
+    "concurrent-replica-distinct-generations" to ::testConcurrentReplicaDistinctGenerations,
+    "lost-association-prepare-recovery" to ::testLostAssociationPrepareRecovery,
+    "fractional-second-cutover-idempotency-and-retirement" to ::testFractionalSecondCutoverIdempotencyAndRetirement,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -2002,16 +2006,20 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         check(store.nonce(nonce.value)?.requestDigest == "d".repeat(64))
         check(Files.getLastModifiedTime(path) == marker) { "an identical nonce binding performed a durable rewrite" }
 
-        // 2. beginAllocation
+        // 2. beginAllocation & beginAssociationPrepare
         val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId, template.association.expiresAt)
         obstruct { store.beginAllocation(intent) }
         check(store.allocationIntent(template.grantJti) == null)
-        store.beginAllocation(intent)
-        check(store.allocationIntent(template.grantJti) == intent)
+        val savedIntent = store.beginAllocation(intent)
+        check(store.allocationIntent(template.grantJti) == savedIntent && savedIntent.generationId == 1L)
+        obstruct { store.beginAssociationPrepare(template.grantJti, template.requestDigest, template.dpopJkt, now) }
+        check(store.allocationIntent(template.grantJti)?.preparationLocked == false)
+        val (preparedIntent, _) = store.beginAssociationPrepare(template.grantJti, template.requestDigest, template.dpopJkt, now)
+        check(preparedIntent.preparationLocked && preparedIntent.createdAt == Instant.ofEpochSecond(now.epochSecond))
 
         // 3. prepare
         obstruct { store.prepare(template) }
-        check(store.findByGrant(template.grantJti) == null && store.allocationIntent(template.grantJti) == intent)
+        check(store.findByGrant(template.grantJti) == null && store.allocationIntent(template.grantJti) == preparedIntent)
         store.prepare(template)
         check(store.findByGrant(template.grantJti)?.phase == BatchPhase.PREPARED && store.allocationIntent(template.grantJti) == null)
 
@@ -2110,6 +2118,137 @@ private fun testUpstreamStatusMultiBlockZlib() = Fixture("upstream-multiblock-zl
         oversizedResolver.requireValid(UpstreamStatusRole.WIA, UpstreamStatus(uri, 7, now.plusSeconds(86_400)), fixture.runId, now.plusSeconds(1))
     }.exceptionOrNull()
     check((oversizedFailure as? ProtocolFailure)?.reason == FailureReason.WRONG_BODY)
+}
+
+private fun testConcurrentReplicaDistinctGenerations() = Fixture("concurrent-replica-generations").use { fixture ->
+    fixture.spawnPeer().use { peer ->
+        val req1 = fixture.command(fixture.prepare())
+        val req2 = fixture.command(fixture.prepare())
+        val firstEnteredAllocate = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val probeCalls = AtomicInteger(0)
+        val originalProbe = checkNotNull(fixture.status.allocationIntentProbe)
+        fixture.status.allocationIntentProbe = {
+            if (probeCalls.incrementAndGet() == 1) {
+                firstEnteredAllocate.countDown()
+                check(releaseFirst.await(10, TimeUnit.SECONDS)) { "peer never entered allocation" }
+            } else {
+                releaseFirst.countDown()
+            }
+            originalProbe()
+        }
+        Executors.newFixedThreadPool(2).use { pool ->
+            val f1 = pool.submit<IssuanceResult> { fixture.service.credential(req1) }
+            check(firstEnteredAllocate.await(5, TimeUnit.SECONDS)) { "first replica never reached allocate" }
+            val f2 = pool.submit<IssuanceResult> { peer.service.credential(req2) }
+            val r1 = f1.get(10, TimeUnit.SECONDS)
+            val r2 = f2.get(10, TimeUnit.SECONDS)
+            check(!r1.replay && !r2.replay)
+        }
+        val batches = fixture.service.state().sortedBy(BatchRecord::generationId)
+        check(batches.map(BatchRecord::generationId) == listOf(1L, 2L)) {
+            "concurrent replicas committed colliding generations: ${batches.map(BatchRecord::generationId)}"
+        }
+        val cutoverAt = fixture.clock.instant()
+        fixture.service.confirmCutover(1L, cutoverAt)
+        peer.service.confirmCutover(2L, cutoverAt)
+        check(fixture.service.state().all { it.cutoverAt == cutoverAt })
+    }
+}
+
+private fun testLostAssociationPrepareRecovery() {
+    val initial = Instant.parse("2026-12-03T04:00:00Z")
+    val clock = MutableClock(initial)
+    val statusKey = ecKey()
+    val delegate = ScriptedStatusPort(statusKey, clock)
+    val fixedWiaExpiry = initial.plusSeconds(41L * 86_400)
+    var prepareCalls = 0
+    val seenCreatedAt = mutableListOf<Instant>()
+    val preparedDigests = linkedMapOf<String, String>()
+    var dropFirstPrepareResponse = true
+    val strictStatus = object : StatusLifecycleCounterpart {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus =
+            UpstreamStatus(CanonicalAttestationProfile.wiaStatusUriTemplate.replace("{run_id}", runId).replace("{list_id}", "list-1"),
+                7, fixedWiaExpiry)
+
+        override fun findAllocationValidity(runId: String, associationId: String): Instant? =
+            delegate.findAllocationValidity(runId, associationId)
+
+        override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> =
+            delegate.allocate(runId, associationId, count, validUntil)
+
+        override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String {
+            prepareCalls++
+            seenCreatedAt += association.createdAt
+            val digest = oracleAssociationDigest(association)
+            val existing = preparedDigests[association.associationId]
+            if (existing != null && existing != digest) throw ProtocolFailure(FailureReason.CONFLICT)
+            preparedDigests[association.associationId] = digest
+            val receipt = delegate.prepareAssociation(association, prior)
+            if (dropFirstPrepareResponse) {
+                dropFirstPrepareResponse = false
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
+            return receipt
+        }
+
+        override fun commitAssociation(
+            association: StatusAssociation,
+            prior: RetirementCommand?,
+            preparedRetirementReceipt: String,
+        ): StatusCommitEvidence {
+            val digest = oracleAssociationDigest(association)
+            check(preparedDigests[association.associationId] == digest) { "commit digest diverged from prepared digest" }
+            return delegate.commitAssociation(association, prior, preparedRetirementReceipt)
+        }
+
+        override fun retire(command: RetirementCommand): RetirementEvidence = delegate.retire(command)
+    }
+
+    Fixture("lost-prepare-recovery", initial = initial, statusCounterpart = strictStatus, teardownDays = 40,
+        statusEvidenceSigner = statusKey).use { fixture ->
+        val request = fixture.prepare()
+        expectHttpReason("status_unavailable", fixture.issue(request))
+        check(prepareCalls == 1 && fixture.service.state().isEmpty())
+
+        // Advance time by 2+ seconds and restart so retry must reload persisted created_at from state.jcs.
+        fixture.clock.advance(Duration.ofSeconds(3))
+        clock.advance(Duration.ofSeconds(3))
+        fixture.restart()
+        val recovered = fixture.issue(request, freshDpop = true)
+        check(recovered.status == 200) { "retry after lost association-prepare failed: ${recovered.status}" }
+        check(prepareCalls == 2 && seenCreatedAt.size == 2 && seenCreatedAt[0] == seenCreatedAt[1]) {
+            "expected identical created_at across lost prepareAssociation retry, got $seenCreatedAt"
+        }
+        check(fixture.service.state().single().association.createdAt == initial)
+    }
+}
+
+private fun testFractionalSecondCutoverIdempotencyAndRetirement() {
+    val initial = Instant.parse("2026-12-03T04:02:00Z")
+    Fixture("fractional-cutover", initial = initial).use { fixture ->
+        val first = fixture.prepare()
+        check(fixture.issue(first).status == 200)
+        val cutoverAt = Instant.parse("2026-12-03T04:02:05.900Z")
+        fixture.service.confirmCutover(1L, cutoverAt)
+        // Restart to prove exact fractional cutover_at round-trips through state.jcs.
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == cutoverAt) {
+            "fractional cutoverAt lost precision: ${fixture.service.state().single().cutoverAt}"
+        }
+        // Repeating the exact fractional timestamp is idempotent; truncated whole second conflicts.
+        fixture.service.confirmCutover(1L, cutoverAt)
+        val conflict = runCatching {
+            fixture.service.confirmCutover(1L, Instant.parse("2026-12-03T04:02:05Z"))
+        }.exceptionOrNull()
+        check((conflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+
+        // +119.1s (truncated + 120s) and +119.999999999s must NOT retire; exact +120.0s MUST retire.
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:04:05.000Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:04:05.899999999Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:04:05.900Z")) == 1)
+        check(fixture.service.state().single().retiredAt != null)
+    }
 }
 
 fun main(args: Array<String>) {

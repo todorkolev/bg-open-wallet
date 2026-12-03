@@ -4,8 +4,8 @@
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-pdb" $serviceName)) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-pdb" $serviceName)) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:

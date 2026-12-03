@@ -10,12 +10,12 @@ replacement, and a per-pod encrypted PVC from volumeClaimTemplates.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ include "bg-open-wallet.statefulSetName" (dict "root" $ "serviceName" $serviceName) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.statefulSetName" (dict "root" $ "serviceName" $serviceName) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:
-  serviceName: {{ include "bg-open-wallet.headlessServiceName" (dict "root" $ "serviceName" $serviceName) }}
+  serviceName: {{ include "bg-open-wallet.headlessServiceName" (dict "root" $ "serviceName" $serviceName) | quote }}
   replicas: 1
   revisionHistoryLimit: 5
   podManagementPolicy: OrderedReady
@@ -37,9 +37,9 @@ spec:
       spec:
         accessModes:
           - ReadWriteOnce
-        storageClassName: {{ required "global.persistence.storageClassName is required for StatefulSet services" $.Values.global.persistence.storageClassName }}
+        storageClassName: {{ required "global.persistence.storageClassName is required for StatefulSet services" $.Values.global.persistence.storageClassName | quote }}
         resources:
           requests:
-            storage: {{ $svc.persistence.size }}
+            storage: {{ $svc.persistence.size | quote }}
 {{- end }}
 {{- end }}

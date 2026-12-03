@@ -765,6 +765,7 @@ spec:
         - protocol: TCP
           port: 9100
     # BGOW service metrics (services.<svc>.metricsPort).
+    # Keep these TCP ports aligned with global.networkPolicy.metricsAllowedPorts in the Helm chart.
     - to:
         - namespaceSelector:
             matchLabels:

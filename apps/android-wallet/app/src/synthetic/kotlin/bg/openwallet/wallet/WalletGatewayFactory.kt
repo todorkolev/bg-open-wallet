@@ -85,6 +85,7 @@ internal class WalletGatewayFactory(private val application: Application, privat
                     "live-credentials-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId + "\n" + settings.bases[bg.openwallet.wallet.net.LiveService.PID].orEmpty())}",
                     "bgow.wallet.credentials.v1",
                 ),
+                settings.bases[bg.openwallet.wallet.net.LiveService.PID].orEmpty(),
             ),
         )
     }

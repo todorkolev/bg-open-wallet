@@ -68,6 +68,8 @@
     <string name="validity_dates">%1$s to %2$s</string>
     <string name="valid_until">Valid until %1$s</string>
     <string name="credential_expired">Expired</string>
+    <string name="credential_exhausted">Renewal needed</string>
+    <string name="credential_pid_exhausted_detail">No uses left</string>
     <string name="claims_heading">Verified fields</string>
     <string name="claim_family">Family name</string>
     <string name="claim_given">Given name</string>

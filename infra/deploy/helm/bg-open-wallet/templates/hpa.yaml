@@ -4,15 +4,15 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-hpa" $serviceName)) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-hpa" $serviceName)) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "bg-open-wallet.workloadName" (dict "root" $ "serviceName" $serviceName) }}
+    name: {{ include "bg-open-wallet.workloadName" (dict "root" $ "serviceName" $serviceName) | quote }}
   minReplicas: {{ $svc.hpa.minReplicas }}
   maxReplicas: {{ $svc.hpa.maxReplicas }}
   behavior:

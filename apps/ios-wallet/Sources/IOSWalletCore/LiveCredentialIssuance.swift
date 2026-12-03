@@ -264,6 +264,13 @@ enum HolderSdJwtVerifier {
         let statusURI: String?
     }
 
+    private enum ParsedDisclosure {
+        case objectClaim(name: String, value: Any)
+        case arrayElement(value: Any)
+    }
+
+    private static let maxNestingDepth = 16
+
     static func verify(_ sdJWT: String, expectedVCT: String, expectedIssuer: String, deviceKey: WalletECPublicKey,
                        roots: [Data], now: Date) throws -> Verified {
         let refused = WalletIssue.invalidSignature
@@ -292,9 +299,11 @@ enum HolderSdJwtVerifier {
               signature.count == 64,
               WalletECDSA.verifyRaw(signature, data: Data("\(jws[0]).\(jws[1])".utf8), publicKey: signer)
         else { throw refused }
-        guard payload["vct"] as? String == expectedVCT, payload["iss"] as? String == expectedIssuer,
-              payload["_sd_alg"] as? String == "sha-256"
-        else { throw refused }
+        guard payload["vct"] as? String == expectedVCT, payload["iss"] as? String == expectedIssuer else { throw refused }
+        // RFC 9901 §4.1.1: when _sd_alg is omitted, the default hash algorithm is "sha-256".
+        if let sdAlg = payload["_sd_alg"] {
+            guard sdAlg as? String == "sha-256" else { throw refused }
+        }
         guard let notBefore = try? LiveCredentialWire.integer(payload["nbf"] ?? payload["iat"]),
               let expiry = try? LiveCredentialWire.integer(payload["exp"])
         else { throw refused }
@@ -306,24 +315,120 @@ enum HolderSdJwtVerifier {
         guard jwk["kty"] as? String == "EC", jwk["crv"] as? String == "P-256",
               jwk["x"] as? String == expected["x"], jwk["y"] as? String == expected["y"]
         else { throw refused }
-        guard let committed = payload["_sd"] as? [String], Set(committed).count == committed.count else { throw refused }
-        let committedSet = Set(committed)
-        let plaintextKeys = Set(payload.keys)
-        var claims = Set<String>()
+
+        var disclosuresByDigest: [String: ParsedDisclosure] = [:]
+        disclosuresByDigest.reserveCapacity(disclosures.count)
         for disclosure in disclosures {
-            guard let digest = try? WalletCrypto.sha256(Data(disclosure.utf8)),
-                  committedSet.contains(WalletEncoding.base64URL(digest)),
+            guard let digestBytes = try? WalletCrypto.sha256(Data(disclosure.utf8)),
                   let decoded = try? WalletEncoding.decodeBase64URL(disclosure, field: "SD-JWT disclosure"),
-                  let array = try? LiveResponseJSON.array(decoded), array.count == 3,
-                  let salt = array[0] as? String, !salt.isEmpty,
-                  let name = array[1] as? String,
-                  name != "_sd", name != "...", !plaintextKeys.contains(name),
-                  claims.insert(name).inserted
+                  let array = try? LiveResponseJSON.array(decoded),
+                  array.count == 2 || array.count == 3,
+                  let salt = array[0] as? String, !salt.isEmpty
             else { throw refused }
+            let digest = WalletEncoding.base64URL(digestBytes)
+            let parsed: ParsedDisclosure
+            if array.count == 3 {
+                guard let name = array[1] as? String, name != "_sd", name != "..." else { throw refused }
+                parsed = .objectClaim(name: name, value: array[2])
+            } else {
+                parsed = .arrayElement(value: array[1])
+            }
+            guard disclosuresByDigest[digest] == nil else { throw refused }
+            disclosuresByDigest[digest] = parsed
         }
+
+        var seenDigests = Set<String>()
+        var usedDigests = Set<String>()
+        var claims = Set<String>()
+        _ = try resolveObject(payload, depth: 0, pathPrefix: "", disclosuresByDigest: disclosuresByDigest,
+                              seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
+        guard usedDigests.count == disclosuresByDigest.count else { throw refused }
+
         let statusList = (payload["status"] as? [String: Any])?["status_list"] as? [String: Any]
         return Verified(validFrom: validFrom, validUntil: validUntil, claims: claims,
                         statusIndex: try? LiveCredentialWire.integer(statusList?["idx"]),
                         statusURI: statusList?["uri"] as? String)
+    }
+
+    private static func resolveObject(
+        _ raw: [String: Any], depth: Int, pathPrefix: String,
+        disclosuresByDigest: [String: ParsedDisclosure],
+        seenDigests: inout Set<String>, usedDigests: inout Set<String>, claims: inout Set<String>
+    ) throws -> [String: Any] {
+        let refused = WalletIssue.invalidSignature
+        guard depth <= maxNestingDepth else { throw refused }
+        var result: [String: Any] = [:]
+        for (key, value) in raw where key != "_sd" {
+            let childPath = pathPrefix.isEmpty ? key : "\(pathPrefix).\(key)"
+            result[key] = try resolveValue(value, depth: depth + 1, pathPrefix: childPath,
+                                           disclosuresByDigest: disclosuresByDigest,
+                                           seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
+        }
+        if let rawSd = raw["_sd"] {
+            guard let sdEntries = rawSd as? [Any] else { throw refused }
+            for entry in sdEntries {
+                guard let digest = entry as? String, seenDigests.insert(digest).inserted else { throw refused }
+                guard let disclosure = disclosuresByDigest[digest] else { continue }
+                guard case let .objectClaim(name, value) = disclosure else { throw refused }
+                guard usedDigests.insert(digest).inserted else { throw refused }
+                guard name != "_sd", name != "...", result[name] == nil else { throw refused }
+                let childPath = pathPrefix.isEmpty ? name : "\(pathPrefix).\(name)"
+                claims.insert(childPath)
+                result[name] = try resolveValue(value, depth: depth + 1, pathPrefix: childPath,
+                                                disclosuresByDigest: disclosuresByDigest,
+                                                seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
+            }
+        }
+        return result
+    }
+
+    private static func resolveArray(
+        _ raw: [Any], depth: Int, pathPrefix: String,
+        disclosuresByDigest: [String: ParsedDisclosure],
+        seenDigests: inout Set<String>, usedDigests: inout Set<String>, claims: inout Set<String>
+    ) throws -> [Any] {
+        let refused = WalletIssue.invalidSignature
+        guard depth <= maxNestingDepth else { throw refused }
+        var result: [Any] = []
+        result.reserveCapacity(raw.count)
+        for element in raw {
+            if let dict = element as? [String: Any], dict["..."] != nil {
+                guard dict.count == 1, let digest = dict["..."] as? String,
+                      seenDigests.insert(digest).inserted
+                else { throw refused }
+                guard let disclosure = disclosuresByDigest[digest] else { continue }
+                guard case let .arrayElement(value) = disclosure else { throw refused }
+                guard usedDigests.insert(digest).inserted else { throw refused }
+                let elemPath = pathPrefix.isEmpty ? "[\(result.count)]" : "\(pathPrefix)[\(result.count)]"
+                claims.insert(elemPath)
+                result.append(try resolveValue(value, depth: depth + 1, pathPrefix: elemPath,
+                                               disclosuresByDigest: disclosuresByDigest,
+                                               seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims))
+            } else {
+                let elemPath = pathPrefix.isEmpty ? "[\(result.count)]" : "\(pathPrefix)[\(result.count)]"
+                result.append(try resolveValue(element, depth: depth + 1, pathPrefix: elemPath,
+                                               disclosuresByDigest: disclosuresByDigest,
+                                               seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims))
+            }
+        }
+        return result
+    }
+
+    private static func resolveValue(
+        _ value: Any, depth: Int, pathPrefix: String,
+        disclosuresByDigest: [String: ParsedDisclosure],
+        seenDigests: inout Set<String>, usedDigests: inout Set<String>, claims: inout Set<String>
+    ) throws -> Any {
+        if let dict = value as? [String: Any] {
+            return try resolveObject(dict, depth: depth, pathPrefix: pathPrefix,
+                                     disclosuresByDigest: disclosuresByDigest,
+                                     seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
+        }
+        if let array = value as? [Any] {
+            return try resolveArray(array, depth: depth, pathPrefix: pathPrefix,
+                                    disclosuresByDigest: disclosuresByDigest,
+                                    seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
+        }
+        return value
     }
 }

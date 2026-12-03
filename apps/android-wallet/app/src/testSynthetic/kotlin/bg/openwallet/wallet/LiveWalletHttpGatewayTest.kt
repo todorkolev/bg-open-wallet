@@ -98,7 +98,7 @@ class LiveWalletHttpGatewayTest {
 
         fun deferredIssuance(offer: ByteArray = json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) {
             var requests = 0
-            route("/membership/.well-known/openid-credential-issuer") { respond(it, 200, issuerMetadata()) }
+            route("/.well-known/openid-credential-issuer/membership") { respond(it, 200, issuerMetadata()) }
             route("/membership/credential-offer") {
                 respond(it, 200, offer)
             }
@@ -299,7 +299,7 @@ class LiveWalletHttpGatewayTest {
     fun membershipRejectsOversizedNonceBeforeAuthorization() = runBlocking {
         Services().use { runtime ->
             val authorization = MembershipAuthorization(runtime.clock)
-            runtime.route("/membership/.well-known/openid-credential-issuer") {
+            runtime.route("/.well-known/openid-credential-issuer/membership") {
                 Services.respond(it, 200, runtime.issuerMetadata())
             }
             runtime.route("/membership/credential-offer") {
@@ -322,7 +322,7 @@ class LiveWalletHttpGatewayTest {
             var metadata = runtime.issuerMetadata(issuer = "https://unexpected.example.org")
             var offerIssuer = "https://unexpected.example.org"
             var credentialRequests = 0
-            runtime.route("/membership/.well-known/openid-credential-issuer") { Services.respond(it, 200, metadata) }
+            runtime.route("/.well-known/openid-credential-issuer/membership") { Services.respond(it, 200, metadata) }
             runtime.route("/membership/credential-offer") {
                 Services.respond(it, 200, json(mapOf("credential_issuer" to offerIssuer)))
             }
@@ -378,7 +378,7 @@ class LiveWalletHttpGatewayTest {
                     if (calls == 2) throw IllegalStateException("Interrupted after local commit")
                 }
             }
-            runtime.route("/membership/.well-known/openid-credential-issuer") {
+            runtime.route("/.well-known/openid-credential-issuer/membership") {
                 Services.respond(it, 200, runtime.issuerMetadata())
             }
             runtime.route("/membership/credential-offer") {

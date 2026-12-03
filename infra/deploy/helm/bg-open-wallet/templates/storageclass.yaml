@@ -15,13 +15,13 @@ add-on provisioned by Terraform). Production requires the customer-managed KMS k
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: {{ required "global.persistence.storageClassName is required" $p.storageClassName }}
+  name: {{ required "global.persistence.storageClassName is required" $p.storageClassName | quote }}
   labels:
-    app.kubernetes.io/part-of: bg-open-wallet
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: "bg-open-wallet"
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
   annotations:
-    helm.sh/resource-policy: keep
-provisioner: {{ $sc.provisioner | default "ebs.csi.aws.com" }}
+    helm.sh/resource-policy: "keep"
+provisioner: {{ $sc.provisioner | default "ebs.csi.aws.com" | quote }}
 parameters:
   type: {{ $sc.type | default "gp3" | quote }}
   encrypted: "true"

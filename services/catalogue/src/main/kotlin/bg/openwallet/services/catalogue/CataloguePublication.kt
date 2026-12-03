@@ -48,13 +48,10 @@ class CataloguePublication(
         if (now < next.effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
         if (now >= next.effectiveUntil) refuse(CatalogueReason.EXPIRED)
         val prior = head()
-        checkCatalogueSuccessor(prior?.second, next, minimumVersion)
-        if (prior?.first?.releaseManifest == envelope.releaseManifest && prior.second.reference == next.reference) {
-            return@locked next
-        }
-        if (prior != null && prior.second.version == next.version && next.releaseIssuedAt <= prior.second.releaseIssuedAt) {
-            refuse(CatalogueReason.CONFLICT)
-        }
+        val identical = checkCatalogueSuccessor(
+            prior?.second, prior?.first?.releaseManifest, next, envelope.releaseManifest, minimumVersion,
+        )
+        if (identical) return@locked next
 
         if (next.releaseIssuedAt.epochSecond < 0) refuse(CatalogueReason.INVALID_DOCUMENT)
         val target = directory.resolve(snapshotFilename(next.version, next.releaseIssuedAt))

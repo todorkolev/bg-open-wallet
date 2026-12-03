@@ -6,15 +6,15 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $headersConfigMapName }}
-  namespace: {{ $controllerNamespace }}
+  name: {{ $headersConfigMapName | quote }}
+  namespace: {{ $controllerNamespace | quote }}
   labels:
-    helm.sh/chart: {{ include "bg-open-wallet.chart" . }}
-    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/component: ingress-headers
-    app.kubernetes.io/part-of: bg-open-wallet
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ include "bg-open-wallet.chart" . | quote }}
+    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: "ingress-headers"
+    app.kubernetes.io/part-of: "bg-open-wallet"
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
 data:
   X-Content-Type-Options: "nosniff"
   X-Frame-Options: "DENY"
@@ -23,15 +23,15 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $controllerConfigMapName }}
-  namespace: {{ $controllerNamespace }}
+  name: {{ $controllerConfigMapName | quote }}
+  namespace: {{ $controllerNamespace | quote }}
   labels:
-    helm.sh/chart: {{ include "bg-open-wallet.chart" . }}
-    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/component: ingress-controller-config
-    app.kubernetes.io/part-of: bg-open-wallet
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ include "bg-open-wallet.chart" . | quote }}
+    app.kubernetes.io/name: {{ include "bg-open-wallet.name" . | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: "ingress-controller-config"
+    app.kubernetes.io/part-of: "bg-open-wallet"
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
 data:
   allow-snippet-annotations: "false"
   ssl-protocols: {{ printf "TLSv%s" .Values.global.ingress.tlsMinVersion | quote }}

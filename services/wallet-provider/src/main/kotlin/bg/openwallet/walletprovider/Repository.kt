@@ -405,6 +405,14 @@ class InMemoryWalletRepository internal constructor(
     override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit = synchronized(this) {
         if (nonce.expiresAt <= now) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         signedNonces.values.removeIf { it.first <= now }
+        val legacyConsumedExpiry = nonce.legacyReplayIds.mapNotNull { id ->
+            signedNonces[id]?.takeIf { it.second }?.first
+        }.maxOrNull()
+        if (legacyConsumedExpiry != null) {
+            val effectiveExpiry = listOfNotNull(nonce.expiresAt, legacyConsumedExpiry, signedNonces[nonce.replayId]?.first).max()
+            signedNonces[nonce.replayId] = effectiveExpiry to true
+            return@synchronized
+        }
         if (nonce.equivalentReplayIds.none { it in signedNonces }) {
             signedNonces[nonce.replayId] = nonce.expiresAt to false
         }
@@ -424,10 +432,19 @@ class InMemoryWalletRepository internal constructor(
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
         signedNonces.values.removeIf { it.first <= now }
-        if (signedNonce != null && (signedNonce.expiresAt <= now ||
-                signedNonce.equivalentReplayIds.any { signedNonces[it]?.second == true })
-        ) {
-            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        if (signedNonce != null) {
+            if (signedNonce.expiresAt <= now) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            val legacyConsumedExpiry = signedNonce.legacyReplayIds.mapNotNull { id ->
+                signedNonces[id]?.takeIf { it.second }?.first
+            }.maxOrNull()
+            if (legacyConsumedExpiry != null) {
+                val effectiveExpiry = listOfNotNull(signedNonce.expiresAt, legacyConsumedExpiry, signedNonces[signedNonce.replayId]?.first).max()
+                signedNonces[signedNonce.replayId] = effectiveExpiry to true
+                throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            }
+            if (signedNonces[signedNonce.replayId]?.second == true) {
+                throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            }
         }
         val canonicalKeys = holderKeys.map(P256PublicJwk::canonicalJson)
         val holderFingerprints = canonicalKeys.map(::fingerprint)
@@ -1082,6 +1099,19 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
+    private class LegacyConsumedNonceException(val replayId: String, val expiresAt: Instant) : RuntimeException()
+
+    private fun backfillConsumedCanonicalNonce(connection: Connection, replayId: String, expiresAt: Instant) {
+        connection.prepareStatement(
+            """INSERT INTO wp_signed_issuer_nonce (replay_id, expires_at, consumed) VALUES (?,?,true)
+               ON CONFLICT (replay_id) DO UPDATE SET consumed = true, expires_at = GREATEST(wp_signed_issuer_nonce.expires_at, excluded.expires_at)""",
+        ).use { statement ->
+            statement.setString(1, replayId)
+            statement.setTimestamp(2, Timestamp.from(expiresAt))
+            statement.executeUpdate()
+        }
+    }
+
     override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant) {
         connection().use { connection -> writeSignedNonce(connection, nonce, now, consume = false) }
     }
@@ -1095,21 +1125,23 @@ class JdbcWalletRepository internal constructor(
         val matchedLegacyIds = mutableListOf<String>()
         if (nonce.legacyReplayIds.isNotEmpty()) {
             val selectSql = if (consume) {
-                "SELECT consumed FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE"
+                "SELECT consumed, expires_at FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE"
             } else {
-                "SELECT consumed FROM wp_signed_issuer_nonce WHERE replay_id = ?"
+                "SELECT consumed, expires_at FROM wp_signed_issuer_nonce WHERE replay_id = ?"
             }
             connection.prepareStatement(selectSql).use { statement ->
                 for (legacyId in nonce.legacyReplayIds) {
                     statement.setString(1, legacyId)
-                    val legacyConsumed = statement.executeQuery().use { rows ->
-                        if (rows.next()) rows.getBoolean(1) else null
+                    val legacyRow = statement.executeQuery().use { rows ->
+                        if (rows.next()) rows.getBoolean(1) to rows.getTimestamp(2).toInstant() else null
                     }
-                    if (legacyConsumed == true) {
-                        if (consume) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                    if (legacyRow != null && legacyRow.first) {
+                        val effectiveExpiry = maxOf(nonce.expiresAt, legacyRow.second)
+                        if (consume) throw LegacyConsumedNonceException(nonce.replayId, effectiveExpiry)
+                        backfillConsumedCanonicalNonce(connection, nonce.replayId, effectiveExpiry)
                         return
                     }
-                    if (legacyConsumed != null) matchedLegacyIds += legacyId
+                    if (legacyRow != null) matchedLegacyIds += legacyId
                 }
             }
         }
@@ -1200,6 +1232,11 @@ class JdbcWalletRepository internal constructor(
             }
             connection.commit()
             attestation.compact
+        } catch (legacy: LegacyConsumedNonceException) {
+            connection.rollback()
+            connection.autoCommit = true
+            backfillConsumedCanonicalNonce(connection, legacy.replayId, legacy.expiresAt)
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         } catch (failure: Exception) {
             connection.rollback()
             throw failure

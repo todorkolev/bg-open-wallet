@@ -1,11 +1,21 @@
 package bg.openwallet.attestationprovider
 
 import bg.openwallet.validationservice.ValidationOutcome
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.math.BigInteger
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPair
 import java.security.SecureRandom
+import java.security.Security
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -15,12 +25,15 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Base64
+import java.util.Date
 import java.util.zip.Inflater
 import tools.jackson.databind.node.ObjectNode
 
 internal fun runExtendedIssuanceTests() {
     testListenerAuthorityAndStatusOriginValidation()
     testMismatchedExtendedStatusSignerPrivateKeyRejected()
+    testExtendedStatusSignerRejectsCaAndInvalidKeyUsage()
+    testCachedExtendedStatusTokenExpiresWithSignerCertificate()
     testExtendedRecordProviderFactory()
     testFileExtendedStatusStoreRestartWithoutCollisions()
     testConcurrentExtendedStatusAllocatorsPreserveBothAllocations()
@@ -323,6 +336,100 @@ private fun testMismatchedExtendedStatusSignerPrivateKeyRejected() {
     check(configuredExtendedStatusSigner(validEnv) != null)
 }
 
+private fun buildStatusTestCertificate(
+    keyPair: KeyPair,
+    notBefore: Instant,
+    notAfter: Instant,
+    isCa: Boolean,
+    keyUsageBits: Int?,
+): X509Certificate {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val name = X500Name("CN=BGOW Status Test Cert")
+    val builder = JcaX509v3CertificateBuilder(
+        name, BigInteger.valueOf(42), Date.from(notBefore), Date.from(notAfter), name, keyPair.public,
+    )
+    builder.addExtension(Extension.basicConstraints, true, if (isCa) BasicConstraints(0) else BasicConstraints(false))
+    if (keyUsageBits != null) {
+        builder.addExtension(Extension.keyUsage, true, KeyUsage(keyUsageBits))
+    }
+    return JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        builder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(keyPair.private)),
+    )
+}
+
+private fun testExtendedStatusSignerRejectsCaAndInvalidKeyUsage() {
+    val now = Instant.parse("2026-06-01T10:00:00Z")
+    val statusPki = buildIssuerCertPair("Status-CA-Reject", now)
+    // CA certificate with keyCertSign + cRLSign must be rejected both directly and via environment loader.
+    check(refusedWith {
+        ExtendedStatusSigner(statusPki.rootKey, listOf(statusPki.rootCert.encoded))
+    } is IllegalArgumentException) { "ExtendedStatusSigner must reject a CA certificate" }
+    val caEnv = mapOf(
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(statusPki.rootKey.public.encoded),
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PRIVATE_KEY_PKCS8" to Base64.getEncoder().encodeToString(statusPki.rootKey.private.encoded),
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_CERTIFICATE_DER" to Base64.getEncoder().encodeToString(statusPki.rootCert.encoded),
+    )
+    check(refusedWith { configuredExtendedStatusSigner(caEnv) } is IllegalArgumentException) {
+        "configuredExtendedStatusSigner must reject a CA certificate"
+    }
+
+    val key = generateEcP256()
+    val noKeyUsage = buildStatusTestCertificate(key, now.minusSeconds(60), now.plusSeconds(3600), isCa = false, keyUsageBits = null)
+    val wrongKeyUsage = buildStatusTestCertificate(key, now.minusSeconds(60), now.plusSeconds(3600), isCa = false, keyUsageBits = KeyUsage.keyEncipherment)
+    val certSignLeaf = buildStatusTestCertificate(key, now.minusSeconds(60), now.plusSeconds(3600), isCa = false, keyUsageBits = KeyUsage.digitalSignature or KeyUsage.keyCertSign)
+    val caWithDigitalSig = buildStatusTestCertificate(key, now.minusSeconds(60), now.plusSeconds(3600), isCa = true, keyUsageBits = KeyUsage.digitalSignature)
+    for (badCert in listOf(noKeyUsage, wrongKeyUsage, certSignLeaf, caWithDigitalSig)) {
+        check(refusedWith { ExtendedStatusSigner(key, listOf(badCert.encoded)) } is IllegalArgumentException) {
+            "ExtendedStatusSigner must reject certificate with basicConstraints=${badCert.basicConstraints}, keyUsage=${badCert.keyUsage?.contentToString()}"
+        }
+    }
+    val validLeaf = buildStatusTestCertificate(key, now.minusSeconds(60), now.plusSeconds(3600), isCa = false, keyUsageBits = KeyUsage.digitalSignature)
+    check(ExtendedStatusSigner(key, listOf(validLeaf.encoded)).leaf().encoded.contentEquals(validLeaf.encoded))
+}
+
+private fun testCachedExtendedStatusTokenExpiresWithSignerCertificate() {
+    val now = Instant.parse("2026-06-01T10:00:00Z")
+    val certNotAfter = now.plusSeconds(10)
+    val clock = SteppingClock(now)
+    val key = generateEcP256()
+    val shortLivedCert = buildStatusTestCertificate(
+        keyPair = key,
+        notBefore = now.minusSeconds(60),
+        notAfter = certNotAfter,
+        isCa = false,
+        keyUsageBits = KeyUsage.digitalSignature,
+    )
+    val allocator = ExtendedCredentialStatusAllocator(runId = "run-expiring-signer", shards = 2, clock = clock)
+    val publisher = ExtendedStatusListPublisher(
+        runId = "run-expiring-signer",
+        issuerIdentifier = DEFAULT_ATTESTATION_ISSUER_ID,
+        allocator = allocator,
+        clock = clock,
+        teardown = now.plusSeconds(86_400),
+        statusSigner = ExtendedStatusSigner(key, listOf(shortLivedCert.encoded)),
+        documentSigners = emptyMap(),
+    )
+
+    val initialToken = publisher.publish(ExtendedCredentialKind.MDL, "list-1")
+    val verified = verifyStatusListToken(initialToken, shortLivedCert, allocator.listUri("mdl", "list-1"), now)
+    check(verified.payload["exp"].asLong() <= certNotAfter.epochSecond) {
+        "issued status token exp (${verified.payload["exp"].asLong()}) exceeded signer cert notAfter (${certNotAfter.epochSecond})"
+    }
+    check(verified.payload["exp"].asLong() == certNotAfter.epochSecond)
+    check(verified.payload["ttl"].asLong() <= 10L)
+
+    // Still valid 5s later (cache hit).
+    clock.now = now.plusSeconds(5)
+    check(publisher.publish(ExtendedCredentialKind.MDL, "list-1") == initialToken)
+
+    // 1 second after certificate expiry (still inside the 60s cache window): cached token MUST NOT be returned.
+    clock.now = certNotAfter.plusSeconds(1)
+    val expiredError = refusedWith { publisher.publish(ExtendedCredentialKind.MDL, "list-1") }
+    check((expiredError as? ProtocolFailure)?.reason == FailureReason.SIGNER_UNAVAILABLE) {
+        "expected SIGNER_UNAVAILABLE 1s after cert expiry, got $expiredError"
+    }
+}
+
 private fun testConcurrentAttestationStateStoresPreserveBothNonces() {
     val directory = Files.createTempDirectory("attest-state-store-concurrent")
     try {
@@ -428,9 +535,20 @@ private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement(
         check(allocator.entry("mdl", "list-1", 0)?.revoked == false)
         check(allocator.packed("mdl", "list-1").first[0].toInt() and 1 == 0)
 
-        // Post-upgrade allocation upgrades the file to v3 while preserving legacy exactValidUntil=false metadata.
+        // Post-upgrade allocation keeps exact version 2 format compatible with 850e04ae rolling-upgrade replicas.
         val postUpgrade = allocator.allocate("mdl", replacementValidUntil)
         check(postUpgrade.uri.endsWith("/list-3"))
+        val persistedAfterUpgrade = JSON.readTree(Files.readAllBytes(path)) as ObjectNode
+        check(persistedAfterUpgrade["version"].asInt() == 2) {
+            "extended status store must write version 2 for rolling-upgrade compatibility, got ${persistedAfterUpgrade["version"]}"
+        }
+        check(persistedAfterUpgrade.propertyNames().toSet() == setOf("entries", "run_id", "sealed_through", "status_base_uri", "version"))
+        val expectedEntryFields = setOf("index", "list_id", "revoked", "status_type", "valid_until")
+        persistedAfterUpgrade["entries"].forEach { row ->
+            check((row as ObjectNode).propertyNames().toSet() == expectedEntryFields) {
+                "entry has unexpected fields for 850e04ae compatibility: ${row.propertyNames()}"
+            }
+        }
         val upgraded = open()
 
         // Pre-upgrade live mDL and EHIC credentials whose signed expiry was clamped earlier than persisted valid_until CAN be revoked.
@@ -443,8 +561,8 @@ private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement(
         // Delayed revocation for the expired original credential (T1) STILL fails closed after upgrade.
         check(!upgraded.revoke(originalRef))
 
-        // Post-upgrade exact-bound entry still requires exact validUntil match even while live.
-        check(!upgraded.revoke(postUpgrade.uri, postUpgrade.index, postUpgrade.validUntil.minusSeconds(1)))
+        // Post-upgrade non-recycled v2 entry refuses expiry beyond persisted validUntil and accepts <= validUntil.
+        check(!upgraded.revoke(postUpgrade.uri, postUpgrade.index, postUpgrade.validUntil.plusSeconds(1)))
         check(upgraded.revoke(postUpgrade))
 
         // Revoking the replacement credential (T2) succeeds and flips bit 0 to 1.
@@ -484,6 +602,34 @@ private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement(
         check(!v2Allocator.revoke(v2Uri, 3, replacementValidUntil.plusSeconds(1)))
         check(v2Allocator.revoke(v2Uri, 3, originalValidUntil))
         check(v2Allocator.entry("ehic", "list-3", 3)?.revoked == true)
+
+        // Existing version 3 files on disk are still accepted on read and rewritten cleanly as version 2.
+        val v3Path = directory.resolve("legacy-v3-extended-status.jcs")
+        val legacyV3 = JSON.createObjectNode().apply {
+            set("entries", JSON.createArrayNode().add(
+                JSON.createObjectNode()
+                    .put("exact_valid_until", false)
+                    .put("index", 4)
+                    .put("list_id", "list-3")
+                    .put("revoked", false)
+                    .put("status_type", "mdl")
+                    .put("valid_until", replacementValidUntil.epochSecond),
+            ))
+            put("run_id", runId)
+            put("sealed_through", 2)
+            put("status_base_uri", base)
+            put("version", 3)
+        }
+        Files.write(v3Path, Jcs.encode(legacyV3))
+        val v3Allocator = ExtendedCredentialStatusAllocator(
+            runId = runId, shards = 2, statusBaseUri = base, entriesPerList = 8,
+            persistence = FileExtendedStatusStore(v3Path, runId, base),
+            clock = clock,
+        )
+        check(v3Allocator.revoke(v3Allocator.listUri("mdl", "list-3"), 4, replacementValidUntil))
+        val rewritten = JSON.readTree(Files.readAllBytes(v3Path)) as ObjectNode
+        check(rewritten["version"].asInt() == 2)
+        check((rewritten["entries"][0] as ObjectNode).propertyNames().toSet() == expectedEntryFields)
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
@@ -1006,14 +1152,14 @@ private fun testExtendedIssuanceStatusPublicationEndToEnd() {
             check(validateEhic(fetchRaw(mdl.statusUri)).result == ValidationOutcome.INVALID)
 
             // 5. Revoke -> the published bit flips to INVALID (1) and validation reports REVOKED; others are unaffected.
-            check(!h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex, mdl.validUntil.minusSeconds(1)))
+            check(!h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex, mdl.validUntil.plusSeconds(1)))
             check(h.app.revokeExtendedStatus(mdl.statusUri, mdl.statusIndex, mdl.validUntil))
             check(!h.app.revokeExtendedStatus(mdl.statusUri.replace("/mdl/", "/pid/"), mdl.statusIndex, mdl.validUntil))
             check(fetch(mdl.statusUri, h.mdlPki.leafCert).bit(mdl.statusIndex) == 1)
             check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 0)
             validateMdl(fetchRaw(mdl.statusUri)).requireRevoked("revoked mDL")
             validateEhic(fetchRaw(ehic.statusUri)).requireValid("EHIC after mDL revocation")
-            check(!h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex, ehic.expiresAt.minusSeconds(1)))
+            check(!h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex, ehic.expiresAt.plusSeconds(1)))
             check(h.app.revokeExtendedStatus(ehic.statusUri, ehic.statusIndex, ehic.expiresAt))
             check(fetch(ehic.statusUri, h.ehicPki.leafCert).bit(ehic.statusIndex) == 1)
             validateEhic(fetchRaw(ehic.statusUri)).requireRevoked("revoked EHIC")

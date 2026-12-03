@@ -9,11 +9,11 @@ for Helm adoption on first install (README.md "Namespace and PodSecurity Admissi
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ .Release.Namespace }}
+  name: {{ .Release.Namespace | quote }}
   labels:
-    kubernetes.io/metadata.name: {{ .Release.Namespace }}
-    app.kubernetes.io/part-of: bg-open-wallet
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+    app.kubernetes.io/part-of: "bg-open-wallet"
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
     bgow.eudi.bg/environment: {{ .Values.global.environment | quote }}
     pod-security.kubernetes.io/enforce: {{ required "global.podSecurity.enforce is required" $psa.enforce | quote }}
     pod-security.kubernetes.io/enforce-version: {{ $psa.enforceVersion | default "latest" | quote }}
@@ -22,5 +22,5 @@ metadata:
     pod-security.kubernetes.io/warn: {{ required "global.podSecurity.warn is required" $psa.warn | quote }}
     pod-security.kubernetes.io/warn-version: {{ $psa.warnVersion | default "latest" | quote }}
   annotations:
-    helm.sh/resource-policy: keep
+    helm.sh/resource-policy: "keep"
 {{- end }}

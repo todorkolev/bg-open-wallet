@@ -1190,3 +1190,105 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/%2E%2E/token"))))
     #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/./token"))))
 }
+
+@Test func ehicVerifierSupportsDefaultSdAlgAndRecursiveNestedDisclosures() throws {
+    let signer = try TestMdocIssuer(documentSignerEKU: false)
+    let holder = try WalletECDSA.generate()
+    let now = Date()
+    let epoch = Int(now.timeIntervalSince1970)
+    let issuer = "https://attest.bg-open-wallet.test"
+    let vct = "eu.europa.ec.eudi.ehic.1"
+
+    func digestOf(_ disclosure: String) throws -> String {
+        WalletEncoding.base64URL(try WalletCrypto.sha256(Data(disclosure.utf8)))
+    }
+
+    func signRawPayload(_ payloadData: Data, disclosures: [String]) throws -> String {
+        let header = json(["alg": "ES256", "typ": "dc+sd-jwt", "x5c": [signer.leafDER.base64EncodedString()]])
+        let token = try jwt(header, payloadData) { try WalletECDSA.signRaw($0, with: signer.key) }
+        return ([token] + disclosures).joined(separator: "~") + "~"
+    }
+
+    func signPayload(_ payload: [String: Any], disclosures: [String]) throws -> String {
+        try signRawPayload(json(payload), disclosures: disclosures)
+    }
+
+    func basePayload(includeSdAlg: Bool = true) -> [String: Any] {
+        var payload: [String: Any] = [
+            "iss": issuer, "vct": vct, "iat": epoch - 60, "exp": epoch + 86_400,
+            "cnf": ["jwk": LiveCredentialWire.jwk(holder.publicKey)],
+            "status": ["status_list": ["idx": 3, "uri": "https://status.bg-open-wallet.test/ehic"]],
+        ]
+        if includeSdAlg { payload["_sd_alg"] = "sha-256" }
+        return payload
+    }
+
+    func verify(_ sdJWT: String) throws -> HolderSdJwtVerifier.Verified {
+        try HolderSdJwtVerifier.verify(
+            sdJWT, expectedVCT: vct, expectedIssuer: issuer,
+            deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+    }
+
+    // RFC 9901 §4.1.1: omitted _sd_alg defaults to sha-256.
+    let salt1 = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
+    let countryDisclosure = WalletEncoding.base64URL(json([salt1, "issuing_country", "BG"]))
+    var omittedAlgPayload = basePayload(includeSdAlg: false)
+    omittedAlgPayload["_sd"] = [try digestOf(countryDisclosure)]
+    let omittedVerified = try verify(try signPayload(omittedAlgPayload, disclosures: [countryDisclosure]))
+    #expect(omittedVerified.claims == ["issuing_country"])
+
+    // Explicit null, non-string, or unsupported _sd_alg must be rejected.
+    let omittedRaw = String(decoding: json(omittedAlgPayload), as: UTF8.self)
+    for badAlgJSON in ["null", #""sha-512""#, #""md5""#, "256", "true"] {
+        let mutated = String(omittedRaw.dropLast()) + ",\"_sd_alg\":\(badAlgJSON)}"
+        #expect(throws: WalletIssue.invalidSignature) {
+            _ = try verify(try signRawPayload(Data(mutated.utf8), disclosures: [countryDisclosure]))
+        }
+    }
+
+    // RFC 9901 §7.1: valid nested disclosures inside insurance._sd, inside a disclosed object, and in an array.
+    let salt2 = WalletEncoding.base64URL(Data(repeating: 2, count: 16))
+    let salt3 = WalletEncoding.base64URL(Data(repeating: 3, count: 16))
+    let salt4 = WalletEncoding.base64URL(Data(repeating: 4, count: 16))
+    let salt5 = WalletEncoding.base64URL(Data(repeating: 5, count: 16))
+    let nestedInstID = WalletEncoding.base64URL(json([salt2, "institution_id", "BG-NHIF-1000"]))
+    let nestedInner = WalletEncoding.base64URL(json([salt3, "code", "EU-EHIC"]))
+    let nestedDetails = WalletEncoding.base64URL(json([salt4, "details", ["_sd": [try digestOf(nestedInner)]]]))
+    let arrayElem = WalletEncoding.base64URL(json([salt5, "emergency_care"]))
+    var nestedPayload = basePayload(includeSdAlg: false)
+    nestedPayload["insurance"] = ["_sd": [try digestOf(nestedInstID), try digestOf(nestedDetails)]]
+    nestedPayload["benefits"] = [["...": try digestOf(arrayElem)]]
+    let nestedVerified = try verify(try signPayload(nestedPayload, disclosures: [nestedInstID, nestedDetails, nestedInner, arrayElem]))
+    #expect(nestedVerified.claims == ["insurance.institution_id", "insurance.details", "insurance.details.code", "benefits[0]"])
+
+    // Duplicate digest across root _sd and nested insurance._sd must be rejected.
+    var dupAcrossLevels = basePayload()
+    dupAcrossLevels["_sd"] = [try digestOf(nestedInstID)]
+    dupAcrossLevels["insurance"] = ["_sd": [try digestOf(nestedInstID)]]
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try verify(try signPayload(dupAcrossLevels, disclosures: [nestedInstID]))
+    }
+
+    // Plaintext collision inside nested object must be rejected.
+    var nestedCollision = basePayload()
+    nestedCollision["insurance"] = ["institution_id": "BG-PLAIN", "_sd": [try digestOf(nestedInstID)]]
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try verify(try signPayload(nestedCollision, disclosures: [nestedInstID]))
+    }
+
+    // Reserved claim names _sd and ... inside nested object must be rejected.
+    for reserved in ["_sd", "..."] {
+        let badNested = WalletEncoding.base64URL(json([salt2, reserved, "bad"]))
+        var payload = basePayload()
+        payload["insurance"] = ["_sd": [try digestOf(badNested)]]
+        #expect(throws: WalletIssue.invalidSignature) {
+            _ = try verify(try signPayload(payload, disclosures: [badNested]))
+        }
+    }
+
+    // Unreferenced disclosure presented in the SD-JWT must be rejected.
+    let unusedDisclosure = WalletEncoding.base64URL(json([salt2, "unused", "x"]))
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try verify(try signPayload(nestedPayload, disclosures: [nestedInstID, nestedDetails, nestedInner, arrayElem, unusedDisclosure]))
+    }
+}

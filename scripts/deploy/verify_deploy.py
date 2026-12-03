@@ -578,12 +578,130 @@ def hcl_address_segment(
     return segment[1], cursor, None
 
 
+def _hcl_scalar_kind(
+    expression: str,
+    local_values: dict[str, str] | None = None,
+    variable_types: dict[str, str] | None = None,
+    seen: set[str] | None = None,
+) -> str | None:
+    """Classify one HCL scalar expression into 'string', 'number_int', 'number_unknown', 'number_invalid', 'bool', or None."""
+    seen = set(seen or ())
+    current = expression.strip()
+    while current:
+        _, blank = blank_hcl(current)
+        pairs = hcl_delimiters(blank)
+        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
+            current = current[1:-1].strip()
+            _, blank = blank_hcl(current)
+            pairs = hcl_delimiters(blank)
+        compact = compact_hcl(current)
+        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
+            if ref[1] in seen or ref[1] not in local_values:
+                return None
+            seen.add(ref[1])
+            current = local_values[ref[1]].strip()
+            continue
+        if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
+            var_type = compact_hcl(variable_types.get(var_ref[1], ""))
+            if var_type == "string":
+                return "string"
+            if var_type == "number":
+                return "number_unknown"
+            if var_type == "bool":
+                return "bool"
+            return None
+        if re.fullmatch(r'"(?:\\.|[^"\\])*"', compact):
+            return "string"
+        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", compact):
+            number = Decimal(compact)
+            return "number_int" if number >= 0 and number == number.to_integral_value() else "number_invalid"
+        if compact in {"true", "false"}:
+            return "bool"
+        return None
+    return None
+
+
+def _toset_element_key_kind(
+    expression: str,
+    local_values: dict[str, str] | None = None,
+    variable_types: dict[str, str] | None = None,
+    seen: set[str] | None = None,
+) -> str | None:
+    """Classify the element type of toset(expression) into 'count' (number), 'for_each' (string), 'invalid', or None."""
+    seen = set(seen or ())
+    current = expression.strip()
+    while current:
+        _, blank = blank_hcl(current)
+        pairs = hcl_delimiters(blank)
+        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
+            current = current[1:-1].strip()
+            _, blank = blank_hcl(current)
+            pairs = hcl_delimiters(blank)
+        compact = compact_hcl(current)
+        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
+            if ref[1] in seen or ref[1] not in local_values:
+                return None
+            seen.add(ref[1])
+            current = local_values[ref[1]].strip()
+            continue
+        if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
+            var_type = compact_hcl(variable_types.get(var_ref[1], ""))
+            if var_type in {"list(number)", "set(number)"}:
+                return "count"
+            if var_type in {"list(string)", "set(string)"}:
+                return "for_each"
+            if var_type in {"list(bool)", "set(bool)"}:
+                return "invalid"
+            if var_type.startswith("tuple(") and var_type.endswith(")"):
+                elem_types = hcl_tuple(var_type[6:-1])
+                if elem_types:
+                    if all(elem == "number" for elem in elem_types):
+                        return "count"
+                    if any(elem == "string" for elem in elem_types) and all(
+                        elem in {"string", "number", "bool"} for elem in elem_types
+                    ):
+                        return "for_each"
+                    if all(elem == "bool" for elem in elem_types):
+                        return "invalid"
+            return None
+        elements = hcl_tuple(current)
+        if elements is not None:
+            if not elements:
+                return None
+            kinds = [_hcl_scalar_kind(item, local_values, variable_types, seen) for item in elements]
+            if any(kind is None for kind in kinds):
+                return None
+            if any(kind == "string" for kind in kinds):
+                if all(kind in {"string", "number_int", "number_unknown", "number_invalid", "bool"} for kind in kinds):
+                    return "for_each"
+                return None
+            if all(kind in {"number_int", "number_unknown"} for kind in kinds):
+                return "count"
+            if all(kind in {"number_int", "number_unknown", "number_invalid"} for kind in kinds):
+                return "invalid"
+            if all(kind == "bool" for kind in kinds):
+                return "invalid"
+            return None
+        call = re.match(rf"({HCL_IDENT})\s*\(", blank)
+        if call and pairs.get(call.end() - 1) == len(blank) - 1:
+            arg = current[call.end():-1].strip()
+            if call[1] == "range":
+                return "count"
+            if call[1] in {"keys", "compact", "sort"}:
+                return "for_each"
+            if call[1] in {"tolist", "toset", "distinct", "reverse"}:
+                current = arg
+                continue
+        return None
+    return None
+
+
 def import_for_each_key_kind(
     expression: str,
     local_values: dict[str, str] | None = None,
     variable_types: dict[str, str] | None = None,
 ) -> str | None:
-    """Return 'count' for list/tuple import for_each, 'for_each' for non-numeric map/set, or None if compatible with either/unknown."""
+    """Return 'count' for list/tuple/numeric-set import for_each, 'for_each' for map/string-set, 'invalid' for unusable keys, or None if unknown."""
     seen: set[str] = set()
     current = expression.strip()
     while current:
@@ -607,9 +725,11 @@ def import_for_each_key_kind(
             if re.match(r"^(?:map|object)\(", var_type) or var_type in {"map", "object"}:
                 return "for_each"
             if var_type == "set(number)":
-                return None
+                return "count"
             if var_type == "set(string)":
                 return "for_each"
+            if var_type == "set(bool)":
+                return "invalid"
             return None
         if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
             return "count"
@@ -620,26 +740,7 @@ def import_for_each_key_kind(
             if call[1] in {"tolist", "concat", "flatten", "range", "values", "keys"}:
                 return "count"
             if call[1] == "toset":
-                inner = current[call.end():-1].strip()
-                elements = hcl_tuple(inner)
-                if elements is not None:
-                    if not elements:
-                        return None
-                    if all(
-                        import_index_kind(item, each_key_kind=None) == "count"
-                        or ((literal := hcl_static_string(item)) is not None and re.fullmatch(r"[0-9]+", literal))
-                        for item in elements
-                    ):
-                        return None
-                    return "for_each"
-                inner_compact = compact_hcl(inner)
-                if inner_compact.startswith("range("):
-                    return None
-                if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", inner_compact)):
-                    var_type = compact_hcl(variable_types.get(var_ref[1], ""))
-                    if var_type in {"list(number)", "set(number)"}:
-                        return None
-                return "for_each"
+                return _toset_element_key_kind(current[call.end():-1].strip(), local_values, variable_types, seen)
             if call[1] in {"tomap", "merge", "zipmap"}:
                 return "for_each"
         return None
@@ -2194,16 +2295,17 @@ def _ports(rule: dict) -> set[tuple[str, int]]:
     return _rule_ports(rule)[0]
 
 
-def permits_tcp_port(rule: dict, port: int) -> bool:
+def permits_tcp_port(rule: dict, port: int, *, named_ports: frozenset[str] = frozenset()) -> bool:
     ports = rule.get("ports")
     # Per Kubernetes NetworkPolicy API, omitting `ports` or setting `ports: []` matches all ports.
     if not ports:
         return True
     for item in ports:
-        if item.get("protocol", "TCP") != "TCP":
+        proto = item.get("protocol")
+        if proto is not None and str(proto).upper() != "TCP":
             continue
         raw_port = item.get("port")
-        if raw_port is None:
+        if raw_port is None or raw_port == "":
             return True
         if isinstance(raw_port, bool):
             continue
@@ -2211,6 +2313,8 @@ def permits_tcp_port(rule: dict, port: int) -> bool:
             start = raw_port
         elif isinstance(raw_port, str) and raw_port.isdigit():
             start = int(raw_port)
+        elif isinstance(raw_port, str) and raw_port.lower() in named_ports:
+            return True
         else:
             continue
         raw_end = item.get("endPort")
@@ -2231,6 +2335,10 @@ def permits_tcp_port(rule: dict, port: int) -> bool:
     return False
 
 
+def permits_external_https(rule: dict) -> bool:
+    return permits_tcp_port(rule, 443, named_ports=frozenset({"https"}))
+
+
 INTERNAL_IPV4_NETWORKS = (
     ipaddress.IPv4Network("10.0.0.0/8"),
     ipaddress.IPv4Network("172.16.0.0/12"),
@@ -2248,6 +2356,77 @@ def is_internal_cidr(cidr: str) -> bool:
     if isinstance(net, ipaddress.IPv4Network):
         return net.prefixlen > 0 and any(net.subnet_of(private) for private in INTERNAL_IPV4_NETWORKS)
     return net.prefixlen > 0 and (net.is_private or net.is_loopback or net.is_link_local)
+
+
+def is_internal_ip_block(block: dict) -> bool:
+    """Return True iff every effective subnet of ipBlock (cidr minus all excepts) is internal."""
+    if not isinstance(block, dict):
+        return False
+    try:
+        net = ipaddress.ip_network(str(block.get("cidr", "")), strict=False)
+    except ValueError:
+        return False
+    remaining = [net]
+    for exc_cidr in block.get("except") or []:
+        try:
+            exc = ipaddress.ip_network(str(exc_cidr), strict=False)
+        except ValueError:
+            return False
+        if exc.version != net.version:
+            return False
+        updated = []
+        for sub in remaining:
+            if sub.subnet_of(exc):
+                continue
+            if exc.subnet_of(sub):
+                updated.extend(sub.address_exclude(exc))
+            else:
+                updated.append(sub)
+        remaining = updated
+    return all(is_internal_cidr(str(sub)) for sub in remaining)
+
+
+def pod_selectors_overlap(selector_a: dict | None, selector_b: dict | None) -> bool:
+    """Return True iff two Kubernetes LabelSelectors can match at least one common Pod."""
+    constraints: dict[str, list[tuple[str, list[str]]]] = {}
+    for selector in (selector_a or {}, selector_b or {}):
+        if not isinstance(selector, dict):
+            return True
+        for key, value in (selector.get("matchLabels") or {}).items():
+            constraints.setdefault(str(key), []).append(("In", [str(value)]))
+        for expr in selector.get("matchExpressions") or []:
+            if not isinstance(expr, dict) or "key" not in expr or "operator" not in expr:
+                continue
+            op = str(expr["operator"])
+            raw_vals = expr.get("values")
+            vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
+            constraints.setdefault(str(expr["key"]), []).append((op, vals))
+    for reqs in constraints.values():
+        must_exist = False
+        must_not_exist = False
+        allowed: set[str] | None = None
+        forbidden: set[str] = set()
+        unknown_op = False
+        for op, vals in reqs:
+            if op == "In":
+                must_exist = True
+                val_set = set(vals)
+                allowed = val_set if allowed is None else (allowed & val_set)
+            elif op == "NotIn":
+                forbidden.update(vals)
+            elif op == "Exists":
+                must_exist = True
+            elif op == "DoesNotExist":
+                must_not_exist = True
+            else:
+                unknown_op = True
+        if unknown_op:
+            continue
+        if must_exist and must_not_exist:
+            return False
+        if allowed is not None and not (allowed - forbidden):
+            return False
+    return True
 
 
 def _peers(rule: dict, key: str) -> list[dict]:
@@ -2336,14 +2515,28 @@ def platform_policy_failures(
         failures.append(f"platform policies: no CoreDNS policy for {dns_namespace} {dns_selector} (the chart's DNS selector)")
     else:
         spec = coredns[0]["spec"]
-        dns_in = [rule for rule in spec.get("ingress") or []
-                  if {"namespaceSelector": {}} in _peers(rule, "from") and {("UDP", 53), ("TCP", 53)} <= _ports(rule)]
-        if not dns_in:
-            failures.append("platform policies: CoreDNS must admit UDP+TCP 53 from every namespace")
-        dns_out = [rule for rule in spec.get("egress") or []
-                   if {("UDP", 53), ("TCP", 53)} <= _ports(rule) and resolver and resolver <= _cidrs(rule, "to")]
-        if not dns_out:
-            failures.append(f"platform policies: CoreDNS egress must reach the VPC resolver {sorted(resolver)} on UDP+TCP 53")
+        dns_in_ports = {
+            port
+            for rule in spec.get("ingress") or []
+            if {"namespaceSelector": {}} in _peers(rule, "from")
+            for port in _ports(rule)
+        }
+        if dns_in_ports != {("UDP", 53), ("TCP", 53)}:
+            failures.append(
+                f"platform policies: CoreDNS ingress from every namespace permits {sorted(dns_in_ports)}, "
+                f"expected exactly [('TCP', 53), ('UDP', 53)]"
+            )
+        dns_out_ports = {
+            port
+            for rule in spec.get("egress") or []
+            if resolver and resolver <= _cidrs(rule, "to")
+            for port in _ports(rule)
+        }
+        if dns_out_ports != {("UDP", 53), ("TCP", 53)}:
+            failures.append(
+                f"platform policies: CoreDNS egress to VPC resolver {sorted(resolver)} permits {sorted(dns_out_ports)}, "
+                f"expected exactly [('TCP', 53), ('UDP', 53)]"
+            )
     for app in ("ebs-csi-controller", "ebs-csi-node"):
         found = [doc for (ns, _), doc in policies.items()
                  if ns == "kube-system" and (doc["spec"].get("podSelector") or {}).get("matchLabels") == {"app": app}]
@@ -2377,6 +2570,23 @@ def platform_policy_failures(
         failures.append(
             f"platform policies: ingress-nginx-controller egress to {NAMESPACE} permits {sorted(workload_egress_ports)}, "
             f"expected global.networkPolicy.ingressAllowedPorts {sorted(allowed_ingress_ports)}"
+        )
+    allowed_metrics_ports = {("TCP", int(port)) for port in (network_policy.get("metricsAllowedPorts") or [])}
+    monitoring_namespace = network_policy.get("monitoringNamespace") or "monitoring"
+    prometheus_spec = policies.get((monitoring_namespace, "prometheus"), {}).get("spec") or {}
+    prometheus_workload_egress_ports = {
+        port
+        for rule in prometheus_spec.get("egress") or []
+        if any(
+            peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
+            for peer in _peers(rule, "to")
+        )
+        for port in _ports(rule)
+    }
+    if not allowed_metrics_ports or prometheus_workload_egress_ports != allowed_metrics_ports:
+        failures.append(
+            f"platform policies: prometheus egress to {NAMESPACE} permits {sorted(prometheus_workload_egress_ports)}, "
+            f"expected global.networkPolicy.metricsAllowedPorts {sorted(allowed_metrics_ports)}"
         )
     api_cidrs = control_plane | {API_CLUSTER_IP}
     for key, labels in PLATFORM_API_POLICIES.items():
@@ -2417,13 +2627,12 @@ def platform_policy_failures(
     for (namespace, protected), port in (
         (("ingress-nginx", "ingress-nginx-controller"), 8443), (("monitoring", "prometheus"), 9090),
     ):
-        labels = PLATFORM_API_POLICIES[(namespace, protected)]
+        protected_selector = {"matchLabels": PLATFORM_API_POLICIES[(namespace, protected)]}
         for (ns, name), doc in policies.items():
             if ns != namespace or name == protected:
                 continue
             spec = doc["spec"]
-            if any(key in labels and labels[key] != value
-                   for key, value in (spec.get("podSelector", {}).get("matchLabels") or {}).items()):
+            if not pod_selectors_overlap(protected_selector, spec.get("podSelector")):
                 continue
             if any(permits_tcp_port(rule, port) for rule in spec.get("ingress") or []):
                 failures.append(f"platform policies: {name} also admits TCP {port} to pods selected by {protected}")
@@ -2548,6 +2757,22 @@ def check_platform_policies(findings: Findings, values: dict) -> None:
                     for port_entry in rule.get("ports", []):
                         if port_entry.get("port") == 8080:
                             port_entry["endPort"] = end_port
+        mutations.append((label, variant))
+    for label, end_port in (("CoreDNS widens DNS ingress via endPort 54", 54), ("prometheus widens workload metrics port via endPort 9091", 9091)):
+        variant = copy.deepcopy(documents)
+        for doc in variant:
+            if end_port == 54 and selects(doc, "kube-system", {"k8s-app": "kube-dns"}):
+                for rule in doc["spec"].get("ingress", []):
+                    if {"namespaceSelector": {}} in _peers(rule, "from"):
+                        for port_entry in rule.get("ports", []):
+                            if port_entry.get("port") == 53:
+                                port_entry["endPort"] = end_port
+            if end_port == 9091 and selects(doc, "monitoring", {"app.kubernetes.io/name": "prometheus"}):
+                for rule in doc["spec"].get("egress", []):
+                    if any(peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}} for peer in _peers(rule, "to")):
+                        for port_entry in rule.get("ports", []):
+                            if port_entry.get("port") == 9090:
+                                port_entry["endPort"] = end_port
         mutations.append((label, variant))
 
     for label, variant in mutations:
@@ -3052,6 +3277,12 @@ def render_guard_failures(values: dict) -> list[str]:
             ingress_allowed_ports.add(allowed_port)
         else:
             failures.append(f"global.networkPolicy.ingressAllowedPorts entry {allowed_port!r} must be an integer in 1..65535")
+    metrics_allowed_ports: set[int] = set()
+    for allowed_port in netpol.get("metricsAllowedPorts") or []:
+        if isinstance(allowed_port, int) and not isinstance(allowed_port, bool) and 1 <= allowed_port <= 65535:
+            metrics_allowed_ports.add(allowed_port)
+        else:
+            failures.append(f"global.networkPolicy.metricsAllowedPorts entry {allowed_port!r} must be an integer in 1..65535")
     services = values.get("services") or {}
     for name, svc in services.items():
         if (svc.get("ingress") or {}).get("exposed"):
@@ -3075,6 +3306,10 @@ def render_guard_failures(values: dict) -> list[str]:
             )
             if not valid_metrics_port:
                 failures.append(f"{name}: metricsPort must be an integer in 1..65535 (got {metrics_port!r})")
+            elif netpol.get("enabled") and metrics_port not in metrics_allowed_ports:
+                failures.append(
+                    f"{name}: advertises metricsPort {metrics_port}, which is not in global.networkPolicy.metricsAllowedPorts"
+                )
         if name in FIXED_LISTENER_PORTS and (not valid_port or port != FIXED_LISTENER_PORTS[name]):
             failures.append(f"{name}: requires port {FIXED_LISTENER_PORTS[name]} with the current runtime")
         svc_ingress = svc.get("ingress") or {}
@@ -3125,6 +3360,18 @@ def render_guard_failures(values: dict) -> list[str]:
                         failures.append(f"{name}: extraEgress invalid ipBlock except {exc_cidr!r}")
                     elif not (exc_net.subnet_of(net) and exc_net != net):
                         failures.append(f"{name}: extraEgress ipBlock except {exc_cidr!r} is not a strict subset of {net}")
+            if (
+                netpol.get("enabled")
+                and not netpol.get("externalHttpsCidrs")
+                and permits_external_https(rule)
+                and any(
+                    "ipBlock" in peer and not is_internal_ip_block(peer.get("ipBlock") or {})
+                    for peer in (rule.get("to") or [])
+                )
+            ):
+                failures.append(
+                    f"{name}: extraEgress permits external TCP 443 while global.networkPolicy.externalHttpsCidrs is empty"
+                )
         if netpol.get("enabled") and any(
             not rule.get("to") for rule in svc.get("extraEgress") or []
         ):
@@ -3265,10 +3512,14 @@ def render_guard_failures(values: dict) -> list[str]:
     return failures
 
 
-def helm_template(helm: str, value_files: list[Path]) -> tuple[bool, str]:
-    command = [helm, "template", HELM_RELEASE, str(CHART), "--namespace", NAMESPACE]
+def helm_template(
+    helm: str, value_files: list[Path], *, release: str = HELM_RELEASE, extra_args: list[str] | None = None,
+) -> tuple[bool, str]:
+    command = [helm, "template", release, str(CHART), "--namespace", NAMESPACE]
     for value_file in value_files:
         command += ["-f", str(value_file)]
+    if extra_args:
+        command += extra_args
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     return (True, result.stdout) if result.returncode == 0 else (False, result.stderr.strip()[-400:])
 
@@ -3283,15 +3534,45 @@ def rendered_workload_templates(documents: list[dict]) -> dict[str, dict]:
             for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}}
 
 
-def rendered_deployment_failures(documents: list[dict], values: dict) -> list[str]:
+def _non_string_map_entries(mapping: Any) -> list[tuple[Any, Any]]:
+    if not isinstance(mapping, dict):
+        return []
+    return [(k, v) for k, v in mapping.items() if not (isinstance(k, str) and isinstance(v, str))]
+
+
+def rendered_deployment_failures(documents: list[dict], values: dict, *, release: str = HELM_RELEASE) -> list[str]:
     failures = []
-    prefix = helm_fullname_prefix(values, HELM_RELEASE)
+    prefix = helm_fullname_prefix(values, release)
+    netpol = (values.get("global") or {}).get("networkPolicy") or {}
+    metrics_allowed_ports = {
+        port for port in (netpol.get("metricsAllowedPorts") or [])
+        if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
+    }
     services = [doc for doc in documents if doc["kind"] == "Service"]
     service_names = [doc["metadata"]["name"] for doc in services]
-    if len(service_names) != len(set(service_names)) or any(not re.fullmatch(RFC1035_LABEL, name) for name in service_names):
+    if (len(service_names) != len(set(service_names))
+            or any(not isinstance(name, str) or not re.fullmatch(RFC1035_LABEL, name) for name in service_names)):
         failures.append(f"invalid or colliding Service names: {service_names}")
     for doc in documents:
-        name = doc["metadata"]["name"]
+        meta = doc.get("metadata") or {}
+        name = meta.get("name")
+        if not isinstance(name, str) or not name:
+            failures.append(f"{doc.get('kind')}: metadata.name must be a non-empty string (got {name!r})")
+            continue
+        namespace = meta.get("namespace")
+        if namespace is not None and not isinstance(namespace, str):
+            failures.append(f"{name}: metadata.namespace must be a string (got {namespace!r})")
+        for field_name, mapping in (
+            ("metadata.labels", meta.get("labels")),
+            ("metadata.annotations", meta.get("annotations")),
+        ):
+            bad = _non_string_map_entries(mapping)
+            if bad:
+                failures.append(f"{name}: {field_name} must contain only string keys/values (got {bad!r})")
+        if doc["kind"] == "Service":
+            bad = _non_string_map_entries((doc.get("spec") or {}).get("selector"))
+            if bad:
+                failures.append(f"{name}: spec.selector must contain only string keys/values (got {bad!r})")
         if doc["kind"] == "StatefulSet":
             component = doc["metadata"]["labels"]["app.kubernetes.io/component"]
             headless = doc["spec"]["serviceName"]
@@ -3302,20 +3583,47 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
             if (len(name) > 52 or len(f"{name}-{'0' * 10}") > 63 or len(f"{name}-0") > 63
                     or not re.fullmatch(RFC1035_LABEL, f"{name}-0") or name != expected_sts):
                 failures.append(f"{component}: invalid StatefulSet name {name} (must be <= 52 chars for controller-revision-hash and match {expected_sts})")
-            if headless != expected_headless or not re.fullmatch(RFC1035_LABEL, headless):
+            if not isinstance(headless, str) or headless != expected_headless or not re.fullmatch(RFC1035_LABEL, headless):
                 failures.append(f"{component}: invalid headless Service name {headless} (expected {expected_headless})")
             if not any(service["metadata"]["name"] == headless and service["spec"].get("clusterIP") == "None"
                        and service["metadata"]["labels"]["app.kubernetes.io/component"] == component for service in services):
                 failures.append(f"{component}: missing matching headless Service {headless}")
-            # Preserve exact ec63c49b StatefulSet metadata.name (data-<sts>-0 PVC) and immutable spec.serviceName,
-            # as well as unhashed names whenever the full name fits within 52 chars.
+            # Preserve exact ec63c49b StatefulSet metadata.name (data-<sts>-0 PVC), volumeClaimTemplates[].metadata.name,
+            # matching container volumeMounts[].name, and immutable spec.serviceName, as well as unhashed names <= 52 chars.
             full = f"{prefix}-{component}"
             if len(full) <= 52:
                 if name != full:
                     failures.append(f"{component}: StatefulSet renamed from {full} to {name} (disconnects data-{full}-0 PVC)")
                 if headless != f"{full}-headless":
                     failures.append(f"{component}: StatefulSet {name} changed its immutable serviceName to {headless}")
+            vct_names = [
+                (vct.get("metadata") or {}).get("name")
+                for vct in (doc["spec"].get("volumeClaimTemplates") or [])
+            ]
+            if vct_names != ["data"]:
+                failures.append(
+                    f"{component}: StatefulSet volumeClaimTemplates names {vct_names!r} changed from baseline ['data'] "
+                    f"(disconnects data-{name}-0 PVC)"
+                )
+            containers = (doc["spec"].get("template") or {}).get("spec", {}).get("containers") or []
+            mount_names = [
+                mount.get("name")
+                for ctr in containers
+                for mount in (ctr.get("volumeMounts") or [])
+            ]
+            if "data" not in mount_names:
+                failures.append(
+                    f"{component}: StatefulSet container volumeMounts {mount_names!r} missing baseline PVC mount 'data'"
+                )
         if doc["kind"] in {"Deployment", "StatefulSet"}:
+            for field_name, mapping in (
+                ("spec.selector.matchLabels", (doc["spec"].get("selector") or {}).get("matchLabels")),
+                ("spec.template.metadata.labels", (doc["spec"]["template"].get("metadata") or {}).get("labels")),
+                ("spec.template.metadata.annotations", (doc["spec"]["template"].get("metadata") or {}).get("annotations")),
+            ):
+                bad = _non_string_map_entries(mapping)
+                if bad:
+                    failures.append(f"{name}: {field_name} must contain only string keys/values (got {bad!r})")
             pod_spec = doc["spec"]["template"]["spec"]
             for init in pod_spec.get("initContainers") or []:
                 if init.get("name") == "hsm-client-stage":
@@ -3327,6 +3635,9 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
                     if "value" in entry and not isinstance(entry["value"], str):
                         failures.append(f"{name}: env {entry.get('name')} value must be a string (got {entry['value']!r})")
         if doc["kind"] == "NetworkPolicy":
+            bad = _non_string_map_entries((doc["spec"].get("podSelector") or {}).get("matchLabels"))
+            if bad:
+                failures.append(f"{name}: spec.podSelector.matchLabels must contain only string keys/values (got {bad!r})")
             for rule in doc["spec"].get("egress") or []:
                 peers = rule.get("to")
                 if not peers:
@@ -3349,8 +3660,8 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
                                 continue
                             if not (exc_net.subnet_of(net) and exc_net != net):
                                 failures.append(f"{name}: ipBlock except {exc_cidr} is not a strict subset of {net}")
-                    if not values["global"]["networkPolicy"].get("externalHttpsCidrs") and permits_tcp_port(rule, 443):
-                        if any("ipBlock" in peer and not is_internal_cidr(str(peer["ipBlock"].get("cidr", ""))) for peer in peers):
+                    if not netpol.get("externalHttpsCidrs") and permits_external_https(rule):
+                        if any("ipBlock" in peer and not is_internal_ip_block(peer.get("ipBlock") or {}) for peer in peers):
                             failures.append(f"{name}: external TCP 443 egress with empty externalHttpsCidrs")
 
     workloads = rendered_workloads(documents)
@@ -3393,11 +3704,16 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
         else:
             if not (isinstance(metrics_port, int) and not isinstance(metrics_port, bool) and 1 <= metrics_port <= 65535):
                 failures.append(f"{name}: metricsPort must be an integer in 1..65535 (got {metrics_port!r})")
-            elif (container_metrics != [metrics_port]
-                  or any(entries != [(metrics_port, "metrics")] for entries in service_metrics)
-                  or annotations.get("prometheus.io/scrape") != "true"
-                  or annotations.get("prometheus.io/port") != str(metrics_port)):
-                failures.append(f"{name}: container, Service, and Prometheus annotations must match metricsPort {metrics_port}")
+            else:
+                if netpol.get("enabled") and metrics_port not in metrics_allowed_ports:
+                    failures.append(
+                        f"{name}: metricsPort {metrics_port} is not in global.networkPolicy.metricsAllowedPorts"
+                    )
+                if (container_metrics != [metrics_port]
+                        or any(entries != [(metrics_port, "metrics")] for entries in service_metrics)
+                        or annotations.get("prometheus.io/scrape") != "true"
+                        or annotations.get("prometheus.io/port") != str(metrics_port)):
+                    failures.append(f"{name}: container, Service, and Prometheus annotations must match metricsPort {metrics_port}")
         for probe_name in ("startupProbe", "readinessProbe", "livenessProbe"):
             probe = container.get(probe_name) or {}
             if (probe.get("httpGet") or probe.get("tcpSocket") or {}).get("port") != "http":
@@ -3502,6 +3818,9 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     group_gate = helm_block(witness, f'if and ({production}) $witness.hsmAccess (eq .Values.global.hsm.provider "cloudhsm")')
     group_body = helm_block(group_gate, "if $group")
     selector = helm_block(helpers, 'define "bg-open-wallet.selectorLabels"')
+    service_labels = helm_block(helpers, 'define "bg-open-wallet.serviceLabels"')
+    ip_block_internal = helm_block(helpers, 'define "bg-open-wallet.ipBlockIsInternal"')
+    rule_permits_443 = helm_block(helpers, 'define "bg-open-wallet.rulePermitsTcp443"')
     pod_proxy = helm_block(pod, "if $svc.trustedProxyCidrsEnv")
     selfcare_proxy = helm_block(pod_proxy, 'if eq $serviceName "selfcare-portal"')
     selfcare_host = helm_block(pod, 'if and $selfcareHost (has $serviceName (list "selfcare-portal" "wallet-provider"))')
@@ -3554,7 +3873,44 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
         "integer service port and ingress allowlist guard": (
             'regexMatch "^[1-9][0-9]{0,4}$" $portStr' in service_loop
             and 'regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr' in service_loop
+            and 'not (has $portStr $ingressAllowedPorts)' in service_loop
+            and 'not (has $metricsPortStr $metricsAllowedPorts)' in service_loop
             and "global.networkPolicy.ingressAllowedPorts" in service_loop
+            and "global.networkPolicy.metricsAllowedPorts" in service_loop
+        ),
+        "extraEgress external TCP 443 and ipBlock.except guard": (
+            bool(ip_block_internal)
+            and '"10.0.0.0/8"' in ip_block_internal
+            and bool(rule_permits_443)
+            and '"https"' in rule_permits_443
+            and 'include "bg-open-wallet.rulePermitsTcp443"' in extra_egress_netpol
+            and 'include "bg-open-wallet.ipBlockIsInternal" $block' in extra_egress_netpol
+            and 'include "bg-open-wallet.rulePermitsTcp443"' in service_loop
+            and 'include "bg-open-wallet.ipBlockIsInternal" $block' in service_loop
+        ),
+        "quoted string labels and metadata": (
+            'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}' in service_labels
+            and 'app.kubernetes.io/instance: {{ .root.Release.Name | quote }}' in service_labels
+            and 'app.kubernetes.io/component: {{ .serviceName | quote }}' in service_labels
+            and 'app.kubernetes.io/part-of: "bg-open-wallet"' in service_labels
+            and 'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}' in selector
+            and 'app.kubernetes.io/instance: {{ .root.Release.Name | quote }}' in selector
+            and 'app.kubernetes.io/component: {{ .serviceName | quote }}' in selector
+            and all(
+                "| quote" in line or "toYaml" in line
+                for text in source.values()
+                for line in text.splitlines()
+                if re.search(
+                    r"^\s*(?:-\s*)?(?:[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+|name|namespace|serviceName|serviceAccountName|secretName|storageClassName|ingressClassName):\s*\{\{",
+                    line,
+                )
+            )
+            and all(
+                match.group(2).startswith(('"', "{{"))
+                for text in source.values()
+                for line in text.splitlines()
+                if (match := re.match(r"^\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+):\s*(.+)$", line))
+            )
         ),
         "conditional metrics advertisement": (
             '{{- if $hasMetrics }}' in pod
@@ -3573,6 +3929,8 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
         "StatefulSet 52-char cap and ec63c49b headless compatibility": (
             '"limit" 52' in statefulset_helper
             and 'printf "%s-headless" (include "bg-open-wallet.statefulSetName" .)' in headless_helper
+            and re.search(r"volumeClaimTemplates:\s*\n\s*-\s*metadata:\s*\n\s*name:\s*\"?data\"?\b", source["statefulset.yaml"]) is not None
+            and "- name: data" in helm_block(pod, "if $svc.statefulSet")
         ),
         "CloudHSM init container avoids cp -a on /staging": (
             bool(hsm_init)
@@ -3589,7 +3947,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and 'kind: SecurityGroupPolicy' in group_body
             and '  podSelector:\n    matchLabels:\n      {{- include "bg-open-wallet.selectorLabels" '
                 '(dict "root" . "serviceName" "witness-service") | nindent 6 }}\n' in group_body
-            and 'app.kubernetes.io/component: {{ .serviceName }}' in selector
+            and 'app.kubernetes.io/component: {{ .serviceName | quote }}' in selector
             and "      - {{ $group | quote }}" in group_body
         ),
         "proxy environment emission": (
@@ -3648,9 +4006,11 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
 
 
 def check_helm_template_sources(findings: Findings) -> None:
-    names = ("_helpers.tpl", "_podtemplate.tpl", "deployment.yaml", "hsm-configmap.yaml",
-             "networkpolicy.yaml", "service.yaml", "statefulset.yaml", "witness-security-group-policy.yaml")
-    templates = {name: (CHART / "templates" / name).read_text(encoding="utf-8") for name in names}
+    templates = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted((CHART / "templates").iterdir())
+        if path.is_file()
+    }
     failures = helm_template_source_failures(templates)
     findings.check(not failures, f"{failures}")
     for name, old, new, expected in (
@@ -3659,8 +4019,19 @@ def check_helm_template_sources(findings: Findings) -> None:
         ("hsm-configmap.yaml", '(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])', '[0-9]{1,3}', "strict IPv4 octet validation"),
         ("_helpers.tpl", 'regexMatch "^[1-9][0-9]{0,4}$" $portStr', 'true', "integer service port and ingress allowlist guard"),
         ("_helpers.tpl", 'regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr', 'true', "integer service port and ingress allowlist guard"),
+        ("_helpers.tpl", 'not (has $metricsPortStr $metricsAllowedPorts)', 'false', "integer service port and ingress allowlist guard"),
         ("_helpers.tpl", 'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.fullnameOverride', 'true', "RFC 1035 DNS label guard"),
         ("_helpers.tpl", '"limit" 52', '"limit" 60', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
+        ("statefulset.yaml", '        name: data', '        name: journal', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
+        ("_podtemplate.tpl", '        - name: data', '        - name: journal', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
+        ("_helpers.tpl", 'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}',
+         'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root }}', "quoted string labels and metadata"),
+        ("networkpolicy.yaml", 'app.kubernetes.io/instance: {{ .Release.Name | quote }}',
+         'app.kubernetes.io/instance: {{ .Release.Name }}', "quoted string labels and metadata"),
+        ("networkpolicy.yaml", 'include "bg-open-wallet.rulePermitsTcp443"', 'include "bg-open-wallet.unchecked443"',
+         "extraEgress external TCP 443 and ipBlock.except guard"),
+        ("networkpolicy.yaml", 'include "bg-open-wallet.ipBlockIsInternal" $block', 'include "bg-open-wallet.uncheckedInternal" $block',
+         "extraEgress external TCP 443 and ipBlock.except guard"),
         ("_helpers.tpl", '^(0\\\\.0\\\\.0\\\\.0|\\\\[::\\\\])?:%s$', '^([^:]*|\\\\[::\\\\]):%s$', "listener env port alignment guard"),
         ("_podtemplate.tpl", 'if not (kindIs "string" .value)', 'if false', "string extraEnv value guard"),
         ("_podtemplate.tpl", 'prometheus.io/scrape: "false"', 'prometheus.io/scrape: "true"', "conditional metrics advertisement"),
@@ -3761,6 +4132,15 @@ def check_render_guards(
     explicit_metrics = mutated(["services", "witness-service", "metricsPort"], 9090)
     passing = render_guard_failures(explicit_metrics)
     findings.check(not passing, f"render: explicit integer metricsPort failed: {passing}")
+    internal_except_egress = deep_merge(production, {
+        "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+        "services": {"trust-publication": {"extraEgress": [{
+            "to": [{"ipBlock": {"cidr": "10.0.0.0/7", "except": ["11.0.0.0/8"]}}],
+            "ports": [{"protocol": "TCP", "port": 443}],
+        }]}},
+    })
+    passing = render_guard_failures(internal_except_egress)
+    findings.check(not passing, f"render: 10.0.0.0/7 minus 11.0.0.0/8 internal extraEgress failed: {passing}")
     # Every service in values.yaml must render in staging without silently flipping databaseAccess.
     for svc_name in base["services"]:
         individual = deep_merge(base, {"services": {svc_name: {"enabled": True}}})
@@ -3840,6 +4220,42 @@ def check_render_guards(
         }), "does not match configured port"),
         ("exposed custom port outside platform ingress allowlist",
          mutated(["services", "trust-publication", "port"], 8181), "ingressAllowedPorts"),
+        ("custom metricsPort outside platform metrics allowlist",
+         mutated(["services", "witness-service", "metricsPort"], 9191), "metricsAllowedPorts"),
+        ("extraEgress external TCP 443 with empty externalHttpsCidrs", deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [{
+                "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            }]}},
+        }), "externalHttpsCidrs"),
+        ("extraEgress external omitted ports with empty externalHttpsCidrs", deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [{
+                "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+            }]}},
+        }), "externalHttpsCidrs"),
+        ("extraEgress external named https port with empty externalHttpsCidrs", deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [{
+                "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+                "ports": [{"protocol": "TCP", "port": "https"}],
+            }]}},
+        }), "externalHttpsCidrs"),
+        ("extraEgress external port range covering 443 with empty externalHttpsCidrs", deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [{
+                "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+                "ports": [{"protocol": "TCP", "port": 440, "endPort": 445}],
+            }]}},
+        }), "externalHttpsCidrs"),
+        ("extraEgress 10.0.0.0/7 without except with empty externalHttpsCidrs", deep_merge(production, {
+            "global": {"networkPolicy": {"externalHttpsCidrs": []}},
+            "services": {"trust-publication": {"extraEgress": [{
+                "to": [{"ipBlock": {"cidr": "10.0.0.0/7"}}],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            }]}},
+        }), "externalHttpsCidrs"),
         ("externalHttpsCidrs inside excluded private CIDR",
          mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["10.50.0.0/16"]), "excluded by externalHttpsExceptCidrs"),
         ("selfcare disjoint CIDR", mutated(
@@ -4048,6 +4464,18 @@ def check_render_guards(
                                       if permits_tcp_port(rule, 443) for peer in rule.get("to") or [] if "ipBlock" in peer]
                         findings.check(ext_blocks == [{"cidr": "203.0.113.0/24"}],
                                        f"helm template narrowed externalHttpsCidrs rendered invalid ipBlock {ext_blocks}")
+            baseline_file.write_text(yaml.safe_dump(internal_except_egress), encoding="utf-8")
+            ok, output = helm_template(helm, [baseline_file])
+            findings.check(ok, f"helm template 10.0.0.0/7 minus 11.0.0.0/8 internal extraEgress failed: {output if not ok else ''}")
+            if ok:
+                verify_rendered_deployment(output, internal_except_egress, "10.0.0.0/7 minus 11.0.0.0/8")
+            ok, output = helm_template(helm, [], release="yes", extra_args=["--set-string", "nameOverride=true"])
+            findings.check(ok, f"helm template release=yes nameOverride=true failed: {output if not ok else ''}")
+            if ok:
+                bool_docs = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc]
+                bool_values = deep_merge(base, {"nameOverride": "true"})
+                bool_failures = rendered_deployment_failures(bool_docs, bool_values, release="yes")
+                findings.check(not bool_failures, f"helm template release=yes nameOverride=true: {bool_failures}")
             baseline_file.write_text(yaml.safe_dump(independent_upstream), encoding="utf-8")
             ok, error = helm_template(helm, [baseline_file])
             findings.check(ok, f"helm template rejected an upstream in a different namespace: {error if not ok else ''}")

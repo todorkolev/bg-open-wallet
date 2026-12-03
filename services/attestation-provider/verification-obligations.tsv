@@ -36,3 +36,6 @@ KBE001_PID_MINTED_POA_ACCESS_TOKEN_EPOCH_ID	pid-minted-poa-access-token-cross-se
 KBE007_ENVIRONMENT_COUNTERPART_WIRING	environment-counterpart-wiring
 KBE012_STATE_STORE_PERSIST_ATOMICITY	state-store-persist-atomicity-all-mutations
 KBE014_UPSTREAM_STATUS_MULTI_BLOCK_ZLIB	upstream-status-multi-block-zlib
+R13_CONCURRENT_REPLICA_DISTINCT_GENERATIONS	concurrent-replica-distinct-generations
+R13_LOST_ASSOCIATION_PREPARE_RECOVERY	lost-association-prepare-recovery
+R13_FRACTIONAL_SECOND_CUTOVER_RETIREMENT	fractional-second-cutover-idempotency-and-retirement

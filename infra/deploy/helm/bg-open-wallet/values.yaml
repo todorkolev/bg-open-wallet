@@ -127,6 +127,11 @@ global:
     monitoringNamespace: monitoring
     monitoringPodSelector:
       app.kubernetes.io/name: prometheus
+    # TCP ports permitted by infra/deploy/k8s/platform-network-policies.yaml from Prometheus
+    # to the bg-open-wallet namespace. Update both manifests together before exposing a
+    # service on a custom metricsPort.
+    metricsAllowedPorts:
+      - 9090
     dnsNamespace: kube-system
     dnsPodSelector:
       k8s-app: kube-dns

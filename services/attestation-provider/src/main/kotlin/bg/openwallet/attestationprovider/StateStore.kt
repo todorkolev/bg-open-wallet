@@ -114,7 +114,14 @@ internal fun maxNoncesPerSourceFromEnvironment(value: String?): Int {
 }
 
 internal data class AllocationIntent(
-    val grantJti: String, val requestDigest: String, val associationId: String, val batchValidUntil: Instant?,
+    val grantJti: String,
+    val requestDigest: String,
+    val associationId: String,
+    val batchValidUntil: Instant?,
+    val generationId: Long? = null,
+    val createdAt: Instant? = null,
+    val priorGenerationId: Long? = null,
+    val preparationLocked: Boolean = false,
 )
 
 internal data class BatchRecord(
@@ -167,6 +174,7 @@ internal class AttestationStateStore(
     private val dpopReplay = linkedMapOf<String, Instant>()
     private val extendedTokenUses = linkedMapOf<String, Instant>()
     private val invalidNonceEpochs = linkedMapOf<String, Int>()
+    private var lastGenerationId: Long = 0L
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
@@ -322,29 +330,95 @@ internal class AttestationStateStore(
 
     @Synchronized fun findByGrant(jti: String): BatchRecord? = withLockedState { batches[jti]?.copySafe() }
 
+    private fun nextGenerationUnlocked(): Long = maxOf(
+        lastGenerationId,
+        batches.values.maxOfOrNull(BatchRecord::generationId) ?: 0L,
+        allocationIntents.values.mapNotNull(AllocationIntent::generationId).maxOrNull() ?: 0L,
+    ) + 1L
+
     @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent = withLockedState {
         val existing = allocationIntents[intent.grantJti]
         if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
-        if (existing == null || (existing.batchValidUntil == null && existing.associationId == intent.associationId)) {
+        if (existing == null) {
             checkNotNull(intent.batchValidUntil)
-            val copied = intent.copy()
+            val assignedGeneration = intent.generationId ?: nextGenerationUnlocked()
+            val nextLastGeneration = maxOf(lastGenerationId, assignedGeneration)
+            val copied = intent.copy(generationId = assignedGeneration)
             val staged = LinkedHashMap(allocationIntents).apply { put(copied.grantJti, copied) }
-            persistUnlocked(allocationIntentRows = staged.values)
+            persistUnlocked(allocationIntentRows = staged.values, storedLastGenerationId = nextLastGeneration)
             allocationIntents[copied.grantJti] = copied
+            lastGenerationId = nextLastGeneration
+            return@withLockedState copied.copy()
+        }
+        val updatedValidity = if (existing.batchValidUntil == null && existing.associationId == intent.associationId) {
+            checkNotNull(intent.batchValidUntil)
+            intent.batchValidUntil
+        } else {
+            existing.batchValidUntil
+        }
+        val updatedGeneration = existing.generationId ?: intent.generationId ?: nextGenerationUnlocked()
+        val updated = existing.copy(batchValidUntil = updatedValidity, generationId = updatedGeneration)
+        if (updated != existing) {
+            val nextLastGeneration = maxOf(lastGenerationId, updatedGeneration)
+            val staged = LinkedHashMap(allocationIntents).apply { put(updated.grantJti, updated) }
+            persistUnlocked(allocationIntentRows = staged.values, storedLastGenerationId = nextLastGeneration)
+            allocationIntents[updated.grantJti] = updated
+            lastGenerationId = nextLastGeneration
         }
         allocationIntents.getValue(intent.grantJti).copy()
+    }
+
+    @Synchronized fun beginAssociationPrepare(
+        grantJti: String,
+        requestDigest: String,
+        dpopJkt: String,
+        now: Instant,
+    ): Pair<AllocationIntent, BatchRecord?> = withLockedState {
+        val existing = allocationIntents[grantJti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        if (existing.requestDigest != requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
+        val generationId = existing.generationId ?: nextGenerationUnlocked()
+        if (existing.preparationLocked) {
+            val prior = existing.priorGenerationId?.let { priorId ->
+                batches.values.singleOrNull { it.generationId == priorId }?.copySafe()
+                    ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            return@withLockedState existing.copy() to prior
+        }
+        val prior = batches.values
+            .filter { it.phase == BatchPhase.COMMITTED && it.dpopJkt == dpopJkt && it.generationId < generationId && it.retiredAt == null }
+            .maxByOrNull(BatchRecord::generationId)
+        val updated = existing.copy(
+            generationId = generationId,
+            createdAt = existing.createdAt ?: Instant.ofEpochSecond(now.epochSecond),
+            priorGenerationId = prior?.generationId,
+            preparationLocked = true,
+        )
+        val nextLastGeneration = maxOf(lastGenerationId, generationId)
+        val staged = LinkedHashMap(allocationIntents).apply { put(grantJti, updated) }
+        persistUnlocked(allocationIntentRows = staged.values, storedLastGenerationId = nextLastGeneration)
+        allocationIntents[grantJti] = updated
+        lastGenerationId = nextLastGeneration
+        updated.copy() to prior?.copySafe()
     }
 
     @Synchronized fun allocationIntent(jti: String): AllocationIntent? = withLockedState { allocationIntents[jti]?.copy() }
 
     @Synchronized fun prepare(record: BatchRecord) = withLockedState {
-        if (batches.containsKey(record.grantJti)) throw ProtocolFailure(FailureReason.CONFLICT)
+        if (batches.containsKey(record.grantJti) || batches.values.any { it.generationId == record.generationId }) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
+        }
         val copied = record.copySafe()
+        val nextLastGeneration = maxOf(lastGenerationId, copied.generationId)
         val stagedBatches = LinkedHashMap(batches).apply { put(copied.grantJti, copied) }
         val stagedIntents = LinkedHashMap(allocationIntents).apply { remove(copied.grantJti) }
-        persistUnlocked(allocationIntentRows = stagedIntents.values, batchRowsMap = stagedBatches)
+        persistUnlocked(
+            allocationIntentRows = stagedIntents.values,
+            batchRowsMap = stagedBatches,
+            storedLastGenerationId = nextLastGeneration,
+        )
         batches[copied.grantJti] = copied
         allocationIntents.remove(copied.grantJti)
+        lastGenerationId = nextLastGeneration
     }
 
     @Synchronized fun associate(jti: String, evidenceDigest: String, retirementReceipt: String) = withLockedState {
@@ -440,9 +514,11 @@ internal class AttestationStateStore(
         invalidNonceEpochRows: Map<String, Int> = invalidNonceEpochs,
         batchRowsMap: Map<String, BatchRecord> = batches,
         extendedTokenRows: Map<String, Instant> = extendedTokenUses,
+        storedLastGenerationId: Long = lastGenerationId,
     ) {
         val parent = Files.createDirectories(absolutePath.parent)
-        val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows, batchRowsMap, extendedTokenRows))
+        val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows,
+            batchRowsMap, extendedTokenRows, storedLastGenerationId))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -466,10 +542,12 @@ internal class AttestationStateStore(
         val loadedDpopReplay = linkedMapOf<String, Instant>()
         val loadedExtendedTokenUses = linkedMapOf<String, Instant>()
         val loadedInvalidNonceEpochs = linkedMapOf<String, Int>()
+        var loadedLastGenerationId = 0L
         if (Files.exists(absolutePath)) {
             val bytes = Files.readAllBytes(absolutePath)
             val root = JSON.readTree(bytes.copyOf()) as? ObjectNode ?: error("invalid attestation state")
             Jcs.requireExact(bytes, root)
+            loadedLastGenerationId = root["last_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue() ?: 0L
             root["nonces"].forEach { row ->
                 val value = row["value"].asString()
                 val requestDigest = row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString()
@@ -486,10 +564,20 @@ internal class AttestationStateStore(
             root["dpop_replay"].forEach { row -> loadedDpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
             root["extended_token_uses"]?.forEach { row -> loadedExtendedTokenUses[row["jti"].asString()] = instant(row["expires_at"]) }
             val allocationValidity = root["allocation_intent_validity"]
+            val allocationMeta = root["allocation_intent_meta"]
             root["allocation_intents"].forEach { row ->
                 val grantJti = row["grant_jti"].asString()
-                val value = AllocationIntent(grantJti, row["request_digest"].asString(),
-                    row["association_id"].asString(), allocationValidity?.get(grantJti)?.let(::instant))
+                val meta = allocationMeta?.get(grantJti) as? ObjectNode
+                val value = AllocationIntent(
+                    grantJti = grantJti,
+                    requestDigest = row["request_digest"].asString(),
+                    associationId = row["association_id"].asString(),
+                    batchValidUntil = allocationValidity?.get(grantJti)?.let(::instant),
+                    generationId = meta?.get("generation_id")?.takeUnless(JsonNodeNull::isNull)?.longValue(),
+                    createdAt = meta?.get("created_at")?.takeUnless(JsonNodeNull::isNull)?.let(::instant),
+                    priorGenerationId = meta?.get("prior_generation_id")?.takeUnless(JsonNodeNull::isNull)?.longValue(),
+                    preparationLocked = meta?.get("preparation_locked")?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: false,
+                )
                 loadedAllocationIntents[grantJti] = value
             }
             root["invalid_nonce_epochs"].forEach { row -> loadedInvalidNonceEpochs[row["epoch_id"].asString()] = row["count"].asInt() }
@@ -530,6 +618,11 @@ internal class AttestationStateStore(
         dpopReplay.clear(); dpopReplay.putAll(loadedDpopReplay)
         extendedTokenUses.clear(); extendedTokenUses.putAll(loadedExtendedTokenUses)
         invalidNonceEpochs.clear(); invalidNonceEpochs.putAll(loadedInvalidNonceEpochs)
+        lastGenerationId = maxOf(
+            loadedLastGenerationId,
+            loadedBatches.values.maxOfOrNull(BatchRecord::generationId) ?: 0L,
+            loadedAllocationIntents.values.mapNotNull(AllocationIntent::generationId).maxOrNull() ?: 0L,
+        )
     }
 
     private fun toNode(
@@ -539,32 +632,44 @@ internal class AttestationStateStore(
         storedInvalidNonceEpochs: Map<String, Int>,
         storedBatches: Map<String, BatchRecord>,
         storedExtendedTokens: Map<String, Instant>,
+        storedLastGenerationId: Long,
     ): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         storedNonces.forEach { nonce ->
-            val row = JSON.createObjectNode().put("expires_at", nonce.expiresAt.epochSecond).put("issued_at", nonce.issuedAt.epochSecond)
+            val row = JSON.createObjectNode().putInstant("expires_at", nonce.expiresAt).putInstant("issued_at", nonce.issuedAt)
                 .put("request_digest", nonce.requestDigest).put("purpose", nonce.purpose.name)
             nonce.source?.let { row.put("source", it) }
             nonceRows.add(row.put("value", nonce.value))
         }
         root.set("nonces", nonceRows)
-        val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
+        val replayRows = JSON.createArrayNode(); storedDpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().putInstant("expires_at", expiry).put("key", key)) }
         root.set("dpop_replay", replayRows)
         root.set("extended_token_uses", JSON.createArrayNode().also { rows ->
             storedExtendedTokens.forEach { (jti, expiry) ->
-                rows.add(JSON.createObjectNode().put("jti", jti).put("expires_at", expiry.epochSecond))
+                rows.add(JSON.createObjectNode().put("jti", jti).putInstant("expires_at", expiry))
             }
         })
         val allocationValidity = JSON.createObjectNode()
+        val allocationMeta = JSON.createObjectNode()
         root.set("allocation_intents", JSON.createArrayNode().also { rows ->
             storedAllocationIntents.forEach { intent ->
                 rows.add(JSON.createObjectNode().put("association_id", intent.associationId).put("grant_jti", intent.grantJti)
                     .put("request_digest", intent.requestDigest))
                 intent.batchValidUntil?.let { allocationValidity.put(intent.grantJti, it.epochSecond) }
+                if (intent.generationId != null || intent.createdAt != null || intent.priorGenerationId != null || intent.preparationLocked) {
+                    val meta = JSON.createObjectNode()
+                    intent.generationId?.let { meta.put("generation_id", it) }
+                    intent.createdAt?.let { meta.putInstant("created_at", it) }
+                    intent.priorGenerationId?.let { meta.put("prior_generation_id", it) }
+                    if (intent.preparationLocked) meta.put("preparation_locked", true)
+                    allocationMeta.set(intent.grantJti, meta)
+                }
             }
         })
-        // Keep the canonical intent row shape and persist its expiry in the same atomic write.
+        // Keep the canonical intent row shape and persist its expiry and preparation metadata in the same atomic write.
         root.set("allocation_intent_validity", allocationValidity)
+        root.set("allocation_intent_meta", allocationMeta)
+        root.put("last_generation_id", storedLastGenerationId)
         root.set("invalid_nonce_epochs", JSON.createArrayNode().also { rows -> storedInvalidNonceEpochs.forEach { (epochId, count) ->
             rows.add(JSON.createObjectNode().put("count", count).put("epoch_id", epochId))
         } })
@@ -581,14 +686,14 @@ internal class AttestationStateStore(
                     rows.add(JSON.createObjectNode().put("credential_ordinal", ref.ordinal).put("credential_valid_until", ref.validUntil.epochSecond)
                         .put("list_uri", ref.uri).put("status_index", ref.index))
                 } })
-            batchRows.add(JSON.createObjectNode().put("binding_digest", record.bindingDigest).put("committed_at", record.committedAt?.epochSecond)
-                .put("cutover_at", record.cutoverAt?.epochSecond).put("dpop_jkt", record.dpopJkt).put("generation_id", record.generationId)
-                .put("access_token_expires_at", record.accessTokenExpiresAt.epochSecond).put("access_token_jti", record.accessTokenJti)
+            batchRows.add(JSON.createObjectNode().put("binding_digest", record.bindingDigest).putInstant("committed_at", record.committedAt)
+                .putInstant("cutover_at", record.cutoverAt).put("dpop_jkt", record.dpopJkt).put("generation_id", record.generationId)
+                .putInstant("access_token_expires_at", record.accessTokenExpiresAt).put("access_token_jti", record.accessTokenJti)
                 .put("epoch_id", record.epochId)
-                .put("grant_expires_at", record.grantExpiresAt.epochSecond).put("grant_jti", record.grantJti).put("ka_digest", record.kaDigest)
-                .put("nonce", record.nonce).put("nonce_expires_at", record.nonceExpiresAt.epochSecond).put("phase", record.phase.name)
-                .put("proof_expires_at", record.proofExpiresAt.epochSecond).put("replayed", record.replayed).put("request_digest", record.requestDigest)
-                .put("response", B64.encodeToString(record.response.bytes())).put("retired_at", record.retiredAt?.epochSecond)
+                .putInstant("grant_expires_at", record.grantExpiresAt).put("grant_jti", record.grantJti).put("ka_digest", record.kaDigest)
+                .put("nonce", record.nonce).putInstant("nonce_expires_at", record.nonceExpiresAt).put("phase", record.phase.name)
+                .putInstant("proof_expires_at", record.proofExpiresAt).put("replayed", record.replayed).put("request_digest", record.requestDigest)
+                .put("response", B64.encodeToString(record.response.bytes())).putInstant("retired_at", record.retiredAt)
                 .put("retirement_receipt", record.retirementReceipt).put("status_evidence_digest", record.statusEvidenceDigest)
                 .put("wia_digest", record.wiaDigest).set("association", association)
                 .set("credentials", JSON.createArrayNode().also { a -> record.credentials.forEach { a.add(B64.encodeToString(it.bytes())) } }))
@@ -597,7 +702,17 @@ internal class AttestationStateStore(
         return root
     }
 
-    private fun instant(node: tools.jackson.databind.JsonNode): Instant = Instant.ofEpochSecond(node.longValue())
+    private fun ObjectNode.putInstant(name: String, value: Instant?): ObjectNode = when {
+        value == null -> putNull(name)
+        value.nano == 0 -> put(name, value.epochSecond)
+        else -> put(name, value.toString())
+    }
+
+    private fun instant(node: tools.jackson.databind.JsonNode): Instant = when {
+        node.isIntegralNumber -> Instant.ofEpochSecond(node.longValue())
+        node.isString -> Instant.parse(node.asString())
+        else -> error("invalid persisted instant")
+    }
     private fun text(node: ObjectNode, name: String): String? = node[name]?.takeUnless { it.isNull }?.asString()
     private fun time(node: ObjectNode, name: String): Instant? = node[name]?.takeUnless { it.isNull }?.let(::instant)
     private object JsonNodeNull { fun isNull(node: tools.jackson.databind.JsonNode): Boolean = node.isNull }

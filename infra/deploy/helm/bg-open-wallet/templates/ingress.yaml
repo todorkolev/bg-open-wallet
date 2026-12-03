@@ -7,8 +7,8 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-ingress" $serviceName)) }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-ingress" $serviceName)) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
   annotations:
@@ -19,20 +19,20 @@ metadata:
     nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
     {{- end }}
 spec:
-  ingressClassName: {{ $.Values.global.ingress.className }}
+  ingressClassName: {{ $.Values.global.ingress.className | quote }}
   tls:
     - hosts:
-        - {{ $host }}
-      secretName: {{ $tlsSecret }}
+        - {{ $host | quote }}
+      secretName: {{ $tlsSecret | quote }}
   rules:
-    - host: {{ $host }}
+    - host: {{ $host | quote }}
       http:
         paths:
-          - path: {{ $svc.ingress.path | default "/" }}
+          - path: {{ $svc.ingress.path | default "/" | quote }}
             pathType: Prefix
             backend:
               service:
-                name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) }}
+                name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) | quote }}
                 port:
                   number: {{ $svc.port }}
 {{- end }}

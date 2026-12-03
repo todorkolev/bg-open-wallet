@@ -335,10 +335,7 @@ internal class LiveWalletCredentialAuthorization(
     private suspend fun authorizationServer(transport: LiveCredentialAuthorizationChannel, issuer: URI): Map<String, Any?> {
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
         requireRefusal(transport.admits(issuer))
-        val metadata = transport.getJson(
-            URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + "/.well-known/oauth-authorization-server", null, null)
-                .withoutDefaultHttpsPort(),
-        )
+        val metadata = transport.getJson(issuer.wellKnownDiscoveryUri("oauth-authorization-server"))
         requireRefusal(metadata.uri("issuer").hasSameIssuer(issuer))
         requireRefusal((metadata["code_challenge_methods_supported"] as? List<*>)?.contains("S256") != false)
         return metadata

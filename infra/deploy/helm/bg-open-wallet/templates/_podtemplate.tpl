@@ -33,7 +33,7 @@ metadata:
     bgow.eudi.bg/required-env: {{ join "," $svc.requiredEnv | quote }}
     {{- end }}
 spec:
-  serviceAccountName: {{ include "bg-open-wallet.serviceAccountName" (dict "root" $root "serviceName" $serviceName) }}
+  serviceAccountName: {{ include "bg-open-wallet.serviceAccountName" (dict "root" $root "serviceName" $serviceName) | quote }}
   automountServiceAccountToken: false
   {{- with $g.imagePullSecrets }}
   imagePullSecrets:
@@ -62,7 +62,7 @@ spec:
     # memory-backed emptyDir; no shared, mutable PVC holds HSM client code.
     - name: hsm-client-stage
       image: {{ include "bg-open-wallet.imageRef" (dict "registry" $g.imageRegistry "environment" $g.environment "image" $g.hsm.client.image "serviceName" "global.hsm.client") | quote }}
-      imagePullPolicy: {{ $g.imagePullPolicy }}
+      imagePullPolicy: {{ $g.imagePullPolicy | quote }}
       command:
         - /bin/sh
         - -ec
@@ -110,9 +110,9 @@ spec:
         {{- end }}
   {{- end }}
   containers:
-    - name: {{ $serviceName }}
+    - name: {{ $serviceName | quote }}
       image: {{ include "bg-open-wallet.imageRef" (dict "registry" $g.imageRegistry "environment" $g.environment "image" $svc.image "serviceName" $serviceName) | quote }}
-      imagePullPolicy: {{ $g.imagePullPolicy }}
+      imagePullPolicy: {{ $g.imagePullPolicy | quote }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -147,7 +147,7 @@ spec:
       envFrom:
         {{- if $svc.requiredEnv }}
         - secretRef:
-            name: {{ include "bg-open-wallet.envSecretName" (dict "root" $root "serviceName" $serviceName) }}
+            name: {{ include "bg-open-wallet.envSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
             optional: false
         {{- end }}
         {{- with $svc.envFrom }}
@@ -160,9 +160,9 @@ spec:
           port: http
         {{- else }}
         httpGet:
-          path: {{ $svc.probes.livenessPath }}
+          path: {{ $svc.probes.livenessPath | quote }}
           port: http
-          scheme: {{ $probeScheme }}
+          scheme: {{ $probeScheme | quote }}
         {{- end }}
         initialDelaySeconds: 15
         periodSeconds: 10
@@ -174,9 +174,9 @@ spec:
           port: http
         {{- else }}
         httpGet:
-          path: {{ $svc.probes.readinessPath }}
+          path: {{ $svc.probes.readinessPath | quote }}
           port: http
-          scheme: {{ $probeScheme }}
+          scheme: {{ $probeScheme | quote }}
         {{- end }}
         initialDelaySeconds: 10
         periodSeconds: 5
@@ -188,9 +188,9 @@ spec:
           port: http
         {{- else }}
         httpGet:
-          path: {{ $svc.probes.livenessPath }}
+          path: {{ $svc.probes.livenessPath | quote }}
           port: http
-          scheme: {{ $probeScheme }}
+          scheme: {{ $probeScheme | quote }}
         {{- end }}
         periodSeconds: 5
         failureThreshold: 24
@@ -201,14 +201,14 @@ spec:
           mountPath: /tmp
         {{- if $svc.statefulSet }}
         - name: data
-          mountPath: {{ $persistence.mountPath }}
+          mountPath: {{ $persistence.mountPath | quote }}
         {{- else }}
         - name: work
-          mountPath: {{ printf "/var/lib/bgow/%s" $serviceName }}
+          mountPath: {{ printf "/var/lib/bgow/%s" $serviceName | quote }}
         {{- end }}
         {{- if $g.spire.enabled }}
         - name: spire-agent-socket
-          mountPath: {{ $g.spire.socketDir }}
+          mountPath: {{ $g.spire.socketDir | quote }}
           readOnly: true
         {{- end }}
         {{- if $svc.databaseAccess }}
@@ -222,8 +222,8 @@ spec:
           readOnly: true
         {{- end }}
         {{- range $mount := ($svc.secretMounts | default list) }}
-        - name: {{ printf "secret-%s" $mount.name }}
-          mountPath: {{ $mount.mountPath }}
+        - name: {{ printf "secret-%s" $mount.name | quote }}
+          mountPath: {{ $mount.mountPath | quote }}
           readOnly: true
         {{- end }}
         {{- if $svc.hsmAccess }}
@@ -231,7 +231,7 @@ spec:
           mountPath: /etc/bgow/hsm
           readOnly: true
         - name: hsm-client
-          mountPath: {{ $installRoot }}
+          mountPath: {{ $installRoot | quote }}
           readOnly: true
         - name: hsm-mtls-client
           mountPath: /etc/bgow/hsm-certs
@@ -253,31 +253,31 @@ spec:
     {{- if $g.spire.enabled }}
     - name: spire-agent-socket
       csi:
-        driver: {{ $g.spire.csiDriver }}
+        driver: {{ $g.spire.csiDriver | quote }}
         readOnly: true
     {{- end }}
     {{- if $svc.databaseAccess }}
     - name: postgres-ca
       secret:
-        secretName: {{ $g.postgres.caCertSecretName }}
+        secretName: {{ $g.postgres.caCertSecretName | quote }}
         defaultMode: 288 # 0440
     {{- end }}
     {{- if $tlsEnabled }}
     - name: tls
       secret:
-        secretName: {{ include "bg-open-wallet.tlsSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        secretName: {{ include "bg-open-wallet.tlsSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
     {{- end }}
     {{- range $mount := ($svc.secretMounts | default list) }}
-    - name: {{ printf "secret-%s" $mount.name }}
+    - name: {{ printf "secret-%s" $mount.name | quote }}
       secret:
-        secretName: {{ tpl $mount.secretName $root }}
+        secretName: {{ tpl $mount.secretName $root | quote }}
         defaultMode: 288 # 0440
     {{- end }}
     {{- if $svc.hsmAccess }}
     - name: hsm-pkcs11-config
       configMap:
-        name: {{ include "bg-open-wallet.hsmConfigMapName" (dict "root" $root "serviceName" $serviceName) }}
+        name: {{ include "bg-open-wallet.hsmConfigMapName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
     - name: hsm-client
       emptyDir:
@@ -286,16 +286,16 @@ spec:
     {{- if $cloudhsm }}
     - name: hsm-cluster-ca
       secret:
-        secretName: {{ required (printf "global.hsm%s.clusterCaSecretName is required" (ternary ".witness" "" (eq $cluster "witness"))) $hsmCluster.clusterCaSecretName }}
+        secretName: {{ required (printf "global.hsm%s.clusterCaSecretName is required" (ternary ".witness" "" (eq $cluster "witness"))) $hsmCluster.clusterCaSecretName | quote }}
         defaultMode: 288 # 0440
     {{- end }}
     - name: hsm-mtls-client
       secret:
-        secretName: {{ include "bg-open-wallet.hsmMtlsSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        secretName: {{ include "bg-open-wallet.hsmMtlsSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
     - name: hsm-pin
       secret:
-        secretName: {{ include "bg-open-wallet.hsmPinSecretName" (dict "root" $root "serviceName" $serviceName) }}
+        secretName: {{ include "bg-open-wallet.hsmPinSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
     {{- end }}
 {{- end -}}
@@ -340,12 +340,12 @@ spec:
         - name: {{ $db.userEnv | quote }}
           valueFrom:
             secretKeyRef:
-              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
               key: username
         - name: {{ $db.passwordEnv | quote }}
           valueFrom:
             secretKeyRef:
-              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) }}
+              name: {{ include "bg-open-wallet.dbCredSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
               key: password
         {{- end }}
         {{- if $svc.hsmAccess }}
@@ -365,7 +365,7 @@ spec:
         - name: BGOW_HSM_PKCS11_CONFIG
           value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $firstSlot.name | quote }}
         {{- range $slot := $svc.hsmSlots }}
-        - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") }}
+        - name: {{ printf "BGOW_HSM_PKCS11_CONFIG_%s" ($slot.name | upper | replace "-" "_") | quote }}
           value: {{ printf "/etc/bgow/hsm/pkcs11-%s.cfg" $slot.name | quote }}
         {{- end }}
         - name: BGOW_HSM_PKCS11_LIBRARY

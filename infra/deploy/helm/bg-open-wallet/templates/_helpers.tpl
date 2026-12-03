@@ -57,13 +57,13 @@ Common labels for a specific BGOW microservice.
 Usage: include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $name)
 */}}
 {{- define "bg-open-wallet.serviceLabels" -}}
-helm.sh/chart: {{ include "bg-open-wallet.chart" .root }}
-app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root }}
-app.kubernetes.io/instance: {{ .root.Release.Name }}
-app.kubernetes.io/component: {{ .serviceName }}
-app.kubernetes.io/part-of: bg-open-wallet
+helm.sh/chart: {{ include "bg-open-wallet.chart" .root | quote }}
+app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}
+app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+app.kubernetes.io/component: {{ .serviceName | quote }}
+app.kubernetes.io/part-of: "bg-open-wallet"
 app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
-app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service | quote }}
 bgow.eudi.bg/environment: {{ .root.Values.global.environment | quote }}
 {{- end -}}
 
@@ -72,9 +72,9 @@ Selector labels for a specific BGOW microservice.
 Usage: include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $name)
 */}}
 {{- define "bg-open-wallet.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root }}
-app.kubernetes.io/instance: {{ .root.Release.Name }}
-app.kubernetes.io/component: {{ .serviceName }}
+app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}
+app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+app.kubernetes.io/component: {{ .serviceName | quote }}
 {{- end -}}
 
 {{/*
@@ -351,6 +351,74 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- printf "%d,%d" $address $size -}}
 {{- end -}}
 
+{{/* Return "true" iff every address remaining in an ipBlock after subtracting its except CIDRs is internal IPv4. */}}
+{{- define "bg-open-wallet.ipBlockIsInternal" -}}
+{{- $net := include "bg-open-wallet.ipv4Network" (.cidr | default "") | splitList "," -}}
+{{- $start := int64 (first $net) -}}
+{{- $size := int64 (last $net) -}}
+{{- $intervals := list (dict "start" $start "end" (add $start $size)) -}}
+{{- $subtract := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "127.0.0.0/8" "169.254.0.0/16" -}}
+{{- range $exc := (.except | default list) -}}
+{{- $subtract = append $subtract $exc -}}
+{{- end -}}
+{{- range $subCidr := $subtract -}}
+{{- $subNet := include "bg-open-wallet.ipv4Network" $subCidr | splitList "," -}}
+{{- $subStart := int64 (first $subNet) -}}
+{{- $subEnd := add $subStart (int64 (last $subNet)) -}}
+{{- $next := list -}}
+{{- range $iv := $intervals -}}
+{{- $s := int64 $iv.start -}}
+{{- $e := int64 $iv.end -}}
+{{- if or (le $subEnd $s) (ge $subStart $e) -}}
+{{- $next = append $next $iv -}}
+{{- else -}}
+{{- if lt $s $subStart -}}
+{{- $next = append $next (dict "start" $s "end" $subStart) -}}
+{{- end -}}
+{{- if gt $e $subEnd -}}
+{{- $next = append $next (dict "start" $subEnd "end" $e) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $intervals = $next -}}
+{{- end -}}
+{{- ternary "true" "false" (eq (len $intervals) 0) -}}
+{{- end -}}
+
+{{/* Return "true" iff a NetworkPolicy egress rule permits TCP 443 (including omitted/empty ports, named "https", or a range covering 443). */}}
+{{- define "bg-open-wallet.rulePermitsTcp443" -}}
+{{- $ports := .ports -}}
+{{- if not $ports -}}
+true
+{{- else -}}
+{{- $permits := false -}}
+{{- range $item := $ports -}}
+{{- $proto := $item.protocol | default "TCP" -}}
+{{- if eq (upper (toString $proto)) "TCP" -}}
+{{- if or (not (hasKey $item "port")) (kindIs "invalid" $item.port) (eq (toString $item.port) "") -}}
+{{- $permits = true -}}
+{{- else if eq (lower (toString $item.port)) "https" -}}
+{{- $permits = true -}}
+{{- else if regexMatch "^[0-9]+$" (printf "%v" $item.port) -}}
+{{- $pStart := int $item.port -}}
+{{- $pEnd := $pStart -}}
+{{- if and (hasKey $item "endPort") (not (kindIs "invalid" $item.endPort)) -}}
+{{- if regexMatch "^[0-9]+$" (printf "%v" $item.endPort) -}}
+{{- $pEnd = int $item.endPort -}}
+{{- else -}}
+{{- $pEnd = -1 -}}
+{{- end -}}
+{{- end -}}
+{{- if and (ge $pEnd $pStart) (le $pStart 443) (ge $pEnd 443) -}}
+{{- $permits = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- ternary "true" "false" $permits -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "bg-open-wallet.validateGlobal" -}}
 {{- if and (hasKey .Values "nameOverride") .Values.nameOverride -}}
 {{- if not (and (kindIs "string" .Values.nameOverride) (le (len .Values.nameOverride) 63) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.nameOverride)) -}}
@@ -412,6 +480,14 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- $ingressAllowedPorts = append $ingressAllowedPorts $allowedStr -}}
 {{- end -}}
+{{- $metricsAllowedPorts := list -}}
+{{- range $allowedPort := ($netpol.metricsAllowedPorts | default list) -}}
+{{- $allowedStr := printf "%v" $allowedPort -}}
+{{- if not (and (or (kindIs "int" $allowedPort) (kindIs "int64" $allowedPort) (kindIs "float64" $allowedPort)) (regexMatch "^[1-9][0-9]{0,4}$" $allowedStr) (ge (int $allowedPort) 1) (le (int $allowedPort) 65535)) -}}
+{{- fail (printf "global.networkPolicy.metricsAllowedPorts entry '%v' must be an integer in 1..65535" $allowedPort) -}}
+{{- end -}}
+{{- $metricsAllowedPorts = append $metricsAllowedPorts $allowedStr -}}
+{{- end -}}
 {{- range $name, $svc := .Values.services -}}
 {{- $proxyEnv := $svc.trustedProxyCidrsEnv | default "" -}}
 {{- $proxyExempt := trim (toString ($svc.trustedProxyCidrsExemptReason | default "")) -}}
@@ -433,8 +509,13 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- if not (and (or (kindIs "int" $svc.metricsPort) (kindIs "int64" $svc.metricsPort) (kindIs "float64" $svc.metricsPort)) (regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr) (ge (int $svc.metricsPort) 1) (le (int $svc.metricsPort) 65535)) -}}
 {{- fail (printf "Service %s metricsPort must be an integer in 1..65535 (got %v)" $name $svc.metricsPort) -}}
 {{- end -}}
+{{- if and $netpol.enabled (not (has $metricsPortStr $metricsAllowedPorts)) -}}
+{{- fail (printf "Service %s advertises metricsPort %s, which is not in global.networkPolicy.metricsAllowedPorts (%v); update infra/deploy/k8s/platform-network-policies.yaml and global.networkPolicy.metricsAllowedPorts together" $name $metricsPortStr $metricsAllowedPorts) -}}
+{{- end -}}
 {{- end -}}
 {{- range $rule := ($svc.extraEgress | default list) -}}
+{{- $externalHttpsDenied := and $netpol.enabled (not $netpol.externalHttpsCidrs) -}}
+{{- $permits443 := eq (include "bg-open-wallet.rulePermitsTcp443" $rule) "true" -}}
 {{- range $peer := ($rule.to | default list) -}}
 {{- if hasKey $peer "ipBlock" -}}
 {{- $block := $peer.ipBlock | default dict -}}
@@ -450,6 +531,9 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- if not (and (ge $excStart $start) (le $excEnd $end) (lt $excSize $size)) -}}
 {{- fail (printf "Service %s extraEgress ipBlock except %q is not a strict subset of %q" $name $exc $block.cidr) -}}
 {{- end -}}
+{{- end -}}
+{{- if and $externalHttpsDenied $permits443 (ne (include "bg-open-wallet.ipBlockIsInternal" $block) "true") -}}
+{{- fail (printf "Service %s extraEgress permits external TCP 443 to %q while global.networkPolicy.externalHttpsCidrs is empty" $name $block.cidr) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -224,6 +224,16 @@ class PidBatchPool(
 
     fun snapshot(): PidBatchPoolSnapshot = synchronized(lock) { snapshotLocked() }
 
+    /** Count of queued non-expired instances at [now], optionally filtered by [docType]. */
+    fun availableCountAt(now: Instant = Instant.now(), docType: String? = null): Int = synchronized(lock) {
+        available.count { !it.isExpiredAt(now) && it.hasDocType(docType) }
+    }
+
+    /** True when the number of non-expired instances at [now] is at or below [lowWaterMark]. */
+    fun needsReplenishmentAt(now: Instant = Instant.now()): Boolean = synchronized(lock) {
+        available.count { !it.isExpiredAt(now) } <= lowWaterMark
+    }
+
     /** True when at least one non-expired instance is queued (checked before any consumption). */
     fun hasAvailableAt(now: Instant = Instant.now(), docType: String? = null): Boolean = synchronized(lock) {
         available.any { !it.isExpiredAt(now) && it.hasDocType(docType) }
