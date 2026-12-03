@@ -458,8 +458,15 @@ internal class PoaInternalLifecycle(
 
     private fun retire(request: ObjectNode, now: Instant): ObjectNode {
         val (generation, refs) = retirementCommand(request)
-        val id = findPrior(refs)
-        repository.retire(id, refs, now)
+        val committedId = findPriorOrNull(refs)
+        if (committedId != null) {
+            repository.retire(committedId, refs, now)
+        } else {
+            // Reconcile an allocated-but-uncommitted PREPARED batch whose association commit never landed:
+            // verify the exact 30 coordinates match a durable reservation for this run and invalidate all 30 slots.
+            val reserved = retireReservedUncommitted(refs)
+            if (!reserved) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+        }
         val ordered = orderedReferences(refs)
         val digest = sha256Hex(Jcs.encode(JSON.createObjectNode().put("generation_id", generation).put("profile_id", POA_PROFILE)
             .put("run_id", inputs.runId).put("target_status", "INVALID").set("ordered_30_status_references", ordered)))
@@ -473,14 +480,43 @@ internal class PoaInternalLifecycle(
         }
     }
 
-    private fun findPrior(refs: List<PoaStatusReference>): String {
+    private fun findPrior(refs: List<PoaStatusReference>): String =
+        findPriorOrNull(refs) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+
+    private fun findPriorOrNull(refs: List<PoaStatusReference>): String? {
         val first = refs.first()
         val id = database.sql(
             """SELECT r.association_id FROM poa_status_reference r JOIN poa_association a ON a.association_id=r.association_id
                WHERE a.run_id=:run AND r.list_uri=:uri AND r.status_index=:index""",
         ).bind("run", inputs.runId).bind("uri", first.listUri).bind("index", first.statusIndex)
             .map { row, _ -> row.get("association_id", String::class.java)!! }.one().block()
-        return id?.takeIf { repository.loadAssociation(it)?.poa == refs } ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+        return id?.takeIf { repository.loadAssociation(it)?.poa == refs }
+    }
+
+    private fun retireReservedUncommitted(refs: List<PoaStatusReference>): Boolean {
+        val expectedNode = JSON.createObjectNode().set("references", JSON.createArrayNode().also { arr ->
+            refs.forEach { arr.add(referenceJson(it)) }
+        })
+        val expectedBytes = Jcs.encode(expectedNode)
+        return transactions.execute {
+            database.sql(
+                """SELECT association_id FROM poa_lifecycle_reservation
+                   WHERE run_id=:run AND reference_json=:json FOR UPDATE""",
+            ).bind("run", inputs.runId).bind("json", expectedBytes)
+                .map { row, _ -> row.get("association_id", String::class.java)!! }
+                .one().flatMap { _ ->
+                    reactor.core.publisher.Flux.fromIterable(refs).concatMap { ref ->
+                        database.sql(
+                            """UPDATE status_index_allocation allocation SET status_value=1
+                               FROM status_list list
+                               WHERE list.run_id=:run AND list.list_uri=:uri AND list.list_type='PROOF_OF_AGE_MDOC'
+                                 AND allocation.list_id=list.list_id AND allocation.status_index=:idx
+                                 AND allocation.index_state='ASSIGNED'""",
+                        ).bind("run", inputs.runId).bind("uri", ref.listUri).bind("idx", ref.statusIndex)
+                            .fetch().rowsUpdated()
+                    }.then(Mono.just(true))
+                }.defaultIfEmpty(false)
+        }.single().block() == true
     }
 
     private fun retirementCommand(node: JsonNode): Pair<Long, List<PoaStatusReference>> {

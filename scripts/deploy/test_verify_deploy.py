@@ -17,6 +17,7 @@ from verify_deploy import (
     helm_headless_service_name,
     helm_suffixed_name,
     helm_template_source_failures,
+    infrastructure_failures,
     is_internal_ip_block,
     load_yaml,
     load_yaml_documents,
@@ -658,26 +659,90 @@ import {{
                 self.assertEqual(len(failures), 1, failures)
                 self.assertIn("requires an integer index", failures[0])
 
-        # Integer range(...) remains valid for count resources.
+        # Integer range(...) remains valid for count resources (including fractional exclusive limit).
         self.assertEqual(run("toset(range(2))", "terraform_data.counted[each.value]"), [])
         self.assertEqual(run("toset(range(0, 2))", "terraform_data.counted[each.key]"), [])
         self.assertEqual(run("range(2)", "terraform_data.counted[each.value]"), [])
+        self.assertEqual(run("range(0, 1.5)", "terraform_data.counted[each.value]"), [])
+        self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.value]"), [])
+        self.assertEqual(run("toset(range(0, 1.5))", "terraform_data.counted[each.key]"), [])
+        # range(0, 1.5) still produces numbers, so keying a map/for_each resource fails.
+        keyed_failures = run("range(0, 1.5)", "aws_s3_bucket.keyed[each.value]")
+        self.assertEqual(len(keyed_failures), 1, keyed_failures)
+        self.assertIn("requires a string key", keyed_failures[0])
+
+        # Invalid range(...) calls (zero step, wrong-sign step, empty args) are collection errors
+        # unconditionally regardless of whether each.key or each.value is referenced.
+        for bad_call in ("range(0, 2, 0)", "toset(range(0, 2, 0))", "range(0, 2, -1)", "range()"):
+            for target in ("terraform_data.counted[each.key]", "terraform_data.counted[each.value]"):
+                with self.subTest(bad_call=bad_call, target=target):
+                    failures = run(bad_call, target)
+                    self.assertEqual(len(failures), 1, failures)
+                    self.assertIn("import.for_each", failures[0])
+
+    def test_terraform_infrastructure_drift_hsm_fips_vpc_rc_role_and_kms_create_grant(self):
+        tf_files = {path: path.read_text(encoding="utf-8") for path in sorted(TERRAFORM.rglob("*.tf"))}
+        self.assertEqual(infrastructure_failures(tf_files, TERRAFORM), [])
+
+        hsm_main = TERRAFORM / "modules/hsm-pkcs11/main.tf"
+        k8s_main = TERRAFORM / "modules/kubernetes/main.tf"
+
+        # (a1) CloudHSM main cluster NON_FIPS fails closed.
+        non_fips = dict(tf_files)
+        non_fips[hsm_main] = tf_files[hsm_main].replace('mode       = "FIPS"', 'mode       = "NON_FIPS"', 1)
+        self.assertNotEqual(non_fips[hsm_main], tf_files[hsm_main])
+        failures = infrastructure_failures(non_fips, TERRAFORM)
+        self.assertTrue(any('mode = "FIPS"' in f for f in failures), failures)
+
+        # (a2) CloudHSM witness cluster missing mode fails closed.
+        missing_witness_mode = dict(tf_files)
+        parts = tf_files[hsm_main].rsplit('mode       = "FIPS"', 1)
+        self.assertEqual(len(parts), 2)
+        missing_witness_mode[hsm_main] = "".join(parts)
+        failures = infrastructure_failures(missing_witness_mode, TERRAFORM)
+        self.assertTrue(any('mode = "FIPS"' in f for f in failures), failures)
+
+        # (b) Binding AmazonEKSVPCResourceController to node role instead of cluster role fails closed.
+        wrong_role = dict(tf_files)
+        wrong_role[k8s_main] = tf_files[k8s_main].replace(
+            '  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"\n  role       = aws_iam_role.cluster.name',
+            '  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"\n  role       = aws_iam_role.nodes.name',
+            1,
+        )
+        self.assertNotEqual(wrong_role[k8s_main], tf_files[k8s_main])
+        failures = infrastructure_failures(wrong_role, TERRAFORM)
+        self.assertTrue(any("AmazonEKSVPCResourceController" in f for f in failures), failures)
+
+        # (c) Replacing kms:CreateGrant with kms:DescribeKey in node_ebs KMS policy fails closed.
+        no_create_grant = dict(tf_files)
+        no_create_grant[k8s_main] = tf_files[k8s_main].replace('"kms:CreateGrant"', '"kms:DescribeKey"', 1)
+        self.assertNotEqual(no_create_grant[k8s_main], tf_files[k8s_main])
+        failures = infrastructure_failures(no_create_grant, TERRAFORM)
+        self.assertTrue(any("kms:CreateGrant" in f for f in failures), failures)
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
     def _witness_values(
         self, prefix="bgow", external_https=None, metrics_port=None, metrics_allowed_ports=None,
         environment=None, mount_path="/var/lib/bgow/witness-service", stateful_set=True,
+        network_policy_enabled=True, default_deny_all=True, hsm_provider=None, hsm_access=True,
+        witness_sg="sg-0123456789abcdef0",
     ):
         global_cfg = {
             "networkPolicy": {
-                "enabled": True,
+                "enabled": network_policy_enabled,
+                "defaultDenyAll": default_deny_all,
                 "externalHttpsCidrs": external_https if external_https is not None else [],
                 "metricsAllowedPorts": metrics_allowed_ports if metrics_allowed_ports is not None else [9090],
             },
         }
         if environment is not None:
             global_cfg["environment"] = environment
+        if hsm_provider is not None:
+            global_cfg["hsm"] = {
+                "provider": hsm_provider,
+                "witness": {"podSecurityGroupId": witness_sg},
+            }
         return {
             "fullnameOverride": prefix,
             "global": global_cfg,
@@ -685,6 +750,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 "witness-service": {
                     "enabled": True,
                     "statefulSet": stateful_set,
+                    "hsmAccess": hsm_access,
                     "port": 8080,
                     "metricsPort": metrics_port,
                     "persistence": {"mountPath": mount_path, "size": "20Gi"},
@@ -697,6 +763,8 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         init_args=None, egress_rules=None, listen_value="0.0.0.0:8080",
         metrics_port=None, annotations=None, vct_names=("data",), volume_mounts=None,
         archive_root="/var/lib/bgow/witness-service/archive",
+        include_default_deny=True, include_workload_netpol=True, include_sgp=False,
+        witness_sg="sg-0123456789abcdef0",
     ):
         svc_ports = [{"name": "http", "port": 8080, "targetPort": "http"}]
         ctr_ports = [{"name": "http", "containerPort": 8080}]
@@ -714,7 +782,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         env_entries = [{"name": "BGOW_WITNESS_LISTEN", "value": listen_value}]
         if archive_root is not None:
             env_entries.append({"name": "BGOW_WITNESS_ARCHIVE_ROOT", "value": archive_root})
-        return [
+        docs = [
             {
                 "kind": "Service",
                 "metadata": {"name": svc_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
@@ -729,6 +797,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 "kind": "StatefulSet",
                 "metadata": {"name": sts_name, "labels": {"app.kubernetes.io/component": "witness-service"}},
                 "spec": {
+                    "selector": {"matchLabels": {"app.kubernetes.io/component": "witness-service"}},
                     "serviceName": headless_name,
                     "volumeClaimTemplates": [{"metadata": {"name": name}} for name in vct_names],
                     "template": {
@@ -750,12 +819,33 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                     },
                 },
             },
-            {
+        ]
+        if include_default_deny:
+            docs.append({
+                "kind": "NetworkPolicy",
+                "metadata": {"name": "bgow-default-deny-all"},
+                "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]},
+            })
+        if include_workload_netpol:
+            docs.append({
                 "kind": "NetworkPolicy",
                 "metadata": {"name": f"{svc_name}-netpol", "labels": {"app.kubernetes.io/component": "witness-service"}},
-                "spec": {"egress": egress_rules or []},
-            },
-        ]
+                "spec": {
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/component": "witness-service"}},
+                    "policyTypes": ["Ingress", "Egress"],
+                    "egress": egress_rules or [],
+                },
+            })
+        if include_sgp:
+            docs.append({
+                "kind": "SecurityGroupPolicy",
+                "metadata": {"name": svc_name},
+                "spec": {
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/component": "witness-service"}},
+                    "securityGroups": {"groupIds": [witness_sg]},
+                },
+            })
+        return docs
 
     def test_statefulset_52_char_cap_and_ec63c49b_upgrade_compatibility(self):
         # Default and short <= 52-char names stay unhashed; 37/39/49/63-char prefixes hash to <= 52 chars
@@ -1725,6 +1815,332 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
     def test_pick_unlisted_port_wraps_to_low_ports(self):
         self.assertEqual(pick_unlisted_port(list(range(9191, 65536))), 1)
         self.assertEqual(pick_unlisted_port(list(range(9191, 65536)) + [1, 2]), 3)
+
+    def test_production_requires_network_policy_enabled_and_default_deny(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        self.assertEqual(render_guard_failures(production), [])
+
+        # Setting global.networkPolicy.enabled=False fails pre-render and rendered production validation.
+        disabled_np = deep_merge(production, {"global": {"networkPolicy": {"enabled": False}}})
+        guard_failures = render_guard_failures(disabled_np)
+        self.assertTrue(any("global.networkPolicy.enabled must be true in production" in f for f in guard_failures), guard_failures)
+
+        no_np_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            include_default_deny=False, include_workload_netpol=False,
+        )
+        no_np_vals = self._witness_values(environment="production", network_policy_enabled=False)
+        rendered_failures = rendered_deployment_failures(no_np_docs, no_np_vals)
+        self.assertTrue(any("global.networkPolicy.enabled must be true in production" in f for f in rendered_failures), rendered_failures)
+        self.assertTrue(any("default-deny NetworkPolicy" in f for f in rendered_failures), rendered_failures)
+        self.assertTrue(any("workload NetworkPolicy" in f for f in rendered_failures), rendered_failures)
+
+        # Setting defaultDenyAll=False or omitting default-deny-all policy fails production validation.
+        no_deny = deep_merge(production, {"global": {"networkPolicy": {"defaultDenyAll": False}}})
+        deny_guard_failures = render_guard_failures(no_deny)
+        self.assertTrue(any("global.networkPolicy.defaultDenyAll must be true in production" in f for f in deny_guard_failures), deny_guard_failures)
+
+        missing_deny_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            include_default_deny=False,
+        )
+        missing_deny_failures = rendered_deployment_failures(missing_deny_docs, self._witness_values(environment="production"))
+        self.assertTrue(any("default-deny NetworkPolicy" in f for f in missing_deny_failures), missing_deny_failures)
+
+    def test_persistent_paths_reject_k8s_env_expansion(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        for bad_path in (
+            "/var/lib/bgow/witness-service/$(ARCHIVE_SUBDIR)",
+            "/var/lib/bgow/witness-service/$$(ARCHIVE_SUBDIR)",
+        ):
+            with self.subTest(bad_path=bad_path):
+                variant = deep_merge(production, {"services": {"witness-service": {"env": {"BGOW_WITNESS_ARCHIVE_ROOT": bad_path}}}})
+                guard_failures = render_guard_failures(variant)
+                self.assertTrue(any("without Kubernetes variable expansion syntax" in f for f in guard_failures), guard_failures)
+
+                docs = self._witness_docs(
+                    "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+                    archive_root=bad_path,
+                )
+                rendered_failures = rendered_deployment_failures(docs, self._witness_values(environment="production"))
+                self.assertTrue(any("without Kubernetes variable expansion syntax" in f for f in rendered_failures), rendered_failures)
+
+    def test_non_pvc_volume_mounts_cannot_shadow_persistent_paths(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        # Pre-render rejects a Secret mounted at the witness archive path.
+        secret_shadow = deep_merge(production, {
+            "services": {
+                "witness-service": {
+                    "secretMounts": [{
+                        "name": "shadow",
+                        "secretName": "bgow-shadow",
+                        "mountPath": "/var/lib/bgow/witness-service/archive",
+                    }],
+                },
+            },
+        })
+        guard_failures = render_guard_failures(secret_shadow)
+        self.assertTrue(any("shadows persistent path" in f for f in guard_failures), guard_failures)
+
+        # Rendered validator rejects Secret, ConfigMap, and hostPath mounts shadowing the archive path.
+        for vol_kind, vol_spec in (
+            ("secret", {"name": "shadow", "secret": {"secretName": "bgow-shadow"}}),
+            ("configMap", {"name": "shadow", "configMap": {"name": "bgow-shadow"}}),
+            ("hostPath", {"name": "shadow", "hostPath": {"path": "/tmp/shadow"}}),
+        ):
+            with self.subTest(vol_kind=vol_kind):
+                docs = self._witness_docs(
+                    "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+                    volume_mounts=[
+                        {"name": "tmp", "mountPath": "/tmp"},
+                        {"name": "data", "mountPath": "/var/lib/bgow/witness-service"},
+                        {"name": "shadow", "mountPath": "/var/lib/bgow/witness-service/archive"},
+                    ],
+                )
+                docs[2]["spec"]["template"]["spec"]["volumes"] = [
+                    {"name": "tmp", "emptyDir": {"medium": "Memory"}},
+                    vol_spec,
+                ]
+                rendered_failures = rendered_deployment_failures(docs, self._witness_values(environment="production"))
+                self.assertTrue(
+                    any(vol_kind in f and "shadow" in f and "shadowing persistent path" in f for f in rendered_failures),
+                    rendered_failures,
+                )
+
+        # Legitimate Secret mount outside persistent paths passes cleanly.
+        legit_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            volume_mounts=[
+                {"name": "tmp", "mountPath": "/tmp"},
+                {"name": "data", "mountPath": "/var/lib/bgow/witness-service"},
+                {"name": "secret-tls", "mountPath": "/etc/bgow/tls"},
+            ],
+        )
+        legit_docs[2]["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "tmp", "emptyDir": {"medium": "Memory"}},
+            {"name": "secret-tls", "secret": {"secretName": "bgow-witness-tls"}},
+        ]
+        self.assertEqual(rendered_deployment_failures(legit_docs, self._witness_values(environment="production")), [])
+
+    def test_rp_registry_persistent_paths_require_strict_descendant_and_distinctness(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+
+        def rp_rendered(access_path, registry_path, audit_path):
+            rp_values = {
+                "fullnameOverride": "bgow",
+                "global": {
+                    "environment": "production",
+                    "networkPolicy": {"enabled": True, "defaultDenyAll": True, "externalHttpsCidrs": [], "metricsAllowedPorts": [9090]},
+                },
+                "services": {
+                    "rp-registry": {
+                        "enabled": True, "statefulSet": True, "port": 8080, "metricsPort": None,
+                        "persistence": {"mountPath": "/var/lib/bgow/rp-registry", "size": "50Gi"},
+                    },
+                },
+            }
+            rp_docs = [
+                {
+                    "kind": "Service",
+                    "metadata": {"name": "bgow-rp-registry", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                    "spec": {"ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
+                },
+                {
+                    "kind": "Service",
+                    "metadata": {"name": "bgow-rp-registry-headless", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                    "spec": {"clusterIP": "None", "ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
+                },
+                {
+                    "kind": "StatefulSet",
+                    "metadata": {"name": "bgow-rp-registry", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                    "spec": {
+                        "serviceName": "bgow-rp-registry-headless",
+                        "volumeClaimTemplates": [{"metadata": {"name": "data"}}],
+                        "template": {
+                            "metadata": {"annotations": {"prometheus.io/scrape": "false"}},
+                            "spec": {
+                                "containers": [{
+                                    "name": "rp-registry",
+                                    "ports": [{"name": "http", "containerPort": 8080}],
+                                    "env": [
+                                        {"name": "SERVER_PORT", "value": "8080"},
+                                        {"name": "BGOW_RPREG_ACCESS_ARTIFACTS_PATH", "value": access_path},
+                                        {"name": "BGOW_RPREG_REGISTRY_STATE_PATH", "value": registry_path},
+                                        {"name": "BGOW_RPREG_AUDIT_STATE_PATH", "value": audit_path},
+                                    ],
+                                    "volumeMounts": [
+                                        {"name": "tmp", "mountPath": "/tmp"},
+                                        {"name": "data", "mountPath": "/var/lib/bgow/rp-registry"},
+                                    ],
+                                    "startupProbe": {"httpGet": {"port": "http"}},
+                                    "readinessProbe": {"httpGet": {"port": "http"}},
+                                    "livenessProbe": {"httpGet": {"port": "http"}},
+                                }],
+                                "volumes": [{"name": "tmp", "emptyDir": {"medium": "Memory"}}],
+                            },
+                        },
+                    },
+                },
+                {
+                    "kind": "NetworkPolicy",
+                    "metadata": {"name": "bgow-default-deny-all"},
+                    "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]},
+                },
+                {
+                    "kind": "NetworkPolicy",
+                    "metadata": {"name": "bgow-rp-registry-netpol", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                    "spec": {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "rp-registry"}}, "policyTypes": ["Ingress", "Egress"]},
+                },
+            ]
+            return rendered_deployment_failures(rp_docs, rp_values)
+
+        # Baseline distinct strict descendants pass.
+        self.assertEqual(
+            rp_rendered(
+                "/var/lib/bgow/rp-registry/access-artifacts.json",
+                "/var/lib/bgow/rp-registry/registry-state.json",
+                "/var/lib/bgow/rp-registry/audit-state.json",
+            ),
+            [],
+        )
+
+        # Setting any RP file path equal to persistence.mountPath fails both guards.
+        for env_name in ("BGOW_RPREG_ACCESS_ARTIFACTS_PATH", "BGOW_RPREG_REGISTRY_STATE_PATH", "BGOW_RPREG_AUDIT_STATE_PATH"):
+            with self.subTest(equal_root=env_name):
+                variant = deep_merge(production, {"services": {"rp-registry": {"env": {env_name: "/var/lib/bgow/rp-registry"}}}})
+                guard_failures = render_guard_failures(variant)
+                self.assertTrue(any("strictly inside, not equal to mount root" in f for f in guard_failures), guard_failures)
+
+        rendered_equal = rp_rendered(
+            "/var/lib/bgow/rp-registry/access-artifacts.json",
+            "/var/lib/bgow/rp-registry",
+            "/var/lib/bgow/rp-registry/audit-state.json",
+        )
+        self.assertTrue(any("strictly inside, not equal to mount root" in f for f in rendered_equal), rendered_equal)
+
+        # Duplicate normalized paths fail both guards.
+        dup_variant = deep_merge(production, {
+            "services": {
+                "rp-registry": {
+                    "env": {"BGOW_RPREG_AUDIT_STATE_PATH": "/var/lib/bgow/rp-registry/./registry-state.json"},
+                },
+            },
+        })
+        dup_guard_failures = render_guard_failures(dup_variant)
+        self.assertTrue(any("must be distinct" in f for f in dup_guard_failures), dup_guard_failures)
+
+        dup_rendered = rp_rendered(
+            "/var/lib/bgow/rp-registry/access-artifacts.json",
+            "/var/lib/bgow/rp-registry/registry-state.json",
+            "/var/lib/bgow/rp-registry/./registry-state.json",
+        )
+        self.assertTrue(any("must be distinct" in f for f in dup_rendered), dup_rendered)
+
+    def test_production_cloudhsm_witness_requires_hsm_access_and_security_group_policy(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        # Setting services.witness-service.hsmAccess=False on enabled production CloudHSM witness fails pre-render.
+        no_hsm = deep_merge(production, {"services": {"witness-service": {"hsmAccess": False}}})
+        guard_failures = render_guard_failures(no_hsm)
+        self.assertTrue(any("hsmAccess must be true in production" in f for f in guard_failures), guard_failures)
+
+        # Rendered production CloudHSM witness without SecurityGroupPolicy or with hsmAccess=False fails.
+        no_sgp_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            include_sgp=False,
+        )
+        no_hsm_vals = self._witness_values(environment="production", hsm_provider="cloudhsm", hsm_access=False)
+        rendered_failures = rendered_deployment_failures(no_sgp_docs, no_hsm_vals)
+        self.assertTrue(any("hsmAccess must be true in production" in f for f in rendered_failures), rendered_failures)
+        self.assertTrue(any("SecurityGroupPolicy" in f for f in rendered_failures), rendered_failures)
+
+        # With hsmAccess=True and matching SecurityGroupPolicy, rendered production CloudHSM witness passes.
+        valid_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            include_sgp=True,
+        )
+        valid_vals = self._witness_values(environment="production", hsm_provider="cloudhsm", hsm_access=True)
+        self.assertEqual(rendered_deployment_failures(valid_docs, valid_vals), [])
+
+    def test_ebs_csi_dns_egress_rejects_broad_selectors_and_extra_port53_peers(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+
+        # (1) Broad k8s-app Exists selector in kube-system must be rejected.
+        for app in ("ebs-csi-controller", "ebs-csi-node"):
+            with self.subTest(broad_exists=app):
+                mutated = copy.deepcopy(documents)
+                for doc in mutated:
+                    if (doc.get("metadata") or {}).get("name") == app:
+                        for rule in doc["spec"].get("egress", []):
+                            if any((p.get("podSelector") or {}).get("matchLabels") == {"k8s-app": "kube-dns"} for p in (rule.get("to") or [])):
+                                rule["to"] = [{
+                                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                                    "podSelector": {
+                                        "matchExpressions": [{"key": "k8s-app", "operator": "Exists"}],
+                                    },
+                                }]
+                failures = platform_policy_failures(mutated, values, subnets, control_plane, resolver)
+                self.assertTrue(any(f"EBS CSI {app}" in f for f in failures), failures)
+
+        # (2) Canonical CoreDNS rule PLUS an extra port-53 egress rule to an unrelated pod (same policy OR additive policy) must be rejected.
+        extra_same_policy = copy.deepcopy(documents)
+        for doc in extra_same_policy:
+            if (doc.get("metadata") or {}).get("name") == "ebs-csi-controller":
+                doc["spec"]["egress"].append({
+                    "to": [{
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                        "podSelector": {"matchLabels": {"app": "unrelated-dns"}},
+                    }],
+                    "ports": [{"protocol": "UDP", "port": 53}],
+                })
+        failures = platform_policy_failures(extra_same_policy, values, subnets, control_plane, resolver)
+        self.assertTrue(any("EBS CSI ebs-csi-controller" in f and "non-CoreDNS destination" in f for f in failures), failures)
+
+        extra_additive_policy = copy.deepcopy(documents) + [{
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "ebs-csi-extra-dns", "namespace": "kube-system"},
+            "spec": {
+                "podSelector": {"matchLabels": {"app": "ebs-csi-node"}},
+                "policyTypes": ["Egress"],
+                "egress": [{
+                    "to": [{
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                        "podSelector": {"matchLabels": {"app": "unrelated-dns"}},
+                    }],
+                    "ports": [{"protocol": "TCP", "port": 53}],
+                }],
+            },
+        }]
+        failures = platform_policy_failures(extra_additive_policy, values, subnets, control_plane, resolver)
+        self.assertTrue(any("EBS CSI ebs-csi-node" in f and "non-CoreDNS destination" in f for f in failures), failures)
+
+    def test_check_platform_policies_accepts_8080_8081_ingress_allowlist(self):
+        base = deep_merge(load_yaml(VALUES), {"global": {"networkPolicy": {"ingressAllowedPorts": [8080, 8081, 8443]}}})
+        prod_only = deep_merge(load_yaml(PRODUCTION_VALUES), {"global": {"networkPolicy": {"ingressAllowedPorts": [8080, 8081, 8443]}}})
+        production = deep_merge(base, prod_only)
+        production_fixture = deep_merge(production, load_yaml(CI_FIXTURE))
+        documents = copy.deepcopy(load_yaml_documents(PLATFORM_POLICIES))
+        for doc in documents:
+            if (doc.get("metadata") or {}).get("name") == "ingress-nginx-controller":
+                for rule in doc["spec"].get("egress", []):
+                    if any(
+                        peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}}
+                        for peer in rule.get("to", [])
+                    ):
+                        rule["ports"].append({"protocol": "TCP", "port": 8081})
+        findings = Findings()
+        check_platform_policies(
+            findings,
+            production_fixture,
+            base_values=base,
+            production_values=production,
+            documents=documents,
+        )
+        self.assertEqual(findings.items, [])
 
 
 if __name__ == "__main__":

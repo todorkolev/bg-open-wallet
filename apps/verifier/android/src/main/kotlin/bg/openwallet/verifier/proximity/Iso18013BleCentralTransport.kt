@@ -130,7 +130,8 @@ object Iso18013BleCentralFramer {
 
     /**
      * Extracts the 128-bit BLE Peripheral Server Mode service UUID (`DeviceRetrievalMethods` entry
-     * with type `2` and option key `10`) from a `DeviceEngagement` CBOR map.
+     * with type `2`, version `1`, option `0 == true`, and option key `10`) from a `DeviceEngagement`
+     * CBOR map.
      */
     fun extractBleServiceUuid(deviceEngagementCbor: ByteArray): UUID {
         require(deviceEngagementCbor.isNotEmpty()) { "DeviceEngagement CBOR must not be empty" }
@@ -147,16 +148,27 @@ object Iso18013BleCentralFramer {
                     val version = cursor.readIntOrSkip()
                     if (type == 2 && version == 1) {
                         val optCount = cursor.readHead(5)
+                        var peripheralServerSupported: Boolean? = null
+                        var uuid: UUID? = null
                         repeat(optCount) {
                             val optKey = cursor.readIntOrSkip()
-                            if (optKey == 10) {
-                                val uuidBytes = cursor.readBytes()
-                                require(uuidBytes.size == 16) { "BLE service UUID must be 16 bytes" }
-                                val bb = ByteBuffer.wrap(uuidBytes)
-                                return UUID(bb.long, bb.long)
-                            } else {
-                                cursor.skipItem(0)
+                            when (optKey) {
+                                0 -> {
+                                    require(peripheralServerSupported == null) { "Duplicate BLE peripheral-server option" }
+                                    peripheralServerSupported = cursor.readBoolean()
+                                }
+                                10 -> {
+                                    require(uuid == null) { "Duplicate BLE peripheral-server UUID option" }
+                                    val uuidBytes = cursor.readBytes()
+                                    require(uuidBytes.size == 16) { "BLE service UUID must be 16 bytes" }
+                                    val bb = ByteBuffer.wrap(uuidBytes)
+                                    uuid = UUID(bb.long, bb.long)
+                                }
+                                else -> cursor.skipItem(0)
                             }
+                        }
+                        if (peripheralServerSupported == true && uuid != null) {
+                            return uuid
                         }
                     } else {
                         cursor.skipItem(0)
@@ -166,7 +178,9 @@ object Iso18013BleCentralFramer {
                 cursor.skipItem(0)
             }
         }
-        throw IllegalArgumentException("DeviceEngagement CBOR missing BLE Peripheral Server Mode UUID (key 10)")
+        throw IllegalArgumentException(
+            "DeviceEngagement CBOR missing BLE Peripheral Server Mode (option 0 == true and option 10 UUID)",
+        )
     }
 
     private class CborSliceCursor(private val source: ByteArray) {
@@ -217,6 +231,12 @@ object Iso18013BleCentralFramer {
             val len = readHead(2)
             require(len in 0..(source.size - position)) { "Truncated CBOR byte string" }
             return source.copyOfRange(position, position + len).also { position += len }
+        }
+
+        fun readBoolean(): Boolean = when (nextByte()) {
+            0xF5 -> true
+            0xF4 -> false
+            else -> throw IllegalArgumentException("Expected CBOR boolean")
         }
 
         fun skipItem(depth: Int) {

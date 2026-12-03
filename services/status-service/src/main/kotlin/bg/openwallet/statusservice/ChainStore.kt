@@ -8,6 +8,7 @@ import java.time.Duration
 interface SnapshotPersistence {
     fun load(): List<PairSnapshotHead>
     fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean
+    fun loadFinal(): PairSnapshotHead? = null
 }
 
 class InMemorySnapshotPersistence : SnapshotPersistence {
@@ -65,17 +66,23 @@ class PairSnapshotChain(
     // Every persisted head is verified before this replica serves it, including on cold start:
     // shared persistence is not trusted to hold only heads this deployment signed.
     private var heads: List<PairSnapshotHead> = recover(persistence.load()).onEach(headVerifier::verify)
+    private var finalHead: PairSnapshotHead? = recoverFinal(heads, persistence.loadFinal())?.also(headVerifier::verify)
 
-    @Synchronized fun nextSequence(): Long = heads.size.toLong()
-    @Synchronized fun currentOrNull(): PairSnapshotHead? = heads.lastOrNull()?.copied()
+    private fun allHeads(): List<PairSnapshotHead> = finalHead?.let { heads + it } ?: heads
+
+    @Synchronized fun size(): Long = allHeads().size.toLong()
+    @Synchronized fun nextSequence(): Long = allHeads().size.toLong()
+    @Synchronized fun finalHeadOrNull(): PairSnapshotHead? = finalHead?.copied()
+    @Synchronized fun currentOrNull(): PairSnapshotHead? = (finalHead ?: heads.lastOrNull())?.copied()
 
     @Synchronized fun current(): PairSnapshotHead {
-        val head = heads.lastOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        val head = finalHead ?: heads.lastOrNull() ?: throw StatusRefusal(RefusalCode.CHAIN_INVALID)
         if (clock.instant() >= head.expiresAt || head.compact.bytes().size > 262_144) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
         return head.copied()
     }
 
     @Synchronized fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean {
+        if (finalHead != null) return false
         val actual = heads.lastOrNull()?.compact?.bytes()?.let(::sha256Hex)
         if (actual != expectedPriorDigest || next.sequence != heads.size.toLong() || next.previousDigest != (actual ?: "0".repeat(64))) return false
         if (!persistence.compareAndSwap(expectedPriorDigest, next)) {
@@ -93,16 +100,30 @@ class PairSnapshotChain(
      * locally served prefix. A fork or an unverifiable new head fails closed with
      * CHAIN_INVALID and leaves the previously verified chain in place.
      *
-     * @return true when a newer durable head was adopted.
+     * @return true when a newer durable head (ordinary or final tombstone) was adopted.
      */
     @Synchronized fun resync(): Boolean {
         val reloaded = recover(persistence.load())
         if (reloaded.size < heads.size ||
             heads.indices.any { !heads[it].compact.bytes().contentEquals(reloaded[it].compact.bytes()) }
         ) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
-        if (reloaded.size == heads.size) return false
-        reloaded.drop(heads.size).forEach(headVerifier::verify)
+        val reloadedFinal = recoverFinal(reloaded, persistence.loadFinal())
+        val existingFinal = finalHead
+        if (existingFinal != null) {
+            if (reloadedFinal == null || !existingFinal.compact.bytes().contentEquals(reloadedFinal.compact.bytes()) ||
+                reloaded.size != heads.size
+            ) {
+                throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+            }
+            return false
+        }
+        val ordinaryChanged = reloaded.size > heads.size
+        val finalAdded = reloadedFinal != null
+        if (!ordinaryChanged && !finalAdded) return false
+        if (ordinaryChanged) reloaded.drop(heads.size).forEach(headVerifier::verify)
+        reloadedFinal?.let(headVerifier::verify)
         heads = reloaded
+        finalHead = reloadedFinal
         return true
     }
 
@@ -117,8 +138,9 @@ class PairSnapshotChain(
     }
 
     @Synchronized fun chainPage(first: Long, target: Long): ObjectNode {
-        if (first < 0 || target < first || target >= heads.size) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
-        val targetHead = heads[target.toInt()]
+        val visible = allHeads()
+        if (first < 0 || target < first || target >= visible.size) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        val targetHead = visible[target.toInt()]
         val page = JSON.createObjectNode().put("schema_version", 1).put("artifact_id", "STATUS_PID_PAIR_SNAPSHOT")
             .put("profile_id", profileId).put("run_id", runId).put("first_sequence", first).put("last_sequence", first)
             .put("target_head_sequence", target).put("target_head_digest", sha256Hex(targetHead.compact.bytes()))
@@ -129,7 +151,7 @@ class PairSnapshotChain(
         val initialHasMoreLen = if (first < target) 4 else 5
         var objectsBytes = 0
         for (sequence in first..minOf(target, first + 119)) {
-            val compact = heads[sequence.toInt()].compact.bytes()
+            val compact = visible[sequence.toInt()].compact.bytes()
             if (compact.size > 262_144) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
             val entry = compact.toString(Charsets.US_ASCII)
             val entryBytes = JSON.writeValueAsBytes(entry).size
@@ -154,11 +176,17 @@ class PairSnapshotChain(
         return page
     }
 
+    @Synchronized fun successorsPage(after: Long, target: Long): ObjectNode {
+        if (after < 0 || after == Long.MAX_VALUE) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        return chainPage(after + 1, target)
+    }
+
     private companion object {
         const val MAX_CHAIN_PAGE_BYTES = 33_554_432
     }
 
     fun heartbeatDue(): Boolean = synchronized(this) {
+        if (finalHead != null) return@synchronized false
         heads.lastOrNull()?.issuedAt?.plus(Duration.ofMinutes(15))?.let { !clock.instant().isBefore(it) } ?: false
     }
 
@@ -171,6 +199,19 @@ class PairSnapshotChain(
             previous = sha256Hex(head.compact.bytes())
         }
         return stored.map(PairSnapshotHead::copied)
+    }
+
+    private fun recoverFinal(ordinary: List<PairSnapshotHead>, storedFinal: PairSnapshotHead?): PairSnapshotHead? {
+        if (storedFinal == null) return null
+        val expectedPrevious = ordinary.lastOrNull()?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
+        if (storedFinal.sequence != ordinary.size.toLong() ||
+            storedFinal.previousDigest != expectedPrevious ||
+            !storedFinal.expiresAt.isAfter(storedFinal.issuedAt) ||
+            storedFinal.compact.bytes().size > 262_144
+        ) {
+            throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+        }
+        return storedFinal.copied()
     }
 }
 

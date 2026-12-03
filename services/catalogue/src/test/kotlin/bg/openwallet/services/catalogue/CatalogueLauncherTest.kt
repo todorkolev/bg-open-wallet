@@ -116,3 +116,65 @@ internal fun catalogueLauncherConfigFailsClosed() {
         directory.toFile().deleteRecursively()
     }
 }
+
+/** R16 #15: Catalogue readiness and snapshot serving succeed when the publication volume is mounted read-only. */
+internal fun catalogueLauncherServesReadOnlyVolume() {
+    val f = CatalogueFixture()
+    val directory = Files.createTempDirectory("catalogue-launcher-ro-")
+    val roDirPerms = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x")
+    val rwDirPerms = java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
+    val roFilePerms = java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--")
+    val rwFilePerms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--")
+    try {
+        val envelope = f.envelope()
+        val admitted = CataloguePublication(directory, f.verifier(), FourEyes("CATALOGUE", emptyList()), f.clock, 1)
+            .publishFixture(envelope)
+        val expectedBytes = CataloguePublication.encode(envelope)
+        val lockFile = directory.resolve(".lock")
+        val snapshots = Files.list(directory).use { stream -> stream.filter { it.fileName.toString().endsWith(".snapshot") }.toList() }
+        check(snapshots.size == 1)
+
+        // Case 1: Read-only mount WITHOUT .lock file (e.g. baked RO volume with only signed snapshots).
+        Files.deleteIfExists(lockFile)
+        Files.setPosixFilePermissions(snapshots.single(), roFilePerms)
+        Files.setPosixFilePermissions(directory, roDirPerms)
+        val config = CatalogueLauncherConfig.fromEnvironment(catalogueLauncherEnvironment(f, directory))
+        CatalogueLauncher(config, f.clock).start().use { launcher ->
+            val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+            fun get(path: String): HttpResponse<ByteArray> = client.send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:${launcher.port}$path")).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            check(get("/ready").statusCode() == 200) { "GET /ready must return 200 on read-only volume without .lock" }
+            val current = get("/snapshots/current")
+            check(current.statusCode() == 200 && current.body().contentEquals(expectedBytes))
+            check(get("/snapshots/${admitted.reference}").statusCode() == 200)
+            check(!Files.exists(lockFile)) { "read path must never create .lock on publication volume" }
+        }
+
+        // Case 2: Read-only mount WITH an existing read-only .lock file.
+        Files.setPosixFilePermissions(directory, rwDirPerms)
+        Files.write(lockFile, ByteArray(0))
+        Files.setPosixFilePermissions(lockFile, roFilePerms)
+        Files.setPosixFilePermissions(directory, roDirPerms)
+        CatalogueLauncher(config, f.clock).start().use { launcher ->
+            val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+            fun get(path: String): HttpResponse<ByteArray> = client.send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:${launcher.port}$path")).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            check(get("/ready").statusCode() == 200) { "GET /ready must return 200 on read-only volume with read-only .lock" }
+            val current = get("/snapshots/current")
+            check(current.statusCode() == 200 && current.body().contentEquals(expectedBytes))
+        }
+        println("PROOF R16-#15 catalogue-read-only-volume ready=200 snapshots=200 lock_absent=200 lock_ro=200")
+    } finally {
+        runCatching { Files.setPosixFilePermissions(directory, rwDirPerms) }
+        runCatching {
+            Files.list(directory).use { stream ->
+                stream.forEach { file -> runCatching { Files.setPosixFilePermissions(file, rwFilePerms) } }
+            }
+        }
+        directory.toFile().deleteRecursively()
+    }
+}

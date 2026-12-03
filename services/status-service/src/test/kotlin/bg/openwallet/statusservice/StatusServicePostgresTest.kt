@@ -40,6 +40,7 @@ fun main() {
         ordinaryPublicationSigningLockProof(database, factory, postgres)
         durableTeardownProof(database, factory)
         pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
+        r16StatusServicePostgresProof(postgres)
         productionCompositionProbe(postgres)
     }
 }
@@ -686,6 +687,328 @@ private fun pidRestartRolloverAndPostTeardownProof(
     }
     println("PASS POSTGRES_R15_PID_RESTART_ROLLOVER_AND_POST_TEARDOWN")
     println("PROOF R15-#6/#7/#8 durable_objects=postgres restart_get=200+exact_sha256 rollover_list2=included_and_served post_teardown_zero_poa=sealed")
+}
+
+/**
+ * Round-16 PostgreSQL + HTTP integration proofs covering:
+ * - #1: Atomic `REPEATABLE READ` snapshot read for PID mdoc + SD-JWT pair under concurrent revocation
+ * - #2: Public PID routes (`current.jws`, `chain-page`, `successors-after`, `/pid-mdoc/v1/...`, `/pid-sd-jwt/v1/...`)
+ *       serving the final tombstone set after teardown and after ordinary head expiry
+ * - #3: Deployed GET routes `/wia/v1/{run_id}/{list_id}` and `/ka/v1/{run_id}/{list_id}` + cascade verification
+ * - #8: Immediate PID revocation publication driven by PID decision outbox without waiting 900s
+ * - #9: V7 in-place upgrade startup recovery when `published_status_object` is empty for existing durable head
+ */
+private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
+    val factory = ConnectionFactories.get(postgres.r2dbcUrl)
+    val database = DatabaseClient.create(factory)
+    val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val repository = R2dbcStatusRepository(database, transactions)
+    val random = SecureRandom()
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "run-r16-pg"
+    val issuer = "https://status.bg-open-wallet.test"
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val plannedTeardown = start.plus(Duration.ofDays(5))
+    val clock = MutableClock(start)
+
+    // Ensure PID publication tables + PID decision outbox + Wallet status tables exist.
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS pid_pair_status_outbox (
+               commit_reference text PRIMARY KEY,
+               issuance_id text NOT NULL,
+               predecessor_reference text,
+               mdoc_target_status smallint NOT NULL,
+               sd_jwt_target_status smallint NOT NULL,
+               committed_at timestamptz NOT NULL
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql("DELETE FROM pid_pair_status_outbox").fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS wp_status_index (
+               kind text NOT NULL,
+               list_uri text NOT NULL,
+               index_value integer NOT NULL,
+               PRIMARY KEY (kind, list_uri, index_value)
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS wp_lifecycle_outbox (
+               command_id text NOT NULL,
+               row_kind text NOT NULL,
+               subject text NOT NULL,
+               status text NOT NULL,
+               committed_at text NOT NULL,
+               next_attempt_at text NOT NULL,
+               attempt_count integer NOT NULL,
+               PRIMARY KEY (command_id, row_kind, subject)
+           )""",
+    ).fetch().rowsUpdated().block()
+
+    val mdocUri = "$issuer/pid-mdoc/v1/$runId/list-1"
+    val sdJwtUri = "$issuer/pid-sd-jwt/v1/$runId/list-1"
+    val mdocDecoys = PidStatusLists.newLayout(mdocUri, StatusListType.PID_MDOC, emptySet(), random)
+    val sdJwtDecoys = PidStatusLists.newLayout(sdJwtUri, StatusListType.PID_SD_JWT_VC, emptySet(), random)
+    val mdocSlot = (0 until STATUS_ENTRY_COUNT).first { mdocDecoys[it].toInt() == 0 }
+    val sdJwtSlot = (0 until STATUS_ENTRY_COUNT).first { sdJwtDecoys[it].toInt() == 0 }
+    database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:id, :run, 'MDOC', :decoys)")
+        .bind("id", mdocUri).bind("run", runId).bind("decoys", mdocDecoys).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO pid_status_publication_slot(list_id, status_index, status_value) VALUES(:id, :idx, 0)")
+        .bind("id", mdocUri).bind("idx", mdocSlot).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:id, :run, 'SD_JWT', :decoys)")
+        .bind("id", sdJwtUri).bind("run", runId).bind("decoys", sdJwtDecoys).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO pid_status_publication_slot(list_id, status_index, status_value) VALUES(:id, :idx, 0)")
+        .bind("id", sdJwtUri).bind("idx", sdJwtSlot).fetch().rowsUpdated().block()
+
+    // --- R16 #1: Concurrent revocation between mdoc and SD-JWT reads MUST NOT produce split epoch ---
+    val pidReader = PidStatusListReader(database)
+    val atomicSnap = pidReader.loadPairSnapshot(
+        runId,
+        listOf(mdocUri),
+        listOf(sdJwtUri),
+        beforeSdJwtRead = {
+            // Another transaction atomically revokes BOTH mdoc and SD-JWT right between the two reads!
+            transactions.execute {
+                database.sql("UPDATE pid_status_publication_slot SET status_value=1 WHERE list_id=:id AND status_index=:idx")
+                    .bind("id", mdocUri).bind("idx", mdocSlot).fetch().rowsUpdated()
+                    .then(
+                        database.sql("UPDATE pid_status_publication_slot SET status_value=1 WHERE list_id=:id AND status_index=:idx")
+                            .bind("id", sdJwtUri).bind("idx", sdJwtSlot).fetch().rowsUpdated(),
+                    )
+            }.single().block()
+        },
+    )
+    check(atomicSnap.mdoc.getValue(mdocUri).valueAt(mdocSlot) == StatusCode.VALID.code &&
+        atomicSnap.sdJwt.getValue(sdJwtUri).valueAt(sdJwtSlot) == StatusCode.VALID.code) {
+        "REPEATABLE READ snapshot must see BOTH mdoc and SD-JWT VALID before concurrent revocation, not a split epoch"
+    }
+    val nextSnap = pidReader.loadPairSnapshot(runId, listOf(mdocUri), listOf(sdJwtUri))
+    check(nextSnap.mdoc.getValue(mdocUri).valueAt(mdocSlot) == StatusCode.INVALID.code &&
+        nextSnap.sdJwt.getValue(sdJwtUri).valueAt(sdJwtSlot) == StatusCode.INVALID.code) {
+        "subsequent snapshot must see BOTH mdoc and SD-JWT INVALID"
+    }
+    // Reset both slots to VALID for the remaining proofs.
+    database.sql("UPDATE pid_status_publication_slot SET status_value=0 WHERE list_id IN (:m, :s)")
+        .bind("m", mdocUri).bind("s", sdJwtUri).fetch().rowsUpdated().block()
+
+    val pidSigner = TestSigner("pid-status-signer")
+    val wiaSigner = TestSigner("wia-status-signer")
+    val kaSigner = TestSigner("ka-status-signer")
+    val poaSigner = TestSigner("poa-status-signer")
+    val allSigners = listOf(pidSigner, wiaSigner, kaSigner, poaSigner)
+    val authority = TestAuthority()
+    val objectStore = R2dbcPublishedObjectStore(database)
+    val persistence = R2dbcSnapshotPersistence(profileId, runId, database, transactions)
+    val finalPersistence = R2dbcFinalPublicationPersistence(profileId, runId, database, transactions)
+    val finalReader = R2dbcFinalPublicationReader(profileId, runId, database)
+    val seal = PrivateOperationSeal.durable(finalPersistence)
+    val chain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, allSigners))
+    val heartbeatPublisher = ProductionPairSnapshotHeartbeat(
+        profileId, runId, issuer, pidSigner, authority, objectStore, pidReader,
+        listOf(mdocUri), listOf(sdJwtUri), database = database, poaSigner = null, plannedTeardown = plannedTeardown,
+    )
+    heartbeatPublisher.bind(chain, seal)
+    heartbeatPublisher.publishGenesisIfAbsent(clock.instant())
+    check(chain.current().sequence == 0L)
+
+    // --- R16 #9: V7 in-place upgrade recovery when published_status_object is empty for existing durable head ---
+    database.sql("DELETE FROM published_status_object").fetch().rowsUpdated().block()
+    val upgradedChain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, allSigners))
+    val upgradedPublisher = ProductionPairSnapshotHeartbeat(
+        profileId, runId, issuer, pidSigner, authority, objectStore, pidReader,
+        listOf(mdocUri), listOf(sdJwtUri), database = database, poaSigner = null, plannedTeardown = plannedTeardown,
+    )
+    upgradedPublisher.bind(upgradedChain, seal)
+    clock.advanceSeconds(1)
+    upgradedPublisher.publishGenesisIfAbsent(clock.instant())
+    check(upgradedChain.current().sequence == 1L) {
+        "V7 upgrade startup must immediately republish when current head's objects are missing from published_status_object"
+    }
+
+    // --- R16 #8: Immediate PID revocation publication driven by PID decision outbox (NOT waiting 900s) ---
+    clock.advanceSeconds(2) // only 2s after publish; heartbeatDue() is FALSE!
+    check(!upgradedChain.heartbeatDue())
+    val heartbeatScheduler = StatusHeartbeat(upgradedChain, upgradedPublisher, clock, seal, plannedTeardown)
+    // No change yet -> must NOT publish.
+    heartbeatScheduler.observeDue()
+    check(upgradedChain.current().sequence == 1L)
+    // Commit revocation + PID decision outbox row atomically.
+    transactions.execute {
+        database.sql("UPDATE pid_status_publication_slot SET status_value=1 WHERE list_id IN (:m, :s)")
+            .bind("m", mdocUri).bind("s", sdJwtUri).fetch().rowsUpdated()
+            .then(
+                database.sql(
+                    """INSERT INTO pid_pair_status_outbox(commit_reference, issuance_id, predecessor_reference,
+                           mdoc_target_status, sd_jwt_target_status, committed_at)
+                       VALUES('rev-r16-1', 'iss-1', 'iss-1', 1, 1, :at)""",
+                ).bind("at", clock.instant()).fetch().rowsUpdated(),
+            )
+    }.single().block()
+    // Next scheduler tick (still 898s before heartbeat!) MUST publish immediately!
+    heartbeatScheduler.observeDue()
+    check(upgradedChain.current().sequence == 2L) {
+        "PID revocation + outbox must publish immediately without waiting 900s, got seq=${upgradedChain.current().sequence}"
+    }
+    // Calling observeDue() again 1s later with no new change must NOT republish!
+    clock.advanceSeconds(1)
+    heartbeatScheduler.observeDue()
+    check(upgradedChain.current().sequence == 2L)
+
+    // --- R16 #3: GET /wia/v1/{run_id}/{list_id} and GET /ka/v1/{run_id}/{list_id} + cascade verification ---
+    val wiaUri = "$issuer/wia/v1/$runId/list-1"
+    val kaUri = "$issuer/ka/v1/$runId/list-1"
+    val wiaIdx = 42
+    val kaIdx = 77
+    database.sql("INSERT INTO wp_status_index(kind, list_uri, index_value) VALUES('WIA', :u, :i)")
+        .bind("u", wiaUri).bind("i", wiaIdx).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO wp_status_index(kind, list_uri, index_value) VALUES('KA', :u, :i)")
+        .bind("u", kaUri).bind("i", kaIdx).fetch().rowsUpdated().block()
+
+    val walletLists = WalletStatusListService(
+        profileId, runId, issuer, plannedTeardown, allSigners, authority, objectStore,
+        statusDatabase = database, walletDatabase = database, seal = seal,
+    )
+    val handler = StatusHttpHandler(
+        upgradedChain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal,
+    )
+    val routes = StatusServiceConfiguration().statusRoutes(handler)
+    val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+        .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+            org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(routes),
+        )).bindNow()
+    try {
+        java.net.http.HttpClient.newHttpClient().use { client ->
+            fun get(path: String) = client.send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path"))
+                    .header("Accept", "application/statuslist+jwt").GET().build(),
+                java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            // Verify V7-recovered + immediately-revoked PID lists return 200 and reflect INVALID (1)!
+            val mdocResp = get("/pid-mdoc/v1/$runId/list-1")
+            val sdJwtResp = get("/pid-sd-jwt/v1/$runId/list-1")
+            check(mdocResp.statusCode() == 200 && sdJwtResp.statusCode() == 200)
+            val mdocPayload = CompactJwsCodec(pidSigner).verify(
+                mdocResp.body(), "statuslist+jwt",
+                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
+                statusHeader = true,
+            )
+            val sdPayload = CompactJwsCodec(pidSigner).verify(
+                sdJwtResp.body(), "statuslist+jwt",
+                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
+                statusHeader = true,
+            )
+            check(mdocPayload["pid_status_epoch"].asLong() == 2L && sdPayload["pid_status_epoch"].asLong() == 2L)
+            check(decodeStatusList(2, mdocPayload["status_list"]["lst"].asString())[mdocSlot] == StatusCode.INVALID.code)
+            check(decodeStatusList(2, sdPayload["status_list"]["lst"].asString())[sdJwtSlot] == StatusCode.INVALID.code)
+
+            // Verify WIA and KA GET routes return 200 + valid signed statuslist+jwt and pass VerifiedHttpStatusListReader!
+            val wiaResp = get("/wia/v1/$runId/list-1")
+            val kaResp = get("/ka/v1/$runId/list-1")
+            check(wiaResp.statusCode() == 200 && kaResp.statusCode() == 200) {
+                "WIA/KA GET routes must return 200, got wia=${wiaResp.statusCode()} ka=${kaResp.statusCode()}"
+            }
+            check(wiaResp.headers().firstValue("content-type").orElse("").startsWith("application/statuslist+jwt"))
+            check(kaResp.headers().firstValue("content-type").orElse("").startsWith("application/statuslist+jwt"))
+            check(get("/wia/v1/$runId/list-99").statusCode() == 404)
+            check(get("/ka/v1/$runId/list-99").statusCode() == 404)
+
+            val httpReader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { uri ->
+                val resp = get(uri.rawPath)
+                if (resp.statusCode() == 200) resp.body() else null
+            }
+            val wiaRef = StatusReference(wiaUri, wiaIdx)
+            val kaRef = StatusReference(kaUri, kaIdx)
+            check(httpReader.status(StatusListType.WIA_CLIENT_STATUS, wiaRef) == UpstreamState.VALID)
+            check(httpReader.status(StatusListType.KA_KEY_STORAGE_STATUS, kaRef) == UpstreamState.VALID)
+
+            // Register a PoA association bound to (wiaRef, kaRef); invalidate KA in wallet outbox -> cascade invalidates all 30!
+            val poaCreated = clock.instant()
+            val assocId = newAssociationId(random)
+            val poaRefs = (0 until 30).map { ord ->
+                PoaStatusReference(ord, "$issuer/poa/v1/$runId/list-1", ord, poaCreated.plus(Duration.ofDays(2)))
+            }
+            val assoc = LifecycleAssociation(
+                profileId, runId, assocId, wiaRef, poaCreated.plus(Duration.ofDays(10)),
+                kaRef, poaCreated.plus(Duration.ofDays(10)), poaRefs, poaCreated, poaCreated.plus(Duration.ofDays(2)),
+            )
+            repository.register(assoc)
+            database.sql(
+                """INSERT INTO wp_lifecycle_outbox(command_id, row_kind, subject, status, committed_at, next_attempt_at, attempt_count)
+                   VALUES('cmd-r16-ka', 'STATUS_SOURCE', :subj, 'PENDING', :at, :at, 0)""",
+            ).bind("subj", "KA_KEY_STORAGE_STATUS:$kaUri#$kaIdx").bind("at", clock.instant().toString())
+                .fetch().rowsUpdated().block()
+            check(httpReader.status(StatusListType.KA_KEY_STORAGE_STATUS, kaRef) == UpstreamState.INVALID)
+            val cascadeSvc = LifecycleCascadeService(repository, httpReader, seal, clock = clock)
+            clock.advanceSeconds(DEFAULT_CASCADE_CHECK_INTERVAL.seconds + 1L)
+            val cascaded = cascadeSvc.checkDue(clock.instant()).single()
+            check(cascaded.associationId == assocId && cascaded.invalidated.size == 30)
+
+            // --- R16 #2: Teardown finalization -> public PID + WIA/KA routes serve final tombstone even after ordinary head expiry ---
+            clock.advanceSeconds(Duration.between(clock.instant(), plannedTeardown).seconds)
+            val horizon = plannedTeardown.plus(Duration.ofDays(31))
+            val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, plannedTeardown, horizon)
+            val coverages = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").associateWith { coverage }
+            val finalMdocList = pidReader.load(mdocUri)!!
+            val finalSdJwtList = pidReader.load(sdJwtUri)!!
+            val finalWiaList = StatusList.create(wiaUri, StatusListType.WIA_CLIENT_STATUS, random).also { it.allocate { b -> random.nextInt(b) } }
+            val finalKaList = StatusList.create(kaUri, StatusListType.KA_KEY_STORAGE_STATUS, random).also { it.allocate { b -> random.nextInt(b) } }
+            val finalPoaList = StatusList.create("$issuer/poa/v1/$runId/list-1", StatusListType.PROOF_OF_AGE_MDOC, random).also { it.allocate { b -> random.nextInt(b) } }
+            val teardownSvc = TeardownService(
+                start, plannedTeardown,
+                listOf(finalMdocList, finalSdJwtList, finalWiaList, finalKaList, finalPoaList),
+                StatusListPublisher(profileId, runId, issuer, allSigners, authority, seal),
+                FinalPidSnapshotBuilder(profileId, runId, pidSigner, authority),
+                finalPersistence,
+                seal,
+            )
+            val tombstone = teardownSvc.createFinal(
+                plannedTeardown,
+                mapOf(
+                    finalMdocList.id to mdocUri,
+                    finalSdJwtList.id to sdJwtUri,
+                    finalWiaList.id to wiaUri,
+                    finalKaList.id to kaUri,
+                    finalPoaList.id to "$issuer/poa/v1/$runId/list-1",
+                ),
+                coverages,
+            )
+            // Advance 48 hours past plannedTeardown (ordinary head 2 expired 24h ago, still inside 31-day tombstone window!).
+            clock.advanceSeconds(48L * 3600L)
+            // Clear published_status_object to ALSO prove final_status_publication fallback works!
+            database.sql("DELETE FROM published_status_object").fetch().rowsUpdated().block()
+
+            val finalCurrentResp = get("/pid-pair-snapshot/v1/$runId/current.jws")
+            check(finalCurrentResp.statusCode() == 200 && finalCurrentResp.body().contentEquals(tombstone.finalPidSnapshot.bytes())) {
+                "current.jws after teardown + 48h must serve exact final tombstone snapshot, got ${finalCurrentResp.statusCode()}"
+            }
+            val finalSuccResp = get("/pid-pair-snapshot/v1/$runId/successors-after/1/through/3.json")
+            check(finalSuccResp.statusCode() == 200) {
+                "successors-after including final tombstone seq 3 must return 200, got ${finalSuccResp.statusCode()}"
+            }
+            val finalSuccJson = JSON.readTree(finalSuccResp.body())
+            check(finalSuccJson["first_sequence"].asLong() == 2L && finalSuccJson["last_sequence"].asLong() == 3L &&
+                finalSuccJson["target_head_digest"].asString() == sha256Hex(tombstone.finalPidSnapshot.bytes()))
+
+            val finalMdocResp = get("/pid-mdoc/v1/$runId/list-1")
+            val finalSdJwtResp = get("/pid-sd-jwt/v1/$runId/list-1")
+            val finalWiaResp = get("/wia/v1/$runId/list-1")
+            val finalKaResp = get("/ka/v1/$runId/list-1")
+            check(finalMdocResp.statusCode() == 200 && finalMdocResp.body().contentEquals(tombstone.statusObjects.getValue(mdocUri).bytes()))
+            check(finalSdJwtResp.statusCode() == 200 && finalSdJwtResp.body().contentEquals(tombstone.statusObjects.getValue(sdJwtUri).bytes()))
+            check(finalWiaResp.statusCode() == 200 && finalWiaResp.body().contentEquals(tombstone.statusObjects.getValue(wiaUri).bytes()))
+            check(finalKaResp.statusCode() == 200 && finalKaResp.body().contentEquals(tombstone.statusObjects.getValue(kaUri).bytes()))
+            check("max-age=900" in finalMdocResp.headers().firstValue("cache-control").orElse(""))
+
+            // Past teardown + 31 days -> expired!
+            clock.advanceSeconds(31L * 86400L)
+            check(get("/pid-pair-snapshot/v1/$runId/current.jws").statusCode() == 503)
+            check(get("/pid-mdoc/v1/$runId/list-1").statusCode() == 410)
+            check(get("/wia/v1/$runId/list-1").statusCode() == 410)
+        }
+    } finally {
+        server.disposeNow()
+    }
+    println("PASS POSTGRES_R16_ATOMIC_TOMBSTONE_WIA_KA_OUTBOX_UPGRADE")
+    println("PROOF R16-#1/#2/#3/#8/#9 repeatable_read=no_split_epoch tombstone_post_expiry=200 wia_ka_routes=200+cascade outbox_immediate=seq2 v7_upgrade_recovery=200")
 }
 
 private fun productionCompositionProbe(postgres: EmbeddedPostgres) {

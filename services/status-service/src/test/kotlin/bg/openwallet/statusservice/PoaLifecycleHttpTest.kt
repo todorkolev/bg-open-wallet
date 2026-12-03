@@ -269,9 +269,29 @@ internal fun poaLifecycleHttpProof(
             // Wrong ath -> 401
             check(postWalletRetirement(runId, committedReceipt, signDpop(familyKey, "wrong-receipt", retireEndpoint, newAssociationId(), nowSec), walletRetireBody).statusCode() == 401)
 
-            // Valid signed retirement receipt + valid bound family DPoP proof -> 200 and retires gen 1.
+            // Finding 16/#4 (R16): 120-second drain barrier MUST be enforced before accepting prior-generation retirement!
+            // At commitTime + 2s and commitTime + 119s, retirement MUST be refused with 409 and 0 invalidated indices.
+            val earlyResp2s = postWalletRetirement(
+                runId, committedReceipt, signDpop(familyKey, committedReceipt, retireEndpoint, newAssociationId(), nowSec), walletRetireBody,
+            )
+            check(earlyResp2s.statusCode() == 409 && repository.poaInvalidCount(id) == 0L && repository.outboxCount(id, "POA_CASCADE_INVALID") == 0L) {
+                "retirement 2s after successor commit must be refused with 409, got ${earlyResp2s.statusCode()}"
+            }
+            clock.advanceSeconds(117) // now at commitTime + 119s (1s before drain barrier!)
+            val earlyResp119s = postWalletRetirement(
+                runId, committedReceipt, signDpop(familyKey, committedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond), walletRetireBody,
+            )
+            check(earlyResp119s.statusCode() == 409 && repository.poaInvalidCount(id) == 0L && repository.outboxCount(id, "POA_CASCADE_INVALID") == 0L) {
+                "retirement 119s after successor commit must be refused with 409, got ${earlyResp119s.statusCode()}"
+            }
+
+            // Advance 1s to exact commitTime + 120s -> drain barrier elapsed, retirement succeeds!
+            clock.advanceSeconds(1)
+            val barrierNowSec = clock.instant().epochSecond
+
+            // Valid signed retirement receipt + valid bound family DPoP proof at +120s -> 200 and retires gen 1.
             val firstDpopJti = newAssociationId()
-            val validDpop = signDpop(familyKey, committedReceipt, retireEndpoint, firstDpopJti, nowSec)
+            val validDpop = signDpop(familyKey, committedReceipt, retireEndpoint, firstDpopJti, barrierNowSec)
             val walletRetireResp = postWalletRetirement(runId, committedReceipt, validDpop, walletRetireBody)
             check(walletRetireResp.statusCode() == 200) { "wallet retirement returned ${walletRetireResp.statusCode()}" }
             check(walletRetireResp.body().size == POA_RETIREMENT_PADDED_BYTES)
@@ -283,7 +303,7 @@ internal fun poaLifecycleHttpProof(
             // Replaying same DPoP jti -> 401; replaying same binding with fresh DPoP -> 200 byte-identical padded response.
             check(postWalletRetirement(runId, committedReceipt, validDpop, walletRetireBody).statusCode() == 401)
             val idempotentResp = postWalletRetirement(
-                runId, committedReceipt, signDpop(familyKey, committedReceipt, retireEndpoint, newAssociationId(), nowSec), walletRetireBody,
+                runId, committedReceipt, signDpop(familyKey, committedReceipt, retireEndpoint, newAssociationId(), barrierNowSec), walletRetireBody,
             )
             check(idempotentResp.statusCode() == 200 && idempotentResp.body().contentEquals(walletRetireResp.body()))
 
@@ -393,7 +413,36 @@ internal fun poaLifecycleHttpProof(
             )
             check(stalePreparedResp.statusCode() == 401 && repository.poaInvalidCount(gen2Id) == 0L)
 
-            // --- R15 #1: Atomic single-transaction rollback on DB failure during poa_wallet_retirement insert ---
+            // Advance past gen 3's 120s drain barrier so gen 2 retirement is now eligible.
+            clock.advanceSeconds(120)
+
+            // --- R16 #5: Missing committed_receipt on committed successor row MUST fail closed (401), never fall back or skip ---
+            database.sql("UPDATE poa_lifecycle_reservation SET committed_receipt=NULL WHERE association_id=:id")
+                .bind("id", gen3Id).fetch().rowsUpdated().block()
+            val nullCommittedWithPreparedResp = postWalletRetirement(
+                runId, gen3PreparedReceipt,
+                signDpop(familyKey, gen3PreparedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond),
+                gen2RetireBody,
+            )
+            check(nullCommittedWithPreparedResp.statusCode() == 401 && repository.poaInvalidCount(gen2Id) == 0L) {
+                "NULL committed_receipt must NOT fall back to prepared receipt, got ${nullCommittedWithPreparedResp.statusCode()}"
+            }
+            database.sql("UPDATE poa_lifecycle_reservation SET retirement_receipt=NULL WHERE association_id=:id")
+                .bind("id", gen3Id).fetch().rowsUpdated().block()
+            val bothNullResp = postWalletRetirement(
+                runId, gen3CommittedReceipt,
+                signDpop(familyKey, gen3CommittedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond),
+                gen2RetireBody,
+            )
+            check(bothNullResp.statusCode() == 401 && repository.poaInvalidCount(gen2Id) == 0L) {
+                "NULL committed_receipt and NULL retirement_receipt must fail closed with 401, got ${bothNullResp.statusCode()}"
+            }
+            // Restore committed_receipt & retirement_receipt for gen 3.
+            database.sql("UPDATE poa_lifecycle_reservation SET committed_receipt=:committed, retirement_receipt=:prepared WHERE association_id=:id")
+                .bind("committed", gen3CommittedReceipt).bind("prepared", gen3PreparedReceipt).bind("id", gen3Id)
+                .fetch().rowsUpdated().block()
+
+            // --- R15 #1 + R16 #10: Durable PENDING binding survives cascade rollback and enforces conflict before retry ---
             database.sql(
                 """CREATE OR REPLACE FUNCTION fail_wallet_retirement_insert() RETURNS trigger AS $$
                    BEGIN
@@ -426,13 +475,58 @@ internal fun poaLifecycleHttpProof(
             check(gen2Uncascaded == true) { "rolled-back retirement must leave cascaded_at NULL" }
             val bitsAfterRollback = decodePoaListBits(getPoaList(runId, 1), uri)
             check(gen2Refs.all { bitsAfterRollback[it.index] == 0 }) { "rolled-back retirement must leave status_index_allocation bits VALID" }
-            // Now retrying with the EXACT SAME DPoP jti succeeds (proving DPoP replay reservation rolled back too!).
+
+            // R16 #10: Verify the durable PENDING binding survived the Transaction 2 rollback!
+            val pendingBindingState = database.sql(
+                "SELECT state, committed_at IS NULL AS uncommitted FROM poa_wallet_retirement_binding WHERE association_id=:id AND run_id=:run",
+            ).bind("id", gen2Id).bind("run", runId).map { row, _ ->
+                row.get("state", String::class.java)!! to row.get("uncommitted", Boolean::class.javaObjectType)!!
+            }.one().block()
+            check(pendingBindingState == ("PENDING" to true)) {
+                "durable PENDING binding must survive cascade rollback, got $pendingBindingState"
+            }
+            // Conflicting binding for the same (run_id, family_dpop_jkt, generation_id=2) MUST be rejected with 409 while PENDING!
+            database.sql(
+                "UPDATE poa_wallet_retirement_binding SET binding_digest=:other WHERE association_id=:id",
+            ).bind("other", "f".repeat(64)).bind("id", gen2Id).fetch().rowsUpdated().block()
+            val pendingConflictResp = postWalletRetirement(
+                runId, gen3CommittedReceipt,
+                signDpop(familyKey, gen3CommittedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond),
+                gen2RetireBody,
+            )
+            check(pendingConflictResp.statusCode() == 409 && repository.poaInvalidCount(gen2Id) == 0L) {
+                "conflicting request against durable PENDING binding must return 409, got ${pendingConflictResp.statusCode()}"
+            }
+            // Restore exact binding digest and retry with the EXACT SAME DPoP jti -> succeeds and transitions to COMMITTED!
+            database.sql(
+                "UPDATE poa_wallet_retirement_binding SET binding_digest=:exact WHERE association_id=:id",
+            ).bind("exact", sha256Hex(gen2RetireInner)).bind("id", gen2Id).fetch().rowsUpdated().block()
             val atomicRetryResp = postWalletRetirement(
                 runId, gen3CommittedReceipt,
                 signDpop(familyKey, gen3CommittedReceipt, retireEndpoint, atomicDpopJti, clock.instant().epochSecond),
                 gen2RetireBody,
             )
             check(atomicRetryResp.statusCode() == 200 && repository.poaInvalidCount(gen2Id) == 30L && repository.outboxCount(gen2Id, "POA_CASCADE_INVALID") == 1L)
+            val committedBindingState = database.sql(
+                "SELECT state, committed_at IS NOT NULL AS committed FROM poa_wallet_retirement_binding WHERE association_id=:id AND run_id=:run",
+            ).bind("id", gen2Id).bind("run", runId).map { row, _ ->
+                row.get("state", String::class.java)!! to row.get("committed", Boolean::class.javaObjectType)!!
+            }.one().block()
+            check(committedBindingState == ("COMMITTED" to true)) {
+                "binding must transition to COMMITTED after successful cascade, got $committedBindingState"
+            }
+
+            // --- R16 #6 (status-service): Internal POST /retire also invalidates allocated-but-uncommitted reservations ---
+            val uncommittedId = newAssociationId()
+            val uncommittedRefs = actualClient.allocate(runId, uncommittedId, 30, validUntil)
+            val bitsBeforeUncommittedRetire = decodePoaListBits(getPoaList(runId, 1), uri)
+            check(uncommittedRefs.all { bitsBeforeUncommittedRetire[it.index] == 0 })
+            val uncommittedEvidence = actualClient.retire(RetirementCommand(runId, 99L, uncommittedRefs))
+            check(!highS(uncommittedEvidence.signature.bytes()))
+            val bitsAfterUncommittedRetire = decodePoaListBits(getPoaList(runId, 1), uri)
+            check(uncommittedRefs.all { bitsAfterUncommittedRetire[it.index] == 1 }) {
+                "retiring an allocated-but-uncommitted reservation must invalidate all 30 status slots"
+            }
 
             // --- R15 #10: Pre-V6 committed daily association (committed_receipt/committed_at NULL) does not re-sign with retry now ---
             val gen3AssocCreatedAt = database.sql("SELECT created_at FROM poa_association WHERE association_id=:id")
@@ -484,7 +578,55 @@ internal fun poaLifecycleHttpProof(
                 cacheServer.disposeNow()
             }
 
-            // --- R15 #12: 5,000 ms release window after full body read on BOTH error and success paths ---
+            // --- R16 #16: Resample `now` AFTER DB load when computing Cache-Control: max-age on cached PoA lists ---
+            val r16BaseEpoch = alignedEpoch + 3600L
+            val r16ClockCalls = AtomicLong(0)
+            var r16StepOnSecondCall = 0L
+            var r16CurrentBase = Instant.ofEpochSecond(r16BaseEpoch)
+            val advancingClock = object : java.time.Clock() {
+                override fun getZone() = java.time.ZoneOffset.UTC
+                override fun withZone(zone: java.time.ZoneId) = this
+                override fun instant(): Instant {
+                    val call = r16ClockCalls.incrementAndGet()
+                    // Call 1 = pre-DB-load `loadNow`, Call 2 = post-DB-load `responseNow`.
+                    return if (call >= 2L) r16CurrentBase.plusSeconds(r16StepOnSecondCall) else r16CurrentBase
+                }
+            }
+            val r16CacheHttp = PoaPublicHttp(inputs.copy(clock = advancingClock), repository, database, transactions, seal, releaseDelay = Duration.ZERO)
+            val r16CacheServer = HttpServer.create().host("127.0.0.1").port(0)
+                .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(poaPublicRouter(r16CacheHttp)))).bindNow()
+            try {
+                fun fetchR16List(): HttpResponse<ByteArray> = client.send(
+                    HttpRequest.newBuilder(URI("http://127.0.0.1:${r16CacheServer.port()}/poa/v1/$runId/list-1"))
+                        .header("Accept", "application/statuslist+jwt").GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray(),
+                )
+                // Prime cache at r16BaseEpoch (ttlDeadline = r16BaseEpoch + 900).
+                r16ClockCalls.set(0); r16StepOnSecondCall = 0L
+                check(fetchR16List().statusCode() == 200)
+                // Advance loadNow to +895s, and simulate DB load taking 3s so responseNow = +898s -> max-age MUST be 2 (NOT 5!).
+                r16CurrentBase = Instant.ofEpochSecond(r16BaseEpoch + 895L)
+                r16ClockCalls.set(0); r16StepOnSecondCall = 3L
+                val delayedHit = fetchR16List()
+                check(delayedHit.statusCode() == 200)
+                val delayedCc = delayedHit.headers().firstValue("cache-control").orElse("")
+                check("max-age=2" in delayedCc && "max-age=5" !in delayedCc) {
+                    "post-DB-load resampled max-age must be 2 (not stale pre-load 5), got $delayedCc"
+                }
+                // Advance loadNow to +897s, and simulate DB load taking 5s so responseNow = +902s (past TTL!) -> MUST be no-store!
+                r16CurrentBase = Instant.ofEpochSecond(r16BaseEpoch + 897L)
+                r16ClockCalls.set(0); r16StepOnSecondCall = 5L
+                val staleHit = fetchR16List()
+                check(staleHit.statusCode() == 200)
+                val staleCc = staleHit.headers().firstValue("cache-control").orElse("")
+                check(staleCc == "no-store") {
+                    "post-DB-load stale cached list must advertise no-store (never positive max-age), got $staleCc"
+                }
+            } finally {
+                r16CacheServer.disposeNow()
+            }
+
+            // --- R15 #12 + R16 #11: 5,000–5,100 ms release window (floor AND >5,100 ms overrun ceiling) ---
             val recordedDelays = CopyOnWriteArrayList<Duration>()
             val monotonicNanos = AtomicLong(1_000_000_000L)
             val timedHttp = PoaPublicHttp(
@@ -540,7 +682,41 @@ internal fun poaLifecycleHttpProof(
             } finally {
                 timedServer.disposeNow()
             }
-            println("PROOF R15-poa-http atomic_tx=rollback_verified prepared_only=401 pre_v6_retry=deterministic replay_25h=200 cover_headers=strict max_age_899s=1 release_window_ms=5000")
+
+            // 3. R16 #11 ceiling check: if processing exceeds 5,100 ms (e.g. 6s DB wait), MUST fail closed with padded 503 (never 200)!
+            val overrunClockCalls = AtomicLong(0)
+            val overrunHttp = PoaPublicHttp(
+                inputs, repository, database, transactions, seal,
+                releaseDelay = Duration.ofMillis(POA_RETIREMENT_RELEASE_WINDOW_MS),
+                releaseWindowMax = Duration.ofMillis(POA_RETIREMENT_RELEASE_WINDOW_MAX_MS),
+                nanoTime = {
+                    val c = overrunClockCalls.incrementAndGet()
+                    // Call 1 = routeStarted, Call 2 = bodyCompleted, Call 3 = releasePadded (+6,000 ms!)
+                    if (c <= 2L) 1_000_000_000L else 7_000_000_000L
+                },
+                delayScheduler = { Mono.just(0L) },
+            )
+            val overrunServer = HttpServer.create().host("127.0.0.1").port(0)
+                .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(poaPublicRouter(overrunHttp)))).bindNow()
+            try {
+                val overrunResp = client.send(
+                    HttpRequest.newBuilder(URI("http://127.0.0.1:${overrunServer.port()}/proof-of-age/v1/$runId/prior-generation-retirements"))
+                        .header("Content-Type", POA_RETIREMENT_REQUEST_CONTENT_TYPE)
+                        .header("Content-Encoding", "bgow-pad-v1")
+                        .header("Accept-Encoding", "bgow-pad-v1")
+                        .header("Cache-Control", "no-store")
+                        .header("Authorization", "DPoP $committedReceipt")
+                        .header("DPoP", signDpop(familyKey, committedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond))
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(walletRetireBody)).build(),
+                    HttpResponse.BodyHandlers.ofByteArray(),
+                )
+                check(overrunResp.statusCode() == 503 && overrunResp.body().size == POA_RETIREMENT_PADDED_BYTES) {
+                    "overrunning >5,100 ms cover window must fail closed with padded 503, got ${overrunResp.statusCode()}"
+                }
+            } finally {
+                overrunServer.disposeNow()
+            }
+            println("PROOF R15+R16-poa-http drain_barrier_120s=enforced null_committed_receipt=401 pending_binding_durable=true cover_overrun_5100ms=503 max_age_resampled=true")
         }
     } finally {
         server.disposeNow()

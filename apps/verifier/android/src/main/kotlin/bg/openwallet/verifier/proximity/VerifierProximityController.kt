@@ -365,15 +365,6 @@ class VerifierProximityController(
     val isScanningActive: Boolean
         get() = _state.value.scanningActive
 
-    private val nfcReader = Iso18013NfcReader(
-        onHandoverSelect = { handover ->
-            handleHandoverSelect(handover)
-        },
-        onError = {
-            _state.update { it.copy(nfcStatus = VerifierRadioStatus.UNAVAILABLE) }
-        },
-    )
-
     fun startScanning(
         activity: Activity,
         hasBlePermissions: Boolean,
@@ -384,8 +375,8 @@ class VerifierProximityController(
             blePermissionsGranted = hasBlePermissions
             cameraPermissionGranted = hasCameraPermission
         }
-        val nfcEnabled = runCatching { nfcReader.enable(activity) }.getOrDefault(false)
-        val nfcStatus = if (nfcEnabled) VerifierRadioStatus.SCANNING else VerifierRadioStatus.UNAVAILABLE
+        // WAL-004: NFC handover is executable-disabled in the QR-only proximity profile.
+        val nfcStatus = VerifierRadioStatus.UNAVAILABLE
         val bleStatus = if (hasBlePermissions) {
             VerifierRadioStatus.SCANNING
         } else {
@@ -434,13 +425,12 @@ class VerifierProximityController(
 
     fun onActivityResume(activity: Activity) {
         if (!_state.value.scanningActive) return
-        val nfcEnabled = runCatching { nfcReader.enable(activity) }.getOrDefault(false)
         val hasBle = synchronized(lock) { blePermissionsGranted }
         val hasCamera = synchronized(lock) { cameraPermissionGranted }
         val cameraStatus = startCameraScanner(hasCamera, previewSurface = null)
         _state.update {
             it.copy(
-                nfcStatus = if (nfcEnabled) VerifierRadioStatus.SCANNING else VerifierRadioStatus.UNAVAILABLE,
+                nfcStatus = VerifierRadioStatus.UNAVAILABLE,
                 bleStatus = if (hasBle) VerifierRadioStatus.SCANNING else VerifierRadioStatus.PERMISSION_REQUIRED,
                 cameraStatus = cameraStatus,
             )
@@ -448,7 +438,6 @@ class VerifierProximityController(
     }
 
     fun onActivityPause(activity: Activity) {
-        runCatching { nfcReader.disable(activity) }
         stopCameraScanner()
         closeBleTransport()
         if (_state.value.scanningActive) {
@@ -523,31 +512,24 @@ class VerifierProximityController(
     }
 
     fun stopScanning(activity: Activity?) {
-        if (activity != null) {
-            runCatching { nfcReader.disable(activity) }
-        }
         stopCameraScanner()
         closeBleTransport()
         _state.update { VerifierRadioState(refusal = it.refusal) }
     }
 
     internal fun handleHandoverSelect(handover: Iso18013HandoverSelect) {
-        var eDeviceKeyBytes: ByteArray? = null
-        var expectedIdent: ByteArray? = null
-        var handoverCbor: ByteArray? = null
+        // WAL-004: NFC handover is executable-disabled; refuse fail-closed and zeroize buffers.
         try {
-            eDeviceKeyBytes = Iso18013BleCentralFramer.extractEDeviceKeyBytes(handover.deviceEngagementCbor)
-            expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(eDeviceKeyBytes)
-            handoverCbor = WalletOwnedMdocEngagement.nfcStaticHandover(handover.rawNdefMessage)
-            prepareEphemeralSession(handover.deviceEngagementCbor, eDeviceKeyBytes, handoverCbor)
-            connectBleCentral(handover.bleServiceUuid, expectedIdent)
-        } catch (error: Throwable) {
             closeActiveSession()
-            _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, handoverDetected = false, refusal = refusalFor(error)) }
+            _state.update {
+                it.copy(
+                    nfcStatus = VerifierRadioStatus.UNAVAILABLE,
+                    bleStatus = VerifierRadioStatus.UNAVAILABLE,
+                    handoverDetected = false,
+                    refusal = RefusalCode.EXCHANGE_FAILED,
+                )
+            }
         } finally {
-            eDeviceKeyBytes?.fill(0)
-            expectedIdent?.fill(0)
-            handoverCbor?.fill(0)
             handover.deviceEngagementCbor.fill(0)
             handover.rawNdefMessage.fill(0)
         }
@@ -555,15 +537,23 @@ class VerifierProximityController(
 
     internal fun handleScannedQrEngagement(scanned: ScannedMdocQrEngagement) {
         var expectedIdent: ByteArray? = null
+        var verifiedEDeviceKeyBytes: ByteArray? = null
         try {
+            val verifiedUuid = Iso18013BleCentralFramer.extractBleServiceUuid(scanned.deviceEngagementCbor)
+            require(verifiedUuid == scanned.bleServiceUuid) { "BLE service UUID mismatch in DeviceEngagement" }
+            verifiedEDeviceKeyBytes = Iso18013BleCentralFramer.extractEDeviceKeyBytes(scanned.deviceEngagementCbor)
+            require(verifiedEDeviceKeyBytes.contentEquals(scanned.eDeviceKeyBytes)) {
+                "EDeviceKeyBytes mismatch in DeviceEngagement"
+            }
             expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(scanned.eDeviceKeyBytes)
             prepareEphemeralSession(scanned.deviceEngagementCbor, scanned.eDeviceKeyBytes, handoverCbor = null)
             _state.update { it.copy(cameraStatus = VerifierRadioStatus.IDLE) }
-            connectBleCentral(scanned.bleServiceUuid, expectedIdent)
+            connectBleCentral(verifiedUuid, expectedIdent)
         } catch (error: Throwable) {
             closeActiveSession()
             _state.update { it.copy(bleStatus = VerifierRadioStatus.UNAVAILABLE, handoverDetected = false, refusal = refusalFor(error)) }
         } finally {
+            verifiedEDeviceKeyBytes?.fill(0)
             expectedIdent?.fill(0)
             scanned.wipe()
         }

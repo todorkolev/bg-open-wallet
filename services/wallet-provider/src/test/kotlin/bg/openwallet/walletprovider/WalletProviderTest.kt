@@ -266,9 +266,24 @@ private data class RouteResponse(
     val body: String get() = bodyBytes.toString(StandardCharsets.UTF_8)
 }
 
-private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLifecycleService? = null) : AutoCloseable {
+private class RunningRoutes(
+    service: WalletProviderService,
+    lifecycle: WalletLifecycleService? = null,
+    coverReleaseDelay: Duration = Duration.ZERO,
+    coverReleaseWindowMax: Duration = if (coverReleaseDelay > Duration.ZERO) coverReleaseDelay.plusMillis(100) else Duration.ZERO,
+    coverNanoTime: () -> Long = System::nanoTime,
+    coverDelay: suspend (Duration) -> Unit = { kotlinx.coroutines.delay(it.toMillis()) },
+) : AutoCloseable {
     private val port = ServerSocket(0).use { it.localPort }
-    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") { walletProviderApi(service, lifecycle) }
+    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+        walletProviderApi(
+            service, lifecycle,
+            coverReleaseDelay = coverReleaseDelay,
+            coverReleaseWindowMax = coverReleaseWindowMax,
+            coverNanoTime = coverNanoTime,
+            coverDelay = coverDelay,
+        )
+    }
     private val client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(2))
         .version(HttpClient.Version.HTTP_1_1)
@@ -1116,6 +1131,7 @@ private fun attestationInner(
 }
 
 private fun attestationHeaders(activation: Activated) = mapOf(
+    "Accept-Encoding" to "bgow-pad-v1",
     "Cache-Control" to "no-store",
     "Content-Encoding" to "bgow-pad-v1",
     "Wallet-Unit-Authorization" to activation.activation.sessionToken!!,
@@ -1447,6 +1463,71 @@ private fun testCanonicalWalletAttestationWire() {
                 "response-bytes=${response.bodyBytes.size} content-encoding=${response.contentEncoding} cache=${response.cacheControl}",
         )
     }
+}
+
+/** R16 #11: Enforce mandatory Accept-Encoding: bgow-pad-v1 and 5,000–5,100 ms cover release window on wallet-attestations. */
+private fun testWalletAttestationCoverExchangeContract() {
+    val context = TestContext()
+    val activated = context.activate()
+    val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+
+    // 1. Missing or wrong Accept-Encoding -> 400 padded response HELD for remaining 5,000 ms window after full body read!
+    val recordedDelays = java.util.concurrent.CopyOnWriteArrayList<Duration>()
+    val monotonicNanos = java.util.concurrent.atomic.AtomicLong(1_000_000_000L)
+    RunningRoutes(
+        context.service,
+        coverReleaseDelay = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS),
+        coverReleaseWindowMax = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS),
+        coverNanoTime = { monotonicNanos.addAndGet(10_000_000L) }, // +10ms per observation
+        coverDelay = { d -> recordedDelays.add(d) },
+    ).use { routes ->
+        val nonce1 = context.nonce(activation = activated)
+        val body1 = paddedAttestation(attestationInner(context, activated, nonce1, targetIndexes = listOf(0)))
+        val missingAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated) - "Accept-Encoding")
+        check(missingAccept.status == 400 && missingAccept.bodyBytes.size == 65_536 &&
+            missingAccept.contentEncoding == "bgow-pad-v1" &&
+            decodedAttestation(missingAccept).string("code") == "WUA_WIA_WIRE_INVALID") {
+            "missing Accept-Encoding: bgow-pad-v1 must return 400 padded error, got ${missingAccept.status}"
+        }
+        check(recordedDelays.size == 1 && recordedDelays[0] == Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS - 10L)) {
+            "missing Accept-Encoding error must still hold 5,000 ms cover release window, got $recordedDelays"
+        }
+
+        val wrongAccept = routes.postBytes(path, body1, mediaType, attestationHeaders(activated) + ("Accept-Encoding" to "gzip"))
+        check(wrongAccept.status == 400 && wrongAccept.bodyBytes.size == 65_536 &&
+            decodedAttestation(wrongAccept).string("code") == "WUA_WIA_WIRE_INVALID")
+        check(recordedDelays.size == 2 && recordedDelays[1] == Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS - 10L))
+
+        // Valid request -> 200 padded response ALSO held for remaining 5,000 ms window after full body read!
+        val ok = routes.postBytes(path, body1, mediaType, attestationHeaders(activated))
+        check(ok.status == 200 && ok.bodyBytes.size == 65_536 && ok.contentEncoding == "bgow-pad-v1") {
+            "valid wallet attestation with Accept-Encoding: bgow-pad-v1 must return 200, got ${ok.status}"
+        }
+        check(recordedDelays.size == 3 && recordedDelays[2] == Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS - 10L))
+    }
+
+    // 2. Overrunning >5,100 ms cover window ceiling -> fail closed with padded 503 (never leaking delayed 200)!
+    val overrunCalls = java.util.concurrent.atomic.AtomicLong(0)
+    RunningRoutes(
+        context.service,
+        coverReleaseDelay = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS),
+        coverReleaseWindowMax = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS),
+        coverNanoTime = {
+            val c = overrunCalls.incrementAndGet()
+            // Call 1 = routeStarted, Call 2 = bodyCompleted, Call 3 = post-processing (+6,000 ms!)
+            if (c <= 2L) 1_000_000_000L else 7_000_000_000L
+        },
+        coverDelay = {},
+    ).use { routes ->
+        val nonce2 = context.nonce(activation = activated)
+        val body2 = paddedAttestation(attestationInner(context, activated, nonce2, targetIndexes = listOf(1)))
+        val overrun = routes.postBytes(path, body2, mediaType, attestationHeaders(activated))
+        check(overrun.status == 503 && overrun.bodyBytes.size == 65_536 && overrun.contentEncoding == "bgow-pad-v1") {
+            "overrunning >5,100 ms cover window must fail closed with padded 503, got ${overrun.status}"
+        }
+    }
+    println("PROOF R16-#11 wallet-attestations accept_encoding=mandatory release_window_ms=5000..5100 overrun=503")
 }
 
 private data class MediaTypeShape(val name: String, val declarations: List<String>, val accepted: Boolean)
@@ -3699,6 +3780,7 @@ fun main(args: Array<String>) {
         "issuer-established-values" to ::testIssuerNonceAuthenticationAndServerEstablishedValues,
         "route-unknown-fields" to ::testEveryRouteBodyRejectsUnknownFields,
         "canonical-wallet-attestation-wire" to ::testCanonicalWalletAttestationWire,
+        "wallet-attestation-cover-exchange-r16" to ::testWalletAttestationCoverExchangeContract,
         "route-json-content-type" to ::testEveryPostRouteEnforcesJsonContentType,
         "health-unexpected-bodies" to ::testHealthRoutesRejectUnexpectedBodiesStably,
         "streamed-request-body-limit" to ::testOversizedRequestRejectedBeforeEndOfStream,

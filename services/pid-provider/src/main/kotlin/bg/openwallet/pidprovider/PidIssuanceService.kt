@@ -547,7 +547,14 @@ class PidIssuanceService(
         }
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
         val pop = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
-        val dpop = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.poaDpopJkt, null, store::replaySeen)
+        val dpop = try {
+            Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.poaDpopJkt, null, store::replaySeen)
+        } catch (failure: ProtocolFailure) {
+            // RFC 9449 §5: invalid DPoP proofs at the token endpoint MUST return 400 invalid_dpop_proof;
+            // a valid DPoP proof whose key does not match the bound refresh token returns 400 invalid_grant.
+            val errorCode = if (failure.reason == FailureReason.WRONG_JKT) "invalid_grant" else "invalid_dpop_proof"
+            throw ProtocolFailure(failure.reason, errorCode)
+        }
         val replay = transaction.poaPreviousRefreshTokenSha256 == suppliedDigest
         val epoch = if (replay) transaction.poaEpoch else transaction.poaEpoch + 1
         val epochWiaDigest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))

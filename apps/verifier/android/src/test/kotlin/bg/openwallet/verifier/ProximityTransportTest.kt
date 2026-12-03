@@ -15,6 +15,7 @@ import bg.openwallet.verifier.proximity.ReaderAuthKey
 import bg.openwallet.verifier.proximity.ReaderAuthKeyStore
 import bg.openwallet.verifier.proximity.ReaderRequestSigner
 import bg.openwallet.verifier.proximity.RefusalCode
+import bg.openwallet.verifier.proximity.ScannedMdocQrEngagement
 import bg.openwallet.verifier.proximity.VerifierEphemeralMdocSession
 import bg.openwallet.verifier.proximity.VerifierMdocQrParser
 import bg.openwallet.verifier.proximity.VerifierProximityController
@@ -23,6 +24,7 @@ import bg.openwallet.verifier.proximity.VerifierRadioStatus
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -158,25 +160,34 @@ class ProximityTransportTest {
     }
 
     @Test
-    fun verifierProximityControllerHandlesMissingRadiosAndZeroizesHandover() {
+    fun verifierProximityControllerDisablesNfcHandoverAndHandlesMissingBleRadios() {
         val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest)
         val wallet = WalletOwnedMdocEngagement.start()
         val serviceUuid = UUID.fromString(wallet.bleServiceUuid)
-        val engagementCbor = wallet.encodedDeviceEngagement
+        val engagementCbor = wallet.encodedDeviceEngagement.copyOf()
         val rawNdef = buildTestHandoverSelect(serviceUuid, engagementCbor)
         val handover = Iso18013HandoverSelect(serviceUuid, engagementCbor, rawNdef)
 
-        // Without BLE permissions, handover is detected, BLE reports permission required, and handover bytes are zeroized.
+        // WAL-004: NFC handover is executable-disabled in QR-only proximity mode; it must be refused and zeroized.
         controller.handleHandoverSelect(handover)
-        assertTrue(controller.state.value.handoverDetected)
-        assertEquals(VerifierRadioStatus.PERMISSION_REQUIRED, controller.state.value.bleStatus)
+        assertFalse(controller.state.value.handoverDetected)
+        assertFalse(controller.hasActiveSessionForTest())
+        assertEquals(VerifierRadioStatus.UNAVAILABLE, controller.state.value.nfcStatus)
+        assertEquals(VerifierRadioStatus.UNAVAILABLE, controller.state.value.bleStatus)
+        assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
         assertTrue(engagementCbor.all { it == 0.toByte() })
         assertTrue(rawNdef.all { it == 0.toByte() })
 
+        // QR engagement without BLE permissions reports handoverDetected and BLE permission required.
+        val qrWallet = WalletOwnedMdocEngagement.start()
+        controller.handleScannedQrEngagement(VerifierMdocQrParser.parse(qrWallet.qrUri))
+        assertTrue(controller.state.value.handoverDetected)
+        assertEquals(VerifierRadioStatus.PERMISSION_REQUIRED, controller.state.value.bleStatus)
+
         // With BLE permissions granted on JVM/emulator without BLE hardware, falls back cleanly without crashing.
         controller.updateBlePermissions(true)
-        val expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(wallet.eDeviceKeyBytes)
-        assertFalse(controller.connectBleCentral(serviceUuid, expectedIdent))
+        val expectedIdent = Iso18013BleCentralFramer.deriveExpectedBleIdent(qrWallet.eDeviceKeyBytes)
+        assertFalse(controller.connectBleCentral(UUID.fromString(qrWallet.bleServiceUuid), expectedIdent))
         assertEquals(VerifierRadioStatus.UNAVAILABLE, controller.state.value.bleStatus)
         assertFalse(controller.state.value.handoverDetected)
         assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
@@ -186,6 +197,80 @@ class ProximityTransportTest {
         assertFalse(controller.isScanningActive)
         assertEquals(VerifierRadioStatus.IDLE, controller.state.value.bleStatus)
         assertEquals(VerifierRadioStatus.IDLE, controller.state.value.nfcStatus)
+    }
+
+    @Test
+    fun verifierQrAdmissionRejectsBleEngagementWithoutPeripheralServerSupportFlag() {
+        val wallet = WalletOwnedMdocEngagement.start()
+        val uuid = UUID.fromString(wallet.bleServiceUuid)
+        val uuidBytes = ByteBuffer.allocate(16)
+            .putLong(uuid.mostSignificantBits)
+            .putLong(uuid.leastSignificantBits)
+            .array()
+
+        fun buildEngagement(bleOptions: ByteArray): ByteArray = CborEncoding.map(
+            CborEncoding.integer(0L) to CborEncoding.text("1.0"),
+            CborEncoding.integer(1L) to CborEncoding.array(
+                CborEncoding.integer(1L),
+                wallet.eDeviceKeyBytes,
+            ),
+            CborEncoding.integer(2L) to CborEncoding.array(
+                CborEncoding.array(
+                    CborEncoding.integer(2L),
+                    CborEncoding.integer(1L),
+                    bleOptions,
+                ),
+            ),
+        )
+
+        // Option 0 missing (only option 10 UUID present) -> MUST be rejected.
+        val missingFlagCbor = buildEngagement(
+            CborEncoding.map(
+                CborEncoding.integer(10L) to CborEncoding.bytes(uuidBytes),
+            ),
+        )
+        val missingFlagQr = "mdoc:" + Base64.getUrlEncoder().withoutPadding().encodeToString(missingFlagCbor)
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013BleCentralFramer.extractBleServiceUuid(missingFlagCbor)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VerifierMdocQrParser.parse(missingFlagQr)
+        }
+
+        // Option 0 explicitly false alongside option 10 UUID -> MUST be rejected.
+        val falseFlagCbor = buildEngagement(
+            CborEncoding.map(
+                CborEncoding.integer(0L) to byteArrayOf(0xF4.toByte()),
+                CborEncoding.integer(1L) to byteArrayOf(0xF5.toByte()),
+                CborEncoding.integer(10L) to CborEncoding.bytes(uuidBytes),
+            ),
+        )
+        val falseFlagQr = "mdoc:" + Base64.getUrlEncoder().withoutPadding().encodeToString(falseFlagCbor)
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013BleCentralFramer.extractBleServiceUuid(falseFlagCbor)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VerifierMdocQrParser.parse(falseFlagQr)
+        }
+
+        // Even if passed directly into controller, handleScannedQrEngagement refuses without establishing session.
+        val controller = VerifierProximityController(Application(), readerRequestSigner = signRequest)
+        controller.handleScannedQrEngagement(
+            ScannedMdocQrEngagement(uuid, falseFlagCbor.copyOf(), wallet.eDeviceKeyBytes.copyOf()),
+        )
+        assertFalse(controller.state.value.handoverDetected)
+        assertFalse(controller.hasActiveSessionForTest())
+        assertEquals(RefusalCode.EXCHANGE_FAILED, controller.state.value.refusal)
+
+        // Control: option 0 == true alongside valid option 10 UUID succeeds.
+        val validCbor = buildEngagement(
+            CborEncoding.map(
+                CborEncoding.integer(0L) to byteArrayOf(0xF5.toByte()),
+                CborEncoding.integer(1L) to byteArrayOf(0xF4.toByte()),
+                CborEncoding.integer(10L) to CborEncoding.bytes(uuidBytes),
+            ),
+        )
+        assertEquals(uuid, Iso18013BleCentralFramer.extractBleServiceUuid(validCbor))
     }
 
     @Test

@@ -264,12 +264,25 @@ private actor R1LiveTransport: WalletHTTPTransport {
 private actor R1LiveMembership: LiveMembershipAuthorizer {
     let key: WalletECPublicKey
     let dpop: String
-    init(key: WalletECPublicKey, dpop: String) { self.key = key; self.dpop = dpop }
-    func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
-        LiveMembershipProofs(accessToken: "tok", dpop: dpop, attestation: "wia",
-                             credentialProofs: ["proof"], expiresIn: 120, tokenReceivedAt: r1BaseDate)
+    let holderKey: WalletECDSAKey
+    init(key: WalletECPublicKey, dpop: String) throws {
+        self.key = key
+        self.dpop = dpop
+        self.holderKey = try WalletECDSA.generate()
     }
-    func authorizeDeferred(reference: String, authorizationReference: String) throws -> (accessToken: String, dpop: String) { ("tok", dpop) }
+    func authorize(offer: Data, nonce: String, mode: MembershipMode, destination: URL) throws -> LiveMembershipProofs {
+        let header = WalletEncoding.base64URL(try CanonicalJSON.encode([
+            "alg": "ES256", "typ": "openid4vci-proof+jwt",
+            "jwk": LiveCredentialWire.jwk(holderKey.publicKey),
+        ] as [String: Any]))
+        let payload = WalletEncoding.base64URL(try CanonicalJSON.encode(["nonce": nonce]))
+        return LiveMembershipProofs(accessToken: "tok", dpop: dpop, attestation: "wia",
+                                    credentialProofs: ["\(header).\(payload).sig"], expiresIn: 120,
+                                    tokenReceivedAt: r1BaseDate)
+    }
+    func authorizeDeferred(reference: String, authorizationReference: String, destination: URL) throws -> (accessToken: String, dpop: String) {
+        ("tok", dpop)
+    }
     func credentialSigningKey(issuer: FullIssuer, keyID: String) throws -> WalletECPublicKey { key }
     func hasInstalled(transactionID: String) throws -> Bool { false }
     func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) throws {}
@@ -303,7 +316,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
         let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
-                                          membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "a.b.c"),
+                                          membership: try R1LiveMembership(key: issuer.key.publicKey, dpop: "a.b.c"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.unexpectedResponse) {
             try await gw.startMembership(issuer: .membershipA, mode: .immediate)
@@ -321,7 +334,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
         let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
-                                          membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "not-a-jwt"),
+                                          membership: try R1LiveMembership(key: issuer.key.publicKey, dpop: "not-a-jwt"),
                                           clock: { r1BaseDate })
         await #expect(throws: LiveWalletError.authorizationRequired) {
             try await gw.startMembership(issuer: .membershipA, mode: .immediate)
@@ -352,7 +365,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                      checkpoints: LocalCatalogueCheckpoints(), clock: { r1BaseDate })
         let gw = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: cat,
-                                          membership: R1LiveMembership(key: issuer.key.publicKey, dpop: "\(dpopHeader).\(dpopPayload).sig"),
+                                          membership: try R1LiveMembership(key: issuer.key.publicKey, dpop: "\(dpopHeader).\(dpopPayload).sig"),
                                           clock: { r1BaseDate })
         await #expect(throws: WalletIssue.invalidSignature) {
             try await gw.startMembership(issuer: .membershipA, mode: .immediate)

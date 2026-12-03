@@ -12,9 +12,10 @@ enum class FailureReason {
     MATCHING_SOURCE_NOT_ALLOWLISTED, MATCHING_REPLAY_MARKER_CONFLICT, MATCHING_STALE, MATCHING_SOURCE_UNAVAILABLE,
 }
 
-open class ProtocolFailure(val reason: FailureReason) : RuntimeException(reason.name) {
-    internal open val errorCode: String? get() = null
-}
+open class ProtocolFailure(
+    val reason: FailureReason,
+    internal open val errorCode: String? = null,
+) : RuntimeException(reason.name)
 
 internal class InsufficientKeyAssurance : ProtocolFailure(FailureReason.WRONG_BODY) {
     override val errorCode = "INSUFFICIENT_KEY_ASSURANCE"

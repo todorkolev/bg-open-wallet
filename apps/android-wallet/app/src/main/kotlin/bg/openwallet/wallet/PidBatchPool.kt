@@ -53,6 +53,9 @@ data class PidBatchMetadata(
     val batchCount: Int,
     val issuedAtEpochSeconds: Long,
     val expiresAtEpochSeconds: Long,
+    val batchGeneration: Long = 0L,
+    val batchId: String? = null,
+    val receiptDigest: String? = null,
 )
 
 /** Serializable snapshot of unconsumed PID instances plus durable burn-list across restarts. */
@@ -64,6 +67,9 @@ data class PidBatchPoolSnapshot(
     val lastBatchCount: Int? = null,
     val lastBatchIssuedAtEpochSeconds: Long? = null,
     val lastBatchExpiresAtEpochSeconds: Long? = null,
+    val lastBatchGeneration: Long? = null,
+    val lastBatchId: String? = null,
+    val lastBatchReceiptDigest: String? = null,
 )
 
 /** Persistence contract for durable PID pool + burn-list storage across app restarts. */
@@ -117,6 +123,9 @@ internal class EncryptedPidBatchPoolStore(
                 snapshot.lastBatchCount?.let { put("last_batch_count", it) }
                 snapshot.lastBatchIssuedAtEpochSeconds?.let { put("last_batch_issued_at", it) }
                 snapshot.lastBatchExpiresAtEpochSeconds?.let { put("last_batch_expires_at", it) }
+                snapshot.lastBatchGeneration?.let { put("last_batch_generation", it) }
+                snapshot.lastBatchId?.let { put("last_batch_id", it) }
+                snapshot.lastBatchReceiptDigest?.let { put("last_batch_receipt_digest", it) }
             }
         }
 
@@ -155,6 +164,9 @@ internal class EncryptedPidBatchPoolStore(
                 lastBatchCount = (map["last_batch_count"] as? Number)?.toInt(),
                 lastBatchIssuedAtEpochSeconds = (map["last_batch_issued_at"] as? Number)?.toLong(),
                 lastBatchExpiresAtEpochSeconds = (map["last_batch_expires_at"] as? Number)?.toLong(),
+                lastBatchGeneration = (map["last_batch_generation"] as? Number)?.toLong(),
+                lastBatchId = map["last_batch_id"] as? String,
+                lastBatchReceiptDigest = map["last_batch_receipt_digest"] as? String,
             )
         }
     }
@@ -218,6 +230,9 @@ class PidBatchPool(
     private var lastBatchCount: Int? = null
     private var lastBatchIssuedAtEpochSeconds: Long? = null
     private var lastBatchExpiresAtEpochSeconds: Long? = null
+    private var lastBatchGeneration: Long = 0L
+    private var lastBatchId: String? = null
+    private var lastBatchReceiptDigest: String? = null
 
     init {
         store?.load()?.let { restored ->
@@ -228,6 +243,9 @@ class PidBatchPool(
                 lastBatchCount = restored.lastBatchCount
                 lastBatchIssuedAtEpochSeconds = restored.lastBatchIssuedAtEpochSeconds
                 lastBatchExpiresAtEpochSeconds = restored.lastBatchExpiresAtEpochSeconds
+                lastBatchGeneration = restored.lastBatchGeneration ?: if (restored.lastBatchCount != null) 1L else 0L
+                lastBatchId = restored.lastBatchId
+                lastBatchReceiptDigest = restored.lastBatchReceiptDigest
                 for (item in restored.available) {
                     if (item.instanceId !in consumedInstanceIds &&
                         item.keyAlias !in consumedKeyAliases &&
@@ -267,6 +285,9 @@ class PidBatchPool(
                 batchCount = count,
                 issuedAtEpochSeconds = issued,
                 expiresAtEpochSeconds = expires,
+                batchGeneration = lastBatchGeneration,
+                batchId = lastBatchId,
+                receiptDigest = lastBatchReceiptDigest,
             )
         }
 
@@ -311,6 +332,8 @@ class PidBatchPool(
         instances: List<SingleUsePidInstance>,
         issuer: String? = null,
         issuedAt: Instant? = null,
+        batchId: String? = null,
+        receiptDigest: String? = null,
     ): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         val seenIds = HashSet<String>(instances.size)
@@ -333,6 +356,9 @@ class PidBatchPool(
             .filter { it != Instant.MAX }
             .maxOrNull()?.epochSecond ?: lastBatchExpiresAtEpochSeconds
         val nextIssuedAt = issuedAt?.epochSecond ?: lastBatchIssuedAtEpochSeconds ?: nextExpiresAt
+        val nextGeneration = lastBatchGeneration + 1L
+        val nextBatchId = batchId ?: lastBatchId
+        val nextReceiptDigest = receiptDigest ?: lastBatchReceiptDigest
         try {
             persistSnapshotLocked(
                 availableItems = available + candidateCopies,
@@ -342,6 +368,9 @@ class PidBatchPool(
                 batchCount = nextBatchCount,
                 batchIssuedAt = nextIssuedAt,
                 batchExpiresAt = nextExpiresAt,
+                batchGeneration = nextGeneration,
+                batchId = nextBatchId,
+                batchReceiptDigest = nextReceiptDigest,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -356,6 +385,9 @@ class PidBatchPool(
         lastBatchCount = nextBatchCount
         lastBatchIssuedAtEpochSeconds = nextIssuedAt
         lastBatchExpiresAtEpochSeconds = nextExpiresAt
+        lastBatchGeneration = nextGeneration
+        lastBatchId = nextBatchId
+        lastBatchReceiptDigest = nextReceiptDigest
         instances.size
     }
 
@@ -462,6 +494,9 @@ class PidBatchPool(
         lastBatchCount = lastBatchCount,
         lastBatchIssuedAtEpochSeconds = lastBatchIssuedAtEpochSeconds,
         lastBatchExpiresAtEpochSeconds = lastBatchExpiresAtEpochSeconds,
+        lastBatchGeneration = lastBatchGeneration.takeIf { it > 0L },
+        lastBatchId = lastBatchId,
+        lastBatchReceiptDigest = lastBatchReceiptDigest,
     )
 
     private fun persistSnapshotLocked(
@@ -472,6 +507,9 @@ class PidBatchPool(
         batchCount: Int? = lastBatchCount,
         batchIssuedAt: Long? = lastBatchIssuedAtEpochSeconds,
         batchExpiresAt: Long? = lastBatchExpiresAtEpochSeconds,
+        batchGeneration: Long? = lastBatchGeneration.takeIf { it > 0L },
+        batchId: String? = lastBatchId,
+        batchReceiptDigest: String? = lastBatchReceiptDigest,
     ) {
         val currentStore = store ?: return
         val snap = PidBatchPoolSnapshot(
@@ -482,6 +520,9 @@ class PidBatchPool(
             lastBatchCount = batchCount,
             lastBatchIssuedAtEpochSeconds = batchIssuedAt,
             lastBatchExpiresAtEpochSeconds = batchExpiresAt,
+            lastBatchGeneration = batchGeneration,
+            lastBatchId = batchId,
+            lastBatchReceiptDigest = batchReceiptDigest,
         )
         try {
             currentStore.save(snap)
@@ -520,6 +561,8 @@ object PidBatchIssuance {
         admittedDocTypes: Set<String> = ADMITTED_DOC_TYPES,
         now: Instant = Instant.now(),
         issuer: String? = null,
+        batchId: String? = null,
+        receiptDigest: String? = null,
     ): Int {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         require(instances.map { it.instanceId }.toSet().size == instances.size) { "PID batch has duplicate instance IDs" }
@@ -539,7 +582,7 @@ object PidBatchIssuance {
                 verified.statusUri == instance.statusUri) { "Issued PID status reference does not match the MSO" }
             if (instance.validUntil.isAfter(verified.validUntil)) instance.copy(validUntil = verified.validUntil) else instance
         }
-        return pool.addBatch(admitted, issuer = issuer, issuedAt = now)
+        return pool.addBatch(admitted, issuer = issuer, issuedAt = now, batchId = batchId, receiptDigest = receiptDigest)
     }
 }
 

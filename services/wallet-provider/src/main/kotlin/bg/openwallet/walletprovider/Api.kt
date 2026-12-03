@@ -17,11 +17,18 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.core.readBytes
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.time.Instant
+
+internal const val WALLET_ATTESTATION_RELEASE_WINDOW_MS = 5_000L
+internal const val WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS = 5_100L
 
 fun Application.walletProviderApi(
     service: WalletProviderService,
@@ -29,6 +36,17 @@ fun Application.walletProviderApi(
     notificationWorker: LifecycleNotificationWorker? = null,
     trustedProxyCidrs: List<String> = emptyList(),
     selfCareMailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
+    coverReleaseDelay: Duration = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS),
+    coverReleaseWindowMax: Duration = if (coverReleaseDelay > Duration.ZERO) {
+        coverReleaseDelay.plusMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS - WALLET_ATTESTATION_RELEASE_WINDOW_MS)
+    } else Duration.ZERO,
+    coverNanoTime: () -> Long = System::nanoTime,
+    coverDelay: suspend (Duration) -> Unit = { delay(it.toMillis()) },
+    coverProcessingTimeout: Duration = when {
+        coverReleaseDelay >= Duration.ofMillis(100) -> coverReleaseDelay.minusMillis(50)
+        coverReleaseDelay > Duration.ZERO -> coverReleaseDelay
+        else -> Duration.ofSeconds(30)
+    },
 ) {
     val clientResolver = LifecycleClientResolver(trustedProxyCidrs)
     attributes.put(TRUSTED_INGRESS_ATTRIBUTE, trustedProxyCidrs.isNotEmpty())
@@ -318,7 +336,13 @@ fun Application.walletProviderApi(
             }
         }
         post("/proof-of-age/v1/{run_id}/wallet-attestations") {
-            canonicalAttestationResponse {
+            canonicalAttestationResponse(
+                coverReleaseDelay = coverReleaseDelay,
+                coverReleaseWindowMax = coverReleaseWindowMax,
+                coverNanoTime = coverNanoTime,
+                coverDelay = coverDelay,
+                coverProcessingTimeout = coverProcessingTimeout,
+            ) { encoded ->
                 service.requireRun(call.parameters["run_id"] ?: throw WalletProviderException("WUA_BINDING_FAILED"))
                 call.requireExactContentType(WALLET_ATTESTATION_REQUEST_MEDIA_TYPE)
                 call.rejectUnexpectedRequest(
@@ -327,12 +351,14 @@ fun Application.walletProviderApi(
                         "content-type", "content-length", "wallet-unit-authorization",
                     ),
                 )
-                if (call.request.headers[HttpHeaders.ContentEncoding] != BGOW_PAD_CONTENT_ENCODING ||
-                    call.request.headers[HttpHeaders.CacheControl] != "no-store"
+                if (call.request.headers.getAll(HttpHeaders.ContentEncoding)?.singleOrNull() != BGOW_PAD_CONTENT_ENCODING ||
+                    call.request.headers.getAll(HttpHeaders.AcceptEncoding)?.singleOrNull() != BGOW_PAD_CONTENT_ENCODING ||
+                    call.request.headers.getAll(HttpHeaders.CacheControl)?.singleOrNull() != "no-store" ||
+                    call.request.headers.getAll(HttpHeaders.ContentLength)?.singleOrNull() != WALLET_ATTESTATION_BODY_BYTES.toString() ||
+                    encoded.size != WALLET_ATTESTATION_BODY_BYTES
                 ) throw WalletProviderException("WUA_WIA_WIRE_INVALID")
-                val authorization = call.request.headers[WALLET_UNIT_AUTHORIZATION]
+                val authorization = call.request.headers.getAll(WALLET_UNIT_AUTHORIZATION)?.singleOrNull()
                     ?: throw WalletProviderException("WUA_BINDING_FAILED")
-                val encoded = call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID")
                 val inner = BgowPad.decode(encoded, WALLET_ATTESTATION_BODY_BYTES)
                 val text = strictUtf8(inner)
                 val baseFields = setOf(
@@ -1003,9 +1029,29 @@ private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(
     }
 }
 
-private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationResponse(block: suspend () -> String) {
-    val (body, status) = try {
-        block() to HttpStatusCode.OK
+private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationResponse(
+    coverReleaseDelay: Duration,
+    coverReleaseWindowMax: Duration,
+    coverNanoTime: () -> Long,
+    coverDelay: suspend (Duration) -> Unit,
+    coverProcessingTimeout: Duration,
+    block: suspend (ByteArray) -> String,
+) {
+    val routeStarted = coverNanoTime()
+    var releaseAnchor = routeStarted
+    var (body, status) = try {
+        val rawBody = call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID")
+        releaseAnchor = coverNanoTime()
+        val result = if (coverProcessingTimeout > Duration.ZERO) {
+            withTimeout(coverProcessingTimeout.toMillis()) { block(rawBody) }
+        } else {
+            block(rawBody)
+        }
+        result to HttpStatusCode.OK
+    } catch (_: TimeoutCancellationException) {
+        "{\"code\":\"WUA_AMBIGUOUS_RESULT\"}" to HttpStatusCode.ServiceUnavailable
+    } catch (_: UnsupportedJsonContentTypeException) {
+        "{\"code\":\"WUA_WIA_WIRE_INVALID\"}" to HttpStatusCode.BadRequest
     } catch (error: WalletProviderException) {
         Json.objectOf("code" to Json.quote(error.stableCode())) to error.httpStatus()
     } catch (error: LifecycleRejected) {
@@ -1014,6 +1060,16 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
         throw e
     } catch (_: RuntimeException) {
         "{\"code\":\"WUA_WIA_WIRE_INVALID\"}" to HttpStatusCode.BadRequest
+    }
+    val elapsedNanos = (coverNanoTime() - releaseAnchor).coerceAtLeast(0L)
+    if (coverReleaseWindowMax > Duration.ZERO && elapsedNanos > coverReleaseWindowMax.toNanos()) {
+        // Processing exceeded the 5,000–5,100 ms cover release window ceiling: fail closed with a
+        // padded 503 rather than emitting a delayed response outside the cover timing window.
+        body = "{\"code\":\"WUA_AMBIGUOUS_RESULT\"}"
+        status = HttpStatusCode.ServiceUnavailable
+    } else if (coverReleaseDelay > Duration.ZERO) {
+        val remaining = coverReleaseDelay.minusNanos(elapsedNanos)
+        if (!remaining.isNegative && !remaining.isZero) coverDelay(remaining)
     }
     call.response.header(HttpHeaders.ContentEncoding, BGOW_PAD_CONTENT_ENCODING)
     call.response.header(HttpHeaders.CacheControl, "no-store")

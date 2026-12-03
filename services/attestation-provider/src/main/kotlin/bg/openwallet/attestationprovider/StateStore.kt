@@ -355,8 +355,8 @@ internal class AttestationStateStore(
         }
         val otherBatch = batches.values.any { other ->
             other.grantJti != grantJti && other.dpopJkt == dpopJkt &&
-                (other.phase == BatchPhase.PREPARED || other.phase == BatchPhase.ASSOCIATED) &&
-                now.isBefore(other.grantExpiresAt)
+                ((other.phase == BatchPhase.PREPARED || other.phase == BatchPhase.ASSOCIATED) ||
+                    (other.phase == BatchPhase.TERMINAL && other.retiredAt == null))
         }
         if (otherIntent || otherBatch) throw ProtocolFailure(FailureReason.CONFLICT)
     }
@@ -366,6 +366,14 @@ internal class AttestationStateStore(
             (dpopJkt == null || record.dpopJkt == dpopJkt) &&
                 (record.phase == BatchPhase.PREPARED || record.phase == BatchPhase.ASSOCIATED) &&
                 !now.isBefore(record.grantExpiresAt)
+        }.map(BatchRecord::copySafe)
+    }
+
+    @Synchronized fun unretiredTerminal(dpopJkt: String? = null): List<BatchRecord> = withLockedState {
+        batches.values.filter { record ->
+            (dpopJkt == null || record.dpopJkt == dpopJkt) &&
+                record.phase == BatchPhase.TERMINAL &&
+                record.retiredAt == null
         }.map(BatchRecord::copySafe)
     }
 
@@ -791,12 +799,14 @@ internal class AttestationStateStore(
         if (value.nano == 0) {
             put(name, value.epochSecond)
         } else {
-            // Store the ceiling whole second under the canonical field so an older replica dropping
-            // companion fields never moves the lower-bound 120s retirement barrier earlier; carry the
-            // exact floor second and nanos for upgraded replicas.
+            // Store the ceiling whole second under the canonical field and use distinct exact
+            // companion field names (`_exact_epoch_second` + `_exact_nanos`, omitting `_nanos`)
+            // so both pre-fc717e1c readers (which ignore companion fields) and fc717e1c readers
+            // (which add `<name>_nanos` directly onto `<name>`) decode the safe ceiling whole
+            // second without shifting +1s, while upgraded readers recover exact fractional precision.
             put(name, ceilEpochSecond(value))
             put("${name}_exact_epoch_second", value.epochSecond)
-            put("${name}_nanos", value.nano)
+            put("${name}_exact_nanos", value.nano)
         }
         return this
     }
@@ -821,19 +831,24 @@ internal class AttestationStateStore(
     private fun time(node: ObjectNode, name: String): Instant? {
         val raw = node[name]?.takeUnless { it.isNull } ?: return null
         if (raw.isIntegralNumber) {
+            val exactEpochNode = node["${name}_exact_epoch_second"]?.takeUnless { it.isNull }
+            val exactNanosNode = node["${name}_exact_nanos"]?.takeUnless { it.isNull }
+                ?: if (exactEpochNode != null) node["${name}_nanos"]?.takeUnless { it.isNull } else null
+            if (exactEpochNode != null || exactNanosNode != null) {
+                require(exactEpochNode != null && exactEpochNode.isIntegralNumber) { "invalid persisted exact epoch second" }
+                require(exactNanosNode != null && exactNanosNode.isIntegralNumber && exactNanosNode.canConvertToInt()) {
+                    "invalid persisted exact instant nanos"
+                }
+                val nanos = exactNanosNode.intValue()
+                require(nanos in 0..999_999_999) { "persisted instant nanos out of range" }
+                return Instant.ofEpochSecond(exactEpochNode.longValue(), nanos.toLong())
+            }
             val nanosNode = node["${name}_nanos"]?.takeUnless { it.isNull }
             if (nanosNode != null) {
                 require(nanosNode.isIntegralNumber && nanosNode.canConvertToInt()) { "invalid persisted instant nanos" }
                 val nanos = nanosNode.intValue()
                 require(nanos in 0..999_999_999) { "persisted instant nanos out of range" }
-                val exactEpochNode = node["${name}_exact_epoch_second"]?.takeUnless { it.isNull }
-                val epochSecond = if (exactEpochNode != null) {
-                    require(exactEpochNode.isIntegralNumber) { "invalid persisted exact epoch second" }
-                    exactEpochNode.longValue()
-                } else {
-                    raw.longValue()
-                }
-                return Instant.ofEpochSecond(epochSecond, nanos.toLong())
+                return Instant.ofEpochSecond(raw.longValue(), nanos.toLong())
             }
             return Instant.ofEpochSecond(raw.longValue())
         }

@@ -84,6 +84,7 @@ internal class LiveWalletHttpGateway(
     private val credentialAuthorization: LiveCredentialAuthorization? = null,
     private val credentialKeys: LiveCredentialKeys? = null,
     private val credentialVault: LiveIssuedCredentialVault? = null,
+    private val pidActivationReceiptKey: ECPublicKey? = null,
 ) : WalletFlowGateway, FullFlowGateway {
     private val runId = settings.runId
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
@@ -181,7 +182,7 @@ internal class LiveWalletHttpGateway(
             authorizer.authorize(offer, nonce, mode, routes.credential)
         } finally { offer.fill(0) }
         if (account != null) requireRefusal(authorizer.accountBinding() == account)
-        require(proofs.jwtProofs.size in 1..2)
+        requireRefusal(proofs.jwtProofs.size in 1..routes.maxBatchProofs)
         val response = exchangeAt(routes.credential, "POST",
             json(mapOf("credential_configuration_id" to policy.string("profile_id"), "proofs" to mapOf("jwt" to proofs.jwtProofs))),
             headers = proofs.headers.wire(routes.credential) + ("OAuth-Client-Attestation" to proofs.wia), expected = setOf(200, 202),
@@ -199,6 +200,7 @@ internal class LiveWalletHttpGateway(
             return pending.progress()
         }
         val credentials = body.credentials()
+        requireRefusal(credentials.size <= routes.maxBatchProofs)
         authorizer.install(credentials, admission.current())
         return MembershipProgress(reference(), pending = false, count = credentials.size)
     }
@@ -299,7 +301,14 @@ internal class LiveWalletHttpGateway(
     private fun Map<String, Any?>.pollInterval() = (this["interval"] as? Long)?.takeIf { it in 1..86_400 }
         ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
-    private data class MembershipRoutes(val issuer: URI, val offer: URI, val nonce: URI, val credential: URI, val deferred: URI)
+    private data class MembershipRoutes(
+        val issuer: URI,
+        val offer: URI,
+        val nonce: URI,
+        val credential: URI,
+        val deferred: URI,
+        val maxBatchProofs: Int,
+    )
 
     private suspend fun membershipRoutes(issuer: URI, policy: Map<String, Any>): MembershipRoutes {
         val base = bindMembershipOrigin(issuer)
@@ -309,6 +318,15 @@ internal class LiveWalletHttpGateway(
         val profiles = metadata["credential_configurations_supported"] as? Map<*, *>
         val profile = profiles?.get(policy.string("profile_id")) as? Map<*, *>
         requireRefusal(profile != null && profile["vct"] == policy.string("vct"))
+        val maxBatchProofs = if ("batch_credential_issuance" in metadata) {
+            val batch = metadata["batch_credential_issuance"] as? Map<*, *>
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val size = (batch["batch_size"] as? Long)?.takeIf { it >= 2L }
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            minOf(2L, size).toInt()
+        } else {
+            1
+        }
         fun route(value: String): URI {
             val destination = admittedUri(value, allowQuery = true)
             requireRefusal(destination.hasSameOrigin(issuer) &&
@@ -322,7 +340,8 @@ internal class LiveWalletHttpGateway(
         }
         val offer = metadata["credential_offer_endpoint"] as? String ?: "${issuer.toASCIIString().trimEnd('/')}/credential-offer"
         return MembershipRoutes(issuer, route(offer), route(metadata.string("nonce_endpoint")),
-            route(metadata.string("credential_endpoint")), route(metadata.string("deferred_credential_endpoint")))
+            route(metadata.string("credential_endpoint")), route(metadata.string("deferred_credential_endpoint")),
+            maxBatchProofs)
     }
 
     private fun requireMembershipIssuer(policy: Map<String, Any>?, selected: FullIssuer): URI {
@@ -1068,7 +1087,8 @@ internal class LiveWalletHttpGateway(
             pidMetadata()
             throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         }
-        // A granted PID authorization issues a verified single-use mdoc batch into the encrypted pool.
+        // WAL-003 & WAL-017: issue the mdoc batch, obtain the companion SD-JWT VC, complete
+        // atomic pair activation, and admit into the encrypted pool only after receipt verification.
         issuePidBatch()
         return PidProgress(null)
     }
@@ -1078,11 +1098,15 @@ internal class LiveWalletHttpGateway(
     override suspend fun issueHealthCard(): WalletCredential = issueExtended(CredentialKind.EHIC)
 
     /**
-     * OpenID4VCI batch PID issuance: [count] fresh hardware keys, one `openid4vci-proof+jwt` (with the
-     * Wallet-Provider `key_attestation`) per key over a fresh `c_nonce`, a DPoP-bound access token and
-     * the Wallet Instance Attestation. Every returned single-use mdoc instance is verified (issuer
-     * chain, MSO validity, digests, deviceKey bound to its key) and pooled; any failure rejects the
-     * batch and destroys the fresh keys.
+     * OpenID4VCI PID pair + batch issuance (WAL-003, WAL-017):
+     * 1. Discover `mobile_nonce_endpoint` and `batch_credential_endpoint` from verified metadata.
+     * 2. Issue [count] single-use mdoc instances and pre-verify every MSO/chain/status/key binding.
+     * 3. Issue the companion single-use PID SD-JWT VC (`urn:eudi:pid:1`) on a fresh attested key.
+     * 4. Fetch the pair-activation challenge, verify its `ordered_pair_digest`, sign the identical
+     *    `BGOW_PID_PAIR_ACTIVATION_V1` payload with both target keys, POST to the pair-activation
+     *    endpoint, and cryptographically verify the ES256 pair-activation receipt.
+     * 5. Only after receipt verification succeeds, admit the batch and persist the receipt durably.
+     *    Any failure destroys all generated keys and leaves the presentation pool untouched.
      */
     internal suspend fun issuePidBatch(count: Int = DEFAULT_PID_BATCH): Int {
         require(count in 1..MAX_PID_BATCH)
@@ -1090,7 +1114,8 @@ internal class LiveWalletHttpGateway(
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         authorizer.requireAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION)
-        if (vault.pidIssuerRoots().isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+        val pidRoots = vault.pidIssuerRoots()
+        if (pidRoots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val metadata = pidMetadata()
         val issuer = metadata.string("credential_issuer")
         val base = endpoints[LiveService.PID] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
@@ -1104,11 +1129,20 @@ internal class LiveWalletHttpGateway(
             1L
         }
         if ("mobile_nonce_endpoint" !in metadata) throw LiveRefusal(LiveIssue.MISSING_MOBILE_NONCE_ENDPOINT)
-        val nonce = credentialNonce(admittedSameOrigin(base, metadata.string("mobile_nonce_endpoint"), allowQuery = true))
-        val destination = pidRoute("/openid4vci/${runId.opaqueId()}/pid-batch-credential")
+        val nonceEndpoint = admittedSameOrigin(base, metadata.string("mobile_nonce_endpoint"), allowQuery = true)
+        val destination = admittedSameOrigin(base, metadata.string("batch_credential_endpoint"), allowQuery = true)
+        requireRefusal(destination.rawPath.startsWith("/") && destination.rawPath.length > 1)
+        val activationEndpoint = metadata["pid_pair_activation_endpoint"]?.let { raw ->
+            admittedSameOrigin(base, raw as? String ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE), allowQuery = true).also {
+                requireRefusal(it.rawPath.startsWith("/") && it.rawPath.length > 1)
+            }
+        } ?: pidRoute("/openid4vci/${runId.opaqueId()}/pid-pair-activation")
+
+        val nonce = credentialNonce(nonceEndpoint)
         val aliases = List(minOf(count.toLong(), batchSize, MAX_PID_BATCH.toLong()).toInt()) {
             AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "pid.attested." + reference()
         }
+        var sdJwtAlias: String? = null
         var admitted = false
         try {
             val holders = withContext(Dispatchers.IO) { aliases.map { keys.generateHolder(it, nonce) } }
@@ -1126,13 +1160,142 @@ internal class LiveWalletHttpGateway(
                 credentialIssuance = true,
                 maxRequestBytes = LiveCredentialWire.MAX_PID_BATCH_REQUEST_BYTES,
             )
-            val instances = LiveCredentialWire.pidBatch(parseResponseObject(response.body), aliases, now)
-            val pooled = vault.admitPidBatch(instances, issuer)
-            // Pooled instances own their keys from this point; nothing below may destroy them.
+            val parsedBatch = LiveCredentialWire.pidBatchParsed(parseResponseObject(response.body), aliases, now)
+            val instances = parsedBatch.instances
+            // Pre-verify every mdoc instance BEFORE requesting the companion SD-JWT or activating;
+            // do NOT admit into PidBatchPool until the pair-activation receipt is verified.
+            val verifiedMdocInstances = instances.map { instance ->
+                val deviceKey = keys.publicKey(instance.keyAlias) ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                val verified = try {
+                    MdocIssuerSignedVerifier.verify(
+                        issuerSigned = instance.encodedCredential,
+                        trustedIssuerRoots = pidRoots,
+                        expectedDeviceKey = deviceKey,
+                        admittedDocTypes = bg.openwallet.wallet.PidBatchIssuance.ADMITTED_DOC_TYPES,
+                        now = now,
+                    )
+                } catch (_: IllegalArgumentException) {
+                    throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                } catch (_: java.security.GeneralSecurityException) {
+                    throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                }
+                if (instance.statusUri == null || verified.statusIndex != instance.statusIndex.toLong() ||
+                    verified.statusUri != instance.statusUri
+                ) {
+                    throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                }
+                if (instance.validUntil.isAfter(verified.validUntil)) instance.copy(validUntil = verified.validUntil) else instance
+            }
+
+            // Step 2 (WAL-003): obtain and cryptographically verify the companion PID SD-JWT VC.
+            val sdNonce = credentialNonce(nonceEndpoint)
+            val companionAlias = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "pid.attested." + reference()
+            sdJwtAlias = companionAlias
+            val sdHolder = withContext(Dispatchers.IO) { keys.generateHolder(companionAlias, sdNonce) }
+            val sdAttestation = authorizer.keyAttestation(listOf(sdHolder), sdNonce)
+            val sdNow = clock.instant()
+            val sdProof = runInterruptible(Dispatchers.IO) {
+                LiveCredentialProofs.proof(keys, companionAlias, sdAttestation, issuer, sdNonce, sdNow)
+            }
+            val sdResponse = exchangeAt(
+                destination, "POST",
+                json(mapOf("credential_configuration_id" to LiveCredentialWire.PID_SD_JWT_CONFIGURATION, "proofs" to mapOf("jwt" to listOf(sdProof)))),
+                headers = authorizer.headers(LiveCredentialWire.PID_MDOC_CONFIGURATION, destination).wire(destination) +
+                    clientAttestationHeaders(authorizer, LiveCredentialWire.PID_MDOC_CONFIGURATION, issuer),
+                limit = MAX_BATCH_RESPONSE_BYTES,
+                credentialIssuance = true,
+                maxRequestBytes = LiveCredentialWire.MAX_PID_BATCH_REQUEST_BYTES,
+            )
+            val companionSdJwt = LiveCredentialWire.pidSdJwtBatch(
+                body = parseResponseObject(sdResponse.body),
+                issuer = issuer,
+                deviceKey = sdHolder.publicKey,
+                roots = pidRoots,
+                now = sdNow,
+            )
+
+            // Step 3 (WAL-017): atomic PID pair activation with both target keys and receipt verification.
+            val primaryMdoc = verifiedMdocInstances.first()
+            val primaryMdocKey = holders.first().publicKey as? ECPublicKey
+                ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            val sdPublicKey = sdHolder.publicKey as? ECPublicKey
+                ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            val localOrderedPairDigest = LivePidPairActivation.orderedPairDigest(
+                mdocBytes = primaryMdoc.encodedCredential,
+                mdocKey = primaryMdocKey,
+                sdJwtBytes = companionSdJwt.credential.toByteArray(Charsets.US_ASCII),
+                sdJwtKey = sdPublicKey,
+            )
+            val issuanceTransactionId = parsedBatch.batchId
+            val challengeUri = appendPathSegment(activationEndpoint, issuanceTransactionId)
+            val challengeBody = parseResponseObject(exchangeAt(challengeUri, "GET", null).body)
+            val activationRequestId = challengeBody.wireAscii("activation_request_id", 1..128)
+            val activationChallenge = challengeBody.wireAscii("activation_challenge", 1..256)
+            val serverOrderedPairDigest = challengeBody.wireAscii("ordered_pair_digest", 64..64)
+            val challengeExpiresAt = challengeBody.wireInstant("expires_at")
+            val activationNow = clock.instant()
+            if (serverOrderedPairDigest != localOrderedPairDigest || !activationNow.isBefore(challengeExpiresAt)) {
+                throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            }
+            val activationPayload = LivePidPairActivation.activationPayloadBytes(
+                runId = runId.opaqueId(),
+                issuanceTransactionId = issuanceTransactionId,
+                activationRequestId = activationRequestId,
+                activationChallenge = activationChallenge,
+                orderedPairDigest = localOrderedPairDigest,
+            )
+            val activationProofs = runInterruptible(Dispatchers.IO) {
+                listOf(
+                    LivePidPairActivation.signProof(keys, primaryMdoc.keyAlias, primaryMdocKey, activationPayload),
+                    LivePidPairActivation.signProof(keys, companionAlias, sdPublicKey, activationPayload),
+                )
+            }
+            val activationProofDigests = activationProofs.map {
+                LivePidPairActivation.sha256Hex(it.toByteArray(Charsets.US_ASCII))
+            }
+            val activationResponse = exchangeAt(
+                activationEndpoint, "POST",
+                json(
+                    linkedMapOf(
+                        "idempotency_key" to reference(),
+                        "issuance_transaction_id" to issuanceTransactionId,
+                        "proofs" to activationProofs,
+                    ),
+                ),
+                credentialIssuance = true,
+            )
+            val activationResult = parseResponseObject(activationResponse.body)
+            val receiptCompactJws = activationResult.wireAscii("receipt", 1..32_768)
+            val activatedAt = activationResult.wireInstant("activatedAt")
+            val receiptExpiresAt = activationResult.wireInstant("expiresAt")
+            if (activationResult["idempotent"] !is Boolean) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val receiptDigest = LivePidPairActivation.verifyReceipt(
+                receiptCompactJws = receiptCompactJws,
+                expectedRunId = runId.opaqueId(),
+                expectedIssuanceId = issuanceTransactionId,
+                expectedRequestId = activationRequestId,
+                expectedChallenge = activationChallenge,
+                expectedOrderedPairDigest = localOrderedPairDigest,
+                expectedProofDigests = activationProofDigests,
+                expectedActivatedAt = activatedAt,
+                expectedExpiresAt = receiptExpiresAt,
+                expectedIssuer = issuer,
+                pinnedReceiptKey = pidActivationReceiptKey,
+                pidRoots = pidRoots,
+                now = clock.instant(),
+            )
+
+            // Step 4: admit into the presentation pool ONLY after the pair-activation receipt is verified.
+            val pooled = vault.admitPidBatch(verifiedMdocInstances, issuer, issuanceTransactionId, receiptDigest)
+            // Pooled instances and the activated companion SD-JWT own their keys from this point;
+            // nothing below may destroy them.
             admitted = true
             return pooled
         } finally {
-            if (!admitted) aliases.forEach { runCatching { keys.destroy(it) } }
+            if (!admitted) {
+                aliases.forEach { runCatching { keys.destroy(it) } }
+                sdJwtAlias?.let { runCatching { keys.destroy(it) } }
+            }
         }
     }
 
@@ -1355,7 +1518,19 @@ internal class LiveWalletHttpGateway(
         }
         requireRefusal(uri.hasSameOrigin(issuer))
         requireRefusal(uri.rawUserInfo == null && (allowQuery || uri.rawQuery == null) && uri.rawFragment == null)
+        val rawSegments = uri.rawPath.orEmpty().split('/')
+        requireRefusal(rawSegments.none { seg ->
+            val decodedDots = seg.replace("%2e", ".", ignoreCase = true)
+            seg == "." || seg == ".." || decodedDots == "." || decodedDots == ".."
+        })
         return uri.withoutDefaultHttpsPort()
+    }
+
+    private fun appendPathSegment(base: URI, segment: String): URI {
+        val cleanPath = base.rawPath.orEmpty().trimEnd('/') + "/" + segment
+        val portSuffix = if (base.port == -1) "" else ":${base.port}"
+        val querySuffix = base.rawQuery?.let { "?$it" }.orEmpty()
+        return URI("${base.scheme}://${base.host}$portSuffix$cleanPath$querySuffix").withoutDefaultHttpsPort()
     }
     override suspend fun issueProofOfAge(): ProofOfAgeResult = unavailable()
     override suspend fun removeCredential(kind: CredentialKind, id: String?) = unavailable()

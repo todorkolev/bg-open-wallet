@@ -73,7 +73,12 @@ internal interface LiveCredentialKeys {
 /** Holder-side storage of verified issued credentials. */
 internal interface LiveIssuedCredentialVault {
     /** Verifies and pools a single-use mdoc PID batch; returns the number admitted. */
-    suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int
+    suspend fun admitPidBatch(
+        instances: List<SingleUsePidInstance>,
+        issuer: String,
+        batchId: String? = null,
+        receiptDigest: String? = null,
+    ): Int
 
     /**
      * Persists [credential], replacing any prior credential of the same kind.
@@ -178,6 +183,8 @@ internal object LiveCredentialProofs {
 /** Parses and verifies OpenID4VCI credential responses before anything is stored. */
 internal object LiveCredentialWire {
     const val PID_MDOC_CONFIGURATION = "bgow_pid_mdoc"
+    const val PID_SD_JWT_CONFIGURATION = "bgow_pid_sd_jwt"
+    const val PID_SD_JWT_VCT = "urn:eudi:pid:1"
     const val MAX_PID_BATCH_REQUEST_BYTES = 131_072
     const val MAX_NONCE_BYTES = 1_024
     const val MDL_CONFIGURATION = MdocIssuerSignedVerifier.MDL_DOC_TYPE
@@ -185,13 +192,29 @@ internal object LiveCredentialWire {
     const val EHIC_FORMAT = "dc+sd-jwt"
     private const val MAX_CREDENTIAL_CHARS = 512 * 1024
 
+    data class ParsedPidBatch(val batchId: String, val instances: List<SingleUsePidInstance>)
+    data class VerifiedPidSdJwt(
+        val batchId: String,
+        val instanceId: String,
+        val credential: String,
+        val statusIndex: Long,
+        val statusUri: String,
+        val validFrom: Instant,
+        val validUntil: Instant,
+    )
+
     /** `{batch_id, format, single_use, issued_count, credentials:[{instance_id, max_uses, credential, status_index, status_uri}]}`. */
-    fun pidBatch(body: Map<String, Any?>, keyAliases: List<String>, now: Instant): List<SingleUsePidInstance> {
+    fun pidBatch(body: Map<String, Any?>, keyAliases: List<String>, now: Instant): List<SingleUsePidInstance> =
+        pidBatchParsed(body, keyAliases, now).instances
+
+    fun pidBatchParsed(body: Map<String, Any?>, keyAliases: List<String>, now: Instant): ParsedPidBatch {
         refuseUnless(body.keys == setOf("batch_id", "format", "single_use", "issued_count", "credentials"))
+        val batchId = (body["batch_id"] as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,128}")) }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         refuseUnless(body["format"] == "mso_mdoc" && body["single_use"] == true)
         val credentials = (body["credentials"] as? List<*>) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         refuseUnless(credentials.size == keyAliases.size && (body["issued_count"] as? Long) == keyAliases.size.toLong())
-        return credentials.mapIndexed { index, entry ->
+        val instances = credentials.mapIndexed { index, entry ->
             val item = entry as? Map<*, *> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             refuseUnless(item.keys == setOf("instance_id", "max_uses", "credential", "status_index", "status_uri"))
             refuseUnless(item["max_uses"] == 1L)
@@ -209,6 +232,46 @@ internal object LiveCredentialWire {
                 statusUri = statusUri,
             )
         }
+        return ParsedPidBatch(batchId, instances)
+    }
+
+    /** Companion single-use PID SD-JWT VC response, verified against [roots] and [deviceKey] before pair activation. */
+    fun pidSdJwtBatch(
+        body: Map<String, Any?>,
+        issuer: String,
+        deviceKey: PublicKey,
+        roots: List<X509Certificate>,
+        now: Instant,
+    ): VerifiedPidSdJwt {
+        refuseUnless(body.keys == setOf("batch_id", "format", "single_use", "issued_count", "credentials"))
+        val batchId = (body["batch_id"] as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,128}")) }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        refuseUnless(body["format"] == EHIC_FORMAT && body["single_use"] == true)
+        val credentials = (body["credentials"] as? List<*>) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        refuseUnless(credentials.size == 1 && (body["issued_count"] as? Long) == 1L)
+        val item = credentials.single() as? Map<*, *> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        refuseUnless(item.keys == setOf("instance_id", "max_uses", "credential", "status_index", "status_uri"))
+        refuseUnless(item["max_uses"] == 1L)
+        val instanceId = (item["instance_id"] as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,128}")) }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val statusIndex = (item["status_index"] as? Long)?.takeIf { it in 0..Int.MAX_VALUE }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val statusUri = httpsUri(item["status_uri"])
+        val sdJwt = (item["credential"] as? String)?.takeIf { it.length in 1..MAX_CREDENTIAL_CHARS }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val verified = HolderSdJwtVerifier.verify(
+            sdJwt = sdJwt,
+            expectedVct = PID_SD_JWT_VCT,
+            expectedIssuer = issuer,
+            deviceKey = deviceKey,
+            roots = roots,
+            now = now,
+            forbidSubAndJti = true,
+        )
+        if (verified.statusIndex != statusIndex || verified.statusUri != statusUri) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        }
+        return VerifiedPidSdJwt(batchId, instanceId, sdJwt, statusIndex, statusUri, verified.validFrom, verified.validUntil)
     }
 
     /** mDL: `{format: mso_mdoc, doctype, credential, status:{idx, uri}}`, verified against [roots] and [deviceKey]. */
@@ -296,6 +359,7 @@ internal object HolderSdJwtVerifier {
         deviceKey: PublicKey,
         roots: List<X509Certificate>,
         now: Instant,
+        forbidSubAndJti: Boolean = false,
     ): Verified {
         fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
@@ -325,6 +389,7 @@ internal object HolderSdJwtVerifier {
         }.getOrDefault(false)
         if (!signatureOk) refuse()
         if (payload["vct"] != expectedVct || payload["iss"] != expectedIssuer) refuse()
+        if (forbidSubAndJti && ("sub" in payload || "jti" in payload)) refuse()
         // RFC 9901 §4.1.1: when _sd_alg is omitted, the default hash algorithm is "sha-256".
         if ("_sd_alg" in payload && payload["_sd_alg"] != "sha-256") refuse()
         val notBefore = Instant.ofEpochSecond((payload["nbf"] ?: payload["iat"]) as? Long ?: refuse())
@@ -344,7 +409,8 @@ internal object HolderSdJwtVerifier {
             if (salt.isNullOrEmpty()) refuse()
             val parsed = if (array.size == 3) {
                 val name = array[1] as? String ?: refuse()
-                if (name == "_sd" || name == "...") refuse()
+                if (name == "_sd" || name == "..." || name == "_sd_alg") refuse()
+                if (forbidSubAndJti && (name == "sub" || name == "jti")) refuse()
                 ParsedDisclosure.ObjectClaim(name, array[2])
             } else {
                 ParsedDisclosure.ArrayElement(array[1])
@@ -359,6 +425,8 @@ internal object HolderSdJwtVerifier {
         val resolver = object {
             fun resolveObjectNode(raw: Map<*, *>, depth: Int, pathPrefix: String): Map<String, Any?> {
                 if (depth > MAX_NESTING_DEPTH) refuse()
+                // RFC 9901 §4.1.1: _sd_alg is permitted only at the top level of the SD-JWT payload.
+                if (depth > 0 && "_sd_alg" in raw) refuse()
                 val result = LinkedHashMap<String, Any?>()
                 for ((rawKey, value) in raw) {
                     val key = rawKey as? String ?: refuse()
@@ -374,7 +442,7 @@ internal object HolderSdJwtVerifier {
                         val disclosure = disclosuresByDigest[digest] ?: continue
                         if (disclosure !is ParsedDisclosure.ObjectClaim) refuse()
                         if (!usedDigests.add(digest)) refuse()
-                        if (disclosure.name == "_sd" || disclosure.name == "..." || disclosure.name in result) refuse()
+                        if (disclosure.name == "_sd" || disclosure.name == "..." || disclosure.name == "_sd_alg" || disclosure.name in result) refuse()
                         val childPath = if (pathPrefix.isEmpty()) disclosure.name else "$pathPrefix.${disclosure.name}"
                         claims.add(childPath)
                         result[disclosure.name] = resolveNode(disclosure.value, depth + 1, childPath)
@@ -428,18 +496,35 @@ internal object HolderSdJwtVerifier {
     private val SUPPORTED_LEAF_CRITICAL_EXTENSIONS = setOf(
         "2.5.29.19", // BasicConstraints
         "2.5.29.15", // KeyUsage
+        "2.5.29.37", // ExtendedKeyUsage
         "2.5.29.17", // SubjectAlternativeName
         "2.5.29.14", // SubjectKeyIdentifier
         "2.5.29.35", // AuthorityKeyIdentifier
     )
+    private val PERMITTED_CREDENTIAL_SIGNER_EKUS = setOf(
+        MdocIssuerSignedVerifier.DS_EKU_OID, // 1.0.18013.5.1.2 (mdoc/document signer)
+        "2.5.29.37.0", // anyExtendedKeyUsage
+    )
+
+    internal fun verifyIssuerChain(
+        chain: List<X509Certificate>,
+        roots: List<X509Certificate>,
+        expectedIssuer: String,
+        now: Instant,
+    ): Boolean = chainsToRoot(chain, roots, now) && matchesIssuerSan(chain.first(), expectedIssuer)
 
     private fun chainsToRoot(chain: List<X509Certificate>, roots: List<X509Certificate>, now: Instant): Boolean = runCatching {
         val at = Date.from(now)
         val leaf = chain.first()
         leaf.checkValidity(at)
+        val hasEkuExtension = leaf.getExtensionValue("2.5.29.37") != null
+        val ekus = leaf.extendedKeyUsage
+        // RFC 5280 §4.2.1.12: a present EKU constrains permitted purposes regardless of criticality.
+        val ekuPermitted = !hasEkuExtension || (ekus != null && ekus.isNotEmpty() && ekus.any { it in PERMITTED_CREDENTIAL_SIGNER_EKUS })
         require(
             leaf.basicConstraints < 0 &&
                 leaf.keyUsage?.getOrNull(0) == true &&
+                ekuPermitted &&
                 !leaf.hasUnsupportedCriticalExtension() &&
                 leaf.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_LEAF_CRITICAL_EXTENSIONS },
         )
@@ -459,8 +544,11 @@ internal object HolderSdJwtVerifier {
                     require(path[i].issuerX500Principal == issuer.subjectX500Principal)
                     path[i].verify(issuer.publicKey)
                 }
-                require(path.last().issuerX500Principal == root.subjectX500Principal)
-                path.last().verify(root.publicKey)
+                val top = path.last()
+                require(!top.encoded.contentEquals(root.encoded))
+                require(root.basicConstraints >= path.size - 1)
+                require(top.issuerX500Principal == root.subjectX500Principal)
+                top.verify(root.publicKey)
                 true
             }.getOrDefault(false)
         }
@@ -505,6 +593,216 @@ internal object HolderSdJwtVerifier {
     }.getOrDefault(false)
 }
 
+/**
+ * Atomic PID pair-activation proof builder and receipt verifier (WAL-003, WAL-017, CTR-002).
+ */
+internal object LivePidPairActivation {
+    const val ACTIVATION_PROOF_TYP = "application/vnd.bg-open-wallet.pid-pair-activation-proof.v1+jws"
+    const val ACTIVATION_RECEIPT_TYP = "application/vnd.bg-open-wallet.pid-pair-activation-receipt.v1+jws"
+    const val ORDERED_PAIR_DOMAIN = "BGOW_PID_ORDERED_PAIR_V1"
+    const val ACTIVATION_DOMAIN = "BGOW_PID_PAIR_ACTIVATION_V1"
+    const val ACTIVATION_RECEIPT_DOMAIN = "BGOW_PID_PAIR_ACTIVATION_RECEIPT_V1"
+    const val PROFILE_ID = "onboarding-synthetic-v1"
+    const val INITIAL_ACTIVATION_KIND = "INITIAL_ACTIVATION"
+    const val INITIAL_PREDECESSOR_REFERENCE = "NONE_INITIAL"
+    const val INITIAL_PREDECESSOR_DISPOSITION = "NOT_APPLICABLE"
+    const val RECEIPT_KEY_ID_PREFIX = "pid-activation-receipt-signer."
+    private const val RECEIPT_LIFETIME_SECONDS = 86_400L
+    private val P256_N = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val P256_HALF_N = P256_N.shiftRight(1)
+    private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
+    private val urlDecoder = Base64.getUrlDecoder()
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    fun jwkThumbprint(key: ECPublicKey): String =
+        urlEncoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(json(LiveCredentialProofs.jwk(key))))
+
+    fun keyVersionId(publicKey: PublicKey): String =
+        RECEIPT_KEY_ID_PREFIX + urlEncoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(publicKey.encoded))
+
+    fun orderedPairDigest(
+        mdocBytes: ByteArray,
+        mdocKey: ECPublicKey,
+        sdJwtBytes: ByteArray,
+        sdJwtKey: ECPublicKey,
+    ): String {
+        val payload = linkedMapOf<String, Any>(
+            "credentials" to listOf(
+                linkedMapOf(
+                    "credential_configuration" to "PID_MDOC",
+                    "credential_digest" to sha256Hex(mdocBytes),
+                    "wallet_key_thumbprint" to jwkThumbprint(mdocKey),
+                ),
+                linkedMapOf(
+                    "credential_configuration" to "PID_SD_JWT_VC",
+                    "credential_digest" to sha256Hex(sdJwtBytes),
+                    "wallet_key_thumbprint" to jwkThumbprint(sdJwtKey),
+                ),
+            ),
+            "domain" to ORDERED_PAIR_DOMAIN,
+        )
+        return sha256Hex(json(payload))
+    }
+
+    fun activationPayloadBytes(
+        runId: String,
+        issuanceTransactionId: String,
+        activationRequestId: String,
+        activationChallenge: String,
+        orderedPairDigest: String,
+    ): ByteArray = json(
+        linkedMapOf(
+            "activation_challenge" to activationChallenge,
+            "activation_kind" to INITIAL_ACTIVATION_KIND,
+            "activation_request_id" to activationRequestId,
+            "domain" to ACTIVATION_DOMAIN,
+            "issuance_transaction_id" to issuanceTransactionId,
+            "ordered_pair_digest" to orderedPairDigest,
+            "predecessor_pair_reference" to INITIAL_PREDECESSOR_REFERENCE,
+            "profile_id" to PROFILE_ID,
+            "run_id" to runId,
+        ),
+    )
+
+    fun signProof(
+        keys: LiveCredentialKeys,
+        alias: String,
+        publicKey: ECPublicKey,
+        payloadJcsBytes: ByteArray,
+    ): String {
+        val header = json(
+            linkedMapOf(
+                "alg" to "ES256",
+                "kid" to jwkThumbprint(publicKey),
+                "typ" to ACTIVATION_PROOF_TYP,
+            ),
+        )
+        val input = urlEncoder.encodeToString(header) + "." + urlEncoder.encodeToString(payloadJcsBytes)
+        val signature = LiveCredentialProofs.derToP1363(keys.signDer(alias, input.toByteArray(Charsets.US_ASCII)))
+        return input + "." + urlEncoder.encodeToString(signature)
+    }
+
+    /**
+     * Verifies the compact ES256 pair-activation receipt JWS per WAL-017 and returns its lowercase
+     * SHA-256 hex digest. Fails closed on any missing/forged/non-canonical/high-S/mismatched receipt.
+     */
+    fun verifyReceipt(
+        receiptCompactJws: String,
+        expectedRunId: String,
+        expectedIssuanceId: String,
+        expectedRequestId: String,
+        expectedChallenge: String,
+        expectedOrderedPairDigest: String,
+        expectedProofDigests: List<String>,
+        expectedActivatedAt: Instant,
+        expectedExpiresAt: Instant,
+        expectedIssuer: String,
+        pinnedReceiptKey: ECPublicKey?,
+        pidRoots: List<X509Certificate>,
+        now: Instant,
+    ): String {
+        fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        if (expectedProofDigests.size != 2) refuse()
+        val parts = receiptCompactJws.split('.')
+        if (parts.size != 3 || parts.any { it.isEmpty() || '=' in it || !it.matches(Regex("[A-Za-z0-9_-]+")) }) refuse()
+        val headerBytes = runCatching { urlDecoder.decode(parts[0]) }.getOrElse { refuse() }
+        val payloadBytes = runCatching { urlDecoder.decode(parts[1]) }.getOrElse { refuse() }
+        val signatureBytes = runCatching { urlDecoder.decode(parts[2]) }.getOrElse { refuse() }
+        if (urlEncoder.encodeToString(headerBytes) != parts[0] ||
+            urlEncoder.encodeToString(payloadBytes) != parts[1] ||
+            urlEncoder.encodeToString(signatureBytes) != parts[2]
+        ) refuse()
+
+        // WAL-017: reject high-S signatures and out-of-range scalars.
+        if (signatureBytes.size != 64) refuse()
+        val r = BigInteger(1, signatureBytes.copyOfRange(0, 32))
+        val s = BigInteger(1, signatureBytes.copyOfRange(32, 64))
+        if (r.signum() <= 0 || r >= P256_N || s.signum() <= 0 || s > P256_HALF_N) refuse()
+
+        val header = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(headerBytes) }.getOrElse { refuse() }
+        val payload = runCatching { bg.openwallet.androidwallet.WalletWireJson.decodeResponseObject(payloadBytes) }.getOrElse { refuse() }
+        if (header["alg"] != "ES256" || header["typ"] != ACTIVATION_RECEIPT_TYP) refuse()
+        val kid = (header["kid"] as? String)?.takeIf { it.startsWith(RECEIPT_KEY_ID_PREFIX) } ?: refuse()
+
+        val signerKey: PublicKey = when {
+            pinnedReceiptKey != null -> {
+                if (header.keys != setOf("alg", "kid", "typ")) refuse()
+                if (!json(header.mapValues { it.value!! }).contentEquals(headerBytes)) refuse()
+                if (kid != keyVersionId(pinnedReceiptKey)) refuse()
+                pinnedReceiptKey
+            }
+            "x5c" in header -> {
+                if (header.keys != setOf("alg", "kid", "typ", "x5c")) refuse()
+                if (!json(header.mapValues { it.value!! }).contentEquals(headerBytes)) refuse()
+                val chain = (header["x5c"] as? List<*>)?.takeIf { it.size in 1..4 }?.map { encoded ->
+                    runCatching {
+                        CertificateFactory.getInstance("X.509")
+                            .generateCertificate(Base64.getDecoder().decode(encoded as String).inputStream()) as X509Certificate
+                    }.getOrElse { refuse() }
+                } ?: refuse()
+                if (!HolderSdJwtVerifier.verifyIssuerChain(chain, pidRoots, expectedIssuer, now)) refuse()
+                if (kid != keyVersionId(chain.first().publicKey)) refuse()
+                chain.first().publicKey
+            }
+            else -> refuse()
+        }
+
+        val signatureOk = runCatching {
+            Signature.getInstance("SHA256withECDSA").run {
+                initVerify(signerKey)
+                update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+                verify(LiveCredentialProofs.p1363ToDer(signatureBytes))
+            }
+        }.getOrDefault(false)
+        if (!signatureOk) refuse()
+
+        val expectedKeys = setOf(
+            "domain",
+            "profile_id",
+            "run_id",
+            "issuance_transaction_id",
+            "activation_request_id",
+            "activation_challenge",
+            "activation_kind",
+            "predecessor_pair_reference",
+            "ordered_pair_digest",
+            "ordered_proof_digests",
+            "predecessor_disposition",
+            "predecessor_status_outbox_commit_reference",
+            "activated_at",
+            "expires_at",
+        )
+        if (payload.keys != expectedKeys) refuse()
+        if (payload.values.any { it == null }) refuse()
+        if (!json(payload.mapValues { it.value!! }).contentEquals(payloadBytes)) refuse()
+
+        val activatedAt = runCatching { Instant.parse(payload["activated_at"] as String) }.getOrElse { refuse() }
+        val expiresAt = runCatching { Instant.parse(payload["expires_at"] as String) }.getOrElse { refuse() }
+        if (activatedAt != expectedActivatedAt || expiresAt != expectedExpiresAt) refuse()
+        if (activatedAt.isAfter(now.plusSeconds(5)) || !now.isBefore(expiresAt)) refuse()
+        if (expiresAt != activatedAt.plusSeconds(RECEIPT_LIFETIME_SECONDS)) refuse()
+
+        if (payload["domain"] != ACTIVATION_RECEIPT_DOMAIN ||
+            payload["profile_id"] != PROFILE_ID ||
+            payload["run_id"] != expectedRunId ||
+            payload["issuance_transaction_id"] != expectedIssuanceId ||
+            payload["activation_request_id"] != expectedRequestId ||
+            payload["activation_challenge"] != expectedChallenge ||
+            payload["activation_kind"] != INITIAL_ACTIVATION_KIND ||
+            payload["predecessor_pair_reference"] != INITIAL_PREDECESSOR_REFERENCE ||
+            payload["ordered_pair_digest"] != expectedOrderedPairDigest ||
+            payload["ordered_proof_digests"] != expectedProofDigests ||
+            payload["predecessor_disposition"] != INITIAL_PREDECESSOR_DISPOSITION ||
+            payload["predecessor_status_outbox_commit_reference"] != INITIAL_PREDECESSOR_REFERENCE
+        ) {
+            refuse()
+        }
+        return sha256Hex(receiptCompactJws.toByteArray(Charsets.US_ASCII))
+    }
+}
+
 /** Encrypted (AES-GCM, no-backup) vault for live mDL/EHIC credentials plus the PID batch summary. */
 internal class EncryptedLiveCredentialVault(
     private val storage: EncryptedWalletStorage,
@@ -517,6 +815,7 @@ internal class EncryptedLiveCredentialVault(
     private val clock: Clock = Clock.systemUTC(),
     private val pidLastMetadata: () -> PidBatchMetadata? = { null },
     private val admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null,
+    private val admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null,
 ) : LiveIssuedCredentialVault {
     private val lock = Mutex()
     private var lastAdmittedPid: PidSummary? = null
@@ -525,34 +824,49 @@ internal class EncryptedLiveCredentialVault(
 
     override fun eaaIssuerRoots(): List<X509Certificate> = eaaRoots()
 
-    override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int = lock.withLock {
+    override suspend fun admitPidBatch(
+        instances: List<SingleUsePidInstance>,
+        issuer: String,
+        batchId: String?,
+        receiptDigest: String?,
+    ): Int = lock.withLock {
         val admitted = try {
-            admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
+            admitPidWithMetadata?.invoke(instances, issuer, batchId, receiptDigest)
+                ?: admitPidWithIssuer?.invoke(instances, issuer)
+                ?: admitPid(instances)
         } catch (_: IllegalArgumentException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         } catch (_: java.security.GeneralSecurityException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
         val issuedAt = clock.instant().epochSecond
+        val poolMeta = pidLastMetadata()
         val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
         val batchExpiry = instances.map { it.validUntil }.filter { it != Instant.MAX }.maxOrNull()?.epochSecond
+        val generation = poolMeta?.batchGeneration ?: ((lastAdmittedPid?.batchGeneration ?: 0L) + 1L)
         val fallbackSummary = PidSummary(
             issuer = issuer,
-            batchCount = (lastAdmittedPid?.batchCount ?: 0) + admitted,
+            batchCount = maxOf(poolMeta?.batchCount ?: 0, (lastAdmittedPid?.batchCount ?: 0) + admitted),
             issuedAt = issuedAt,
-            validUntil = poolExpiry ?: batchExpiry ?: lastAdmittedPid?.validUntil ?: issuedAt,
+            validUntil = poolExpiry ?: batchExpiry ?: poolMeta?.expiresAtEpochSeconds ?: lastAdmittedPid?.validUntil ?: issuedAt,
+            batchGeneration = generation,
+            batchId = batchId ?: poolMeta?.batchId,
+            receiptDigest = receiptDigest ?: poolMeta?.receiptDigest ?: lastAdmittedPid?.receiptDigest,
         )
         lastAdmittedPid = fallbackSummary
         // The instances are pooled (and own their keys) from here on. The display summary is
         // best-effort: a storage failure must never make the caller destroy already-pooled keys.
         runCatching {
             val state = load()
-            val validUntil = poolExpiry ?: batchExpiry ?: state.pid?.validUntil ?: issuedAt
+            val validUntil = poolExpiry ?: batchExpiry ?: poolMeta?.expiresAtEpochSeconds ?: state.pid?.validUntil ?: issuedAt
             val summary = PidSummary(
                 issuer = issuer,
-                batchCount = (state.pid?.batchCount ?: 0) + admitted,
+                batchCount = maxOf(poolMeta?.batchCount ?: 0, (state.pid?.batchCount ?: 0) + admitted),
                 issuedAt = issuedAt,
                 validUntil = validUntil,
+                batchGeneration = generation,
+                batchId = batchId ?: poolMeta?.batchId ?: state.pid?.batchId,
+                receiptDigest = receiptDigest ?: poolMeta?.receiptDigest ?: state.pid?.receiptDigest,
             )
             lastAdmittedPid = summary
             save(state.copy(pid = summary))
@@ -574,18 +888,7 @@ internal class EncryptedLiveCredentialVault(
         val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
         val poolMeta = pidLastMetadata()
         buildList {
-            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null || lastAdmittedPid != null || poolMeta != null) {
-                val fallback = lastAdmittedPid
-                val validUntil = poolExpiry ?: fallback?.validUntil ?: poolMeta?.expiresAtEpochSeconds ?: now.epochSecond
-                PidSummary(
-                    issuer = fallback?.issuer ?: poolMeta?.issuer ?: pidIssuerFallback(),
-                    batchCount = maxOf(fallback?.batchCount ?: poolMeta?.batchCount ?: remaining, remaining),
-                    issuedAt = fallback?.issuedAt ?: poolMeta?.issuedAtEpochSeconds ?: minOf(now.epochSecond, validUntil),
-                    validUntil = validUntil,
-                )
-            } else {
-                null
-            }
+            val pid = resolvePidSummary(state.pid, poolMeta, lastAdmittedPid, remaining, poolExpiry, now)
             pid?.let { summary ->
                 val validUntil = poolExpiry ?: summary.validUntil ?: summary.issuedAt
                 val validFrom = minOf(summary.issuedAt, validUntil)
@@ -596,6 +899,7 @@ internal class EncryptedLiveCredentialVault(
                         validFrom = validFrom,
                         validUntil = validUntil,
                         claims = emptyMap(),
+                        receiptDigest = summary.receiptDigest,
                         batchCount = maxOf(summary.batchCount, remaining),
                         remainingCount = remaining,
                     ),
@@ -612,11 +916,76 @@ internal class EncryptedLiveCredentialVault(
         }
     }
 
+    private fun resolvePidSummary(
+        stored: PidSummary?,
+        poolMeta: PidBatchMetadata?,
+        inMemory: PidSummary?,
+        remaining: Int,
+        poolExpiry: Long?,
+        now: Instant,
+    ): PidSummary? {
+        val poolSummary = poolMeta?.let { meta ->
+            val validUntil = poolExpiry ?: meta.expiresAtEpochSeconds
+            PidSummary(
+                issuer = meta.issuer?.takeIf { it.isNotBlank() } ?: stored?.issuer ?: inMemory?.issuer ?: pidIssuerFallback(),
+                batchCount = maxOf(meta.batchCount, remaining),
+                issuedAt = meta.issuedAtEpochSeconds,
+                validUntil = validUntil,
+                batchGeneration = meta.batchGeneration.takeIf { it > 0L },
+                batchId = meta.batchId,
+                receiptDigest = meta.receiptDigest ?: stored?.receiptDigest ?: inMemory?.receiptDigest,
+            )
+        }
+        val preferred = listOfNotNull(stored, poolSummary, inMemory).reduceOrNull { current, candidate ->
+            if (isNewerSummary(candidate, current)) {
+                candidate.copy(
+                    issuer = candidate.issuer.ifBlank { current.issuer },
+                    batchCount = maxOf(candidate.batchCount, current.batchCount),
+                    receiptDigest = candidate.receiptDigest ?: current.receiptDigest,
+                )
+            } else {
+                current.copy(
+                    issuer = current.issuer.ifBlank { candidate.issuer },
+                    batchCount = maxOf(current.batchCount, candidate.batchCount),
+                    receiptDigest = current.receiptDigest ?: candidate.receiptDigest,
+                )
+            }
+        }
+        if (preferred != null) return preferred
+        if (remaining > 0 || poolExpiry != null) {
+            val validUntil = poolExpiry ?: now.epochSecond
+            return PidSummary(
+                issuer = pidIssuerFallback(),
+                batchCount = remaining,
+                issuedAt = minOf(now.epochSecond, validUntil),
+                validUntil = validUntil,
+            )
+        }
+        return null
+    }
+
+    private fun isNewerSummary(candidate: PidSummary, current: PidSummary): Boolean {
+        val candidateGen = candidate.batchGeneration ?: 0L
+        val currentGen = current.batchGeneration ?: 0L
+        if (candidateGen != currentGen && (candidateGen > 0L || currentGen > 0L)) {
+            return candidateGen > currentGen
+        }
+        if (candidate.issuedAt != current.issuedAt) return candidate.issuedAt > current.issuedAt
+        val candidateExpiry = candidate.validUntil ?: Long.MIN_VALUE
+        val currentExpiry = current.validUntil ?: Long.MIN_VALUE
+        if (candidateExpiry != currentExpiry) return candidateExpiry > currentExpiry
+        if (candidate.batchCount != current.batchCount) return candidate.batchCount > current.batchCount
+        return candidate.batchId != null && current.batchId == null
+    }
+
     private data class PidSummary(
         val issuer: String,
         val batchCount: Int,
         val issuedAt: Long,
         val validUntil: Long? = null,
+        val batchGeneration: Long? = null,
+        val batchId: String? = null,
+        val receiptDigest: String? = null,
     )
     private data class State(val pid: PidSummary? = null, val extended: List<StoredLiveCredential> = emptyList())
 
@@ -633,6 +1002,9 @@ internal class EncryptedLiveCredentialVault(
                     batchCount = (it["batch_count"] as Long).toInt(),
                     issuedAt = normalizeEpochSeconds(it["issued_at"] as Long, explicitSeconds),
                     validUntil = (it["valid_until"] as? Long)?.let { raw -> normalizeEpochSeconds(raw, explicitSeconds) },
+                    batchGeneration = it["batch_generation"] as? Long,
+                    batchId = it["batch_id"] as? String,
+                    receiptDigest = it["receipt_digest"] as? String,
                 )
             }
             val extended = (root["extended"] as? List<*>).orEmpty().map { entry ->
@@ -667,6 +1039,9 @@ internal class EncryptedLiveCredentialVault(
                         put("batch_count", pid.batchCount.toLong())
                         put("issued_at", pid.issuedAt)
                         pid.validUntil?.let { put("valid_until", it) }
+                        pid.batchGeneration?.let { put("batch_generation", it) }
+                        pid.batchId?.let { put("batch_id", it) }
+                        pid.receiptDigest?.let { put("receipt_digest", it) }
                     },
                 )
             }
@@ -807,6 +1182,7 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
 internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
     @Volatile var admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null
+    @Volatile var admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null
     @Volatile var pidRemaining: (Instant) -> Int = { 0 }
     @Volatile var pidValidUntil: () -> Instant? = { null }
     @Volatile var pidLastMetadata: () -> PidBatchMetadata? = { null }
@@ -825,6 +1201,11 @@ internal class LiveCredentialHooks {
             pidLastMetadata = { pidLastMetadata() },
             admitPidWithIssuer = { instances, issuer ->
                 admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
+            },
+            admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
+                admitPidWithMetadata?.invoke(instances, issuer, batchId, receiptDigest)
+                    ?: admitPidWithIssuer?.invoke(instances, issuer)
+                    ?: admitPid(instances)
             },
         )
 

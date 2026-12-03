@@ -1,6 +1,7 @@
 package bg.openwallet.statusservice
 
 import java.security.SecureRandom
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import javax.crypto.Mac
@@ -139,6 +140,7 @@ class LifecycleCascadeService(
     private val checkInterval: Duration = DEFAULT_CASCADE_CHECK_INTERVAL,
     private val sweepBudget: Duration = DEFAULT_CASCADE_SWEEP_BUDGET,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val clock: Clock? = null,
 ) {
     init {
         require(!sweepBudget.isNegative && !sweepBudget.isZero) { "sweepBudget must be positive" }
@@ -164,7 +166,8 @@ class LifecycleCascadeService(
             if (!operationSeal.isOpen()) break
             // Unvisited associations keep their position and lead the next sweep.
             if (nanoTime() - started >= sweepBudget.toNanos()) break
-            val deadlineMissed = at > due.deadline
+            val startNow = clock?.instant()?.let { maxOf(at, it) } ?: at
+            val deadlineMissed = startNow > due.deadline
             if (deadlineMissed && firstFailure == null) {
                 firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
             }
@@ -172,20 +175,31 @@ class LifecycleCascadeService(
             if (deadlineMissed) {
                 // Contract: missing the 24h upstream lifecycle check deadline always invalidates all
                 // unexpired associated PoA indices fail-closed, even if upstream later reports VALID.
-                results += repository.cascade(association, at)
+                results += repository.cascade(association, startNow)
                 continue
             }
             val wia = runCatching { sweep.status(StatusListType.WIA_CLIENT_STATUS, association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
             val ka = runCatching { sweep.status(StatusListType.KA_KEY_STORAGE_STATUS, association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
             if (!operationSeal.isOpen()) break
+            // Re-sample the clock AFTER upstream WIA/KA fetches complete so a sweep that began just
+            // before the 24h deadline cannot renew an association once completion crosses the deadline.
+            val elapsedSeconds = Duration.ofNanos((nanoTime() - started).coerceAtLeast(0L)).seconds
+            val completedAt = clock?.instant()?.let { maxOf(startNow, it) } ?: at.plusSeconds(elapsedSeconds)
+            if (completedAt > due.deadline) {
+                if (firstFailure == null) {
+                    firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
+                }
+                results += repository.cascade(association, completedAt)
+                continue
+            }
             when {
                 wia == UpstreamState.VALID && ka == UpstreamState.VALID ->
-                    repository.completeValidCheck(association.associationId, at)
+                    repository.completeValidCheck(association.associationId, completedAt)
                 // Confirmed invalidity of either source cascades immediately.
                 wia == UpstreamState.INVALID || ka == UpstreamState.INVALID ->
-                    results += repository.cascade(association, at)
+                    results += repository.cascade(association, completedAt)
                 // An unverifiable read cascades only once the 24h deadline is reached or missed.
-                !at.isBefore(due.deadline) -> results += repository.cascade(association, at)
+                !completedAt.isBefore(due.deadline) -> results += repository.cascade(association, completedAt)
                 // A transient unverifiable read before the deadline is not evidence of invalidity:
                 // last_upstream_check_at (and so the deadline) stays unchanged, but next_check_at is
                 // persisted so the association leaves the due window until the (doubling, bounded) backoff
@@ -194,8 +208,7 @@ class LifecycleCascadeService(
                 else -> repository.deferUnverifiable(
                     association.associationId,
                     minOf(
-                        at.plusSeconds(Duration.ofNanos(nanoTime() - started).seconds)
-                            .plus(unverifiableBackoff(due.consecutiveFailures)),
+                        completedAt.plus(unverifiableBackoff(due.consecutiveFailures)),
                         due.deadline,
                     ),
                 )

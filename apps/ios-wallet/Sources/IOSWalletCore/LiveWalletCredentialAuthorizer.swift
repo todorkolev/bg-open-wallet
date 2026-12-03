@@ -153,7 +153,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let channel = try requireChannel()
         let metadata = try object(await channel.authorizationServerGet(path: Self.metadataPath))
         let issuer = try text(metadata["issuer"])
-        guard try authorizationServerResource(issuer).percentEncodedPath.isEmpty else { throw LiveWalletError.unexpectedResponse }
+        // RFC 8414 §3.3: authorization server metadata issuer must match the target verbatim (no case/:443 folding).
+        let expectedIssuer = "https://\(authorizationServer)"
+        guard LiveWalletHTTPGateway.matchesDiscoveryIssuer(issuer, target: expectedIssuer),
+              try authorizationServerResource(issuer).percentEncodedPath.isEmpty
+        else { throw LiveWalletError.unexpectedResponse }
         if let methods = metadata["code_challenge_methods_supported"] as? [String], !methods.contains("S256") {
             throw LiveWalletError.unexpectedResponse
         }
@@ -180,9 +184,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             configurationID: configurationID, verifier: verifier, issuer: issuer, tokenPath: tokenPath,
             expiresAt: now.addingTimeInterval(TimeInterval(lifetime) + 300), attestation: attestation)
         let query = String(decoding: Self.form(["client_id": attestation.clientID, "request_uri": requestURI]), as: UTF8.self)
+        guard let authorizeComponents = URLComponents(string: "https://\(authorizationServer)\(authorize)")
+        else { throw LiveWalletError.unexpectedResponse }
         let separator: String
-        if authorize.contains("?") {
-            separator = authorize.hasSuffix("?") ? "" : "&"
+        if let existingQuery = authorizeComponents.percentEncodedQuery {
+            separator = existingQuery.isEmpty ? "" : "&"
         } else {
             separator = "?"
         }

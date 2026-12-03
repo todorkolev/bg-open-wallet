@@ -132,10 +132,20 @@ class StatusList private constructor(
             values: IntArray,
             assignedCount: Int,
             allocationFrozen: Boolean,
+        ): StatusList = restoreOneBit(id, StatusListType.PROOF_OF_AGE_MDOC, states, values, assignedCount, allocationFrozen)
+
+        internal fun restoreOneBit(
+            id: String,
+            type: StatusListType,
+            states: Array<IndexState>,
+            values: IntArray,
+            assignedCount: Int,
+            allocationFrozen: Boolean,
         ): StatusList {
+            require(type.bits == 1)
             require(states.size == STATUS_ENTRY_COUNT && values.size == STATUS_ENTRY_COUNT)
             require(assignedCount in 0..STATUS_ROLLOVER_ASSIGNMENTS)
-            return StatusList(id, StatusListType.PROOF_OF_AGE_MDOC, states.copyOf(), values.copyOf()).also {
+            return StatusList(id, type, states.copyOf(), values.copyOf()).also {
                 it.assignments = assignedCount
                 it.allocationFrozen = allocationFrozen
             }

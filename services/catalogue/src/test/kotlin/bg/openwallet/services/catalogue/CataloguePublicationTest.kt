@@ -18,6 +18,7 @@ fun main() {
         "AgeAtLeast18V1 missing, expired, and incompatible refused" to ::ageProofRefusals,
         "AgeAtLeast18V1 state changes require a verified successor" to ::ageProofStateChain,
         "runnable launcher health, readiness, read and refusal" to ::catalogueLauncherServes,
+        "runnable launcher serves read-only publication volume" to ::catalogueLauncherServesReadOnlyVolume,
         "runnable launcher bounds concurrent requests" to ::catalogueLauncherBoundsConcurrency,
         "runnable launcher configuration fails closed" to ::catalogueLauncherConfigFailsClosed,
     )

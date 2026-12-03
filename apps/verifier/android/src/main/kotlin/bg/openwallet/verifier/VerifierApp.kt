@@ -403,7 +403,7 @@ private fun Exchange(
             if (radioState.scanningActive) {
                 val statusLabel = when {
                     radioState.bleStatus == VerifierRadioStatus.CONNECTED -> R.string.radio_status_connected
-                    radioState.nfcStatus == VerifierRadioStatus.SCANNING && radioState.bleStatus == VerifierRadioStatus.SCANNING ->
+                    radioState.bleStatus == VerifierRadioStatus.SCANNING ->
                         R.string.radio_status_scanning
                     radioState.bleStatus == VerifierRadioStatus.PERMISSION_REQUIRED -> R.string.radio_status_permission_required
                     else -> R.string.radio_status_unavailable

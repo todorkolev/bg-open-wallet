@@ -159,7 +159,10 @@ class PidSnapshotConsumer(
 
 data class StatusListSource(val list: StatusList, val uri: String)
 
-fun interface PairSnapshotHeartbeatPublisher { fun publish(at: Instant) }
+fun interface PairSnapshotHeartbeatPublisher {
+    fun publish(at: Instant)
+    fun hasPendingChanges(): Boolean = false
+}
 
 class RepublishingPairSnapshotHeartbeat(
     private val listPublisher: StatusListPublisher,

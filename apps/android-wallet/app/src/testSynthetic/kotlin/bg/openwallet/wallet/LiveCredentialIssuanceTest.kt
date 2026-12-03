@@ -25,6 +25,7 @@ import bg.openwallet.wallet.net.LiveCredentialWire
 import bg.openwallet.wallet.net.LiveHolderKey
 import bg.openwallet.wallet.net.LiveIssue
 import bg.openwallet.wallet.net.LiveMembershipHeaders
+import bg.openwallet.wallet.net.LivePidPairActivation
 import bg.openwallet.wallet.net.LiveRefusal
 import bg.openwallet.wallet.net.LiveService
 import bg.openwallet.wallet.net.LiveSettings
@@ -165,7 +166,7 @@ class LiveCredentialIssuanceTest {
         val port: Int get() = server.address.port
         val pki = MdocTestPki.create(
             now,
-            sanDnsNames = listOf(if (explicitExtendedPort) extendedHost else "localhost"),
+            sanDnsNames = listOf("localhost", PID_HOST, extendedHost).distinct(),
         )
         private val foreign = MdocTestPki.create(now, name = "Foreign IACA")
         var tamper = Tamper.NONE
@@ -197,10 +198,23 @@ class LiveCredentialIssuanceTest {
         val pidNonceRequests = mutableListOf<String>()
         var advertiseMobileNonce = true
         var pidNonceEndpoint: String? = null
+        var advertiseBatchEndpoint = true
+        var pidBatchEndpoint: String? = null
         var pidNonce = "pid-nonce"
         var advertisedPidBatchSize: Int? = PID_BATCH
         var pidDiscoveryOverride: String? = null
         var rejectKeyAssurance = false
+        var failCompanionSdJwt = false
+        var failPairActivationChallenge = false
+        var tamperActivationChallengeDigest = false
+        var tamperActivationReceiptSignature = false
+        var tamperActivationReceiptHighS = false
+        var tamperActivationReceiptProofDigests = false
+        var omitActivationReceipt = false
+        private val pendingMdocPrimary = LinkedHashMap<String, Pair<ByteArray, ECPublicKey>>()
+        private val pendingSdJwtPrimary = LinkedHashMap<String, Pair<ByteArray, ECPublicKey>>()
+        private val pendingActivationChallenges = LinkedHashMap<String, Triple<String, String, String>>()
+        private var lastPidBatchId = "batch-1"
         private val tlsRoot: X509Certificate
 
         /** Real OAuth state: PAR requests, issued codes and DPoP key bindings of access tokens. */
@@ -397,6 +411,9 @@ class LiveCredentialIssuanceTest {
                 if (advertiseMobileNonce) {
                     metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?: "$pidBase/advertised/mobile-nonce$endpointQuery"
                 }
+                if (advertiseBatchEndpoint) {
+                    metadata["batch_credential_endpoint"] = pidBatchEndpoint ?: "$pidBase/openid4vci/$RUN/pid-batch-credential$endpointQuery"
+                }
                 advertisedPidBatchSize?.let { size -> metadata["batch_credential_issuance"] = mapOf("batch_size" to size) }
                 respond(it, metadata)
             }
@@ -409,25 +426,160 @@ class LiveCredentialIssuanceTest {
                     respond(it, mapOf("c_nonce" to pidNonce))
                 }
             }
-            route("$pidRoutePrefix/openid4vci/$RUN/pid-batch-credential") { exchange ->
-                val keys = admitRequest(exchange, "bgow_pid_mdoc", pidIssuer, pidNonce)
+            fun handlePidBatchEndpoint(exchange: HttpExchange) {
+                receivedQueries.getOrPut("pid-batch") { mutableListOf() } += exchange.requestURI.rawQuery
+                val rawBody = exchange.requestBody.readBytes()
+                val parsed = objectOf(rawBody)
+                val requestedConfig = parsed["credential_configuration_id"] as String
+                val keys = admitRequestBody(exchange, rawBody, requestedConfig, pidIssuer, pidNonce, tokenConfiguration = "bgow_pid_mdoc")
                 if (rejectKeyAssurance) {
                     respond(exchange, mapOf("error" to "INSUFFICIENT_KEY_ASSURANCE"), status = 400)
-                    return@route
+                    return
+                }
+                if (requestedConfig == LiveCredentialWire.PID_SD_JWT_CONFIGURATION) {
+                    if (failCompanionSdJwt) {
+                        respond(exchange, mapOf("error" to "unsupported_credential_type"), status = 400)
+                        return
+                    }
+                    val holderKey = keys.single()
+                    val sdJwt = pidSdJwt(holderKey)
+                    pendingSdJwtPrimary[lastPidBatchId] = sdJwt.toByteArray(Charsets.US_ASCII) to holderKey
+                    respondRaw(
+                        exchange,
+                        """{"batch_id":"$lastPidBatchId","format":"dc+sd-jwt","single_use":true,"issued_count":1,"credentials":[{"instance_id":"pid-sd-$pidBatchCounter-0","max_uses":1,"credential":"$sdJwt","status_index":200,"status_uri":"https://status.example/pid-sd"}]}""",
+                    )
+                    return
                 }
                 val batchNumber = ++pidBatchCounter
-                val issued = keys.mapIndexed { index, key ->
+                val batchId = "batch-$batchNumber"
+                lastPidBatchId = batchId
+                val mdocList = keys.mapIndexed { index, key ->
                     val issuer = if (tamper == Tamper.FOREIGN_ISSUER && index == 3) foreign else pki
-                    val credential = Base64.getEncoder().encodeToString(pidMdoc(issuer, key, index))
+                    val rawMdoc = pidMdoc(issuer, key, index)
+                    if (index == 0) pendingMdocPrimary[batchId] = rawMdoc to key
+                    val credential = Base64.getEncoder().encodeToString(rawMdoc)
                     val statusIndex = 100 + index + if (index == 0 && tamper == Tamper.PID_STATUS_INDEX) 1 else 0
                     val statusUri = if (index == 0 && tamper == Tamper.PID_STATUS_URI) "https://status.example/other" else "https://status.example/pid"
                     """{"instance_id":"pid-$batchNumber-$index","max_uses":1,"credential":"$credential","status_index":$statusIndex,"status_uri":"$statusUri"}"""
                 }.let { if (tamper == Tamper.SHORT_BATCH) it.drop(1) else it }
-                // Preserve both levels of Jackson's insertion order from pid-provider.
-                val credentials = issued.joinToString(",")
-                respondRaw(exchange,
-                    """{"batch_id":"batch-1","format":"mso_mdoc","single_use":true,"issued_count":${issued.size},"credentials":[$credentials]}""",
+                val credentials = mdocList.joinToString(",")
+                respondRaw(
+                    exchange,
+                    """{"batch_id":"$batchId","format":"mso_mdoc","single_use":true,"issued_count":${mdocList.size},"credentials":[$credentials]}""",
                 )
+            }
+            route("$pidRoutePrefix/openid4vci/$RUN/pid-batch-credential", ::handlePidBatchEndpoint)
+            route("$pidRoutePrefix/custom/pid-batch", ::handlePidBatchEndpoint)
+            route("$pidRoutePrefix/openid4vci/$RUN/pid-pair-activation") { exchange ->
+                val rawPath = exchange.requestURI.rawPath
+                val activationBase = "$pidRoutePrefix/openid4vci/$RUN/pid-pair-activation"
+                val activationNow = maxOf(now, pidValidFrom.plusSeconds(60))
+                if (exchange.requestMethod == "GET") {
+                    if (failPairActivationChallenge) {
+                        respond(exchange, mapOf("error" to "not_found"), status = 404)
+                        return@route
+                    }
+                    val issuanceId = rawPath.removePrefix("$activationBase/")
+                    val (mdocBytes, mdocKey) = requireNotNull(pendingMdocPrimary[issuanceId]) { "missing mdoc for $issuanceId" }
+                    val (sdBytes, sdKey) = requireNotNull(pendingSdJwtPrimary[issuanceId]) { "missing sd-jwt for $issuanceId" }
+                    val digest = LivePidPairActivation.orderedPairDigest(mdocBytes, mdocKey, sdBytes, sdKey)
+                    val reportedDigest = if (tamperActivationChallengeDigest) "0".repeat(64) else digest
+                    val requestId = "act-req-$issuanceId"
+                    val challenge = "act-chal-$issuanceId"
+                    pendingActivationChallenges[issuanceId] = Triple(requestId, challenge, digest)
+                    respond(
+                        exchange,
+                        linkedMapOf(
+                            "activation_request_id" to requestId,
+                            "activation_challenge" to challenge,
+                            "ordered_pair_digest" to reportedDigest,
+                            "expires_at" to activationNow.plusSeconds(300).toString(),
+                        ),
+                    )
+                } else {
+                    assertEquals("POST", exchange.requestMethod)
+                    val body = objectOf(exchange.requestBody.readBytes())
+                    val issuanceId = body["issuance_transaction_id"] as String
+                    val proofs = (body["proofs"] as List<*>).map { it as String }
+                    assertEquals(2, proofs.size)
+                    val (mdocBytes, mdocKey) = requireNotNull(pendingMdocPrimary[issuanceId])
+                    val (sdBytes, sdKey) = requireNotNull(pendingSdJwtPrimary[issuanceId])
+                    val (requestId, challenge, expectedDigest) = requireNotNull(pendingActivationChallenges[issuanceId])
+                    val expectedPayload = LivePidPairActivation.activationPayloadBytes(
+                        RUN, issuanceId, requestId, challenge, expectedDigest,
+                    )
+                    listOf(mdocKey, sdKey).forEachIndexed { idx, key ->
+                        val parts = proofs[idx].split('.')
+                        assertEquals(3, parts.size)
+                        val hdr = objectOf(Base64.getUrlDecoder().decode(parts[0]))
+                        assertEquals("ES256", hdr["alg"])
+                        assertEquals(LivePidPairActivation.ACTIVATION_PROOF_TYP, hdr["typ"])
+                        assertEquals(LivePidPairActivation.jwkThumbprint(key), hdr["kid"])
+                        assertArrayEquals(expectedPayload, Base64.getUrlDecoder().decode(parts[1]))
+                        assertTrue(es256(key, parts))
+                    }
+                    if (omitActivationReceipt) {
+                        respond(exchange, mapOf("status" to "pending"), status = 200)
+                        return@route
+                    }
+                    val proofDigests = proofs.map {
+                        LivePidPairActivation.sha256Hex(it.toByteArray(Charsets.US_ASCII))
+                    }.let { if (tamperActivationReceiptProofDigests) it.reversed() else it }
+                    val activatedAt = activationNow.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+                    val expiresAt = activatedAt.plusSeconds(86_400)
+                    val receiptHeader = json(
+                        linkedMapOf(
+                            "alg" to "ES256",
+                            "kid" to LivePidPairActivation.keyVersionId(pki.ds.publicKey),
+                            "typ" to LivePidPairActivation.ACTIVATION_RECEIPT_TYP,
+                            "x5c" to listOf(Base64.getEncoder().encodeToString(pki.ds.encoded)),
+                        ),
+                    )
+                    val receiptPayload = json(
+                        linkedMapOf(
+                            "activated_at" to activatedAt.toString(),
+                            "activation_challenge" to challenge,
+                            "activation_kind" to LivePidPairActivation.INITIAL_ACTIVATION_KIND,
+                            "activation_request_id" to requestId,
+                            "domain" to LivePidPairActivation.ACTIVATION_RECEIPT_DOMAIN,
+                            "expires_at" to expiresAt.toString(),
+                            "issuance_transaction_id" to issuanceId,
+                            "ordered_pair_digest" to expectedDigest,
+                            "ordered_proof_digests" to proofDigests,
+                            "predecessor_disposition" to LivePidPairActivation.INITIAL_PREDECESSOR_DISPOSITION,
+                            "predecessor_pair_reference" to LivePidPairActivation.INITIAL_PREDECESSOR_REFERENCE,
+                            "predecessor_status_outbox_commit_reference" to LivePidPairActivation.INITIAL_PREDECESSOR_REFERENCE,
+                            "profile_id" to LivePidPairActivation.PROFILE_ID,
+                            "run_id" to RUN,
+                        ),
+                    )
+                    val input = "${url(receiptHeader)}.${url(receiptPayload)}"
+                    val rawSig = Signature.getInstance("SHA256withECDSA").run {
+                        initSign(pki.dsKey.private)
+                        update(input.toByteArray(Charsets.US_ASCII))
+                        LiveCredentialProofs.derToP1363(sign())
+                    }
+                    val finalSig = when {
+                        tamperActivationReceiptSignature -> rawSig.copyOf().also { it[0] = (it[0].toInt() xor 0xFF).toByte() }
+                        tamperActivationReceiptHighS -> {
+                            val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+                            val s = BigInteger(1, rawSig.copyOfRange(32, 64))
+                            val highS = order.subtract(s)
+                            rawSig.copyOfRange(0, 32) + LiveCredentialProofs.fixed32(highS)
+                        }
+                        else -> rawSig
+                    }
+                    val receiptJws = "$input.${url(finalSig)}"
+                    respond(
+                        exchange,
+                        linkedMapOf(
+                            "receipt" to receiptJws,
+                            "activatedAt" to activatedAt.toString(),
+                            "expiresAt" to expiresAt.toString(),
+                            "idempotent" to false,
+                        ),
+                    )
+                }
             }
             route("/attest/openid4vci/$RUN/extended-credential-configurations") {
                 respond(it, mapOf(
@@ -489,25 +641,34 @@ class LiveCredentialIssuanceTest {
         }
 
         /** Checks DPoP/attestation headers and key proofs exactly as the issuer would; returns the proven keys. */
-        private fun admitRequest(exchange: HttpExchange, configuration: String, audience: String, nonce: String): List<ECPublicKey> {
+        private fun admitRequest(exchange: HttpExchange, configuration: String, audience: String, nonce: String): List<ECPublicKey> =
+            admitRequestBody(exchange, exchange.requestBody.readBytes(), configuration, audience, nonce, configuration)
+
+        private fun admitRequestBody(
+            exchange: HttpExchange,
+            requestBody: ByteArray,
+            configuration: String,
+            audience: String,
+            nonce: String,
+            tokenConfiguration: String,
+        ): List<ECPublicKey> {
             assertEquals("POST", exchange.requestMethod)
             requests += mapOf(
                 "authorization" to exchange.requestHeaders.getFirst("Authorization"),
                 "dpop" to exchange.requestHeaders.getFirst("DPoP"),
                 "client_attestation" to exchange.requestHeaders.getFirst("OAuth-Client-Attestation"),
             )
-            assertEquals("DPoP token-$configuration", exchange.requestHeaders.getFirst("Authorization"))
-            tokenBindings["token-$configuration"]?.let { bound ->
+            assertEquals("DPoP token-$tokenConfiguration", exchange.requestHeaders.getFirst("Authorization"))
+            tokenBindings["token-$tokenConfiguration"]?.let { bound ->
                 val requestPath = exchange.requestURI.rawPath
                 val requestUrl = when {
                     explicitPidPort && audience == pidIssuer -> "$PID_ORIGIN$requestPath"
                     explicitExtendedPort && audience == advertisedExtendedIssuer -> extendedIssuer + requestPath.removePrefix("/attest")
                     else -> "$origin$requestPath"
                 }
-                assertEquals("credential DPoP proof must use the token-bound key", bound, verifyDpop(exchange, requestUrl, "token-$configuration"))
-                assertEquals("the credential request repeats the grant's WIA", tokenWias["token-$configuration"], verifyClientAttestation(exchange, audience))
+                assertEquals("credential DPoP proof must use the token-bound key", bound, verifyDpop(exchange, requestUrl, "token-$tokenConfiguration"))
+                assertEquals("the credential request repeats the grant's WIA", tokenWias["token-$tokenConfiguration"], verifyClientAttestation(exchange, audience))
             }
-            val requestBody = exchange.requestBody.readBytes()
             credentialRequestSizes += requestBody.size
             val body = objectOf(requestBody)
             assertEquals(setOf("credential_configuration_id", "proofs"), body.keys)
@@ -532,6 +693,31 @@ class LiveCredentialIssuanceTest {
                 assertTrue("proof must be signed by the presented key", verified)
                 key
             }
+        }
+
+        private fun pidSdJwt(key: ECPublicKey): String {
+            val disclosures = listOf(
+                listOf("c2FsdC0xLWZvci1waWQ", "family_name", "Petrova"),
+                listOf("c2FsdC0yLWZvci1waWQ", "age_over_18", true),
+            ).map { url(json(it)) }
+            val digests = disclosures.map { url(MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.US_ASCII))) }
+            val header = json(mapOf(
+                "alg" to "ES256", "typ" to "dc+sd-jwt", "x5c" to listOf(Base64.getEncoder().encodeToString(pki.ds.encoded)),
+            ))
+            val payload = json(mapOf(
+                "iss" to pidIssuer, "vct" to LiveCredentialWire.PID_SD_JWT_VCT,
+                "iat" to pidValidFrom.epochSecond, "nbf" to pidValidFrom.epochSecond,
+                "exp" to pidValidUntil.epochSecond, "_sd_alg" to "sha-256", "_sd" to digests,
+                "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(key)),
+                "status" to mapOf("status_list" to mapOf("idx" to 200, "uri" to "https://status.example/pid-sd")),
+            ))
+            val input = "${url(header)}.${url(payload)}"
+            val sig = Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.dsKey.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                TestX509.derToP1363(sign())
+            }
+            return "$input.${url(sig)}~${disclosures.joinToString("~")}~"
         }
 
         private fun pidMdoc(issuer: MdocTestPki, key: ECPublicKey, index: Int) = MdocTestIssuer.issuerSigned(
@@ -731,6 +917,14 @@ class LiveCredentialIssuanceTest {
                     admitted += instances
                 }
             },
+            admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
+                PidBatchIssuance.admitIssuedBatch(
+                    pool, instances, pidRoots, keys::publicKey, now = clock.instant(),
+                    issuer = issuer, batchId = batchId, receiptDigest = receiptDigest,
+                ).also {
+                    admitted += instances
+                }
+            },
         )
         val gateway = LiveWalletHttpGateway(
             settings, services.transport, MemoryCatalogueCheckpoint(), clock = clock,
@@ -790,7 +984,7 @@ class LiveCredentialIssuanceTest {
         Services().use { services ->
             services.advertisedPidBatchSize = 2
             assertEquals(2, Wallet(services).gateway.issuePidBatch(12))
-            assertEquals(listOf("/pid/advertised/mobile-nonce"), services.pidNonceRequests)
+            assertEquals(listOf("/pid/advertised/mobile-nonce", "/pid/advertised/mobile-nonce"), services.pidNonceRequests)
         }
     }
 
@@ -806,13 +1000,20 @@ class LiveCredentialIssuanceTest {
             assertEquals(1, wallet.gateway.issuePidBatch(1))
 
             val batchUrl = "$PID_ORIGIN/openid4vci/$RUN/pid-batch-credential"
+            val activationBase = "$PID_ORIGIN/openid4vci/$RUN/pid-pair-activation"
             assertEquals(listOf(
                 "$PID_ORIGIN/.well-known/oauth-authorization-server", "$PID_ORIGIN/par", "$PID_ORIGIN/token",
-                "$PID_ORIGIN/.well-known/openid-credential-issuer", "$PID_ORIGIN/advertised/mobile-nonce", batchUrl,
+                "$PID_ORIGIN/.well-known/openid-credential-issuer",
+                "$PID_ORIGIN/advertised/mobile-nonce", batchUrl,
+                "$PID_ORIGIN/advertised/mobile-nonce", batchUrl,
+                "$activationBase/batch-1", activationBase,
             ), services.outgoingPidUrls)
-            val dpop = requireNotNull(services.requests.single()["dpop"])
-            val claims = objectOf(Base64.getUrlDecoder().decode(dpop.split('.')[1]))
-            assertEquals(batchUrl, claims["htu"])
+            assertEquals(2, services.requests.size)
+            for (req in services.requests) {
+                val dpop = requireNotNull(req["dpop"])
+                val claims = objectOf(Base64.getUrlDecoder().decode(dpop.split('.')[1]))
+                assertEquals(batchUrl, claims["htu"])
+            }
         }
     }
 
@@ -820,7 +1021,7 @@ class LiveCredentialIssuanceTest {
     fun pidDiscoveryRejectsExplicitNullBatchMetadataBeforeGeneratingKeys() = runBlocking {
         Services().use { services ->
             val wallet = Wallet(services)
-            services.pidDiscoveryOverride = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_issuance":null}"""
+            services.pidDiscoveryOverride = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_endpoint":"${services.pidIssuer}/openid4vci/$RUN/pid-batch-credential","batch_credential_issuance":null}"""
             val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
             assertEquals(LiveIssue.MALFORMED_RESPONSE, refusal.issue)
             assertTrue(services.pidNonceRequests.isEmpty())
@@ -836,7 +1037,7 @@ class LiveCredentialIssuanceTest {
     fun pidDiscoveryRejectsNonAsciiHexDigitsInJsonUnicodeEscapes() = runBlocking {
         Services().use { services ->
             val wallet = Wallet(services)
-            val metadata = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","description":"ESCAPE"}"""
+            val metadata = """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_endpoint":"${services.pidIssuer}/openid4vci/$RUN/pid-batch-credential","description":"ESCAPE"}"""
             for (invalidDigit in listOf('٤', 'Ｆ')) {
                 services.pidDiscoveryOverride = metadata.replace("ESCAPE", "\\u00${invalidDigit}1")
                 val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as LiveRefusal
@@ -961,18 +1162,21 @@ class LiveCredentialIssuanceTest {
             wallet.gateway.beginPid(PidScenario.STANDARD)
 
             assertEquals(PID_BATCH, wallet.admitted.size)
-            assertEquals(listOf(PID_BATCH), wallet.authorization.attestedKeyCounts)
+            assertEquals(listOf(PID_BATCH, 1), wallet.authorization.attestedKeyCounts)
             assertEquals(wallet.admitted.size, wallet.admitted.map { it.keyAlias }.toSet().size)
-            assertEquals(wallet.admitted.map { it.keyAlias }.toSet(), wallet.keys.keys.keys)
+            assertTrue(wallet.keys.keys.keys.containsAll(wallet.admitted.map { it.keyAlias }))
+            assertEquals(PID_BATCH + 1, wallet.keys.keys.size)
             assertEquals((100..109).toList(), wallet.admitted.map { it.statusIndex })
             assertTrue(wallet.keys.destroyed.isEmpty())
             assertTrue(services.proofNonces.all { it == "pid-nonce" })
-            assertEquals("wia.header.signature", services.requests.single()["client_attestation"])
+            assertEquals(2, services.requests.size)
+            assertTrue(services.requests.all { it["client_attestation"] == "wia.header.signature" })
             val pid = wallet.gateway.snapshot().credentials.single()
             assertEquals(CredentialKind.PID, pid.kind)
             assertEquals(services.pidIssuer, pid.issuer)
             assertEquals(10, pid.batchCount)
             assertEquals(10, pid.remainingCount)
+            assertNotNull("verified pair-activation receipt digest must be persisted", pid.receiptDigest)
         }
     }
 
@@ -1073,7 +1277,8 @@ class LiveCredentialIssuanceTest {
             // because the best-effort display summary could not be written.
             assertEquals(PID_BATCH, wallet.admitted.size)
             assertTrue(wallet.keys.destroyed.isEmpty())
-            assertEquals(wallet.admitted.map { it.keyAlias }.toSet(), wallet.keys.keys.keys)
+            assertTrue(wallet.keys.keys.keys.containsAll(wallet.admitted.map { it.keyAlias }))
+            assertEquals(PID_BATCH + 1, wallet.keys.keys.size)
         }
     }
 
@@ -1214,13 +1419,14 @@ class LiveCredentialIssuanceTest {
             val wallet = Wallet(services)
             wallet.authorization.keyAttestationPadding = services.keyAttestationPadding
             assertEquals(10, wallet.gateway.issuePidBatch(10))
-            assertTrue(services.credentialRequestSizes.single() in 65_537..131_072)
+            assertTrue(services.credentialRequestSizes.first() in 65_537..131_072)
+            val postedCountAfterFirstBatch = services.credentialRequestSizes.size
 
             val oversized = Wallet(services)
             oversized.authorization.keyAttestationPadding = "x".repeat(12_000)
             // The attestation alone expands past the cap across ten base64url-encoded JWT headers.
             assertTrue(runCatching { oversized.gateway.issuePidBatch(10) }.exceptionOrNull() is IllegalArgumentException)
-            assertEquals(1, services.credentialRequestSizes.size)
+            assertEquals(postedCountAfterFirstBatch, services.credentialRequestSizes.size)
             assertEquals(10, oversized.keys.destroyed.size)
             assertTrue(oversized.admitted.isEmpty())
         }
@@ -1342,16 +1548,16 @@ class LiveCredentialIssuanceTest {
             assertEquals(CredentialKind.MDL, mdl.kind)
             assertEquals(CredentialKind.EHIC, ehic.kind)
             assertEquals(setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC), wallet.gateway.snapshot().credentials.map { it.kind }.toSet())
-            assertEquals(3, services.requests.size)
+            assertEquals(4, services.requests.size)
             assertTrue(services.requests.all { it["client_attestation"]?.startsWith("eyJhbGciOiJFUzI1NiJ9.") == true })
             assertTrue(services.popAudiences.containsAll(listOf(services.pidIssuer, services.extendedIssuer)))
-            assertEquals(listOf("wallet-instance", "wallet-instance", "wallet-instance", "key", "key", "key"), services.providerCalls)
+            assertEquals(listOf("wallet-instance", "wallet-instance", "wallet-instance", "key", "key", "key", "key"), services.providerCalls)
             // The credential store only creates one transport key in addition to the fresh holders.
             assertTrue(LiveWalletCredentialAuthorization.DPOP_ALIAS in wallet.keys.keys)
-            assertEquals(PID_BATCH + 2 + 1, wallet.keys.keys.size)
-            assertEquals(listOf(PID_BATCH, 1, 1), services.attestedHolders.map { it.size })
+            assertEquals(PID_BATCH + 1 + 2 + 1, wallet.keys.keys.size)
+            assertEquals(listOf(PID_BATCH, 1, 1, 1), services.attestedHolders.map { it.size })
             val allHolders = services.attestedHolders.flatten()
-            assertEquals(PID_BATCH + 2, allHolders.toSet().size)
+            assertEquals(PID_BATCH + 1 + 2, allHolders.toSet().size)
             assertEquals(wallet.keys.keys.filterKeys { it != LiveWalletCredentialAuthorization.DPOP_ALIAS }.values.map { it.public }.toSet(),
                 allHolders.toSet())
         }
@@ -2238,7 +2444,7 @@ class LiveCredentialIssuanceTest {
                     "expected /.well-known/openid-credential-issuer$prefix in ${services.discoveryPaths}",
                     "/.well-known/openid-credential-issuer$prefix" in services.discoveryPaths,
                 )
-                assertEquals(listOf(services.pidIssuer, services.pidIssuer), services.proofAudiences)
+                assertEquals(listOf(services.pidIssuer, services.pidIssuer, services.pidIssuer), services.proofAudiences)
             }
         }
     }
@@ -2256,7 +2462,7 @@ class LiveCredentialIssuanceTest {
                 "null",
             )) {
                 services.pidDiscoveryOverride =
-                    """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_issuance":$badBatch}"""
+                    """{"credential_issuer":"${services.pidIssuer}","mobile_nonce_endpoint":"${services.pidIssuer}/advertised/mobile-nonce","batch_credential_endpoint":"${services.pidIssuer}/openid4vci/$RUN/pid-batch-credential","batch_credential_issuance":$badBatch}"""
                 val refusal = runCatching { wallet.gateway.issuePidBatch(2) }.exceptionOrNull() as? LiveRefusal
                 assertEquals("expected MALFORMED_RESPONSE for $badBatch", LiveIssue.MALFORMED_RESPONSE, refusal?.issue)
             }
@@ -2267,7 +2473,7 @@ class LiveCredentialIssuanceTest {
             services.pidDiscoveryOverride = null
             services.advertisedPidBatchSize = null
             assertEquals(1, wallet.gateway.issuePidBatch(PID_BATCH))
-            assertEquals(1, services.proofNonces.size)
+            assertEquals(2, services.proofNonces.size) // 1 mdoc + 1 companion SD-JWT
             assertEquals(1, wallet.pool.availableCountAt(NOW))
         }
     }
@@ -2377,7 +2583,8 @@ class LiveCredentialIssuanceTest {
             assertEquals(listOf("tenant=bg", "tenant=bg", "tenant=bg"), services.receivedQueries["par"])
             assertEquals(3, services.receivedQueries["authorize"]?.count { it?.startsWith("tenant=bg&client_id=") == true })
             assertEquals(listOf("tenant=bg", "tenant=bg", "tenant=bg"), services.receivedQueries["token"])
-            assertEquals(listOf("tenant=bg"), services.receivedQueries["pid-nonce"])
+            assertEquals(listOf("tenant=bg", "tenant=bg"), services.receivedQueries["pid-nonce"])
+            assertEquals(listOf("tenant=bg", "tenant=bg"), services.receivedQueries["pid-batch"])
             assertEquals(listOf("tenant=bg", "tenant=bg"), services.receivedQueries["extended-nonce"])
             assertEquals(listOf("tenant=bg"), services.receivedQueries["mdl-credential"])
             assertEquals(listOf("tenant=bg"), services.receivedQueries["ehic-credential"])
@@ -2449,6 +2656,376 @@ class LiveCredentialIssuanceTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun pidIssuanceRefusesMdocOnlyAndInvalidPairActivationReceiptsWithoutAdmittingToPool() = runBlocking {
+        // Finding 1: mdoc-only (companion SD-JWT rejected), missing activation challenge, wrong
+        // ordered_pair_digest, omitted receipt, tampered receipt signature, high-S receipt signature,
+        // and wrong ordered_proof_digests must all fail closed and leave pool empty with all keys destroyed.
+        val failureModes: List<Pair<String, (Services) -> Unit>> = listOf(
+            "companion_sd_jwt_failed" to { it.failCompanionSdJwt = true },
+            "activation_challenge_failed" to { it.failPairActivationChallenge = true },
+            "wrong_ordered_pair_digest" to { it.tamperActivationChallengeDigest = true },
+            "missing_activation_receipt" to { it.omitActivationReceipt = true },
+            "forged_receipt_signature" to { it.tamperActivationReceiptSignature = true },
+            "high_s_receipt_signature" to { it.tamperActivationReceiptHighS = true },
+            "wrong_ordered_proof_digests" to { it.tamperActivationReceiptProofDigests = true },
+        )
+        for ((label, configure) in failureModes) {
+            Services().use { services ->
+                configure(services)
+                val wallet = Wallet(services)
+                val refusal = runCatching { wallet.gateway.beginPid(PidScenario.STANDARD) }.exceptionOrNull()
+                assertTrue("$label must throw LiveRefusal, got $refusal", refusal is LiveRefusal)
+                assertEquals("$label must not admit any PID instances", 0, wallet.pool.availableCountAt(NOW))
+                assertTrue("$label must leave snapshot empty", wallet.gateway.snapshot().credentials.isEmpty())
+                assertTrue("$label must destroy all generated keys", wallet.keys.keys.isEmpty())
+                assertEquals("$label must destroy mdoc + companion keys", PID_BATCH + 1, wallet.keys.destroyed.size)
+            }
+        }
+    }
+
+    @Test
+    fun pidBatchUsesDiscoveredBatchEndpointWithQueryWhileDpopHtuOmitsQueryAndFailsClosedWhenMissing() = runBlocking {
+        // Finding 6: custom same-origin path + routing query on batch_credential_endpoint.
+        Services(explicitPidPort = true, endpointQuery = "?tenant=bg").use { services ->
+            services.pidBatchEndpoint = "${services.pidIssuer}/custom/pid-batch?tenant=bg"
+            val wallet = Wallet(services, productionAuthorizer = true)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+            wallet.gateway.completeCredentialAuthorization(callback)
+            assertEquals(2, wallet.gateway.issuePidBatch(2))
+            assertTrue(services.outgoingPidUrls.contains("$PID_ORIGIN/custom/pid-batch?tenant=bg"))
+            assertEquals(listOf("tenant=bg", "tenant=bg"), services.receivedQueries["pid-batch"])
+            for (req in services.requests) {
+                val claims = objectOf(Base64.getUrlDecoder().decode(requireNotNull(req["dpop"]).split('.')[1]))
+                assertEquals("$PID_ORIGIN/custom/pid-batch", claims["htu"])
+            }
+        }
+
+        // Missing or cross-origin/insecure batch_credential_endpoint fails closed before generating keys.
+        Services().use { services ->
+            services.advertiseBatchEndpoint = false
+            val wallet = Wallet(services)
+            val missing = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as? LiveRefusal
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, missing?.issue)
+            assertTrue(wallet.keys.keys.isEmpty())
+            assertTrue(services.pidNonceRequests.isEmpty())
+
+            services.advertiseBatchEndpoint = true
+            for (badEndpoint in listOf(
+                "https://foreign.example/custom/pid-batch",
+                services.pidIssuer.replace("https:", "http:") + "/custom/pid-batch",
+                "${services.pidIssuer}/custom/pid-batch#frag",
+            )) {
+                services.pidBatchEndpoint = badEndpoint
+                val refusal = runCatching { wallet.gateway.issuePidBatch(1) }.exceptionOrNull() as? LiveRefusal
+                assertEquals(LiveIssue.REQUEST_REFUSED, refusal?.issue)
+            }
+            assertTrue(wallet.keys.keys.isEmpty())
+        }
+    }
+
+    @Test
+    fun ehicRejectsNoncriticalTlsServerAuthEkuAndRootPathLenZeroViolation() {
+        val deviceKey = TestX509.p256().public as ECPublicKey
+        val issuer = "https://attest.bg-open-wallet.test"
+        val validFrom = NOW.minusSeconds(60)
+        val validUntil = NOW.plusSeconds(86_400)
+
+        fun signEhic(leaf: X509Certificate, leafKey: java.security.PrivateKey, intermediates: List<X509Certificate> = emptyList()): String {
+            val disclosure = url(json(listOf("salt-1", "issuing_country", "BG")))
+            val digest = url(MessageDigest.getInstance("SHA-256").digest(disclosure.toByteArray(Charsets.US_ASCII)))
+            val chainB64 = (listOf(leaf) + intermediates).map { Base64.getEncoder().encodeToString(it.encoded) }
+            val header = json(mapOf("alg" to "ES256", "typ" to "dc+sd-jwt", "x5c" to chainB64))
+            val payload = json(mapOf(
+                "iss" to issuer, "vct" to EHIC, "_sd_alg" to "sha-256", "_sd" to listOf(digest),
+                "iat" to validFrom.epochSecond, "exp" to validUntil.epochSecond,
+                "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(deviceKey)),
+                "status" to mapOf("status_list" to mapOf("idx" to 1, "uri" to EHIC_STATUS)),
+            ))
+            val input = "${url(header)}.${url(payload)}"
+            val sig = TestX509.derToP1363(Signature.getInstance("SHA256withECDSA").run {
+                initSign(leafKey)
+                update(input.toByteArray(Charsets.US_ASCII))
+                sign()
+            })
+            return "$input.${url(sig)}~$disclosure~"
+        }
+
+        // Finding 3: Leaf with noncritical id-kp-serverAuth (1.3.6.1.5.5.7.3.1) EKU MUST be rejected.
+        val rootKey = TestX509.p256()
+        val rootName = TestX509.name("EHIC EKU Test Root")
+        val root = TestX509.issue(rootName, rootName, rootKey.public, rootKey.private, 1, validFrom, validUntil, ca = true)
+        val leafKey = TestX509.p256()
+        val tlsServerAuthLeaf = TestX509.issue(
+            TestX509.name("TLS Server Leaf"), rootName, leafKey.public, rootKey.private, 2, validFrom, validUntil,
+            ca = false, ekus = listOf("1.3.6.1.5.5.7.3.1"), sanDnsNames = listOf("attest.bg-open-wallet.test"),
+        )
+        val tlsRefusal = runCatching {
+            HolderSdJwtVerifier.verify(signEhic(tlsServerAuthLeaf, leafKey.private), EHIC, issuer, deviceKey, listOf(root), NOW)
+        }.exceptionOrNull() as? LiveRefusal
+        assertEquals(LiveIssue.REQUEST_REFUSED, tlsRefusal?.issue)
+
+        // Control: Leaf with document-signer EKU (1.0.18013.5.1.2) or absent EKU succeeds.
+        for (ekus in listOf(null, listOf(MdocIssuerSignedVerifier.DS_EKU_OID), listOf("2.5.29.37.0"))) {
+            val goodLeaf = TestX509.issue(
+                TestX509.name("Good EHIC Leaf"), rootName, leafKey.public, rootKey.private, 3, validFrom, validUntil,
+                ca = false, ekus = ekus, sanDnsNames = listOf("attest.bg-open-wallet.test"),
+            )
+            assertEquals(
+                setOf("issuing_country"),
+                HolderSdJwtVerifier.verify(signEhic(goodLeaf, leafKey.private), EHIC, issuer, deviceKey, listOf(root), NOW).claims,
+            )
+        }
+
+        // Finding 4: Configured root with pathLenConstraint=0 MUST reject a chain containing 1 intermediate CA.
+        val rootPathLen0 = TestX509.issue(
+            rootName, rootName, rootKey.public, rootKey.private, 10, validFrom, validUntil, ca = true, pathLen = 0,
+        )
+        val rootPathLen1 = TestX509.issue(
+            rootName, rootName, rootKey.public, rootKey.private, 11, validFrom, validUntil, ca = true, pathLen = 1,
+        )
+        val intKey = TestX509.p256()
+        val intName = TestX509.name("EHIC Intermediate CA")
+        val intermediate = TestX509.issue(
+            intName, rootName, intKey.public, rootKey.private, 12, validFrom, validUntil, ca = true, pathLen = 0,
+        )
+        val chainedLeaf = TestX509.issue(
+            TestX509.name("Chained EHIC Leaf"), intName, leafKey.public, intKey.private, 13, validFrom, validUntil,
+            ca = false, ekus = null, sanDnsNames = listOf("attest.bg-open-wallet.test"),
+        )
+        val chainedSdJwt = signEhic(chainedLeaf, leafKey.private, listOf(intermediate))
+        val pathLenRefusal = runCatching {
+            HolderSdJwtVerifier.verify(chainedSdJwt, EHIC, issuer, deviceKey, listOf(rootPathLen0), NOW)
+        }.exceptionOrNull() as? LiveRefusal
+        assertEquals(LiveIssue.REQUEST_REFUSED, pathLenRefusal?.issue)
+        assertEquals(
+            setOf("issuing_country"),
+            HolderSdJwtVerifier.verify(chainedSdJwt, EHIC, issuer, deviceKey, listOf(rootPathLen1), NOW).claims,
+        )
+    }
+
+    @Test
+    fun renewedPidPrefersNewerDurablePoolMetadataOverStaleSummaryAfterRestart() = runBlocking {
+        // Finding 10: Batch 1 summary persisted (expires T+3600), Batch 2 admitted (expires T+86400)
+        // while summary write fails, all instances consumed, clock advances past Batch 1 expiry (T+7200),
+        // process restarts -> UI reports EXHAUSTED (not EXPIRED).
+        Services().use { services ->
+            services.pidValidFrom = NOW.minusSeconds(60)
+            services.pidValidUntil = NOW.plusSeconds(3_600)
+            val wallet = Wallet(services)
+            assertEquals(1, wallet.gateway.issuePidBatch(1))
+            assertNotNull("batch 1 summary must be persisted", wallet.sealed)
+            wallet.pool.consumeNextForPresentation(NOW).close()
+
+            // Renew with Batch 2 (longer expiry), but summary write fails while pool persists durably.
+            wallet.clock.current = NOW.plusSeconds(1_800)
+            services.pidValidFrom = NOW.plusSeconds(1_740)
+            services.pidValidUntil = NOW.plusSeconds(86_400)
+            wallet.failingSummaryStorage = true
+            assertEquals(1, wallet.gateway.issuePidBatch(1))
+            wallet.pool.consumeNextForPresentation(wallet.clock.instant()).close()
+            assertEquals(0, wallet.pool.availableCountAt(wallet.clock.instant()))
+
+            // Advance past Batch 1's expiry (T+3600) while still before Batch 2's expiry (T+86400).
+            val afterBatch1Expiry = NOW.plusSeconds(7_200)
+            wallet.clock.current = afterBatch1Expiry
+
+            // Simulate full process restart: reopen pool and vault from encrypted storage.
+            val reopenedPool = PidBatchPool(
+                lowWaterMark = 0,
+                store = EncryptedPidBatchPoolStore(
+                    EncryptedWalletStorage({ wallet.poolSealed?.copyOf() }, { wallet.poolSealed = it.copyOf() }, wallet.cipher),
+                ),
+            )
+            val reopenedVault = EncryptedLiveCredentialVault(
+                EncryptedWalletStorage({ wallet.sealed?.copyOf() }, { wallet.sealed = it.copyOf() }, wallet.cipher),
+                admitPid = { 0 },
+                pidRemaining = { at -> reopenedPool.availableCountAt(at) },
+                pidRoots = { listOf(services.pki.iaca) },
+                eaaRoots = { listOf(services.pki.iaca) },
+                pidValidUntil = { reopenedPool.latestValidUntil },
+                pidIssuerFallback = { "" },
+                clock = FixedClock(afterBatch1Expiry),
+                pidLastMetadata = { reopenedPool.lastAdmittedMetadata },
+            )
+            val restartedPid = reopenedVault.credentials().single()
+            assertEquals(CredentialKind.PID, restartedPid.kind)
+            assertEquals(0, restartedPid.remainingCount)
+            assertEquals(2, restartedPid.batchCount)
+            assertEquals(NOW.plusSeconds(86_400).epochSecond, restartedPid.validUntil)
+            assertEquals(
+                "must report EXHAUSTED from newer durable pool metadata, not EXPIRED from stale summary",
+                CredentialCardStatus.EXHAUSTED,
+                credentialCardStatus(restartedPid, afterBatch1Expiry.epochSecond),
+            )
+        }
+    }
+
+    @Test
+    fun mdocVerifierRejectsBareMsoMapMissingSignedAndMismatchedSigned() {
+        // Finding 11: enforce Tag-24 wrapped MSO and validityInfo.signed == validFrom.
+        val pki = MdocTestPki.create(NOW, dsEku = true, name = "MSO Strict IACA")
+        val deviceKey = TestX509.p256().public as ECPublicKey
+        val itemInner = CborEncoding.map(
+            CborEncoding.text("digestID") to CborEncoding.integer(0L),
+            CborEncoding.text("random") to CborEncoding.bytes(ByteArray(16) { (it + 1).toByte() }),
+            CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_18"),
+            CborEncoding.text("elementValue") to MdocTestIssuer.TRUE,
+        )
+        val itemTag24 = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(itemInner)
+        val itemDigest = MessageDigest.getInstance("SHA-256").digest(itemTag24)
+        val deviceCoseKey = CborEncoding.map(
+            CborEncoding.integer(1L) to CborEncoding.integer(2L),
+            CborEncoding.integer(-1L) to CborEncoding.integer(1L),
+            CborEncoding.integer(-2L) to CborEncoding.bytes(LiveCredentialProofs.fixed32(deviceKey.w.affineX)),
+            CborEncoding.integer(-3L) to CborEncoding.bytes(LiveCredentialProofs.fixed32(deviceKey.w.affineY)),
+        )
+        fun tdate(instant: Instant) = byteArrayOf(0xC0.toByte()) + CborEncoding.text(instant.toString())
+        fun buildIssuerSigned(msoBytes: ByteArray, wrapTag24: Boolean): ByteArray {
+            val payload = if (wrapTag24) byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(msoBytes) else msoBytes
+            val protectedHeader = CborEncoding.map(CborEncoding.integer(1L) to CborEncoding.integer(-7L))
+            val sigStruct = CborEncoding.array(
+                CborEncoding.text("Signature1"),
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.bytes(ByteArray(0)),
+                CborEncoding.bytes(payload),
+            )
+            val sig = TestX509.derToP1363(Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.dsKey.private)
+                update(sigStruct)
+                sign()
+            })
+            val issuerAuth = CborEncoding.array(
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.map(CborEncoding.integer(33L) to CborEncoding.bytes(pki.ds.encoded)),
+                CborEncoding.bytes(payload),
+                CborEncoding.bytes(sig),
+            )
+            return CborEncoding.map(
+                CborEncoding.text("nameSpaces") to CborEncoding.map(
+                    CborEncoding.text(MdocIssuerSignedVerifier.PID_DOC_TYPE) to CborEncoding.array(itemTag24),
+                ),
+                CborEncoding.text("issuerAuth") to issuerAuth,
+            )
+        }
+        fun msoWithValidity(validityMap: ByteArray) = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("docType") to CborEncoding.text(MdocIssuerSignedVerifier.PID_DOC_TYPE),
+            CborEncoding.text("valueDigests") to CborEncoding.map(
+                CborEncoding.text(MdocIssuerSignedVerifier.PID_DOC_TYPE) to CborEncoding.map(
+                    CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest),
+                ),
+            ),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to deviceCoseKey),
+            CborEncoding.text("validityInfo") to validityMap,
+        )
+
+        val validFrom = NOW.minusSeconds(60)
+        val validUntil = NOW.plusSeconds(3_600)
+        val validMso = msoWithValidity(
+            CborEncoding.map(
+                CborEncoding.text("signed") to tdate(validFrom),
+                CborEncoding.text("validFrom") to tdate(validFrom),
+                CborEncoding.text("validUntil") to tdate(validUntil),
+            ),
+        )
+        // Control: Tag-24 wrapped MSO with signed == validFrom succeeds.
+        assertEquals(
+            MdocIssuerSignedVerifier.PID_DOC_TYPE,
+            MdocIssuerSignedVerifier.verify(
+                buildIssuerSigned(validMso, wrapTag24 = true), listOf(pki.iaca), deviceKey,
+                setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), NOW,
+            ).docType,
+        )
+        // Bare MSO map (no Tag 24) MUST be rejected.
+        assertThrows(IllegalArgumentException::class.java) {
+            MdocIssuerSignedVerifier.verify(
+                buildIssuerSigned(validMso, wrapTag24 = false), listOf(pki.iaca), deviceKey,
+                setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), NOW,
+            )
+        }
+        // Missing validityInfo.signed MUST be rejected.
+        val missingSignedMso = msoWithValidity(
+            CborEncoding.map(
+                CborEncoding.text("validFrom") to tdate(validFrom),
+                CborEncoding.text("validUntil") to tdate(validUntil),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            MdocIssuerSignedVerifier.verify(
+                buildIssuerSigned(missingSignedMso, wrapTag24 = true), listOf(pki.iaca), deviceKey,
+                setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), NOW,
+            )
+        }
+        // validityInfo.signed != validFrom MUST be rejected.
+        val mismatchedSignedMso = msoWithValidity(
+            CborEncoding.map(
+                CborEncoding.text("signed") to tdate(validFrom.plusSeconds(10)),
+                CborEncoding.text("validFrom") to tdate(validFrom),
+                CborEncoding.text("validUntil") to tdate(validUntil),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            MdocIssuerSignedVerifier.verify(
+                buildIssuerSigned(mismatchedSignedMso, wrapTag24 = true), listOf(pki.iaca), deviceKey,
+                setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), NOW,
+            )
+        }
+    }
+
+    @Test
+    fun ehicRejectsNestedSdAlgDirectlyAndInsideDisclosures() {
+        // Finding 16 (RFC 9901 §4.1.1): _sd_alg is prohibited inside any nested object.
+        val pki = MdocTestPki.create(NOW, dsEku = false, sanDnsNames = listOf("attest.bg-open-wallet.test"))
+        val deviceKey = TestX509.p256().public as ECPublicKey
+        val issuer = "https://attest.bg-open-wallet.test"
+        fun signCustom(payload: Map<String, Any>, disclosures: List<String>): String {
+            val header = json(mapOf("alg" to "ES256", "typ" to "dc+sd-jwt", "x5c" to listOf(Base64.getEncoder().encodeToString(pki.ds.encoded))))
+            val input = "${url(header)}.${url(json(payload))}"
+            val sig = TestX509.derToP1363(Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.dsKey.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                sign()
+            })
+            return if (disclosures.isEmpty()) "$input.${url(sig)}~" else "$input.${url(sig)}~${disclosures.joinToString("~")}~"
+        }
+
+        // Case A: Direct nested object containing _sd_alg.
+        val directNested = signCustom(
+            mapOf(
+                "iss" to issuer, "vct" to EHIC, "_sd_alg" to "sha-256",
+                "iat" to NOW.minusSeconds(60).epochSecond, "exp" to NOW.plusSeconds(3_600).epochSecond,
+                "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(deviceKey)),
+                "status" to mapOf("status_list" to mapOf("idx" to 1, "uri" to EHIC_STATUS)),
+                "institution" to mapOf("_sd_alg" to "sha-256", "name" to "NHIF"),
+            ),
+            emptyList(),
+        )
+        assertEquals(
+            LiveIssue.REQUEST_REFUSED,
+            (runCatching { HolderSdJwtVerifier.verify(directNested, EHIC, issuer, deviceKey, listOf(pki.iaca), NOW) }.exceptionOrNull() as? LiveRefusal)?.issue,
+        )
+
+        // Case B: Nested object introduced via a disclosure containing _sd_alg.
+        val nestedDisclosure = url(json(listOf("salt-nested-1", "institution", mapOf("_sd_alg" to "sha-256", "name" to "NHIF"))))
+        val nestedDigest = url(MessageDigest.getInstance("SHA-256").digest(nestedDisclosure.toByteArray(Charsets.US_ASCII)))
+        val disclosedNested = signCustom(
+            mapOf(
+                "iss" to issuer, "vct" to EHIC, "_sd_alg" to "sha-256", "_sd" to listOf(nestedDigest),
+                "iat" to NOW.minusSeconds(60).epochSecond, "exp" to NOW.plusSeconds(3_600).epochSecond,
+                "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(deviceKey)),
+                "status" to mapOf("status_list" to mapOf("idx" to 1, "uri" to EHIC_STATUS)),
+            ),
+            listOf(nestedDisclosure),
+        )
+        assertEquals(
+            LiveIssue.REQUEST_REFUSED,
+            (runCatching { HolderSdJwtVerifier.verify(disclosedNested, EHIC, issuer, deviceKey, listOf(pki.iaca), NOW) }.exceptionOrNull() as? LiveRefusal)?.issue,
+        )
     }
 
     private companion object {

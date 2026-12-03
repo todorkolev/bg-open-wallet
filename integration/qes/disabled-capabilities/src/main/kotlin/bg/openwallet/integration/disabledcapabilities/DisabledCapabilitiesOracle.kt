@@ -153,6 +153,10 @@ private class CommentLexer(
                     i = lexSwiftRaw(i, run - i)
                     continue
                 }
+                if (run < n && s[run] == '/') {
+                    i = lexSwiftRegex(i, run - i)
+                    continue
+                }
             }
             if (c == '"') {
                 i = lexDoubleQuoted(i, 1)
@@ -312,6 +316,24 @@ private class CommentLexer(
                 out.append(interpolation)
                 i = lexCode(i + interpolation.length, closer = ')')
                 continue
+            }
+            literal(s[i])
+            i++
+        }
+        return i
+    }
+
+    /** A Swift extended regex literal `#/.../#` or `##/.../##` (single-line or multi-line). */
+    private fun lexSwiftRegex(start: Int, hashes: Int): Int {
+        val delimiter = "#".repeat(hashes)
+        val opener = "$delimiter/"
+        val terminator = "/$delimiter"
+        out.append(opener)
+        var i = start + opener.length
+        while (i < n) {
+            if (at(i, terminator)) {
+                out.append(terminator)
+                return i + terminator.length
             }
             literal(s[i])
             i++
@@ -1484,7 +1506,7 @@ internal object DisabledCapabilitiesOracle {
     }
 
     private fun hasUnreviewedTaskDiscovery(relative: String, stripped: String, masked: String): Boolean {
-        val mentions = qtspTaskDiscovery.findAll(stripped).toList()
+        val mentions = qtspTaskDiscovery.findAll(masked).toList()
         if (mentions.isEmpty()) return false
         if (relative != "infra/key-management/build.gradle.kts" || mentions.size != 1) return true
         val declaration = opsKeysTaskDiscoveryStart.findAll(masked).singleOrNull() ?: return true
@@ -1510,7 +1532,7 @@ internal object DisabledCapabilitiesOracle {
         val stripped = code(raw, language)
         val masked = code(raw, language, maskStrings = true)
         val calls = mutableListOf<String>()
-        if (qtspGradleReflection.containsMatchIn(stripped.replace("`", "")) ||
+        if (qtspGradleReflection.containsMatchIn(masked.replace("`", "")) ||
             hasUnreviewedTaskDiscovery(relative, stripped, masked)
         ) calls += "project-enumeration-or-reflection"
         // The out-of-scope demo init script performs one computed lookup over a fixed list.
@@ -1794,27 +1816,120 @@ internal object DisabledCapabilitiesOracle {
         }
     }
 
-    fun declarationInventory(sources: Map<String, String>, language: String): List<String> {
-        val pattern = when (language) {
-            // A generic parameter list and an extension receiver may precede a
-            // Kotlin function name; either language may backtick the name.
-            "kotlin" -> Regex(
-                "\\b(enum\\s+class|data\\s+class|value\\s+class|sealed\\s+class|inner\\s+class|annotation\\s+class|" +
-                    "data\\s+object|sealed\\s+interface|fun\\s+interface|class|object|interface|typealias|fun)\\s+" +
-                    "(?:<[^>\\n]*>\\s*)?(?:[A-Za-z_][A-Za-z0-9_<>?,. ]*\\.)?(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
-            )
-            "swift" -> Regex(
-                "\\b(enum|struct|class|actor|protocol|func|typealias)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
-            )
-            else -> throw ProofFailure("unknown declaration language: $language")
+    private val kotlinDeclarationKeyword = Regex(
+        "\\b(enum\\s+class|data\\s+class|value\\s+class|sealed\\s+class|inner\\s+class|annotation\\s+class|" +
+            "data\\s+object|sealed\\s+interface|fun\\s+interface|class|object|interface|typealias|fun|val|var)\\b",
+    )
+
+    private val swiftDeclarationPattern = Regex(
+        "\\b(class\\s+func|static\\s+func|enum|struct|class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|" +
+            "actor|protocol|func|typealias)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
+    )
+
+    private fun skipBalanced(text: String, start: Int, open: Char, close: Char): Int? {
+        if (start >= text.length || text[start] != open) return null
+        var depth = 0
+        var i = start
+        while (i < text.length) {
+            when (text[i]) {
+                open -> depth++
+                close -> {
+                    depth--
+                    if (depth == 0) return i + 1
+                }
+            }
+            i++
         }
-        val sourceLanguage = if (language == "swift") SourceLanguage.SWIFT else SourceLanguage.KOTLIN
-        return sources.flatMap { (path, source) ->
-            pattern.findAll(code(source, sourceLanguage, maskStrings = true)).map { match ->
+        return null
+    }
+
+    private fun skipWhitespace(text: String, start: Int): Int {
+        var i = start
+        while (i < text.length && text[i].isWhitespace()) i++
+        return i
+    }
+
+    private fun readKotlinIdentifier(text: String, start: Int): Pair<String, Int>? {
+        if (start >= text.length) return null
+        if (text[start] == '`') {
+            val end = text.indexOf('`', start + 1)
+            val nl = text.indexOf('\n', start + 1)
+            if (end == -1 || (nl != -1 && nl < end) || end == start + 1) return null
+            return text.substring(start + 1, end) to (end + 1)
+        }
+        val first = text[start]
+        if (!first.isLetter() && first != '_') return null
+        var i = start + 1
+        while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+        return text.substring(start, i) to i
+    }
+
+    private fun extractKotlinDeclarations(path: String, masked: String): List<String> {
+        val results = mutableListOf<String>()
+        for (match in kotlinDeclarationKeyword.findAll(masked)) {
+            val start = match.range.first
+            if (start >= 2 && masked[start - 1] == ':' && masked[start - 2] == ':') continue
+            if (start >= 1 && masked[start - 1] == '.') continue
+            val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
+            var i = skipWhitespace(masked, match.range.last + 1)
+            if (kind in setOf("fun", "val", "var") && i < masked.length && masked[i] == '<') {
+                i = skipBalanced(masked, i, '<', '>') ?: continue
+                i = skipWhitespace(masked, i)
+            }
+            var name: String? = null
+            if (kind in setOf("fun", "val", "var")) {
+                while (i < masked.length) {
+                    if (masked[i] == '(') {
+                        val afterParen = skipBalanced(masked, i, '(', ')') ?: break
+                        var next = skipWhitespace(masked, afterParen)
+                        while (next < masked.length && masked[next] == '?') {
+                            next = skipWhitespace(masked, next + 1)
+                        }
+                        if (next < masked.length && masked[next] == '.') {
+                            i = skipWhitespace(masked, next + 1)
+                            continue
+                        }
+                        break
+                    } else {
+                        val ident = readKotlinIdentifier(masked, i) ?: break
+                        i = skipWhitespace(masked, ident.second)
+                        if (i < masked.length && masked[i] == '<') {
+                            val afterGeneric = skipBalanced(masked, i, '<', '>') ?: break
+                            i = skipWhitespace(masked, afterGeneric)
+                        }
+                        while (i < masked.length && masked[i] == '?') {
+                            i = skipWhitespace(masked, i + 1)
+                        }
+                        if (i < masked.length && masked[i] == '.') {
+                            i = skipWhitespace(masked, i + 1)
+                            continue
+                        }
+                        name = ident.first
+                        break
+                    }
+                }
+            } else {
+                val ident = readKotlinIdentifier(masked, i)
+                if (ident != null) name = ident.first
+            }
+            if (name != null) {
+                results += "$path:$kind:$name"
+            }
+        }
+        return results
+    }
+
+    fun declarationInventory(sources: Map<String, String>, language: String): List<String> = when (language) {
+        "kotlin" -> sources.flatMap { (path, source) ->
+            extractKotlinDeclarations(path, code(source, SourceLanguage.KOTLIN, maskStrings = true))
+        }.sorted()
+        "swift" -> sources.flatMap { (path, source) ->
+            swiftDeclarationPattern.findAll(code(source, SourceLanguage.SWIFT, maskStrings = true)).map { match ->
                 val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
                 "$path:$kind:${match.groupValues[2].trim('`')}"
             }.toList()
         }.sorted()
+        else -> throw ProofFailure("unknown declaration language: $language")
     }
 
     fun inspectWalletSourceAllowlists(androidSources: Map<String, String>, iosSources: Map<String, String>) {
@@ -1842,19 +1957,36 @@ internal object DisabledCapabilitiesOracle {
         } catch (error: Exception) {
             throw ProofFailure("VERIFICATION_METADATA_XML_INVALID error=${error.message}")
         }
-        val nodes = document.getElementsByTagNameNS("*", "component")
+        val coordinateElements = listOf("component", "trust", "trusting", "trusted-key")
         val coordinates = buildList {
-            for (index in 0 until nodes.length) {
-                val element = nodes.item(index) as? Element ?: continue
-                val group = element.getAttribute("group")
-                val name = element.getAttribute("name")
-                val version = element.getAttribute("version")
-                add("$group:$name:$version")
+            for (tag in coordinateElements) {
+                val nodes = document.getElementsByTagNameNS("*", tag)
+                for (index in 0 until nodes.length) {
+                    val element = nodes.item(index) as? Element ?: continue
+                    val group = element.getAttribute("group")
+                    val name = element.getAttribute("name")
+                    val version = element.getAttribute("version")
+                    val file = element.getAttribute("file")
+                    val isRegex = element.getAttribute("regex").equals("true", ignoreCase = true)
+                    if (group.isEmpty() && name.isEmpty() && file.isEmpty()) continue
+                    val record = if (file.isNotEmpty()) {
+                        "$tag:$group:$name:$version:$file"
+                    } else {
+                        "$tag:$group:$name:$version"
+                    }
+                    val normalizedSubject = listOf(group, name, file)
+                        .filter { it.isNotEmpty() }
+                        .joinToString(":")
+                        .let { subject ->
+                            if (isRegex) subject.replace(Regex("""[\\^$*+?()\[\]{}|]"""), ":") else subject
+                        }
+                    add(record to normalizedSubject)
+                }
             }
-        }.sorted()
-        val disabled = coordinates.filter { coordinate ->
-            disabledCoordinate.containsMatchIn(coordinate.substringBeforeLast(':'))
-        }
+        }.sortedBy { it.first }
+        val disabled = coordinates.filter { (_, subject) ->
+            disabledCoordinate.containsMatchIn(subject)
+        }.map { it.first }
         prove(disabled.isEmpty(), "DISABLED_GRADLE_COORDINATE_PRESENT actual=$disabled")
     }
 }

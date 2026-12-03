@@ -448,6 +448,7 @@ class ProximityVerifierTest {
             isCa: Boolean,
             pathLen: Int? = null,
             ekus: List<String>? = null,
+            extraExtensions: List<ByteArray> = emptyList(),
         ): java.security.cert.X509Certificate {
             val algId = derSeq(derOid("1.2.840.10045.4.3.2"))
             val bcInner = when {
@@ -461,7 +462,7 @@ class ProximityVerifierTest {
                 derExt("2.5.29.19", true, bcInner),
                 derExt("2.5.29.15", true, derBitString(kuBits, kuUnused)),
                 ekus?.let { oids -> derExt("2.5.29.37", false, derSeq(*oids.map(::derOid).toTypedArray())) },
-            )
+            ) + extraExtensions
             val tbs = derSeq(
                 derTlv(0xA0, derInt(java.math.BigInteger.valueOf(2))),
                 derInt(java.math.BigInteger.valueOf(serial)),
@@ -693,5 +694,247 @@ class ProximityVerifierTest {
                 requireStatusCheck = false,
             ).ageOver18,
         )
+
+        // Finding 5: Intermediate CA with critical Name Constraints (2.5.29.30) or unknown critical OID MUST be rejected.
+        val nameConstraintsInner = derSeq(derTlv(0xA0, derSeq(derTlv(0x82, "example.test".toByteArray(Charsets.US_ASCII)))))
+        val criticalNameConstraintsIntermediate = issueCert(
+            "Test Intermediate CA", "Test IACA Root", intKey.public, rootKey.private, 8, isCa = true, pathLen = 0,
+            extraExtensions = listOf(derExt("2.5.29.30", true, nameConstraintsInner)),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf, criticalNameConstraintsIntermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+        val unknownCriticalIntermediate = issueCert(
+            "Test Intermediate CA", "Test IACA Root", intKey.public, rootKey.private, 9, isCa = true, pathLen = 0,
+            extraExtensions = listOf(derExt("1.2.3.4.5.6.7.8.9", true, derOctet(byteArrayOf(1, 2, 3)))),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf, unknownCriticalIntermediate)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+
+        // Finding 11: Bare MSO map (missing Tag 24), missing validityInfo.signed, and signed != validFrom MUST be rejected.
+        fun buildResponseWithMso(rawPayload: ByteArray): ByteArray {
+            val sigStruct = CborEncoding.array(
+                CborEncoding.text("Signature1"),
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.bytes(ByteArray(0)),
+                CborEncoding.bytes(rawPayload),
+            )
+            val sig = bg.openwallet.androidwallet.EcdsaP1363.sign(dsKey.private, sigStruct)
+            val issuerAuth = CborEncoding.array(
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.map(
+                    CborEncoding.integer(33L) to CborEncoding.array(
+                        CborEncoding.bytes(dsEkuLeaf.encoded),
+                        CborEncoding.bytes(intermediate.encoded),
+                    ),
+                ),
+                CborEncoding.bytes(rawPayload),
+                CborEncoding.bytes(sig),
+            )
+            val doc = CborEncoding.map(
+                CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                CborEncoding.text("issuerSigned") to CborEncoding.map(
+                    CborEncoding.text("nameSpaces") to CborEncoding.map(
+                        CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(itemTag24),
+                    ),
+                    CborEncoding.text("issuerAuth") to issuerAuth,
+                ),
+                CborEncoding.text("deviceSigned") to CborEncoding.map(
+                    CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                    CborEncoding.text("deviceAuth") to CborEncoding.map(
+                        CborEncoding.text("deviceSignature") to deviceSig,
+                    ),
+                ),
+            )
+            return CborEncoding.map(
+                CborEncoding.text("version") to CborEncoding.text("1.0"),
+                CborEncoding.text("documents") to CborEncoding.array(doc),
+                CborEncoding.text("status") to CborEncoding.integer(0L),
+            )
+        }
+        // 11a: Bare MSO map (no Tag 24 wrapper)
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildResponseWithMso(mso),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+        // 11b: Missing validityInfo.signed
+        val msoMissingSigned = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+            CborEncoding.text("valueDigests") to CborEncoding.map(
+                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest)),
+            ),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to deviceCoseKey),
+            CborEncoding.text("validityInfo") to CborEncoding.map(
+                CborEncoding.text("validFrom") to tdate(notBefore),
+                CborEncoding.text("validUntil") to tdate(notAfter),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildResponseWithMso(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(msoMissingSigned)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+        // 11c: validityInfo.signed != validFrom
+        val msoMismatchedSigned = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+            CborEncoding.text("valueDigests") to CborEncoding.map(
+                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest)),
+            ),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to deviceCoseKey),
+            CborEncoding.text("validityInfo") to CborEncoding.map(
+                CborEncoding.text("signed") to tdate(notBefore.plusSeconds(60)),
+                CborEncoding.text("validFrom") to tdate(notBefore),
+                CborEncoding.text("validUntil") to tdate(notAfter),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildResponseWithMso(byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(msoMismatchedSigned)),
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+
+        // Finding 12a: Non-empty DeviceNameSpaces MUST be rejected under the age-only profile.
+        val nonEmptyDeviceNameSpaces = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
+            CborEncoding.map(
+                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(
+                    CborEncoding.text("extra_device_claim") to byteArrayOf(0xF5.toByte()),
+                ),
+            ),
+        )
+        val nonEmptyDeviceAuthBytes = byteArrayOf(0xD8.toByte(), 0x18) + CborEncoding.bytes(
+            CborEncoding.array(
+                CborEncoding.text("DeviceAuthentication"),
+                transcript,
+                CborEncoding.text(AGE_DOCUMENT),
+                nonEmptyDeviceNameSpaces,
+            ),
+        )
+        val nonEmptyDeviceSig = CoseSign1.signDetached(deviceKey.private, nonEmptyDeviceAuthBytes)
+        val nonEmptyDeviceNsResponse = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("documents") to CborEncoding.array(
+                CborEncoding.map(
+                    CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                    CborEncoding.text("issuerSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to CborEncoding.map(
+                            CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(itemTag24),
+                        ),
+                        CborEncoding.text("issuerAuth") to CborEncoding.array(
+                            CborEncoding.bytes(protectedHeader),
+                            CborEncoding.map(
+                                CborEncoding.integer(33L) to CborEncoding.array(
+                                    CborEncoding.bytes(dsEkuLeaf.encoded),
+                                    CborEncoding.bytes(intermediate.encoded),
+                                ),
+                            ),
+                            CborEncoding.bytes(msoPayload),
+                            CborEncoding.bytes(issuerSig),
+                        ),
+                    ),
+                    CborEncoding.text("deviceSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to nonEmptyDeviceNameSpaces,
+                        CborEncoding.text("deviceAuth") to CborEncoding.map(
+                            CborEncoding.text("deviceSignature") to nonEmptyDeviceSig,
+                        ),
+                    ),
+                ),
+            ),
+            CborEncoding.text("status") to CborEncoding.integer(0L),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = nonEmptyDeviceNsResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
+
+        // Finding 12b: Ambiguous dual deviceSignature + deviceMac MUST be rejected unconditionally.
+        val dummyMac0 = CborEncoding.array(
+            CborEncoding.bytes(CborEncoding.map(CborEncoding.integer(1L) to CborEncoding.integer(5L))),
+            CborEncoding.map(),
+            CborEncoding.nullValue(),
+            CborEncoding.bytes(ByteArray(32) { 0x42 }),
+        )
+        val dualDeviceAuthResponse = CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("documents") to CborEncoding.array(
+                CborEncoding.map(
+                    CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+                    CborEncoding.text("issuerSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to CborEncoding.map(
+                            CborEncoding.text(AGE_DOCUMENT) to CborEncoding.array(itemTag24),
+                        ),
+                        CborEncoding.text("issuerAuth") to CborEncoding.array(
+                            CborEncoding.bytes(protectedHeader),
+                            CborEncoding.map(
+                                CborEncoding.integer(33L) to CborEncoding.array(
+                                    CborEncoding.bytes(dsEkuLeaf.encoded),
+                                    CborEncoding.bytes(intermediate.encoded),
+                                ),
+                            ),
+                            CborEncoding.bytes(msoPayload),
+                            CborEncoding.bytes(issuerSig),
+                        ),
+                    ),
+                    CborEncoding.text("deviceSigned") to CborEncoding.map(
+                        CborEncoding.text("nameSpaces") to deviceNameSpacesBytes,
+                        CborEncoding.text("deviceAuth") to CborEncoding.map(
+                            CborEncoding.text("deviceSignature") to deviceSig,
+                            CborEncoding.text("deviceMac") to dummyMac0,
+                        ),
+                    ),
+                ),
+            ),
+            CborEncoding.text("status") to CborEncoding.integer(0L),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = dualDeviceAuthResponse,
+                sessionTranscript = transcript,
+                trustedIacaRoots = listOf(rootPathLen1),
+                verificationTime = now,
+                requireDsEku = true,
+                requireStatusCheck = false,
+            )
+        }
     }
 }

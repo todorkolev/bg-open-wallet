@@ -507,7 +507,7 @@ enum OpenID4VPX509 {
       }
       let leaf = certificates[0]
       guard oid4vpX509CheckCA(leaf) == 0, oid4vpX509KeyUsage(leaf) == 0x80,
-        try leafEKU.map({ try hasExactEKU(leaf, purpose: $0) }) ?? true
+        try leafEKU.map({ try hasExactEKU(leaf, purpose: $0) }) ?? permitsCredentialSignerEKU(leaf)
       else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
       for issuer in certificates.dropFirst() {
         guard oid4vpX509CheckCA(issuer) > 0, oid4vpX509KeyUsage(issuer) & 0x04 != 0 else {
@@ -578,6 +578,41 @@ enum OpenID4VPX509 {
     var expectedReader = DERReader(DerEncoding.oid(expectedPurpose))
     return purpose == (try expectedReader.read(tag: 0x06)) && expectedReader.isAtEnd
   }
+  /// RFC 5280 §4.2.1.12: if EKU is absent, allow; if present (critical or noncritical), require
+  /// document-signer EKU (1.0.18013.5.1.2) or anyExtendedKeyUsage (2.5.29.37.0).
+  private static func permitsCredentialSignerEKU(_ certificate: OpaquePointer) throws -> Bool {
+    guard let object = "2.5.29.37".withCString({
+      oid4vpObjectTextToObject($0, 0)
+    }) else { return false }
+    defer { oid4vpASN1ObjectFree(object) }
+    let index = oid4vpX509ExtensionIndex(certificate, object, -1)
+    if index < 0 { return true }
+    guard oid4vpX509ExtensionIndex(certificate, object, index) < 0,
+      let extensionValue = oid4vpX509Extension(certificate, index),
+      let octets = oid4vpX509ExtensionData(extensionValue),
+      let bytes = oid4vpASN1StringData(octets)
+    else { return false }
+    let count = Int(oid4vpASN1StringLength(octets))
+    guard count > 0 else { return false }
+    var extensionReader = DERReader(Data(bytes: bytes, count: count))
+    let purposes = try extensionReader.read(tag: 0x30)
+    guard extensionReader.isAtEnd else { return false }
+    let allowed: Set<Data> = Set(try [X509SyntheticIssuer.documentSignerEKUOID, "2.5.29.37.0"].map {
+      var reader = DERReader(DerEncoding.oid($0))
+      let oidBytes = try reader.read(tag: 0x06)
+      guard reader.isAtEnd else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
+      return oidBytes
+    })
+    var purposeReader = DERReader(purposes)
+    var seenAny = false
+    var permitted = false
+    while !purposeReader.isAtEnd {
+      let oidBytes = try purposeReader.read(tag: 0x06)
+      seenAny = true
+      if allowed.contains(oidBytes) { permitted = true }
+    }
+    return seenAny && permitted
+  }
   private static func validatePKIX(
     certificates: [OpaquePointer], root: OpaquePointer, validationTime: Int64
   ) throws {
@@ -644,8 +679,33 @@ enum OpenID4VPX509 {
             let constraints = DerEncoding.oid("2.5.29.19")
             let eku = DerEncoding.oid("2.5.29.37")
             let leaf = extensions[0]
+            let ekuAllowed: Bool
+            if let requiredEKU = leafEKU {
+                ekuAllowed = leaf[eku] == DerEncoding.sequence(DerEncoding.oid(requiredEKU))
+            } else if let presentEKU = leaf[eku] {
+                var extensionReader = DERReader(presentEKU)
+                let purposes = try extensionReader.read(tag: 0x30)
+                guard extensionReader.isAtEnd else { throw refusal }
+                let allowed: Set<Data> = Set(try [X509SyntheticIssuer.documentSignerEKUOID, "2.5.29.37.0"].map {
+                    var reader = DERReader(DerEncoding.oid($0))
+                    let oidBytes = try reader.read(tag: 0x06)
+                    guard reader.isAtEnd else { throw refusal }
+                    return oidBytes
+                })
+                var purposeReader = DERReader(purposes)
+                var seenAny = false
+                var permitted = false
+                while !purposeReader.isAtEnd {
+                    let oidBytes = try purposeReader.read(tag: 0x06)
+                    seenAny = true
+                    if allowed.contains(oidBytes) { permitted = true }
+                }
+                ekuAllowed = seenAny && permitted
+            } else {
+                ekuAllowed = true
+            }
             guard leaf[keyUsage] == DerEncoding.value(tag: 0x03, Data([7, 0x80])),
-                  leafEKU.map { leaf[eku] == DerEncoding.sequence(DerEncoding.oid($0)) } ?? true
+                  ekuAllowed
             else { throw refusal }
             if let basic = leaf[constraints] {
                 var reader = DERReader(basic)

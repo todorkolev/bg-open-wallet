@@ -346,6 +346,19 @@ class R2dbcSnapshotPersistence(
         )
     }.all().collectList().block().orEmpty()
 
+    override fun loadFinal(): PairSnapshotHead? = database.sql(
+        """SELECT epoch,previous_digest,exact_compact_jws,issued_at,expires_at FROM final_pid_snapshot
+           WHERE profile_id=:profile AND run_id=:run""",
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        PairSnapshotHead(
+            row.get("epoch", Long::class.javaObjectType)!!,
+            row.get("issued_at", Instant::class.java)!!,
+            row.get("expires_at", Instant::class.java)!!,
+            row.get("previous_digest", String::class.java)!!,
+            ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!),
+        )
+    }.one().block()
+
     override fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean {
         val expected = expectedPriorDigest ?: "0".repeat(64)
         if (next.previousDigest != expected) return false

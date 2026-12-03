@@ -1470,6 +1470,7 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "concurrent-same-family-renewal-no-fork" to ::testConcurrentSameFamilyRenewalNoFork,
     "concurrent-same-grant-retry-no-slot-leak" to ::testConcurrentSameGrantRetryNoSlotLeak,
     "expired-inflight-batch-does-not-block-family" to ::testExpiredInFlightBatchDoesNotBlockFamily,
+    "expired-prepared-lost-reply-retires-counterpart" to ::testExpiredPreparedLostReplyRetiresCounterpart,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -2289,10 +2290,24 @@ private fun testRollingUpgradeFractionalTimestamps() {
         for (field in listOf("committed_at", "cutover_at", "access_token_expires_at", "grant_expires_at", "nonce_expires_at", "proof_expires_at")) {
             check(batchRow[field].isIntegralNumber) { "batch.$field must be integral JSON number, got ${batchRow[field]}" }
         }
-        // Fractional cutover_at stores the ceiling integer second under cutover_at plus exact companion fields.
+        // Fractional cutover_at stores the ceiling integer second under cutover_at plus DISTINCT exact
+        // companion fields (omitting cutover_at_nanos so fc717e1c readers never decode 06.900!).
         check(batchRow["cutover_at"].longValue() == cutoverAt.epochSecond + 1L)
         check(batchRow["cutover_at_exact_epoch_second"].isIntegralNumber && batchRow["cutover_at_exact_epoch_second"].longValue() == cutoverAt.epochSecond)
-        check(batchRow["cutover_at_nanos"].isIntegralNumber && batchRow["cutover_at_nanos"].intValue() == 900_000_000)
+        check(batchRow["cutover_at_exact_nanos"].isIntegralNumber && batchRow["cutover_at_exact_nanos"].intValue() == 900_000_000)
+        check(batchRow["cutover_at_nanos"] == null) {
+            "cutover_at_nanos must be omitted so fc717e1c readers decode safe ceiling 06.000 instead of 06.900!"
+        }
+
+        // R16 #12: Explicitly simulate the fc717e1c reader (`Instant.ofEpochSecond(raw, raw_nanos ?: 0)`):
+        // It MUST decode 04:10:06.000Z (safe ceiling), NEVER 04:10:06.900Z!
+        val fc717e1cDecoded = Instant.ofEpochSecond(
+            batchRow["cutover_at"].longValue(),
+            batchRow["cutover_at_nanos"]?.takeUnless { it.isNull }?.intValue()?.toLong() ?: 0L,
+        )
+        check(fc717e1cDecoded == Instant.parse("2026-12-03T04:10:06Z")) {
+            "fc717e1c reader must decode safe ceiling 04:10:06Z, got $fc717e1cDecoded"
+        }
 
         // Restart preserves exact fractional precision, idempotency, and 120s retirement barrier.
         fixture.restart()
@@ -2303,12 +2318,12 @@ private fun testRollingUpgradeFractionalTimestamps() {
         }.exceptionOrNull()
         check((truncatedConflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
 
-        // R15 #9: Simulate a mixed-version older writer (eff73ed4 / c26958d8) reading cutover_at=04:10:06 and
-        // rewriting state.jcs without companion fields: idempotency for 04:10:05.900Z still holds, truncated
-        // 04:10:05.000Z still conflicts, and the 120s retirement barrier NEVER moves 900ms earlier!
+        // R15 #9 + R16 #12: Simulate a mixed-version pre-fc717e1c writer (eff73ed4 / c26958d8) reading
+        // cutover_at=04:10:06 and rewriting state.jcs without companion fields.
         val mixedRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
         val mixedBatch = (mixedRoot["batches"] as ArrayNode)[0] as ObjectNode
         mixedBatch.remove("cutover_at_exact_epoch_second")
+        mixedBatch.remove("cutover_at_exact_nanos")
         mixedBatch.remove("cutover_at_nanos")
         check(mixedBatch["cutover_at"].longValue() == Instant.parse("2026-12-03T04:10:06Z").epochSecond)
         Files.write(fixture.statePath, Jcs.encode(mixedRoot))
@@ -2325,13 +2340,28 @@ private fun testRollingUpgradeFractionalTimestamps() {
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.900Z")) == 0)
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:06.000Z")) == 1)
 
+        // R16 #12: Simulate upgrading FROM an fc717e1c-written state file (cutover_at=05, cutover_at_nanos=900_000_000).
+        val fromFc717e1cRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val fromFc717e1cBatch = (fromFc717e1cRoot["batches"] as ArrayNode)[0] as ObjectNode
+        fromFc717e1cBatch.putNull("retired_at")
+        fromFc717e1cBatch.put("cutover_at", cutoverAt.epochSecond)
+        fromFc717e1cBatch.put("cutover_at_nanos", 900_000_000)
+        fromFc717e1cBatch.remove("cutover_at_exact_epoch_second")
+        fromFc717e1cBatch.remove("cutover_at_exact_nanos")
+        Files.write(fixture.statePath, Jcs.encode(fromFc717e1cRoot))
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == cutoverAt) {
+            "upgraded reader must decode exact fc717e1c cutover_at + cutover_at_nanos ($cutoverAt), got ${fixture.service.state().single().cutoverAt}"
+        }
+
         // Restore exact companion fields on a fresh cutover check: exact 04:12:05.900Z barrier works when companion fields intact.
         val exactRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
         val exactBatch = (exactRoot["batches"] as ArrayNode)[0] as ObjectNode
         exactBatch.putNull("retired_at")
         exactBatch.put("cutover_at", cutoverAt.epochSecond + 1L)
         exactBatch.put("cutover_at_exact_epoch_second", cutoverAt.epochSecond)
-        exactBatch.put("cutover_at_nanos", 900_000_000)
+        exactBatch.put("cutover_at_exact_nanos", 900_000_000)
+        exactBatch.remove("cutover_at_nanos")
         Files.write(fixture.statePath, Jcs.encode(exactRoot))
         fixture.restart()
         check(fixture.service.state().single().cutoverAt == cutoverAt)
@@ -2342,6 +2372,7 @@ private fun testRollingUpgradeFractionalTimestamps() {
         val legacyRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
         val legacyBatch = (legacyRoot["batches"] as ArrayNode)[0] as ObjectNode
         legacyBatch.remove("cutover_at_exact_epoch_second")
+        legacyBatch.remove("cutover_at_exact_nanos")
         legacyBatch.remove("cutover_at_nanos")
         legacyBatch.put("cutover_at", cutoverAt.toString())
         Files.write(fixture.statePath, Jcs.encode(legacyRoot))
@@ -2627,6 +2658,94 @@ private fun testExpiredInFlightBatchDoesNotBlockFamily() {
         check(gen5.phase == BatchPhase.COMMITTED && gen5.priorGenerationId == 3L) {
             "gen 5 must commit cleanly with prior=3, got phase=${gen5.phase} prior=${gen5.priorGenerationId}"
         }
+    }
+}
+
+/**
+ * R16 #6: When SVC-STATUS commits a batch association but its reply is lost before SVC-ATTEST persists
+ * `statusEvidenceDigest`, the batch remains PREPARED with `statusEvidenceDigest == null`. After grant
+ * expiry, expiry cleanup / terminal sweeps MUST retire the 30 committed indices on SVC-STATUS (blocking
+ * new grants for the family while SVC-STATUS is unreachable and retrying until retired).
+ */
+private fun testExpiredPreparedLostReplyRetiresCounterpart() {
+    val initial = Instant.parse("2026-12-03T05:00:00Z")
+    val clock = MutableClock(initial)
+    val statusKey = ecKey()
+    val delegate = ScriptedStatusPort(statusKey, clock)
+    val externallyCommitted = linkedMapOf<Long, List<StatusReference>>()
+    val externallyRetired = linkedSetOf<Long>()
+    var dropNextCommitReply = false
+    var statusRetireUnavailable = false
+    val statusPort = object : StatusLifecycleCounterpart {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus = delegate.resolveWiaStatus(runId, wiaDigest)
+        override fun findAllocationValidity(runId: String, associationId: String): Instant? = delegate.findAllocationValidity(runId, associationId)
+        override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> =
+            delegate.allocate(runId, associationId, count, validUntil)
+        override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String =
+            delegate.prepareAssociation(association, prior)
+        override fun commitAssociation(
+            association: StatusAssociation, prior: RetirementCommand?, preparedRetirementReceipt: String,
+        ): StatusCommitEvidence {
+            val evidence = delegate.commitAssociation(association, prior, preparedRetirementReceipt)
+            val genId = association.retirementBinding?.successorGenerationId ?: 1L
+            externallyCommitted[genId] = association.references.toList()
+            if (dropNextCommitReply) {
+                dropNextCommitReply = false
+                // SVC-STATUS committed all 30 indices, then the reply was lost before SVC-ATTEST persisted statusEvidenceDigest!
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
+            return evidence
+        }
+        override fun retire(command: RetirementCommand): RetirementEvidence {
+            if (statusRetireUnavailable) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            val evidence = delegate.retire(command)
+            externallyRetired += command.generationId
+            return evidence
+        }
+    }
+
+    Fixture("expired-prepared-lost-reply", initial = initial, statusCounterpart = statusPort, statusEvidenceSigner = statusKey).use { fixture ->
+        val familyKey = ecKey()
+        // 1. Commit gen 1 cleanly.
+        val req1 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req1).status == 200)
+
+        // 2. Gen 2 commits on SVC-STATUS, then reply is lost -> stays PREPARED with statusEvidenceDigest == null!
+        val req2 = fixture.prepare(dpopKey = familyKey)
+        dropNextCommitReply = true
+        expectHttpReason("status_unavailable", fixture.issue(req2))
+        val gen2Prepared = fixture.service.state().single { it.generationId == 2L }
+        check(gen2Prepared.phase == BatchPhase.PREPARED && gen2Prepared.statusEvidenceDigest == null)
+        check(2L in externallyCommitted && 2L !in externallyRetired)
+
+        // 3. Advance clock past gen 2's grant expiry while SVC-STATUS retirement is temporarily unreachable.
+        clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        fixture.clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        statusRetireUnavailable = true
+        val req3Blocked = fixture.prepare(dpopKey = familyKey)
+        expectHttpReason("status_unavailable", fixture.issue(req3Blocked))
+        val gen2TerminalUnretired = fixture.service.state().single { it.generationId == 2L }
+        check(gen2TerminalUnretired.phase == BatchPhase.TERMINAL && gen2TerminalUnretired.retiredAt == null) {
+            "expired PREPARED batch must remain unretired TERMINAL while SVC-STATUS is unavailable"
+        }
+        check(fixture.service.state().none { it.generationId == 3L }) {
+            "family must remain blocked until potentially committed counterpart is retired"
+        }
+
+        // 4. SVC-STATUS recovers -> retireDueGenerations retires gen 2 even though statusEvidenceDigest == null!
+        statusRetireUnavailable = false
+        val retiredCount = fixture.service.retireDueGenerations(clock.instant())
+        check(retiredCount == 1 && 2L in externallyRetired) {
+            "terminal retirement sweep must retire expired PREPARED batch with null statusEvidenceDigest (retired=$retiredCount)"
+        }
+        val gen2Retired = fixture.service.state().single { it.generationId == 2L }
+        check(gen2Retired.phase == BatchPhase.TERMINAL && gen2Retired.retiredAt != null)
+
+        // 5. Now a fresh grant for the same family succeeds cleanly!
+        val req3 = fixture.prepare(dpopKey = familyKey)
+        val res3 = fixture.issue(req3)
+        check(res3.status == 200) { "fresh grant must succeed once gen 2's 30 indices are retired, got ${res3.status}" }
+        println("PROOF R16-#6 lost-commit-reply=retired_before_unblock null_digest_sweep=1 family_unblocked_after_retire=true")
     }
 }
 

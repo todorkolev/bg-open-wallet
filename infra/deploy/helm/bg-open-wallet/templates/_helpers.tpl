@@ -226,9 +226,29 @@ Deployment name for a specific BGOW microservice.
 {{- toJson (dict "names" (get $map . | default list)) -}}
 {{- end -}}
 
+{{- define "bg-open-wallet.pathsOverlap" -}}
+{{- $a := clean .a -}}
+{{- $b := clean .b -}}
+{{- ternary "true" "false" (or (eq $a $b) (eq $a "/") (eq $b "/") (hasPrefix (printf "%s/" $b) $a) (hasPrefix (printf "%s/" $a) $b)) -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.validateNonPvcMount" -}}
+{{- if not (and (kindIs "string" .mountPath) (hasPrefix "/" .mountPath)) -}}
+{{- fail (printf "Service %s non-PVC volume mount %s (%v) must use an absolute mountPath" .serviceName .volumeName .mountPath) -}}
+{{- end -}}
+{{- range $target := .protectedPaths -}}
+{{- if eq (include "bg-open-wallet.pathsOverlap" (dict "a" $.mountPath "b" $target)) "true" -}}
+{{- fail (printf "Service %s non-PVC volume mount %s (%q) shadows persistent path %q" $.serviceName $.volumeName $.mountPath $target) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "bg-open-wallet.validatePersistentPath" -}}
 {{- if not (and (kindIs "string" .mountPath) (hasPrefix "/" .mountPath)) -}}
 {{- fail (printf "Service %s persistence.mountPath (%v) must be an absolute path" .serviceName .mountPath) -}}
+{{- end -}}
+{{- if contains "$" .mountPath -}}
+{{- fail (printf "Service %s persistence.mountPath (%q) must be a literal path without Kubernetes variable expansion syntax" .serviceName .mountPath) -}}
 {{- end -}}
 {{- $normMount := clean .mountPath -}}
 {{- if or (eq $normMount "/") (eq $normMount "/tmp") (hasPrefix "/tmp/" $normMount) -}}
@@ -237,11 +257,18 @@ Deployment name for a specific BGOW microservice.
 {{- if not (and (kindIs "string" .value) (hasPrefix "/" .value)) -}}
 {{- fail (printf "Service %s persistent path env %s (%v) must be an absolute path inside persistence.mountPath %q" .serviceName .envName .value $normMount) -}}
 {{- end -}}
+{{- if contains "$" .value -}}
+{{- fail (printf "Service %s persistent path env %s (%q) must be a literal path without Kubernetes variable expansion syntax" .serviceName .envName .value) -}}
+{{- end -}}
 {{- $normPath := clean .value -}}
 {{- if or (eq $normPath "/tmp") (hasPrefix "/tmp/" $normPath) -}}
 {{- fail (printf "Service %s persistent path env %s (%q) must not point to /tmp" .serviceName .envName .value) -}}
 {{- end -}}
-{{- if not (or (eq $normPath $normMount) (hasPrefix (printf "%s/" $normMount) $normPath)) -}}
+{{- if eq .serviceName "rp-registry" -}}
+{{- if not (hasPrefix (printf "%s/" $normMount) $normPath) -}}
+{{- fail (printf "Service %s persistent path env %s (%q -> %q) must be contained within persistence.mountPath %q (strictly inside, not equal to mount root)" .serviceName .envName .value $normPath $normMount) -}}
+{{- end -}}
+{{- else if not (or (eq $normPath $normMount) (hasPrefix (printf "%s/" $normMount) $normPath)) -}}
 {{- fail (printf "Service %s persistent path env %s (%q -> %q) must be contained within persistence.mountPath %q" .serviceName .envName .value $normPath $normMount) -}}
 {{- end -}}
 {{- end -}}
@@ -465,6 +492,7 @@ true
 {{- end -}}
 {{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" -}}
 {{- $psa := .Values.global.podSecurity | default dict -}}
+{{- $netpol := .Values.global.networkPolicy | default dict -}}
 {{- if $prod -}}
 {{- range $mode := list "enforce" "audit" "warn" -}}
 {{- if ne (index $psa $mode | default "") "restricted" -}}
@@ -473,6 +501,12 @@ true
 {{- end -}}
 {{- if not (and .Values.global.namespace .Values.global.namespace.create) -}}
 {{- fail "global.namespace.create must be true in production so the chart applies the PodSecurity Admission namespace labels" -}}
+{{- end -}}
+{{- if not (and (kindIs "bool" $netpol.enabled) $netpol.enabled) -}}
+{{- fail "global.networkPolicy.enabled must be true in production" -}}
+{{- end -}}
+{{- if not (and (kindIs "bool" $netpol.defaultDenyAll) $netpol.defaultDenyAll) -}}
+{{- fail "global.networkPolicy.defaultDenyAll must be true in production" -}}
 {{- end -}}
 {{- end -}}
 {{- $ingressEnabled := and .Values.global.ingress .Values.global.ingress.enabled -}}
@@ -485,7 +519,6 @@ true
 {{- fail "global.ingress.trustedProxyCidrs must not trust every address (/0) in production" -}}
 {{- end -}}
 {{- end -}}
-{{- $netpol := .Values.global.networkPolicy | default dict -}}
 {{- range $cidr := ((.Values.global.postgres | default dict).cidrs | default list) -}}
 {{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
 {{- end -}}
@@ -613,22 +646,39 @@ true
 {{- fail (printf "Service %s is a StatefulSet and must declare persistence.mountPath and persistence.size" $name) -}}
 {{- end -}}
 {{- end -}}
+{{- if and $prod (eq ((.Values.global.hsm | default dict).provider | default "") "cloudhsm") (eq $name "witness-service") (not (and (kindIs "bool" $svc.hsmAccess) $svc.hsmAccess)) -}}
+{{- fail "witness-service requires hsmAccess: true in production when global.hsm.provider is cloudhsm" -}}
+{{- end -}}
 {{- if and $prod (has $name (list "witness-service" "transparency-service" "rp-registry")) -}}
 {{- $persistentEnvs := (include "bg-open-wallet.persistentPathEnvNames" $name | fromJson).names | default list -}}
 {{- $persistentSeen := dict -}}
+{{- $persistentNormalized := dict -}}
 {{- $mountPath := ($svc.persistence | default dict).mountPath -}}
+{{- $protectedPaths := list $mountPath -}}
 {{- range $envName, $envVal := ($svc.env | default dict) -}}
 {{- if has $envName $persistentEnvs -}}
 {{- $resolved := tpl (toString $envVal) $ -}}
 {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $name "envName" $envName "value" $resolved "mountPath" $mountPath) -}}
+{{- $normVal := clean $resolved -}}
+{{- if and (eq $name "rp-registry") (hasKey $persistentNormalized $normVal) (ne (get $persistentNormalized $normVal) $envName) -}}
+{{- fail (printf "Service %s persistent path envs %s and %s must be distinct (both resolve to %q)" $name (get $persistentNormalized $normVal) $envName $normVal) -}}
+{{- end -}}
+{{- $_ := set $persistentNormalized $normVal $envName -}}
 {{- $_ := set $persistentSeen $envName true -}}
+{{- $protectedPaths = append $protectedPaths $normVal -}}
 {{- end -}}
 {{- end -}}
 {{- range $entry := ($svc.extraEnv | default list) -}}
 {{- if has $entry.name $persistentEnvs -}}
 {{- if hasKey $entry "value" -}}
 {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $name "envName" $entry.name "value" $entry.value "mountPath" $mountPath) -}}
+{{- $normVal := clean $entry.value -}}
+{{- if and (eq $name "rp-registry") (hasKey $persistentNormalized $normVal) (ne (get $persistentNormalized $normVal) $entry.name) -}}
+{{- fail (printf "Service %s persistent path envs %s and %s must be distinct (both resolve to %q)" $name (get $persistentNormalized $normVal) $entry.name $normVal) -}}
+{{- end -}}
+{{- $_ := set $persistentNormalized $normVal $entry.name -}}
 {{- $_ := set $persistentSeen $entry.name true -}}
+{{- $protectedPaths = append $protectedPaths $normVal -}}
 {{- else -}}
 {{- fail (printf "Service %s persistent path env %s must specify a literal value inside persistence.mountPath %v" $name $entry.name $mountPath) -}}
 {{- end -}}
@@ -638,6 +688,25 @@ true
 {{- if not (hasKey $persistentSeen $reqPathEnv) -}}
 {{- fail (printf "Service %s must set persistent path env %s inside persistence.mountPath %v" $name $reqPathEnv $mountPath) -}}
 {{- end -}}
+{{- end -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "tmp" "mountPath" "/tmp" "protectedPaths" $protectedPaths) -}}
+{{- if and $.Values.global.spire $.Values.global.spire.enabled -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "spire-agent-socket" "mountPath" $.Values.global.spire.socketDir "protectedPaths" $protectedPaths) -}}
+{{- end -}}
+{{- if $svc.databaseAccess -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "postgres-ca" "mountPath" "/etc/bgow/postgres-ca" "protectedPaths" $protectedPaths) -}}
+{{- end -}}
+{{- if and $svc.tls $svc.tls.enabled -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "tls" "mountPath" "/etc/bgow/tls" "protectedPaths" $protectedPaths) -}}
+{{- end -}}
+{{- range $mount := ($svc.secretMounts | default list) -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" (printf "secret-%s" $mount.name) "mountPath" $mount.mountPath "protectedPaths" $protectedPaths) -}}
+{{- end -}}
+{{- if $svc.hsmAccess -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "hsm-pkcs11-config" "mountPath" "/etc/bgow/hsm" "protectedPaths" $protectedPaths) -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "hsm-client" "mountPath" (($.Values.global.hsm.client | default dict).installRoot | default "" | trimSuffix "/") "protectedPaths" $protectedPaths) -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "hsm-mtls-client" "mountPath" "/etc/bgow/hsm-certs" "protectedPaths" $protectedPaths) -}}
+{{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $name "volumeName" "hsm-pin" "mountPath" "/run/secrets/hsm" "protectedPaths" $protectedPaths) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

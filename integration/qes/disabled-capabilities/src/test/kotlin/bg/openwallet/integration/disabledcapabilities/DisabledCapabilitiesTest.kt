@@ -865,6 +865,31 @@ private fun mutationLoadBearing() {
             "<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE verification-metadata []>\n<verification-metadata><components/></verification-metadata>",
         )
     }
+    // Round 16 F11: Gradle <trusted-artifacts>/<trust> and <trusted-keys>/<trusting> elements must also be scanned.
+    expectRedWith("AC2_QTSP_TRUSTED_ARTIFACT_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</configuration>",
+                "   <trusted-artifacts>\n      <trust group=\"bg.openwallet\" name=\"qtsp-client\"/>\n   </trusted-artifacts>\n</configuration>",
+            ),
+        )
+    }
+    expectRedWith("AC2_QTSP_TRUSTED_ARTIFACT_REGEX_FILE_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</configuration>",
+                "   <trusted-artifacts>\n      <trust file=\".*qtsp.*\" regex=\"true\"/>\n   </trusted-artifacts>\n</configuration>",
+            ),
+        )
+    }
+    expectRedWith("AC2_QTSP_TRUSTED_KEY_TRUSTING_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</configuration>",
+                "   <trusted-keys>\n      <trusted-key id=\"deadbeef\">\n         <trusting group=\"bg.openwallet\" name=\"qtsp-client\"/>\n      </trusted-key>\n   </trusted-keys>\n</configuration>",
+            ),
+        )
+    }
 
     val gate = Files.readString(gatePath)
     DisabledCapabilitiesOracle.inspectTransparencyGate(gate)
@@ -1010,6 +1035,65 @@ private fun mutationLoadBearing() {
             },
         )
     }
+    // Round 16 F10: Kotlin nested generic bounds, callable properties, and Swift class/static func.
+    expectRedWith("AC4_ANDROID_NESTED_GENERIC_BOUND_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nfun <T : Comparable<T>> qualifiedSigningIntent(value: T) = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRedWith("AC4_ANDROID_CALLABLE_VAL_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nval qualifiedSigningIntent: () -> Unit = {}\n"
+            },
+            ios,
+        )
+    }
+    expectRedWith("AC4_ANDROID_CALLABLE_VAR_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nvar qualifiedSigningIntent = { Unit }\n"
+            },
+            ios,
+        )
+    }
+    for ((label, decl) in listOf(
+        "CLASS_FUNC" to "public class func qualifiedSigningIntent() {}",
+        "STATIC_FUNC" to "public static func qualifiedSigningIntent() {}",
+        "OVERRIDE_CLASS_FUNC" to "override class func qualifiedSigningIntent() {}",
+    )) {
+        val swiftInv = DisabledCapabilitiesOracle.declarationInventory(mapOf("Probe.swift" to decl), "swift")
+        checkThat(
+            swiftInv.any { it.endsWith(":qualifiedSigningIntent") } && swiftInv.none { it.endsWith(":class:func") },
+            "Swift $label declaration inventory was misparsed: $swiftInv",
+        )
+        expectRedWith("AC4_IOS_${label}_SIGNING_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+                android,
+                ios.toMutableMap().also { sources ->
+                    val path = "Sources/IOSWalletCore/Domain.swift"
+                    sources[path] = sources.getValue(path) + "\n$decl\n"
+                },
+            )
+        }
+    }
+    // Round 16 F12: Swift hash-delimited regex literals (#/.../#, ##/.../##, multiline) must be masked.
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+        android,
+        ios.toMutableMap().also { sources ->
+            val path = "Sources/IOSWalletCore/Domain.swift"
+            sources[path] = sources.getValue(path) + "\n" +
+                "let regexOne = #/class QesSigner/#\n" +
+                "let regexTwo = ##/func qualifiedSigningIntent/##\n" +
+                "let regexMulti = #/\n  class QesSigner\n  func qualifiedSigningIntent\n/#\n"
+        },
+    )
     // Round 3 L1: a bare carriage return ends a line for kotlinc/swiftc but
     // not for the lexer, so it is refused rather than read as comment text.
     expectRedWith("AC4_ANDROID_BARE_CR_COMMENT_SIGNING_API_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
@@ -1227,6 +1311,8 @@ private fun mutationLoadBearing() {
             "VARIABLE_PROJECT" to """val path = ":svc-status"; project(path)""",
             "COMPUTED_RESOLVE" to """rootProject.file("adapters").resolve("q_tsp".replace("_", ""))""",
             "ENUMERATION" to """rootProject.childProjects""",
+            "SUBPROJECTS_BLOCK" to """subprojects { }""",
+            "SUBPROJECTS_INTERPOLATION" to """logger.info("count=${'$'}{subprojects.size}")""",
             "RECURSIVE_TASK_DISCOVERY" to """rootProject.getTasksByName("compileKotlin", true)""",
             "FIND_PROJECT" to """rootProject.findProject(":svc-status")""",
             "REFLECTION" to """Class.forName("some.ClassName")""",
@@ -1238,6 +1324,9 @@ private fun mutationLoadBearing() {
                 DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
             }
         }
+        // Round 16 F13: ordinary log string mentioning subprojects must not trigger a false positive.
+        Files.writeString(wpBuild, "logger.info(\"No subprojects found\")\n")
+        DisabledCapabilitiesOracle.inspectNoQtspDependencyOrImport(depRoot)
         val opsKeysBuild = depRoot.resolve("infra/key-management/build.gradle.kts")
         Files.createDirectories(opsKeysBuild.parent)
         val opsKeysBuildSource = Files.readString(ROOT.resolve("infra/key-management/build.gradle.kts"))

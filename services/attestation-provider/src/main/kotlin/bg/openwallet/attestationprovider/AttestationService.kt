@@ -168,7 +168,10 @@ internal class AttestationService(
 
         val existing = store.findByGrant(grant.jti)
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
-        store.expiredInFlight(now, dpopJkt).forEach(::terminalizeUnclaimed)
+        (store.expiredInFlight(now, dpopJkt) + store.unretiredTerminal(dpopJkt))
+            .distinctBy(BatchRecord::grantJti)
+            .sortedBy(BatchRecord::generationId)
+            .forEach { terminalizeUnclaimed(it, rethrowOnFailure = true) }
         val nonceState = store.nonce(verified.nonce)
         if (nonceState == null || nonceState.purpose != NoncePurpose.POA || !now.isBefore(nonceState.expiresAt)) {
             terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
@@ -263,8 +266,7 @@ internal class AttestationService(
         var count = 0
         val dueCommitted = store.committedGenerations()
             .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
-        val dueTerminal = store.snapshot()
-            .filter { it.phase == BatchPhase.TERMINAL && it.retiredAt == null && it.statusEvidenceDigest != null }
+        val dueTerminal = store.unretiredTerminal()
         (dueCommitted + dueTerminal).distinctBy(BatchRecord::generationId)
             .sortedBy(BatchRecord::generationId).forEach { generation ->
                 val command = RetirementCommand(runId, generation.generationId, generation.association.references.toList())
@@ -275,16 +277,17 @@ internal class AttestationService(
         return count
     }
 
-    private fun terminalizeUnclaimed(record: BatchRecord) {
+    private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {
         store.terminal(record.grantJti)
-        if (record.retiredAt == null && record.statusEvidenceDigest != null) {
-            runCatching {
+        if (record.retiredAt == null) {
+            val outcome = runCatching {
                 val command = RetirementCommand(runId, record.generationId, record.association.references.toList())
                 val evidence = statusLifecycle.retire(command)
                 val digest = retirementDigest(command)
                 verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
                 store.markRetired(record.generationId, evidence.committedAt)
             }
+            if (rethrowOnFailure) outcome.getOrThrow()
         }
     }
 

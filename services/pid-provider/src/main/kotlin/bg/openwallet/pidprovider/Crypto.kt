@@ -294,7 +294,6 @@ internal object Jose {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
-        if (jwk.thumbprint() != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         verify(jws, jwk.publicKey())
         val expected = if (accessToken == null) setOf("htm", "htu", "iat", "jti") else setOf("ath", "htm", "htu", "iat", "jti")
         exact(jws.payload, expected, FailureReason.WRONG_BODY)
@@ -310,7 +309,9 @@ internal object Jose {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
-        val reservation = ReplayReservation(jwk.thumbprint(), jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
+        val thumbprint = jwk.thumbprint()
+        if (thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
+        val reservation = ReplayReservation(thumbprint, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return reservation
     }

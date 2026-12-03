@@ -946,6 +946,83 @@ class LiveWalletHttpGatewayTest {
         }
     }
 
+    @Test
+    fun membershipEnforcesBatchCredentialIssuanceMetadata() = runBlocking {
+        // Finding 7 (OpenID4VCI §12.2.4): reject batch_size < 2 / malformed, cap omitted to 1, accept <= batch_size.
+        for (badBatch in listOf(
+            """{"batch_size":1}""",
+            """{"batch_size":0}""",
+            """{"batch_size":-2}""",
+            """{"batch_size":1.5}""",
+            """{"batch_size":"2"}""",
+            "null",
+        )) {
+            Services().use { runtime ->
+                val rawMetadata = """{"credential_issuer":"$MEMBERSHIP_ORIGIN","nonce_endpoint":"$MEMBERSHIP_ORIGIN/fresh-proof","credential_endpoint":"$MEMBERSHIP_ORIGIN/issue","deferred_credential_endpoint":"$MEMBERSHIP_ORIGIN/collect","credential_configurations_supported":{"$CATALOGUE_MEMBERSHIP_PROFILE":{"vct":"$CATALOGUE_MEMBERSHIP_TYPE"}},"batch_credential_issuance":$badBatch}"""
+                runtime.route("/.well-known/openid-credential-issuer/membership") {
+                    Services.respond(it, 200, rawMetadata.encodeToByteArray())
+                }
+                val authorizer = MembershipAuthorization(runtime.clock)
+                val gateway = runtime.gateway(authorizer)
+                val issuer = gateway.issuerCatalogue().single()
+                assertEquals(
+                    "batch_credential_issuance=$badBatch must fail closed",
+                    LiveIssue.MALFORMED_RESPONSE,
+                    liveFailure { gateway.startMembership(issuer, MembershipMode.IMMEDIATE) },
+                )
+                assertEquals(0, authorizer.authorizations)
+            }
+        }
+
+        // Omitted batch_credential_issuance caps proof count to 1: 2 proofs MUST be rejected.
+        Services().use { runtime ->
+            runtime.route("/.well-known/openid-credential-issuer/membership") { Services.respond(it, 200, runtime.issuerMetadata()) }
+            runtime.route("/membership/credential-offer") { Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) }
+            runtime.route("/membership/fresh-proof") { Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
+            val twoProofAuth = object : MembershipAuthorization(runtime.clock) {
+                override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs =
+                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf("proof-1", "proof-2"), runtime.clock.instant())
+            }
+            val gateway = runtime.gateway(twoProofAuth)
+            val issuer = gateway.issuerCatalogue().single()
+            assertEquals(
+                LiveIssue.REQUEST_REFUSED,
+                liveFailure { gateway.startMembership(issuer, MembershipMode.BATCH) },
+            )
+        }
+
+        // Advertised batch_credential_issuance with batch_size=2 permits 2 proofs.
+        Services().use { runtime ->
+            val installed = mutableListOf<List<String>>()
+            val metadataWithBatch = json(
+                objectOf(runtime.issuerMetadata()) + ("batch_credential_issuance" to mapOf("batch_size" to 2)),
+            )
+            runtime.route("/.well-known/openid-credential-issuer/membership") { Services.respond(it, 200, metadataWithBatch) }
+            runtime.route("/membership/credential-offer") { Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) }
+            runtime.route("/membership/fresh-proof") { Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
+            runtime.route("/membership/issue") {
+                Services.respond(
+                    it, 200,
+                    json(mapOf("credentials" to listOf(mapOf("credential" to "c1"), mapOf("credential" to "c2")))),
+                )
+            }
+            val twoProofAuth = object : MembershipAuthorization(runtime.clock) {
+                override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs =
+                    LiveMembershipProofs(headers(destination), "wallet-attestation", listOf("proof-1", "proof-2"), runtime.clock.instant())
+
+                override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) {
+                    installed += credentials
+                }
+            }
+            val gateway = runtime.gateway(twoProofAuth)
+            val issuer = gateway.issuerCatalogue().single()
+            val progress = gateway.startMembership(issuer, MembershipMode.BATCH)
+            assertFalse(progress.pending)
+            assertEquals(2, progress.count)
+            assertEquals(listOf(listOf("c1", "c2")), installed)
+        }
+    }
+
     private suspend fun liveFailure(action: suspend () -> Unit): LiveIssue =
         (runCatching { action() }.exceptionOrNull() as LiveRefusal).issue
 

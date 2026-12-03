@@ -96,13 +96,38 @@ class StatusServiceConfiguration {
         inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
         SignedSnapshotHeadVerifier(inputs.profileId, inputs.runId, inputs.signers),
     )
-    @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
+    fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
         StatusHttpHandler(chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown)
+
+    @Bean("statusHttpHandler")
+    fun statusHttpHandlerBean(
+        chain: PairSnapshotChain,
+        inputs: StatusRuntimeInputs,
+        databaseClient: DatabaseClient,
+        seal: PrivateOperationSeal,
+    ): StatusHttpHandler {
+        val walletUrl = System.getenv("BGOW_STATUS_WALLET_READ_R2DBC_URL")?.takeIf(String::isNotBlank)
+        val walletDb = walletUrl?.let { DatabaseClient.create(ConnectionFactories.get(it)) }
+        val layoutDir = System.getenv("BGOW_STATUS_WALLET_LAYOUT_DIR")?.takeIf(String::isNotBlank)?.let(java.nio.file.Path::of)
+        val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, databaseClient)
+        val walletLists = WalletStatusListService(
+            inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
+            inputs.signers, inputs.authority, inputs.objectStore,
+            statusDatabase = databaseClient, walletDatabase = walletDb, seal = seal, layoutDirectory = layoutDir,
+        )
+        return StatusHttpHandler(
+            chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown,
+            finalReader, walletLists, seal,
+        )
+    }
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+        .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/successors-after/{after_sequence}/through/{target_head_sequence}.json"), handler::successorsPage)
         .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-mdoc") }
         .andRoute(GET("/pid-sd-jwt/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-sd-jwt") }
+        .andRoute(GET("/wia/v1/{run_id}/{list_id}")) { handler.walletStatusList(it, StatusListType.WIA_CLIENT_STATUS) }
+        .andRoute(GET("/ka/v1/{run_id}/{list_id}")) { handler.walletStatusList(it, StatusListType.KA_KEY_STORAGE_STATUS) }
 
     @Bean
     fun poaPublicRoutes(
@@ -152,7 +177,7 @@ class StatusServiceConfiguration {
             ?.takeIf(String::isNotBlank)
             ?.let { Duration.ofSeconds(it.toLong()) }
             ?: DEFAULT_CASCADE_CHECK_INTERVAL
-        return LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal, interval)
+        return LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal, interval, clock = inputs.clock)
     }
     @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
         LifecycleCascadeScheduler(service, inputs.clock)
@@ -193,7 +218,7 @@ class StatusHeartbeat(
             seal.seal()
             return@synchronized
         }
-        if (retryNotBefore?.let(now::isBefore) == true || !chain.heartbeatDue()) return@synchronized
+        if (retryNotBefore?.let(now::isBefore) == true || (!chain.heartbeatDue() && !publisher.hasPendingChanges())) return@synchronized
         try {
             seal.withOpenPublication { publisher.publish(now) }
             consecutiveConflicts = 0

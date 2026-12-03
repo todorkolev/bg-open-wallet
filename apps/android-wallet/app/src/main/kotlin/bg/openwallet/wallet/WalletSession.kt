@@ -86,6 +86,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         instances: List<SingleUsePidInstance>,
         now: Instant = Instant.now(),
         issuer: String? = null,
+        batchId: String? = null,
+        receiptDigest: String? = null,
     ): Int =
         PidBatchIssuance.admitIssuedBatch(
             pool = pidBatchPool,
@@ -94,6 +96,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             deviceKeyFor = ::hardwarePublicKey,
             now = now,
             issuer = issuer,
+            batchId = batchId,
+            receiptDigest = receiptDigest,
         )
 
     fun signDeviceAuthenticationWithAlias(keyAlias: String, deviceAuthenticationBytes: ByteArray): ByteArray? =
@@ -139,6 +143,9 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     init {
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
         factory.credentialHooks.admitPidWithIssuer = { instances, issuer -> storeIssuedPidBatch(instances, issuer = issuer) }
+        factory.credentialHooks.admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
+            storeIssuedPidBatch(instances, issuer = issuer, batchId = batchId, receiptDigest = receiptDigest)
+        }
         factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
         factory.credentialHooks.pidLastMetadata = { pidBatchPool.lastAdmittedMetadata }

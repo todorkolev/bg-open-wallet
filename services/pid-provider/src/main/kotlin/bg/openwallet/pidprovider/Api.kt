@@ -666,6 +666,9 @@ class PidController @Autowired constructor(
     private fun requireCoverHeaders(exchange: ServerWebExchange, contentType: String, exactBytes: Int, permitted: Set<String>) {
         val presented = mutableSetOf<String>()
         exchange.request.headers.forEach { name, _ -> presented += name.lowercase() }
+        if ("dpop" in permitted && "dpop" !in presented && (presented + "dpop") == permitted) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER, "invalid_dpop_proof")
+        }
         if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null || presented != permitted ||
             exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != contentType ||
             exactHeader(exchange, HttpHeaders.CONTENT_ENCODING) != "bgow-pad-v1" ||
@@ -692,12 +695,16 @@ class PidController @Autowired constructor(
             }
             s to failure.reason.name
         } else {
-            when (failure.reason) {
-                FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED to "invalid_client"
-                FailureReason.WRONG_ATH, FailureReason.WRONG_JKT -> HttpStatus.UNAUTHORIZED to "invalid_token"
-                FailureReason.EXPIRED, FailureReason.CONFLICT, FailureReason.REPLAY,
-                FailureReason.WIA_REUSE, FailureReason.WRONG_TIME, FailureReason.AMBIGUOUS_FAILURE ->
-                    HttpStatus.BAD_REQUEST to "invalid_grant"
+            when {
+                failure.errorCode == "invalid_dpop_proof" -> HttpStatus.BAD_REQUEST to "invalid_dpop_proof"
+                failure.errorCode == "invalid_grant" -> HttpStatus.BAD_REQUEST to "invalid_grant"
+                failure.reason == FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED to "invalid_client"
+                failure.reason == FailureReason.WRONG_ATH -> HttpStatus.BAD_REQUEST to "invalid_dpop_proof"
+                failure.reason == FailureReason.WRONG_JKT -> HttpStatus.BAD_REQUEST to "invalid_grant"
+                failure.reason in setOf(
+                    FailureReason.EXPIRED, FailureReason.CONFLICT, FailureReason.REPLAY,
+                    FailureReason.WIA_REUSE, FailureReason.WRONG_TIME, FailureReason.AMBIGUOUS_FAILURE,
+                ) -> HttpStatus.BAD_REQUEST to "invalid_grant"
                 else -> HttpStatus.BAD_REQUEST to "invalid_request"
             }
         }
@@ -708,8 +715,12 @@ class PidController @Autowired constructor(
             .contentLength(size.toLong()).cacheControl(CacheControl.noStore())
         if (!grant) {
             builder = builder.header(HttpHeaders.PRAGMA, "no-cache")
-            if (status == HttpStatus.UNAUTHORIZED && errorCode == "invalid_token") {
-                builder = builder.header(HttpHeaders.WWW_AUTHENTICATE, """DPoP error="invalid_token"""")
+            if (status == HttpStatus.UNAUTHORIZED) {
+                val challenge = when (errorCode) {
+                    "invalid_client" -> """OAuth-Client-Attestation error="invalid_client""""
+                    else -> """DPoP algs="ES256", error="$errorCode""""
+                }
+                builder = builder.header(HttpHeaders.WWW_AUTHENTICATE, challenge)
             }
         }
         return releasePadded(builder.body(body), started)

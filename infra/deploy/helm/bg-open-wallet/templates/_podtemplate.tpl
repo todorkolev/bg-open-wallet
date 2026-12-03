@@ -224,7 +224,15 @@ spec:
           mountPath: /etc/bgow/tls
           readOnly: true
         {{- end }}
+        {{- $prodTemplate := eq (include "bg-open-wallet.environment" $g.environment) "production" }}
+        {{- $protectedMounts := list }}
+        {{- if and $prodTemplate (has $serviceName (list "witness-service" "transparency-service" "rp-registry")) }}
+        {{- $protectedMounts = append $protectedMounts ($persistence.mountPath | default "") }}
+        {{- end }}
         {{- range $mount := ($svc.secretMounts | default list) }}
+        {{- if $protectedMounts }}
+        {{- include "bg-open-wallet.validateNonPvcMount" (dict "serviceName" $serviceName "volumeName" (printf "secret-%s" $mount.name) "mountPath" $mount.mountPath "protectedPaths" $protectedMounts) }}
+        {{- end }}
         - name: {{ printf "secret-%s" $mount.name | quote }}
           mountPath: {{ $mount.mountPath | quote }}
           readOnly: true
@@ -434,6 +442,7 @@ spec:
         {{- $prod := eq (include "bg-open-wallet.environment" $g.environment) "production" }}
         {{- $persistentEnvs := (include "bg-open-wallet.persistentPathEnvNames" $serviceName | fromJson).names | default list }}
         {{- $persistentSeen := dict }}
+        {{- $persistentNormalized := dict }}
         {{- $mountPath := ($svc.persistence | default dict).mountPath }}
         {{- $listenerEnv := include "bg-open-wallet.listenerEnvName" $serviceName }}
         {{- $listenerSeen := false }}
@@ -445,6 +454,11 @@ spec:
         {{- end }}
         {{- if and $prod (has $name $persistentEnvs) }}
         {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $serviceName "envName" $name "value" $resolved "mountPath" $mountPath) }}
+        {{- $normVal := clean $resolved }}
+        {{- if and (eq $serviceName "rp-registry") (hasKey $persistentNormalized $normVal) (ne (get $persistentNormalized $normVal) $name) }}
+        {{- fail (printf "Service %s persistent path envs %s and %s must be distinct (both resolve to %q)" $serviceName (get $persistentNormalized $normVal) $name $normVal) }}
+        {{- end }}
+        {{- $_ := set $persistentNormalized $normVal $name }}
         {{- $_ := set $persistentSeen $name true }}
         {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
@@ -463,6 +477,11 @@ spec:
         {{- end }}
         {{- if and $prod (has .name $persistentEnvs) }}
         {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $serviceName "envName" .name "value" .value "mountPath" $mountPath) }}
+        {{- $normVal := clean .value }}
+        {{- if and (eq $serviceName "rp-registry") (hasKey $persistentNormalized $normVal) (ne (get $persistentNormalized $normVal) .name) }}
+        {{- fail (printf "Service %s persistent path envs %s and %s must be distinct (both resolve to %q)" $serviceName (get $persistentNormalized $normVal) .name $normVal) }}
+        {{- end }}
+        {{- $_ := set $persistentNormalized $normVal .name }}
         {{- $_ := set $persistentSeen .name true }}
         {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" .value) }}

@@ -75,9 +75,10 @@ object MdocIssuerSignedVerifier {
         val docType = MdocStrictCbor(requireNotNull(mso["docType"]) { "MSO docType absent" }).onlyText()
         require(docType in admittedDocTypes) { "Issued credential has an unexpected docType" }
         val validity = MdocStrictCbor(requireNotNull(mso["validityInfo"]) { "MSO validityInfo absent" }).readStringMap()
+        val signed = dateTime(requireNotNull(validity["signed"]) { "MSO signed absent" })
         val validFrom = dateTime(requireNotNull(validity["validFrom"]) { "MSO validFrom absent" })
         val validUntil = dateTime(requireNotNull(validity["validUntil"]) { "MSO validUntil absent" })
-        validity["signed"]?.let { require(!dateTime(it).isAfter(validUntil)) { "MSO signed exceeds validUntil" } }
+        require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) { "Issued credential is not valid now" }
 
@@ -147,7 +148,7 @@ object MdocIssuerSignedVerifier {
         )
         require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
         val outer = MdocStrictCbor(payload)
-        return if (outer.peekTag24()) outer.expectTag24Bytes().also { outer.requireEnd() } else payload
+        return outer.expectTag24Bytes().also { outer.requireEnd() }
     }
 
     private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {

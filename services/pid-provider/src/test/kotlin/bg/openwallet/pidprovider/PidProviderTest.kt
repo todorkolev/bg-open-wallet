@@ -3475,7 +3475,7 @@ private fun activePoaEpoch(f: Fixture): PoaEpoch {
     expectRefreshOAuthError(400, "invalid_grant") {
         f.http.poaRefresh(retry.copy(dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)), prepared.exactPaddedBody)
     }
-    expectRefreshOAuthError(400, "invalid_grant") {
+    expectRefreshOAuthError(400, "invalid_dpop_proof") {
         f.http.poaRefresh(retry.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint)), prepared.exactPaddedBody)
     }
     return PoaEpoch(prepared.flow, prepared.wia, prepared.wiaKey,
@@ -5104,22 +5104,46 @@ private fun testPoaRefreshRfc6749Errors() {
         BaselineOracle.poaRefreshRequestBytes,
     )
 
-    // 1. Wrong DPoP key -> HTTP 401 invalid_token with WWW-Authenticate: DPoP error="invalid_token"
+    // 1. Valid DPoP proof signed by wrong key (thumbprint mismatch) -> RFC 9449 §5 HTTP 400 invalid_grant (NOT 401 invalid_token!)
     val nextWiaKey = ecKey(); val nextWia = f.wia(nextWiaKey, f.runId)
-    val wrongDpopErr = expectRefreshOAuthError(401, "invalid_token") {
+    expectRefreshOAuthError(400, "invalid_grant") {
         f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
             BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), f.dpop(ecKey(), endpoint)),
             paddedForm(epoch.rotatedRefreshToken))
     }
-    check(wrongDpopErr.wwwAuthenticate == """DPoP error="invalid_token"""") {
-        "expected WWW-Authenticate for 401 invalid_token, got ${wrongDpopErr.wwwAuthenticate}"
+
+    // 1b. R16 #13: Invalid DPoP proof (wrong htu) -> RFC 9449 §5 HTTP 400 invalid_dpop_proof!
+    expectRefreshOAuthError(400, "invalid_dpop_proof") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint),
+            f.dpop(epoch.flow.poaDpop, "$endpoint/wrong")),
+            paddedForm(epoch.rotatedRefreshToken))
     }
 
-    // 2. Wrong WIA client attestation (mismatched PoP key) -> HTTP 401 invalid_client
-    expectRefreshOAuthError(401, "invalid_client") {
+    // 1c. R16 #13: Invalid DPoP proof (corrupted signature) -> RFC 9449 §5 HTTP 400 invalid_dpop_proof (NOT 401 invalid_client!)
+    val validDpop = f.dpop(epoch.flow.poaDpop, endpoint)
+    val badSigDpop = validDpop.dropLast(4) + if (validDpop.endsWith("AAAA")) "BBBB" else "AAAA"
+    expectRefreshOAuthError(400, "invalid_dpop_proof") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), badSigDpop),
+            paddedForm(epoch.rotatedRefreshToken))
+    }
+
+    // 1d. R16 #13: Malformed DPoP proof -> RFC 9449 §5 HTTP 400 invalid_dpop_proof!
+    expectRefreshOAuthError(400, "invalid_dpop_proof") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), "not-a-jwt"),
+            paddedForm(epoch.rotatedRefreshToken))
+    }
+
+    // 2. Wrong WIA client attestation (mismatched PoP key) -> HTTP 401 invalid_client WITH RFC 9110 §15.5.2 WWW-Authenticate!
+    val wrongClientErr = expectRefreshOAuthError(401, "invalid_client") {
         f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
             BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(ecKey(), endpoint), f.dpop(epoch.flow.poaDpop, endpoint)),
             paddedForm(epoch.rotatedRefreshToken))
+    }
+    check(!wrongClientErr.wwwAuthenticate.isNullOrBlank() && "invalid_client" in wrongClientErr.wwwAuthenticate) {
+        "expected RFC 9110 WWW-Authenticate challenge on 401 invalid_client, got ${wrongClientErr.wwwAuthenticate}"
     }
 
     // 3. Conflicting replay binding (changed WIA on prior refresh token) -> HTTP 400 invalid_grant (NOT 409 CONFLICT!)
@@ -5146,7 +5170,7 @@ private fun testPoaRefreshRfc6749Errors() {
             expired.wiaPop(expiredWiaKey, expiredEndpoint), expired.dpop(expiredEpoch.flow.poaDpop, expiredEndpoint)),
             paddedForm(expiredEpoch.rotatedRefreshToken))
     }
-    println("PROOF R15-#15 poa-refresh-rfc6749-errors expired=400/invalid_grant conflict=400/invalid_grant wrong_dpop=401/invalid_token wrong_client=401/invalid_client")
+    println("PROOF R15-#15+R16-#13 poa-refresh-rfc9449 wrong_htu=400/invalid_dpop_proof bad_sig=400/invalid_dpop_proof wrong_key=400/invalid_grant wrong_client=401/invalid_client+WWW-Authenticate")
 }
 
 private fun expectAnyProtocolFailure(block: () -> Unit) {

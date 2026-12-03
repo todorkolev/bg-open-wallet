@@ -49,11 +49,10 @@ public enum MdocIssuerSignedVerifier {
 
         var validityCursor = MdocCBORCursor(try required(mso["validityInfo"]))
         let validity = try validityCursor.readStringMap()
+        let signed = try dateTime(try required(validity["signed"]))
         let validFrom = try dateTime(try required(validity["validFrom"]))
         let validUntil = try dateTime(try required(validity["validUntil"]))
-        if let signed = validity["signed"] {
-            try requireContract(try dateTime(signed) <= validUntil, "MSO signed exceeds validUntil")
-        }
+        try requireContract(signed == validFrom, "MSO signed must equal validFrom")
         try requireContract(validFrom < validUntil, "MSO validity window is empty")
         try requireContract(validFrom <= now && now < validUntil, "Issued credential is not valid now")
 
@@ -150,7 +149,6 @@ public enum MdocIssuerSignedVerifier {
             "IssuerAuth signature is invalid"
         )
         var outer = MdocCBORCursor(payload)
-        guard outer.isTag24 else { return payload }
         let mso = try outer.readTag24Bytes()
         try outer.requireEnd()
         return mso

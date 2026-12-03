@@ -199,6 +199,13 @@ class R2dbcFinalPublicationReader(
         row.get("list_uri", String::class.java)!! to ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!)
     }.all().collectList().block().orEmpty().associate { it }
 
+    fun statusObject(uri: String): ExactBytes? = database.sql(
+        """SELECT exact_compact_jws FROM final_status_publication
+           WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri""",
+    ).bind("profile", profileId).bind("run", runId).bind("uri", uri)
+        .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }
+        .one().block()
+
     fun pidSnapshot(): ExactBytes = database.sql(
         """SELECT exact_compact_jws FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run""",
     ).bind("profile", profileId).bind("run", runId)
@@ -274,6 +281,8 @@ class R2dbcFinalPublicationPersistence(
                 .bind("issued", snapshot.issuedAt).bind("expires", snapshot.expiresAt).fetch().rowsUpdated().flatMap { inserted ->
                     if (inserted != 1L) Mono.error(StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT))
                     else Flux.fromIterable(statusLists).concatMap { published ->
+                        val compactBytes = published.compact.bytes()
+                        val digest = sha256Hex(compactBytes)
                         client.sql(
                             """INSERT INTO final_status_publication(profile_id,run_id,list_uri,list_type,pid_status_epoch,
                                exact_compact_jws,issued_at,expires_at) VALUES(:profile,:run,:uri,:type,:epoch,:compact,:issued,:expires)""",
@@ -281,8 +290,15 @@ class R2dbcFinalPublicationPersistence(
                             .bind("type", published.type.name).let { spec ->
                                 if (published.epoch == null) spec.bindNull("epoch", Long::class.javaObjectType)
                                 else spec.bind("epoch", published.epoch)
-                            }.bind("compact", published.compact.bytes()).bind("issued", published.issuedAt)
+                            }.bind("compact", compactBytes).bind("issued", published.issuedAt)
                             .bind("expires", published.expiresAt).fetch().rowsUpdated()
+                            .then(
+                                client.sql(
+                                    """INSERT INTO published_status_object(compact_jws_sha256, exact_compact_jws)
+                                       VALUES(:digest, :compact)
+                                       ON CONFLICT (compact_jws_sha256) DO NOTHING""",
+                                ).bind("digest", digest).bind("compact", compactBytes).fetch().rowsUpdated(),
+                            )
                     }.then(client.sql(
                         """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
                            VALUES('FINAL_STATUS_PUBLICATION',:run,:payload,:at)""",

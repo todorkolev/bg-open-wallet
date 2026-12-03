@@ -58,6 +58,20 @@ class IacaTrustUnconfigured : IllegalStateException("No IACA trust list is confi
  *   `IssuerSignedItem`
  */
 object Iso18013DeviceResponseVerifier {
+    private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+    )
+    private val SUPPORTED_LEAF_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.37", // ExtendedKeyUsage
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+        "2.5.29.17", // SubjectAlternativeName
+    )
     private const val MAX_DEVICE_RESPONSE_BYTES = 256 * 1024
     private const val MAX_CBOR_DEPTH = 16
     private const val COSE_ALG_ES256 = -7
@@ -279,7 +293,10 @@ object Iso18013DeviceResponseVerifier {
         val at = Date.from(now)
         val leaf = chain.first()
         leaf.checkValidity(at)
-        require(!leaf.hasUnsupportedCriticalExtension()) { "DS certificate has unsupported critical extension" }
+        require(
+            !leaf.hasUnsupportedCriticalExtension() &&
+                leaf.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_LEAF_CRITICAL_EXTENSIONS },
+        ) { "DS certificate has unsupported critical extension" }
         require(leaf.basicConstraints < 0) { "DS certificate must not be a CA certificate" }
         require(leaf.keyUsage?.getOrNull(0) == true) { "DS certificate missing digitalSignature key usage" }
         X509Certificates.requireP256(leaf.publicKey)
@@ -288,7 +305,10 @@ object Iso18013DeviceResponseVerifier {
             val subject = chain[i]
             val issuer = chain[i + 1]
             issuer.checkValidity(at)
-            require(!issuer.hasUnsupportedCriticalExtension()) { "Intermediate CA has unsupported critical extension" }
+            require(
+                !issuer.hasUnsupportedCriticalExtension() &&
+                    issuer.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_CA_CRITICAL_EXTENSIONS },
+            ) { "Intermediate CA has unsupported critical extension" }
             require(issuer.basicConstraints >= i && issuer.keyUsage?.getOrNull(5) == true) {
                 "Intermediate certificate is not a valid CA"
             }
@@ -332,11 +352,7 @@ object Iso18013DeviceResponseVerifier {
         now: Instant,
     ): ParsedMso {
         val outer = StrictCborReader(taggedOrRawMso)
-        val msoBytes = if (outer.peekTag24()) {
-            outer.expectTag24Bytes().also { outer.requireEnd() }
-        } else {
-            taggedOrRawMso
-        }
+        val msoBytes = outer.expectTag24Bytes().also { outer.requireEnd() }
         val mso = StrictCborReader(msoBytes).readStringMap()
 
         val version = StrictCborReader(requireNotNull(mso["version"]) { "MSO missing version" }).onlyText()
@@ -349,12 +365,11 @@ object Iso18013DeviceResponseVerifier {
         require(docType == expectedDocType) { "MSO docType mismatch" }
 
         val validity = StrictCborReader(requireNotNull(mso["validityInfo"]) { "MSO missing validityInfo" }).readStringMap()
+        val signed = StrictCborReader(requireNotNull(validity["signed"]) { "MSO missing signed" }).onlyDateTime()
         val validFrom = StrictCborReader(requireNotNull(validity["validFrom"]) { "MSO missing validFrom" }).onlyDateTime()
         val validUntil = StrictCborReader(requireNotNull(validity["validUntil"]) { "MSO missing validUntil" }).onlyDateTime()
-        validity["signed"]?.let { signedBytes ->
-            val signed = StrictCborReader(signedBytes).onlyDateTime()
-            require(!signed.isAfter(validUntil)) { "MSO signed timestamp exceeds validUntil" }
-        }
+        require(signed == validFrom) { "MSO signed must equal validFrom" }
+        require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) {
             "MSO validity window invalid at verification time"
         }
@@ -451,10 +466,12 @@ object Iso18013DeviceResponseVerifier {
     ) {
         val deviceSigned = StrictCborReader(deviceSignedBytes).readStringMap()
         val deviceNameSpacesBytes = requireNotNull(deviceSigned["nameSpaces"]) { "DeviceSigned missing nameSpaces" }
-        // Validate DeviceNameSpacesBytes is a Tag 24 wrapped CBOR bstr
+        // Validate DeviceNameSpacesBytes is a Tag 24 wrapped CBOR bstr containing strictly an empty CBOR map {}
         val nsReader = StrictCborReader(deviceNameSpacesBytes)
-        nsReader.expectTag24Bytes()
+        val innerDeviceNameSpaces = nsReader.expectTag24Bytes()
         nsReader.requireEnd()
+        val deviceNameSpacesMap = StrictCborReader(innerDeviceNameSpaces).readStringMap()
+        require(deviceNameSpacesMap.isEmpty()) { "DeviceNameSpaces must be empty under the age-only profile" }
 
         val deviceAuthBytes = requireNotNull(deviceSigned["deviceAuth"]) { "DeviceSigned missing deviceAuth" }
         val deviceAuth = StrictCborReader(deviceAuthBytes).readStringMap()
@@ -469,6 +486,9 @@ object Iso18013DeviceResponseVerifier {
 
         val deviceSignature = deviceAuth["deviceSignature"]
         val deviceMac = deviceAuth["deviceMac"]
+        require(!(deviceSignature != null && deviceMac != null)) {
+            "DeviceAuth must not contain both deviceSignature and deviceMac"
+        }
         when {
             deviceSignature != null -> verifyDeviceSignature(
                 coseSign1Bytes = deviceSignature,

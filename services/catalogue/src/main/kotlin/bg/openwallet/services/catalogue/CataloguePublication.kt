@@ -26,7 +26,7 @@ class CataloguePublication(
     private val clock: Clock,
     private val minimumVersion: Long,
 ) {
-    private val directory = Files.createDirectories(directory).toRealPath()
+    private val directory = (if (Files.isDirectory(directory)) directory else Files.createDirectories(directory)).toRealPath()
 
     init { require(minimumVersion > 0) }
 
@@ -44,14 +44,14 @@ class CataloguePublication(
         return append(envelope, verifier.verify(envelope, now), now)
     }
 
-    private fun append(envelope: CatalogueEnvelope, next: VerifiedCatalogue, now: Instant): VerifiedCatalogue = locked {
+    private fun append(envelope: CatalogueEnvelope, next: VerifiedCatalogue, now: Instant): VerifiedCatalogue = writeLocked {
         if (now < next.effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
         if (now >= next.effectiveUntil) refuse(CatalogueReason.EXPIRED)
         val prior = head()
         val identical = checkCatalogueSuccessor(
             prior?.second, prior?.first?.releaseManifest, next, envelope.releaseManifest, minimumVersion,
         )
-        if (identical) return@locked next
+        if (identical) return@writeLocked next
 
         if (next.releaseIssuedAt.epochSecond < 0) refuse(CatalogueReason.INVALID_DOCUMENT)
         val target = directory.resolve(snapshotFilename(next.version, next.releaseIssuedAt))
@@ -93,7 +93,7 @@ class CataloguePublication(
         return reference
     }
 
-    fun read(snapshotReference: String? = null): CatalogueEnvelope = locked {
+    fun read(snapshotReference: String? = null): CatalogueEnvelope = readLocked {
         val allFiles = files()
         val headPath = allFiles.lastOrNull() ?: refuse(CatalogueReason.MISSING)
         val (envelope, record) = readRecord(headPath)
@@ -101,7 +101,7 @@ class CataloguePublication(
         if (record.version < minimumVersion) refuse(CatalogueReason.ROLLBACK)
         if (now < record.releaseIssuedAt) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
         record.requireCurrent(now)
-        if (snapshotReference == null || snapshotReference == record.reference) return@locked envelope
+        if (snapshotReference == null || snapshotReference == record.reference) return@readLocked envelope
         val historical = allFiles.dropLast(1)
         verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
         if (historical.any { cachedReferenceFor(it) == snapshotReference }) {
@@ -142,10 +142,40 @@ class CataloguePublication(
         return envelope to verifier.verifyStored(envelope)
     }
 
-    private fun <T> locked(action: () -> T): T = synchronized(processLock) {
+    private fun <T> writeLocked(action: () -> T): T = synchronized(processLock) {
         FileChannel.open(directory.resolve(".lock"), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
             channel.lock().use { action() }
         }
+    }
+
+    /**
+     * Supports read-only publication mounts without creating or writing `.lock`.
+     * Acquires a shared lock when `.lock` already exists and is readable; otherwise reads
+     * directly over the append-only, atomically-renamed immutable `.snapshot` files.
+     */
+    private fun <T> readLocked(action: () -> T): T = synchronized(processLock) {
+        val lockPath = directory.resolve(".lock")
+        val sharedChannel = if (Files.isRegularFile(lockPath, NOFOLLOW_LINKS)) {
+            runCatching { FileChannel.open(lockPath, READ, NOFOLLOW_LINKS) }.getOrNull()
+        } else null
+        if (sharedChannel != null) {
+            sharedChannel.use { channel ->
+                val lock = runCatching { channel.lock(0L, Long.MAX_VALUE, true) }.getOrNull()
+                if (lock != null) {
+                    lock.use { action() }
+                } else {
+                    readWithAtomicRetry(action)
+                }
+            }
+        } else {
+            readWithAtomicRetry(action)
+        }
+    }
+
+    private fun <T> readWithAtomicRetry(action: () -> T): T = try {
+        action()
+    } catch (_: java.nio.file.NoSuchFileException) {
+        action()
     }
 
     companion object {

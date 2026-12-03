@@ -508,8 +508,13 @@ internal class HttpContractHarness(
                 throw IllegalStateException("HTTP $status PID refresh non-RFC6749 failure (pragma=$pragma): ${String(decoded, StandardCharsets.UTF_8)}")
             }
             val code = error["error"].asString()
-            check(code in setOf("invalid_request", "invalid_client", "invalid_grant", "invalid_token")) {
-                "PID refresh returned non-RFC6749 error code: $code"
+            check(code in setOf("invalid_request", "invalid_client", "invalid_grant", "invalid_dpop_proof")) {
+                "PID refresh returned non-RFC6749/RFC9449 error code: $code"
+            }
+            if (status == 401) {
+                check(!wwwAuthenticate.isNullOrBlank()) {
+                    "HTTP 401 PID refresh error ($code) MUST include WWW-Authenticate per RFC 9110 §15.5.2"
+                }
             }
             throw PoaRefreshOAuthError(status, code, wwwAuthenticate)
         }

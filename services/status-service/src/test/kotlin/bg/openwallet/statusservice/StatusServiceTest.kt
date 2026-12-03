@@ -37,6 +37,8 @@ fun main(args: Array<String>) {
         "R15_MISSED_DEADLINE_VALID_UPSTREAM_INVALIDATES_ALL_30" to ::r15MissedDeadlineValidUpstreamInvalidatesAll30,
         "R15_UPSTREAM_SIGNER_NAMESPACE_BINDING" to ::r15UpstreamSignerNamespaceBinding,
         "R15_HEARTBEAT_REFUSES_PUBLISH_AFTER_PLANNED_TEARDOWN" to ::r15HeartbeatRefusesPublishAfterPlannedTeardown,
+        "R16_CASCADE_RECHECKS_DEADLINE_AFTER_UPSTREAM_READS" to ::r16CascadeRechecksDeadlineAfterUpstreamReads,
+        "R16_PID_SNAPSHOT_SUCCESSORS_AFTER_ENDPOINT" to ::r16PidSnapshotSuccessorsAfterEndpoint,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -1024,4 +1026,116 @@ private fun r15HeartbeatRefusesPublishAfterPlannedTeardown() {
         "heartbeat after plannedTeardown must seal without publishing (calls=$publishCalls, open=${seal.isOpen()})"
     }
     println("PROOF R15-#8 post-teardown-heartbeat=sealed publish_calls=0")
+}
+
+/** R16 #7: LifecycleCascadeService re-samples the clock AFTER WIA/KA fetches complete and fails closed past 24h. */
+private fun r16CascadeRechecksDeadlineAfterUpstreamReads() {
+    val created = Instant.parse("2026-08-01T00:00:00Z")
+    val deadline = created.plus(LIFECYCLE_CASCADE_SLA)
+    val clock = MutableClock(deadline.minusSeconds(1)) // starts 1s before the 24h deadline
+    val repository = InMemoryAssociationRepository()
+    val item = association(created)
+    repository.register(item)
+    val slowValidUpstream = UpstreamStatusReader {
+        // Simulates a 3s upstream fetch per read so completion lands at deadline + 5s while returning VALID.
+        clock.advanceSeconds(3)
+        UpstreamState.VALID
+    }
+    val service = LifecycleCascadeService(
+        repository, slowValidUpstream, PrivateOperationSeal.inMemoryForTest(), clock = clock,
+    )
+    expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { service.checkDue(clock.instant()) }
+    // All 30 PoA credentials must have been cascaded fail-closed rather than renewed!
+    check(!repository.cascade(item, clock.instant()).newlyCommitted) {
+        "association whose upstream fetch crossed 24h deadline must already be cascaded"
+    }
+
+    // Conversely, a fetch that starts and completes BEFORE the 24h deadline renews at completion time!
+    val okClock = MutableClock(deadline.minusSeconds(10))
+    val okRepo = InMemoryAssociationRepository()
+    val okItem = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 21 }))
+    okRepo.register(okItem)
+    val fastValidUpstream = UpstreamStatusReader {
+        okClock.advanceSeconds(2) // two reads -> +4s, completes at deadline - 6s
+        UpstreamState.VALID
+    }
+    val okService = LifecycleCascadeService(
+        okRepo, fastValidUpstream, PrivateOperationSeal.inMemoryForTest(), clock = okClock,
+    )
+    check(okService.checkDue(okClock.instant()).isEmpty())
+    val completionTime = deadline.minusSeconds(6)
+    // Next due deadline must reflect completion time (deadline - 6s + 24h), not sweep start!
+    val nextDue = okRepo.due(completionTime.plus(DEFAULT_CASCADE_CHECK_INTERVAL)).single()
+    check(nextDue.deadline == completionTime.plus(LIFECYCLE_CASCADE_SLA)) {
+        "valid check must record completion timestamp (${completionTime.plus(LIFECYCLE_CASCADE_SLA)}), got ${nextDue.deadline}"
+    }
+    println("PROOF R16-#7 post-fetch-deadline-recheck=LIFECYCLE_DEADLINE_MISSED+cascaded valid-records-completion=true")
+}
+
+/** R16 #14: GET /pid-pair-snapshot/v1/{run_id}/successors-after/{after_sequence}/through/{target_head_sequence}.json. */
+private fun r16PidSnapshotSuccessorsAfterEndpoint() {
+    val runId = "run-r16-succ"
+    val now = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(now)
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", runId, InMemorySnapshotPersistence(), clock, UNSIGNED_TEST_HEADS)
+    var previousDigest = "0".repeat(64)
+    val compacts = mutableListOf<String>()
+    for (seq in 0L until 125L) {
+        val compactBytes = ascii("hdr.payload-$seq.sig")
+        val head = PairSnapshotHead(seq, now, now.plus(Duration.ofHours(24)), previousDigest, ExactBytes(compactBytes))
+        check(chain.compareAndSwap(if (seq == 0L) null else previousDigest, head))
+        previousDigest = sha256Hex(compactBytes)
+        compacts += compactBytes.toString(Charsets.US_ASCII)
+    }
+
+    val routes = StatusServiceConfiguration().statusRoutes(StatusHttpHandler(chain, runId))
+    val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+        .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+            org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(routes),
+        )).bindNow()
+    try {
+        val client = java.net.http.HttpClient.newHttpClient()
+        val base = "http://127.0.0.1:${server.port()}"
+        fun get(path: String) = client.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("$base$path")).GET().build(),
+            java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+        )
+
+        val currentResp = get("/pid-pair-snapshot/v1/$runId/current.jws")
+        check(currentResp.statusCode() == 200)
+        val currentDigest = sha256Hex(currentResp.body())
+
+        // Page 1 of successors after 0 through 124 -> sequences 1..120 (120 objects, has_more = true).
+        val p1 = get("/pid-pair-snapshot/v1/$runId/successors-after/0/through/124.json")
+        check(p1.statusCode() == 200) { "expected 200, got ${p1.statusCode()}" }
+        check(p1.headers().firstValue("content-type").orElse("").startsWith("application/vnd.bg-open-wallet.signed-chain.v1+jcs"))
+        val cc = p1.headers().firstValue("cache-control").orElse("")
+        check("no-cache" in cc && "must-revalidate" in cc)
+        val n1 = JSON.readTree(p1.body())
+        check(n1["first_sequence"].asLong() == 1L && n1["last_sequence"].asLong() == 120L)
+        check(n1["target_head_sequence"].asLong() == 124L && n1["target_head_digest"].asString() == currentDigest)
+        check(n1["has_more"].asBoolean() && n1["objects"].size() == 120)
+        check(n1["objects"][0].asString() == compacts[1] && n1["objects"][119].asString() == compacts[120])
+
+        // Page 2: successors after 120 through 124 -> sequences 121..124 (4 objects, has_more = false, last == current.jws).
+        val p2 = get("/pid-pair-snapshot/v1/$runId/successors-after/120/through/124.json")
+        check(p2.statusCode() == 200)
+        val n2 = JSON.readTree(p2.body())
+        check(n2["first_sequence"].asLong() == 121L && n2["last_sequence"].asLong() == 124L)
+        check(!n2["has_more"].asBoolean() && n2["objects"].size() == 4)
+        check(n2["objects"][3].asString() == compacts[124])
+        check(sha256Hex(n2["objects"][3].asString().toByteArray(Charsets.US_ASCII)) == currentDigest)
+
+        // Invalid / out-of-range / wrong-run cases fail closed.
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/5/through/5.json").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/6/through/5.json").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/-1/through/5.json").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/0/through/125.json").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/not-a-num/through/5.json").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/$runId/successors-after/0/through/5.json?extra=1").statusCode() == 400)
+        check(get("/pid-pair-snapshot/v1/other-run/successors-after/0/through/5.json").statusCode() == 404)
+    } finally {
+        server.disposeNow()
+    }
+    println("PROOF R16-#14 successors-after=200 paginated=1..120+121..124 continuity=exact invalid=400 wrong_run=404")
 }
