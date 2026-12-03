@@ -237,7 +237,8 @@ struct TestMdocIssuer {
         saltBytes: Int? = nil,
         firstDigestID: Int = 0,
         omitLastItem: Bool = false,
-        appendIACA: Bool = false
+        appendIACA: Bool = false,
+        forbiddenMSOField: String? = nil
     ) throws -> Data {
         let namespace = namespace ?? docType
         let saltBytes = saltBytes ?? ([MdocIssuerSignedVerifier.pidDocType, MdocIssuerSignedVerifier.ageDocType].contains(docType) ? 32 : 16)
@@ -253,17 +254,23 @@ struct TestMdocIssuer {
         let digests = try CborEncoding.map(items.enumerated().map {
             (CborEncoding.integer(Int64($0.offset + firstDigestID)), CborEncoding.bytes(try WalletCrypto.sha256($0.element)))
         })
+        var keyInfo = [(CborEncoding.text("deviceKey"), Self.coseKey(deviceKey))]
+        if let forbiddenMSOField, ["keyInfo", "keyAuthorizations"].contains(forbiddenMSOField) {
+            keyInfo.append((CborEncoding.text(forbiddenMSOField), CborEncoding.map([])))
+        }
+        var validity = [
+            (CborEncoding.text("signed"), Self.tdate(validFrom)),
+            (CborEncoding.text("validFrom"), Self.tdate(validFrom)),
+            (CborEncoding.text("validUntil"), Self.tdate(validUntil)),
+        ]
+        if forbiddenMSOField == "expectedUpdate" { validity.append((CborEncoding.text("expectedUpdate"), Self.tdate(validUntil))) }
         var msoFields: [(Data, Data)] = [
             (CborEncoding.text("version"), CborEncoding.text("1.0")),
             (CborEncoding.text("digestAlgorithm"), CborEncoding.text("SHA-256")),
             (CborEncoding.text("docType"), CborEncoding.text(docType)),
             (CborEncoding.text("valueDigests"), CborEncoding.map([(CborEncoding.text(namespace), digests)])),
-            (CborEncoding.text("deviceKeyInfo"), CborEncoding.map([(CborEncoding.text("deviceKey"), Self.coseKey(deviceKey))])),
-            (CborEncoding.text("validityInfo"), CborEncoding.map([
-                (CborEncoding.text("signed"), Self.tdate(validFrom)),
-                (CborEncoding.text("validFrom"), Self.tdate(validFrom)),
-                (CborEncoding.text("validUntil"), Self.tdate(validUntil)),
-            ])),
+            (CborEncoding.text("deviceKeyInfo"), CborEncoding.map(keyInfo)),
+            (CborEncoding.text("validityInfo"), CborEncoding.map(validity)),
         ]
         if let status {
             msoFields.append((CborEncoding.text("status"), CborEncoding.map([

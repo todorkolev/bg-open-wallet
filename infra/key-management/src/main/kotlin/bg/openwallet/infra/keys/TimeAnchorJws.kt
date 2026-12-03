@@ -47,6 +47,9 @@ internal object ChainWindow {
  */
 internal object TimeAnchorJws {
     private const val TYP = "application/vnd.bg-open-wallet.trusted-time-anchor.v1+jws"
+    private const val REFRESH_TYP = "application/vnd.bg-open-wallet.trusted-time-refresh-proof.v1+jws"
+    private val refreshFields = setOf("profile_id", "run_id", "client_challenge", "anchor_sequence",
+        "anchor_digest", "server_time", "expires_at")
     private val zeros = "0".repeat(64)
     private val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
     private val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -135,9 +138,26 @@ internal object TimeAnchorJws {
         ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
     }
 
-    fun requireOrdinaryInput(input: ByteArray, keyVersionId: String, horizon: RunHorizon) {
+    fun requireOrdinaryInput(input: ByteArray, keyVersionId: String, horizon: RunHorizon,
+                             now: Instant, headSequence: Long?, headDigest: String?, headIssuedAt: Instant?) {
         // The existing opaque key-identification probe is not a JWS signing input.
         if (input.contentEquals("BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(Charsets.US_ASCII))) return
+        require(input.size <= 16_384 - 87)
+        if (publicationType(input) == REFRESH_TYP) {
+            val proof = publicationSigningInput(input, keyVersionId, REFRESH_TYP)
+            require(proof.members.keys == refreshFields &&
+                proof.text("profile_id") == horizon.profileId && proof.text("run_id") == horizon.runId &&
+                decode(proof.text("client_challenge")).size == 32 &&
+                proof.members.getValue("anchor_sequence").integerValue() == headSequence &&
+                proof.text("anchor_digest") == headDigest)
+            val serverTime = timestamp(proof.text("server_time"))
+            require(headIssuedAt != null && serverTime >= headIssuedAt &&
+                serverTime >= horizon.runStart && serverTime < horizon.expiresAt &&
+                serverTime < headIssuedAt.plus(ChainWindow.validity) &&
+                Duration.between(now, serverTime).abs() <= Duration.ofMinutes(5) &&
+                timestamp(proof.text("expires_at")) == serverTime.plusSeconds(60))
+            return
+        }
         val payload = publicationSigningInput(input, keyVersionId, TYP)
         require(payload.members.keys == fields &&
             payload.text("profile_id") == horizon.profileId && payload.text("run_id") == horizon.runId)

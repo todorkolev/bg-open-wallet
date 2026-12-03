@@ -411,3 +411,9 @@ internal fun requireBoundSigningKey(keyPair: KeyPair, presented: PublicKey, reas
     }
     if (!verified) throw ProtocolFailure(reason)
 }
+
+// The signed grant's existing JTI binds it to the exact DPoP access token,
+// preserving the published claim set and the server-generated random reference.
+internal fun poaGrantTokenBinding(accessToken: String, reference: String): String =
+    B64.encodeToString(sha256("BGOW_POA_GRANT_TOKEN_BINDING_V1\n$reference\n$accessToken".toByteArray(Charsets.US_ASCII))
+        .copyOf(16))

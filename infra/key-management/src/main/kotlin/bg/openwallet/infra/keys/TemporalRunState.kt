@@ -76,7 +76,7 @@ internal class TemporalRunState(
 ) {
     private val source = preRunClock
 
-    private class LiveAnchor(val issuedAt: Instant, val expiresAt: Instant, val monotonicAtAccept: Long)
+    private class LiveAnchor(val utcAtAccept: Instant, val expiresAt: Instant, val monotonicAtAccept: Long)
 
     // The signed anchor and the monotonic reading taken at acceptance are process
     // memory only: a restart has no time until a strictly newer anchor arrives.
@@ -99,7 +99,8 @@ internal class TemporalRunState(
 
     // Run timestamps are canonical UTC seconds. A real system clock normally
     // has a subsecond component; compare its signed second, not Instant equality.
-    private fun atSecond(expected: Instant): Boolean = trustedNow().epochSecond == expected.epochSecond
+    private fun atSecond(expected: Instant): Boolean =
+        trustedNow().epochSecond == expected.epochSecond && source().epochSecond == expected.epochSecond
     private fun preRunAtSecond(expected: Instant): Boolean = preRunNow().epochSecond == expected.epochSecond
 
     // Time is never a request field. A reading below the durable high-water
@@ -121,8 +122,11 @@ internal class TemporalRunState(
     private fun trustedNow(expectedSecond: Instant? = null): Instant {
         requireOpen()
         val current = anchor ?: denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
-        val now = current.issuedAt.plusNanos(monotonicNanos() - current.monotonicAtAccept)
-        if (expectedSecond != null && now.epochSecond != expectedSecond.epochSecond) {
+        val elapsed = monotonicNanos() - current.monotonicAtAccept
+        if (elapsed < 0) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+        val now = current.utcAtAccept.plusNanos(elapsed)
+        if (expectedSecond != null && (now.epochSecond != expectedSecond.epochSecond ||
+                source().epochSecond != expectedSecond.epochSecond)) {
             denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
         }
         if (now >= current.expiresAt) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
@@ -161,6 +165,13 @@ internal class TemporalRunState(
         val projection: SignedProjection? = null,
         val trustDestructionAuthorized: Boolean = false,
         val finalAnchorReceipt: Pair<String, Long>? = null,
+        val pidSnapshot: SignedPidSnapshot? = null,
+        val nextPrepublicationDigest: String? = null,
+        val pidSnapshotConfirmed: Boolean = false,
+    )
+
+    internal data class SignedPidSnapshot(
+        val sequence: Long, val digest: String, val issuedAt: Instant, val inputDigest: String, val signature: String,
     )
 
     internal data class SignedProjection(
@@ -375,8 +386,12 @@ internal class TemporalRunState(
         } else null
         persist(state.copy(timeSequence = head.sequence, timeDigest = head.digest, timeIssuedAt = head.issuedAt,
             finalAnchorReceipt = receipt))
-        anchor = LiveAnchor(head.issuedAt, head.expiresAt, monotonicNanos())
-        lastObserved = head.issuedAt
+        val effectiveTime = if (head.issuedAt == binding().horizon.expiresAt) {
+            // A final link delivered late may authenticate history, but cannot reopen the signing second.
+            maxOf(head.issuedAt, wall, state.timeHighWater ?: head.issuedAt)
+        } else head.issuedAt
+        anchor = LiveAnchor(effectiveTime, head.expiresAt, monotonicNanos())
+        lastObserved = effectiveTime
     }
 
     @Synchronized fun acceptTimeAnchor(compact: String) = acceptTimeChain(listOf(compact))
@@ -455,12 +470,12 @@ internal class TemporalRunState(
             nextSpkiBase64 = Base64.getEncoder().encodeToString(publicSpki)))
     }
 
-    @Synchronized fun recordInitialProjection(digest: String) {
+    @Synchronized fun recordInitialProjection(digest: String, nextFingerprint: String) {
         requireVerifiedRun()
         if (domain != "trust" || state.phase != TemporalPhase.NEXT ||
-            !atSecond(binding().horizon.runStart) || !digest.matches(hex) ||
+            !atSecond(binding().horizon.runStart) || !digest.matches(hex) || !nextFingerprint.matches(hex) ||
             state.initialProjectionDigest != null) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
-        persist(state.copy(initialProjectionDigest = digest))
+        persist(state.copy(initialProjectionDigest = digest, nextPrepublicationDigest = nextFingerprint))
     }
 
     @Synchronized fun beginCutover(expectedVersionId: String) {
@@ -468,7 +483,7 @@ internal class TemporalRunState(
         val boundary = binding().horizon.runStart.plusSeconds(24 * 60 * 60)
         if (domain != "trust" || state.phase != TemporalPhase.NEXT ||
             state.nextVersionId != expectedVersionId || !atSecond(boundary) ||
-            state.initialProjectionDigest == null ||
+            state.initialProjectionDigest == null || state.nextPrepublicationDigest == null ||
             boundary >= binding().horizon.expiresAt) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
         persist(state.copy(phase = TemporalPhase.CUTOVER_PENDING, cutoverAt = boundary))
     }
@@ -517,14 +532,71 @@ internal class TemporalRunState(
         val projection = try {
             TrustProjectionJws.requireSuccessorInput(input, keyVersion, binding().horizon, acceptedBootstrapJws(),
                 projectionHead(), final = false, successorVersion = state.nextVersionId,
-                predecessorVersion = cutover?.let { initialTrustVersion() })
+                predecessorVersion = cutover?.let { initialTrustVersion() }, prepublishedNext = state.nextPrepublicationDigest)
         } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
-        if (projection == null) return sign() // Sequence zero is admitted by recordInitialProjection.
+        if (projection == null) {
+            val runStart = binding().horizon.runStart
+            if (state.phase != TemporalPhase.NEXT || keyVersion != initialTrustVersion() || !atSecond(runStart))
+                denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+            return sign().also {
+                if (!atSecond(runStart)) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+            }
+        }
         val issued = projection.issuedAt
         val now = trustedNow()
-        if (issued > now || (cutover != null && issued < cutover)) denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (issued > now || cutover == null && state.nextPrepublicationDigest == null ||
+            cutover != null && (issued < cutover || state.projection?.head?.issuedAt?.let { it >= cutover } != true && issued != cutover)
+        ) denied(KeyBrokerRefusalReason.WRONG_OPERATION)
         val signature = sign()
         persist(state.copy(projection = signedProjection(input, projection, signature)))
+        return signature
+    }
+
+    @Synchronized fun validateOrdinaryTimeInput(input: ByteArray, version: String) {
+        TimeAnchorJws.requireOrdinaryInput(input, version, binding().horizon, trustedNow(), state.timeSequence,
+            state.timeDigest, state.timeIssuedAt)
+    }
+
+    private fun requirePidSuccessor(link: PidSnapshotLink) {
+        val prior = state.pidSnapshot
+        require(prior == null || state.pidSnapshotConfirmed)
+        val sequence = prior?.sequence ?: 0L
+        val digest = prior?.digest ?: binding().sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT")
+        val issuedAt = prior?.issuedAt ?: binding().horizon.runStart
+        require(link.sequence == Math.addExact(sequence, 1) && link.previousDigest == digest && link.issuedAt >= issuedAt)
+    }
+
+    @Synchronized fun requireFinalPidSuccessor(link: PidSnapshotLink) = requirePidSuccessor(link)
+
+    @Synchronized fun recordPublishedPidSnapshot(compact: String) {
+        requireVerifiedRun()
+        if (domain != "pid-status" || state.phase != TemporalPhase.VERIFIED ||
+            compact.length !in 1..MAX_COMPACT_CHAIN_BYTES || compact.any { it.code !in 33..126 }) {
+            denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        val digest = RunCertificatePlan.sha256(compact.toByteArray(Charsets.US_ASCII))
+        val signed = state.pidSnapshot
+        if (signed == null) {
+            if (digest != binding().sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT"))
+                denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        } else {
+            if (signed.digest != digest) denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+            if (!state.pidSnapshotConfirmed) persist(state.copy(pidSnapshotConfirmed = true))
+        }
+    }
+
+    @Synchronized fun signOrdinaryStatus(input: ByteArray, version: String, sign: () -> ByteArray): ByteArray {
+        requireOrdinaryPrivateUse(requireNotNull(finalSignerForDomain(domain)))
+        val link = requireOrdinaryStatusInput(input, domain, version, binding().horizon, trustedNow())
+            ?: return sign()
+        val inputDigest = RunCertificatePlan.sha256(input)
+        state.pidSnapshot?.takeIf { it.inputDigest == inputDigest }?.let {
+            return Base64.getDecoder().decode(it.signature)
+        }
+        requirePidSuccessor(link)
+        val signature = sign()
+        persist(state.copy(pidSnapshot = SignedPidSnapshot(link.sequence, compactJwsDigest(input, signature),
+            link.issuedAt, inputDigest, Base64.getEncoder().encodeToString(signature)), pidSnapshotConfirmed = false))
         return signature
     }
 
@@ -570,7 +642,7 @@ internal class TemporalRunState(
                     require(keyVersionId == state.nextVersionId && prior.issuedAt >= requireNotNull(state.cutoverAt))
                     TrustProjectionJws.requireSuccessorInput(requireNotNull(signingInput), keyVersionId, horizon,
                         acceptedBootstrapJws(), prior, final = true, successorVersion = state.nextVersionId,
-                        predecessorVersion = initialTrustVersion())
+                        predecessorVersion = initialTrustVersion(), prepublishedNext = state.nextPrepublicationDigest)
                 }
             }
         } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
@@ -591,7 +663,7 @@ internal class TemporalRunState(
         val projection = trustResult?.let { (input, signature) ->
             val validated = requireNotNull(TrustProjectionJws.requireSuccessorInput(input, requireNotNull(state.nextVersionId),
                 binding().horizon, acceptedBootstrapJws(), requireNotNull(state.projection).head, final = true,
-                successorVersion = state.nextVersionId, predecessorVersion = initialTrustVersion()))
+                successorVersion = state.nextVersionId, predecessorVersion = initialTrustVersion(), prepublishedNext = state.nextPrepublicationDigest))
             signedProjection(input, validated, signature)
         } ?: state.projection
         persist(state.copy(phase = TemporalPhase.SEALED, finalSetDigest = finalSetDigest, projection = projection))
@@ -607,26 +679,25 @@ internal class TemporalRunState(
 
     @Synchronized fun trustDestructionAuthorized(): Boolean = state.trustDestructionAuthorized
 
-    @Synchronized fun authorizeExpiredTrustDestruction(): Boolean {
+    @Synchronized fun authorizeExpiredFinalSignerDestruction(): Boolean {
         requireOpen()
-        if (domain != "trust" || state.phase != TemporalPhase.SEALED) return false
+        if (finalSignerForDomain(domain) == null || state.bootstrapJws == null ||
+            domain == "trust" && state.phase != TemporalPhase.SEALED) return false
         if (state.trustDestructionAuthorized) return true
-        val teardown = binding().horizon.expiresAt
-        if (state.timeIssuedAt != teardown) return false
-        // This terminal custody decision uses the elapsed time since the verified final anchor.
-        // Expired anchors cannot authorize a signature or seed the live clock. A broker restart
-        // on the same boot can continue the retention timer using the durably bound receipt.
-        val elapsed = anchor?.takeIf { it.issuedAt == teardown }?.let {
-            monotonicNanos() - it.monotonicAtAccept
-        } ?: run {
-            val (boot, atAccept) = state.finalAnchorReceipt ?: return false
-            val (currentBoot, now) = retentionClock() ?: return false
-            if (boot != currentBoot) return false
-            now - atAccept - 10_000_000L // Account for coarse kernel uptime readings.
+        val deadline = binding().horizon.expiresAt.plus(ChainWindow.finalHeadValidity)
+        val receipt = state.finalAnchorReceipt
+        val currentReceipt = retentionClock()
+        val expired = if (receipt != null && currentReceipt?.first == receipt.first) {
+            currentReceipt.second - receipt.second - 10_000_000L >= ChainWindow.finalHeadValidity.toNanos() ||
+                anchor?.let { it.utcAtAccept.plusNanos(monotonicNanos() - it.monotonicAtAccept) >= deadline } == true
+        } else {
+            // The token volume authenticates the deadline. The lifecycle clock is used only
+            // for terminal erasure when a monotonic receipt is unavailable or from another boot.
+            val observed = source()
+            observed >= deadline && observed >= (state.timeHighWater ?: deadline)
         }
-        if (elapsed < ChainWindow.finalHeadValidity.toNanos()) return false
-        val observed = teardown.plusNanos(elapsed)
-        lastObserved = observed
+        if (!expired) return false
+        lastObserved = deadline
         persist(state.copy(trustDestructionAuthorized = true))
         return true
     }
@@ -664,7 +735,7 @@ internal class TemporalRunState(
             val bytes = Files.readAllBytes(file)
             val root = StrictJson.parse(bytes).objectValue()
             if (!CanonicalJson.bytes(root).contentEquals(bytes) ||
-                root.members.keys - setOf("projection_head", "trust_destruction_authorized", "final_anchor_receipt") != setOf("schema", "run_id", "domain", "phase", "prospective",
+                root.members.keys - setOf("projection_head", "trust_destruction_authorized", "final_anchor_receipt", "pid_snapshot", "next_prepublication_digest", "pid_snapshot_confirmed") != setOf("schema", "run_id", "domain", "phase", "prospective",
                     "prospective_lock_sha256", "binding", "bootstrap_jws",
                     "references", "next_version_id", "next_spki", "initial_projection_digest",
                     "cutover_at", "final_used", "final_set_digest", "time_high_water",
@@ -717,7 +788,7 @@ internal class TemporalRunState(
                     RunBootstrapJws.derToJose(Base64.getDecoder().decode(signature))
                     SignedProjection(head, inputDigest, signature)
                 }, root.members["trust_destruction_authorized"]?.let {
-                    require(domain == "trust" && phase == TemporalPhase.SEALED && it == JsonBoolean(true))
+                    require(finalSignerForDomain(domain) != null && (domain != "trust" || phase == TemporalPhase.SEALED) && it == JsonBoolean(true))
                     true
                 } ?: false, root.members["final_anchor_receipt"]?.let {
                     val receipt = it.objectValue()
@@ -727,7 +798,22 @@ internal class TemporalRunState(
                     val nanos = receipt.members.getValue("uptime_nanos").integerValue()
                     require(java.util.UUID.fromString(boot).toString() == boot && nanos >= 0)
                     boot to nanos
-                })
+                }, root.members["pid_snapshot"]?.objectValue()?.let { row ->
+                    require(domain == "pid-status" && row.members.keys == setOf("sequence", "digest", "issued_at", "input_digest", "signature"))
+                    SignedPidSnapshot(row.members.getValue("sequence").integerValue(), row.text("digest"),
+                        ChainWindow.timestamp(row.text("issued_at")), row.text("input_digest"), row.text("signature"))
+                        .also {
+                            require(it.sequence in 1..9_007_199_254_740_991L && it.digest.matches(hex) && it.inputDigest.matches(hex) &&
+                                prospective != null && it.issuedAt >= prospective.runStart && it.issuedAt < prospective.expiresAt)
+                            RunBootstrapJws.derToJose(Base64.getDecoder().decode(it.signature))
+                        }
+                }, root.members["next_prepublication_digest"]?.let {
+                    require(domain == "trust" && root.optionalText("initial_projection_digest") != null)
+                    it.stringValue().also { digest -> require(digest.matches(hex)) }
+                }, root.members["pid_snapshot_confirmed"]?.let {
+                    require(it == JsonBoolean(true) && root.members["pid_snapshot"] != null)
+                    true
+                } ?: false)
             if (phase != TemporalPhase.EMPTY) {
                 require(prospective != null && prospective.runId == runId)
                 prospective.validate()
@@ -783,6 +869,14 @@ internal class TemporalRunState(
         })),
     ).apply {
         if (value.trustDestructionAuthorized) put("trust_destruction_authorized", JsonBoolean(true))
+        if (value.pidSnapshotConfirmed) put("pid_snapshot_confirmed", JsonBoolean(true))
+        value.nextPrepublicationDigest?.let { put("next_prepublication_digest", JsonString(it)) }
+        value.pidSnapshot?.let { head ->
+            put("pid_snapshot", JsonObject(linkedMapOf(
+                "sequence" to JsonInteger(head.sequence), "digest" to JsonString(head.digest),
+                "issued_at" to JsonString(head.issuedAt.toString()), "input_digest" to JsonString(head.inputDigest),
+                "signature" to JsonString(head.signature))))
+        }
         value.finalAnchorReceipt?.let { (boot, uptime) ->
             put("final_anchor_receipt", JsonObject(linkedMapOf(
                 "boot_id" to JsonString(boot), "uptime_nanos" to JsonInteger(uptime))))

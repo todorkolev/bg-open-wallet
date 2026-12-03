@@ -33,6 +33,7 @@ import bg.openwallet.statusservice.TombstoneCoverage
 import bg.openwallet.statusservice.UpstreamState
 import bg.openwallet.statusservice.ExactBytes as StatusBytes
 import bg.openwallet.trustpublication.ChainRecovery
+import bg.openwallet.trustpublication.FinalStatusPublicationSource
 import bg.openwallet.trustpublication.InMemoryChainPersistence
 import bg.openwallet.trustpublication.Jcs as TrustJcs
 import bg.openwallet.trustpublication.MutableClock as TrustClock
@@ -218,7 +219,9 @@ private fun trustedTimeFreshnessAndNoNetwork() {
 
     val forkClock = TrustClock(RUN_START)
     val forkSigner = TrustSigner(environment.profile.trustedTime.logicalKeyId, environment.timeSigner.pair)
-    val forkAnchors = TrustedTimeAnchorService(environment.profile, environment.context, forkSigner, InMemoryChainPersistence(), forkClock)
+    val forkAnchors = TrustedTimeAnchorService(
+        environment.profile, environment.context, forkSigner, environment.preStagedTimePersistence(forkSigner), forkClock,
+    )
     val forkRefresh = TrustedTimeRefreshService(environment.profile, environment.context, forkAnchors, forkSigner, forkClock)
     val forkChallenge = challenge(environment, 11)
     val forkProof = forkRefresh.refresh(refreshRequest(environment, forkChallenge)).bytes()
@@ -236,7 +239,7 @@ private fun trustedTimeFreshnessAndNoNetwork() {
     val genesisChallenge = challenge(environment, 13)
     val rollbackClock = TrustClock(RUN_START)
     val rollbackAnchors = TrustedTimeAnchorService(
-        environment.profile, environment.context, environment.timeSigner, InMemoryChainPersistence(), rollbackClock,
+        environment.profile, environment.context, environment.timeSigner, environment.preStagedTimePersistence(), rollbackClock,
     )
     rollbackClock.now = environment.clock.instant()
     val rollbackRefresh = TrustedTimeRefreshService(
@@ -344,12 +347,26 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val priorTrust = trust.projections.current().compact.bytes()
     val priorTime = trust.anchors.current().compact.bytes()
 
-    val statusSigners = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::StatusSigner)
+    val statusSigners = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map { id ->
+        val (signer, cert) = trust.certificates.getValue(id)
+        StatusSigner(id, signer.pair, cert)
+    }
     val statusAuthority = StatusAuthority()
-    val persistence = R2dbcFinalPublicationPersistence(PROFILE_ID, "teardown-run", database.database, database.transactions)
+    listOf("final_status_publication", "final_pid_snapshot", "pair_snapshot_head", "status_run_publication").forEach { table ->
+        database.database.sql("DELETE FROM $table WHERE profile_id=:profile AND run_id=:run")
+            .bind("profile", PROFILE_ID).bind("run", RUN_ID).fetch().rowsUpdated().block()
+    }
+    database.database.sql("DELETE FROM status_outbox WHERE aggregate_id=:run AND event_type='FINAL_STATUS_PUBLICATION'")
+        .bind("run", RUN_ID).fetch().rowsUpdated().block()
+    statusPairFixture(
+        HarnessClock(RUN_START),
+        runId = RUN_ID,
+        snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
+    )
+    val persistence = R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)
     val operationSeal = PrivateOperationSeal.durable(persistence)
     val statusPublisher = StatusListPublisher(
-        PROFILE_ID, "teardown-run", "https://status.bg-open-wallet.test", statusSigners, statusAuthority, operationSeal,
+        PROFILE_ID, RUN_ID, "https://status.bg-open-wallet.test", statusSigners, statusAuthority, operationSeal,
     )
     val types = listOf(
         StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,
@@ -361,11 +378,21 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
             list.allocate(RandomIndexSource { allocatable })
         }
     }
-    val uris = lists.associate { it.id to "https://status.bg-open-wallet.test/final/teardown-run/${it.id}" }
+    val uris = lists.associate { list ->
+        val namespace = when (list.type) {
+            StatusListType.WIA_CLIENT_STATUS -> "wia"
+            StatusListType.KA_KEY_STORAGE_STATUS -> "ka"
+            StatusListType.PROOF_OF_AGE_MDOC -> "poa"
+            StatusListType.PID_MDOC -> "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
+            StatusListType.GENERIC_MEMBERSHIP_SD_JWT_VC -> error("unexpected membership list in teardown")
+        }
+        list.id to "https://status.bg-open-wallet.test/$namespace/v1/$RUN_ID/${list.id}"
+    }
     val finalizer = TeardownService(
         RUN_START, PLANNED_TEARDOWN, lists, statusPublisher,
         FinalPidSnapshotBuilder(
-            PROFILE_ID, "teardown-run", statusSigners.single { it.logicalKeyId == "pid-status-signer" }, statusAuthority,
+            PROFILE_ID, RUN_ID, statusSigners.single { it.logicalKeyId == "pid-status-signer" }, statusAuthority,
         ),
         persistence, operationSeal,
     )
@@ -406,7 +433,7 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     checkThat(!trust.projections.heartbeatIfDue() && !trust.anchors.heartbeatIfDue(), "sealed schedulers create no signing operation")
     checkThat(trust.projections.current().compact.bytes().contentEquals(priorTrust), "existing trust bytes unchanged")
     checkThat(trust.anchors.current().compact.bytes().contentEquals(priorTime), "existing time bytes unchanged")
-    checkThat(finalPublicationCount(database.database, "teardown-run") == 0L, "final publication not created early")
+    checkThat(finalPublicationCount(database.database, RUN_ID) == 0L, "final publication not created early")
 
     trust.clock.now = PLANNED_TEARDOWN
     val finalTime = trust.anchors.finalizeAtTeardown()
@@ -414,17 +441,17 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val coverage = TombstoneCoverage(RUN_START, horizon, RUN_START, horizon, RUN_START, horizon, PLANNED_TEARDOWN, horizon)
     val coverages = statusSigners.associate { it.logicalKeyId to coverage }
     val tombstone = finalizer.createFinal(PLANNED_TEARDOWN, uris, coverages)
+    val reader = R2dbcFinalPublicationReader(PROFILE_ID, RUN_ID, database.database)
+    trust.bindFinalStatusSource(object : FinalStatusPublicationSource {
+        override fun expectedLists(): Map<String, String> = lists.associate { uris.getValue(it.id) to it.type.name }
+        override fun fetchList(uri: String, digest: String): ByteArray? =
+            reader.statusObjects()[uri]?.bytes()?.takeIf { digest(it) == digest }
+        override fun fetchPidSnapshot(digest: String): ByteArray? =
+            runCatching { reader.pidSnapshot().bytes() }.getOrNull()?.takeIf { digest(it) == digest }
+    })
     val finalStatusRows = lists.map { list ->
-        val ns = when (list.type) {
-            StatusListType.WIA_CLIENT_STATUS -> "wia"
-            StatusListType.KA_KEY_STORAGE_STATUS -> "ka"
-            StatusListType.PROOF_OF_AGE_MDOC -> "poa"
-            StatusListType.PID_MDOC -> "pid-mdoc"
-            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
-            StatusListType.GENERIC_MEMBERSHIP_SD_JWT_VC -> error("unexpected membership list in teardown")
-        }
-        val uri = "https://status.bg-open-wallet.test/$ns/v1/${trust.context.runId}/${list.id}"
-        FinalStatusListDigest(list.type.name, uri, digest(tombstone.statusObjects.getValue(uris.getValue(list.id)).bytes()))
+        val uri = uris.getValue(list.id)
+        FinalStatusListDigest(list.type.name, uri, digest(tombstone.statusObjects.getValue(uri).bytes()))
     }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
     val finalTrust = trust.projections.finalizeAtTeardown(
         finalStatusRows, digest(tombstone.finalPidSnapshot.bytes()),
@@ -434,7 +461,6 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     checkThat(finalTime.issuedAt == PLANNED_TEARDOWN && finalTime.expiresAt == horizon, "time retains original signed horizon")
     checkThat(finalTrust.issuedAt == PLANNED_TEARDOWN && finalTrust.expiresAt == horizon, "trust retains original signed horizon")
     checkThat(finalizer.replay() == tombstone, "anonymous status final bytes replay byte-identically")
-    val reader = R2dbcFinalPublicationReader(PROFILE_ID, "teardown-run", database.database)
     staticClient.bindFinalReader(reader)
     val fetchedStatus = staticClient.finalStatusObjects()
     val fetchedSnapshot = staticClient.finalPidSnapshot()
@@ -444,7 +470,7 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     checkThat(fetchedSnapshot == tombstone.finalPidSnapshot, "anonymous PID snapshot fetched byte-identically")
     checkThat(fetchedTrust.contentEquals(finalTrust.compact.bytes()), "anonymous trust final bytes fetched byte-identically")
     checkThat(fetchedTime.contentEquals(finalTime.compact.bytes()), "anonymous time final bytes fetched byte-identically")
-    checkThat(finalPublicationCount(database.database, "teardown-run") == 5L, "all anonymous status material durable")
+    checkThat(finalPublicationCount(database.database, RUN_ID) == 5L, "all anonymous status material durable")
     checkThat(lists.all(StatusList::sealed), "all allocation remains sealed")
     println("PASS AC4_EARLY_SHUTDOWN_ORIGINAL_HORIZON")
     println("PROOF AC#4 attack=real-post-seal-allocation,association,retirement,status-sign,trust-sign,time-refresh,horizon-rewrite,early-final red=TEARDOWN_SEALED+FINALIZED+TOMBSTONE_COVERAGE real_beans=StatusStateStore+LifecycleCascadeService+PoaRetirementService+StatusListPublisher identity=purged anonymous=status+pid-snapshot+trust+time retained=original-horizon fetched_byte_identical=true static_legs=${staticLedger.legs()}")
@@ -503,7 +529,7 @@ private fun seedAllocationList(database: DatabaseClient, listId: String, at: Ins
     database.sql(
         """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,created_at)
            VALUES(:id,:profile,:run,'WIA_CLIENT_STATUS',:uri,1,:at)""",
-    ).bind("id", listId).bind("profile", PROFILE_ID).bind("run", "teardown-run")
+    ).bind("id", listId).bind("profile", PROFILE_ID).bind("run", RUN_ID)
         .bind("uri", "https://status.bg-open-wallet.test/allocation/$listId").bind("at", at).fetch().rowsUpdated().block()
     database.sql(
         """INSERT INTO status_index_allocation(list_id,status_index,index_state,status_value,assigned_at)

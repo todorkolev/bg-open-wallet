@@ -154,6 +154,7 @@ internal class PidCertificateVerifier(
         runId: String,
         signerDeadline: Instant,
         minimumAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
+        requireFresh: Boolean = true,
     ): AttestationValidity {
         val claims = listOf(payload["key_storage"], payload["user_authentication"])
         if (payload["certification"].requireText(FailureReason.WRONG_BODY) != attestationProfile.keyCertificationUri ||
@@ -165,8 +166,9 @@ internal class PidCertificateVerifier(
         }
         val issued = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val expires = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
-        if (issued.isBefore(clock.instant().minusSeconds(60)) || issued.isAfter(clock.instant().plusSeconds(5)) ||
-            !clock.instant().isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        val now = clock.instant()
+        if ((requireFresh && issued.isBefore(now.minusSeconds(60))) || issued.isAfter(now.plusSeconds(5)) ||
+            !now.isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val statusDeadline = verifyStatus(payload["key_storage_status"], AttestationSignerRole.KA, attestationProfile.kaStatusUri, runId)
         val artifactExpiresAt = minOf(expires, signerDeadline)
         return AttestationValidity(artifactExpiresAt, minOf(artifactExpiresAt, statusDeadline))
@@ -198,7 +200,9 @@ internal class PidCertificateVerifier(
         val proofDigest: String,
         val validUntil: Instant,
     )
-    fun verifyPoaKa(compact: String, runId: String, keys: List<PublicJwk>): AttestationValidity {
+    fun verifyPoaKa(
+        compact: String, runId: String, keys: List<PublicJwk>, requireFresh: Boolean = true,
+    ): AttestationValidity {
         val ka = Jose.decode(compact)
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
@@ -207,7 +211,7 @@ internal class PidCertificateVerifier(
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
-        val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
+        val validity = verifyKaProfile(ka.payload, runId, signerDeadline, requireFresh = requireFresh)
         val attested = ka.payload["attested_keys"]
         if (!attested.isArray || attested.size() != 30) throw ProtocolFailure(FailureReason.WRONG_KEY)
         (0 until 30).forEach { index ->
@@ -226,9 +230,7 @@ internal class PidCertificateVerifier(
         return validity
     }
 
-    fun verifyCredentialProof(
-        compact: String, runId: String, verifiesSignedNonce: (String) -> Boolean = { false },
-    ): VerifiedCredentialProof {
+    fun verifyCredentialProof(compact: String, runId: String): VerifiedCredentialProof {
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "jwk", "key_attestation", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
@@ -267,8 +269,7 @@ internal class PidCertificateVerifier(
         if (attestedKey.crv != "P-256" || attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val proofNonce = jws.payload["nonce"].requireText(FailureReason.WRONG_BODY)
         val binding = ka.payload["nonce"].requireText(FailureReason.WRONG_BODY)
-        val signedDigestBinding = '.' in proofNonce && binding == "sha256:${sha256B64(proofNonce)}" && verifiesSignedNonce(proofNonce)
-        if (binding != proofNonce && !signedDigestBinding) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (binding != proofNonce) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = jws.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         return VerifiedCredentialProof(proofJwk, proofNonce,
@@ -379,7 +380,7 @@ internal class PidCertificateVerifier(
         }
         val nonce = checkNotNull(batchNonce)
         val binding = ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
-        if (binding != nonce && ('.' !in nonce || binding != "sha256:${sha256B64(nonce)}")) {
+        if (binding != nonce) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
         return VerifiedBatchCredentialProofs(
@@ -443,7 +444,7 @@ internal class PidCertificateVerifier(
 }
 
 internal fun isB64(value: String, bytes: Int): Boolean = try {
-    value.length == (bytes * 8 + 5) / 6 && B64D.decode(value).size == bytes
+    value.length == (bytes * 8 + 5) / 6 && decodeBase64UrlNoPadding(value).size == bytes
 } catch (_: IllegalArgumentException) { false }
 
 internal const val LEGACY_WIA_POP_REPLAY_PATTERN = "^wia:https://[^/]+/oauth/([^/]+)/(?:par|token):(.*)$"

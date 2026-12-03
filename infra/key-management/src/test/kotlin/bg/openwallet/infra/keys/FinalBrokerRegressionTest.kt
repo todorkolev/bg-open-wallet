@@ -45,13 +45,13 @@ internal fun trustProjectionSuccessor(
     val publication = if (final) json(
         "teardown_at" to text(issued.toString()),
         "final_status_list_digests" to JsonArray(mutableListOf(
-            json("status_type" to text("KA_KEY_STORAGE_STATUS"),
-                "list_uri" to text("https://status.bg-open-wallet.test/ka/v1/$runId/list-1"),
-                "compact_jwt_sha256" to text("2".repeat(64))),
-            json("status_type" to text("WIA_CLIENT_STATUS"),
-                "list_uri" to text("https://status.bg-open-wallet.test/wia/v1/$runId/list-1"),
-                "compact_jwt_sha256" to text("1".repeat(64))),
-        )),
+            "KA_KEY_STORAGE_STATUS" to "ka", "PID_MDOC" to "pid-mdoc", "PID_SD_JWT_VC" to "pid-sd-jwt",
+            "PROOF_OF_AGE_MDOC" to "poa", "WIA_CLIENT_STATUS" to "wia",
+        ).mapIndexed { index, (type, lane) ->
+            json("status_type" to text(type),
+                "list_uri" to text("https://status.bg-open-wallet.test/$lane/v1/$runId/list-1"),
+                "compact_jwt_sha256" to text((index + 1).toString().repeat(64)))
+        }.toMutableList()),
         "final_pid_status_snapshot_digest" to text("3".repeat(64)),
         "final_trusted_time_anchor_digest" to text("4".repeat(64)),
     ) else text("NONE")
@@ -68,7 +68,15 @@ internal fun trustProjectionSuccessor(
 
 private val packedStatus = (1..2).associateWith { bits ->
     val compressed = java.io.ByteArrayOutputStream()
-    DeflaterOutputStream(compressed).use { it.write(ByteArray(2_048 * bits) { if (bits == 1) -1 else 0x55 }) }
+    val packed = ByteArray(2_048 * bits) { index ->
+        when {
+            bits == 1 && index < 512 -> 0xff.toByte()
+            bits == 2 && index < 512 -> 0xaa.toByte()
+            bits == 2 && index < 1024 -> 0x55
+            else -> 0
+        }
+    }
+    DeflaterOutputStream(compressed).use { it.write(packed) }
     encoder.encodeToString(compressed.toByteArray())
 }
 
@@ -104,8 +112,14 @@ private fun wiaSign(broker: Pkcs11KeyBroker, fixture: FinalStatusBrokerFixture, 
     broker.finalSignSet(fixture.svid, "wia-status-signer", fixture.kid("wia-status-signer"),
         "WIA_CLIENT_STATUS_LIST_SIGNING", "wia-status", inputs)
 
-private fun FinalStatusBrokerFixture.kid(id: String) =
-    "$id.${encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(pidKey.public.encoded))}"
+private fun FinalStatusBrokerFixture.kid(id: String): String {
+    val key = when (id) {
+        "trust-projection-signer" -> fixture.currentTrustKey
+        "trusted-time-signer" -> fixture.timeKey
+        else -> pidKey
+    }
+    return RunCertificatePlan.keyVersionId(id, key.public.encoded)
+}
 
 private fun <T> async(block: () -> T): Pair<Thread, FutureTask<T>> {
     val future = FutureTask(block)
@@ -176,7 +190,7 @@ private fun pidPublication(fixture: FinalStatusBrokerFixture, count: Int): PidPu
     })
     val payload = json("profile_id" to text(h.profileId), "run_id" to text(h.runId),
         "sequence" to JsonInteger(1), "issued_at" to text(h.expiresAt.toString()),
-        "expires_at" to text(finalHeadExpiry(h.expiresAt).toString()), "previous_digest" to text("f".repeat(64)),
+        "expires_at" to text(finalHeadExpiry(h.expiresAt).toString()), "previous_digest" to text(fixture.fixture.binding.sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT")),
         "pid_mdoc_lists" to rows("pid-mdoc", count / 2), "pid_sd_jwt_vc_lists" to rows("pid-sd-jwt", count - count / 2))
     val header = CanonicalJson.bytes(json("alg" to text("ES256"), "kid" to text(kid),
         "typ" to text("application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws")))
@@ -208,6 +222,19 @@ internal fun testFinalSigningTime(catalogue: KeyCatalogue) = withScratch { scrat
         val stateFile = scratch.resolve("late-$lateAfter/.bgow-temporal/run-state.json")
         check(StrictJson.parse(Files.readAllBytes(stateFile)).objectValue().members["phase"] == text("FINAL_PENDING"))
     }
+    val lateAnchor = FinalStatusBrokerFixture(catalogue, scratch.resolve("late-final-anchor"), domain = "wia-status")
+    lateAnchor.open().use { broker ->
+        lateAnchor.prepare(broker)
+        val prior = lateAnchor.approachTeardown(broker)
+        val teardown = lateAnchor.horizon.expiresAt
+        lateAnchor.world.now.set(teardown.plusSeconds(90))
+        check(broker.acceptTimeAnchor(lateAnchor.manager.svid,
+            timeAnchor(lateAnchor.fixture, 2, teardown, finalHeadExpiry(teardown), prior)))
+        val candidate = lateAnchor.statusInput("wia-status-signer", "wia")
+        refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { wiaSign(broker, lateAnchor, listOf(candidate)) }
+        check(lateAnchor.calls.get() == 0)
+    }
+
 }
 
 internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch { scratch ->
@@ -225,6 +252,26 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
             broker.finalSign(pid.svid, signer, pid.kid(signer), purpose, "pid-status", inputs.first())
         }
+        val wrongPredecessor = publication.fragments.map { fragment ->
+            fragment.toString(Charsets.UTF_8).replace(pid.fixture.binding.sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT"),
+                "b".repeat(64)).toByteArray()
+        }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
+            pidSign(broker, pid, inputs, FinalJwsDigestTemplate(publication.header, wrongPredecessor))
+        }
+        val wrongSequence = publication.fragments.map { fragment ->
+            fragment.toString(Charsets.UTF_8).replace("\"sequence\":1", "\"sequence\":2").toByteArray()
+        }
+        val alteredEpoch = inputs.map { candidate -> editInput(candidate) { it.members["pid_status_epoch"] = JsonInteger(2) } }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
+            pidSign(broker, pid, alteredEpoch, FinalJwsDigestTemplate(publication.header, wrongSequence))
+        }
+        val noSuspendedDecoys = inputs.map { candidate -> editInput(candidate) {
+            val out = java.io.ByteArrayOutputStream()
+            DeflaterOutputStream(out).use { stream -> stream.write(ByteArray(4096) { index -> if (index < 512) 0x55 else 0 }) }
+            it.members.getValue("status_list").objectValue().members["lst"] = text(encoder.encodeToString(out.toByteArray()))
+        } }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, noSuspendedDecoys, publication.template()) }
         val badTemplate = FinalJwsDigestTemplate(publication.header, publication.fragments.reversed())
         refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, inputs, badTemplate) }
         val incompatibleEpoch = inputs.toMutableList()
@@ -259,6 +306,30 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         trust.acceptInitialAnchor(broker)
         val initial = initialProjection(trust.fixture, bootstrap)
         check(broker.recordInitialProjection(trust.manager.svid, initial))
+        val heartbeatAt = trust.horizon.runStart.plusSeconds(60)
+        trust.world.now.set(heartbeatAt.plusMillis(250))
+        refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
+            val late = FinalStatusBrokerFixture(catalogue, scratch.resolve("late-initial"), domain = "trust")
+            late.open().use { fresh ->
+                val lateBootstrap = late.prepare(fresh, seedTime = false)
+                late.world.now.set(late.horizon.generatedAt.plusSeconds(1))
+                fresh.stageTrustNext(late.manager.svid)
+                late.world.now.set(late.horizon.runStart.plusSeconds(10))
+                fresh.acceptTimeAnchor(late.manager.svid, late.fixture.anchor0)
+                val lateInitial = initialProjection(late.fixture, lateBootstrap)
+                fresh.sign(late.svid, id, purpose, "trust", lateInitial.substringBeforeLast('.').toByteArray(Charsets.US_ASCII))
+            }
+        }
+        fun beforeCutover(input: ByteArray) = broker.sign(trust.svid, id, purpose, "trust", input)
+        val current = trust.kid(id)
+        val heartbeat = trustProjectionSuccessor(initial, current, heartbeatAt, final = false) { envelope ->
+            val decision = envelope.members.getValue("payload").objectValue()
+            decision.members.getValue("key_history").arrayValue().values.removeIf {
+                it.objectValue().members["key_version_id"] == text(next.keyVersionId)
+            }
+            envelope.members["payload_digest"] = text(digest(CanonicalJson.bytes(decision)))
+        }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { beforeCutover(heartbeat) }
         trust.world.now.set(boundary)
         val anchor = timeAnchor(trust.fixture, 1, boundary, exactExpiry(boundary), trust.fixture.anchor0)
         check(broker.acceptTimeAnchor(trust.manager.svid, anchor))
@@ -340,6 +411,96 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { replay("different bytes".toByteArray()) }
         trust.world.now.set(teardown.plusSeconds(1))
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { replay(finalInput) }
+    }
+    trust.open().use { late ->
+        late.resumeRun()
+        trust.world.now.set(teardown.plusSeconds(90))
+        check(late.acceptTimeAnchor(trust.manager.svid, finalTime))
+        refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
+            late.finalSign(trust.svid, id, kid, purpose, "trust", finalInput)
+        }
+    }
+}
+
+internal fun testPidPublishedHeadAndStaticErasure(catalogue: KeyCatalogue) = withScratch { scratch ->
+    val pid = FinalStatusBrokerFixture(catalogue, scratch.resolve("pid"), domain = "pid-status")
+    val id = "pid-status-signer"
+    val horizon = pid.horizon
+    val genesis = pid.fixture.binding.sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT")
+    val first = pidPublication(pid, 2)
+    val (digest, prior) = pid.open().use { broker ->
+        pid.prepare(broker)
+        val issued = horizon.runStart.plusSeconds(5)
+        pid.world.now.set(issued.plusMillis(250))
+        val ordinary = editInput(first.template().signingInput(listOf("1".repeat(64), "2".repeat(64)))) {
+            it.members["issued_at"] = text(issued.toString())
+            it.members["expires_at"] = text(exactExpiry(issued).toString())
+        }
+        val purpose = catalogue.static(id)!!.purpose
+        val signature = broker.sign(pid.svid, id, purpose, "pid-status", ordinary).signature
+        val compact = "${ordinary.toString(Charsets.US_ASCII)}.${encoder.encodeToString(RunBootstrapJws.derToJose(signature))}"
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { broker.recordPublishedPidSnapshot(pid.svid, "wrong") }
+        val anchor = pid.approachTeardown(broker)
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, first.inputs, first.template()) }
+        pid.serve(broker) { client -> check(client.recordPublishedPidSnapshot(pid.svid, compact)) }
+        digest(compact.toByteArray(Charsets.US_ASCII)) to anchor
+    }
+    pid.open().use { broker ->
+        broker.resumeRun()
+        val before = horizon.expiresAt.minusSeconds(30)
+        check(genesis != digest)
+        val stock = first.fragments.map { fragment ->
+            fragment.toString(Charsets.UTF_8).replace(genesis, digest)
+                .replace("\"sequence\":1", "\"sequence\":2").toByteArray()
+        }
+        val inputs = first.inputs.map { input -> editInput(input) { it.members["pid_status_epoch"] = JsonInteger(2) } }
+        // A restart needs a new signed time link before it can perform the final operation.
+        pid.world.now.set(before)
+        check(broker.acceptTimeAnchor(pid.manager.svid, timeAnchor(pid.fixture, 2, before, exactExpiry(before), prior)))
+        pid.world.now.set(horizon.expiresAt)
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, first.inputs, first.template()) }
+        check(pidSign(broker, pid, inputs, FinalJwsDigestTemplate(first.header, stock)).size == 3)
+    }
+
+    for (domain in listOf("wia-status", "ka-status", "pid-status", "poa-status", "trusted-time")) {
+        val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve("erase-$domain"), domain = domain)
+        val key = requireNotNull(finalSignerForDomain(domain))
+        val approver = TestOperatorApprover().also { fixture.approver = it }
+        fixture.open().use { broker ->
+            fixture.prepare(broker)
+            val kid = fixture.kid(key)
+            val teardown = fixture.horizon.expiresAt
+            val prior = fixture.approachTeardown(broker)
+            val purpose = catalogue.static(key)!!.purpose
+            when (domain) {
+                "pid-status" -> {
+                    val candidate = pidPublication(fixture, 2)
+                    pidSign(broker, fixture, candidate.inputs, candidate.template())
+                }
+                "trusted-time" -> {
+                    val final = timeAnchor(fixture.fixture, 2, teardown, finalHeadExpiry(teardown), prior)
+                    broker.finalSign(fixture.svid, key, kid, purpose, domain, final.substringBeforeLast('.').toByteArray())
+                }
+                else -> broker.finalSignSet(fixture.svid, key, kid, purpose, domain,
+                    listOf(fixture.statusInput(key, domain.substringBefore("-status"))))
+            }
+            val expiry = finalHeadExpiry(teardown)
+            fixture.world.now.set(expiry.minusSeconds(1))
+            refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
+                broker.destroy(fixture.svid, key, domain, setOf(
+                    approver.sign("custodian", "KEY_CUSTODIAN", "DESTROY", domain, key, fixture.horizon.runId, kid),
+                    approver.sign("checker", "CHECKER", "DESTROY", domain, key, fixture.horizon.runId, kid),
+                ))
+            }
+            check(key !in fixture.destroyed)
+            fixture.world.now.set(expiry)
+            waitForDestroyed(broker, key)
+            check(key in fixture.destroyed)
+        }
+        fixture.open().use { broker ->
+            broker.resumeRun()
+            check(broker.status(key) == KeyStatus.DESTROYED)
+        }
     }
 }
 
@@ -464,15 +625,25 @@ private fun editInput(input: ByteArray, edit: (JsonObject) -> Unit): ByteArray {
 
 internal fun testFinalStatusAndOrdinaryTimeInputs(catalogue: KeyCatalogue) = withScratch { scratch ->
     for ((lane, purpose) in listOf("wia" to "WIA_CLIENT_STATUS_LIST_SIGNING", "ka" to "KA_KEY_STORAGE_STATUS_LIST_SIGNING",
-        "poa" to "PROOF_OF_AGE_STATUS_LIST_SIGNING")) {
+        "poa" to "PROOF_OF_AGE_STATUS_LIST_SIGNING", "pid" to "PID_PAIR_STATUS_LIST_SIGNING")) {
         val domain = "$lane-status"
         val id = "$domain-signer"
         val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve(lane), domain = domain)
         fixture.open().use { broker ->
             fixture.prepare(broker)
+            val valid = fixture.statusInput(id, if (lane == "pid") "pid-mdoc" else lane, epoch = if (lane == "pid") 1 else null)
+            fixture.world.now.set(fixture.horizon.runStart.plusSeconds(5))
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { broker.sign(fixture.svid, id, purpose, domain, valid) }
+            val ordinary = editInput(valid) {
+                val issued = fixture.horizon.runStart.epochSecond + 5
+                it.members["iat"] = JsonInteger(issued)
+                it.members["exp"] = JsonInteger(issued + 2_678_400)
+            }
+            verifySignature(ordinary, broker.sign(fixture.svid, id, purpose, domain, ordinary))
+            if (lane == "pid") return@use
+            fixture.calls.set(0)
             fixture.approachTeardown(broker)
             fun sign(input: ByteArray) = broker.finalSignSet(fixture.svid, id, fixture.kid(id), purpose, domain, listOf(input))
-            val valid = fixture.statusInput(id, lane)
             val bad = listOf("one".toByteArray(), "two".toByteArray()) + listOf(
                 "iat" to JsonInteger(fixture.horizon.expiresAt.epochSecond - 1),
                 "exp" to JsonInteger(fixture.horizon.expiresAt.epochSecond),
@@ -516,11 +687,25 @@ internal fun testFinalStatusAndOrdinaryTimeInputs(catalogue: KeyCatalogue) = wit
         }
         check(fixture.calls.get() == 0)
         verifySignature(ordinary, broker.sign(fixture.svid, id, purpose, "trusted-time", ordinary))
+        val refresh = jwsInput(json("alg" to text("ES256"), "kid" to text(fixture.kid(id)),
+            "typ" to text("application/vnd.bg-open-wallet.trusted-time-refresh-proof.v1+jws")),
+            json("profile_id" to text(horizon.profileId), "run_id" to text(horizon.runId),
+                "client_challenge" to text(encoder.encodeToString(ByteArray(32))),
+                "anchor_sequence" to JsonInteger(1), "anchor_digest" to text(digest(prior.toByteArray())),
+                "server_time" to text(before.toString()), "expires_at" to text(horizon.expiresAt.toString())))
+        verifySignature(refresh, broker.sign(fixture.svid, id, purpose, "trusted-time", refresh))
+        for ((field, value) in listOf("anchor_digest" to text("1".repeat(64)), "anchor_sequence" to JsonInteger(2),
+            "client_challenge" to text("invalid"), "expires_at" to text(before.plusSeconds(61).toString()),
+            "server_time" to text(horizon.expiresAt.toString()))) {
+            val invalid = editInput(refresh) { it.members[field] = value }
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { broker.sign(fixture.svid, id, purpose, "trusted-time", invalid) }
+        }
     }
 }
 
 internal fun testTemporalCloseFencesWriters(catalogue: KeyCatalogue) = withScratch { scratch ->
     val fixture = FinalStatusBrokerFixture(catalogue, scratch, domain = "wia-status")
+    val approver = TestOperatorApprover().also { fixture.approver = it }
     val broker = fixture.open()
     val entered = CountDownLatch(1)
     val resume = CountDownLatch(1)
@@ -555,6 +740,17 @@ internal fun testTemporalCloseFencesWriters(catalogue: KeyCatalogue) = withScrat
             val durable = Files.readAllBytes(file)
             refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.acceptTimeAnchor(fixture.manager.svid, newer) }
             check(durable.contentEquals(Files.readAllBytes(file)))
+            val key = "wia-status-signer"
+            val domain = "wia-status"
+            val kid = fixture.kid(key)
+            fun approvals() = setOf(
+                approver.sign("maker", "MAKER", "REVOKE", domain, key, fixture.horizon.runId, kid),
+                approver.sign("checker", "CHECKER", "REVOKE", domain, key, fixture.horizon.runId, kid),
+            )
+            refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.revoke(fixture.svid, key, domain, approvals()) }
+            check(replacement.status(key) == KeyStatus.CURRENT)
+            check(replacement.revoke(fixture.svid, key, domain, approvals()))
+            check(replacement.status(key) == KeyStatus.REVOKED)
         }
     } finally {
         resume.countDown()
@@ -571,7 +767,25 @@ internal fun testFinalPreReadAndLimits(catalogue: KeyCatalogue) = withScratch { 
     fixture.open().use { broker ->
         fixture.prepare(broker)
         fixture.approachTeardown(broker)
+        refuses(KeyBrokerRefusalReason.WRONG_IDENTITY) {
+            broker.retainSignedReference(fixture.outsiderSvid, "malformed")
+        }
         fixture.serveListener(broker) { port ->
+            for (opcode in listOf(14, 15, 16, 17, 20, 23, 25, 26, 27, 29, 32)) {
+                val tls = if (opcode == 23) fixture.outsiderTls() else fixture.clientTls(false)
+                (tls.socketFactory.createSocket() as SSLSocket).use { socket ->
+                    socket.soTimeout = 3_000
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+                    socket.startHandshake()
+                    DataOutputStream(socket.outputStream).apply {
+                        writeInt(0x42474b31)
+                        writeByte(opcode)
+                        flush()
+                    }
+                    val input = DataInputStream(socket.inputStream)
+                    check(input.readUnsignedByte() == 1 && input.readUTF() == KeyBrokerRefusalReason.WRONG_IDENTITY.name)
+                }
+            }
             fun refusesHeader(op: Int, reason: KeyBrokerRefusalReason, managerIdentity: Boolean = false,
                 key: String = id, version: String = kid, requestedPurpose: String = purpose, requestedDomain: String = domain) {
                 (fixture.clientTls(managerIdentity).socketFactory.createSocket() as SSLSocket).use { socket ->
@@ -626,7 +840,7 @@ internal fun testFinalPreReadAndLimits(catalogue: KeyCatalogue) = withScratch { 
 }
 
 internal fun testTrustSuccessorErasure(catalogue: KeyCatalogue) = withScratch { scratch ->
-    for (mode in listOf("explicit", "reaper", "restart")) {
+    for (mode in listOf("explicit", "reaper", "reboot-reaper", "reboot-explicit")) {
         val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve("erase-$mode"), domain = "trust")
         val approver = TestOperatorApprover().also { fixture.approver = it }
         val id = "trust-projection-signer"
@@ -667,28 +881,30 @@ internal fun testTrustSuccessorErasure(catalogue: KeyCatalogue) = withScratch { 
             fixture.world.now.set(expiry.minusSeconds(1))
             refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { destroy() }
             check(objectId !in fixture.destroyed)
-            if (mode != "restart") {
+            if (!mode.startsWith("reboot")) {
                 fixture.world.now.set(expiry)
                 if (mode == "reaper") waitForDestroyed(broker, id) else check(destroy())
                 check(broker.status(id) == KeyStatus.DESTROYED && objectId in fixture.destroyed)
             }
         }
-        if (mode == "restart") {
-            val originalBoot = fixture.bootId
+        if (mode.startsWith("reboot")) {
             fixture.bootId = "00000000-0000-0000-0000-000000000002"
             fixture.world.now.set(expiry.plusSeconds(1))
+            fixture.onClockRead = {
+                if (mode == "reboot-explicit" && Thread.currentThread().name == "bgow-key-lifecycle") error("pause reaper")
+            }
             fixture.open().use { rebooted ->
                 rebooted.resumeRun()
-                val failure = CountDownLatch(1)
-                fixture.onClockRead = { if (Thread.currentThread().name == "bgow-key-lifecycle") failure.countDown() }
-                await(failure)
-                check(rebooted.status(id) == KeyStatus.CURRENT && objectId !in fixture.destroyed)
+                if (mode == "reboot-reaper") waitForDestroyed(rebooted, id) else {
+                    val kid = RunCertificatePlan.keyVersionId(id, fixture.fixture.nextKey.public.encoded)
+                    check(rebooted.destroy(fixture.svid, id, domain, setOf(
+                        approver.sign("custodian", "KEY_CUSTODIAN", "DESTROY", domain, id, fixture.horizon.runId, kid),
+                        approver.sign("checker", "CHECKER", "DESTROY", domain, id, fixture.horizon.runId, kid),
+                    )))
+                }
+                check(objectId in fixture.destroyed)
             }
-            fixture.bootId = originalBoot
-            fixture.open().use { restarted ->
-                restarted.resumeRun()
-                waitForDestroyed(restarted, id)
-            }
+            fixture.onClockRead = {}
         }
         fixture.open().use { replacement ->
             replacement.resumeRun()

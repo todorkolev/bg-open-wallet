@@ -81,9 +81,12 @@ object MdocIssuerSignedVerifier {
         val docType = MdocStrictCbor(requireNotNull(mso["docType"]) { "MSO docType absent" }).onlyText()
         require(docType in admittedDocTypes) { "Issued credential has an unexpected docType" }
         val validity = MdocStrictCbor(requireNotNull(mso["validityInfo"]) { "MSO validityInfo absent" }).readStringMap()
+        require("expectedUpdate" !in validity) { "MSO expectedUpdate is forbidden" }
         val signed = dateTime(requireNotNull(validity["signed"]) { "MSO signed absent" })
         val validFrom = dateTime(requireNotNull(validity["validFrom"]) { "MSO validFrom absent" })
         val validUntil = dateTime(requireNotNull(validity["validUntil"]) { "MSO validUntil absent" })
+        require(!validFrom.isBefore(issuerSigningCertificate.notBefore.toInstant()) &&
+            !validUntil.isAfter(issuerSigningCertificate.notAfter.toInstant())) { "MSO exceeds document signer validity" }
         require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) { "Issued credential is not valid now" }
@@ -95,6 +98,7 @@ object MdocIssuerSignedVerifier {
                 }
             }
         val deviceKeyInfo = MdocStrictCbor(requireNotNull(mso["deviceKeyInfo"]) { "MSO deviceKeyInfo absent" }).readStringMap()
+        require("keyInfo" !in deviceKeyInfo && "keyAuthorizations" !in deviceKeyInfo) { "Forbidden MSO device key fields" }
         val deviceKey = coseP256Key(requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKey absent" })
         require(deviceKey.encoded.contentEquals(expectedDeviceKey.encoded)) {
             "MSO deviceKey is not the wallet key generated for this credential"
@@ -129,7 +133,7 @@ object MdocIssuerSignedVerifier {
                 val name = MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
                 if (isAge) {
                     require(name == "age_over_18") { "Unexpected proof-of-age claim" }
-                    MdocStrictCbor(requireNotNull(item["elementValue"])).onlyBoolean()
+                    require(MdocStrictCbor(requireNotNull(item["elementValue"])).onlyBoolean()) { "Proof of age requires age_over_18=true" }
                 }
                 val unique = names.add(name)
                 if (isPid) require(unique && validPidClaim(name, requireNotNull(item["elementValue"]))) {

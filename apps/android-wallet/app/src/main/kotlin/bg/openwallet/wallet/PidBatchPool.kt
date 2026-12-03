@@ -88,6 +88,9 @@ data class PidBatchPoolSnapshot(
     val lastBatchId: String? = null,
     val lastBatchReceiptDigest: String? = null,
     val activatedPairs: List<PidPairBinding> = emptyList(),
+    val pendingKeyDeletions: Set<String> = emptySet(),
+    val poaEpochId: String? = null,
+    val poaDrainingAliases: Set<String>? = null,
 )
 
 /** Persistence contract for durable PID pool + burn-list storage across app restarts. */
@@ -151,6 +154,9 @@ internal class EncryptedPidBatchPoolStore(
                 })
                 put("consumed_instance_ids", snapshot.consumedInstanceIds.sorted())
                 put("consumed_key_aliases", snapshot.consumedKeyAliases.sorted())
+                put("pending_key_deletions", snapshot.pendingKeyDeletions.sorted())
+                snapshot.poaEpochId?.let { put("poa_epoch_id", it) }
+                snapshot.poaDrainingAliases?.let { put("poa_draining_aliases", it.sorted()) }
                 snapshot.lastBatchIssuer?.let { put("last_batch_issuer", it) }
                 snapshot.lastBatchCount?.let { put("last_batch_count", it) }
                 snapshot.lastBatchIssuedAtEpochSeconds?.let { put("last_batch_issued_at", it) }
@@ -189,6 +195,9 @@ internal class EncryptedPidBatchPoolStore(
                 lastBatchId = map["last_batch_id"] as? String,
                 lastBatchReceiptDigest = map["last_batch_receipt_digest"] as? String,
                 activatedPairs = activatedPairs,
+                pendingKeyDeletions = (map["pending_key_deletions"] as? List<*>).orEmpty().map { it as String }.toSet(),
+                poaEpochId = map["poa_epoch_id"] as? String,
+                poaDrainingAliases = (map["poa_draining_aliases"] as? List<*>)?.map { it as String }?.toSet(),
             )
         }
     }
@@ -257,6 +266,9 @@ class PidBatchPool(
     private var lastBatchId: String? = null
     private var lastBatchReceiptDigest: String? = null
     private var activatedPairs: List<PidPairBinding> = emptyList()
+    private var pendingKeyDeletions: Set<String> = emptySet()
+    private var poaEpochId: String? = null
+    private var poaDrainingAliases: Set<String>? = null
 
     init {
         store?.load()?.let { restored ->
@@ -271,6 +283,9 @@ class PidBatchPool(
                 lastBatchId = restored.lastBatchId
                 lastBatchReceiptDigest = restored.lastBatchReceiptDigest
                 activatedPairs = restored.activatedPairs
+                pendingKeyDeletions = restored.pendingKeyDeletions
+                poaEpochId = restored.poaEpochId
+                poaDrainingAliases = restored.poaDrainingAliases
                 for (item in restored.available) {
                     if (isAdmitted(item) && item.instanceId !in consumedInstanceIds &&
                         item.keyAlias !in consumedKeyAliases &&
@@ -288,6 +303,30 @@ class PidBatchPool(
         }
     }
 
+    fun retryPendingKeyDeletions() = synchronized(lock) {
+        val delete = onDestroyKeyAlias ?: return@synchronized
+        if (pendingKeyDeletions.isEmpty()) return@synchronized
+        pendingKeyDeletions.forEach(delete)
+        persistSnapshotLocked(available.toList(), consumedInstanceIds, consumedKeyAliases, keyDeletions = emptySet())
+        pendingKeyDeletions = emptySet()
+    }
+
+    internal fun finishPoaRetirement(epochId: String) = synchronized(lock) {
+        check(poaEpochId == epochId)
+        val draining = poaDrainingAliases
+        if (draining != null) {
+            val deletions = pendingKeyDeletions + draining
+            persistSnapshotLocked(available.toList(), consumedInstanceIds, consumedKeyAliases,
+                keyDeletions = deletions, drainingAliases = null)
+            poaDrainingAliases = null
+            pendingKeyDeletions = deletions
+        }
+        retryPendingKeyDeletions()
+    }
+
+    private fun canPresent(item: SingleUsePidInstance) =
+        poaDrainingAliases == null || !item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE)
+
     private fun isAdmitted(item: SingleUsePidInstance) =
         !requiresPairActivation || item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) ||
             activatedPairs.any { it.covers(item) }
@@ -303,6 +342,10 @@ class PidBatchPool(
 
     val latestValidUntil: Instant?
         get() = synchronized(lock) { available.maxOfOrNull { it.validUntil } }
+
+    fun latestValidUntilFor(docType: String): Instant? = synchronized(lock) {
+        available.filter { it.hasDocType(docType) }.maxOfOrNull { it.validUntil }
+    }
 
     val lastAdmittedMetadata: PidBatchMetadata?
         get() = synchronized(lock) {
@@ -337,7 +380,7 @@ class PidBatchPool(
 
     /** True when at least one non-expired instance is queued (checked before any consumption). */
     fun hasAvailableAt(now: Instant = Instant.now(), docType: String? = null): Boolean = synchronized(lock) {
-        available.any { !it.isExpiredAt(now) && it.hasDocType(docType) }
+        available.any { canPresent(it) && !it.isExpiredAt(now) && it.hasDocType(docType) }
     }
 
     /**
@@ -350,7 +393,7 @@ class PidBatchPool(
         block: (SingleUsePidInstance) -> T,
     ): T? {
         val copy = synchronized(lock) {
-            available.firstOrNull { isAdmitted(it) && !it.isExpiredAt(now) && it.hasDocType(docType) }
+            available.firstOrNull { canPresent(it) && isAdmitted(it) && !it.isExpiredAt(now) && it.hasDocType(docType) }
                 ?.let { it.copy(encodedCredential = it.encodedCredential.copyOf()) }
         } ?: return null
         return try {
@@ -369,7 +412,10 @@ class PidBatchPool(
         verifiedPair: PidPairBinding? = null,
         supersedePid: Boolean = false,
         agePack: Boolean = false,
+        epochId: String? = null,
+        retirePoaBatch: Boolean = false,
     ): Int = synchronized(lock) {
+        retryPendingKeyDeletions()
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         require(verifiedPair != null || instances.all(::isAdmitted)) { "A verified pair is required" }
         if (verifiedPair != null) {
@@ -380,13 +426,17 @@ class PidBatchPool(
             }
         }
         require(!supersedePid || verifiedPair != null)
+        val ageType = bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE
         if (agePack) {
-            require(verifiedPair == null && !supersedePid &&
-                instances.all { it.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) } &&
-                available.none { it.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) })
+            require(verifiedPair == null && !supersedePid && instances.all { it.hasDocType(ageType) })
+            if (epochId != null && poaEpochId == epochId) return@synchronized instances.size
+            require(poaDrainingAliases == null && (!retirePoaBatch || epochId != null))
+            require(retirePoaBatch || available.none { it.hasDocType(ageType) })
         }
         val predecessorPairs = if (supersedePid) activatedPairs else emptyList()
-        val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } }
+        val draining = if (retirePoaBatch) available.filter { it.hasDocType(ageType) } else emptyList()
+        val nextDraining = if (retirePoaBatch) draining.map(SingleUsePidInstance::keyAlias).toSet() else poaDrainingAliases
+        val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } } + draining
         val remaining = available.filterNot(retired::contains)
         val retiredIds = retired.map(SingleUsePidInstance::instanceId)
         val retiredAliases = predecessorPairs.flatMap { listOf(it.mdocAlias, it.sdJwtAlias) }
@@ -408,6 +458,7 @@ class PidBatchPool(
         val nextIssuer = issuer ?: lastBatchIssuer
         val nextBatchCount = if (agePack) lastBatchCount else (if (supersedePid) 0 else lastBatchCount ?: 0) + instances.size
         val nextExpiresAt = if (agePack) lastBatchExpiresAtEpochSeconds else (remaining + candidateCopies)
+            .filterNot { it.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) }
             .map { it.validUntil }
             .filter { it != Instant.MAX }
             .maxOrNull()?.epochSecond ?: lastBatchExpiresAtEpochSeconds
@@ -419,7 +470,7 @@ class PidBatchPool(
             persistSnapshotLocked(
                 availableItems = remaining + candidateCopies,
                 consumedIds = consumedInstanceIds + retiredIds,
-                consumedAliases = consumedKeyAliases + retiredAliases,
+                consumedAliases = consumedKeyAliases + retiredAliases + draining.map(SingleUsePidInstance::keyAlias),
                 batchIssuer = nextIssuer,
                 batchCount = nextBatchCount,
                 batchIssuedAt = nextIssuedAt,
@@ -428,6 +479,8 @@ class PidBatchPool(
                 batchId = nextBatchId,
                 batchReceiptDigest = nextReceiptDigest,
                 pairs = nextPairs,
+                keyDeletions = pendingKeyDeletions + retiredAliases,
+                ageEpoch = epochId ?: poaEpochId, drainingAliases = nextDraining,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -441,6 +494,9 @@ class PidBatchPool(
         }
         consumedInstanceIds.addAll(retiredIds)
         consumedKeyAliases.addAll(retiredAliases)
+        consumedKeyAliases.addAll(draining.map(SingleUsePidInstance::keyAlias))
+        poaEpochId = epochId ?: poaEpochId
+        poaDrainingAliases = nextDraining
         for (copy in candidateCopies) {
             available.addLast(copy)
             queuedInstanceIds += copy.instanceId
@@ -454,7 +510,8 @@ class PidBatchPool(
         lastBatchId = nextBatchId
         lastBatchReceiptDigest = nextReceiptDigest
         activatedPairs = nextPairs
-        retiredAliases.forEach { alias -> runCatching { onDestroyKeyAlias?.invoke(alias) } }
+        pendingKeyDeletions = pendingKeyDeletions + retiredAliases
+        retryPendingKeyDeletions()
         instances.size
     }
 
@@ -468,8 +525,69 @@ class PidBatchPool(
         now: Instant = Instant.now(),
         docType: String? = null,
         block: (SingleUsePidInstance) -> T,
-    ): T = consumeNextForPresentation(now, docType).use { lease ->
-        block(lease.instance)
+    ): T {
+        if (docType != bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) {
+            return consumeNextForPresentation(now, docType).use { block(it.instance) }
+        }
+        // The lock reserves the entry while the complete wire response is constructed. A failed
+        // construction or process death before the durable burn leaves the entry available.
+        return synchronized(lock) {
+            retryPendingKeyDeletions()
+            val selected = available.firstOrNull { canPresent(it) && !it.isExpiredAt(now) && it.hasDocType(docType) }
+                ?: throw PidBatchExhaustedException("Proof-of-age pool is exhausted")
+            val copy = selected.copy(encodedCredential = selected.encodedCredential.copyOf())
+            val response = try { block(copy) } finally { copy.wipe() }
+            removeLocked(listOf(selected), emptyList(), clearPid = false)
+            response
+        }
+    }
+
+    internal fun removeCredentials(docType: String) = synchronized(lock) {
+        retryPendingKeyDeletions()
+        val isPid = docType == bg.openwallet.androidwallet.MdocIssuerSignedVerifier.PID_DOC_TYPE
+        val pairs = if (isPid) activatedPairs else emptyList()
+        val removed = available.filter { it.hasDocType(docType) }
+        val isAge = docType == bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE
+        removeLocked(removed, pairs, clearPid = isPid, clearPoa = isAge)
+    }
+
+    private fun removeLocked(removed: List<SingleUsePidInstance>, pairs: List<PidPairBinding>, clearPid: Boolean, clearPoa: Boolean = false) {
+        val aliases = removed.map(SingleUsePidInstance::keyAlias) + pairs.flatMap { listOf(it.mdocAlias, it.sdJwtAlias) }
+        val ids = removed.map(SingleUsePidInstance::instanceId)
+        val remaining = available.filterNot(removed::contains)
+        val deletions = pendingKeyDeletions + aliases + if (clearPoa) poaDrainingAliases.orEmpty() else emptySet()
+        persistSnapshotLocked(remaining, consumedInstanceIds + ids, consumedKeyAliases + aliases,
+            batchIssuer = lastBatchIssuer.takeUnless { clearPid }, batchCount = lastBatchCount.takeUnless { clearPid },
+            batchIssuedAt = lastBatchIssuedAtEpochSeconds.takeUnless { clearPid },
+            batchExpiresAt = lastBatchExpiresAtEpochSeconds.takeUnless { clearPid },
+            batchGeneration = lastBatchGeneration.takeUnless { clearPid || it == 0L },
+            batchId = lastBatchId.takeUnless { clearPid }, batchReceiptDigest = lastBatchReceiptDigest.takeUnless { clearPid },
+            pairs = if (clearPid) emptyList() else activatedPairs, keyDeletions = deletions,
+            ageEpoch = poaEpochId.takeUnless { clearPoa }, drainingAliases = poaDrainingAliases.takeUnless { clearPoa })
+        for (item in removed) {
+            available.remove(item)
+            queuedInstanceIds.remove(item.instanceId)
+            queuedKeyAliases.remove(item.keyAlias)
+            item.wipe()
+        }
+        consumedInstanceIds.addAll(ids)
+        consumedKeyAliases.addAll(aliases)
+        pendingKeyDeletions = deletions
+        if (clearPoa) {
+            poaDrainingAliases = null
+            poaEpochId = null
+        }
+        if (clearPid) {
+            activatedPairs = emptyList()
+            lastBatchIssuer = null
+            lastBatchCount = null
+            lastBatchIssuedAtEpochSeconds = null
+            lastBatchExpiresAtEpochSeconds = null
+            lastBatchGeneration = 0L
+            lastBatchId = null
+            lastBatchReceiptDigest = null
+        }
+        retryPendingKeyDeletions()
     }
 
     /**
@@ -480,6 +598,7 @@ class PidBatchPool(
     fun consumeNextForPresentation(now: Instant = Instant.now(), docType: String? = null): ConsumedSingleUsePid {
         val expiredAliases = mutableListOf<String>()
         val selected: SingleUsePidInstance? = synchronized(lock) {
+            retryPendingKeyDeletions()
             // Expired instances met before the selection are burned; unexpired instances of another
             // docType stay queued for a request that asks for their docType.
             val burned = mutableListOf<SingleUsePidInstance>()
@@ -487,6 +606,7 @@ class PidBatchPool(
             val pendingConsumedIds = HashSet(consumedInstanceIds)
             val pendingConsumedAliases = HashSet(consumedKeyAliases)
             for (candidate in available) {
+                if (!canPresent(candidate)) continue
                 val expired = !isAdmitted(candidate) || candidate.isExpiredAt(now)
                 if (!expired && !candidate.hasDocType(docType)) continue
                 burned += candidate
@@ -565,6 +685,8 @@ class PidBatchPool(
         lastBatchId = lastBatchId,
         lastBatchReceiptDigest = lastBatchReceiptDigest,
         activatedPairs = activatedPairs,
+        pendingKeyDeletions = pendingKeyDeletions,
+        poaEpochId = poaEpochId, poaDrainingAliases = poaDrainingAliases,
     )
 
     private fun persistSnapshotLocked(
@@ -579,6 +701,9 @@ class PidBatchPool(
         batchId: String? = lastBatchId,
         batchReceiptDigest: String? = lastBatchReceiptDigest,
         pairs: List<PidPairBinding> = activatedPairs,
+        keyDeletions: Set<String> = pendingKeyDeletions,
+        ageEpoch: String? = poaEpochId,
+        drainingAliases: Set<String>? = poaDrainingAliases,
     ) {
         val currentStore = store ?: return
         val snap = PidBatchPoolSnapshot(
@@ -593,6 +718,8 @@ class PidBatchPool(
             lastBatchId = batchId,
             lastBatchReceiptDigest = batchReceiptDigest,
             activatedPairs = pairs,
+            pendingKeyDeletions = keyDeletions,
+            poaEpochId = ageEpoch, poaDrainingAliases = drainingAliases,
         )
         try {
             currentStore.save(snap)

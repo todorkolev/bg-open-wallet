@@ -141,7 +141,12 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val physicalKeyLane = factory.physicalKeyLane
 
     init {
-        factory.credentialHooks.admitPoa = { instances -> pidBatchPool.addBatch(instances, agePack = true) }
+        factory.credentialHooks.retryPoolKeyDeletions = pidBatchPool::retryPendingKeyDeletions
+        factory.credentialHooks.removeFromPool = pidBatchPool::removeCredentials
+        factory.credentialHooks.admitPoa = { instances, epoch, retire ->
+            pidBatchPool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire)
+        }
+        factory.credentialHooks.finishPoa = pidBatchPool::finishPoaRetirement
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
         factory.credentialHooks.admitPidWithIssuer = { instances, issuer -> storeIssuedPidBatch(instances, issuer = issuer) }
         factory.credentialHooks.admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
@@ -151,8 +156,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         factory.credentialHooks.admitVerifiedPair = { pair, mdoc, issuer, at, supersedePid ->
             pidBatchPool.addBatch(listOf(mdoc), issuer = issuer, issuedAt = at, verifiedPair = pair, supersedePid = supersedePid)
         }
-        factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
-        factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
+        factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now, bg.openwallet.androidwallet.MdocIssuerSignedVerifier.PID_DOC_TYPE) }
+        factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntilFor(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.PID_DOC_TYPE) }
         factory.credentialHooks.pidLastMetadata = { pidBatchPool.lastAdmittedMetadata }
         factory.credentialHooks.pidIssuerRoots = { trustStore.pidIssuerRoots() }
         factory.credentialHooks.eaaIssuerRoots = { trustStore.eaaIssuerRoots() }
@@ -448,10 +453,8 @@ internal fun openPidBatchPool(
         )
     },
     onDestroyKeyAlias: (String) -> Unit = { alias ->
-        runCatching {
-            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
-        }
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (ks.containsAlias(alias)) ks.deleteEntry(alias)
     },
 ): PidBatchPool {
     val vaultDir = noBackupDir?.let { File(it, "pid-batch-pool") }
@@ -468,7 +471,7 @@ internal fun openPidBatchPool(
         }
         null
     }
-    return PidBatchPool(store = store, onDestroyKeyAlias = onDestroyKeyAlias)
+    return PidBatchPool(store = store, onDestroyKeyAlias = onDestroyKeyAlias).also { it.retryPendingKeyDeletions() }
 }
 
 internal class ShellProjection(locale: WalletLocale) {

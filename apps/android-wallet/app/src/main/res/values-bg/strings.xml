@@ -654,4 +654,5 @@
     <string name="full_peer_refused_request">Заявката е отказана: четецът поиска съхранение, няколко документа или данни, които портфейлът не споделя.</string>
     <string name="full_peer_refused_unavailable">Заявката е отказана: няма наличен еднократен документ за възраст.</string>
     <string name="full_peer_screen_lock_required">Нужно е заключване на екрана преди присъствено споделяне. Задайте го в настройките на устройството.</string>
+    <string name="poa_predicate_not_satisfied">Този портфейл не отговаря на условията за доказателство за възраст.</string>
 </resources>

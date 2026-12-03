@@ -102,7 +102,7 @@ resource "aws_kms_alias" "flow_logs" {
 
 resource "aws_cloudwatch_log_group" "vpc_flow_logs" {
   name              = "/aws/vpc/${var.name_prefix}/flow-logs"
-  retention_in_days = 365
+  retention_in_days = 7
   kms_key_id        = aws_kms_key.flow_logs.arn
 }
 
@@ -148,6 +148,9 @@ resource "aws_flow_log" "this" {
   log_destination_type = "cloud-watch-logs"
   log_destination      = aws_cloudwatch_log_group.vpc_flow_logs.arn
   iam_role_arn         = aws_iam_role.vpc_flow_logs.arn
+  # Retain only coarse direction, protocol, action and delivery status.
+  log_format               = "$${flow-direction} $${protocol} $${action} $${log-status}"
+  max_aggregation_interval = 600
 
   tags = {
     Name = "${var.name_prefix}-vpc-flow-log"

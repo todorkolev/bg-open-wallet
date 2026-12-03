@@ -14,11 +14,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
 
-internal class TestSigner(override val logicalKeyId: String) : ProjectionSigner {
-    val keyPair: KeyPair = KeyPairGenerator.getInstance("EC").also { it.initialize(256) }.generateKeyPair()
+internal class TestSigner(
+    override val logicalKeyId: String,
+    val keyPair: KeyPair = KeyPairGenerator.getInstance("EC").also { it.initialize(256) }.generateKeyPair(),
+    private val leafDer: ByteArray = ascii("test-leaf-$logicalKeyId"),
+) : ProjectionSigner {
     override val keyVersionId = "$logicalKeyId.${B64.encodeToString(sha256(keyPair.public.encoded))}"
     override fun publicKeySpki(): ByteArray = keyPair.public.encoded.copyOf()
-    override fun leafCertificateDer(): ByteArray = ascii("test-leaf-$logicalKeyId")
+    override fun leafCertificateDer(): ByteArray = leafDer.copyOf()
     override fun signP1363(signingInput: ByteArray): ByteArray {
         val signature = Signature.getInstance("SHA256withECDSA")
         signature.initSign(keyPair.private)

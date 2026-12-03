@@ -366,3 +366,12 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     #expect(throws: PidBatchPoolError.emptyBatch) { try model.storeIssuedPidBatch([]) }
     #expect(pool.remainingCount == 2)
 }
+
+
+@Test func readerX5ChainRejectsSingletonArray() throws {
+    let signer = try TestMdocIssuer()
+    #expect(try MdocDeviceRequestVerifier.parseX5Chain(CborEncoding.bytes(signer.leafDER)) == [signer.leafDER])
+    #expect(throws: WalletContractError.self) {
+        try MdocDeviceRequestVerifier.parseX5Chain(CborEncoding.array(CborEncoding.bytes(signer.leafDER)))
+    }
+}

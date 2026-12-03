@@ -431,6 +431,7 @@ private class Fixture(
     private val retirementSweepInterval: Duration? = null,
     plannedTeardown: Instant = initial.plus(teardownDays, ChronoUnit.DAYS),
     private val onBatchFlushed: (() -> Unit)? = null,
+    private val poaNonceCallback: IssuerNonceCallback? = null,
 ) : AutoCloseable {
     val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
@@ -476,7 +477,7 @@ private class Fixture(
         walletTerminalKey.public, mdoc.material, statePath,
         statusCounterpart ?: if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
-        upstreamStatusResolver = upstreamStatusResolver), tls.material, retirementSweepInterval = retirementSweepInterval,
+        upstreamStatusResolver = upstreamStatusResolver, poaNonceCallback = poaNonceCallback), tls.material, retirementSweepInterval = retirementSweepInterval,
         onBatchFlushed = onBatchFlushed)
     fun restart() { application.close(); application = newApplication() }
     fun spawnPeer(): AttestationApplication = newApplication()
@@ -503,21 +504,14 @@ private class Fixture(
         attestedKeys: List<PublicJwk> = keys.map { PublicJwk.fromKey(it.public) },
         proofAudience: String = CanonicalAttestationProfile.issuer,
         dpopKey: KeyPair = ecKey(),
+        proofNonce: String = nonce,
+        kaIssuedAt: Instant = clock.instant(),
     ): PreparedRequest {
-        val ka = ka(attestedKeys, nonce); val proof = proof(keys.first(), attestedKeys.first(), ka, nonce, proofAudience)
+        val ka = ka(attestedKeys, nonce, kaIssuedAt)
+        val proof = proof(keys.first(), attestedKeys.first(), ka, proofNonce, proofAudience)
         val wiaDigest = externalWiaDigest ?: sha256Hex("synthetic-process-wia-${sequence.incrementAndGet()}".toByteArray())
         val keySetDigest = oracleTargetKeySetDigest(attestedKeys)
-        val now = clock.instant(); val grantPayload = JSON.createObjectNode().put("aud", "SVC-ATTEST")
-            .put("derivation_reference", randomB64(16, SecureRandom())).put("domain", CanonicalAttestationProfile.grantDomain)
-            .put("exp", now.plusSeconds(300).epochSecond).put("iat", now.epochSecond).put("iss", CanonicalAttestationProfile.pidIssuer)
-            .put("issuance_request_id", randomB64(16, SecureRandom())).put("jti", randomB64(16, SecureRandom()))
-            .put("ka_sha256", sha256Hex(ka.toByteArray(StandardCharsets.US_ASCII))).put("ordered_target_key_set_sha256", keySetDigest)
-            .put("predicate", "age_over_18").put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", runId)
-            .put("value", true).put("wia_sha256", wiaDigest)
-        check(grantPayload.propertyNames().toSet() == CanonicalAttestationProfile.grantClaims)
-        val grant = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
-            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
-            .put("typ", CanonicalAttestationProfile.grantType), grantPayload, grantKey)
+        val now = clock.instant()
         val epochId = epoch ?: "epoch-${sequence.incrementAndGet()}"
         val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().also { audience ->
             CanonicalAttestationProfile.accessTokenAudience.forEach(audience::add)
@@ -529,6 +523,18 @@ private class Fixture(
         val accessToken = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
             .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenKey.public))
             .put("typ", CanonicalAttestationProfile.accessTokenType), accessPayload, accessTokenKey)
+        val reference = randomB64(16, SecureRandom())
+        val grantPayload = JSON.createObjectNode().put("aud", "SVC-ATTEST")
+            .put("derivation_reference", reference).put("domain", CanonicalAttestationProfile.grantDomain)
+            .put("exp", now.plusSeconds(300).epochSecond).put("iat", now.epochSecond).put("iss", CanonicalAttestationProfile.pidIssuer)
+            .put("issuance_request_id", randomB64(16, SecureRandom())).put("jti", poaGrantTokenBinding(accessToken, reference))
+            .put("ka_sha256", sha256Hex(ka.toByteArray(StandardCharsets.US_ASCII))).put("ordered_target_key_set_sha256", keySetDigest)
+            .put("predicate", "age_over_18").put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", runId)
+            .put("value", true).put("wia_sha256", wiaDigest)
+        check(grantPayload.propertyNames().toSet() == CanonicalAttestationProfile.grantClaims)
+        val grant = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
+            .put("typ", CanonicalAttestationProfile.grantType), grantPayload, grantKey)
         val body = Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", CanonicalAttestationProfile.configurationId)
             .put("proof_of_age_derivation_grant", grant).set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proof))))
         return PreparedRequest(accessToken, grant, epochId, dpopKey, keys, ka, proof,
@@ -598,7 +604,7 @@ private class Fixture(
         JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(key.public).node()).put("typ", "dpop+jwt"),
         JSON.createObjectNode().put("ath", oracleSha256B64(accessToken)).put("htm", "POST").put("htu", htu)
             .put("iat", clock.instant().epochSecond).put("jti", randomB64(16, SecureRandom())), key)
-    private fun ka(keys: List<PublicJwk>, nonce: String): String {
+    private fun ka(keys: List<PublicJwk>, nonce: String, issuedAt: Instant): String {
         val signerCert = if (useWiaCertForKa) wallet.wiaCertificate else wallet.certificate
         val signerKey = if (useWiaCertForKa) wallet.wiaLeaf else wallet.leaf
         return Jose.sign(
@@ -606,7 +612,7 @@ private class Fixture(
                 .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signerCert.encoded))),
             JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array -> keys.forEach { array.add(it.node()) } })
                 .put("certification", exactUri(CanonicalAttestationProfile.kaCertificationUri, kaCertificationUriFault))
-                .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+                .put("exp", issuedAt.plusSeconds(900).epochSecond).put("iat", issuedAt.epochSecond)
                 .set("key_storage", JSON.createArrayNode().add("iso_18045_high")).set("key_storage_status", statusNode())
                 .put("nonce", nonce).set("user_authentication", JSON.createArrayNode().add("iso_18045_high")), signerKey)
     }
@@ -1027,7 +1033,7 @@ private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence
     try {
         val path = directory.resolve("state.jcs")
         val backup = directory.resolve("prior.jcs")
-        val store = AttestationStateStore(path)
+        val store = AttestationStateStore(path, fixture.clock)
         val jti = association.grantJti
         val now = fixture.clock.instant()
         store.prepare(association)
@@ -1038,10 +1044,10 @@ private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence
             finally { Files.delete(path); Files.move(backup, path) }
         }
 
-        obstructSnapshot { store.commit(jti, now) }
+        obstructSnapshot { store.commit(jti, now.plusSeconds(5)) }
         check(store.findByGrant(jti)?.phase == BatchPhase.ASSOCIATED && store.findByGrant(jti)?.committedAt == null)
         check(AttestationStateStore(path).findByGrant(jti)?.phase == BatchPhase.ASSOCIATED)
-        store.commit(jti, now)
+        store.commit(jti, now.plusSeconds(5))
         check(AttestationStateStore(path).findByGrant(jti)?.committedAt == now)
 
         obstructSnapshot { store.markReplayed(jti) }
@@ -1054,15 +1060,57 @@ private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence
     }
 }
 
+private fun testOpaqueNonceCallback() {
+    val accepted = java.util.concurrent.atomic.AtomicReference<String>()
+    val reject = java.util.concurrent.atomic.AtomicBoolean(false)
+    val secret = ByteArray(32) { 37 }
+    val callback = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    callback.createContext("/internal/v1/issuer-nonces") { exchange ->
+        exchange.use {
+            val body = it.requestBody.readAllBytes()
+            val timestamp = it.requestHeaders.getFirst("X-BGOW-Issuer-Timestamp")
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply {
+                init(javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"))
+            }
+            check(it.requestHeaders.getFirst("X-BGOW-Issuer-Signature") == B64.encodeToString(mac.doFinal("$timestamp.".toByteArray(Charsets.US_ASCII) + body)))
+            val node = JSON.readTree(body)
+            check(node.propertyNames().toSet() == setOf("poa_nonce", "run_id", "issued_at", "expires_at"))
+            check(Duration.between(Instant.parse(node["issued_at"].asString()), Instant.parse(node["expires_at"].asString())).seconds == 300L)
+            accepted.set(node["poa_nonce"].asString())
+            it.sendResponseHeaders(if (reject.get()) 503 else 200, -1)
+        }
+    }
+    callback.start()
+    try {
+        Fixture("opaque-nonce-callback", poaNonceCallback = IssuerNonceCallback("http://127.0.0.1:${callback.address.port}", secret)).use { fixture ->
+            val nonce = fixture.nonce()
+            check(nonce == accepted.get() && decodeBase64Url(nonce).size == 32)
+            reject.set(true)
+            val request = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom())
+            val refused = fixture.client().exchange(nonceHeaders(fixture.runId), request.bytes())
+            expectHttpReason("signer_unavailable", refused)
+            check(fixture.service.nonceState(accepted.get()) == null)
+        }
+    } finally {
+        callback.stop(0)
+    }
+}
+
 private fun testFixedRecoveryAndInvalidNonce() {
     Fixture("invalid-nonce").use { fixture ->
-        val epoch = "shared-invalid-nonce-epoch"
+        val epoch = "1"
         val request = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
         expectHttpReason("invalid_nonce", fixture.issue(request))
         check(fixture.terminalizer.pidCommands == 1 && fixture.terminalizer.walletCommands == 1 && fixture.service.state().isEmpty())
-        val freshGrantSameEpoch = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+        val freshGrantSameEpoch = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch, dpopKey = request.dpopKey)
         expectHttpReason("second_invalid_nonce", fixture.issue(freshGrantSameEpoch))
         check(fixture.terminalizer.pidCommands == 1 && fixture.terminalizer.walletCommands == 1)
+        val independent = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+        expectHttpReason("invalid_nonce", fixture.issue(independent))
+        check(fixture.terminalizer.pidCommands == 2 && fixture.terminalizer.walletCommands == 2)
+        val mismatch = fixture.prepare(proofNonce = randomB64(32, SecureRandom()))
+        expectHttpReason("invalid_proof", fixture.issue(mismatch))
+        check(fixture.terminalizer.pidCommands == 2 && fixture.terminalizer.walletCommands == 2)
     }
     listOf<Pair<String, (SyntheticTerminalizer) -> Unit>>(
         "pid-signature" to { it.corruptPidSignature = true },
@@ -1079,8 +1127,8 @@ private fun testFixedRecoveryAndInvalidNonce() {
             expectHttpReason("status_unavailable", fixture.issue(request))
             check(fixture.service.state().isEmpty())
             fixture.terminalizer.clearFaults()
-            val cleanRetry = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
-            expectHttpReason("invalid_nonce", fixture.issue(cleanRetry))
+            val cleanRetry = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch, dpopKey = request.dpopKey)
+            expectHttpReason("second_invalid_nonce", fixture.issue(cleanRetry))
         }
     }
     println("PROOF fixed-recovery-and-invalid-nonce first=committed_pid_and_wallet_cleanup pid_evidence=signature,digest,time-verified wallet_evidence=signature,digest,time-verified corrupt_evidence=rejected second=terminal no_status_or_batch=true utc_replay_covered_by_crash_test")
@@ -1169,7 +1217,9 @@ private fun testAttestationTeardownDuringCover() {
             Thread.sleep(10)
         }
         fixture.clock.advance(Duration.ofSeconds(3))
-        check(exchange.get(7, TimeUnit.SECONDS).isFailure)
+        val terminal = exchange.get(7, TimeUnit.SECONDS).getOrThrow()
+        expectHttpReason("terminal_gone", terminal)
+        check(terminal.body.size == CanonicalAttestationProfile.credentialResponseBytes)
         val raw = JSON.readTree(Files.readAllBytes(fixture.statePath))["batches"].single()
         check(raw["response"].asString().isEmpty() && raw["credentials"].size() == 0)
         fixture.restart()
@@ -1213,9 +1263,71 @@ private fun testDispatchSurvivesFailureAfterFlush() {
     }
 }
 
+private fun testDispatchDoesNotLockJournal() = Fixture("dispatch-lock").use { fixture ->
+    val command = fixture.command(fixture.prepare())
+    val blocked = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    val response = CompletableFuture.supplyAsync {
+        fixture.client().exchange(credentialHeaders(fixture.runId, command.accessToken, command.dpop),
+            command.paddedBody.bytes(), beforeFirstWindowUpdate = {
+                blocked.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+            })
+    }
+    try {
+        check(blocked.await(7, TimeUnit.SECONDS))
+        val peer = AttestationStateStore(fixture.statePath, fixture.clock)
+        val persisted = CompletableFuture.supplyAsync { peer.snapshot().single() }.get(2, TimeUnit.SECONDS)
+        check(persisted.deliveryInitiatedAt != null && persisted.deliveredAt == null)
+    } finally {
+        resume.countDown()
+    }
+    check(response.get(5, TimeUnit.SECONDS).status == 200)
+}
+
+private fun testJournalClockAndStagingSweep() = Fixture("journal-deadline").use { fixture ->
+    fixture.service.credential(fixture.command(fixture.prepare()))
+    val committed = fixture.service.state().single()
+    val expiredGrant = committed.copy(grantJti = randomB64(16, SecureRandom()), generationId = 2,
+        phase = BatchPhase.ASSOCIATED, committedAt = null)
+    val legacy = fixture.root.resolve(".attestation-crashed.new")
+    Files.copy(fixture.statePath, legacy)
+    val peer = AttestationStateStore(fixture.statePath, fixture.clock)
+    check(Files.notExists(legacy))
+    peer.prepare(expiredGrant)
+    val locked = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val inLock = CompletableFuture.runAsync {
+        peer.beginDelivery(committed.grantJti) {
+            locked.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+    }
+    try {
+        check(locked.await(2, TimeUnit.SECONDS))
+        val waiting = CompletableFuture.supplyAsync {
+            runCatching { peer.commit(expiredGrant.grantJti, fixture.mdoc.teardown) }.exceptionOrNull()
+        }
+        fixture.clock.advance(Duration.between(fixture.clock.instant(), expiredGrant.grantExpiresAt))
+        release.countDown()
+        check((waiting.get(4, TimeUnit.SECONDS) as? ProtocolFailure)?.reason == FailureReason.TERMINAL_GONE)
+        check(peer.findByGrant(expiredGrant.grantJti)?.phase == BatchPhase.ASSOCIATED)
+    } finally {
+        release.countDown()
+        inLock.get(5, TimeUnit.SECONDS)
+    }
+    val staging = fixture.root.resolve(".state.jcs.attestation-crashed.new")
+    val tmp = fixture.root.resolve("state.jcs.tmp")
+    Files.copy(fixture.statePath, staging)
+    Files.copy(fixture.statePath, tmp)
+    peer.purgeAtTeardown()
+    check(Files.notExists(staging) && Files.notExists(tmp))
+    check(peer.snapshot().all { it.credentials.isEmpty() && it.response.isEmpty() })
+}
+
 private fun testRecoveryDeadlineDuringCover() {
     Fixture("recovery-deadline-during-cover").use { fixture ->
-        val request = fixture.prepare()
+        val request = fixture.prepare(kaIssuedAt = fixture.clock.instant().minusSeconds(10))
         fixture.service.credential(fixture.command(request))
         val row = fixture.service.state().single()
         val slot = checkNotNull(row.committedAt).truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
@@ -1228,7 +1340,9 @@ private fun testRecoveryDeadlineDuringCover() {
             Thread.sleep(5)
         }
         fixture.clock.advance(Duration.between(fixture.clock.instant(), row.recoveryDeadline()))
-        check(exchange.get(7, TimeUnit.SECONDS).isFailure)
+        val terminal = exchange.get(7, TimeUnit.SECONDS).getOrThrow()
+        expectHttpReason("terminal_gone", terminal)
+        check(terminal.body.size == CanonicalAttestationProfile.credentialResponseBytes)
         check(fixture.service.state().single().deliveryInitiatedAt == null)
     }
 }
@@ -1268,6 +1382,11 @@ private fun testGrantAccessTokenAndDpop() = Fixture("grant-dpop").use { fixture 
     val wrongEpochId = fixture.mutateAccessTokenClaim(request, "epoch_id")
     expectHttpReason("wrong_body", fixture.issue(wrongEpochId, fixture.dpop(wrongEpochId.dpopKey, wrongEpochId.accessToken)))
     println("PROOF access-token-epoch-id-negative mutated_claim=epoch_id only=true result=rejected")
+    for (tokenOwner in listOf(fixture.prepare(epoch = request.epochId), fixture.prepare(dpopKey = request.dpopKey))) {
+        expectHttpReason("wrong_key", fixture.issue(request.copy(accessToken = tokenOwner.accessToken, dpopKey = tokenOwner.dpopKey),
+            fixture.dpop(tokenOwner.dpopKey, tokenOwner.accessToken)))
+    }
+    check(fixture.status.allocations == 0)
     val result = fixture.issue(request, freshDpop = true); check(result.status == 200 && result.body.size == 1_048_576)
     println("PROOF grant-access-token-and-dpop authorization=access-token signer=pid-provider-realm-signer corrupt_token_signature=rejected scope=rejected cnf.jkt=rejected epoch_id=rejected body_grant=pid-poa-grant-signer corrupt_grant_signature=rejected ath_over_access_token=true independently_verified=true")
 }
@@ -1569,10 +1688,13 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "association-injection-rejection" to ::testAssociationInjectionRejection,
     "transport-and-release-window" to ::testTransportAndReleaseWindow,
     "fixed-recovery-and-invalid-nonce" to ::testFixedRecoveryAndInvalidNonce,
+    "opaque-nonce-callback" to ::testOpaqueNonceCallback,
     "all-30-retirement" to ::testAll30Retirement,
     "round19-delivery-aware-sweep" to ::testDeliveredAndUnclaimedSweep,
     "round19-teardown-during-cover" to ::testAttestationTeardownDuringCover,
     "round20-dispatch-survives-crash" to ::testDispatchSurvivesFailureAfterFlush,
+    "dispatch-does-not-lock-journal" to ::testDispatchDoesNotLockJournal,
+    "journal-clock-and-staging-sweep" to ::testJournalClockAndStagingSweep,
     "round20-recovery-cover-deadline" to ::testRecoveryDeadlineDuringCover,
     "generic-route-absence" to ::testGenericRouteAbsence,
     "grant-access-token-and-dpop" to ::testGrantAccessTokenAndDpop,
@@ -1879,9 +2001,21 @@ private fun testPidMintedPoaAccessTokenCrossService() = Fixture("cross-service-p
     val parsedAccess = Jose.decode(minted.accessToken, projectWire = true)
     check(parsedAccess.payload["epoch_id"].isString && parsedAccess.payload["epoch_id"].asString() == "1")
 
-    // Feed the exact PID-minted access token into AttestationService
     val base = fixture.prepare()
-    val crossServiceRequest = base.copy(accessToken = minted.accessToken, dpopKey = dpopKey)
+    val grantEndpoint = pidService.poaGrantEndpoint(fixture.runId)
+    val grantBody = Jcs.encode(JSON.createObjectNode().put("issuance_request_id", randomB64(16, SecureRandom()))
+        .put("ka_compact_jwt", base.ka).put("wia_compact_jwt", wiaCompact)
+        .put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", fixture.runId)
+        .set("ordered_target_public_keys", JSON.createArrayNode().also { ordered ->
+            base.keys.forEach { ordered.add(PublicJwk.fromKey(it.public).node()) }
+        }))
+    val signedGrant = pidService.grantPoa(bg.openwallet.pidprovider.PoaGrantCommand(
+        fixture.runId, grantEndpoint, minted.accessToken, fixture.dpop(dpopKey, minted.accessToken, grantEndpoint),
+        bg.openwallet.pidprovider.BgowPad.encode(grantBody, bg.openwallet.pidprovider.CanonicalPidProfile.poaGrantRequestBytes, SecureRandom()),
+    ))
+    val grant = JSON.readTree(BgowPad.decode(ExactBytes(signedGrant.paddedBody.bytes()),
+        bg.openwallet.pidprovider.CanonicalPidProfile.poaGrantResponseBytes))["derivation_grant"].asString()
+    val crossServiceRequest = fixture.replaceGrant(base.copy(accessToken = minted.accessToken, dpopKey = dpopKey), grant)
     val response = fixture.issue(crossServiceRequest, freshDpop = true)
     check(response.status == 200) { "AttestationService rejected PID-minted PoA access token: status=${response.status}" }
     verifyBatch(response.body, crossServiceRequest.keys, fixture.mdoc.signer)
@@ -2168,7 +2302,7 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         obstruct { store.associate(template.grantJti, "e".repeat(64), "NONE") }
         check(store.findByGrant(template.grantJti)?.phase == BatchPhase.PREPARED && store.findByGrant(template.grantJti)?.statusEvidenceDigest == null)
         store.associate(template.grantJti, "e".repeat(64), "NONE")
-        store.commit(template.grantJti, now)
+        store.commit(template.grantJti, now.plusSeconds(5))
 
         // 5. cutover
         obstruct { store.cutover(template.generationId, now.plusSeconds(10)) }
@@ -2183,10 +2317,10 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         check(store.findByGrant(template.grantJti)?.retiredAt == now.plusSeconds(130))
 
         // 7. terminalizeInvalidNonce
-        obstruct { store.terminalizeInvalidNonce("epoch-fail-1") }
-        store.requireFirstInvalidNonce("epoch-fail-1") // must NOT have mutated invalidNonceEpochs
-        store.terminalizeInvalidNonce("epoch-fail-1")
-        val second = runCatching { store.requireFirstInvalidNonce("epoch-fail-1") }.exceptionOrNull()
+        obstruct { store.terminalizeInvalidNonce("family-1", "epoch-fail-1", "never-allocated") }
+        store.requireFirstInvalidNonce("family-1", "epoch-fail-1") // must NOT have mutated invalidNonceEpochs
+        store.terminalizeInvalidNonce("family-1", "epoch-fail-1", "never-allocated")
+        val second = runCatching { store.requireFirstInvalidNonce("family-1", "epoch-fail-1") }.exceptionOrNull()
         check((second as? ProtocolFailure)?.reason == FailureReason.SECOND_INVALID_NONCE)
     } finally {
         deleteTree(dir)
@@ -3101,6 +3235,7 @@ private class RawH2Client(
         rawHeaderBlock: ByteArray? = null,
         readTimeoutMillis: Int = 35_000,
         resetAfterHeaders: Boolean = false,
+        beforeFirstWindowUpdate: () -> Unit = {},
     ): H2Result {
         Socket("127.0.0.1", port).use { raw ->
             val socket = connect(raw, readTimeoutMillis)
@@ -3152,6 +3287,7 @@ private class RawH2Client(
                 sizes += frame.payload.size
                 data.write(frame.payload)
                 if (frame.flags and 1 != 0) break
+                if (sizes.size == 1) beforeFirstWindowUpdate()
                 val increment = ByteBuffer.allocate(4).putInt(frame.payload.size).array()
                 writeFrame(output, 8, 0, 0, increment)
                 writeFrame(output, 8, 0, 1, increment)

@@ -25,6 +25,8 @@ internal class LiveFullMembershipAuthorization(
     private val roots: () -> List<X509Certificate>,
     private val openBrowser: (URI) -> Unit,
     private val clock: Clock = Clock.systemUTC(),
+    private val runId: String? = null,
+    private val statusOrigin: URI = defaultPidStatusOrigin,
 ) : LiveMembershipAuthorization {
     private val lock = Mutex()
     @Volatile private var browser: CompletableDeferred<URI>? = null
@@ -66,7 +68,7 @@ internal class LiveFullMembershipAuthorization(
             write(load() + holderAliases.mapValues { (_, alias) -> mapOf("alias" to alias) })
             issued = true
             LiveMembershipProofs(authorization.headers(SCOPE, destination), authorization.clientAttestation(SCOPE), proofs, now,
-                Duration.between(now, token.expiresAt).seconds)
+                Duration.between(now, token.expiresAt).seconds, token.pidKeys?.ordinaryAlias ?: LiveWalletCredentialAuthorization.DPOP_ALIAS)
         } finally {
             browser = null
             if (!issued) aliases.forEach { alias -> runCatching { keys.destroy(alias) } }
@@ -76,12 +78,20 @@ internal class LiveFullMembershipAuthorization(
     override suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders =
         authorization.headers(SCOPE, destination)
 
+    override suspend fun deferred(pending: DeferredMembership, destination: URI): LiveMembershipHeaders {
+        val token = pending.accessToken ?: refuse()
+        val alias = pending.dpopAlias ?: refuse()
+        return authorization.deferredMembershipHeaders(token, alias, destination)
+    }
+
     override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) = installChecked(credentials, catalogue, null)
 
     override suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot) =
-        installChecked(pending.credentials, catalogue, pending.reference)
+        installChecked(pending.credentials, catalogue, pending.reference, pending.catalogueReference ?: catalogue.digest)
 
-    private suspend fun installChecked(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String?) = lock.withLock {
+    private suspend fun installChecked(
+        credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String?, catalogueReference: String = catalogue.digest,
+    ) = lock.withLock {
         val policy = WalletWireJson.admittedMembership(catalogue.document("definition")) ?: refuse()
         val issuer = policy["issuer"] as? String ?: refuse()
         val vct = policy["vct"] as? String ?: refuse()
@@ -93,7 +103,8 @@ internal class LiveFullMembershipAuthorization(
             val row = rows[binding] ?: refuse()
             val alias = row["alias"] ?: refuse()
             val key = keys.publicKey(alias) as? ECPublicKey ?: refuse()
-            val checked = HolderSdJwtVerifier.verify(credential, vct, issuer, key, roots(), now, pinnedSignerKeyID = keyID)
+            val checked = HolderSdJwtVerifier.verify(credential, vct, issuer, key, roots(), now, pinnedSignerKeyID = keyID,
+                membershipPolicy = policy, catalogueReference = catalogueReference, membershipRunId = runId, membershipStatusOrigin = statusOrigin)
             if (checked.claims != setOf("member") || Duration.between(checked.validFrom, checked.validUntil) > Duration.ofHours(24)) refuse()
             rows[binding] = row + buildMap {
                 put("credential", credential)
@@ -101,6 +112,15 @@ internal class LiveFullMembershipAuthorization(
             }
         }
         write(rows)
+    }
+
+    suspend fun remove(id: String?, pendingKeys: List<String>) = lock.withLock {
+        val rows = load()
+        val removed = rows.filter { (binding, row) ->
+            binding in pendingKeys || id == null || id == binding || id == row["transaction"] || id == "MEMBERSHIP-${row["alias"]}"
+        }
+        removed.values.mapNotNull { it["alias"] }.distinct().forEach(keys::destroy)
+        write(rows - removed.keys)
     }
 
     private fun load(): Map<String, Map<String, String>> {

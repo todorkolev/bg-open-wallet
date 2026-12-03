@@ -1,6 +1,7 @@
 package bg.openwallet.trustpublication
 
 import bg.openwallet.infra.keys.FinalStatusListDigest
+import bg.openwallet.infra.keys.requireProjectionTrustDomains
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
@@ -15,11 +16,13 @@ class TrustProjectionService(
     initialDecision: ObjectNode,
     persistence: ChainPersistence,
     private val clock: Clock,
+    private val finalStatus: FinalStatusPublicationSource? = null,
+    private val anchors: TrustedTimeAnchorService? = null,
 ) {
     private val context = bootstrap.context
     private val cutover = context.runStart.plus(Duration.ofHours(profile.rotationHours))
     private val engine = ChainEngine(profile, profile.projection, context, listOf(currentSigner, successorSigner), persistence, clock)
-    private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock)
+    private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock, engine)
     private var decision: ObjectNode = initialDecision.deepCopy()
     @Volatile private var failedRotationEvidence = false
 
@@ -30,7 +33,7 @@ class TrustProjectionService(
         validateDecision(decision, preCutover = true)
         recoverPending()
         if (engine.isEmpty()) {
-            if (clock.instant() != context.runStart) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            if (clock.instant().epochSecond != context.runStart.epochSecond) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             engine.append(context.runStart, decision.deepCopy(), currentSigner)
         } else {
             val heads = engine.all()
@@ -40,24 +43,36 @@ class TrustProjectionService(
             heads.forEachIndexed { index, head ->
                 if (head.issuedAt < context.runStart || head.issuedAt > context.teardown ||
                     head.signerKeyVersionId != (if (head.issuedAt < cutover) currentSigner else successorSigner).keyVersionId) invalid()
+                if (index > 0 && heads[index - 1].issuedAt < cutover && head.issuedAt >= cutover && head.issuedAt != cutover) invalid()
                 val recovered = parseDecision(head)
                 if (head.issuedAt == context.teardown) {
                     if (index != heads.lastIndex) invalid()
-                    requireFinalBinding(recovered["final_teardown_publication"] as? ObjectNode ?: invalid())
+                    val binding = recovered["final_teardown_publication"] as? ObjectNode ?: invalid()
+                    requireFinalBinding(binding)
+                    if (finalStatus != null) requirePreparedFinal(recovered)
+                    else if (anchors != null && anchors.preparedFinalByDigest(binding.text("final_trusted_time_anchor_digest")) == null) invalid()
                     recovered.put("final_teardown_publication", "NONE")
                 }
                 validateDecision(recovered, preCutover = head.issuedAt < cutover)
             }
             decision = parseDecision(heads.last())
         }
+        anchors?.bindFinalProjection(this)
     }
 
-    fun current(): ProjectionHead = engine.current()
+    fun current(): ProjectionHead = engine.current(keepThroughTeardownSecond = true)
     fun chainPage(first: Long, target: Long): ObjectNode = engine.chainPage(first, target)
-    fun failedRotationRecorded(): Boolean = failedRotationEvidence
+    fun failedRotationRecorded(): Boolean = failedRotationEvidence ||
+        operationSeal.sealedAt()?.let { it < cutover } == true
+
+    internal fun committedFinalTimeDigest(): String? {
+        val head = engine.all().lastOrNull() ?: return null
+        if (head.issuedAt != context.teardown) return null
+        return (parseDecision(head)["final_teardown_publication"] as? ObjectNode)?.text("final_trusted_time_anchor_digest") ?: invalid()
+    }
     fun earlyShutdownAt(): Instant? = operationSeal.sealedAt()
 
-    fun earlyOperationalShutdown(at: Instant) = operationSeal.seal(at)
+    @Synchronized fun earlyOperationalShutdown(at: Instant) = operationSeal.seal(at)
 
     @Synchronized fun publishDecisionChange(at: Instant, nextDecision: ObjectNode): ProjectionHead {
         operationSeal.requireOpen()
@@ -133,17 +148,19 @@ class TrustProjectionService(
                         .put("compact_jwt_sha256", row.compactJwtSha256)
                 }
             }))
-        val result = engine.append(context.teardown, finalDecision, successorSigner, profile.finalTeardownValidityHours, finalize = true)
+        requirePreparedFinal(finalDecision)
+        val result = engine.append(context.teardown, finalDecision, successorSigner, profile.finalTeardownValidityHours,
+            finalize = true) { requirePreparedFinal(finalDecision) }
         decision = finalDecision
         return result
     }
 
-    private fun recoverPending(): Boolean = engine.recoverPending { payload, kid, finalize ->
+    private fun recoverPending(): Boolean = engine.recoverPending(!operationSeal.isSealed(), ::requirePreparedFinal) { payload, kid, finalize ->
         val preCutover = payload.instant("issued_at") < cutover
         if (kid != (if (preCutover) currentSigner else successorSigner).keyVersionId) invalid()
         val candidate = payload["payload"] as? ObjectNode ?: invalid()
         if (finalize) {
-            requireFinalBinding(candidate["final_teardown_publication"] as? ObjectNode ?: invalid())
+            requirePreparedFinal(candidate)
             val base = candidate.deepCopy().put("final_teardown_publication", "NONE")
             if (!Jcs.encode(base).contentEquals(requireNotNull(engine.all().last().decisionPayload).bytes())) invalid()
             validateDecision(base, preCutover = false)
@@ -152,7 +169,15 @@ class TrustProjectionService(
         if (recovered) decision = parseDecision(engine.all().last())
     }
 
-    private fun requireFinalBinding(binding: ObjectNode) {
+    private fun requirePreparedFinal(candidate: ObjectNode) {
+        val binding = candidate["final_teardown_publication"] as? ObjectNode ?: invalid()
+        val rows = requireFinalBinding(binding)
+        val status = finalStatus ?: invalid()
+        if (anchors?.preparedFinalByDigest(binding.text("final_trusted_time_anchor_digest")) == null) invalid()
+        verifyFinalStatusPublication(status, profile, context, candidate, rows, binding.text("final_pid_status_snapshot_digest"))
+    }
+
+    private fun requireFinalBinding(binding: ObjectNode): List<FinalStatusListDigest> {
         if (binding.propertyNames().toSet() != setOf("teardown_at", "final_pid_status_snapshot_digest",
                 "final_status_list_digests", "final_trusted_time_anchor_digest") ||
             binding.instant("teardown_at") != context.teardown ||
@@ -160,11 +185,11 @@ class TrustProjectionService(
             !binding.text("final_trusted_time_anchor_digest").matches(digestPattern)) invalid()
         val rows = binding["final_status_list_digests"] as? ArrayNode ?: invalid()
         try {
-            FinalStatusListDigest.requireOrdered(rows.toList().map { value ->
+            return rows.toList().map { value ->
                 val row = value as? ObjectNode ?: invalid()
                 if (row.propertyNames().toSet() != setOf("status_type", "list_uri", "compact_jwt_sha256")) invalid()
                 FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
-            }, context.runId)
+            }.also { FinalStatusListDigest.requireComplete(it, context.runId) }
         } catch (failure: IllegalArgumentException) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
         }
@@ -188,16 +213,27 @@ class TrustProjectionService(
     private fun validateDecision(candidate: ObjectNode, preCutover: Boolean) {
         if (candidate.propertyNames().toSet() != profile.projectionDecisionFields.toSet() || candidate["schema_version"]?.asLong() != 1L ||
             candidate.text("profile_id") != context.profileId || candidate.text("run_id") != context.runId ||
-            candidate.text("bootstrap_digest") != bootstrap.compactDigest ||
-            !Jcs.encode(candidate["trust_domains"]).contentEquals(bootstrap.trustRoots.bytes())
+            candidate.text("bootstrap_digest") != bootstrap.compactDigest
         ) invalid()
         val history = candidate["key_history"] as? ArrayNode ?: invalid()
+        try {
+            requireProjectionTrustDomains(bootstrap.trustRoots.bytes(), Jcs.encode(candidate["trust_domains"]), Jcs.encode(history))
+        } catch (failure: Exception) {
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
         val rows = (0 until history.size()).map { index -> history[index] as? ObjectNode ?: invalid() }
         val current = rows.filter { it.text("logical_key_id") == profile.projection.logicalKeyId && it.text("state") == "CURRENT" }
         val next = rows.filter { it.text("state") == "NEXT" }
-        val old = rows.singleOrNull { it.text("key_version_id") == currentSigner.keyVersionId } ?: invalid()
-        val successor = rows.singleOrNull { it.text("key_version_id") == successorSigner.keyVersionId } ?: invalid()
-        if (old.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
+        val old = rows.singleOrNull { it.text("key_version_id") == currentSigner.keyVersionId &&
+            it.text("logical_key_id") == profile.projection.logicalKeyId } ?: invalid()
+        val successor = rows.singleOrNull { it.text("key_version_id") == successorSigner.keyVersionId &&
+            it.text("logical_key_id") == profile.projection.logicalKeyId } ?: invalid()
+        val successorJwk = successor["public_jwk"] as? ObjectNode ?: invalid()
+        val successorSpki = BootstrapVerifier(profile).verifyJwk(successorJwk)
+        if (old.text("spki_sha256") != sha256Hex(currentSigner.publicKeySpki()) ||
+            successor.text("spki_sha256") != sha256Hex(successorSigner.publicKeySpki()) ||
+            !successorSpki.contentEquals(successorSigner.publicKeySpki()) ||
+            old.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
             !successor.instant("signing_not_after").isAfter(cutover) || successor.instant("signing_not_after") > context.teardown
         ) invalid()
         if (preCutover) {
@@ -222,8 +258,11 @@ internal class PrivateSigningSeal(
     private val runStart: Instant,
     private val plannedTeardown: Instant,
     private val clock: Clock,
+    private val engine: ChainEngine,
 ) {
-    @Volatile private var value: Instant? = null
+    @Volatile private var value: Instant? = engine.earlyShutdownAt()?.also {
+        if (it < runStart || it >= plannedTeardown || it > clock.instant()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    }
 
     @Synchronized fun seal(at: Instant) {
         if (at != clock.instant() || at < runStart || at >= plannedTeardown) throw TrustRefusal(RefusalCode.FINALIZED)
@@ -231,6 +270,7 @@ internal class PrivateSigningSeal(
             if (sealedAt != at) throw TrustRefusal(RefusalCode.FINALIZED)
             return
         }
+        engine.recordEarlyShutdown(at)
         value = at
     }
 

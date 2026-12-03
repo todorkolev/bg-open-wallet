@@ -524,8 +524,14 @@ class WalletProviderService(
             mapOf(key.handle to key)
         }
         val statusExpiry = mobileStatusExpiry(now)
-        return repository.commitMobileAttestation(unit, null, now, enrolledKeys = added) { reservations ->
-            val wia = issueWia(unit, now, statusExpiry, reservations, requestedKey)
+        return repository.commitMobileAttestation(
+            unit, null, now, enrolledKeys = added, currentTime = clock::instant, teardown = config.plannedTeardown,
+        ) { reservations ->
+            val wia = issueWia(unit, clock.instant(), statusExpiry, reservations, requestedKey) {
+                val signingTime = clock.instant()
+                if (signingTime >= config.plannedTeardown) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+                if (signingTime >= unit.sessionExpiresAt) throw WalletProviderException("WUA_BINDING_FAILED")
+            }
             MobileAttestation(wia.compactJwt, StatusIndexKind.WIA_CLIENT_STATUS, wia.status)
         }
     }
@@ -598,12 +604,15 @@ class WalletProviderService(
         return repository.commitMobileAttestation(
             unit, registered, clock.instant(), signed, enrolledKeys, holderKeys = requested,
             holderAssurance = assurance.takeIf { pidNonce }, replaceHolderKey = replacement,
+            currentTime = clock::instant, teardown = config.plannedTeardown,
         ) { reservations ->
             val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
-            val nonceBinding = if (signed == null) nonceValue else {
-                "sha256:" + Encoding.base64Url(Encoding.sha256(nonceValue.toByteArray(Charsets.US_ASCII)))
+            val signingTime = clock.instant()
+            if (signingTime >= minOf(config.plannedTeardown, unit.sessionExpiresAt,
+                    registered?.expiresAt ?: signed?.expiresAt ?: Instant.MAX)) {
+                throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
             }
-            val ka = issueKa(targetKeys, nonceBinding, now, status, assurance)
+            val ka = issueKa(targetKeys, nonceValue, signingTime, status, assurance)
             MobileAttestation(ka.compactJwt, StatusIndexKind.KA_KEY_STORAGE_STATUS, status)
         }
     }
@@ -666,6 +675,20 @@ class WalletProviderService(
             val nonce = verifySignedIssuerNonce(json.string("signed_nonce"), config.issuerNonceVerificationKeys, now)
             repository.registerSignedNonce(nonce, now)
             return nonce.replayId to nonce.expiresAt
+        }
+        if (json.fields.keys == setOf("poa_nonce", "run_id", "issued_at", "expires_at")) {
+            val now = clock.instant()
+            requireIssuanceOpen(null)
+            val value = json.string("poa_nonce")
+            val issuedAt = runCatching { Instant.parse(json.string("issued_at")) }.getOrNull()
+            val expiresAt = runCatching { Instant.parse(json.string("expires_at")) }.getOrNull()
+            if (json.string("run_id") != config.runId || !isOpaquePoaNonce(value) ||
+                issuedAt == null || expiresAt == null || issuedAt > now.plusSeconds(5) ||
+                expiresAt != issuedAt.plusSeconds(300) || expiresAt <= now
+            ) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
+            val nonce = PoaIssuerNonce(poaNonceDigest(config.runId, value), issuedAt, expiresAt)
+            repository.registerPoaNonce(nonce, now)
+            return nonce.digest to nonce.expiresAt
         }
         val nonce = registerIssuerNonce(json)
         return nonce.receiptId to nonce.expiresAt
@@ -1139,11 +1162,18 @@ class WalletProviderService(
             requireIssuanceOpen(command.earliestResponseReleaseAt)
             return requireExactPaddedResponse(command, stored.result)
         }
-        val nonce = repository.findNonceByValue(command.issuer, command.nonce)
-            ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
-        if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
         val expectedIssuer = config.expectedIssuers[command.kind]
             ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        val registered = repository.findNonceByValue(command.issuer, command.nonce)
+        val poaNonce = if (registered == null && command.kind == IssuanceKind.PROOF_OF_AGE &&
+            command.issuer == expectedIssuer && isOpaquePoaNonce(command.nonce)) {
+            repository.findPoaNonce(poaNonceDigest(config.runId, command.nonce))
+        } else null
+        val nonce = registered ?: poaNonce?.let {
+            IssuerNonce(it.digest, unit.accountHandle, unit.unitHandle, unit.sessionHandle, command.kind, command.issuer,
+                command.nonce, it.issuedAt, it.expiresAt, config.plannedTeardown)
+        } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
         if (nonce.accountHandle != unit.accountHandle || nonce.unitHandle != unit.unitHandle ||
             nonce.sessionHandle != unit.sessionHandle || nonce.issuanceKind != command.kind ||
             nonce.issuer != expectedIssuer || command.issuer != expectedIssuer
@@ -1171,7 +1201,13 @@ class WalletProviderService(
         }
         val preparation = IssuancePreparation(
             requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
-            requireCommitOpen = { requireIssuanceOpen(command.earliestResponseReleaseAt) },
+            requireCommitOpen = {
+                requireIssuanceOpen(command.earliestResponseReleaseAt)
+                if (poaNonce != null && clock.instant() >= minOf(nonce.expiresAt, unit.sessionExpiresAt)) {
+                    throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+                }
+            },
+            poaNonce = poaNonce,
         )
         return try {
             repository.commitIssuance(preparation) { existing, reservations ->
@@ -1355,6 +1391,7 @@ class WalletProviderService(
         statusExpiry: Instant,
         reservations: WalletStatusReservations,
         popKey: P256PublicJwk = unit.enrolledWalletPop()?.publicKey ?: throw WalletProviderException("WUA_BINDING_FAILED"),
+        requireSigningOpen: () -> Unit = {},
     ): IssuedWia {
         val status = allocateWalletStatus(WalletStatusKind.WIA, config.wiaStatusUri, statusExpiry, statusCandidates, reservations)
         val payload = Json.objectOf(
@@ -1375,6 +1412,7 @@ class WalletProviderService(
             "wallet_solution_certification_information" to Json.quote(config.walletCertificationUri),
             "wallet_version" to Json.quote(config.walletVersion),
         )
+        requireSigningOpen()
         val compact = sign(config.wiaSigner, "oauth-client-attestation+jwt", payload)
         return IssuedWia(
             compact, Encoding.sha256Hex(compact.toByteArray(StandardCharsets.US_ASCII)), now,
@@ -1530,3 +1568,12 @@ class WalletProviderService(
 
     private data class ReadinessProbe(val inFlight: AtomicBoolean, val call: () -> Boolean)
 }
+
+private fun isOpaquePoaNonce(value: String): Boolean =
+    value.length == 43 && runCatching {
+        val bytes = Encoding.decodeBase64Url(value)
+        bytes.size == 32 && Encoding.base64Url(bytes) == value
+    }.getOrDefault(false)
+
+private fun poaNonceDigest(runId: String, value: String): String =
+    Encoding.sha256Hex("$runId:$value".toByteArray(Charsets.US_ASCII))

@@ -1,5 +1,9 @@
 # BG Open Wallet Production Hardware HSM Operations Runbook
 
+The `trust-lote-signer` is held by the offline publisher under
+`bgow-cu-trust-publisher`. The signing ceremony publishes the signed archive
+for the reader. The public trust workload has no runtime HSM identity.
+
 ## 1. Strict Prohibition of SoftHSM in Production and Staging
 
 SoftHSM (`libsofthsm2.so`) is **strictly prohibited** in staging and production environments.

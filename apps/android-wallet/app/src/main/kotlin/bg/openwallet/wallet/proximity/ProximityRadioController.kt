@@ -347,6 +347,13 @@ class ProximityRadioController(
      */
     fun approvePendingPresentation(
         buildDeviceResponse: (sessionTranscript: ByteArray, request: ParsedMdocDeviceRequest) -> ByteArray,
+    ): Boolean = approvePreparedPresentation { transcript, request, encrypt ->
+        val response = buildDeviceResponse(transcript, request)
+        try { encrypt(response) } finally { response.fill(0) }
+    }
+
+    fun approvePreparedPresentation(
+        prepare: (ByteArray, ParsedMdocDeviceRequest, (ByteArray) -> ByteArray) -> ByteArray,
     ): Boolean {
         val pending = synchronized(lock) {
             pendingSession.also {
@@ -355,16 +362,17 @@ class ProximityRadioController(
                 if (it != null) presentationCompleted = true
             }
         } ?: return false
-        var responsePlaintext: ByteArray? = null
         var encryptedEncoded: ByteArray? = null
         var encryptedCiphertext: ByteArray? = null
         val transcriptCopy = pending.session.sessionTranscript.copyOf()
         return try {
-            responsePlaintext = buildDeviceResponse(transcriptCopy, pending.request)
-            val sessionData = pending.session.encryptDeviceResponse(responsePlaintext)
-            encryptedEncoded = sessionData.encoded
-            encryptedCiphertext = sessionData.ciphertextAndTag
-            val sent = pending.sendOverTransport?.invoke(encryptedEncoded) ?: false
+            val send = pending.sendOverTransport ?: return false
+            encryptedEncoded = prepare(transcriptCopy, pending.request) { response ->
+                val sessionData = pending.session.encryptDeviceResponse(response)
+                encryptedCiphertext = sessionData.ciphertextAndTag
+                sessionData.encoded.also { encryptedEncoded = it }
+            }
+            val sent = send(encryptedEncoded)
             if (!sent) {
                 _state.update { it.copy(bleStatus = RadioChannelStatus.UNAVAILABLE) }
             }
@@ -381,7 +389,6 @@ class ProximityRadioController(
             false
         } finally {
             transcriptCopy.fill(0)
-            responsePlaintext?.fill(0)
             encryptedEncoded?.fill(0)
             encryptedCiphertext?.fill(0)
             runCatching { pending.session.close() }

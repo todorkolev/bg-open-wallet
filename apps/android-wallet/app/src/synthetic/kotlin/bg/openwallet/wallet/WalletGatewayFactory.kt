@@ -57,6 +57,7 @@ internal class WalletGatewayFactory(private val application: Application, privat
     val physicalKeyLane = false
     val credentialHooks = bg.openwallet.wallet.net.LiveCredentialHooks()
     private val transport = SyntheticTransport(BuildConfig.DEBUG)
+    private val walletKeys by lazy { AndroidHardwareKeyStore(application, prompt) }
     private val demoGateway by lazy {
         SyntheticDemoGateway(
             EncryptedDemoStorage.android(application),
@@ -83,8 +84,12 @@ internal class WalletGatewayFactory(private val application: Application, privat
             authorization, credentialHooks.eaaIssuerRoots) }
         return LiveWalletHttpGateway(
             settings, transport, configuration { preferences.checkpoints(settings) },
+            physicalWalletKeys = walletKeys,
             deferredMembership = deferredMembership,
             credentialAuthorization = authorization,
+            poaIssuerTrust = bg.openwallet.wallet.net.PoaIssuerTrust.fromRelease(BuildConfig.POA_ISSUER_ROOTS,
+                BuildConfig.PID_SIGNING_HISTORY, BuildConfig.POA_DOCUMENT_CRL, java.net.URI("https://trust." + "bg-open-wallet.test"), BuildConfig.POA_STATUS_SIGNER_SPKI),
+            poaCover = bg.openwallet.wallet.net.LivePoaCoverClient(java.net.URI("https://attest." + "bg-open-wallet.test"), transport, settings),
             membershipAuthorization = membership,
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),

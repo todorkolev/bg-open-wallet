@@ -418,13 +418,12 @@ services:
     image:
       repository: trust-publication
       digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
-    hsmAccess: true
-    hsmSlots:
-    - name: trust-lote-signer
-      slotIndex: 3
+    hsmAccess: false
+    hsmSlots: []
     hsmCluster: main
     databaseAccess: false
     env:
+      BGOW_TRUST_READ_ONLY: "true"
       SERVER_PORT: '{{ (index .Values.services "trust-publication").port }}'
       SERVER_SSL_CERTIFICATE: /etc/bgow/tls/tls.crt
       SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /etc/bgow/tls/tls.key
@@ -443,7 +442,7 @@ services:
     tls:
       enabled: true
     extraEgress: []
-    egressExternalHttps: true
+    egressExternalHttps: false
     probes:
       type: httpGet
       scheme: HTTPS
@@ -477,8 +476,7 @@ services:
     - validation-service
     - verifier
     - rp-registry
-    egressTargets:
-    - service: transparency-service
+    egressTargets: []
 
   status-service:
     enabled: false
@@ -1001,13 +999,24 @@ services:
     env:
       OPERATOR_PORT: '{{ (index .Values.services "operator-portal").port }}'
       OPERATOR_BIND_ADDRESS: 0.0.0.0
+      OPERATOR_ORIGIN: 'https://{{ (index .Values.services "operator-portal").ingress.host }}'
     requiredEnv:
     - OPERATOR_MODULE
     - OPERATOR_ISSUER
     - OPERATOR_BACKEND_ORIGIN
     extraEnv: []
     envFrom: []
-    extraEgress: []
+    extraEgress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: bgow-iam
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: keycloak
+      ports:
+      - protocol: TCP
+        port: 8443
     egressExternalHttps: false
     probes:
       type: httpGet

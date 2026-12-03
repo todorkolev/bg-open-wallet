@@ -726,6 +726,14 @@ def _hcl_constant_number(
             else:
                 return None
         else:
+            # Index and attribute traversals belong to the preceding operand.
+            # Their result may be unknown, but later operands can still have definite type errors.
+            if ch == "[" and i in pairs:
+                i = pairs[i] + 1
+                continue
+            if ch == "." and (attribute := re.match(rf"\.\s*(?:{HCL_IDENT}|[0-9]+)", code[i:])):
+                i += attribute.end()
+                continue
             if ch in "+-":
                 additive = i
             elif ch in "*/%":
@@ -1494,68 +1502,111 @@ def _kms_grant_is_scoped(actions: set[str], condition: dict[str, str]) -> bool:
     return compact_hcl(bool_condition.get("kms:GrantIsForAWSResource", "")) in {'"true"', "true"}
 
 
+EBS_KEY_USE_ACTIONS = {
+    "kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey",
+}
+EBS_CSI_GRANT_ACTIONS = {"kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"}
+EBS_KEY_USE_OPERATIONS = {
+    "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:DescribeKey",
+    "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext",
+    "kms:GenerateDataKeyPair", "kms:GenerateDataKeyPairWithoutPlaintext",
+}
+KMS_ACCOUNT_DELEGATION = {
+    "Sid": '"EnableRootAccountPermissions"',
+    "Effect": '"Allow"',
+    "Principal": '{AWS="arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"}',
+    "Action": '"kms:*"',
+    "Resource": '"*"',
+}
+
+
+def _kms_deny_can_block(stmt: dict[str, str], required: set[str]) -> bool:
+    # A conditional deny can still override an allow. Only accept denies whose
+    # action scope proves they cannot affect any required operation.
+    field = "NotAction" if "NotAction" in stmt else "Action"
+    actions = _hcl_action_set(stmt.get(field, ""))
+    if not actions or ("Action" in stmt and "NotAction" in stmt):
+        return True
+    negated = field == "NotAction"
+    return any(
+        any(fnmatchcase(action.lower(), pattern.lower()) for pattern in actions) != negated
+        for action in required
+    )
+
+
 def node_ebs_kms_policy_valid(kms_body: str) -> bool:
     role = 'arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling'
     if f'AWS="{role}"' in compact_hcl(kms_body):
         return False
-    # This account principal enables IAM delegation. Permit its exact reviewed statement once.
-    root_delegation = {
-        "Sid": '"EnableRootAccountPermissions"',
-        "Effect": '"Allow"',
-        "Principal": '{AWS="arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"}',
-        "Action": '"kms:*"',
-        "Resource": '"*"',
-    }
-    required_key_use_actions = {
-        "kms:Encrypt",
-        "kms:Decrypt",
-        "kms:ReEncrypt*",
-        "kms:GenerateDataKey*",
-        "kms:DescribeKey",
-    }
-    has_key_use = has_create_grant = has_root_delegation = False
-    for stmt in _iam_policy_statements(kms_body):
-        principal = compact_hcl(stmt.get("Principal", ""))
-        if ':root"' in principal or principal == '{AWS=data.aws_caller_identity.current.account_id}':
-            if has_root_delegation or {key: compact_hcl(value) for key, value in stmt.items()} != root_delegation:
-                return False
-            has_root_delegation = True
-            continue
+    statements = _iam_policy_statements(kms_body)
+    key_use: set[str] = set()
+    has_create_grant = False
+    required_operations = EBS_KEY_USE_OPERATIONS | {"kms:CreateGrant"}
+    role_condition = f'{{"aws:PrincipalArn"="{role}"}}'
+    grant_condition = '{"kms:GrantIsForAWSResource"="true"}'
+    for stmt in statements:
         effect = hcl_static_string(stmt.get("Effect", ""))
         if effect == "Deny":
+            if _kms_deny_can_block(stmt, required_operations):
+                return False
             continue
-        if effect != "Allow":
-            return False
+        if {key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION:
+            continue
         actions = _hcl_action_set(stmt.get("Action", ""))
-        cond = hcl_object(stmt.get("Condition", "")) or {}
-        if not actions or "NotAction" in stmt or not _kms_grant_is_scoped(actions, cond):
+        if (effect != "Allow" or not actions or "NotAction" in stmt
+                or hcl_static_string(stmt.get("Principal", "")) != "*"
+                or hcl_static_string(stmt.get("Resource", "")) != "*"):
             return False
-        arn_eq = hcl_object(cond.get("ArnEquals", ""), arbitrary_keys=True) or {}
-        if (
-            principal == '"*"'
-            and hcl_static_string(stmt.get("Resource", "")) == "*"
-            and compact_hcl(arn_eq.get("aws:PrincipalArn", "")) == f'"{role}"'
-        ):
-            has_key_use |= required_key_use_actions <= actions
-            has_create_grant |= "kms:CreateGrant" in actions
-    return has_root_delegation and has_key_use and has_create_grant
+        condition = hcl_object(stmt.get("Condition", "")) or {}
+        if compact_hcl(condition.get("ArnEquals", "")) != role_condition:
+            return False
+        if set(condition) == {"ArnEquals"} and actions <= EBS_KEY_USE_ACTIONS:
+            key_use.update(actions)
+        elif (set(condition) == {"ArnEquals", "Bool"} and actions == {"kms:CreateGrant"}
+              and compact_hcl(condition["Bool"]) == grant_condition):
+            has_create_grant = True
+        else:
+            return False
+    delegations = sum({key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION
+                      for stmt in statements)
+    return delegations == 1 and key_use == EBS_KEY_USE_ACTIONS and has_create_grant
+
+
+def pv_ebs_kms_policy_valid(kms_body: str) -> bool:
+    statements = _iam_policy_statements(kms_body)
+    delegations = 0
+    for stmt in statements:
+        if {key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION:
+            delegations += 1
+        elif (hcl_static_string(stmt.get("Effect", "")) != "Deny"
+              or _kms_deny_can_block(stmt, EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS)):
+            return False
+    return delegations == 1
 
 
 def _iam_kms_grants_valid(body: str, *, required_key: str | None = None) -> bool:
     statements = _iam_policy_statements(body)
     if not statements:
         return False
-    has_required_grant = required_key is None
+    key_use: set[str] = set()
+    grant_actions: set[str] = set()
     for stmt in statements:
         effect = hcl_static_string(stmt.get("Effect", ""))
         if effect == "Deny":
+            if required_key and _kms_deny_can_block(stmt, EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS):
+                return False
             continue
         actions = _hcl_action_set(stmt.get("Action", ""))
         condition = hcl_object(stmt.get("Condition", "")) or {}
         if effect != "Allow" or not actions or "NotAction" in stmt or not _kms_grant_is_scoped(actions, condition):
             return False
-        has_required_grant |= "kms:CreateGrant" in actions and stmt.get("Resource") == required_key
-    return has_required_grant
+        if required_key and compact_hcl(stmt.get("Resource", "")) == required_key:
+            if "Condition" not in stmt:
+                key_use.update(actions)
+            elif (set(condition) == {"Bool"} and (hcl_object(condition["Bool"], arbitrary_keys=True) or {}).keys()
+                  == {"kms:GrantIsForAWSResource"} and _kms_grant_is_scoped({"kms:CreateGrant"}, condition)):
+                grant_actions.update(actions)
+    return required_key is None or (EBS_KEY_USE_ACTIONS <= key_use and EBS_CSI_GRANT_ACTIONS <= grant_actions)
 
 
 def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
@@ -1600,6 +1651,16 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     default_sg = dict(hcl_attributes(named_block(network, "resource", "aws_default_security_group", "locked")))
     require(default_sg == {"vpc_id": "aws_vpc.this.id", "ingress": "[]", "egress": "[]"},
             "terraform: default VPC security group must deny ingress and egress")
+    flow_log = dict(hcl_attributes(named_block(network, "resource", "aws_flow_log", "this")))
+    flow_log_group = dict(hcl_attributes(named_block(network, "resource", "aws_cloudwatch_log_group", "vpc_flow_logs")))
+    require(flow_log.get("log_format") == '"$${flow-direction} $${protocol} $${action} $${log-status}"'
+            and flow_log.get("max_aggregation_interval") == "600",
+            "terraform: VPC flow logs must use the minimised field allowlist and 600-second aggregation")
+    require(flow_log.get("log_destination_type") == '"cloud-watch-logs"'
+            and flow_log.get("log_destination") == "aws_cloudwatch_log_group.vpc_flow_logs.arn"
+            and flow_log_group.get("kms_key_id") == "aws_kms_key.flow_logs.arn"
+            and flow_log_group.get("retention_in_days") == "7",
+            "terraform: VPC flow logs must use an encrypted CloudWatch log group with seven-day retention")
     log_group = dict(hcl_attributes(named_block(network, "resource", "aws_cloudwatch_log_group", "firewall")))
     firewall_logging = compact_hcl(named_block(network, "resource", "aws_networkfirewall_logging_configuration", "egress"))
     require(log_group.get("kms_key_id") == "aws_kms_key.flow_logs.arn" and 'toset(["FLOW","ALERT"])' in firewall_logging
@@ -1618,10 +1679,12 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     kms_body = named_block(kubernetes, "resource", "aws_kms_key", "node_ebs")
     require(node_ebs_kms_policy_valid(kms_body),
             "terraform: node EBS KMS policy must preserve the reviewed account delegation and grant the Auto Scaling role key use and kms:CreateGrant (with kms:GrantIsForAWSResource=true) via ArnEquals")
+    require(pv_ebs_kms_policy_valid(named_block(kubernetes, "resource", "aws_kms_key", "pv_ebs")),
+            "terraform: EBS CSI PV KMS key must delegate to the account without denying required key use or grant actions")
     csi_kms = named_block(kubernetes, "resource", "aws_iam_role_policy", "ebs_csi_kms")
     require(dict(hcl_attributes(csi_kms)).get("role") == "aws_iam_role.ebs_csi.id"
             and _iam_kms_grants_valid(csi_kms, required_key="aws_kms_key.pv_ebs.arn"),
-            "terraform: EBS CSI role must allow kms:CreateGrant on the PV key with kms:GrantIsForAWSResource=true")
+            "terraform: EBS CSI role must allow all required key use and kms:CreateGrant, ListGrants and RevokeGrant on the PV key, with kms:GrantIsForAWSResource=true for grant actions")
     managed_policies = {
         "ebs_csi": ("EBS CSI role", {"ebs_csi": "service-role/AmazonEBSCSIDriverPolicy"}),
         "cluster": ("EKS cluster role", {"cluster_policy": "AmazonEKSClusterPolicy",
@@ -1685,6 +1748,9 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
                 require(_iam_kms_grants_valid(body),
                         f"terraform: {path.name} {resource_name} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
             if resource_type == "aws_iam_role":
+                require("managed_policy_arns" not in dict(hcl_attributes(body)),
+                        f"terraform: {path.name} {resource_name} must omit exclusive managed_policy_arns "
+                        "(including []) and declare reviewed managed policy attachments separately")
                 for block, _, inline in hcl_blocks(*blank_hcl(body)):
                     if block == "inline_policy":
                         require(_iam_kms_grants_valid(inline),
@@ -1786,6 +1852,8 @@ def hsm_naming_parity_failures(hsm: list[tuple[str, list[str], str]]) -> list[st
     if not services or any(svc is None for svc in services):
         failures.append("terraform: hsm-pkcs11 hsm_authorized_services must be a static string list")
         return failures
+    if "trust-publication" in services:
+        failures.append("terraform: trust-publication must have no HSM client identity or credential")
     for prefix in ("bgow", "a" * 37, "bgow-" + "a" * 44, "bgow-" + "a" * 44 + "b" * 14):
         for svc in services:
             assert svc is not None
@@ -2656,6 +2724,14 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
         where = f"hsm-slots slot {slot['slot_index']}"
         users = slot.get("cloudhsm_crypto_users") or []
         findings.check(len(users) == 1, f"{where}: exactly one per-service Crypto User expected, got {users}")
+        if slot["logical_key_id"] == "trust-lote-signer-key":
+            findings.check(
+                slot.get("custody") == "offline" and users == ["bgow-cu-trust-publisher"]
+                and slot.get("authorized_spiffe_ids") == [] and slot.get("hsm_cluster") == "main"
+                and clusters_by_key.get(slot["logical_key_id"]) == "main",
+                f"{where}: trust publication signing must use the offline publisher without workload identities",
+            )
+            continue
         owner = users[0].removeprefix("bgow-cu-") if users and users[0].startswith("bgow-cu-") else None
         findings.check(owner in services, f"{where}: Crypto User {users} does not name a chart service")
         findings.check(slot.get("hsm_cluster") in ("main", "witness"), f"{where}: hsm_cluster must be main or witness")
@@ -2794,7 +2870,10 @@ def load_yaml_documents(path: Path) -> list[Any]:
 def _rule_ports(rule: dict) -> tuple[set[tuple[str, int]], list[str]]:
     expanded: set[tuple[str, int]] = set()
     errors: list[str] = []
-    for entry in rule.get("ports") or []:
+    ports = rule.get("ports")
+    if ports is not None and not isinstance(ports, list):
+        return expanded, [f"has malformed ports {ports!r}"]
+    for entry in ports or []:
         if not isinstance(entry, dict):
             errors.append(f"has malformed port entry {entry!r}")
             continue
@@ -2823,9 +2902,13 @@ def _ports(rule: dict) -> set[tuple[str, int]]:
 def permits_tcp_port(rule: dict, port: int, *, named_ports: frozenset[str] = frozenset()) -> bool:
     ports = rule.get("ports")
     # Per Kubernetes NetworkPolicy API, omitting `ports` or setting `ports: []` matches all ports.
-    if not ports:
+    if ports is None or ports == []:
         return True
+    if not isinstance(ports, list):
+        return False
     for item in ports:
+        if not isinstance(item, dict):
+            continue
         proto = item.get("protocol")
         if proto is not None and str(proto).upper() != "TCP":
             continue
@@ -3486,8 +3569,7 @@ def platform_policy_failures(
         if spec.get("podSelector") != {"matchLabels": labels} or "Egress" not in spec.get("policyTypes", []):
             failures.append(f"platform policies: {key} has no Kubernetes API policy for {labels}")
         # Full peer equality rules out a permissive extra selector and an ipBlock except clause.
-        api_rules = [rule for rule in spec.get("egress") or [] if _ports(rule) == {("TCP", 443)}
-                     and all(item.get("endPort", 443) == 443 for item in rule["ports"])]
+        api_rules = [rule for rule in spec.get("egress") or [] if _rule_ports(rule) == ({("TCP", 443)}, [])]
         if not any(all(peer == {"ipBlock": {"cidr": peer.get("ipBlock", {}).get("cidr")}}
                        for peer in _peers(rule, "to")) and _cidrs(rule, "to") == api_cidrs
                    for rule in api_rules):
@@ -3532,6 +3614,10 @@ def platform_policy_failures(
     only_peers(("monitoring", "prometheus"), "ingress", 9090, [peer(grafana)])
     only_peers(("monitoring", "prometheus"), "egress", 9093, [peer(alertmanager)])
     only_peers(("monitoring", "prometheus"), "egress", 9100, [peer(node_exporter)], labels=prometheus)
+    operator = PLATFORM_API_POLICIES[("monitoring", "prometheus-operator")]
+    only_peers(("monitoring", "prometheus"), "egress", 10250, [peer(operator)], labels=prometheus)
+    only_peers(("monitoring", "prometheus-operator"), "ingress", 10250,
+               [peer(prometheus)] + [{"ipBlock": {"cidr": cidr}} for cidr in sorted(control_plane)], labels=operator)
     only_peers(("monitoring", "prometheus-node-exporter"), "ingress", 9100, [peer(prometheus)], labels=node_exporter)
     only_peers(("monitoring", "alertmanager"), "ingress", 9093, [peer(prometheus), peer(grafana)])
     only_peers(("monitoring", "grafana"), "egress", 9093, [peer(alertmanager)])
@@ -3867,7 +3953,9 @@ def launcher_env_failures(values: dict) -> list[str]:
                 continue
             # The read-only trust loader looks up a fixed prefix plus a literal key.
             if service == "trust-publication" and name.startswith("BGOW_TRUST_") and any(
-                'environment["BGOW_TRUST_$key"]' in text and f'configured("{name.removeprefix("BGOW_TRUST_")}")' in text
+                ('environment["BGOW_TRUST_$key"]' in text
+                 and f'configured("{name.removeprefix("BGOW_TRUST_")}")' in text)
+                or (name == "BGOW_TRUST_READ_ONLY" and 'getProperty("bgow.trust.read-only")' in text)
                 for text in source_texts
             ):
                 continue
@@ -4040,6 +4128,10 @@ HELM_SERVICE_REFERENCE = re.compile(
     r'\{\{-?\s*include\s+"bg-open-wallet\.(serviceName|serviceAuthority)"\s+\(\s*dict\s+"root"\s+\.\s+'
     r'"serviceName"\s+"([a-z0-9-]+)"\s*\)\s*-?\}\}'
 )
+HELM_SERVICE_INGRESS_HOST = re.compile(
+    r'\{\{-?\s*\(\s*index\s+\.Values\.services\s+"([a-z0-9-]+)"\s*\)\.ingress\.host\s*-?\}\}'
+)
+
 HELM_SERVICE_PORT = re.compile(r'\{\{-?\s*\(\s*index\s+\.Values\.services\s+"([a-z0-9-]+)"\s*\)\.port\s*-?\}\}')
 HTTP_UPSTREAM = re.compile(r"https?://([^/?#]*)", re.IGNORECASE | re.ASCII)
 DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -4163,6 +4255,7 @@ def helm_env_value(value: str, prefix: str, release: str, services: dict) -> str
     fullname = prefix[:63].removesuffix("-")
     value = HELM_SERVICE_REFERENCE.sub(service_reference, value)
     value = HELM_SERVICE_PORT.sub(service_port, value)
+    value = HELM_SERVICE_INGRESS_HOST.sub(lambda match: services[match[1]]["ingress"]["host"], value)
     return HELM_RELEASE_NAME.sub(release, HELM_FULLNAME.sub(fullname, value))
 
 
@@ -4301,6 +4394,27 @@ def parse_canonical_ipv4_cidr(cidr: Any) -> ipaddress.IPv4Network | None:
         return None
 
 
+KEYCLOAK_PORT = 8443
+KEYCLOAK_PEER = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bgow-iam"}},
+    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "keycloak"}},
+}
+
+
+def _has_operator_keycloak_egress(rules: list[dict]) -> bool:
+    return any(KEYCLOAK_PEER in _peers(rule, "to") and ("TCP", KEYCLOAK_PORT) in _ports(rule) for rule in rules)
+
+
+def _trust_reader_options_valid(config: dict, netpol: dict) -> bool:
+    return (
+        (config.get("env") or {}).get("BGOW_TRUST_READ_ONLY") == "true"
+        and netpol.get("enabled") is True
+        and not any(config.get(key) for key in (
+            "hsmAccess", "hsmSlots", "databaseAccess", "egressExternalHttps", "egressTargets", "extraEgress",
+        ))
+    )
+
+
 def render_guard_failures(values: dict) -> list[str]:
     """Python mirror of the chart's fail-closed guards (validateGlobal, validateHsmPolicy,
     imageRef, postgresHost, hsm-configmap, networkpolicy and storageclass)."""
@@ -4332,6 +4446,18 @@ def render_guard_failures(values: dict) -> list[str]:
             failures.append("global.networkPolicy.enabled must be true in production")
         if netpol.get("defaultDenyAll") is not True:
             failures.append("global.networkPolicy.defaultDenyAll must be true in production")
+    services = values.get("services") or {}
+    trust = services.get("trust-publication") or {}
+    if trust.get("enabled") and not _trust_reader_options_valid(trust, netpol):
+        failures.append("trust-publication requires BGOW_TRUST_READ_ONLY=true, no HSM access, and DNS-only NetworkPolicy egress")
+    operator = services.get("operator-portal") or {}
+    if operator.get("enabled"):
+        origin = (operator.get("env") or {}).get("OPERATOR_ORIGIN")
+        host = (operator.get("ingress") or {}).get("host")
+        if not host or not isinstance(origin, str) or helm_env_value(origin, prefix, HELM_RELEASE, services) != f"https://{host}":
+            failures.append("operator-portal: OPERATOR_ORIGIN must match the HTTPS ingress host")
+        if not _has_operator_keycloak_egress(operator.get("extraEgress") or []):
+            failures.append("operator-portal: NetworkPolicy needs Keycloak HTTPS egress on TCP 8443")
     ingress = g.get("ingress") or {}
     proxy_cidrs = ingress.get("trustedProxyCidrs") or []
     for cidr in proxy_cidrs:
@@ -4793,6 +4919,154 @@ def witness_security_group_policy_matches(
     )
 
 
+def _namespaced_pod_peer(namespace: str, labels: dict) -> dict:
+    return {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+        "podSelector": {"matchLabels": labels},
+    }
+
+
+def _ingress_peer_admits(peer: dict, policy_namespace: str, source_namespace: str, labels: dict) -> bool:
+    if (not peer or set(peer) - {"podSelector", "namespaceSelector"}
+            or any(not isinstance(selector, dict) for selector in peer.values())):
+        return False
+    if "namespaceSelector" in peer:
+        if not selector_subsumes_labels(peer["namespaceSelector"], {"kubernetes.io/metadata.name": source_namespace}):
+            return False
+    elif policy_namespace != source_namespace:
+        return False
+    return selector_subsumes_labels(peer.get("podSelector"), labels)
+
+
+def _declared_ingress_failures(
+    config: dict, values: dict, name: str, release: str, namespace: str,
+    policies: list[dict], container: dict, source_pods: dict[str, tuple[str, dict]],
+) -> list[str]:
+    netpol = values["global"]["networkPolicy"]
+    callers = []
+    for caller in config.get("allowedIngressServices") or []:
+        declared_labels = {
+            "app.kubernetes.io/name": (values.get("nameOverride") or "bg-open-wallet")[:63].removesuffix("-"),
+            "app.kubernetes.io/instance": release,
+            "app.kubernetes.io/component": caller,
+        }
+        source_namespace, labels = source_pods.get(caller, (namespace, declared_labels))
+        callers.append((caller, source_namespace, labels, config["port"]))
+    if (config.get("ingress") or {}).get("exposed"):
+        callers.append(("ingress controller", netpol["ingressControllerNamespace"],
+                        netpol["ingressControllerPodSelector"], config["port"]))
+    if netpol.get("monitoringNamespace") and config.get("metricsPort") is not None:
+        callers.append(("Prometheus", netpol["monitoringNamespace"], netpol["monitoringPodSelector"], config["metricsPort"]))
+    failures = []
+    for caller, source_namespace, labels, port in callers:
+        named_ports = frozenset(entry["name"] for entry in container.get("ports") or []
+                                if entry.get("name") and entry.get("containerPort") == port)
+        if not any(
+            permits_tcp_port(rule, port, named_ports=named_ports)
+            and any(_ingress_peer_admits(peer, namespace, source_namespace, labels) for peer in _peers(rule, "from"))
+            for policy in policies if "Ingress" in (policy["spec"].get("policyTypes") or ["Ingress"])
+            for rule in policy["spec"].get("ingress") or []
+        ):
+            failures.append(f"{name}: rendered NetworkPolicy must admit {caller} ingress on TCP {port}")
+    return failures
+
+
+def _trust_reader_rendered_failures(pod: dict, container: dict, policies: list[dict], netpol: dict) -> list[str]:
+    failures = []
+    mode = [entry.get("value") for entry in container.get("env") or [] if entry.get("name") == "BGOW_TRUST_READ_ONLY"]
+    if mode != ["true"]:
+        failures.append("trust-publication: rendered pod must set BGOW_TRUST_READ_ONLY=true exactly once")
+    # Inspect rendered resources as well as chart flags, including custom Secret mounts and sidecars.
+    credentials = re.compile(r"hsm|pkcs11", re.IGNORECASE)
+    containers = (*(pod.get("containers") or []), *(pod.get("initContainers") or []))
+    references = [pod.get("volumes"), [ctr.get("name") for ctr in containers]]
+    references.extend(ctr.get(field) for ctr in containers for field in ("volumeMounts", "env", "envFrom"))
+    if credentials.search(str(references)):
+        failures.append("trust-publication: rendered pod must have no HSM client, credentials or PIN mounts")
+    dns_peer = _namespaced_pod_peer(netpol.get("dnsNamespace", ""), netpol.get("dnsPodSelector") or {})
+    egress_policies = [policy for policy in policies if "Egress" in (policy["spec"].get("policyTypes") or [])]
+    dns_ports = set()
+    invalid_rule = False
+    for policy in egress_policies:
+        for rule in policy["spec"].get("egress") or []:
+            ports, errors = _rule_ports(rule)
+            if rule.get("to") != [dns_peer] or not ports or errors:
+                invalid_rule = True
+            dns_ports.update(ports)
+    if invalid_rule or dns_ports != {("TCP", 53), ("UDP", 53)}:
+        failures.append("trust-publication: rendered NetworkPolicy must permit only cluster DNS egress")
+    return failures
+
+
+def _rendered_ingress_failures(documents: list[dict], values: dict, prefix: str, namespace: str) -> list[str]:
+    global_cfg = values.get("global") or {}
+    ingress = global_cfg.get("ingress") or {}
+    if not ingress.get("enabled"):
+        return []
+    failures = []
+    if ingress.get("manageControllerConfigMap"):
+        controller_namespace = (ingress.get("controllerNamespace")
+                                or (global_cfg.get("networkPolicy") or {}).get("ingressControllerNamespace")
+                                or "ingress-nginx")
+        configs = [doc.get("data") or {} for doc in documents if doc["kind"] == "ConfigMap"
+                   and doc["metadata"].get("namespace") == controller_namespace
+                   and doc["metadata"].get("name") == (ingress.get("controllerConfigMapName") or "ingress-nginx-controller")]
+        if len(configs) != 1 or configs[0].get("log-format-upstream") != "status=$status":
+            failures.append("ingress-nginx: controller ConfigMap must log only the allowlisted HTTP response status")
+    if (ingress.get("gatewayApi") or {}).get("enabled"):
+        return failures
+    for name, config in values["services"].items():
+        exposure = config.get("ingress") or {}
+        if not (config.get("enabled") and exposure.get("exposed")):
+            continue
+        if exposure.get("backendProtocol") != "HTTPS" and (config.get("probes") or {}).get("scheme") != "HTTPS":
+            continue
+        service_name = helm_suffixed_name(prefix, name)
+        identity_secret = helm_suffixed_name(prefix, f"{name}-ingress-client")
+        expected = {
+            "backend-protocol": "HTTPS",
+            "proxy-ssl-secret": f"{namespace}/{identity_secret}",
+            "proxy-ssl-verify": "on",
+            "proxy-ssl-name": f"{service_name}.{namespace}.svc.cluster.local",
+            "proxy-ssl-server-name": "on",
+            "proxy-ssl-protocols": "TLSv1.3",
+        }
+        ingresses = [doc for doc in documents if doc["kind"] == "Ingress"
+                     and (doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == name]
+        annotations = (ingresses[0]["metadata"].get("annotations") or {}) if len(ingresses) == 1 else {}
+        wrong = [key for key, value in expected.items() if annotations.get(f"nginx.ingress.kubernetes.io/{key}") != value]
+        if wrong or _effective_namespace(ingresses[0], namespace) != namespace:
+            failures.append(f"{name}: HTTPS Ingress must authenticate its backend and use a scoped client identity (incorrect {wrong})")
+    return failures
+
+
+def _rendered_storage_class_failures(documents: list[dict], values: dict, release: str, namespace: str) -> list[str]:
+    persistence = (values.get("global") or {}).get("persistence") or {}
+    config = persistence.get("storageClass") or {}
+    if not config.get("create"):
+        return []
+    name = persistence.get("storageClassName")
+    classes = [doc for doc in documents if doc["kind"] == "StorageClass" and doc["metadata"].get("name") == name]
+    storage_class = classes[0] if len(classes) == 1 else {}
+    metadata = storage_class.get("metadata") or {}
+    annotations = metadata.get("annotations") or {}
+    parameters = {"type": "gp3", "encrypted": "true"}
+    if config.get("kmsKeyId"):
+        parameters["kmsKeyId"] = config["kmsKeyId"]
+    if (storage_class.get("provisioner") != "ebs.csi.aws.com" or storage_class.get("parameters") != parameters
+            or storage_class.get("volumeBindingMode") != "WaitForFirstConsumer"
+            or storage_class.get("reclaimPolicy") != "Retain" or storage_class.get("allowVolumeExpansion") is not True
+            or annotations.get("meta.helm.sh/release-name") != release
+            or annotations.get("meta.helm.sh/release-namespace") != namespace
+            or annotations.get("helm.sh/resource-policy") != "keep"
+            or (metadata.get("labels") or {}).get("app.kubernetes.io/managed-by") != "Helm"):
+        return [f"{name}: encrypted EBS StorageClass must be ready for volume bootstrap and Helm adoption"]
+    return [f"{doc['metadata']['name']}: volume claim template must use {name}"
+            for doc in documents if doc["kind"] == "StatefulSet"
+            for claim in doc["spec"].get("volumeClaimTemplates") or []
+            if (claim.get("spec") or {}).get("storageClassName") != name]
+
+
 def rendered_deployment_failures(
     documents: list[dict], values: dict, *, release: str = HELM_RELEASE, namespace: str = NAMESPACE,
 ) -> list[str]:
@@ -4801,6 +5075,8 @@ def rendered_deployment_failures(
     g = values.get("global") or {}
     production = g.get("environment") == "production"
     netpol = g.get("networkPolicy") or {}
+    failures.extend(_rendered_ingress_failures(documents, values, prefix, namespace))
+    failures.extend(_rendered_storage_class_failures(documents, values, release, namespace))
     metrics_allowed_ports = {
         port for port in (netpol.get("metricsAllowedPorts") or [])
         if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
@@ -4955,6 +5231,10 @@ def rendered_deployment_failures(
         for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}
     }
     workload_kinds = {component: doc["kind"] for component, doc in workload_docs.items()}
+    source_pods = {
+        name: (_effective_namespace(doc, namespace), (templates[name].get("metadata") or {}).get("labels") or {})
+        for name, doc in workload_docs.items()
+    }
     workload_vct_names = {
         doc["metadata"]["labels"]["app.kubernetes.io/component"]: {
             (vct.get("metadata") or {}).get("name")
@@ -5181,6 +5461,32 @@ def rendered_deployment_failures(
             (ctr for ctr in containers_list if isinstance(ctr, dict) and ctr.get("name") == name),
             containers_list[0],
         )
+        selected_policies = [policy for policy in netpol_docs if _rendered_policy_selects(policy, workload_docs[name], namespace)]
+        if netpol.get("enabled"):
+            failures.extend(_declared_ingress_failures(
+                config, values, name, release, source_pods[name][0], selected_policies, container, source_pods,
+            ))
+        if name == "trust-publication":
+            failures.extend(_trust_reader_rendered_failures(workloads[name], container, selected_policies, netpol))
+        if name == "operator-portal":
+            exposure = config.get("ingress") or {}
+            host = exposure.get("host")
+            if (g.get("ingress") or {}).get("enabled") and exposure.get("exposed"):
+                routes = [doc for doc in documents if doc["kind"] in {"Ingress", "HTTPRoute"}
+                          and (doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == name]
+                hosts = [route_host for route in routes for route_host in (
+                    [rule.get("host") for rule in route["spec"].get("rules") or []] if route["kind"] == "Ingress"
+                    else route["spec"].get("hostnames") or []
+                )]
+                if hosts != [host]:
+                    failures.append("operator-portal: rendered route must advertise the configured HTTPS host")
+            origins = [entry.get("value") for entry in container.get("env") or [] if entry.get("name") == "OPERATOR_ORIGIN"]
+            if not host or origins != [f"https://{host}"]:
+                failures.append("operator-portal: rendered OPERATOR_ORIGIN must match the HTTPS ingress host")
+            rules = [rule for policy in selected_policies if "Egress" in (policy["spec"].get("policyTypes") or [])
+                     for rule in policy["spec"].get("egress") or []]
+            if not _has_operator_keycloak_egress(rules):
+                failures.append("operator-portal: rendered NetworkPolicy needs Keycloak HTTPS egress on TCP 8443")
         container_ports = [entry["containerPort"] for entry in (container.get("ports") or []) if entry.get("name") == "http"]
         service_ports = [
             [(entry["port"], entry["targetPort"]) for entry in service["spec"]["ports"] if entry["name"] == "http"]
@@ -5333,6 +5639,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     witness = source["witness-security-group-policy.yaml"]
     network = source["networkpolicy.yaml"]
     hsm_cm = source.get("hsm-configmap.yaml", "")
+    https_ingress = helm_block(source.get("ingress.yaml", ""), 'if eq ($svc.ingress.backendProtocol | default "HTTP") "HTTPS"')
     global_guard = helm_block(helpers, 'define "bg-open-wallet.validateGlobal"')
     service_loop = helm_block(global_guard, "range $name, $svc := .Values.services")
     exposed = helm_block(service_loop, "if and $svc.ingress $svc.ingress.exposed")
@@ -5443,6 +5750,19 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
                 for line in text.splitlines()
                 if (match := re.match(r"^\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+):\s*(.+)$", line))
             )
+        ),
+        "authenticated ingress-nginx HTTPS upstreams": all(
+            f"nginx.ingress.kubernetes.io/{annotation}: {value}" in https_ingress for annotation, value in (
+                ("backend-protocol", '"HTTPS"'),
+                ("proxy-ssl-secret", '{{ printf "%s/%s" $.Release.Namespace'),
+                ("proxy-ssl-name", '{{ printf "%s.%s.svc.cluster.local" $backend $.Release.Namespace | quote }}'),
+                ("proxy-ssl-verify", '"on"'),
+                ("proxy-ssl-server-name", '"on"'),
+                ("proxy-ssl-protocols", '"TLSv1.3"'),
+            )
+        ),
+        "ingress-nginx response-status-only log format": (
+            "log-format-upstream: 'status=$status'" in source.get("ingress-nginx-configmap.yaml", "")
         ),
         "conditional metrics advertisement": (
             '{{- if $hasMetrics }}' in pod
@@ -5666,6 +5986,13 @@ def check_render_guards(
     findings: Findings, base: dict, production_only: dict, overrides: dict, helm: str | None,
 ) -> None:
     check_helm_template_sources(findings)
+    bootstrap_runbook = (CHART.parents[1] / "README.md").read_text(encoding="utf-8")
+    first_apply = bootstrap_runbook.partition("1. **First apply")[2].partition("2. **Second apply")[0]
+    findings.check(
+        '--show-only templates/storageclass.yaml | kubectl apply --server-side -f -' in first_apply
+        and '"log-format-upstream":"status=$status"' in first_apply,
+        "platform bootstrap must apply the chart StorageClass and configure shared ingress logging before strict mode",
+    )
     production = deep_merge(deep_merge(base, production_only), overrides)
     unready = render_guard_failures(deep_merge(base, production_only))
     findings.check(bool(unready), "render: values-production.yaml without release/Terraform inputs rendered instead of failing closed")
@@ -5715,7 +6042,8 @@ def check_render_guards(
         findings.check(resolved == expected, f"render: {service} upstream resolved to {resolved!r}, expected {expected!r}")
     passing = render_guard_failures(long_upstreams)
     findings.check(not passing, f"render: long upstream Service names failed: {passing}")
-    narrow_external_https = mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["203.0.113.0/24"])
+    external_https = deep_merge(production, {"services": {"transparency-service": {"egressExternalHttps": True}}})
+    narrow_external_https = mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["203.0.113.0/24"], external_https)
     passing = render_guard_failures(narrow_external_https)
     findings.check(not passing, f"render: narrowed externalHttpsCidrs failed: {passing}")
     for wildcard_listen in (":8080", "0.0.0.0:8080", "[::]:8080"):
@@ -5727,7 +6055,7 @@ def check_render_guards(
     findings.check(not passing, f"render: explicit integer metricsPort failed: {passing}")
     internal_except_egress = deep_merge(production, {
         "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-        "services": {"trust-publication": {"extraEgress": [{
+        "services": {"transparency-service": {"extraEgress": [{
             "to": [{"ipBlock": {"cidr": "10.0.0.0/7", "except": ["11.0.0.0/8"]}}],
             "ports": [{"protocol": "TCP", "port": 443}],
         }]}},
@@ -5873,40 +6201,41 @@ def check_render_guards(
          "hsmAccess"),
         ("extraEgress external TCP 443 with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [{
+            "services": {"transparency-service": {"extraEgress": [{
                 "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
                 "ports": [{"protocol": "TCP", "port": 443}],
             }]}},
         }), "externalHttpsCidrs"),
         ("extraEgress external omitted ports with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [{
+            "services": {"transparency-service": {"extraEgress": [{
                 "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
             }]}},
         }), "externalHttpsCidrs"),
         ("extraEgress external named https port with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [{
+            "services": {"transparency-service": {"extraEgress": [{
                 "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
                 "ports": [{"protocol": "TCP", "port": "https"}],
             }]}},
         }), "externalHttpsCidrs"),
         ("extraEgress external port range covering 443 with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [{
+            "services": {"transparency-service": {"extraEgress": [{
                 "to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
                 "ports": [{"protocol": "TCP", "port": 440, "endPort": 445}],
             }]}},
         }), "externalHttpsCidrs"),
         ("extraEgress 10.0.0.0/7 without except with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [{
+            "services": {"transparency-service": {"extraEgress": [{
                 "to": [{"ipBlock": {"cidr": "10.0.0.0/7"}}],
                 "ports": [{"protocol": "TCP", "port": 443}],
             }]}},
         }), "externalHttpsCidrs"),
         ("externalHttpsCidrs inside excluded private CIDR",
-         mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["10.50.0.0/16"]), "excluded by externalHttpsExceptCidrs"),
+         mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["10.50.0.0/16"], external_https),
+         "excluded by externalHttpsExceptCidrs"),
         ("selfcare disjoint CIDR", mutated(
             ["global", "ingress", "selfcareTrustedProxyCidr"], "192.0.2.0/24", selfcare_ready), "covering the ingress peers"),
         ("duplicated selfcare CIDR", deep_merge(selfcare_ready, {"services": {"selfcare-portal": {
@@ -5933,6 +6262,9 @@ def check_render_guards(
                                    "requires BGOW_SELFCARE_HOST to be a valid non-.test DNS hostname"))
 
     mutations: list[tuple[str, dict]] = [
+        ("public trust worker mode", mutated(["services", "trust-publication", "env", "BGOW_TRUST_READ_ONLY"], "false")),
+        ("public trust HSM access", mutated(["services", "trust-publication", "hsmAccess"], True)),
+        ("public trust external HTTPS", mutated(["services", "trust-publication", "egressExternalHttps"], True)),
         ("empty service digest", mutated(["services", "transparency-service", "image", "digest"], "")),
         ("periodic placeholder digest", mutated(["services", "witness-service", "image", "digest"], "sha256:" + "ab" * 32)),
         ("filler placeholder digest", mutated(["services", "rp-registry", "image", "digest"], "sha256:deadbeef" + "1f2e3d4c" * 7)),
@@ -5978,16 +6310,16 @@ def check_render_guards(
         ("impossible IPv4 witness HSM clusterCidrs", mutated(["global", "hsm", "witness", "clusterCidrs"], ["999.0.0.0/8"])),
         ("impossible IPv4 PostgreSQL cidrs", mutated(["global", "postgres", "cidrs"], ["999.0.0.0/8"], db_ready)),
         ("impossible IPv4 extraEgress ipBlock cidr", mutated(
-            ["services", "trust-publication", "extraEgress"], [{"to": [{"ipBlock": {"cidr": "999.0.0.0/8"}}], "ports": [{"port": 443}]}])),
+            ["services", "transparency-service", "extraEgress"], [{"to": [{"ipBlock": {"cidr": "999.0.0.0/8"}}], "ports": [{"port": 443}]}])),
         ("destinationless extra egress", mutated(
-            ["services", "trust-publication", "extraEgress"], [{"to": None, "ports": [{"port": 443}]}])),
+            ["services", "transparency-service", "extraEgress"], [{"to": None, "ports": [{"port": 443}]}])),
         ("empty extraEgress NetworkPolicy peer on TCP 8080", mutated(
-            ["services", "trust-publication", "extraEgress"], [{"to": [{}], "ports": [{"port": 8080}]}])),
+            ["services", "transparency-service", "extraEgress"], [{"to": [{}], "ports": [{"port": 8080}]}])),
         ("extraEgress ipBlock with podSelector", mutated(
-            ["services", "trust-publication", "extraEgress"],
+            ["services", "transparency-service", "extraEgress"],
             [{"to": [{"ipBlock": {"cidr": "10.40.32.0/24"}, "podSelector": {}}], "ports": [{"port": 8080}]}])),
         ("extraEgress ipBlock with namespaceSelector", mutated(
-            ["services", "trust-publication", "extraEgress"],
+            ["services", "transparency-service", "extraEgress"],
             [{"to": [{"ipBlock": {"cidr": "10.40.32.0/24"}, "namespaceSelector": {}}], "ports": [{"port": 8080}]}])),
         ("PSA baseline", mutated(["global", "podSecurity", "enforce"], "baseline")),
     ]
@@ -6040,6 +6372,12 @@ def check_render_guards(
             documents = verify_rendered_deployment(output, production, "production")
             failures = rendered_upstream_failures(documents, production)
             findings.check(not failures, f"helm template production: {failures}")
+            storage_ok, storage_output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE],
+                                                       extra_args=["--show-only", "templates/storageclass.yaml"])
+            bootstrap = [doc for doc in yaml.load_all(storage_output, Loader=UniqueKeyLoader) if doc] if storage_ok else []
+            findings.check(storage_ok and len(bootstrap) == 1
+                           and bootstrap == [doc for doc in documents if doc["kind"] == "StorageClass"],
+                           "helm template: the bootstrap command must render the exact StorageClass adopted in production")
             groups = [doc for doc in documents if doc["kind"] == "SecurityGroupPolicy"]
             witness = next((doc for doc in documents if doc["kind"] == "StatefulSet"
                             and doc["metadata"]["name"].endswith("-witness-service")), None)
@@ -6068,6 +6406,11 @@ def check_render_guards(
                     findings.check(denied == ["true"], f"helm template: {component} does not deny SoftHSM")
         ok, _ = helm_template(helm, [PRODUCTION_VALUES])
         findings.check(not ok, "helm template values-production without inputs rendered instead of failing closed")
+        managed_controller = deep_merge(production, {"global": {"ingress": {"manageControllerConfigMap": True}}})
+        ok, output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE], extra_args=["--set", "global.ingress.manageControllerConfigMap=true"])
+        findings.check(ok, "helm template: production with a managed ingress-nginx ConfigMap must render")
+        if ok:
+            verify_rendered_deployment(output, managed_controller, "production with managed ingress-nginx")
         with tempfile.TemporaryDirectory() as scratch:
             preinstall = Path(scratch) / "witness-preinstall.yaml"
             preinstall.write_text(yaml.safe_dump({"services": {
@@ -6109,16 +6452,16 @@ def check_render_guards(
             if ok:
                 verify_rendered_deployment(output, variant, "all service listeners")
             for cidrs in ([], None, ["203.0.113.0/24"]):
-                variant = mutated(["global", "networkPolicy", "externalHttpsCidrs"], cidrs)
+                variant = mutated(["global", "networkPolicy", "externalHttpsCidrs"], cidrs, external_https)
                 baseline_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
                 ok, output = helm_template(helm, [baseline_file])
                 findings.check(ok, f"helm template externalHttpsCidrs={cidrs!r} failed: {output if not ok else ''}")
                 if ok:
                     docs = verify_rendered_deployment(output, variant, f"externalHttpsCidrs={cidrs!r}")
                     if cidrs == ["203.0.113.0/24"]:
-                        trust_np = next((d for d in docs if d["kind"] == "NetworkPolicy"
-                                         and (d["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == "trust-publication"), None)
-                        ext_blocks = [peer["ipBlock"] for rule in (trust_np or {}).get("spec", {}).get("egress", [])
+                        external_np = next((d for d in docs if d["kind"] == "NetworkPolicy"
+                                          and (d["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == "transparency-service"), None)
+                        ext_blocks = [peer["ipBlock"] for rule in (external_np or {}).get("spec", {}).get("egress", [])
                                       if permits_tcp_port(rule, 443) for peer in rule.get("to") or [] if "ipBlock" in peer]
                         findings.check(ext_blocks == [{"cidr": "203.0.113.0/24"}],
                                        f"helm template narrowed externalHttpsCidrs rendered invalid ipBlock {ext_blocks}")

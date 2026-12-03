@@ -95,6 +95,12 @@ fun approvalSigningPayload(
         .toByteArray(Charsets.UTF_8)
 
 /** Optional fast-path check allowing the RPC listener to reject unauthorized peers before buffering large payloads. */
+enum class TemporalCaller { MANAGER, TIME_PRODUCER, REFERENCE_PRODUCER, PID_STATUS_PRODUCER }
+
+internal interface TemporalPreReadAuthorizer {
+    fun requireTemporalIdentity(svid: WorkloadSvid, caller: TemporalCaller)
+}
+
 interface PreReadOperationAuthorizer {
     fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
     fun requireMacAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String)
@@ -337,6 +343,9 @@ interface TemporalRunOperations {
         purpose: String, domain: String, payloads: List<ByteArray>): List<OpaqueSignature>
     fun finalSignPidSet(svid: WorkloadSvid, keyId: String, keyVersionId: String,
         purpose: String, domain: String, payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate): List<OpaqueSignature>
+    /** Confirms the exact signed PID snapshot once the publisher's ordinary head CAS is durable. */
+    fun recordPublishedPidSnapshot(svid: WorkloadSvid, compactJws: String): Boolean =
+        throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
     fun retainSignedReference(svid: WorkloadSvid, compactProof: String): Boolean
     fun canRemoveVerification(svid: WorkloadSvid, keyVersionId: String): Boolean
     fun acceptTimeAnchor(svid: WorkloadSvid, compactAnchor: String): Boolean

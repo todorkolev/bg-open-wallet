@@ -63,7 +63,9 @@ internal class VerifierSession internal constructor(
      * Token Status List checker; installed by the activity. Credential status is mandatory: without a
      * checker every non-fixture response is refused as `CREDENTIAL_STATUS_UNKNOWN`.
      */
-    @Volatile internal var documentTrust: PoaVerifierTrust? = null
+    @Volatile internal var documentTrustSource: () -> PoaVerifierTrust? = { null }
+
+    @Volatile internal var presentationTimeSource: () -> Instant? = { null }
 
     @Volatile internal var statusCheckerSource: () -> CredentialStatusChecker? = { null }
 
@@ -186,7 +188,7 @@ internal class VerifierSession internal constructor(
         responsePayload: ByteArray,
         sessionTranscript: ByteArray,
         trustedIacaRoots: List<X509Certificate> = defaultTrustedIacaRoots(),
-        verificationTime: Instant = Instant.now(),
+        verificationTime: Instant? = presentationTimeSource(),
         eReaderPrivateKey: PrivateKey? = null,
         statusChecker: CredentialStatusChecker? = statusCheckerSource(),
         expectedProfile: AgeCheckProfile = AgeCheckProfile.AGE_VERIFICATION,
@@ -194,18 +196,21 @@ internal class VerifierSession internal constructor(
         val responseCopy = responsePayload.copyOf()
         val transcriptCopy = sessionTranscript.copyOf()
         return try {
+            val at = verificationTime ?: return CompletedCheck(
+                CheckOutcome.Refused(RefusalCode.TRUST_UNCONFIGURED), ExchangeStage.SESSION_ESTABLISHED, true,
+            )
             val verified = Iso18013DeviceResponseVerifier.verifyAgeResponse(
                 deviceResponseCbor = responseCopy,
                 sessionTranscript = transcriptCopy,
                 trustedIacaRoots = trustedIacaRoots,
-                verificationTime = verificationTime,
+                verificationTime = at,
                 eReaderPrivateKey = eReaderPrivateKey,
                 ekuExemptIacaRoots = SyntheticDemo.iacaRoots(),
                 statusChecker = statusChecker,
                 // Status is mandatory; only the debug-only synthetic fixture IACA is exempt.
                 statusExemptIacaRoots = SyntheticDemo.iacaRoots(),
                 expectedDocType = expectedProfile.docType,
-                documentTrust = documentTrust,
+                documentTrust = documentTrustSource(),
                 requireDocumentTrust = true,
             )
             require(verified.ageOver18) { "Proof of age requires age_over_18=true" }
@@ -254,7 +259,7 @@ internal class VerifierSession internal constructor(
         responsePayload: ByteArray,
         sessionTranscript: ByteArray,
         trustedIacaRoots: List<X509Certificate> = defaultTrustedIacaRoots(),
-        verificationTime: Instant = Instant.now(),
+        verificationTime: Instant? = presentationTimeSource(),
         eReaderPrivateKey: PrivateKey? = null,
     ) {
         publishProximityResult(

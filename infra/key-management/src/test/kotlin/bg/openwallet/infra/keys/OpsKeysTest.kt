@@ -2400,6 +2400,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "final-token-volume-ownership" to { testFinalVolumeOwnership(e2eCatalogue()) },
     "final-signing-exact-second" to { testFinalSigningTime(e2eCatalogue()) },
     "final-artifact-validation" to { testFinalArtifactValidation(e2eCatalogue()) },
+    "pid-published-head-and-static-signer-erasure" to { testPidPublishedHeadAndStaticErasure(e2eCatalogue()) },
     "final-time-anchor-interleaving" to ::testFinalTimeAnchorInterleaving,
     "final-rpc-capacity-and-defensive-copies" to { testFinalRpcCapacityAndDefensiveCopies(e2eCatalogue()) },
     "run-bootstrap-short-der-to-jose" to ::testRunBootstrapShortDerToJose,

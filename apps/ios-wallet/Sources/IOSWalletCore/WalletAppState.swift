@@ -284,6 +284,9 @@ public final class WalletViewModel {
     ) throws -> T? {
         let now = clock()
         let matching = docType.map(Self.credentialMatching(docType:))
+        if docType == MdocIssuerSignedVerifier.ageDocType, let matching {
+            return try pidBatchPool.withAgePresentation(at: now, matching: matching, body)
+        }
         guard (try pidBatchPool.peekNextAvailable(at: now, matching: matching) { _ in () }) != nil else { return nil }
         return try pidBatchPool.withNextForPresentation(now: now, matching: matching, body)
     }
@@ -361,16 +364,16 @@ public final class WalletViewModel {
                 throw MdocRequestRefused(.screenLockRequired, "A device passcode is required to share nearby")
             }
             try requireProximityRequestSatisfiable(pending.parsedRequest)
-            guard var deviceResponse: Data = try withSingleUsePidForPresentation(
+            guard var encryptedSessionData: Data = try withSingleUsePidForPresentation(
                 docType: pending.parsedRequest.docType, { pid in
-                try pending.buildSignedDeviceResponse(issuerSigned: pid.encodedCredential) { sigStructure in
+                var response = try pending.buildSignedDeviceResponse(issuerSigned: pid.encodedCredential) { sigStructure in
                     try signDeviceAuth(pid.keyAlias, sigStructure)
                 }
+                defer { response.resetBytes(in: response.indices) }
+                return try pending.encryptResponse(response)
             }) else {
-                throw MdocRequestRefused(.credentialUnavailable, "No single-use PID is available")
+                throw MdocRequestRefused(.credentialUnavailable, "No single-use credential is available")
             }
-            defer { deviceResponse.resetBytes(in: deviceResponse.indices) }
-            var encryptedSessionData = try pending.encryptResponse(deviceResponse)
             defer { encryptedSessionData.resetBytes(in: encryptedSessionData.indices) }
             sendMessage(encryptedSessionData)
         } catch {

@@ -610,11 +610,13 @@ class ProximityVerifierTest {
             x5chain: List<java.security.cert.X509Certificate>,
             items: List<ByteArray> = listOf(itemTag24),
             documentCount: Int = 1,
+            forceArray: Boolean = false,
         ): ByteArray {
             val issuerAuth = CborEncoding.array(
                 CborEncoding.bytes(protectedHeader),
                 CborEncoding.map(
-                    CborEncoding.integer(33L) to CborEncoding.array(*x5chain.map { CborEncoding.bytes(it.encoded) }.toTypedArray()),
+                    CborEncoding.integer(33L) to if (x5chain.size == 1 && !forceArray) CborEncoding.bytes(x5chain.single().encoded)
+                    else CborEncoding.array(*x5chain.map { CborEncoding.bytes(it.encoded) }.toTypedArray()),
                 ),
                 CborEncoding.bytes(msoPayload),
                 CborEncoding.bytes(issuerSig),
@@ -659,6 +661,14 @@ class ProximityVerifierTest {
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen0),
                 verificationTime = now,
+                requireStatusCheck = false,
+            )
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            Iso18013DeviceResponseVerifier.verifyAgeResponse(
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf), forceArray = true),
+                sessionTranscript = transcript, trustedIacaRoots = listOf(rootPathLen1), verificationTime = now,
                 requireStatusCheck = false,
             )
         }

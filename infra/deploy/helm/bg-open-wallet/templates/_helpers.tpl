@@ -603,6 +603,11 @@ true
 {{- end -}}
 {{- end -}}
 {{- if $svc.enabled -}}
+{{- if eq $name "trust-publication" -}}
+{{- if or (ne ($svc.env.BGOW_TRUST_READ_ONLY | toJson) "\"true\"") $svc.hsmAccess $svc.hsmSlots $svc.databaseAccess $svc.egressExternalHttps $svc.egressTargets $svc.extraEgress (not $netpol.enabled) -}}
+{{- fail "trust-publication requires BGOW_TRUST_READ_ONLY=true, no HSM access, and DNS-only NetworkPolicy egress" -}}
+{{- end -}}
+{{- end -}}
 {{- $portStr := printf "%v" $svc.port -}}
 {{- if not (and (or (kindIs "int" $svc.port) (kindIs "int64" $svc.port) (kindIs "float64" $svc.port)) (regexMatch "^[1-9][0-9]{0,4}$" $portStr) (ge (int $svc.port) 1) (le (int $svc.port) 65535)) -}}
 {{- fail (printf "Service %s port must be an integer in 1..65535 (got %v)" $name $svc.port) -}}

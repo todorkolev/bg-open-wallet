@@ -90,6 +90,9 @@ fun issuerMaterial(property: String, environment: String) =
 
 val pidActivationReceiptSpki = issuerMaterial("bgowPidActivationReceiptSpki", "BGOW_PID_ACTIVATION_RECEIPT_SPKI")
 val pidSigningHistory = issuerMaterial("bgowPidSigningHistory", "BGOW_PID_SIGNING_HISTORY_BASE64")
+val poaIssuerRoots = issuerMaterial("bgowPoaIssuerRoots", "BGOW_POA_ISSUER_ROOTS_DER_BASE64")
+val poaStatusSpki = issuerMaterial("bgowPoaStatusSignerSpki", "BGOW_POA_STATUS_SIGNER_SPKI")
+val poaDocumentCrl = issuerMaterial("bgowPoaDocumentCrl", "BGOW_POA_DOCUMENT_CRL_BASE64")
 val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
 
 val liveMembershipAuthorizationServer = providers.gradleProperty("bgowFullMembershipAuthorizationServer")
@@ -124,6 +127,9 @@ android {
         buildConfigField("String", "PID_REPLACEMENT_PREDECESSOR", "\"${replacementPredecessor.get()}\"")
         buildConfigField("String", "PID_REPLACEMENT_STATUS_COMMIT", "\"${replacementStatusCommit.get()}\"")
         buildConfigField("String", "PID_ACTIVATION_RECEIPT_SPKI", "\"${pidActivationReceiptSpki.get()}\"")
+        buildConfigField("String", "POA_ISSUER_ROOTS", "\"${poaIssuerRoots.get()}\"")
+        buildConfigField("String", "POA_STATUS_SIGNER_SPKI", "\"${poaStatusSpki.get()}\"")
+        buildConfigField("String", "POA_DOCUMENT_CRL", "\"${poaDocumentCrl.get()}\"")
         buildConfigField("String", "PID_SIGNING_HISTORY", "\"${pidSigningHistory.get()}\"")
         buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")
     }

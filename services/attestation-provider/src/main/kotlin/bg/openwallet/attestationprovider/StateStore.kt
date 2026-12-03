@@ -203,7 +203,7 @@ internal class AttestationStateStore(
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
         require(maxLiveNoncesPerSource in 1..MAX_LIVE_NONCES)
-        withLockedState {
+        withLockedState(beforeReload = ::sweepStagingFiles) {
             if (Files.exists(absolutePath)) {
                 val now = clock.instant()
                 if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persistUnlocked()
@@ -220,13 +220,16 @@ internal class AttestationStateStore(
         null
     }
 
-    private fun <T> withLockedState(reuseLoaded: Boolean = false, action: () -> T): T {
+    private fun <T> withLockedState(
+        reuseLoaded: Boolean = false, beforeReload: () -> Unit = {}, action: () -> T,
+    ): T {
         val jvmLock = LOCKS.computeIfAbsent(lockPath) { ReentrantLock() }
         jvmLock.lock()
         try {
             Files.createDirectories(lockPath.parent)
             FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { lockChannel ->
                 lockChannel.lock().use {
+                    beforeReload()
                     val prior = loadedVersion
                     loadedVersion = null
                     if (!reuseLoaded || prior == null || stateVersion() != prior) reloadUnlocked()
@@ -303,7 +306,9 @@ internal class AttestationStateStore(
 
     @Synchronized fun bindNonce(value: String, requestDigest: String) = withLockedState {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (state.purpose != NoncePurpose.POA) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (state.purpose != NoncePurpose.POA || clock.instant() >= state.expiresAt) {
+            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        }
         if (state.requestDigest == requestDigest) return@withLockedState
         if (state.requestDigest != null) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         val updated = state.copy(requestDigest = requestDigest)
@@ -439,7 +444,9 @@ internal class AttestationStateStore(
     @Synchronized fun beginAllocation(
         intent: AllocationIntent,
         now: Instant = clock.instant(),
+        epochId: String? = null,
     ): BeginAllocationResult = withLockedState {
+        if (epochId != null) requireEpochOpen(checkNotNull(intent.dpopJkt), epochId)
         batches[intent.grantJti]?.let { existingBatch ->
             return@withLockedState BeginAllocationResult.ExistingBatch(existingBatch.copySafe())
         }
@@ -560,12 +567,17 @@ internal class AttestationStateStore(
         batches[jti] = updated
     }
 
-    @Synchronized fun commit(jti: String, now: Instant) = withLockedState {
+    @Synchronized fun commit(jti: String, teardown: Instant) = withLockedState {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.ASSOCIATED || record.statusEvidenceDigest == null) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-        val committed = record.copy(phase = BatchPhase.COMMITTED, committedAt = now)
+        requireEpochOpen(record.dpopJkt, record.epochId)
+        val deadline = minOf(teardown, record.accessTokenExpiresAt, record.grantExpiresAt, record.nonceExpiresAt, record.proofExpiresAt)
+        fun requireCommitTime(): Instant = clock.instant().also {
+            if (it >= deadline) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
+        val committed = record.copy(phase = BatchPhase.COMMITTED, committedAt = requireCommitTime())
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, committed) }
-        persistUnlocked(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches, beforePublish = { requireCommitTime() })
         batches[jti] = committed
     }
 
@@ -599,7 +611,7 @@ internal class AttestationStateStore(
         batches[jti] = replayed
     }
 
-    @Synchronized fun purgeAtTeardown() = withLockedState(reuseLoaded = true) {
+    @Synchronized fun purgeAtTeardown() = withLockedState(reuseLoaded = true, beforeReload = ::sweepStagingFiles) {
         purgeRawUnlocked { true }
     }
 
@@ -615,28 +627,30 @@ internal class AttestationStateStore(
         batches.putAll(updates)
     }
 
-    @Synchronized fun writeAndConfirmDelivery(
-        jti: String,
-        requireReleaseOpen: () -> Unit,
-        write: () -> Unit,
-    ) = withLockedState(reuseLoaded = true) {
-        val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
-            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-        }
-        requireReleaseOpen()
-        // Once DATA may leave the socket, recovery expiry can erase bytes but cannot retire the credentials.
-        val dispatch = if (record.deliveryInitiatedAt == null && record.deliveredAt == null) {
-            record.copy(deliveryInitiatedAt = clock.instant(), deliveryTracked = true).also { saveDelivery(jti, it) }
-        } else record
-        try {
+    @Synchronized fun beginDelivery(jti: String, requireReleaseOpen: () -> Unit) =
+        withLockedState(reuseLoaded = true) {
+            val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
+                throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+            }
             requireReleaseOpen()
-        } catch (failure: Exception) {
-            if (dispatch !== record) saveDelivery(jti, record)
-            throw failure
+            if (record.deliveryInitiatedAt == null && record.deliveredAt == null) {
+                saveDelivery(jti, record.copy(deliveryInitiatedAt = clock.instant(), deliveryTracked = true))
+                try {
+                    requireReleaseOpen()
+                } catch (failure: Exception) {
+                    saveDelivery(jti, record)
+                    throw failure
+                }
+            }
         }
-        write()
-        if (dispatch.deliveredAt == null) saveDelivery(jti, dispatch.copy(deliveredAt = clock.instant()))
+
+    @Synchronized fun confirmDelivery(jti: String) = withLockedState(reuseLoaded = true) {
+        // Reload after streaming so confirmation cannot restore bytes erased by teardown or replay.
+        val current = batches[jti] ?: return@withLockedState
+        if (current.phase == BatchPhase.COMMITTED && current.deliveryInitiatedAt != null && current.deliveredAt == null) {
+            saveDelivery(jti, current.copy(deliveredAt = clock.instant()))
+        }
     }
 
     private fun saveDelivery(jti: String, record: BatchRecord) {
@@ -676,16 +690,40 @@ internal class AttestationStateStore(
     @Synchronized fun nonceCount(): Int = withLockedState { nonces.size }
     @Synchronized fun dpopReplayCount(): Int = withLockedState { dpopReplay.size }
 
-    @Synchronized fun requireFirstInvalidNonce(epochId: String) = withLockedState {
-        if (invalidNonceEpochs.getOrDefault(epochId, 0) >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
+    @Synchronized fun requireFirstInvalidNonce(familyJkt: String, epochId: String) = withLockedState {
+        requireEpochOpen(familyJkt, epochId)
     }
 
-    @Synchronized fun terminalizeInvalidNonce(epochId: String) = withLockedState {
-        val count = invalidNonceEpochs.getOrDefault(epochId, 0)
-        if (count >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
-        val staged = LinkedHashMap(invalidNonceEpochs).apply { put(epochId, 1) }
+    private fun requireEpochOpen(familyJkt: String, epochId: String) {
+        if (invalidNonceEpochs.containsKey("$familyJkt:$epochId")) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
+    }
+
+    @Synchronized fun terminalizeInvalidNonce(familyJkt: String, epochId: String, grantJti: String) = withLockedState {
+        requireEpochOpen(familyJkt, epochId)
+        if (grantJti in batches || grantJti in allocationIntents) throw ProtocolFailure(FailureReason.CONFLICT)
+        val key = "$familyJkt:$epochId"
+        val staged = LinkedHashMap(invalidNonceEpochs).apply { put(key, 1) }
         persistUnlocked(invalidNonceEpochRows = staged)
-        invalidNonceEpochs[epochId] = 1
+        invalidNonceEpochs[key] = 1
+    }
+
+    private val stagingPrefix get() = ".${absolutePath.fileName}.attestation-"
+
+    private fun sweepStagingFiles() {
+        val parent = absolutePath.parent
+        var removed = false
+        Files.newDirectoryStream(parent).use { entries ->
+            for (file in entries) {
+                val name = file.fileName.toString()
+                val isStaging = name.startsWith(stagingPrefix) ||
+                    (name.startsWith(".attestation-") && (name.endsWith(".new") || name.endsWith(".tmp"))) ||
+                    name == "${absolutePath.fileName}.tmp" || name == ".${absolutePath.fileName}.tmp"
+                if (isStaging && Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    removed = Files.deleteIfExists(file) || removed
+                }
+            }
+        }
+        if (removed) FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
     }
 
     private fun persistUnlocked(
@@ -696,11 +734,12 @@ internal class AttestationStateStore(
         batchRowsMap: Map<String, BatchRecord> = batches,
         extendedTokenRows: Map<String, Instant> = extendedTokenUses,
         storedLastGenerationId: Long = lastGenerationId,
+        beforePublish: () -> Unit = {},
     ) {
         val parent = Files.createDirectories(absolutePath.parent)
         val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows,
             batchRowsMap, extendedTokenRows, storedLastGenerationId))
-        val temporary = Files.createTempFile(parent, ".attestation-", ".new")
+        val temporary = Files.createTempFile(parent, stagingPrefix, ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
                 val buffer = java.nio.ByteBuffer.wrap(bytes)
@@ -708,6 +747,7 @@ internal class AttestationStateStore(
                 file.force(true)
             }
             FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
+                beforePublish()
                 Files.move(temporary, absolutePath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 directory.force(true)
             }

@@ -1152,7 +1152,7 @@ public enum MdocDeviceRequestVerifier {
             return [single]
         case 4:
             let count = try cursor.readHead(major: 4)
-            try requireContract((1...8).contains(count), "x5chain length out of bounds")
+            try requireContract((2...8).contains(count), "x5chain length out of bounds")
             var certificates: [Data] = []
             for _ in 0..<count {
                 let der = try cursor.readBytes()

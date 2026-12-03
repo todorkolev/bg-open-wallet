@@ -98,7 +98,6 @@ locals {
     # Sole crypto user of the WUA/KA signer (hsm-slots.yaml slot 2); wallet-provider and
     # wallet-unit-services reach that key only through the ops-keys broker.
     "ops-keys",
-    "trust-publication",
     "rp-registry",
     "status-service",
     "transparency-service",

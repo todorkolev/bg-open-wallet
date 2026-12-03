@@ -1,5 +1,6 @@
 package bg.openwallet.integration.truststatus
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.statusservice.PairSnapshotHead
 import bg.openwallet.statusservice.StatusListType
 import bg.openwallet.trustpublication.ProjectionHead
@@ -41,6 +42,7 @@ data class TrustStatusCandidate(
     val pidSnapshotHead: PairSnapshotHead,
     val pidMdocLists: List<CandidateStatusList>,
     val pidSdJwtVcLists: List<CandidateStatusList>,
+    val additionalFinalStatusLists: List<CandidateStatusList> = emptyList(),
 )
 
 class TrustStatusCacheSnapshot internal constructor(
@@ -110,6 +112,7 @@ class AtomicTrustStatusCache(
             if (expectedMdoc != mdoc.mapValues { sha256(it.value) } || expectedSd != sd.mapValues { sha256(it.value) }) {
                 reject(CacheRejectionReason.PARTIAL)
             }
+            verifyFinalPublication(trust["payload"]?.get("final_teardown_publication"), candidate)
             prior?.let {
                 rejectRollbackOrFork(it.trustSequence, it.trustCompact(), candidate.trustHead.sequence, candidate.trustHead.compact.bytes())
                 rejectRollbackOrFork(
@@ -135,6 +138,49 @@ class AtomicTrustStatusCache(
             accepted = prior
             throw CacheRejected(CacheRejectionReason.INVALID_WIRE)
         }
+    }
+
+    private fun verifyFinalPublication(final: JsonNode?, candidate: TrustStatusCandidate) {
+        if (final?.isString == true && final.asString() == "NONE") {
+            if (candidate.additionalFinalStatusLists.isNotEmpty()) reject(CacheRejectionReason.INVALID_WIRE)
+            return
+        }
+        if (final == null || !final.isObject || final.propertyNames().toSet() != setOf(
+                "teardown_at", "final_status_list_digests", "final_pid_status_snapshot_digest", "final_trusted_time_anchor_digest",
+            )
+        ) reject(CacheRejectionReason.INVALID_WIRE)
+        val issuedAt = candidate.trustHead.issuedAt
+        val expiresAt = candidate.trustHead.expiresAt
+        if (final.text("teardown_at") != issuedAt.toString() || candidate.trustedTimeHead.issuedAt != issuedAt ||
+            candidate.pidSnapshotHead.issuedAt != issuedAt || candidate.trustedTimeHead.expiresAt != expiresAt ||
+            candidate.pidSnapshotHead.expiresAt != expiresAt
+        ) reject(CacheRejectionReason.MIXED_EPOCH)
+        if (final.text("final_pid_status_snapshot_digest") != sha256(candidate.pidSnapshotHead.compact.bytes()) ||
+            final.text("final_trusted_time_anchor_digest") != sha256(candidate.trustedTimeHead.compact.bytes())
+        ) reject(CacheRejectionReason.PARTIAL)
+
+        val signedRows = final["final_status_list_digests"]
+        if (signedRows == null || !signedRows.isArray) reject(CacheRejectionReason.INVALID_WIRE)
+        val expected = signedRows.asSequence().map { row ->
+            if (!row.isObject || row.propertyNames().toSet() != setOf("status_type", "list_uri", "compact_jwt_sha256")) {
+                reject(CacheRejectionReason.INVALID_WIRE)
+            }
+            FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
+        }.toList()
+        FinalStatusListDigest.requireOrdered(expected, runId)
+        if (candidate.additionalFinalStatusLists.any { it.type == StatusListType.PID_MDOC || it.type == StatusListType.PID_SD_JWT_VC }) {
+            reject(CacheRejectionReason.MIXED_EPOCH)
+        }
+        val actual = (candidate.pidMdocLists + candidate.pidSdJwtVcLists + candidate.additionalFinalStatusLists).map { list ->
+            val wire = list.compact
+            val body = payload(wire)
+            requireNamespace(body)
+            if (body.text("sub") != list.uri || body.long("iat") != issuedAt.epochSecond || body.long("exp") != expiresAt.epochSecond) {
+                reject(CacheRejectionReason.MIXED_EPOCH)
+            }
+            FinalStatusListDigest(list.type.name, list.uri, sha256(wire))
+        }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
+        if (expected != actual) reject(CacheRejectionReason.PARTIAL)
     }
 
     private fun verifyLists(

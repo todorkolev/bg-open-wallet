@@ -35,12 +35,24 @@ internal object GenesisJws {
     /** Returns the compact JWS; [signer] receives the exact ASCII signing input and returns DER ECDSA. */
     fun sign(artefact: Artefact, kid: String, payload: ByteArray, horizon: RunHorizon,
              signer: (ByteArray) -> ByteArray): String {
-        validate(artefact, payload, horizon)
+        val input = signingInput(artefact, kid, payload, horizon)
+        val raw = RunBootstrapJws.derToJose(signer(input))
+        return "${input.toString(Charsets.US_ASCII)}.${encoder.encodeToString(raw)}"
+    }
+
+    private fun signingInput(artefact: Artefact, kid: String, payload: ByteArray, horizon: RunHorizon): ByteArray {
+        if (payload.size !in 1..MAX_COMPACT_CHAIN_BYTES) {
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.INVALID_GENESIS_OBJECT)
+        }
+        val bytes = payload.copyOf()
+        validate(artefact, bytes, horizon)
         val header = CanonicalJson.bytes(JsonObject(linkedMapOf(
             "alg" to JsonString("ES256"), "kid" to JsonString(kid), "typ" to JsonString(artefact.typ))))
-        val input = "${encoder.encodeToString(header)}.${encoder.encodeToString(payload)}"
-        val raw = RunBootstrapJws.derToJose(signer(input.toByteArray(Charsets.US_ASCII)))
-        return "$input.${encoder.encodeToString(raw)}"
+        val input = "${encoder.encodeToString(header)}.${encoder.encodeToString(bytes)}"
+        if (input.length > MAX_COMPACT_CHAIN_BYTES - 87) {
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.INVALID_GENESIS_OBJECT)
+        }
+        return input.toByteArray(Charsets.US_ASCII)
     }
 
     fun validate(artefact: Artefact, payload: ByteArray, horizon: RunHorizon) {

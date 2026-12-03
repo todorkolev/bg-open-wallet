@@ -289,13 +289,18 @@ object MdocDeviceRequestVerifier {
 
     internal fun parseX5Chain(encoded: ByteArray): List<X509Certificate> {
         val factory = CertificateFactory.getInstance("X.509")
-        fun cert(der: ByteArray) = factory.generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+        fun cert(der: ByteArray): X509Certificate {
+            val stream = ByteArrayInputStream(der)
+            val certificate = factory.generateCertificate(stream) as X509Certificate
+            require(stream.available() == 0 && certificate.encoded.contentEquals(der)) { "Invalid x5chain DER" }
+            return certificate
+        }
         val reader = MdocStrictCbor(encoded)
         return when (reader.peekMajor()) {
             2 -> listOf(cert(reader.readBytes())).also { reader.requireEnd() }
             4 -> {
                 val count = reader.readHead(4)
-                require(count in 1..8) { "x5chain length out of bounds" }
+                require(count in 2..8) { "x5chain length out of bounds" }
                 List(count) { cert(reader.readBytes()) }.also { reader.requireEnd() }
             }
             else -> throw IllegalArgumentException("x5chain must be a bstr or array of bstr")

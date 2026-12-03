@@ -156,7 +156,7 @@ class TokenStatusListVerifier(
         require(signature.size == 64) { "ES256 signature must be 64 bytes" }
         require(EcdsaP1363.verify(signer.publicKey, signingInput, signature)) { "status list signature is invalid" }
 
-        val payload = CanonicalJson.parse(url.decode(parts[1]), "status list payload").obj("payload")
+        val payload = CanonicalJson.parseResponse(url.decode(parts[1]), "status list payload").obj("payload")
         require(payload.string("sub") == expectedUri) { "status list subject does not match the MSO reference" }
         val iat = Instant.ofEpochSecond(payload.long("iat"))
         val exp = Instant.ofEpochSecond(payload.long("exp"))

@@ -35,6 +35,7 @@ interface ProjectionSigner {
         val digests = inputs.zip(signatures).map { (input, sig) -> sha256Hex(assembleCompactJws(input, sig).bytes()) }
         return signatures + listOf(signFinalP1363(snapshot.signingInput(digests)))
     }
+    fun recordPublishedPidSnapshot(compactJws: String) {}
 }
 
 /** Exact typed CTR-036 operation: status private keys never enter this service. */
@@ -69,6 +70,14 @@ class OpsKeysProjectionSigner(
             temporal.finalSignSet(svid, logicalKeyId, keyVersionId, purpose, domain, inputs)
         } else temporal.finalSignPidSet(svid, logicalKeyId, keyVersionId, purpose, domain, inputs, snapshot)
         return signatures.map(::verifyBrokerSignature)
+    }
+
+    override fun recordPublishedPidSnapshot(compactJws: String) {
+        if (domain != "pid-status" || logicalKeyId != "pid-status-signer") return
+        val temporal = broker as? TemporalRunOperations ?: return
+        if (!temporal.recordPublishedPidSnapshot(svid, compactJws)) {
+            throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        }
     }
 
     private fun verifyBrokerSignature(signed: bg.openwallet.infra.keys.OpaqueSignature): ByteArray {

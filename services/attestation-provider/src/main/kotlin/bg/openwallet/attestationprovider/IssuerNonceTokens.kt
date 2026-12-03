@@ -14,10 +14,36 @@ class IssuerNonceTokens(
     private val signer: KeyPair,
     callbackBaseUrl: String? = null,
     callbackSecret: ByteArray? = null,
+    client: HttpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofSeconds(2)).build(),
+) {
+    private val callback = callbackBaseUrl?.let { IssuerNonceCallback(it, requireNotNull(callbackSecret), client) }
+
+    init {
+        require(PublicJwk.fromKey(signer.public).crv == "P-256") { "Issuer nonce signer must use P-256" }
+        val probe = Jose.sign(JSON.createObjectNode().put("alg", "ES256"), JSON.createObjectNode(), signer)
+        Jose.verify(Jose.decode(probe), signer.public, FailureReason.SIGNER_UNAVAILABLE)
+    }
+
+    internal fun issue(issuer: String, id: String, issuedAt: Instant, expiresAt: Instant): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", "bgow-issuer-nonce+jwt"),
+        JSON.createObjectNode().put("iss", issuer).put("jti", id)
+            .put("iat", issuedAt.epochSecond).put("exp", expiresAt.epochSecond),
+        signer,
+    )
+
+    internal fun register(nonce: String, now: Instant) {
+        callback?.register(Jcs.encode(JSON.createObjectNode().put("signed_nonce", nonce)), now)
+    }
+}
+
+class IssuerNonceCallback(
+    baseUrl: String,
+    secret: ByteArray,
     private val client: HttpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(2)).build(),
 ) {
-    private val callback = callbackBaseUrl?.let { base ->
+    private val endpoint = baseUrl.let { base ->
         val uri = try {
             URI(base)
         } catch (failure: java.net.URISyntaxException) {
@@ -30,32 +56,23 @@ class IssuerNonceTokens(
         }
         URI.create(base.trimEnd('/') + "/internal/v1/issuer-nonces")
     }
-    private val secret = callbackSecret?.copyOf()
+    private val secret = secret.copyOf()
 
     init {
-        require(PublicJwk.fromKey(signer.public).crv == "P-256") { "Issuer nonce signer must use P-256" }
-        val probe = Jose.sign(JSON.createObjectNode().put("alg", "ES256"), JSON.createObjectNode(), signer)
-        Jose.verify(Jose.decode(probe), signer.public, FailureReason.SIGNER_UNAVAILABLE)
-        require(callback == null || (secret != null && secret.size >= 32)) {
-            "Wallet Provider nonce callback requires a deployment HMAC key"
-        }
+        require(secret.size >= 32) { "Wallet Provider nonce callback requires a deployment HMAC key" }
     }
 
-    internal fun issue(issuer: String, id: String, issuedAt: Instant, expiresAt: Instant): String = Jose.sign(
-        JSON.createObjectNode().put("alg", "ES256").put("typ", "bgow-issuer-nonce+jwt"),
-        JSON.createObjectNode().put("iss", issuer).put("jti", id)
-            .put("iat", issuedAt.epochSecond).put("exp", expiresAt.epochSecond),
-        signer,
-    )
+    internal fun registerPoa(runId: String, nonce: NonceState, now: Instant) {
+        register(Jcs.encode(JSON.createObjectNode().put("poa_nonce", nonce.value)
+            .put("run_id", runId).put("issued_at", nonce.issuedAt.toString()).put("expires_at", nonce.expiresAt.toString())), now)
+    }
 
-    internal fun register(nonce: String, now: Instant) {
-        val endpoint = callback ?: return
+    internal fun register(body: ByteArray, now: Instant) {
         val timestamp = now.epochSecond.toString()
-        val body = Jcs.encode(JSON.createObjectNode().put("signed_nonce", nonce))
         val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(checkNotNull(secret), "HmacSHA256"))
+        mac.init(SecretKeySpec(secret, "HmacSHA256"))
         val signature = B64.encodeToString(mac.doFinal("$timestamp.".toByteArray(Charsets.US_ASCII) + body))
-        val request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(3))
+        val request = HttpRequest.newBuilder(endpoint).version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(3))
             .header("Content-Type", "application/json")
             .header("X-BGOW-Issuer-Timestamp", timestamp)
             .header("X-BGOW-Issuer-Signature", signature)

@@ -202,7 +202,7 @@ internal class StatusTrustProjectionFeed(
     }.getOrDefault(false)
 
     @Synchronized
-    fun finalPidCommitted(snapshotDigest: String, statusDigests: Set<String>): Boolean {
+    fun finalPidCommitted(snapshotDigest: String?, statusDigests: List<FinalStatusListDigest>): Boolean {
         val now = clock.instant()
         if (now < bootstrap.horizon.expiresAt) return false
         val cached = accepted?.head?.takeIf { it.finalPublication != null && now < it.expiresAt }
@@ -229,7 +229,7 @@ internal class StatusTrustProjectionFeed(
         fun couldBeFinal(): Boolean = finalized != false
     }
 
-    private data class FinalPublication(val pidSnapshotDigest: String, val statusDigests: Set<String>)
+    private data class FinalPublication(val pidSnapshotDigest: String, val statusDigests: List<FinalStatusListDigest>)
 
     private data class VerifiedHead(
         val checkpoint: Checkpoint,
@@ -404,7 +404,7 @@ internal class StatusTrustProjectionFeed(
             FinalStatusListDigest.requireOrdered(statusRows, run)
             FinalPublication(
                 decision.text("final_pid_status_snapshot_digest").also { require(it.matches(TRUST_DIGEST)) },
-                statusRows.map(FinalStatusListDigest::compactJwtSha256).toSet(),
+                statusRows,
             )
         } else {
             require(payload.text("final_teardown_publication") == "NONE")

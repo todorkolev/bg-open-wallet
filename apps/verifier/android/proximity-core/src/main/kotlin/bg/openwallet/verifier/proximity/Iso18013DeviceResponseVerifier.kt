@@ -192,7 +192,7 @@ object Iso18013DeviceResponseVerifier {
         val issuerSigned = StrictCborReader(issuerSignedBytes).readStringMap()
         val issuerAuthBytes = requireNotNull(issuerSigned["issuerAuth"]) { "IssuerSigned missing issuerAuth" }
         val (msoBytes, matchedRoot, signer) = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now, requireDsEku, ekuExemptIacaRoots)
-        val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now)
+        val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now, signer = signer)
         val fixtureRoot = statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
         if (!fixtureRoot && (requireDocumentTrust || documentTrust != null)) {
             val trust = documentTrust ?: throw CredentialStatusUnknown("Document signer trust is unavailable")
@@ -283,7 +283,7 @@ object Iso18013DeviceResponseVerifier {
             }
             4 -> {
                 val count = reader.readHead(4)
-                require(count in 1..8) { "x5chain length out of bounds: $count" }
+                require(count in 2..8) { "x5chain length out of bounds: $count" }
                 val certs = buildList {
                     repeat(count) {
                         val der = reader.readBytes()
@@ -370,6 +370,7 @@ object Iso18013DeviceResponseVerifier {
         taggedOrRawMso: ByteArray,
         expectedDocType: String,
         now: Instant,
+        signer: X509Certificate,
     ): ParsedMso {
         val outer = StrictCborReader(taggedOrRawMso)
         val msoBytes = outer.expectTag24Bytes().also { outer.requireEnd() }
@@ -385,9 +386,13 @@ object Iso18013DeviceResponseVerifier {
         require(docType == expectedDocType) { "MSO docType mismatch" }
 
         val validity = StrictCborReader(requireNotNull(mso["validityInfo"]) { "MSO missing validityInfo" }).readStringMap()
+        require("expectedUpdate" !in validity) { "MSO expectedUpdate is forbidden" }
         val signed = StrictCborReader(requireNotNull(validity["signed"]) { "MSO missing signed" }).onlyDateTime()
         val validFrom = StrictCborReader(requireNotNull(validity["validFrom"]) { "MSO missing validFrom" }).onlyDateTime()
         val validUntil = StrictCborReader(requireNotNull(validity["validUntil"]) { "MSO missing validUntil" }).onlyDateTime()
+        require(!validFrom.isBefore(signer.notBefore.toInstant()) && !validUntil.isAfter(signer.notAfter.toInstant())) {
+            "MSO exceeds document signer validity"
+        }
         require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) {
@@ -415,6 +420,7 @@ object Iso18013DeviceResponseVerifier {
 
         val deviceKeyInfo = StrictCborReader(requireNotNull(mso["deviceKeyInfo"]) { "MSO missing deviceKeyInfo" })
             .readStringMap()
+        require("keyInfo" !in deviceKeyInfo && "keyAuthorizations" !in deviceKeyInfo) { "Forbidden MSO device key fields" }
         val deviceKeyBytes = requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKeyInfo missing deviceKey" }
         val devicePublicKey = decodeCoseP256PublicKey(deviceKeyBytes)
 

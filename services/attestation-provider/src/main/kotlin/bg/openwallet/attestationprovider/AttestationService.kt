@@ -62,6 +62,7 @@ internal class AttestationService(
     private val issuerNonceTokens: IssuerNonceTokens? = null,
     private val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
     private val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
+    private val poaNonceCallback: IssuerNonceCallback? = null,
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
@@ -90,19 +91,33 @@ internal class AttestationService(
         return ExactBytes(Jcs.encode(JSON.valueToTree(body)))
     }
 
-    fun nonce(padded: ExactBytes, source: String? = null): ExactBytes {
+    fun nonce(padded: ExactBytes, source: String? = null): ExactBytes = nonceResponse(padded, source).body
+
+    internal data class PoaNonceResponse(val body: ExactBytes, val expiresAt: Instant)
+
+    internal fun nonceResponse(padded: ExactBytes, source: String?): PoaNonceResponse {
         requireLive()
         if (BgowPad.decode(padded, CanonicalAttestationProfile.nonceRequestBytes).isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val nonce = createNonce(source)
-        return BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce)), CanonicalAttestationProfile.nonceResponseBytes, random)
+        if (poaNonceCallback != null) {
+            registerNonce(nonce.value) { poaNonceCallback.registerPoa(runId, nonce, clock.instant()) }
+        }
+        val response = Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce.value))
+        return PoaNonceResponse(BgowPad.encode(response, CanonicalAttestationProfile.nonceResponseBytes, random), nonce.expiresAt)
     }
 
     internal fun extendedNonce(issuer: String, source: String?): String {
         requireLive()
         val signer = issuerNonceTokens ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
-        val nonce = createNonce(source, issuer to signer)
+        val nonce = createNonce(source, issuer to signer).value
+        registerNonce(nonce) { signer.register(nonce, clock.instant()) }
+        return nonce
+    }
+
+    private fun registerNonce(nonce: String, register: () -> Unit) {
         try {
-            signer.register(nonce, clock.instant())
+            register()
+            requireLive()
         } catch (failure: Exception) {
             val interrupted = Thread.interrupted()
             try {
@@ -114,17 +129,15 @@ internal class AttestationService(
             }
             throw failure
         }
-        return nonce
     }
 
-    private fun createNonce(source: String?, signing: Pair<String, IssuerNonceTokens>? = null): String {
+    private fun createNonce(source: String?, signing: Pair<String, IssuerNonceTokens>? = null): NonceState {
         val now = clock.instant()
         val expiry = now.plusSeconds(300)
         val id = randomB64(32, random)
         val nonce = signing?.let { (issuer, signer) -> signer.issue(issuer, id, now, expiry) } ?: id
         val purpose = if (signing == null) NoncePurpose.POA else NoncePurpose.EXTENDED
-        store.createNonce(NonceState(nonce, now, expiry, source = source, purpose = purpose))
-        return nonce
+        return NonceState(nonce, now, expiry, source = source, purpose = purpose).also(store::createNonce)
     }
 
     fun credential(command: CredentialRequest, deadline: Long? = null): IssuanceResult {
@@ -157,16 +170,20 @@ internal class AttestationService(
         val accessToken = verifyAccessToken(command.accessToken, now)
         val dpop = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
         val grant = verifyGrant(grantCompact, now)
+        store.requireFirstInvalidNonce(accessToken.dpopJkt, accessToken.epochId)
+        val existing = store.findByGrant(grant.jti)
+        if (existing == null && grant.jti != poaGrantTokenBinding(command.accessToken, grant.reference)) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
         val proofs = request["proofs"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (proofs.propertyNames().toSet() != setOf("jwt")) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jwt = proofs["jwt"]
         if (!jwt.isArray || jwt.size() != 1 || jwt[0] !is StringNode) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val verified = verifyProof(jwt[0].asString(), now)
+        val verified = verifyProof(jwt[0].asString(), now, requireFreshKa = existing?.phase != BatchPhase.COMMITTED)
         if (verified.kaDigest != grant.kaDigest || targetKeySetDigest(verified.keys) != grant.keySetDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
         store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, now)
         val dpopJkt = dpop.jkt
 
-        val existing = store.findByGrant(grant.jti)
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
         (store.expiredInFlight(now, dpopJkt) + store.unretiredTerminal(dpopJkt))
             .distinctBy(BatchRecord::grantJti)
@@ -179,14 +196,21 @@ internal class AttestationService(
         }
         val liveNonce = requireNotNull(nonceState)
         if (!verified.proofExpiresAt.isAfter(now) || !grant.expiresAt.isAfter(now)) throw ProtocolFailure(FailureReason.EXPIRED)
-        store.bindNonce(verified.nonce, requestDigest)
+        try {
+            store.bindNonce(verified.nonce, requestDigest)
+        } catch (failure: ProtocolFailure) {
+            if (failure.reason == FailureReason.INVALID_NONCE) {
+                terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
+            }
+            throw failure
+        }
 
         val proposedValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
         val intent = when (val begun = store.beginAllocation(
             AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil,
                 dpopJkt = dpopJkt, grantExpiresAt = grant.expiresAt),
-            now,
+            now, accessToken.epochId,
         )) {
             is BeginAllocationResult.ExistingBatch -> return recover(begun.record, requestDigest, dpopJkt, accessToken, clock.instant())
             is BeginAllocationResult.Proceed -> begun.intent
@@ -203,7 +227,7 @@ internal class AttestationService(
                 recoveredExpiry > minOf(teardown, verified.kaStatus.expiresAt)) {
                 throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
             }
-            when (val updated = store.beginAllocation(intent.copy(batchValidUntil = recoveredExpiry), now)) {
+            when (val updated = store.beginAllocation(intent.copy(batchValidUntil = recoveredExpiry), now, accessToken.epochId)) {
                 is BeginAllocationResult.ExistingBatch -> return recover(updated.record, requestDigest, dpopJkt, accessToken, clock.instant())
                 is BeginAllocationResult.Proceed -> checkNotNull(updated.intent.batchValidUntil)
             }
@@ -243,14 +267,7 @@ internal class AttestationService(
             BgowPad.encode(responseBody(credentials, evidence.retirementAuthorizationReceipt), CanonicalAttestationProfile.credentialResponseBytes, random)
         }
         store.associate(grant.jti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt, committedResponse)
-        val commitNow = clock.instant()
-        if (!commitNow.isBefore(teardown) || !commitNow.isBefore(accessToken.expiresAt) ||
-            !commitNow.isBefore(grant.expiresAt) || !commitNow.isBefore(liveNonce.expiresAt) ||
-            !commitNow.isBefore(verified.proofExpiresAt)) {
-            store.findByGrant(grant.jti)?.let(::terminalizeUnclaimed)
-            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-        }
-        store.commit(grant.jti, commitNow)
+        commitBatch(grant.jti)
         return IssuanceResult(ExactBytes(committedResponse.bytes()), false, grant.jti,
             minOf(accessToken.expiresAt, grant.expiresAt, liveNonce.expiresAt, verified.proofExpiresAt))
     }
@@ -266,8 +283,20 @@ internal class AttestationService(
         if (clock.instant() >= teardown) store.purgeAtTeardown()
     }
 
-    internal fun writeBatchResponse(grantJti: String, requireReleaseOpen: () -> Unit, write: () -> Unit) =
-        store.writeAndConfirmDelivery(grantJti, requireReleaseOpen, write)
+    internal fun writeBatchResponse(grantJti: String, requireReleaseOpen: () -> Unit, write: () -> Unit) {
+        store.beginDelivery(grantJti, requireReleaseOpen)
+        write()
+        store.confirmDelivery(grantJti)
+    }
+
+    private fun commitBatch(grantJti: String) {
+        try {
+            store.commit(grantJti, teardown)
+        } catch (failure: ProtocolFailure) {
+            if (failure.reason == FailureReason.TERMINAL_GONE) store.findByGrant(grantJti)?.let(::terminalizeUnclaimed)
+            throw failure
+        }
+    }
 
     fun confirmCutover(generationId: Long, at: Instant = clock.instant()) {
         requireLive()
@@ -412,7 +441,10 @@ internal class AttestationService(
     internal data class ExtendedIssuanceSubject(val subject: String, val accessTokenJti: String, val kaStatus: UpstreamStatus)
 
     private data class VerifiedDpop(val jkt: String, val jti: String, val expiresAt: Instant)
-    private data class VerifiedGrant(val jti: String, val expiresAt: Instant, val wiaDigest: String, val kaDigest: String, val keySetDigest: String)
+    private data class VerifiedGrant(
+        val jti: String, val reference: String, val expiresAt: Instant, val wiaDigest: String, val kaDigest: String,
+        val keySetDigest: String,
+    )
     private data class VerifiedAccessToken(
         val jti: String, val epochId: String, val dpopJkt: String, val expiresAt: Instant,
     )
@@ -588,6 +620,7 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
+        val reference = jws.payload["derivation_reference"].requireText(FailureReason.WRONG_BODY)
         if (jws.payload["iss"].requireText(FailureReason.WRONG_BODY) != pidIssuer ||
             jws.payload["aud"].requireText(FailureReason.WRONG_BODY) != "SVC-ATTEST" ||
             jws.payload["domain"].requireText(FailureReason.WRONG_BODY) != CanonicalAttestationProfile.grantDomain ||
@@ -596,12 +629,12 @@ internal class AttestationService(
             jws.payload["predicate"].requireText(FailureReason.WRONG_BODY) != "age_over_18" ||
             !jws.payload["value"].requireBoolean(FailureReason.WRONG_BODY) ||
             !isB64(jws.payload["issuance_request_id"].requireText(FailureReason.WRONG_BODY), 16) ||
-            !isB64(jws.payload["derivation_reference"].requireText(FailureReason.WRONG_BODY), 16) ||
+            !isB64(reference, 16) ||
             !isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         fun digest(name: String) = jws.payload[name].requireText(FailureReason.WRONG_BODY).also {
             if (!it.matches(Regex("[0-9a-f]{64}"))) throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
-        return VerifiedGrant(jti, expiresAt, digest("wia_sha256"), digest("ka_sha256"), digest("ordered_target_key_set_sha256"))
+        return VerifiedGrant(jti, reference, expiresAt, digest("wia_sha256"), digest("ka_sha256"), digest("ordered_target_key_set_sha256"))
     }
 
     private fun verifyDpop(compact: String, accessToken: String, endpoint: String, expectedJkt: String, now: Instant): VerifiedDpop {
@@ -624,7 +657,7 @@ internal class AttestationService(
     private data class VerifiedProof(
         val keys: List<PublicJwk>, val nonce: String, val kaDigest: String, val proofExpiresAt: Instant, val kaStatus: UpstreamStatus,
     )
-    private fun verifyProof(compact: String, now: Instant): VerifiedProof {
+    private fun verifyProof(compact: String, now: Instant, requireFreshKa: Boolean): VerifiedProof {
         val proof = Jose.decode(compact)
         Jose.exact(proof.header, CanonicalAttestationProfile.proofHeaderFields, FailureReason.WRONG_HEADER)
         Jose.exact(proof.payload, CanonicalAttestationProfile.proofPayloadFields, FailureReason.WRONG_BODY)
@@ -642,14 +675,14 @@ internal class AttestationService(
         if (!keysNode.isArray || keysNode.size() != CanonicalAttestationProfile.batchSize) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keys = (0 until keysNode.size()).map { PublicJwk.from(keysNode[it]).also { key -> key.publicKey() } }
         if (keys.distinct().size != keys.size || keys[0] != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
-        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE) || decodeBase64Url(nonce).size != 32) {
-            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_PROOF)
+        if (nonce != ka.payload["nonce"].requireText(FailureReason.INVALID_PROOF) || !isB64(nonce, 32)) {
+            throw ProtocolFailure(FailureReason.INVALID_PROOF)
         }
         val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val kaExpires = ka.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         val proofIssued = proof.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
-        if (kaIssued.isBefore(now.minusSeconds(60)) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
+        if ((requireFreshKa && kaIssued.isBefore(now.minusSeconds(60))) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
@@ -748,14 +781,7 @@ internal class AttestationService(
         }
         val associated = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (associated.phase == BatchPhase.ASSOCIATED) {
-            val commitNow = clock.instant()
-            if (!commitNow.isBefore(teardown) || !commitNow.isBefore(associated.accessTokenExpiresAt) ||
-                !commitNow.isBefore(associated.grantExpiresAt) || !commitNow.isBefore(associated.nonceExpiresAt) ||
-                !commitNow.isBefore(associated.proofExpiresAt)) {
-                terminalizeUnclaimed(associated)
-                throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-            }
-            store.commit(record.grantJti, commitNow)
+            commitBatch(record.grantJti)
             newlyCommitted = true
         }
         val committed = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
@@ -771,7 +797,8 @@ internal class AttestationService(
     }
 
     private fun terminalizeInvalidNonce(accessToken: VerifiedAccessToken, grant: VerifiedGrant, kaDigest: String, now: Instant) {
-        store.requireFirstInvalidNonce(accessToken.epochId)
+        // Fence the epoch before calling the other services. An incomplete cleanup can only fail closed.
+        store.terminalizeInvalidNonce(accessToken.dpopJkt, accessToken.epochId, grant.jti)
         val command = EpochTerminalizationCommand(CanonicalAttestationProfile.profileId, runId, accessToken.epochId,
             accessToken.jti, grant.jti, grant.wiaDigest, kaDigest)
         val digest = terminalizationDigest(command)
@@ -779,7 +806,6 @@ internal class AttestationService(
         verifyEvidence(pid.commandDigest, pid.committedAt, pid.signature, digest, pidTerminalizationKey)
         verifyEvidence(wallet.commandDigest, wallet.committedAt, wallet.signature, digest, walletTerminalizationKey)
         if (pid.committedAt.isAfter(now.plusSeconds(5)) || wallet.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-        store.terminalizeInvalidNonce(accessToken.epochId)
     }
 
     private fun validateReferences(refs: List<StatusReference>, validUntil: Instant) {

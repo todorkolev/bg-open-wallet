@@ -85,6 +85,8 @@ internal fun VerifierApp(
     setup: VerifierSetupState = VerifierSetupState(),
     onImportTrustList: () -> Unit = {},
     onImportStatusBundle: () -> Unit = {},
+    onExportTimeRequest: () -> Unit = {},
+    onImportTimeReply: () -> Unit = {},
     onExportReaderRequest: () -> Unit = {},
     onImportReaderCertificate: () -> Unit = {},
 ) {
@@ -116,6 +118,8 @@ internal fun VerifierApp(
                             setup = setup,
                             onImportTrustList = onImportTrustList,
                             onImportStatusBundle = onImportStatusBundle,
+                            onExportTimeRequest = onExportTimeRequest,
+                            onImportTimeReply = onImportTimeReply,
                             onExportReaderRequest = onExportReaderRequest,
                             onImportReaderCertificate = onImportReaderCertificate,
                         )
@@ -213,6 +217,8 @@ private fun Home(
     setup: VerifierSetupState,
     onImportTrustList: () -> Unit,
     onImportStatusBundle: () -> Unit,
+    onExportTimeRequest: () -> Unit,
+    onImportTimeReply: () -> Unit,
     onExportReaderRequest: () -> Unit,
     onImportReaderCertificate: () -> Unit,
 ) {
@@ -272,7 +278,7 @@ private fun Home(
         Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
             Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
         }
-        SetupPanel(setup, onImportTrustList, onImportStatusBundle, onExportReaderRequest, onImportReaderCertificate)
+        SetupPanel(setup, onImportTrustList, onImportStatusBundle, onExportTimeRequest, onImportTimeReply, onExportReaderRequest, onImportReaderCertificate)
     }
 }
 
@@ -672,6 +678,8 @@ private fun SetupPanel(
     setup: VerifierSetupState,
     onImportTrustList: () -> Unit,
     onImportStatusBundle: () -> Unit,
+    onExportTimeRequest: () -> Unit,
+    onImportTimeReply: () -> Unit,
     onExportReaderRequest: () -> Unit,
     onImportReaderCertificate: () -> Unit,
 ) {
@@ -707,6 +715,12 @@ private fun SetupPanel(
             }
             OutlinedButton(onImportTrustList, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_trust_list")) {
                 Text(stringResource(R.string.setup_import_trust))
+            }
+            OutlinedButton(onExportTimeRequest, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.setup_export_time_request))
+            }
+            OutlinedButton(onImportTimeReply, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.setup_import_time_reply))
             }
             OutlinedButton(onImportStatusBundle, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_import_status_bundle")) {
                 Text(stringResource(R.string.setup_import_status))

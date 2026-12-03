@@ -162,6 +162,7 @@ public enum LiveWalletError: String, Error, Sendable, CaseIterable {
     case insufficientKeyAssurance = "LIVE_INSUFFICIENT_KEY_ASSURANCE"
     case missingMobileNonceEndpoint = "LIVE_MISSING_MOBILE_NONCE_ENDPOINT"
     case unexpectedResponse = "LIVE_UNEXPECTED_RESPONSE"
+    case predicateNotSatisfied = "LIVE_PREDICATE_NOT_SATISFIED"
 }
 
 public struct LiveMembershipProofs: Sendable {
@@ -187,6 +188,7 @@ public struct LiveMembershipProofs: Sendable {
 
 public protocol LiveMembershipAuthorizer: Sendable {
     func authorize(offer: Data, nonce: String, mode: MembershipMode, destination: URL) async throws -> LiveMembershipProofs
+    func bindDeferred(reference: String, authorizationReference: String) async throws
     /// Resolve the durable authorization reference to the original access token and a fresh DPoP proof.
     func authorizeDeferred(reference: String, authorizationReference: String, destination: URL) async throws -> (accessToken: String, dpop: String)
     func credentialSigningKey(issuer: FullIssuer, keyID: String) async throws -> WalletECPublicKey
@@ -194,6 +196,10 @@ public protocol LiveMembershipAuthorizer: Sendable {
     func hasInstalled(transactionID: String) async throws -> Bool
     /// Atomically commit the credentials and transaction receipt. Repeating a committed transaction succeeds.
     func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) async throws
+}
+
+public extension LiveMembershipAuthorizer {
+    func bindDeferred(reference: String, authorizationReference: String) async throws {}
 }
 
 public protocol LivePresentationAuthorizer: Sendable {
@@ -212,6 +218,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let membership: (any LiveMembershipAuthorizer)?
     private let lostUnitReplacement: PIDLostUnitReplacement?
     private let proofOfAge: (any LiveProofOfAgeTransport)?
+    private let poaTransport: (any WalletHTTPTransport)?
+    private let poaIssuerTrust: LivePoaIssuerTrust?
+    private let poaHardwareAttester: (any LiveHolderHardwareAttester)?
     private let storage: any DemoWalletStorage
     private let clock: @Sendable () -> Date
     private let enrollmentKeys: EnrollmentKeyStaging?
@@ -339,6 +348,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 pidStatusOrigin: String? = nil,
                 lostUnitReplacement: PIDLostUnitReplacement? = nil,
                 proofOfAge: (any LiveProofOfAgeTransport)? = nil,
+                poaTransport: (any WalletHTTPTransport)? = nil,
+                poaIssuerTrust: LivePoaIssuerTrust? = nil,
+                poaHardwareAttester: (any LiveHolderHardwareAttester)? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -347,6 +359,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.membership = membership
         self.lostUnitReplacement = lostUnitReplacement
         self.proofOfAge = proofOfAge
+        self.poaTransport = poaTransport
+        self.poaIssuerTrust = poaIssuerTrust
+        self.poaHardwareAttester = poaHardwareAttester
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
         self.activationStore = activationStore
@@ -828,8 +843,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                                                                           proofs.accessTokenExpiresAt))
             let pending = PendingMembership(reference: reference, issuer: issuer, mode: mode,
                                             holderKeys: holderKeys, catalogueReference: snapshot.checkpoint.digest, phase: .awaiting(poll))
-            try setPendingMembership(pending)
+            try await membership.bindDeferred(reference: reference, authorizationReference: authorization)
             try requireMembershipSession(epoch)
+            try setPendingMembership(pending)
             return pending.progress
         }
         let credentials = try parseCredentials(fields)
@@ -1321,18 +1337,53 @@ extension LiveWalletHTTPGateway {
                               eDeviceKeyBytes: engagement.eDeviceKeyBytes, mdocEngagement: engagement)
     }
 
+    public func deleteDocument(_ id: String) async throws {
+        guard !issuanceBusy, let keys = credentialKeys else { throw WalletIssue.invalidTransition }
+        issuanceBusy = true
+        defer { issuanceBusy = false }
+        let vault = LiveCredentialVault(storage: storage)
+        if id == "pid-batch" || id == "proof-of-age" {
+            guard let pidBatchPool else { throw WalletIssue.liveUnavailable }
+            if let issuanceID = pidBatchPool.latestActivatedPair?.issuanceID {
+                try await (credentialAuthorizer as? LiveWalletCredentialAuthorizer)?.retirePoaFamily(issuanceID: issuanceID)
+            }
+            try pidBatchPool.removeCredentials(docType: MdocIssuerSignedVerifier.ageDocType)
+            if id == "pid-batch" {
+                if let pending = try vault.load().pendingPIDPair {
+                    try await (credentialAuthorizer as? LiveWalletCredentialAuthorizer)?.retirePoaFamily(issuanceID: pending.issuanceID)
+                }
+                try pidBatchPool.removeCredentials(docType: MdocIssuerSignedVerifier.pidDocType)
+            }
+        }
+        if let configured = membership as? LiveFullMembershipAuthorizer,
+           try membershipState().installed[id] != nil || membershipState().pending?.reference == id {
+            try await configured.remove(transactionID: id)
+            var state = try membershipState()
+            state.installed.removeValue(forKey: id)
+            if state.pending?.reference == id { state.pending = nil }
+            try saveMembership(state)
+        }
+        try vault.remove(id: id, keys: keys)
+    }
+
     public func issueAge() async throws -> WalletDocument {
         guard !issuanceBusy else { throw WalletIssue.invalidTransition }
-        guard let proofOfAge, let credentialKeys, let pidBatchPool, let pair = pidBatchPool.latestActivatedPair
+        guard let credentialKeys, let pidBatchPool, let pair = pidBatchPool.latestActivatedPair
         else { throw WalletIssue.liveUnavailable }
         issuanceBusy = true
         defer { issuanceBusy = false }
         let authorizer = try await boundAuthorizer()
         guard let persisted = try await authorizer.replenishmentGrant(issuanceID: pair.issuanceID)
         else { throw LiveWalletError.authorizationRequired }
-        return try await issueLiveProofOfAge(proofOfAge, authorization: authorizer, keys: credentialKeys, pool: pidBatchPool,
+        guard let trust = poaIssuerTrust else { throw LiveWalletError.trustRequired }
+        guard let lane = proofOfAge ?? poaTransport.map({ transport in
+            HTTPProofOfAgeTransport(transport: transport) { run, nonce, holders in
+                try await self.attestProofOfAge(transport: transport, authorizer: authorizer, run: run, nonce: nonce, holders: holders)
+            }
+        }) else { throw WalletIssue.liveUnavailable }
+        return try await issueLiveProofOfAge(lane, authorization: authorizer, keys: credentialKeys, pool: pidBatchPool,
             grant: persisted, pidIssuer: domains.issuerIdentifier("pid"), attestationIssuer: domains.issuerIdentifier("attest"),
-            statusOrigin: pidStatusOrigin, roots: issuerTrustRoots, clock: clock)
+            statusOrigin: pidStatusOrigin, trust: trust, clock: clock)
     }
 
     /// Completes the initial PID pair using the issuer's two ordered single-credential requests.
@@ -1521,6 +1572,8 @@ extension LiveWalletHTTPGateway {
                                        keys: any LiveCredentialKeys, pool: PidBatchPool, vault: LiveCredentialVault) async throws -> Int {
         guard pending.runID == runID else { throw LiveWalletError.authorizationRequired }
         if pool.hasActivatedPair(pending.issuanceID) {
+            try pool.retryPendingKeyDeletions()
+            try await retirePredecessorFamily(pending)
             try vault.savePendingPIDPair(nil)
             return 1
         }
@@ -1583,8 +1636,15 @@ extension LiveWalletHTTPGateway {
             sdJwt: pending.sdJwt, sdJwtAlias: pending.sdJwtAlias)
         let admitted = try pool.addBatch([pending.mdoc], verifiedPair: pair,
                                         supersedePID: pending.lineage?.kind == .ordinaryReissuance)
+        try await retirePredecessorFamily(pending)
         try vault.savePendingPIDPair(nil)
         return admitted
+    }
+
+    private func retirePredecessorFamily(_ pending: PendingPIDPair) async throws {
+        guard let lineage = pending.lineage, lineage.kind == .ordinaryReissuance else { return }
+        guard lineage.predecessor != pending.issuanceID else { throw WalletIssue.invalidSignature }
+        try await (credentialAuthorizer as? LiveWalletCredentialAuthorizer)?.retirePoaFamily(issuanceID: lineage.predecessor)
     }
 
     public func hasPendingPIDActivation() throws -> Bool {
@@ -1687,8 +1747,8 @@ extension LiveWalletHTTPGateway {
         var documents = contents.credentials.map(\.document)
         let now = clock()
         if let pool = pidBatchPool, let pair = pool.latestActivatedPair {
-            let remaining = pool.availableCount(at: now)
-            if remaining > 0, let expires = pool.latestValidUntil {
+            let (remaining, latestExpiry) = pool.pidProjection(at: now)
+            if let expires = latestExpiry {
                 documents.insert(WalletDocument(
                     id: "pid-batch", kind: .pid, issuer: pair.issuer, issuedAt: pair.activatedAt,
                     expires: expires, formats: ["mso_mdoc", "dc+sd-jwt"],
@@ -1902,6 +1962,49 @@ extension LiveWalletHTTPGateway: LiveCredentialAuthorizationChannel {
         let url = try serviceURL(.membershipAuthorization, path: path, allowQuery: true)
         return try await exchange(.membershipAuthorization, url: url, body: form, requestType: "application/x-www-form-urlencoded",
                                   headers: headers, statuses: [200, 201])
+    }
+
+    private func attestProofOfAge(transport: any WalletHTTPTransport, authorizer: LiveWalletCredentialAuthorizer,
+                                  run: String, nonce: String, holders: [LiveHolderKey]) async throws -> (LiveClientAttestation, String) {
+        guard let unit = try activationState().unit, let sessionKeys, holders.count == 30,
+              let poaHardwareAttester, poaHardwareAttester.isSupported else { throw LiveWalletError.insufficientKeyAssurance }
+        let epoch = sessionRevision
+        let handle = try sessionKeys.openUnitKey(id: unit.keyReference, expectedDigest: unit.keyDigest)
+        let publicKey = try WalletECDSA.publicKey(fromSPKI: sessionKeys.publicKey(for: handle))
+        let key = LiveUnitPopKey(unitHandle: unit.unitHandle, keyID: unit.keyReference, publicKey: publicKey)
+        let session = try await sessionForUnit(unit, epoch: epoch)
+        let process = LiveWalletCredentialAuthorizer.random(16)
+        let sessionHash = WalletEncoding.base64URL(try WalletCrypto.sha256(Data(session.sessionToken.utf8)))
+        let context = LiveHolderAttestationContext(unitHandle: unit.unitHandle, processID: process, sessionHash: sessionHash)
+        let evidence = try await poaHardwareAttester.attest(holders: holders, runID: run, nonce: nonce, context: context)
+        guard evidence.count == holders.count else { throw LiveWalletError.insufficientKeyAssurance }
+        try requireSessionRevision(epoch)
+        let destination = try serviceURL(.walletProvider, path: "/proof-of-age/v1/\(run)/wallet-attestations")
+        let body = try CanonicalJSON.encode([
+            "c_nonce": nonce, "credential_format": "PROOF_OF_AGE", "issuance_process_id": process,
+            "ordered_target_public_keys": holders.map { LiveCredentialWire.jwk($0.publicKey) },
+            "profile_id": "onboarding-synthetic-v1", "target_issuer": domains.issuerIdentifier("attest"),
+            "device_evidence": "", "device_evidence_signature": "",
+            "hardware_attestation": ["type": "apple_app_attest", "attestations": evidence.map {
+                ["key_id": $0.keyID, "attestation_object": $0.attestationObject.base64EncodedString()]
+            }],
+        ] as [String: Any])
+        let now = Int(clock().timeIntervalSince1970)
+        let input = try LiveWalletCredentialAuthorizer.signingInput(header: ["alg": "ES256", "typ": "bgow-wallet-unit-authorization+jwt"],
+            claims: ["ath": sessionHash, "body_sha256": WalletEncoding.sha256Hex(body), "htm": "POST",
+                     "htu": destination.absoluteString, "iat": now, "exp": now + 60, "jti": LiveWalletCredentialAuthorizer.random(16)])
+        let signature = try await signUnitPop(key: key, payload: Data(input.utf8))
+        let authorization = try LiveWalletCredentialAuthorizer.compactProof(input, signature: signature, publicKey: publicKey)
+        let result = try await cover(transport, destination: destination, inner: body, requestSize: 65_536, responseSize: 65_536,
+            requestType: "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            responseType: "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json",
+            headers: ["Wallet-Unit-Authorization": authorization])
+        try requireSessionRevision(epoch)
+        guard Set(result.keys) == ["issuance_process_id", "wia_compact_jwt", "ka_compact_jwt"],
+              result["issuance_process_id"] as? String == process,
+              let wia = result["wia_compact_jwt"] as? String, let ka = result["ka_compact_jwt"] as? String
+        else { throw LiveWalletError.unexpectedResponse }
+        return (try await authorizer.admitClientAttestation(key: key, compact: wia), ka)
     }
 
     public func walletInstanceAttestation() async throws -> (key: LiveUnitPopKey, response: Data) {

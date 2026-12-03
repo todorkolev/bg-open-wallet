@@ -69,7 +69,7 @@ androidComponents {
             sourcePath.set(trustAnchorsDir)
             packagePath.set("bg/openwallet/verifier/proximity")
             fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", VERIFIER_STATUS_BUNDLE,
-                "poa-verifier-trust.json", "poa-document-signer-crl.b64"))
+                "poa-verifier-trust.json", "poa-document-signer-crl.b64", "verifier-trusted-time.json"))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
         }
         variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)

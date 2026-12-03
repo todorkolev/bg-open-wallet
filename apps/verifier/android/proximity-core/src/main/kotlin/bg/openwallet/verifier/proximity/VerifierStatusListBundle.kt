@@ -235,7 +235,7 @@ class VerifierStatusListBundle private constructor(
 
     companion object {
         const val MAX_BYTES = 4 * 1024 * 1024
-        private const val MAX_SNAPSHOTS = 32
+        private const val MAX_SNAPSHOTS = 128
         private const val MAX_TOKEN_BYTES = 1024 * 1024
         private val compactJws = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
 
@@ -248,7 +248,7 @@ class VerifierStatusListBundle private constructor(
                 require(snapshots.size < MAX_SNAPSHOTS && line.length <= MAX_TOKEN_BYTES)
                 require(compactJws.matches(line)) { "Expected one compact JWS per line" }
                 val parts = line.split('.').map(decoder::decode)
-                val payload = CanonicalJson.parse(parts[1], "status list payload")
+                val payload = CanonicalJson.parseResponse(parts[1], "status list payload")
                     as? JsonObject ?: throw StatusListRejected("Expected a status list payload object")
                 val subject = (payload.values["sub"] as? JsonString)?.value
                     ?: throw StatusListRejected("Status list has no subject")

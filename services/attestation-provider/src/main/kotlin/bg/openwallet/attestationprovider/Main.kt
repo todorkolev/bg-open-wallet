@@ -50,10 +50,11 @@ internal fun attestationConfigurationFromEnvironment(
         .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
     val nonceSignerPrefix = "BGOW_ATTEST_NONCE_SIGNER"
     val nonceCallback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
-    val nonceTokens = if (nonceCallback != null || environment.keys.any { it.startsWith(nonceSignerPrefix) }) {
+    val callbackSecret = nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) }
+    val nonceTokens = if (environment.keys.any { it.startsWith(nonceSignerPrefix) }) {
         IssuerNonceTokens(
             keyPair(nonceSignerPrefix), nonceCallback,
-            nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
+            callbackSecret,
         )
     } else null
     val extendedEnabled = environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true ||
@@ -91,6 +92,10 @@ internal fun attestationConfigurationFromEnvironment(
             Path.of(value)
         },
         issuerNonceTokens = nonceTokens,
+        poaNonceCallback = nonceCallback?.let {
+            if (httpClient == null) IssuerNonceCallback(it, checkNotNull(callbackSecret))
+            else IssuerNonceCallback(it, checkNotNull(callbackSecret), httpClient)
+        },
         extendedMinimumKeyAssurance = configuredExtendedMinimumAssurance(environment),
         pidIssuer = pidIssuer,
         extendedAuthority = environment["BGOW_ATTEST_EXTENDED_AUTHORITY"]?.trim()?.let(::requireAuthority),

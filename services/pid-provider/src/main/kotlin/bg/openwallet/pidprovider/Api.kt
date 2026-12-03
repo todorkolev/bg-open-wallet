@@ -751,10 +751,10 @@ class PidController @Autowired constructor(
     private fun isPoaRefreshBody(body: ByteArray): Boolean =
         body.size == CanonicalPidProfile.poaRefreshRequestBytes ||
             body.toString(Charsets.US_ASCII).split('&').any { parameter ->
-                val key = parameter.substringBefore('=')
-                if (key != "scope") return@any false
+                val key = runCatching { URLDecoder.decode(parameter.substringBefore('='), Charsets.UTF_8) }.getOrNull()
                 val value = runCatching { URLDecoder.decode(parameter.substringAfter('=', ""), Charsets.UTF_8) }.getOrNull()
-                value?.split(' ')?.contains(CanonicalPidProfile.proofOfAgeScope) == true
+                (key == "grant_type" && value == "refresh_token") ||
+                    (key == "scope" && value?.split(' ')?.contains(CanonicalPidProfile.proofOfAgeScope) == true)
             }
 
     @Suppress("UNCHECKED_CAST")
@@ -811,13 +811,13 @@ class PidController @Autowired constructor(
     ): Mono<ResponseEntity<T>> {
         val remaining = service.poaReleaseDelay().minusNanos((System.nanoTime() - started).coerceAtLeast(0))
         val release = Mono.defer {
-            if (System.nanoTime() - started > Duration.ofMillis(CanonicalPidProfile.poaReleaseMaximumMillis).toNanos() ||
-                response.statusCode.is2xxSuccessful && !service.poaResponseReleaseOpen()
-            ) {
+            if (System.nanoTime() - started > Duration.ofMillis(CanonicalPidProfile.poaReleaseMaximumMillis).toNanos()) {
                 ServerHttpRequestDecorator.getNativeRequest<HttpServerRequest>(exchange.request)
                     .withConnection { it.dispose() }
                 Mono.empty()
-            } else if (deadline != null && !service.poaBindingStillValid(deadline)) {
+            } else if (response.statusCode.is2xxSuccessful &&
+                (!service.poaResponseReleaseOpen() || (deadline != null && !service.poaBindingStillValid(deadline)))
+            ) {
                 Mono.error(ProtocolFailure(FailureReason.EXPIRED))
             } else Mono.just(response)
         }

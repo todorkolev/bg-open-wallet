@@ -520,6 +520,7 @@ class ProximityTransportTest {
         val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
         val check = session.verifyProximityResponse(
             responsePayload = forged,
+            verificationTime = java.time.Instant.now(),
             sessionTranscript = transcript,
         )
         assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), check.outcome)

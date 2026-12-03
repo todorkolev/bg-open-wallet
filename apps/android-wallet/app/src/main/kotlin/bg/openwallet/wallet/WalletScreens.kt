@@ -661,7 +661,7 @@ internal fun IssueScreen(
         credentials = wallet.credentials,
         kind = CredentialKind.PID,
         live = live,
-        pidAvailableCount = session.pidBatchPool.availableCountAt(),
+        pidAvailableCount = session.pidBatchPool.availableCountAt(docType = bg.openwallet.androidwallet.MdocIssuerSignedVerifier.PID_DOC_TYPE),
         nowEpochSeconds = nowEpochSeconds,
     )
     val canIssueMdl = canIssueCredential(

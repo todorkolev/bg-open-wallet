@@ -44,7 +44,7 @@ object ProductionTrustRuntime {
         val context = bootstrap.context
         require(configured("RUN_ID") == context.runId && clock.instant() >= context.teardown)
         val (projectionStore, projection) = archive(configured("PROJECTION_CHAIN_PATH"), profile.projection, context)
-        val (timeStore, time) = archive(configured("TIME_CHAIN_PATH"), profile.trustedTime, context)
+        val (timeStore, time) = archive(configured("TIME_CHAIN_PATH"), profile.trustedTime, context, allowPreparedFinal = true)
         val history = JSON.readTree(bootstrap.keyHistory.bytes()) as ArrayNode
         val initialSigner = signer(profile.projection.logicalKeyId, bootstrap.initialProjectionSignerKeyVersionId, history, verifier)
         val timeRow = history.filterIsInstance<ObjectNode>().single {
@@ -87,12 +87,19 @@ object ProductionTrustRuntime {
         }
     }
 
-    private fun archive(path: String, contract: ArtifactContract, context: RunContext): Pair<ChainPersistence, PersistedChain> {
+    private fun archive(path: String, contract: ArtifactContract, context: RunContext,
+        allowPreparedFinal: Boolean = false): Pair<ChainPersistence, PersistedChain> {
         val expected = ProjectionNamespace(contract.artifactId, context.profileId, context.runId)
         val file = Path.of(path)
         require(file.isAbsolute)
-        val state = readArchive(file, expected) ?: invalidArchive()
-        if (!state.finalized || state.objects.isEmpty()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val archive = readArchive(file, expected) ?: invalidArchive()
+        if (archive.objects.isEmpty()) invalidArchive()
+        val state = if (archive.finalized) archive else {
+            if (!allowPreparedFinal) invalidArchive()
+            val prepared = readChainSidecar(file.resolveSibling("${file.fileName}.prepared-final"), expected, "compact")
+                ?: invalidArchive()
+            PersistedChain(archive.objects + decodeArchiveObject(prepared.toByteArray(Charsets.US_ASCII)), finalized = true)
+        }
         val snapshot = object : ChainPersistence {
             override fun load(namespace: ProjectionNamespace): PersistedChain {
                 require(namespace == expected)
@@ -119,6 +126,8 @@ object ProductionTrustRuntime {
 
 class FileChainPersistence(private val path: Path) : ChainPersistence {
     private val lockPath = path.resolveSibling("${path.fileName}.lock")
+    private val shutdownPath = path.resolveSibling("${path.fileName}.shutdown")
+    private val preparedFinalPath = path.resolveSibling("${path.fileName}.prepared-final")
     private val pendingPath = path.resolveSibling("${path.fileName}.pending")
 
     init {
@@ -153,6 +162,42 @@ class FileChainPersistence(private val path: Path) : ChainPersistence {
         if (readPending(namespace) == link) {
             Files.delete(pendingPath)
             syncDirectory(path.parent)
+        }
+    }
+
+    override fun earlyShutdownAt(namespace: ProjectionNamespace): java.time.Instant? = locked {
+        readChainSidecar(shutdownPath, namespace, "sealed_at")?.let(java.time.Instant::parse)
+    }
+
+    override fun recordEarlyShutdown(namespace: ProjectionNamespace, at: java.time.Instant): Unit = locked {
+        val existing = readChainSidecar(shutdownPath, namespace, "sealed_at")
+        if (existing != null && existing != at.toString()) throw TrustRefusal(RefusalCode.FINALIZED)
+        if (existing == null) writeSidecar(shutdownPath, namespace, "sealed_at", at.toString())
+    }
+
+    override fun preparedFinal(namespace: ProjectionNamespace): ExactBytes? = locked {
+        readChainSidecar(preparedFinalPath, namespace, "compact")?.let {
+            decodeArchiveObject(it.toByteArray(Charsets.US_ASCII))
+        }
+    }
+
+    override fun storePreparedFinal(namespace: ProjectionNamespace, expectedPriorDigest: String,
+        compact: ExactBytes): Boolean = locked {
+        var head: ExactBytes? = null
+        if (scanArchive(path, namespace) { head = it } != false ||
+            head?.bytes()?.let(::sha256Hex) != expectedPriorDigest) return@locked false
+        val bytes = compact.bytes()
+        require(bytes.size in 1..ARCHIVE_OBJECT_MAX_BYTES)
+        val encoded = Base64.getEncoder().encodeToString(bytes)
+        val existing = readChainSidecar(preparedFinalPath, namespace, "compact")
+        if (existing != null) return@locked existing == encoded
+        writeSidecar(preparedFinalPath, namespace, "compact", encoded)
+        true
+    }
+
+    private fun writeSidecar(sidecar: Path, namespace: ProjectionNamespace, field: String, value: String) {
+        atomicReplace(sidecar) {
+            it.write(Jcs.encode(JSON.createObjectNode().set("namespace", archiveNamespace(namespace)).put(field, value)))
         }
     }
 
@@ -226,6 +271,18 @@ class FileChainPersistence(private val path: Path) : ChainPersistence {
         private val locks = ConcurrentHashMap<Path, ReentrantLock>()
     }
 }
+
+private fun readChainSidecar(sidecar: Path, namespace: ProjectionNamespace, field: String): String? {
+    if (!Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) return null
+    require(Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS))
+    val limit = MAX_BASE64_ARCHIVE_OBJECT_BYTES + 1024
+    val raw = Files.newInputStream(sidecar, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
+    if (raw.size > limit || !raw.contentEquals(Jcs.encodeRaw(raw))) invalidArchive()
+    val obj = parseExactObject(raw, setOf("namespace", field))
+    if (obj["namespace"] != archiveNamespace(namespace)) invalidArchive()
+    return obj.text(field)
+}
+
 
 private const val ARCHIVE_OBJECT_MAX_BYTES = 262_144
 private const val MAX_BASE64_ARCHIVE_OBJECT_BYTES = (ARCHIVE_OBJECT_MAX_BYTES + 2) / 3 * 4

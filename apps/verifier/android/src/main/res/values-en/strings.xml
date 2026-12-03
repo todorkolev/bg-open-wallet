@@ -86,4 +86,9 @@
     <string name="setup_import_status">Import signed status lists</string>
     <string name="setup_status_imported">Signed status lists imported</string>
     <string name="setup_status_rejected">Status lists are invalid, untrusted or expired</string>
+    <string name="setup_export_time_request">Export trusted time request</string>
+    <string name="setup_import_time_reply">Import signed time reply</string>
+    <string name="setup_time_request_exported">Time request exported</string>
+    <string name="setup_time_imported">Trusted time updated</string>
+    <string name="setup_time_rejected">Trusted time could not be established</string>
 </resources>

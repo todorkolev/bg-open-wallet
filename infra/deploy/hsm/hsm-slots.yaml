@@ -110,8 +110,9 @@ slots:
   - slot_index: 3
     partition_label: bgow-prod-trust-lote-signer
     hsm_cluster: main
+    custody: offline
     cloudhsm_crypto_users:
-      - bgow-cu-trust-publication
+      - bgow-cu-trust-publisher
     logical_key_id: trust-lote-signer-key
     key_label: bgow-trust-lote-ec-p384-v1
     purpose: "Trusted List and List of Trusted Entities (ETSI TS 119 612 / TS 119 602) publication signer"
@@ -122,8 +123,7 @@ slots:
     quorum_policy:
       security_officer: "3-of-5"
       crypto_officer: "3-of-5"
-    authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-trust-publication"
+    authorized_spiffe_ids: []
 
   - slot_index: 4
     partition_label: bgow-prod-rp-access-ca

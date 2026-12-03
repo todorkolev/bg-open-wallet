@@ -81,7 +81,9 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
     @Synchronized
     fun sweep(destroy: (String) -> Unit) = update { rows ->
         rows.entries.removeIf { (alias, row) ->
-            if (row.containsKey("refresh_token")) {
+            if (alias.startsWith("poa:") || alias.startsWith("outcome:")) {
+                false
+            } else if (row.containsKey("refresh_token")) {
                 row["ordinary_alias"]?.let(destroy)
                 false
             } else {
@@ -113,6 +115,20 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
             ?.let { (alias, row) -> PidReplenishmentGrant(runId, issuanceId, row.getValue("refresh_token"), alias) }
 
     @Synchronized
+    fun poaFlow(issuanceId: String): Map<String, String> = load()["poa:$issuanceId"].orEmpty()
+
+    @Synchronized
+    fun savePoaFlow(grant: PidReplenishmentGrant, flow: Map<String, String>, rotatedToken: String?) = update { rows ->
+        val family = rows[grant.keyAlias] ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        check(family["run_id"] == grant.runId && family["issuance_id"] == grant.issuanceTransactionId)
+        if (rotatedToken != null) {
+            check(family["refresh_token"] == grant.refreshToken)
+            rows[grant.keyAlias] = family + ("refresh_token" to rotatedToken)
+        }
+        rows["poa:${grant.issuanceTransactionId}"] = flow
+    }
+
+    @Synchronized
     fun rotate(prior: PidReplenishmentGrant, refreshToken: String) = update { rows ->
         val row = checkNotNull(rows[prior.keyAlias])
         check(row["run_id"] == prior.runId && row["issuance_id"] == prior.issuanceTransactionId &&
@@ -121,8 +137,45 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
     }
 
     @Synchronized
+    fun retire(runId: String, issuanceId: String, outcome: String?, destroy: (String) -> Unit) {
+        update { rows ->
+            val entry = rows.entries.singleOrNull { (_, row) -> row["run_id"] == runId && row["issuance_id"] == issuanceId }
+                ?: return@update
+            val epoch = rows.remove("poa:$issuanceId")
+            val aliases = listOf(entry.key) + epoch?.get("aliases").orEmpty().split(',').filter(String::isNotEmpty)
+            rows.remove(entry.key)
+            rows["outcome:$issuanceId"] = buildMap {
+                put("deletions", aliases.joinToString(","))
+                outcome?.let { put("outcome", it) }
+            }
+        }
+        finishRetirements(destroy)
+    }
+
+    @Synchronized
+    fun finishRetirements(destroy: (String) -> Unit) {
+        if (load().none { (key, row) -> key.startsWith("outcome:") && "deletions" in row }) return
+        update { rows ->
+            for ((key, row) in rows.toMap()) {
+                if (!key.startsWith("outcome:")) continue
+                row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
+                val outcome = row["outcome"]
+                if (outcome != null) rows[key] = mapOf("outcome" to outcome) else rows.remove(key)
+            }
+        }
+    }
+
+    @Synchronized
     fun clear(destroy: (String) -> Unit) = update { rows ->
         for ((alias, row) in rows) {
+            if (alias.startsWith("poa:")) {
+                row["aliases"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
+                continue
+            }
+            if (alias.startsWith("outcome:")) {
+                row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
+                continue
+            }
             destroy(alias)
             row["replenishment_alias"]?.let(destroy)
             row["ordinary_alias"]?.let(destroy)
@@ -240,6 +293,11 @@ internal class LiveWalletCredentialAuthorization(
         return LiveMembershipHeaders(token.accessToken, dpopProof("POST", destination, token.accessToken, token.pidKeys?.ordinaryAlias ?: DPOP_ALIAS))
     }
 
+    fun deferredMembershipHeaders(accessToken: String, alias: String, destination: URI): LiveMembershipHeaders {
+        if (keys.publicKey(alias) == null) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        return LiveMembershipHeaders(accessToken, dpopProof("POST", destination, accessToken, alias))
+    }
+
     override suspend fun clientAttestation(scope: String): String = attestationFor(scope).jwt
 
     override suspend fun clientAttestationPop(scope: String, audience: String): String = pop(attestationFor(scope), audience)
@@ -290,6 +348,7 @@ internal class LiveWalletCredentialAuthorization(
     ): URI {
         synchronized(pending) {
             if (!recoveredPendingKeys) {
+                pidOAuth.finishRetirements(keys::destroy)
                 pidOAuth.sweep(keys::destroy)
                 recoveredPendingKeys = true
             }
@@ -480,8 +539,10 @@ internal class LiveWalletCredentialAuthorization(
 
     fun isAuthorized(scope: String): Boolean = tokens.load(scope)?.let { clock.instant().isBefore(it.expiresAt) } == true
 
-    fun replenishmentGrant(runId: String, issuanceId: String): PidReplenishmentGrant? =
-        pidOAuth.grant(runId, issuanceId)?.takeIf { keys.publicKey(it.keyAlias) != null }
+    fun replenishmentGrant(runId: String, issuanceId: String): PidReplenishmentGrant? {
+        pidOAuth.finishRetirements(keys::destroy)
+        return pidOAuth.grant(runId, issuanceId)?.takeIf { keys.publicKey(it.keyAlias) != null }
+    }
 
     fun signOut() {
         tokens.load(LiveCredentialWire.PID_MDOC_CONFIGURATION)?.pidKeys?.let { keys.destroy(it.ordinaryAlias) }
@@ -499,7 +560,11 @@ internal class LiveWalletCredentialAuthorization(
 
     private suspend fun fetchAttestation(): LiveClientAttestation {
         val (key, body) = requireChannel().walletInstanceAttestation()
-        val jwt = (body["wallet_instance_attestation"] as? String)?.takeIf(::isCompactJws)
+        return admitClientAttestation(key, body["wallet_instance_attestation"])
+    }
+
+    fun admitClientAttestation(key: LiveUnitPopKey, compact: Any?): LiveClientAttestation {
+        val jwt = (compact as? String)?.takeIf(::isCompactJws)
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val claims = try {
             WalletWireJson.decodeResponseObject(Base64.getUrlDecoder().decode(jwt.split('.')[1]))
@@ -527,6 +592,19 @@ internal class LiveWalletCredentialAuthorization(
     fun poaHeaders(grant: PidReplenishmentGrant, accessToken: String, destination: URI): Map<String, String> =
         mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpopProof("POST", destination, accessToken, grant.keyAlias))
 
+    fun poaFlow(grant: PidReplenishmentGrant) = pidOAuth.poaFlow(grant.issuanceTransactionId)
+
+    fun savePoaFlow(grant: PidReplenishmentGrant, flow: Map<String, String>, rotatedToken: String? = null) {
+        if (rotatedToken != null) {
+            LiveCredentialWire.canonicalBase64url(rotatedToken, 32)
+            requireRefusal(rotatedToken != grant.refreshToken)
+        }
+        pidOAuth.savePoaFlow(grant, flow, rotatedToken)
+    }
+
+    fun retirePoaFamily(runId: String, issuanceId: String, outcome: String? = null) =
+        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy)
+
     fun rotatePoaRefreshToken(grant: PidReplenishmentGrant, token: String) {
         LiveCredentialWire.canonicalBase64url(token, 32)
         requireRefusal(token != grant.refreshToken)
@@ -549,7 +627,7 @@ internal class LiveWalletCredentialAuthorization(
         }
     }
 
-    private inline fun sign(header: Map<String, Any>, claims: Map<String, Any>, signDer: (ByteArray) -> ByteArray): String {
+    internal inline fun sign(header: Map<String, Any>, claims: Map<String, Any>, signDer: (ByteArray) -> ByteArray): String {
         val input = b64url(json(header)) + "." + b64url(json(claims))
         val signature = try {
             LiveCredentialProofs.derToP1363(signDer(input.toByteArray(Charsets.US_ASCII)))
@@ -716,7 +794,7 @@ internal object LiveCredentialWiring {
         return LiveFullMembershipAuthorization(authorization, keys, server, storageFor(id), roots, openBrowser = { url ->
             application.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
                 .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        })
+        }, runId = settings.runId, statusOrigin = settings.pidStatusOrigin)
     }
 
     /**

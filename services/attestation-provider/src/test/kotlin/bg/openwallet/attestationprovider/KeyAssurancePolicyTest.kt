@@ -340,29 +340,6 @@ private class PolicyTestFixture(
         )
         counter++
         val wiaDigest = sha256Hex("policy-test-wia-$counter".toByteArray(StandardCharsets.US_ASCII))
-        val grant = Jose.sign(
-            JSON.createObjectNode()
-                .put("alg", "ES256")
-                .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
-                .put("typ", CanonicalAttestationProfile.grantType),
-            JSON.createObjectNode()
-                .put("aud", "SVC-ATTEST")
-                .put("derivation_reference", randomB64(16, rng))
-                .put("domain", CanonicalAttestationProfile.grantDomain)
-                .put("exp", now.plusSeconds(300).epochSecond)
-                .put("iat", now.epochSecond)
-                .put("iss", CanonicalAttestationProfile.pidIssuer)
-                .put("issuance_request_id", randomB64(16, rng))
-                .put("jti", randomB64(16, rng))
-                .put("ka_sha256", sha256Hex(ka.toByteArray(StandardCharsets.US_ASCII)))
-                .put("ordered_target_key_set_sha256", policyTargetKeySetDigest(attestedKeys))
-                .put("predicate", "age_over_18")
-                .put("profile_id", CanonicalAttestationProfile.profileId)
-                .put("run_id", runId)
-                .put("value", true)
-                .put("wia_sha256", wiaDigest),
-            grantKey,
-        )
         val dpopKey = policyEcKey()
         val accessToken = Jose.sign(
             JSON.createObjectNode()
@@ -381,6 +358,30 @@ private class PolicyTestFixture(
                 .put("run_id", runId)
                 .put("scope", CanonicalAttestationProfile.accessTokenScope),
             accessTokenKey,
+        )
+        val reference = randomB64(16, rng)
+        val grant = Jose.sign(
+            JSON.createObjectNode()
+                .put("alg", "ES256")
+                .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
+                .put("typ", CanonicalAttestationProfile.grantType),
+            JSON.createObjectNode()
+                .put("aud", "SVC-ATTEST")
+                .put("derivation_reference", reference)
+                .put("domain", CanonicalAttestationProfile.grantDomain)
+                .put("exp", now.plusSeconds(300).epochSecond)
+                .put("iat", now.epochSecond)
+                .put("iss", CanonicalAttestationProfile.pidIssuer)
+                .put("issuance_request_id", randomB64(16, rng))
+                .put("jti", poaGrantTokenBinding(accessToken, reference))
+                .put("ka_sha256", sha256Hex(ka.toByteArray(StandardCharsets.US_ASCII)))
+                .put("ordered_target_key_set_sha256", policyTargetKeySetDigest(attestedKeys))
+                .put("predicate", "age_over_18")
+                .put("profile_id", CanonicalAttestationProfile.profileId)
+                .put("run_id", runId)
+                .put("value", true)
+                .put("wia_sha256", wiaDigest),
+            grantKey,
         )
         val dpop = Jose.sign(
             JSON.createObjectNode()

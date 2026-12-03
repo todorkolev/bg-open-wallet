@@ -43,6 +43,8 @@ fun main(args: Array<String>) {
         "obligation-map-completeness" to ::obligationMapCompleteness,
         "etsi-lote-trust-framework" to ::runEtsiLoteTrustFrameworkTests,
         "etsi-ts119612-xml-lotl" to ::runEtsiTs119612XmlLotlTests,
+        "rotation-signer-phases-in-paged-recovery" to ::rotationSignerPhasesInPagedRecovery,
+        "durable-shutdown-and-prestaged-genesis" to ::durableShutdownAndPrestagedGenesis,
         "trust-crash-recovery" to ::trustBrokerCommitCrashRecovery,
         "trust-large-archive" to ::trustLargeArchive,
         "trust-hardening-round1" to ::runTrustHardeningRound1Tests,
@@ -264,22 +266,43 @@ private fun bootstrapRotationFinalization() {
     check(runCatching { missed.projections.rotateIfDue() }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
     check(missed.projections.failedRotationRecorded())
 
+    env.clock.now = TEARDOWN.minusSeconds(60)
+    check(env.anchors.heartbeatIfDue())
+    val priorTime = env.anchors.current()
     env.clock.now = TEARDOWN
-    val finalAnchor = env.anchors.finalizeAtTeardown()
-    val rows = listOf(
-        FinalStatusListDigest("KA_KEY_STORAGE_STATUS", "https://status.bg-open-wallet.test/ka/v1/$RUN_ID/list-2", "2".repeat(64)),
-        FinalStatusListDigest("WIA_CLIENT_STATUS", "https://status.bg-open-wallet.test/wia/v1/$RUN_ID/list-1", "1".repeat(64)),
-    )
+    val finalAnchor = env.anchors.prepareFinalAtTeardown()
+    val rows = env.finalStatus.rows
+    val snapshotDigest = env.finalStatus.snapshotDigest
     val anchorDigest = sha256Hex(finalAnchor.compact.bytes())
-    for (malformed in listOf(rows.reversed(), listOf(rows[0], rows[0]), listOf(rows[0].copy(listUri = rows[1].listUri)))) {
-        check(runCatching { env.projections.finalizeAtTeardown(malformed, "3".repeat(64), anchorDigest) }
+    check(env.anchors.current() == priorTime)
+    check(runCatching { env.anchors.chainPage(finalAnchor.sequence, finalAnchor.sequence) }
+        .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    for (malformed in listOf(rows.reversed(), listOf(rows[0], rows[0]), listOf(rows[0].copy(listUri = rows.last().listUri)))) {
+        check(runCatching { env.projections.finalizeAtTeardown(malformed, snapshotDigest, anchorDigest) }
             .exceptionOrNull() is IllegalArgumentException)
     }
-    val final = env.projections.finalizeAtTeardown(rows, "3".repeat(64), anchorDigest)
+    fun finalRejected(candidate: List<FinalStatusListDigest> = rows, snapshot: String = snapshotDigest, anchor: String = anchorDigest) {
+        check(runCatching { env.projections.finalizeAtTeardown(candidate, snapshot, anchor) }
+            .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+        check(env.anchors.current() == priorTime)
+    }
+    finalRejected(rows.dropLast(1))
+    finalRejected(anchor = "1".repeat(64))
+    env.finalStatus.snapshotAvailable = false
+    finalRejected()
+    env.finalStatus.snapshotAvailable = true
+    env.finalStatus.unavailableUri = rows.first().listUri
+    finalRejected()
+    env.finalStatus.unavailableUri = null
+    val final = env.projections.finalizeAtTeardown(rows, snapshotDigest, anchorDigest)
     check(final.issuedAt == TEARDOWN && final.expiresAt == TEARDOWN.plus(Duration.ofHours(744)))
+    check(env.anchors.current() == finalAnchor)
     val finalBinding = decision(final)["final_teardown_publication"] as ObjectNode
-    val expectedBinding = """{"final_pid_status_snapshot_digest":"${"3".repeat(64)}","final_status_list_digests":[{"compact_jwt_sha256":"${"2".repeat(64)}","list_uri":"${rows[0].listUri}","status_type":"KA_KEY_STORAGE_STATUS"},{"compact_jwt_sha256":"${"1".repeat(64)}","list_uri":"${rows[1].listUri}","status_type":"WIA_CLIENT_STATUS"}],"final_trusted_time_anchor_digest":"$anchorDigest","teardown_at":"$TEARDOWN"}"""
-    check(Jcs.encode(finalBinding).contentEquals(expectedBinding.toByteArray(Charsets.UTF_8)))
+    check(finalBinding.text("final_pid_status_snapshot_digest") == snapshotDigest &&
+        finalBinding.text("final_trusted_time_anchor_digest") == anchorDigest &&
+        finalBinding.text("teardown_at") == TEARDOWN.toString())
+    check(finalBinding["final_status_list_digests"].toList().map { it["compact_jwt_sha256"].asString() } ==
+        rows.map(FinalStatusListDigest::compactJwtSha256))
     check(runCatching { env.projections.heartbeatIfDue(); env.projections.publishDecisionChange(TEARDOWN.plusSeconds(1), decision(final)) }
         .exceptionOrNull().isRefusal(RefusalCode.FINALIZED))
 
@@ -360,9 +383,10 @@ private fun challengeBoundTrustedTime() {
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_RTT))
     }
     fresh().also { (candidate, c, p) ->
+        val captured = candidate.anchors.current()
         candidate.clock.now = candidate.clock.now.minus(Duration.ofMinutes(6))
         val client = timeConsumer(candidate)
-        check(runCatching { client.verifyAndSeed(p.bytes(), c, candidate.anchors.current(), 0, 1, 1, "boot") }
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, captured, 0, 1, 1, "boot") }
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_SKEW))
     }
     fresh().also { (candidate, c, p) ->
@@ -408,6 +432,7 @@ private fun challengeBoundTrustedTime() {
     }
     run {
         val staleChallenge = B64.encodeToString(ByteArray(32) { 13 })
+        env.clock.now = env.clock.now.plus(Duration.ofHours(24))
         val staleHead = signedTimeHead(env, 1L, seed.anchorDigest,
             env.clock.now.minus(Duration.ofHours(24)), env.clock.now)
         val staleProof = refreshProof(env, env.timeSigner, staleChallenge, staleHead, env.clock.now)
@@ -539,6 +564,12 @@ private fun refreshTrustedTimeSignedHeadExpiry() {
     check(env.anchors.heartbeatIfDue())
     val head = env.anchors.current()
     check(head.sequence == 1L)
+    val malformed = signedTimeHead(env, 1, sha256Hex(genesis.compact.bytes()), head.issuedAt,
+        head.issuedAt.plus(Duration.ofHours(23)))
+    val malformedChallenge = B64.encodeToString(ByteArray(32) { 85 })
+    val malformedProof = refreshProof(env, env.timeSigner, malformedChallenge, malformed, env.clock.now)
+    check(runCatching { direct.verifyAndSeed(malformedProof.bytes(), malformedChallenge, malformed, 2, 3, 3, "boot") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK))
     val page = Jcs.encode(env.anchors.chainPage(0, head.sequence))
     val signedTime = head.expiresAt.minusSeconds(20)
     env.clock.now = signedTime
@@ -660,9 +691,8 @@ private fun sealedHttpPublication() {
     check(env.projections.rotateIfDue() != null)
     env.clock.now = TEARDOWN
     val anchor = env.anchors.finalizeAtTeardown()
-    val final = env.projections.finalizeAtTeardown(
-        listOf(FinalStatusListDigest("WIA_CLIENT_STATUS", "https://status.bg-open-wallet.test/wia/v1/$RUN_ID/list-1", "1".repeat(64))),
-        "2".repeat(64), sha256Hex(anchor.compact.bytes()))
+    val final = env.projections.finalizeAtTeardown(env.finalStatus.rows, env.finalStatus.snapshotDigest,
+        sha256Hex(anchor.compact.bytes()))
     val directory = Files.createTempDirectory("bgow-trust-archive-")
     try {
         val bootstrapPath = directory.resolve("bootstrap.jws")
@@ -676,7 +706,11 @@ private fun sealedHttpPublication() {
             Triple(timePath, env.profile.trustedTime, env.timePersistence)).forEach { (path, artifact, store) ->
             val namespace = ProjectionNamespace(artifact.artifactId, env.context.profileId, RUN_ID)
             val state = requireNotNull(store.load(namespace))
-            check(FileChainPersistence(path).compareAndSwap(namespace, null, null, state))
+            val fileStore = FileChainPersistence(path)
+            check(fileStore.compareAndSwap(namespace, null, null, state))
+            if (artifact == env.profile.trustedTime) {
+                check(fileStore.storePreparedFinal(namespace, sha256Hex(state.objects.last().bytes()), anchor.compact))
+            }
         }
         val config = mapOf(
             "BGOW_TRUST_RUN_ID" to RUN_ID, "BGOW_TRUST_BOOTSTRAP_PATH" to bootstrapPath.toString(),
@@ -1116,6 +1150,81 @@ private fun signedTimeHead(
 
 private fun Throwable?.isRefusal(code: RefusalCode): Boolean = this is TrustRefusal && this.code == code
 
+private fun rotationSignerPhasesInPagedRecovery() {
+    val env = TestEnvironment.create()
+    val genesis = env.projections.current()
+    val genesisDigest = sha256Hex(genesis.compact.bytes())
+    val cutover = RUN_START.plus(Duration.ofHours(env.profile.rotationHours))
+    env.clock.now = cutover
+    val rotated = requireNotNull(env.projections.rotateIfDue())
+    fun recover(input: ExactBytes): Result<ProjectionHead> {
+        val digest = sha256Hex(input.bytes())
+        val page = env.projections.chainPage(0, 1)
+        page.put("target_head_digest", digest)
+        (page["objects"] as ArrayNode).set(1, input.bytes().toString(Charsets.US_ASCII))
+        val recovery = ChainRecovery(env.profile, env.profile.projection, env.context,
+            listOf(env.currentTrustSigner, env.successorTrustSigner), genesisDigest, env.clock)
+        return runCatching { recovery.accept(listOf(Jcs.encode(page)), 1, digest) }
+    }
+    fun signed(signer: TestSigner, decision: ObjectNode, at: Instant): ExactBytes {
+        val payload = JSON.createObjectNode().put("profile_id", env.profile.profileId).put("run_id", RUN_ID)
+            .put("sequence", 1).put("issued_at", at.toString()).put("expires_at", at.plus(Duration.ofHours(24)).toString())
+            .put("previous_digest", genesisDigest).put("payload_digest", sha256Hex(Jcs.encode(decision))).set("payload", decision)
+        return signCompact(env.profile, signer, env.profile.projection.typ, payload)
+    }
+    check(recover(rotated.compact).getOrThrow() == rotated)
+    check(recover(signed(env.currentTrustSigner, decision(rotated), cutover)).exceptionOrNull()
+        .isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    check(recover(signed(env.successorTrustSigner, decision(genesis), cutover.minusSeconds(1))).exceptionOrNull()
+        .isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+}
+
+private fun durableShutdownAndPrestagedGenesis() {
+    val env = TestEnvironment.create(clock = MutableClock(RUN_START.plusMillis(700)))
+    val trustNs = ProjectionNamespace(env.profile.projection.artifactId, env.context.profileId, RUN_ID)
+    val timeNs = ProjectionNamespace(env.profile.trustedTime.artifactId, env.context.profileId, RUN_ID)
+    val dir = Files.createTempDirectory("bgow-shutdown-restart")
+    try {
+        val trustPath = dir.resolve("trust.json")
+        val timePath = dir.resolve("time.json")
+        val timeStore = FileChainPersistence(timePath)
+        val trustStore = FileChainPersistence(trustPath)
+        val genesisDigest = env.bootstrap.genesisDigests.getValue(env.profile.trustedTime.artifactId)
+        fun anchors(store: ChainPersistence = FileChainPersistence(timePath)) =
+            TrustedTimeAnchorService(env.profile, env.context, env.timeSigner, store, env.clock, genesisDigest)
+        fun projections() = TrustProjectionService(env.profile, env.bootstrap, env.currentTrustSigner,
+            env.successorTrustSigner, env.initialDecision, FileChainPersistence(trustPath), env.clock)
+        check(runCatching { anchors() }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+        val timeGenesis = requireNotNull(env.timePersistence.load(timeNs))
+        check(timeStore.compareAndSwap(timeNs, null, null, timeGenesis))
+        check(trustStore.compareAndSwap(trustNs, null, null, requireNotNull(env.projectionPersistence.load(trustNs))))
+        val changed = env.initialDecision.deepCopy()
+        val trustDomains = changed["trust_domains"] as ArrayNode
+        check(trustDomains.sumOf { it["leaf_records"].size() } == 11)
+        (trustDomains[0]["leaf_records"] as ArrayNode).removeAll()
+        check(runCatching { TrustProjectionService(env.profile, env.bootstrap, env.currentTrustSigner, env.successorTrustSigner,
+            changed, InMemoryChainPersistence(), env.clock) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+        val shutdown = RUN_START.plusSeconds(600)
+        env.clock.now = shutdown
+        projections().earlyOperationalShutdown(shutdown)
+        anchors().earlyOperationalShutdown(shutdown)
+        env.clock.now = RUN_START.plus(Duration.ofHours(24))
+        val resumedTrust = projections()
+        val resumedTime = anchors()
+        check(resumedTrust.earlyShutdownAt() == shutdown && resumedTrust.failedRotationRecorded())
+        check(resumedTime.earlyShutdownAt() == shutdown)
+        check(!resumedTrust.heartbeatIfDue() && !resumedTime.heartbeatIfDue())
+        check(runCatching { resumedTrust.rotateIfDue() }.exceptionOrNull().isRefusal(RefusalCode.FINALIZED))
+        check(runCatching { resumedTime.requirePrivateSigningAllowed() }.exceptionOrNull().isRefusal(RefusalCode.FINALIZED))
+
+        val staleValidity = signedTimeHead(env, 1, genesisDigest, RUN_START.plusSeconds(900),
+            RUN_START.plusSeconds(900).plus(Duration.ofHours(23)))
+        val malformed = InMemoryChainPersistence()
+        check(malformed.compareAndSwap(timeNs, null, null, PersistedChain(timeGenesis.objects + staleValidity.compact)))
+        check(runCatching { anchors(malformed) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    } finally { dir.toFile().deleteRecursively() }
+}
+
 private fun trustBrokerCommitCrashRecovery() {
     val env = TestEnvironment.create()
     val dir = Files.createTempDirectory("bgow-trust-journal")
@@ -1153,7 +1262,8 @@ private fun trustBrokerCommitCrashRecovery() {
         }
         fun publisher(persistence: ChainPersistence, signer: ProjectionSigner = broker,
             successor: ProjectionSigner = env.successorTrustSigner) =
-            TrustProjectionService(env.profile, env.bootstrap, signer, successor, env.initialDecision, persistence, env.clock)
+            TrustProjectionService(env.profile, env.bootstrap, signer, successor, env.initialDecision, persistence, env.clock,
+                env.finalStatus, TrustedTimeAnchorService(env.profile, env.context, env.timeSigner, env.timePersistence, env.clock))
 
         val beforeCrash = publisher(crashing)
         check(runCatching { beforeCrash.heartbeatIfDue() }.exceptionOrNull() is IllegalStateException)
@@ -1173,18 +1283,30 @@ private fun trustBrokerCommitCrashRecovery() {
         // A crash after archive commit but before journal cleanup is also safe.
         val nextAt = at.plusSeconds(1_800)
         env.clock.now = nextAt
+        var failCleanup = true
         val postCommitCrash = object : ChainPersistence by store {
             override fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink) {
-                throw IllegalStateException("simulated crash before journal cleanup")
+                if (failCleanup) throw IllegalStateException("simulated crash before journal cleanup")
+                store.clearPending(namespace, link)
             }
         }
         val freshSigner = object : ProjectionSigner by env.currentTrustSigner {}
-        check(runCatching { publisher(postCommitCrash, freshSigner).heartbeatIfDue() }.exceptionOrNull() is IllegalStateException)
+        val ongoing = publisher(postCommitCrash, freshSigner)
+        val changed = env.initialDecision.deepCopy()
+        val history = changed["key_history"] as ArrayNode
+        (history.single { it["logical_key_id"].asString() == env.profile.bootstrapLogicalKeyId } as ObjectNode)
+            .put("purpose", "UPDATED_BOOTSTRAP_HISTORY_PURPOSE")
+        val changedHead = ongoing.publishDecisionChange(nextAt, changed)
         check(store.pending(ns) != null)
+        failCleanup = false
+        env.clock.now = nextAt.plusSeconds(900)
+        check(ongoing.heartbeatIfDue())
+        check(ongoing.current().decisionPayload == changedHead.decisionPayload)
+        check(store.pending(ns) == null)
         val noSigning = object : ProjectionSigner by env.currentTrustSigner {
             override fun signP1363(signingInput: ByteArray): ByteArray = error("committed head was signed again")
         }
-        check(publisher(FileChainPersistence(path), noSigning).current().issuedAt == nextAt)
+        check(publisher(FileChainPersistence(path), noSigning).current().issuedAt == nextAt.plusSeconds(900))
         check(store.pending(ns) == null)
 
         val rotating = publisher(store, freshSigner)
@@ -1212,9 +1334,10 @@ private fun trustBrokerCommitCrashRecovery() {
                 return store.compareAndSwap(namespace, expectedPriorDigest, expected, next, beforeCommit)
             }
         }
-        val row = FinalStatusListDigest("WIA_CLIENT_STATUS", "https://status.bg-open-wallet.test/wia/v1/$RUN_ID/list-1", "1".repeat(64))
+        val anchor = env.anchors.prepareFinalAtTeardown()
+        val anchorDigest = sha256Hex(anchor.compact.bytes())
         val finalCandidate = publisher(timeCrossing, freshSigner, finalSigner)
-        check(runCatching { finalCandidate.finalizeAtTeardown(listOf(row), "2".repeat(64), "3".repeat(64)) }
+        check(runCatching { finalCandidate.finalizeAtTeardown(env.finalStatus.rows, env.finalStatus.snapshotDigest, anchorDigest) }
             .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
         check(finalInput != null && store.load(ns) == prior)
         check(runCatching { publisher(store, freshSigner, finalSigner) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))

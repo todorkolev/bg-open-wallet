@@ -35,8 +35,35 @@ internal object TrustProjectionJws {
         } catch (_: Exception) { false }
     }
 
+    fun nextFingerprint(compact: String, successorVersion: String): String {
+        val content = canonicalJwsSegment(compact.split('.')[1]).members.getValue("payload").objectValue()
+        val row = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+            .single { it.text("key_version_id") == successorVersion }
+        return nextFingerprint(row)
+    }
+
+    private fun nextFingerprint(row: JsonObject): String =
+        sha(CanonicalJson.bytes(JsonObject(LinkedHashMap(row.members).apply { remove("state") })))
+
+    private fun requirePreviousInterval(row: JsonObject, horizon: RunHorizon) {
+        require(row.members.getValue("activation_sequence").integerValue() == 1L &&
+            ChainWindow.timestamp(row.text("signing_not_before")) <= horizon.runStart &&
+            ChainWindow.timestamp(row.text("signing_not_after")) == horizon.runStart.plus(ChainWindow.validity))
+    }
+
+    private fun requireNextInterval(row: JsonObject, horizon: RunHorizon) {
+        val boundary = horizon.runStart.plus(ChainWindow.validity)
+        val validFrom = ChainWindow.timestamp(row.text("valid_from"))
+        val validUntil = ChainWindow.timestamp(row.text("valid_until"))
+        val signingUntil = ChainWindow.timestamp(row.text("signing_not_after"))
+        require(row.members.getValue("activation_sequence").integerValue() == 2L &&
+            ChainWindow.timestamp(row.text("signing_not_before")) == boundary && signingUntil > boundary &&
+            signingUntil <= validUntil && validFrom <= horizon.runStart && validUntil >= horizon.expiresAt)
+    }
+
     fun requireSuccessorInput(input: ByteArray, version: String, horizon: RunHorizon, bootstrapJws: String,
-        prior: ProjectionChainHead?, final: Boolean, successorVersion: String?, predecessorVersion: String?): ProjectionSuccessor? {
+        prior: ProjectionChainHead?, final: Boolean, successorVersion: String?, predecessorVersion: String?,
+        prepublishedNext: String?): ProjectionSuccessor? {
         require(input.size <= MAX_COMPACT_CHAIN_BYTES - 87)
         val envelope = publicationSigningInput(input, version, TYP)
         require(envelope.members.keys == envelopeFields &&
@@ -60,16 +87,27 @@ internal object TrustProjectionJws {
             content.text("bootstrap_digest") == sha(bootstrapJws.toByteArray(Charsets.US_ASCII)) &&
             envelope.text("payload_digest") == decisionDigest)
         val publication = content.members.getValue("final_teardown_publication")
-        val domains = content.members.getValue("trust_domains").arrayValue().values
-        val history = content.members.getValue("key_history").arrayValue().values
-        require(domains.size == 9 && domains.all { it is JsonObject } &&
-            history.isNotEmpty() && history.all { it is JsonObject })
-        if (predecessorVersion != null || successorVersion == version) {
-            require(successorVersion != null && predecessorVersion != null && version == successorVersion)
-            val signers = history.map(JsonValue::objectValue).filter { it.text("logical_key_id") == "trust-projection-signer" }
-            require(signers.size == 2 &&
-                signers.single { it.text("key_version_id") == successorVersion }.text("state") == "CURRENT" &&
-                signers.single { it.text("key_version_id") == predecessorVersion }.text("state") == "RETIRED_VALIDATION_ONLY")
+        val bootstrap = canonicalJwsSegment(bootstrapJws.split('.')[1])
+        validateDomains(bootstrap.members.getValue("trust_roots"), content.members.getValue("trust_domains"),
+            content.members.getValue("key_history"))
+        val history = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+        val signers = history.filter { it.text("logical_key_id") == "trust-projection-signer" }
+        val initialVersion = bootstrap.text("initial_trust_projection_signer_key_version_id")
+        val next = signers.single { it.text("key_version_id") == successorVersion }
+        val current = signers.single { it.text("key_version_id") == initialVersion }
+        require(signers.size == 2 && next.text("spki_sha256") == sha(
+            ReferenceProof.fromJwk(next.members.getValue("public_jwk").objectValue(), "ES256").encoded) &&
+            next.text("key_version_id") == "trust-projection-signer." +
+                encoder.encodeToString(java.util.HexFormat.of().parseHex(next.text("spki_sha256"))))
+        requirePreviousInterval(current, horizon)
+        requireNextInterval(next, horizon)
+        require(nextFingerprint(next) == prepublishedNext)
+        val nextState = next.text("state")
+        if (predecessorVersion == null) {
+            require(version == initialVersion && current.text("state") == "CURRENT" && nextState == "NEXT")
+        } else {
+            require(predecessorVersion == initialVersion && version == successorVersion &&
+                nextState == "CURRENT" && current.text("state") == "RETIRED_VALIDATION_ONLY")
         }
         if (final) {
             val binding = publication.objectValue()
@@ -83,7 +121,7 @@ internal object TrustProjectionJws {
                 require(row.members.keys == setOf("status_type", "list_uri", "compact_jwt_sha256"))
                 FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
             }
-            FinalStatusListDigest.requireOrdered(rows, horizon.runId)
+            FinalStatusListDigest.requireComplete(rows, horizon.runId)
             content.members["final_teardown_publication"] = JsonString("NONE")
             require(prior.decisionDigest == sha(CanonicalJson.bytes(content)))
         } else {
@@ -128,16 +166,8 @@ internal object TrustProjectionJws {
         require(content.text("bootstrap_digest") == sha(bootstrapJws.toByteArray(Charsets.US_ASCII)))
 
         val bootstrap = StrictJson.parse(RunBootstrapJws.verify(bootstrapJws, binding)).objectValue()
-        val roots = bootstrap.members.getValue("trust_roots").arrayValue().values.map(JsonValue::objectValue)
-        val domains = content.members.getValue("trust_domains").arrayValue().values.map(JsonValue::objectValue)
-        require(domains.size == 9 && roots.size == domains.size)
-        roots.zip(domains).forEach { (root, domain) ->
-            require(domain.members.keys == root.members.keys + "leaf_records" &&
-                domain.members.getValue("leaf_records") is JsonArray)
-            root.members.forEach { (name, value) ->
-                require(CanonicalJson.bytes(value).contentEquals(CanonicalJson.bytes(domain.members.getValue(name))))
-            }
-        }
+        validateDomains(bootstrap.members.getValue("trust_roots"), content.members.getValue("trust_domains"),
+            content.members.getValue("key_history"))
 
         val bootstrapHistory = bootstrap.members.getValue("key_history").arrayValue().values
             .map(JsonValue::objectValue).associateBy { it.text("key_version_id") }
@@ -169,13 +199,15 @@ internal object TrustProjectionJws {
                 }
                 logical == "trust-projection-signer" && version == currentVersion -> {
                     require(status == "CURRENT" && row.text("spki_sha256") == sha(currentSpki))
-                    require(CanonicalJson.bytes(row).contentEquals(
-                        CanonicalJson.bytes(bootstrapHistory.getValue(version))))
+                    requirePreviousInterval(row, horizon)
+                    val bootstrapRow = LinkedHashMap(bootstrapHistory.getValue(version).members)
+                    bootstrapRow["signing_not_after"] = row.members.getValue("signing_not_after")
+                    require(CanonicalJson.bytes(row).contentEquals(CanonicalJson.bytes(JsonObject(bootstrapRow))))
                     currentSeen = true
                 }
                 logical == "trust-projection-signer" && version == nextVersion -> {
-                    require(status == "NEXT" && row.text("spki_sha256") == sha(nextSpki) &&
-                        row.members.getValue("activation_sequence").integerValue() == 2L)
+                    require(status == "NEXT" && row.text("spki_sha256") == sha(nextSpki))
+                    requireNextInterval(row, horizon)
                     val point = (KeyFactory.getInstance("EC").generatePublic(
                         X509EncodedKeySpec(nextSpki)) as ECPublicKey).w
                     val jwk = row.members.getValue("public_jwk").objectValue()
@@ -196,6 +228,40 @@ internal object TrustProjectionJws {
         return sha(compact.toByteArray(Charsets.US_ASCII))
     }
 
+    fun validateDomains(bootstrapRoots: JsonValue, projectionDomains: JsonValue, keyHistory: JsonValue) {
+        val roots = bootstrapRoots.arrayValue().values.map(JsonValue::objectValue)
+        val domains = projectionDomains.arrayValue().values.map(JsonValue::objectValue)
+        require(roots.size == domains.size && domains.size == 9)
+        require(domains.map { it.text("trust_domain_id") } == trustLeaves.keys.sorted())
+        val history = keyHistory.arrayValue().values.map(JsonValue::objectValue).filter { it.text("state") == "CURRENT" }
+            .groupBy { it.text("logical_key_id") }
+        roots.zip(domains).forEach { (root, domain) ->
+            require(domain.members.keys == root.members.keys + "leaf_records")
+            root.members.forEach { (name, value) ->
+                require(CanonicalJson.bytes(value).contentEquals(CanonicalJson.bytes(domain.members.getValue(name))))
+            }
+            val templates = trustLeaves.getValue(domain.text("trust_domain_id"))
+            val leaves = domain.members.getValue("leaf_records").arrayValue().values.map(JsonValue::objectValue)
+            require(leaves.size == templates.size)
+            leaves.zip(templates).forEach { (leaf, template) ->
+                val (artifact, keyId, purpose) = template
+                val key = history.getValue(keyId).single()
+                require(leaf.members.keys == setOf("artifact_id", "logical_key_id", "key_version_id",
+                    "leaf_der_sha256", "leaf_spki_sha256", "issuer_root_der_sha256", "purpose", "not_before",
+                    "not_after", "status") && leaf.text("artifact_id") == artifact && leaf.text("logical_key_id") == keyId &&
+                    leaf.text("purpose") == purpose && leaf.text("status") == "CURRENT" &&
+                    leaf.text("key_version_id") == key.text("key_version_id") &&
+                    leaf.text("leaf_der_sha256").matches(publicationDigestPattern) &&
+                    leaf.text("leaf_der_sha256") == key.text("certificate_der_sha256") &&
+                    leaf.text("leaf_spki_sha256").matches(publicationDigestPattern) &&
+                    leaf.text("leaf_spki_sha256") == key.text("spki_sha256") &&
+                    leaf.text("issuer_root_der_sha256") == root.text("root_der_sha256") &&
+                    leaf.text("not_before") == key.text("valid_from") && leaf.text("not_after") == key.text("valid_until") &&
+                    ChainWindow.timestamp(leaf.text("not_before")) < ChainWindow.timestamp(leaf.text("not_after")))
+            }
+        }
+    }
+
     private fun decode(text: String): ByteArray {
         require(text.matches(Regex("[A-Za-z0-9_-]+")))
         val result = decoder.decode(text)
@@ -209,4 +275,31 @@ internal object TrustProjectionJws {
         ByteArray(32 - tail.size) + tail
     }
     private fun JsonObject.text(name: String) = members.getValue(name).stringValue()
+}
+
+
+internal val trustLeaves = mapOf(
+    "PID_MDOC" to listOf(Triple("CREDENTIAL_PID_MDOC_ISSUER_AUTH", "pid-mdoc-document-signer", "VERIFY_PID_MDOC_ISSUER_AUTH")),
+    "PID_SD_JWT" to listOf(Triple("CREDENTIAL_PID_SD_JWT_VC", "pid-sd-jwt-signer", "VERIFY_PID_SD_JWT_VC")),
+    "PROOF_OF_AGE_MDOC" to listOf(Triple("CREDENTIAL_PROOF_OF_AGE_MDOC_ISSUER_AUTH", "poa-mdoc-document-signer", "VERIFY_PROOF_OF_AGE_MDOC_ISSUER_AUTH")),
+    "RP_ACCESS" to listOf(Triple("CONTROL_REMOTE_VERIFIER_JAR_REQUEST", "verifier-request-signer", "VERIFY_REMOTE_JAR_ACCESS_CERTIFICATE")),
+    "SPIFFE_WORKLOAD" to emptyList(),
+    "SYNTHETIC_DEVICE_SIGNING" to emptyList(),
+    "TOKEN_STATUS_LISTS" to listOf(
+        Triple("STATUS_KA_TOKEN_STATUS_LIST_JWT", "ka-status-signer", "VERIFY_KA_STATUS_LIST_JWT"),
+        Triple("STATUS_PID_TOKEN_STATUS_LIST_JWT", "pid-status-signer", "VERIFY_PID_STATUS_LIST_JWT"),
+        Triple("STATUS_PROOF_OF_AGE_TOKEN_STATUS_LIST_JWT", "poa-status-signer", "VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT"),
+        Triple("STATUS_WIA_TOKEN_STATUS_LIST_JWT", "wia-status-signer", "VERIFY_WIA_STATUS_LIST_JWT"),
+    ),
+    "TRANSPORT_TLS" to listOf(Triple("CREDENTIAL_SYNTHETIC_TRANSPORT_TLS_EDGE_CERTIFICATE", "transport-tls-edge-signer", "VERIFY_SYNTHETIC_HTTPS_SERVER")),
+    "WIA_KA" to listOf(
+        Triple("CREDENTIAL_KA_JWT", "wp-ka-signer", "VERIFY_KA_JWT"),
+        Triple("CREDENTIAL_WIA_JWT", "wp-wia-signer", "VERIFY_WIA_JWT"),
+    ),
+)
+
+/** Same canonical trust-domain boundary used by the broker and trust publisher. */
+fun requireProjectionTrustDomains(bootstrapRoots: ByteArray, projectionDomains: ByteArray, keyHistory: ByteArray) {
+    TrustProjectionJws.validateDomains(StrictJson.parse(bootstrapRoots), StrictJson.parse(projectionDomains),
+        StrictJson.parse(keyHistory))
 }

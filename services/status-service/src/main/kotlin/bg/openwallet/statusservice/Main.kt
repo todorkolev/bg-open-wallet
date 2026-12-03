@@ -1,5 +1,6 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactory
 import org.flywaydb.core.Flyway
@@ -43,7 +44,7 @@ data class StatusRuntimeInputs(
     val issuer: String = "https://status.bg-open-wallet.test",
     val finalCoverage: (() -> Map<String, TombstoneCoverage>)? = null,
     val pidSnapshotGenesis: PidSnapshotGenesis? = null,
-    val finalTrustCommitted: (String, Set<String>) -> Boolean = { _, _ -> false },
+    val finalTrustCommitted: (String?, List<FinalStatusListDigest>) -> Boolean = { _, _ -> false },
 )
 
 @SpringBootApplication(proxyBeanMethods = false)

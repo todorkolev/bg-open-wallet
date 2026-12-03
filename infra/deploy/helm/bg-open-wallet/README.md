@@ -3,8 +3,7 @@
 Deploys the BGOW backend services onto the Terraform-provisioned EKS cluster
 (`infra/deploy/terraform`). Images are digest-pinned (`linux/amd64`), and every pod runs
 under PodSecurity Admission `restricted`. Each pod has a SPIFFE workload identity, a
-default-deny NetworkPolicy and a hardware PKCS#11 HSM (SoftHSM is rejected at render
-time).
+default-deny NetworkPolicy. Signer workloads with HSM access use hardware PKCS#11.
 
 ```sh
 helm upgrade --install bgow infra/deploy/helm/bg-open-wallet -n bg-open-wallet \
@@ -41,6 +40,24 @@ kubectl annotate namespace bg-open-wallet meta.helm.sh/release-name=bgow meta.he
 After that, Helm owns the PSA labels. The Namespace and the StorageClass are annotated
 `helm.sh/resource-policy: keep`, so an uninstall never deletes workload state.
 
+## Ingress and workload identity
+
+For every exposed HTTPS backend, provision the Secret shown in its
+`proxy-ssl-secret` annotation. Its `ca.crt` pins the backend issuing CA and its
+`tls.crt` and `tls.key` are the ingress controller's scoped backend client
+identity. Issue the workload server certificate with the Service DNS SAN
+shown in `proxy-ssl-name`. The client Secret is separate from the public
+listener and workload server Secrets. Use a controller whose annotation
+risk policy admits `proxy-ssl-name` and whose configuration uses the chart's
+privacy-minimised access log format.
+
+For the operator portal, the chart derives `OPERATOR_ORIGIN` from its ingress
+host. Deploy the Keycloak HTTPS pods in `bgow-iam` with
+`app.kubernetes.io/name: keycloak` and a listener on TCP 8443. Allow the portal
+as a caller in the Keycloak ingress policy before strict mode. Resolve the
+`OPERATOR_ISSUER` HTTPS authority to that service from the portal, with issuer
+identity and certificate validation intact.
+
 ## Runtime environment contract
 
 The chart uses the following sources for runtime configuration.
@@ -70,6 +87,9 @@ Wallet Provider, PID Provider, Attestation Provider, Verifier and Operator Porta
 `OPERATOR_TRUSTED_PROXY_CIDRS`, respectively. Selfcare receives the separately configured
 single CIDR. Catalogue, Status Service and RP Registry declare explicit exemptions. Trust
 Publication uses the socket peer when its optional refresh proxy IP is unset.
+The public trust archive starts with `BGOW_TRUST_READ_ONLY=true`. Supply the
+sealed archive files as read-only mounts and the input paths in the environment
+Secret. Only cluster DNS egress is allowed for this workload.
 
 The PID Provider environment Secret includes `BGOW_PID_IDENTITY_MODE`.
 The Validation Service environment Secret includes `BGOW_VAL_EHIC_SIGNER_SPKI_FILES`,

@@ -1,5 +1,7 @@
 package bg.openwallet.trustpublication
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
+
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
@@ -69,6 +71,12 @@ internal class TestSigner(
         }.copyOf()
 }
 
+internal class DelegatingFinalStatusSource(@Volatile var delegate: FinalStatusPublicationSource) : FinalStatusPublicationSource {
+    override fun expectedLists(): Map<String, String> = delegate.expectedLists()
+    override fun fetchList(uri: String, digest: String): ByteArray? = delegate.fetchList(uri, digest)
+    override fun fetchPidSnapshot(digest: String): ByteArray? = delegate.fetchPidSnapshot(digest)
+}
+
 internal data class TestEnvironment(
     val profile: CanonicalTrustProfile,
     val clock: MutableClock,
@@ -83,10 +91,31 @@ internal data class TestEnvironment(
     val projections: TrustProjectionService,
     val anchors: TrustedTimeAnchorService,
     val refresh: TrustedTimeRefreshService,
+    val finalStatus: TestFinalStatus,
+    val certificates: Map<String, Pair<TestSigner, ByteArray>> = emptyMap(),
+    private val finalStatusHolder: DelegatingFinalStatusSource = DelegatingFinalStatusSource(finalStatus),
 ) {
     val context: RunContext get() = bootstrap.context
+    fun bindFinalStatusSource(source: FinalStatusPublicationSource) {
+        finalStatusHolder.delegate = source
+    }
+    fun preStagedTimePersistence(signer: TestSigner = timeSigner): InMemoryChainPersistence {
+        val persistence = InMemoryChainPersistence()
+        val ns = ProjectionNamespace(profile.trustedTime.artifactId, profile.profileId, context.runId)
+        val genesis = if (signer === timeSigner) {
+            requireNotNull(timePersistence.load(ns)).objects.first()
+        } else {
+            ProjectionCodec(profile, profile.trustedTime, listOf(signer)).sign(
+                JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", context.runId).put("sequence", 0)
+                    .put("issued_at", context.runStart.toString()).put("expires_at", context.runStart.plus(Duration.ofHours(24)).toString())
+                    .put("previous_digest", profile.emptyChainValue), signer,
+            )
+        }
+        check(persistence.compareAndSwap(ns, null, null, PersistedChain(listOf(genesis))))
+        return persistence
+    }
     fun runtimeInputs() = TrustRuntimeInputs(bootstrap, currentTrustSigner, successorTrustSigner, timeSigner,
-        initialDecision.deepCopy(), projectionPersistence, timePersistence, clock)
+        initialDecision.deepCopy(), projectionPersistence, timePersistence, clock, finalStatusHolder)
 
     companion object {
         fun create(
@@ -100,13 +129,29 @@ internal data class TestEnvironment(
             val successor = TestSigner(profile.projection.logicalKeyId)
             val time = TestSigner(profile.trustedTime.logicalKeyId)
             val roots = trustRoots(profile)
+            val certificates = testLeafTemplates.values.flatten().associate { (_, keyId, _) ->
+                val signer = TestSigner(keyId)
+                val name = X500Name("CN=$keyId")
+                val certificate = JcaX509v3CertificateBuilder(name, BigInteger.ONE, Date.from(RUN_START),
+                    Date.from(TEARDOWN.plus(Duration.ofDays(31))), name, signer.pair.public)
+                    .build(JcaContentSignerBuilder("SHA256withECDSA").build(signer.pair.private)).encoded
+                keyId to (signer to certificate)
+            }
+            val extraKeysById = extraBootstrapKeyRows.associateBy { it.text("logical_key_id") }
+            val leafRows = testLeafTemplates.values.flatten().map { (artifact, keyId, purpose) ->
+                val (signer, cert) = certificates.getValue(keyId)
+                (extraKeysById[keyId]?.deepCopy() ?: keyRow(profile, signer, "CURRENT", 1, RUN_START,
+                    TEARDOWN.plus(Duration.ofDays(31)), RUN_START, TEARDOWN, listOf(artifact), purpose))
+                    .put("certificate_der_sha256", sha256Hex(cert))
+            }
+            val additional = leafRows + extraBootstrapKeyRows.filter { it.text("logical_key_id") !in certificates }
             val bootstrapHistory = keyHistory(profile, listOf(
                 keyRow(profile, bootstrapSigner, "CURRENT", 1, RUN_START.minusSeconds(600), TEARDOWN, RUN_START.minusSeconds(600), TEARDOWN,
                     listOf(profile.bootstrapArtifactId)),
                 keyRow(profile, current, "CURRENT", 1, RUN_START, TEARDOWN, RUN_START, TEARDOWN, listOf(profile.projection.artifactId)),
                 keyRow(profile, time, "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)), RUN_START,
                     TEARDOWN.plus(Duration.ofDays(31)), listOf(profile.trustedTime.artifactId, profile.refreshArtifactId).sorted()),
-            ) + extraBootstrapKeyRows)
+            ) + additional)
             val timeGenesis = ProjectionCodec(profile, profile.trustedTime, listOf(time)).sign(
                 JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", 0)
                     .put("issued_at", RUN_START.toString()).put("expires_at", RUN_START.plus(Duration.ofHours(24)).toString())
@@ -135,20 +180,108 @@ internal data class TestEnvironment(
                     RUN_START.plus(Duration.ofHours(profile.rotationHours)), successorNotAfter, listOf(profile.projection.artifactId)),
                 keyRow(profile, time, "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)), RUN_START,
                     TEARDOWN.plus(Duration.ofDays(31)), listOf(profile.trustedTime.artifactId, profile.refreshArtifactId).sorted()),
-            ))
+            ) + additional)
+            val domainRows = roots.deepCopy()
+            domainRows.filterIsInstance<ObjectNode>().forEach { root ->
+                val leaves = root.putArray("leaf_records")
+                testLeafTemplates.getValue(root.text("trust_domain_id")).forEach { (artifact, keyId, purpose) ->
+                    val row = leafRows.single { it.text("logical_key_id") == keyId }
+                    leaves.addObject().put("artifact_id", artifact).put("logical_key_id", keyId).put("purpose", purpose)
+                        .put("key_version_id", row.text("key_version_id")).put("leaf_der_sha256", row.text("certificate_der_sha256"))
+                        .put("leaf_spki_sha256", row.text("spki_sha256")).put("issuer_root_der_sha256", root.text("root_der_sha256"))
+                        .put("not_before", row.text("valid_from")).put("not_after", row.text("valid_until")).put("status", "CURRENT")
+                }
+            }
             val decision = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile.profileId).put("run_id", RUN_ID)
-                .put("bootstrap_digest", verified.compactDigest).set("trust_domains", roots.deepCopy())
+                .put("bootstrap_digest", verified.compactDigest).set("trust_domains", domainRows)
                 .set("key_history", initialHistory).put("final_teardown_publication", "NONE")
             check(decision.propertyNames().toList() == profile.projectionDecisionFields)
             val projectionPersistence = InMemoryChainPersistence()
             val timePersistence = InMemoryChainPersistence()
-            val projections = TrustProjectionService(profile, verified, current, successor, decision, projectionPersistence, clock)
-            val anchors = TrustedTimeAnchorService(profile, verified.context, time, timePersistence, clock)
+            val timeNamespace = ProjectionNamespace(profile.trustedTime.artifactId, profile.profileId, RUN_ID)
+            check(timePersistence.compareAndSwap(timeNamespace, null, null, PersistedChain(listOf(timeGenesis))))
+            val anchors = TrustedTimeAnchorService(profile, verified.context, time, timePersistence, clock,
+                verified.genesisDigests.getValue(profile.trustedTime.artifactId))
+            val finalStatus = TestFinalStatus(profile, certificates)
+            val finalStatusHolder = DelegatingFinalStatusSource(finalStatus)
+            val projections = TrustProjectionService(profile, verified, current, successor, decision, projectionPersistence,
+                clock, finalStatusHolder, anchors)
             return TestEnvironment(profile, clock, bootstrapSigner, current, successor, time, verified, decision,
                 projectionPersistence, timePersistence, projections, anchors,
-                TrustedTimeRefreshService(profile, verified.context, anchors, time, clock))
+                TrustedTimeRefreshService(profile, verified.context, anchors, time, clock), finalStatus, certificates, finalStatusHolder)
         }
     }
+}
+
+private val testLeafTemplates by lazy {
+    val profile = requireNotNull(TestEnvironment::class.java.classLoader.getResourceAsStream("canonical/onboarding-synthetic-v1.yaml"))
+    profile.bufferedReader().use { reader ->
+        val domainPattern = Regex("      - trust_domain_id: (.+)")
+        val leafPattern = Regex("          - artifact_id: (.+)\\n            logical_key_id: (.+)\\n            purpose: (.+)")
+        val section = reader.readText().substringAfter("    active_trust_domain_templates:\n")
+            .substringBefore("    missing_extra_duplicate_domain_or_leaf:")
+        val domains = domainPattern.findAll(section).toList()
+        domains.mapIndexed { index, match ->
+            val end = domains.getOrNull(index + 1)?.range?.first ?: section.length
+            match.groupValues[1] to leafPattern.findAll(section.substring(match.range.last + 1, end))
+                .map { Triple(it.groupValues[1], it.groupValues[2], it.groupValues[3]) }.toList()
+        }.toMap()
+    }
+}
+
+internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map<String, Pair<TestSigner, ByteArray>>) :
+    FinalStatusPublicationSource {
+    private val objects = linkedMapOf<String, ByteArray>()
+    private val expiry = TEARDOWN.plus(Duration.ofDays(31))
+    val rows = listOf(
+        Triple("KA_KEY_STORAGE_STATUS", "ka", "ka-status-signer"),
+        Triple("PID_MDOC", "pid-mdoc", "pid-status-signer"),
+        Triple("PID_SD_JWT_VC", "pid-sd-jwt", "pid-status-signer"),
+        Triple("PROOF_OF_AGE_MDOC", "poa", "poa-status-signer"),
+        Triple("WIA_CLIENT_STATUS", "wia", "wia-status-signer"),
+    ).map { (type, lane, logical) ->
+        val uri = "https://status.bg-open-wallet.test/$lane/v1/$RUN_ID/list-1"
+        val (signer, cert) = certificates.getValue(logical)
+        val pid = logical == "pid-status-signer"
+        val packed = ByteArray(if (pid) 4096 else 2048) { index ->
+            when {
+                pid && index < 512 -> 0xaa.toByte()
+                pid && index < 1024 -> 0x55
+                !pid && index < 512 -> 0xff.toByte()
+                else -> 0
+            }
+        }
+        val zlib = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.DeflaterOutputStream(out).use { it.write(packed) }
+        }.toByteArray()
+        val payload = JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("sub", uri)
+            .put("iat", TEARDOWN.epochSecond).put("exp", expiry.epochSecond).put("ttl", 900)
+            .put("profile_id", profile.profileId).put("run_id", RUN_ID)
+            .set("status_list", JSON.createObjectNode().put("bits", if (pid) 2 else 1).put("lst", B64.encodeToString(zlib)))
+        if (pid) payload.put("pid_status_epoch", 1)
+        val raw = signCompact(profile, signer, "statuslist+jwt", payload) {
+            it.putArray("x5c").add(Base64.getEncoder().encodeToString(cert))
+        }.bytes()
+        objects[uri] = raw
+        FinalStatusListDigest(type, uri, sha256Hex(raw))
+    }
+    private val snapshot = signCompact(profile, certificates.getValue("pid-status-signer").first,
+        "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+        JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", 1)
+            .put("issued_at", TEARDOWN.toString()).put("expires_at", expiry.toString()).put("previous_digest", "3".repeat(64))
+            .also { payload ->
+                for ((field, type) in mapOf("pid_mdoc_lists" to "PID_MDOC", "pid_sd_jwt_vc_lists" to "PID_SD_JWT_VC")) {
+                    val row = rows.single { it.statusType == type }
+                    payload.putArray(field).addObject().put("uri", row.listUri).put("compact_jws_sha256", row.compactJwtSha256)
+                }
+            }).bytes()
+    val snapshotDigest = sha256Hex(snapshot)
+    var unavailableUri: String? = null
+    var snapshotAvailable = true
+
+    override fun expectedLists() = rows.associate { it.listUri to it.statusType }
+    override fun fetchList(uri: String, digest: String) = objects[uri]?.takeIf { uri != unavailableUri && sha256Hex(it) == digest }?.copyOf()
+    override fun fetchPidSnapshot(digest: String) = snapshot.takeIf { snapshotAvailable && digest == snapshotDigest }?.copyOf()
 }
 
 private fun trustRoots(profile: CanonicalTrustProfile): ArrayNode = JSON.createArrayNode().also { roots ->
@@ -206,8 +339,10 @@ private fun keyRow(profile: CanonicalTrustProfile, signer: TestSigner, state: St
     return row
 }
 
-internal fun signCompact(profile: CanonicalTrustProfile, signer: TestSigner, typ: String, payload: ObjectNode): ExactBytes {
+internal fun signCompact(profile: CanonicalTrustProfile, signer: TestSigner, typ: String, payload: ObjectNode,
+    headerFields: (ObjectNode) -> Unit = {}): ExactBytes {
     val header = JSON.createObjectNode().put("alg", profile.jwsAlgorithm).put("kid", signer.keyVersionId).put("typ", typ)
+        .also(headerFields)
     val left = B64.encodeToString(Jcs.encode(header))
     val right = B64.encodeToString(Jcs.encode(payload))
     return ExactBytes(ascii("$left.$right.${B64.encodeToString(signer.signP1363(ascii("$left.$right")))}"))

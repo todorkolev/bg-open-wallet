@@ -487,7 +487,12 @@ class ProductionPairSnapshotHeartbeat(
             return
         }
         val existing = target.chain.currentOrNull()
-        if (existing != null && !headMissingPublishedObjects(existing, target.chain.finalHeadOrNull() != null)) return
+        if (existing != null && !headMissingPublishedObjects(existing, target.chain.finalHeadOrNull() != null)) {
+            if (target.chain.finalHeadOrNull() == null) {
+                pidSigner.recordPublishedPidSnapshot(existing.compact.bytes().toString(Charsets.US_ASCII))
+            }
+            return
+        }
         try {
             publish(at)
         } catch (failure: StatusRefusal) {

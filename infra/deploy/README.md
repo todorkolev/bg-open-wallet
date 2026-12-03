@@ -40,11 +40,33 @@ and no encrypted volume can attach. So the cluster is brought up in two steps:
    kubectl -n kube-system get networkpolicy coredns ebs-csi-controller ebs-csi-node
    ```
 
-   Confirm DNS resolution from a test pod and that a PVC from the `bgow-encrypted-gp3`
-   StorageClass binds and attaches. The API policy covers both the dedicated EKS
-   control-plane subnets and the Kubernetes API Service IP at `172.20.0.1`. If
-   `vpc_cidr` or `availability_zones` differ from the defaults, update the subnet
-   CIDR blocks in the manifest first.
+   For the shared ingress-nginx controller, set the privacy-safe access format
+   in the controller's installation values. Apply it to an existing controller
+   before exposing workloads and retain it across controller upgrades.
+
+   ```sh
+   kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
+     --patch '{"data":{"log-format-upstream":"status=$status"}}'
+   ```
+
+   Render and apply the StorageClass from the same chart, release name, namespace and
+   values files you will use in step 2. First prepare the release image digest values and
+   generate the Terraform output values, including the customer-managed PV KMS key ARN.
+
+   ```sh
+   helm template bgow infra/deploy/helm/bg-open-wallet --namespace bg-open-wallet \
+     -f infra/deploy/helm/bg-open-wallet/values-production.yaml \
+     -f release-image-digests.yaml -f terraform-outputs.yaml \
+     --show-only templates/storageclass.yaml | kubectl apply --server-side -f -
+   ```
+
+   The rendered Helm ownership metadata lets step 2 adopt the StorageClass. Confirm DNS
+   resolution from a test pod. Create a test PVC using `bgow-encrypted-gp3` and a test pod
+   that mounts it. The StorageClass waits for a scheduled consumer. Confirm the claim
+   binds and the pod can use the attached volume before proceeding. The API policy
+   covers the dedicated EKS control-plane subnets and the Kubernetes API Service IP
+   at `172.20.0.1`. If `vpc_cidr` or `availability_zones` differ from the defaults,
+   update the subnet CIDR blocks in the manifest first.
 2. **Second apply (`strict`).** Set `platform_network_policies_installed = true` and run
    `terraform apply` again; `terraform output kubernetes_network_policy_enforcing_mode` then
    reports `strict`. Install the Helm chart afterwards. Its default-deny and per-service

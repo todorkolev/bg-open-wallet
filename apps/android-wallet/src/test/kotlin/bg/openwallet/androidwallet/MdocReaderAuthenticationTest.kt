@@ -138,6 +138,16 @@ private fun mraIssuerSigned(docType: String, marker: String): ByteArray {
 }
 
 internal val mdocReaderAuthenticationRegressions = listOf(
+    Regression("reader x5chain rejects a singleton array and surplus certificate bytes", 13) {
+        val key = mraP256()
+        val chain = X509Certificates.issue(key.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH))
+        val der = chain.leafDer
+        check(MdocDeviceRequestVerifier.parseX5Chain(CborEncoding.bytes(der)).single().encoded.contentEquals(der))
+        check(runCatching {
+            MdocDeviceRequestVerifier.parseX5Chain(CborEncoding.array(CborEncoding.bytes(der)))
+        }.isFailure)
+        check(runCatching { MdocDeviceRequestVerifier.parseX5Chain(CborEncoding.bytes(der + byteArrayOf(0))) }.isFailure)
+    },
     Regression("Round-2 A-L1 reader identity comes from DER RDNs, not the RFC 2253 string", 13) {
         fun tlv(tag: Int, body: ByteArray) = byteArrayOf(tag.toByte(), body.size.toByte()) + body
         fun atv(oid: ByteArray, tag: Int, value: ByteArray) = tlv(0x31, tlv(0x30, tlv(0x06, oid) + tlv(tag, value)))

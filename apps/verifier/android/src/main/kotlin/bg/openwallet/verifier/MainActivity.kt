@@ -28,6 +28,7 @@ import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.ExchangeStage
 import bg.openwallet.verifier.proximity.RefusalCode
+import bg.openwallet.verifier.proximity.ReaderRefused
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -59,6 +60,24 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { refreshSetup(message) }
         }
     }
+    private val exportTimeLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        uri ?: return@registerForActivityResult
+        val message = runCatching {
+            val request = checkNotNull(trust.trustedTime).begin()
+            checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(request) }
+        }.fold({ R.string.setup_time_request_exported }, { R.string.setup_time_rejected })
+        refreshSetup(message)
+    }
+
+    private val importTimeLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val message = runCatching { checkNotNull(trust.trustedTime).accept(readSmallText(uri, MAX_TIME_IMPORT_BYTES)) }
+            .fold({ R.string.setup_time_imported }, { R.string.setup_time_rejected })
+        refreshSetup(message)
+    }
+
     private val exportRequestLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/pkcs10"),
     ) { uri ->
@@ -97,7 +116,10 @@ class MainActivity : ComponentActivity() {
         VerifierProximityController(
             context = applicationContext,
             // Every real-radio DeviceRequest is signed with the provisioned reader key (no unsigned fallback).
-            readerRequestSigner = { transcript -> session.signedReaderRequest(transcript) },
+            readerRequestSigner = { transcript ->
+                if (trust.trustedTime?.now() == null) throw ReaderRefused(RefusalCode.TRUST_UNCONFIGURED)
+                session.signedReaderRequest(transcript)
+            },
             onResponsePayload = { payload, sessionTranscript, eReaderPrivateKey ->
                 val payloadCopy = payload.copyOf()
                 val transcriptCopy = sessionTranscript.copyOf()
@@ -180,7 +202,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         session.provisionedReaderSigner = { trust.readerSigner() }
         session.trustedIacaSource = { trust.iacaRoots() }
-        session.documentTrust = trust.poaTrust
+        session.documentTrustSource = { trust.poaTrust }
+        session.presentationTimeSource = { trust.trustedTime?.now() }
         val statusChecker = OfflineTokenStatusListChecker({ trust.poaTrust }, trust::currentStatusBundle)
         session.statusCheckerSource = { statusChecker }
         refreshSetup()
@@ -212,6 +235,8 @@ class MainActivity : ComponentActivity() {
                         setup = setupState,
                         onImportTrustList = { importTrustListLauncher.launch(arrayOf("application/jose", "application/jwt", "text/plain", "application/octet-stream")) },
                         onImportStatusBundle = { importStatusBundleLauncher.launch(arrayOf("application/jose", "text/plain", "application/octet-stream")) },
+                        onExportTimeRequest = { exportTimeLauncher.launch("trusted-time-request.json") },
+                        onImportTimeReply = { importTimeLauncher.launch(arrayOf("application/jose", "text/plain", "application/octet-stream")) },
                         onExportReaderRequest = { exportRequestLauncher.launch("reader-request.csr") },
                         onImportReaderCertificate = { importReaderLauncher.launch(arrayOf("application/x-pem-file", "application/pkix-cert", "text/plain", "application/octet-stream")) },
                     )
@@ -233,6 +258,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val MAX_IMPORT_BYTES = 1024 * 1024
+        const val MAX_TIME_IMPORT_BYTES = 3 * 1024 * 1024
     }
 
     override fun onDestroy() {

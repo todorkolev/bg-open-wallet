@@ -78,8 +78,9 @@ class ProvisionedReaderEndToEndTest {
 
         val session = VerifierSession(scheduleExpiryOverride = {})
         session.provisionedReaderSigner = { provisioning.signer() }
+        session.presentationTimeSource = { now }
         session.trustedIacaSource = { trust.roots }
-        session.documentTrust = poaTestTrust(issuer, MdocTestPki.create(now, dsEku = false), "https://status.example.test", now)
+        session.documentTrustSource = { poaTestTrust(issuer, MdocTestPki.create(now, dsEku = false), "https://status.example.test", now) }
         session.statusCheckerSource = { { reference, instant, _ -> validStatus.status(reference, instant) } }
         var check: CompletedCheck? = null
         var revokedCheck: CompletedCheck? = null

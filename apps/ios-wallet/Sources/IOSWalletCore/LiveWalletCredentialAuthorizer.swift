@@ -108,6 +108,9 @@ struct PIDReplenishmentGrant: Sendable, Equatable, Codable {
 private struct PIDOAuthJournal: Sendable, Codable {
     var pending: [String: PIDOAuthKeys] = [:]
     var grants: [String: PIDReplenishmentGrant] = [:]
+    var nonEnrolled: Set<String>?
+    var poaFlows: [String: [String: String]]?
+    var pendingRetiredKeys: Set<String>?
 }
 
 public protocol LiveCredentialTokenStore: Sendable {
@@ -275,7 +278,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                     try keys.delete(alias: material.replenishmentAlias)
                     journal.pending.removeValue(forKey: material.ordinaryAlias)
                 }
-                for grant in journal.grants.values {
+                for alias in journal.pendingRetiredKeys ?? [] { try keys.delete(alias: alias) }
+            for flow in journal.poaFlows?.values.map({ $0 }) ?? [] {
+                for alias in flow["aliases"]?.split(separator: ",") ?? [] { try keys.delete(alias: String(alias)) }
+            }
+            for grant in journal.grants.values {
                     if let alias = grant.ordinaryAlias { try keys.delete(alias: alias) }
                 }
             }
@@ -446,6 +453,54 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     func membershipToken() throws -> LiveCredentialToken { try token(LiveFullMembershipAuthorizer.scope) }
 
+    func deferredMembershipHeaders(accessToken: String, alias: String, destination: URL) throws -> (accessToken: String, dpop: String) {
+        guard keys.publicKey(alias: alias) != nil else { throw LiveWalletError.authorizationRequired }
+        return (accessToken, try dpopProof(destination: destination.absoluteString, accessToken: accessToken, alias: alias))
+    }
+
+    func poaFlow(_ grant: PIDReplenishmentGrant) throws -> [String: String] {
+        try journal().poaFlows?[grant.issuanceTransactionID] ?? [:]
+    }
+
+    func savePoaFlow(_ grant: PIDReplenishmentGrant, fields: [String: String], rotatedToken: String? = nil) throws {
+        try updateJournal { journal in
+            guard let family = journal.grants[grant.issuanceTransactionID], family.keyAlias == grant.keyAlias,
+                  family.runID == run else { throw LiveWalletError.authorizationRequired }
+            if let rotatedToken {
+                _ = try LiveCredentialWire.canonicalBase64URL(rotatedToken, bytes: 32)
+                guard family.refreshToken == grant.refreshToken, rotatedToken != grant.refreshToken
+                else { throw LiveWalletError.unexpectedResponse }
+                journal.grants[grant.issuanceTransactionID] = PIDReplenishmentGrant(runID: run,
+                    issuanceTransactionID: grant.issuanceTransactionID, refreshToken: rotatedToken,
+                    keyAlias: family.keyAlias, ordinaryAlias: family.ordinaryAlias)
+            }
+            var flows = journal.poaFlows ?? [:]
+            flows[grant.issuanceTransactionID] = fields
+            journal.poaFlows = flows
+        }
+    }
+
+    func retirePoaFamily(issuanceID: String, nonEnrolled: Bool = false) throws {
+        try updateJournal { journal in
+            if let grant = journal.grants[issuanceID], grant.runID == run {
+                let pending = journal.poaFlows?[issuanceID]?["aliases"]?.split(separator: ",") ?? []
+                journal.pendingRetiredKeys = (journal.pendingRetiredKeys ?? []).union(pending.map(String.init) + [grant.keyAlias])
+                journal.poaFlows?.removeValue(forKey: issuanceID)
+                journal.grants.removeValue(forKey: issuanceID)
+            }
+            if nonEnrolled {
+                journal.nonEnrolled = (journal.nonEnrolled ?? []).union([issuanceID])
+            }
+        }
+        try finishRetirementDeletions()
+    }
+
+    private func finishRetirementDeletions() throws {
+        guard let aliases = try journal().pendingRetiredKeys, !aliases.isEmpty else { return }
+        for alias in aliases { try keys.delete(alias: alias) }
+        try updateJournal { $0.pendingRetiredKeys = nil }
+    }
+
     /// Handoff of a token another authenticated wallet flow obtained for this wallet's DPoP key.
     public func accept(accessToken: String, expiresIn: TimeInterval, configurationID: String,
                        attestation: LiveClientAttestation? = nil, issuanceTransactionID: String? = nil) throws {
@@ -454,6 +509,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     func replenishmentGrant(issuanceID: String) throws -> PIDReplenishmentGrant? {
+        try finishRetirementDeletions()
         guard let grant = try journal().grants[issuanceID], grant.runID == run,
               keys.publicKey(alias: grant.keyAlias) != nil else { return nil }
         return grant
@@ -492,6 +548,10 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                 try keys.delete(alias: material.ordinaryAlias)
                 try keys.delete(alias: material.replenishmentAlias)
             }
+            for alias in journal.pendingRetiredKeys ?? [] { try keys.delete(alias: alias) }
+            for flow in journal.poaFlows?.values.map({ $0 }) ?? [] {
+                for alias in flow["aliases"]?.split(separator: ",") ?? [] { try keys.delete(alias: String(alias)) }
+            }
             for grant in journal.grants.values {
                 try keys.delete(alias: grant.keyAlias)
                 if let alias = grant.ordinaryAlias { try keys.delete(alias: alias) }
@@ -528,9 +588,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     private func fetchAttestation() async throws -> LiveClientAttestation {
         let (key, response) = try await requireChannel().walletInstanceAttestation()
-        let expected = LiveCredentialWire.jwk(key.publicKey)
         let reply = try object(response)
-        let jwt = try compactJWS(reply["wallet_instance_attestation"])
+        return try admitClientAttestation(key: key, compact: text(reply["wallet_instance_attestation"], limit: 32_768))
+    }
+
+    func admitClientAttestation(key: LiveUnitPopKey, compact: String) throws -> LiveClientAttestation {
+        let expected = LiveCredentialWire.jwk(key.publicKey)
+        let jwt = try compactJWS(compact)
         let claims = try object(WalletEncoding.decodeBase64URL(String(jwt.split(separator: ".")[1]), field: "attestation"))
         let clientID = try text(claims["sub"], limit: 256)
         // The attestation must confirm exactly this wallet's hardware instance key.
@@ -577,12 +641,12 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return try Self.compactProof(input, signature: signature, publicKey: publicKey)
     }
 
-    private static func signingInput(header: [String: Any], claims: [String: Any]) throws -> String {
+    static func signingInput(header: [String: Any], claims: [String: Any]) throws -> String {
         try WalletEncoding.base64URL(CanonicalJSON.encode(header)) + "."
             + WalletEncoding.base64URL(CanonicalJSON.encode(claims))
     }
 
-    private static func compactProof(_ input: String, signature: Data, publicKey: WalletECPublicKey) throws -> String {
+    static func compactProof(_ input: String, signature: Data, publicKey: WalletECPublicKey) throws -> String {
         guard signature.count == 64, WalletECDSA.verifyRaw(signature, data: Data(input.utf8), publicKey: publicKey)
         else { throw LiveWalletError.authorizationRequired }
         return input + "." + WalletEncoding.base64URL(signature)
@@ -685,7 +749,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return jws
     }
 
-    private static func random(_ count: Int) -> String {
+    static func random(_ count: Int) -> String {
         var generator = SystemRandomNumberGenerator()
         return WalletEncoding.base64URL(Data((0..<count).map { _ in UInt8.random(in: .min ... .max, using: &generator) }))
     }

@@ -137,7 +137,7 @@ class Pkcs11KeyBroker(
      */
     private val operatorApprovalRoles: Map<String, Set<String>> = emptyMap(),
     retentionClock: () -> Pair<String, Long>? = ::readRetentionClock,
-) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, FinalSetRpcBackend, AutoCloseable {
+) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, TemporalPreReadAuthorizer, FinalSetRpcBackend, AutoCloseable {
     init {
         require(operatorApprovalRoles.keys == operatorApprovalKeys.keys) {
             "every pinned operator approval key must pin its roles, and only pinned subjects may carry roles"
@@ -162,6 +162,12 @@ class Pkcs11KeyBroker(
     private val lifeLock = Any()
     /** Ids of the records that have not ended: the only ones the expiry tick has to look at. */
     private val pending = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var closed = false
+    private val historyFence = Any()
+    private fun requireOpenBroker() {
+        if (closed) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+    }
+
     private val stopReaper = java.util.concurrent.CountDownLatch(1)
     private val reaper = Thread(Runnable {
         // close() ends the wait between ticks, never a tick in flight (an interrupt could break a state write).
@@ -220,7 +226,8 @@ class Pkcs11KeyBroker(
     catch (refusal: KeyBrokerRefusalException) { throw refusal }
     catch (failure: Exception) { refused(KeyBrokerRefusalReason.MISSED_EXACT_TIME, failure) }
 
-    private fun persistLife(life: KeyLife) {
+    private fun persistLife(life: KeyLife): Unit = synchronized(historyFence) {
+        requireOpenBroker()
         try {
             Files.createDirectories(lifecycleStateDir)
             if (Files.isSymbolicLink(lifecycleStateDir)) error("lifecycle state directory is a link")
@@ -340,8 +347,10 @@ class Pkcs11KeyBroker(
 
     /** The expiry trigger: ends every key whose expiry was reached and every superseded ring key whose overlap ended. */
     private fun reapDue() {
-        keys["trust-projection-signer"]?.takeIf { it.tokenObjectId == nextTrustObjectId }?.let { key ->
-            synchronized(key) { destroyExpiredTrustSuccessor(key) }
+        finalSignerForDomain(domain)?.let { id ->
+            keys[id]?.takeIf(::hasFinalRetention)?.let { key ->
+                synchronized(key) { destroyExpiredFinalSigner(key) }
+            }
         }
         val now = lifecycleNow()
         var failure: Exception? = null
@@ -401,7 +410,8 @@ class Pkcs11KeyBroker(
         return staticStateDir.resolve("$digest.state")
     }
 
-    private fun persistStatic(key: TokenKey, state: KeyStatus) {
+    private fun persistStatic(key: TokenKey, state: KeyStatus): Unit = synchronized(historyFence) {
+        requireOpenBroker()
         try {
             Files.createDirectories(staticStateDir)
             if (Files.isSymbolicLink(staticStateDir)) error("static history directory is a link")
@@ -455,8 +465,17 @@ class Pkcs11KeyBroker(
             if (status !in setOf(KeyStatus.CURRENT, KeyStatus.REVOKED, KeyStatus.DESTROYED,
                     KeyStatus.RETIRED_VALIDATION_ONLY)) error("invalid static history status")
             if (status == KeyStatus.RETIRED_VALIDATION_ONLY || status == KeyStatus.DESTROYED) {
+                if (status == KeyStatus.DESTROYED && finalSignerForDomain(domain) == definition.keyId &&
+                    temporal?.trustDestructionAuthorized() == true) {
+                    token.destroyPrivateRetainingPublic(definition.keyId)
+                }
                 token.requirePublicRetainedWithoutPrivate(definition.keyId)
             } else {
+                if (finalSignerForDomain(domain) == definition.keyId && temporal?.trustDestructionAuthorized() == true) {
+                    val expired = TokenKey(definition, version, spki, AtomicReference(status), created)
+                    destroyExpiredFinalSigner(expired)
+                    return expired
+                }
                 val actual = when (definition.keyClass) {
                     KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256 -> token.loadExistingP256(definition.keyId)
                     KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> token.loadExistingEd25519(definition.keyId)
@@ -474,7 +493,8 @@ class Pkcs11KeyBroker(
         return envelopeStateDir.resolve("$digest.state")
     }
 
-    private fun persistEnvelope(keyId: String, ring: EnvelopeRing) {
+    private fun persistEnvelope(keyId: String, ring: EnvelopeRing): Unit = synchronized(historyFence) {
+        requireOpenBroker()
         try {
             Files.createDirectories(envelopeStateDir)
             if (Files.isSymbolicLink(envelopeStateDir)) error("envelope state directory is a link")
@@ -585,6 +605,7 @@ class Pkcs11KeyBroker(
     }
 
     fun provisionStaticCatalogue() {
+        requireOpenBroker()
         require(catalogue.declaresDomain(domain)) { "undeclared token domain" }
         catalogue.staticKeys.filter { it.domain == domain }.forEach { definition ->
             require(definition.keyClass != KeyClass.NATIVE_IOS_DISTRIBUTION)
@@ -633,9 +654,7 @@ class Pkcs11KeyBroker(
     }
 
     private fun manager(svid: WorkloadSvid): TemporalRunState {
-        if (verifier.verifiedSpiffeId(svid) != SpiffeTrustDomain.id("ops-platform")) {
-            refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
-        }
+        requireTemporalIdentity(svid, TemporalCaller.MANAGER)
         return temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
     }
 
@@ -756,7 +775,7 @@ class Pkcs11KeyBroker(
             TrustProjectionJws.verifyInitial(compactJws, state.binding(), state.acceptedBootstrapJws(),
                 current.versionId, current.publicSpki, next, state.nextPublicSpki())
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
-        state.recordInitialProjection(digest)
+        state.recordInitialProjection(digest, TrustProjectionJws.nextFingerprint(compactJws, next))
         return true
     }
 
@@ -841,11 +860,13 @@ class Pkcs11KeyBroker(
             val snapshotFrames = snapshot?.frames.orEmpty()
             val horizon = state.binding().horizon
             val lists: List<FinalStatusList>
-            val predecessor: String?
+            val predecessor: PidSnapshotLink?
             try {
                 lists = if (statusDomain) requireFinalStatusLists(inputs, domain, key.versionId, key.publicSpki,
                     horizon, state.statusCertificateDigest(keyId)) else emptyList()
-                predecessor = snapshot?.let { validateFinalPidTemplate(it, lists, key.versionId, horizon) }
+                predecessor = snapshot?.let {
+                    validateFinalPidTemplate(it, lists, key.versionId, horizon).also(state::requireFinalPidSuccessor)
+                }
             } catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
             // Recheck the key and phase after the batch is buffered and validated.
             if (keys[keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
@@ -892,7 +913,32 @@ class Pkcs11KeyBroker(
         return java.util.HexFormat.of().formatHex(digest.digest())
     }
 
+    override fun requireTemporalIdentity(svid: WorkloadSvid, caller: TemporalCaller) {
+        requireOpenBroker()
+        val actual = verifier.verifiedSpiffeId(svid)
+        val platform = SpiffeTrustDomain.id("ops-platform")
+        val allowed = when (caller) {
+            TemporalCaller.MANAGER -> actual == platform
+            TemporalCaller.TIME_PRODUCER -> actual == platform || actual == SpiffeTrustDomain.id("svc-trust")
+            TemporalCaller.PID_STATUS_PRODUCER -> domain == "pid-status" && actual == SpiffeTrustDomain.id("svc-status")
+            TemporalCaller.REFERENCE_PRODUCER -> actual == platform ||
+                catalogue.staticKeys.any { it.domain == domain && actual == authorisedSpiffeId(it) }
+        }
+        if (!allowed) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+    }
+
+    override fun recordPublishedPidSnapshot(svid: WorkloadSvid, compactJws: String): Boolean {
+        requireTemporalIdentity(svid, TemporalCaller.PID_STATUS_PRODUCER)
+        val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        val key = keys["pid-status-signer"] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        return synchronized(key) {
+            state.recordPublishedPidSnapshot(compactJws)
+            true
+        }
+    }
+
     override fun retainSignedReference(svid: WorkloadSvid, compactProof: String): Boolean {
+        requireTemporalIdentity(svid, TemporalCaller.REFERENCE_PRODUCER)
         val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
         state.requireVerifiedRun()
         val reference = try {
@@ -917,8 +963,7 @@ class Pkcs11KeyBroker(
 
     override fun acceptTimeChain(svid: WorkloadSvid, compactAnchors: List<String>): Boolean {
         val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
-        if (verifier.verifiedSpiffeId(svid) !in setOf(SpiffeTrustDomain.id("ops-platform"),
-                SpiffeTrustDomain.id("svc-trust"))) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        requireTemporalIdentity(svid, TemporalCaller.TIME_PRODUCER)
         state.acceptTimeChain(compactAnchors)
         return true
     }
@@ -936,11 +981,10 @@ class Pkcs11KeyBroker(
         if (key.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
         val horizon = state.prospective()
-        GenesisJws.validate(artefact, payload, horizon)
         synchronized(key) {
-            state.beginGenesis(artefact.name)
             val compact = try {
                 GenesisJws.sign(artefact, key.versionId, payload, horizon) { input ->
+                    state.beginGenesis(artefact.name)
                     token.signP256(key.tokenObjectId, input)
                 }
             } catch (failure: KeyBrokerRefusalException) { throw failure
@@ -1016,11 +1060,16 @@ class Pkcs11KeyBroker(
                             state.signTrustProjection(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
                         } else {
                             requireOrdinaryKeyUse(key)
-                            if (domain == "trusted-time" && temporal != null) {
-                                try { TimeAnchorJws.requireOrdinaryInput(input, key.versionId, temporal.binding().horizon) }
+                            if (temporal != null && domain == "trusted-time") {
+                                try { temporal.validateOrdinaryTimeInput(input, key.versionId) }
+                                catch (failure: KeyBrokerRefusalException) { throw failure }
                                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
                             }
-                            token.signP256(key.tokenObjectId, input)
+                            if (temporal != null && domain.endsWith("-status") && keyId == finalSignerForDomain(domain)) {
+                                try {
+                                    temporal.signOrdinaryStatus(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
+                                } catch (failure: IllegalArgumentException) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+                            } else token.signP256(key.tokenObjectId, input)
                         }
                     }
                     KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> {
@@ -1529,7 +1578,8 @@ class Pkcs11KeyBroker(
         }
     }
 
-    override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
+    @Synchronized override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
+        requireOpenBroker()
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
                 if (ring.current.key.status.get() != KeyStatus.CURRENT) return false
@@ -1564,6 +1614,7 @@ class Pkcs11KeyBroker(
     }
 
     override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
+        requireOpenBroker()
         existingEnvelope(keyId)?.let { ring ->
             synchronized(ring) {
                 if (ring.current.key.status.get() == KeyStatus.DESTROYED) return false
@@ -1588,11 +1639,11 @@ class Pkcs11KeyBroker(
             if (key.status.get() == KeyStatus.DESTROYED) return false
             if (!identityMatches(svid, domain, key.definition) ||
                 !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.versionId)) return false
+            if (hasFinalRetention(key)) {
+                if (!destroyExpiredFinalSigner(key)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                return true
+            }
             if (key.tokenObjectId == nextTrustObjectId) {
-                if (temporal?.phase() == TemporalPhase.SEALED) {
-                    if (!destroyExpiredTrustSuccessor(key)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-                    return true
-                }
                 try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 if (temporal != null && temporal.phase() != TemporalPhase.ABORTED) {
@@ -1622,11 +1673,16 @@ class Pkcs11KeyBroker(
         }
     }
 
-    /** Caller holds the key monitor. The durable expiry decision also authorizes interrupted erasure recovery. */
-    private fun destroyExpiredTrustSuccessor(key: TokenKey): Boolean {
-        if (key.status.get() == KeyStatus.DESTROYED || temporal?.authorizeExpiredTrustDestruction() != true) return false
-        try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
+    private fun hasFinalRetention(key: TokenKey): Boolean =
+        temporal != null && key.definition.keyId == finalSignerForDomain(domain) &&
+            (domain != "trust" || key.tokenObjectId == nextTrustObjectId && temporal.phase() == TemporalPhase.SEALED)
+
+    /** Caller holds the key monitor. The durable decision authorizes interrupted erasure recovery. */
+    private fun destroyExpiredFinalSigner(key: TokenKey): Boolean {
+        if (key.status.get() == KeyStatus.DESTROYED || temporal?.authorizeExpiredFinalSignerDestruction() != true) return false
+        try { token.destroyPrivateRetainingPublic(key.tokenObjectId) }
         catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        if (key.createdAt != null) persistStatic(key, KeyStatus.DESTROYED)
         key.status.set(KeyStatus.DESTROYED)
         return true
     }
@@ -1722,9 +1778,11 @@ class Pkcs11KeyBroker(
     )
 
     @Synchronized override fun close() {
+        if (closed) return
         stopReaper.countDown()
         temporal?.close()
         reaper.join()
+        synchronized(historyFence) { closed = true }
         try { token.close() } finally { releaseVolume() }
     }
 

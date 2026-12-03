@@ -291,6 +291,7 @@ object MdocTestIssuer {
         firstDigestId: Int = 0,
         omitLastItem: Boolean = false,
         appendIaca: Boolean = false,
+        forbiddenMsoField: String? = null,
         saltBytes: Int = if (docType in setOf("eu.europa.ec.eudi.pid.1", "eu.europa.ec.av.1")) 32 else 16,
     ): ByteArray {
         val items = elements.mapIndexed { index, (name, value) ->
@@ -314,13 +315,19 @@ object MdocTestIssuer {
             CborEncoding.text("version") to CborEncoding.text("1.0"),
             CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
             CborEncoding.text("valueDigests") to CborEncoding.map(CborEncoding.text(namespace) to CborEncoding.map(*digests.toTypedArray())),
-            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to coseKey(deviceKey)),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(*buildList {
+                add(CborEncoding.text("deviceKey") to coseKey(deviceKey))
+                if (forbiddenMsoField in setOf("keyInfo", "keyAuthorizations")) {
+                    add(CborEncoding.text(requireNotNull(forbiddenMsoField)) to CborEncoding.map())
+                }
+            }.toTypedArray()),
             CborEncoding.text("docType") to CborEncoding.text(docType),
-            CborEncoding.text("validityInfo") to CborEncoding.map(
-                CborEncoding.text("signed") to tdate(validFrom),
-                CborEncoding.text("validFrom") to tdate(validFrom),
-                CborEncoding.text("validUntil") to tdate(validUntil),
-            ),
+            CborEncoding.text("validityInfo") to CborEncoding.map(*buildList {
+                add(CborEncoding.text("signed") to tdate(validFrom))
+                add(CborEncoding.text("validFrom") to tdate(validFrom))
+                add(CborEncoding.text("validUntil") to tdate(validUntil))
+                if (forbiddenMsoField == "expectedUpdate") add(CborEncoding.text("expectedUpdate") to tdate(validUntil))
+            }.toTypedArray()),
         )
         status?.let { (idx, uri) ->
             msoEntries += CborEncoding.text("status") to CborEncoding.map(

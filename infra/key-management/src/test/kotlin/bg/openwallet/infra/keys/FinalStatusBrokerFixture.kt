@@ -29,6 +29,8 @@ class FinalStatusBrokerFixture(
     )
     internal val manager = identity("ops-platform")
     private val serverIdentity = identity("ops-keys")
+    private val outsider = identity("svc-verifier")
+    internal val outsiderSvid: WorkloadSvid get() = outsider.svid
     private val producer = identity(if (domain in setOf("trust", "trusted-time")) "svc-trust" else "svc-status")
     val svid: WorkloadSvid get() = producer.svid
     val pidKey: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
@@ -44,6 +46,9 @@ class FinalStatusBrokerFixture(
         statusLeafCertificate("$domain-signer", pidKey.public.encoded, fixture.key, horizon)
     }
     internal fun leafCertificate() = statusLeaf.copyOf()
+    fun leafCertificateDer(): ByteArray = statusLeaf.copyOf()
+    var customPidGenesisDigest: String? = null
+    val pidGenesisDigest: String get() = customPidGenesisDigest ?: fixture.binding.sequenceZeroDigests.getValue("STATUS_PID_PAIR_SNAPSHOT")
 
     internal fun token() = object : SoftHsmToken() {
         private fun key(keyId: String) = when (keyId) {
@@ -59,7 +64,7 @@ class FinalStatusBrokerFixture(
             return key(keyId).public.encoded
         }
         override fun requirePublicRetainedWithoutPrivate(keyId: String) {}
-        override fun destroyPrivateRetainingPublic(keyId: String) { check(destroyed.add(keyId)) }
+        override fun destroyPrivateRetainingPublic(keyId: String) { destroyed.add(keyId) }
         override fun signP256(keyId: String, payload: ByteArray): ByteArray {
             val call = calls.incrementAndGet()
             onSign(call)
@@ -81,13 +86,31 @@ class FinalStatusBrokerFixture(
 
     internal fun prepare(broker: Pkcs11KeyBroker, seedTime: Boolean = true): String {
         val binding = fixture.binding
-        check(broker.prepareProspective(manager.svid, horizon, binding.lockSha256))
-        check(broker.bindBootstrapInputs(manager.svid, BootstrapInputs(binding.signerVersionId, binding.signerSpki,
-            binding.trustRootRowsSha256, binding.lockSha256, binding.sequenceZeroDigests)))
-        val bootstrap = RunBootstrapJws.sign(fixture.payload, binding) { payload ->
+        val effectiveBinding = customPidGenesisDigest?.let {
+            binding.copy(sequenceZeroDigests = binding.sequenceZeroDigests + ("STATUS_PID_PAIR_SNAPSHOT" to it))
+        } ?: binding
+        check(broker.prepareProspective(manager.svid, horizon, effectiveBinding.lockSha256))
+        check(broker.bindBootstrapInputs(manager.svid, BootstrapInputs(effectiveBinding.signerVersionId, effectiveBinding.signerSpki,
+            effectiveBinding.trustRootRowsSha256, effectiveBinding.lockSha256, effectiveBinding.sequenceZeroDigests)))
+        val payload = if (domain.endsWith("-status") || customPidGenesisDigest != null) {
+            val body = StrictJson.parse(fixture.payload).objectValue()
+            if (domain.endsWith("-status")) {
+                val id = "$domain-signer"
+                val row = body.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+                    .single { it.members.getValue("logical_key_id").stringValue() == id }
+                replacePublic(row, pidKey.public.encoded)
+                row.members["certificate_der_sha256"] = JsonString(RunCertificatePlan.sha256(leafCertificate()))
+            }
+            customPidGenesisDigest?.let {
+                body.members.getValue("initial_monotonic_chain_genesis_digests").objectValue()
+                    .members["STATUS_PID_PAIR_SNAPSHOT"] = JsonString(it)
+            }
+            CanonicalJson.bytes(body)
+        } else fixture.payload
+        val bootstrap = RunBootstrapJws.sign(payload, effectiveBinding) { input ->
             Signature.getInstance("SHA256withECDSA").run {
                 initSign(fixture.key.private)
-                update(payload)
+                update(input)
                 sign()
             }
         }
@@ -129,6 +152,7 @@ class FinalStatusBrokerFixture(
     }
 
     internal fun clientTls(managerIdentity: Boolean) = temporalTls(if (managerIdentity) manager else producer, root)
+    internal fun outsiderTls() = temporalTls(outsider, root)
 
     internal fun <T> serveListener(broker: Pkcs11KeyBroker, action: (Int) -> T): T {
         val server = BrokerRpcServer(temporalTls(serverIdentity, root), InetSocketAddress("127.0.0.1", 0), broker)

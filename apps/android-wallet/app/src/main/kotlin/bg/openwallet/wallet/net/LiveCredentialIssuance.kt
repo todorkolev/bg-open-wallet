@@ -86,7 +86,12 @@ internal interface LiveIssuedCredentialVault {
         receiptDigest: String? = null,
     ): Int
 
-    suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>): Int = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+    suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>, epochId: String, retired: Boolean): Int =
+        throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    suspend fun finishPoaRetirement(epochId: String): Unit = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
+    suspend fun retryKeyDeletions() = Unit
 
     suspend fun pendingPidPair(): PendingLivePidPair? = null
     suspend fun savePendingPidPair(pair: PendingLivePidPair?): Unit = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
@@ -101,6 +106,9 @@ internal interface LiveIssuedCredentialVault {
      * the new credential is durably stored.
      */
     suspend fun storeExtended(credential: StoredLiveCredential): List<String>
+
+    suspend fun remove(kind: CredentialKind, id: String?, destroy: (String) -> Unit): Unit =
+        throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
 
     suspend fun credentials(): List<WalletCredential>
 
@@ -492,6 +500,9 @@ internal data class PidSigningHistory(
         requireAuthorized(runId, logicalKeyId, leaf.publicKey.encoded, issuedAt, LivePidPairActivation.sha256Hex(leaf.encoded))
     }
 
+    fun requirePoaStatusSigner(runId: String, key: ECPublicKey, issuedAt: Instant) =
+        requireAuthorized(runId, POA_STATUS, key.encoded, issuedAt, null)
+
     fun requireReceiptSigner(runId: String, key: ECPublicKey, activatedAt: Instant) =
         requireAuthorized(runId, RECEIPT, key.encoded, activatedAt, null)
 
@@ -511,6 +522,8 @@ internal data class PidSigningHistory(
 
     companion object {
         const val MDOC = "pid-mdoc-document-signer"
+        const val POA_MDOC = "poa-mdoc-document-signer"
+        const val POA_STATUS = "poa-status-signer"
         const val SD_JWT = "pid-sd-jwt-signer"
         const val RECEIPT = "pid-activation-receipt-signer"
 
@@ -521,7 +534,7 @@ internal data class PidSigningHistory(
             val rows = (fields.getValue("key_history") as List<*>).mapNotNull { item ->
                 val row = item as Map<*, *>
                 val logical = row["logical_key_id"] as String
-                if (logical !in setOf(MDOC, SD_JWT, RECEIPT)) return@mapNotNull null
+                if (logical !in setOf(MDOC, SD_JWT, RECEIPT, POA_MDOC, POA_STATUS)) return@mapNotNull null
                 val from = Instant.parse(row["signing_not_before"] as String)
                 val until = Instant.parse(row["signing_not_after"] as String)
                 require(from.isBefore(until))
@@ -579,6 +592,10 @@ internal object HolderSdJwtVerifier {
         pidSigningHistory: PidSigningHistory? = null,
         pidStatusOrigin: URI = defaultPidStatusOrigin,
         pinnedSignerKeyID: String? = null,
+        membershipPolicy: Map<String, Any>? = null,
+        catalogueReference: String? = null,
+        membershipRunId: String? = null,
+        membershipStatusOrigin: URI = defaultPidStatusOrigin,
     ): Verified {
         fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
@@ -738,13 +755,31 @@ internal object HolderSdJwtVerifier {
             }
         }
 
-        resolver.resolveObjectNode(payload, 0, "")
+        val disclosed = resolver.resolveObjectNode(payload, 0, "")
         if (usedDigests.size != disclosuresByDigest.size) refuse()
         if (isPid && (claims != pidClaims && claims != pidClaims + "picture" ||
                 (payload["_sd"] as? List<*>)?.size != disclosures.size)) refuse()
 
 
         val statusList = ((payload["status"] as? Map<*, *>)?.get("status_list") as? Map<*, *>)
+        if (membershipPolicy != null) {
+            val status = payload["status"] as? Map<*, *> ?: refuse()
+            val list = statusList ?: refuse()
+            val uri = URI(LiveCredentialWire.httpsUri(list["uri"]))
+            val runPath = membershipRunId?.let(Regex::escape) ?: "[A-Za-z0-9_-]{1,64}"
+            val embedded = payload["disclosure_policy"] as? Map<*, *> ?: refuse()
+            if (payload.keys != setOf("iss", "vct", "iat", "nbf", "exp", "_sd_alg", "_sd", "cnf", "status", "disclosure_policy") ||
+                payload["iat"] !is Long || payload["nbf"] != payload["iat"] || payload["_sd_alg"] != "sha-256" ||
+                claims != setOf("member") || disclosed["member"] != true ||
+                status.keys != setOf("status_list") || list.keys != setOf("idx", "uri") ||
+                (list["idx"] as? Long)?.let { it in 0L..16_383L } != true ||
+                !uri.hasSameOrigin(membershipStatusOrigin) ||
+                uri.rawPath?.matches(Regex("/membership/$runPath/[A-Za-z0-9_-]{1,96}")) != true ||
+                embedded != mapOf("rulebook" to membershipPolicy["rulebook"], "standard_pin" to membershipPolicy["standard_pin"],
+                    "catalogue_reference" to catalogueReference, "claims" to listOf("member")) ||
+                (membershipPolicy["disclosure_claims"] as? List<*>)?.contains("member") != true
+            ) refuse()
+        }
         return Verified(notBefore, expiry, claims, statusList?.get("idx") as? Long, statusList?.get("uri") as? String)
     }
 
@@ -1066,14 +1101,23 @@ internal class EncryptedLiveCredentialVault(
     private val admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null,
     private val admitVerifiedPair: ((PidPairBinding, SingleUsePidInstance, String, Instant, Boolean) -> Int)? = null,
     private val hasActivatedPair: (String) -> Boolean = { false },
-    private val admitPoa: ((List<SingleUsePidInstance>) -> Int)? = null,
+    private val admitPoa: ((List<SingleUsePidInstance>, String, Boolean) -> Int)? = null,
+    private val finishPoa: ((String) -> Unit)? = null,
+    private val removeFromPool: ((String) -> Unit)? = null,
+    private val retryPoolKeyDeletions: (() -> Unit)? = null,
 ) : LiveIssuedCredentialVault {
     private val lock = Mutex()
     private var lastAdmittedPid: PidSummary? = null
 
-    override suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>): Int = lock.withLock {
-        (admitPoa ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(instances)
+    override suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>, epochId: String, retired: Boolean): Int = lock.withLock {
+        (admitPoa ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(instances, epochId, retired)
     }
+
+    override suspend fun finishPoaRetirement(epochId: String) = lock.withLock {
+        (finishPoa ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(epochId)
+    }
+
+    override suspend fun retryKeyDeletions() { retryPoolKeyDeletions?.invoke() }
 
     override suspend fun pendingPidPair(): PendingLivePidPair? = lock.withLock { load().pendingPair }
 
@@ -1152,6 +1196,29 @@ internal class EncryptedLiveCredentialVault(
         val replaced = state.extended.filter { it.kind == credential.kind }.map { it.keyAlias }
         save(state.copy(extended = state.extended.filterNot { it.kind == credential.kind } + credential))
         replaced.filter { it != credential.keyAlias }.distinct()
+    }
+
+    override suspend fun remove(kind: CredentialKind, id: String?, destroy: (String) -> Unit) = lock.withLock {
+        val state = load()
+        val clearPid = kind == CredentialKind.PID
+        val docType = when (kind) {
+            CredentialKind.PID -> MdocIssuerSignedVerifier.PID_DOC_TYPE
+            CredentialKind.AGE -> MdocIssuerSignedVerifier.AGE_DOC_TYPE
+            else -> null
+        }
+        val rows = state.extended.filter { it.kind == kind && (id == null || id == "${it.kind.name}-${it.keyAlias}") }
+        val pending = state.pendingPair
+        val pendingAliases = if (clearPid && pending != null) listOf(pending.mdoc.keyAlias, pending.sdJwtAlias) else emptyList()
+        val deletions = state.keyDeletions + rows.map(StoredLiveCredential::keyAlias) + pendingAliases
+        val next = state.copy(
+            pid = state.pid.takeUnless { clearPid }, pendingPair = pending.takeUnless { clearPid },
+            extended = state.extended - rows.toSet(), keyDeletions = deletions,
+        )
+        if (docType != null) (removeFromPool ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(docType)
+        save(next)
+        if (clearPid) lastAdmittedPid = null
+        deletions.forEach(destroy)
+        if (deletions.isNotEmpty()) save(next.copy(keyDeletions = emptySet()))
     }
 
     override suspend fun credentials(): List<WalletCredential> = lock.withLock {
@@ -1264,6 +1331,7 @@ internal class EncryptedLiveCredentialVault(
         val pid: PidSummary? = null,
         val extended: List<StoredLiveCredential> = emptyList(),
         val pendingPair: PendingLivePidPair? = null,
+        val keyDeletions: Set<String> = emptySet(),
     )
 
     private fun load(): State {
@@ -1318,7 +1386,7 @@ internal class EncryptedLiveCredentialVault(
                     discarding = row["discarding"] == true,
                 )
             }
-            State(pid, extended, pending)
+            State(pid, extended, pending, (root["key_deletions"] as? List<*>).orEmpty().map { it as String }.toSet())
         } finally {
             plain.fill(0)
         }
@@ -1328,6 +1396,7 @@ internal class EncryptedLiveCredentialVault(
         val document = buildMap<String, Any> {
             put("v", SCHEMA_VERSION)
             put("time_unit", TIME_UNIT_SECONDS)
+            put("key_deletions", state.keyDeletions.sorted())
             state.pendingPair?.let { pending ->
                 put("pending_pid_pair", buildMap {
                     put("run_id", pending.runId)
@@ -1501,7 +1570,10 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
 /** Session-owned hooks the gateway factory uses to build the live credential vault. */
 internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
-    @Volatile var admitPoa: ((List<SingleUsePidInstance>) -> Int)? = null
+    @Volatile var retryPoolKeyDeletions: (() -> Unit)? = null
+    @Volatile var removeFromPool: ((String) -> Unit)? = null
+    @Volatile var admitPoa: ((List<SingleUsePidInstance>, String, Boolean) -> Int)? = null
+    @Volatile var finishPoa: ((String) -> Unit)? = null
     @Volatile var admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null
     @Volatile var admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null
     @Volatile var hasActivatedPair: (String) -> Boolean = { false }
@@ -1526,7 +1598,10 @@ internal class LiveCredentialHooks {
                 admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
             },
             hasActivatedPair = { hasActivatedPair(it) },
-            admitPoa = { instances -> admitPoa?.invoke(instances) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) },
+            retryPoolKeyDeletions = { retryPoolKeyDeletions?.invoke() },
+            removeFromPool = { type -> (removeFromPool ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(type) },
+            admitPoa = { instances, epoch, retire -> admitPoa?.invoke(instances, epoch, retire) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) },
+            finishPoa = { epoch -> (finishPoa ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(epoch) },
             admitVerifiedPair = { pair, mdoc, issuer, at, supersedePid ->
                 admitVerifiedPair?.invoke(pair, mdoc, issuer, at, supersedePid) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
             },

@@ -426,17 +426,24 @@ public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
     public let consumedInstanceIDs: Set<String>
     public let consumedKeyAliases: Set<String>
     public let activatedPairs: [PIDPairBinding]?
+    public let pendingKeyDeletions: Set<String>?
+    public let poaEpochID: String?
+    public let poaDrainingAliases: Set<String>?
 
     public init(
         available: [SingleUsePidInstance],
         consumedInstanceIDs: Set<String>,
         consumedKeyAliases: Set<String>,
-        activatedPairs: [PIDPairBinding]? = nil
+        activatedPairs: [PIDPairBinding]? = nil,
+        pendingKeyDeletions: Set<String>? = nil, poaEpochID: String? = nil, poaDrainingAliases: Set<String>? = nil
     ) {
         self.available = available
         self.consumedInstanceIDs = consumedInstanceIDs
         self.consumedKeyAliases = consumedKeyAliases
         self.activatedPairs = activatedPairs
+        self.pendingKeyDeletions = pendingKeyDeletions
+        self.poaEpochID = poaEpochID
+        self.poaDrainingAliases = poaDrainingAliases
     }
 }
 
@@ -539,8 +546,11 @@ public final class PidBatchPool: @unchecked Sendable {
     private let lowWaterMark: Int
     private let requiresPairActivation: Bool
     private var activatedPairs: [PIDPairBinding] = []
+    private var pendingKeyDeletions: Set<String> = []
+    private var poaEpochID: String?
+    private var poaDrainingAliases: Set<String>?
     private let persistence: (any PidBatchPoolPersistence)?
-    private let onDestroyKeyAlias: (@Sendable (String) -> Void)?
+    private let onDestroyKeyAlias: (@Sendable (String) throws -> Void)?
     private var available: [StoredInstance] = []
     private var queuedInstanceIDs: Set<String> = []
     private var queuedKeyAliases: Set<String> = []
@@ -561,7 +571,7 @@ public final class PidBatchPool: @unchecked Sendable {
         lowWaterMark: Int = PidBatchPool.defaultLowWaterMark,
         persistence: any PidBatchPoolPersistence,
         requiresPairActivation: Bool = true,
-        onDestroyKeyAlias: (@Sendable (String) -> Void)? = nil
+        onDestroyKeyAlias: (@Sendable (String) throws -> Void)? = nil
     ) throws {
         self.lowWaterMark = max(0, lowWaterMark)
         self.requiresPairActivation = requiresPairActivation
@@ -572,6 +582,9 @@ public final class PidBatchPool: @unchecked Sendable {
                 consumedInstanceIDs.formUnion(restored.consumedInstanceIDs)
                 consumedKeyAliases.formUnion(restored.consumedKeyAliases)
                 activatedPairs = restored.activatedPairs ?? []
+                pendingKeyDeletions = restored.pendingKeyDeletions ?? []
+                poaEpochID = restored.poaEpochID
+                poaDrainingAliases = restored.poaDrainingAliases
                 for item in restored.available {
                     if isAdmitted(item),
                        !consumedInstanceIDs.contains(item.instanceID),
@@ -592,6 +605,38 @@ public final class PidBatchPool: @unchecked Sendable {
                 }
             }
         }
+        try retryPendingKeyDeletions()
+    }
+
+    func retryPendingKeyDeletions() throws {
+        try lock.withLock { try deletePendingKeysLocked() }
+    }
+
+    private func deletePendingKeysLocked() throws {
+        guard let onDestroyKeyAlias, !pendingKeyDeletions.isEmpty else { return }
+        for alias in pendingKeyDeletions { try onDestroyKeyAlias(alias) }
+        try persistSnapshotLocked(availableItems: available, consumedIDs: consumedInstanceIDs,
+                                  consumedAliases: consumedKeyAliases, keyDeletions: [])
+        pendingKeyDeletions = []
+    }
+
+    func finishPoaRetirement(epochID: String) throws {
+        try lock.withLock {
+            guard poaEpochID == epochID else { throw WalletIssue.invalidTransition }
+            if let draining = poaDrainingAliases {
+                let deletions = pendingKeyDeletions.union(draining)
+                try persistSnapshotLocked(availableItems: available, consumedIDs: consumedInstanceIDs,
+                    consumedAliases: consumedKeyAliases, keyDeletions: deletions, ageEpoch: poaEpochID, drainingAliases: .some(nil))
+                poaDrainingAliases = nil
+                pendingKeyDeletions = deletions
+            }
+            try deletePendingKeysLocked()
+        }
+    }
+
+    private func canPresent(_ item: StoredInstance) -> Bool {
+        poaDrainingAliases == nil ||
+            (try? MdocDeviceResponseBuilder.issuerSignedDocType(item.encodedCredential)) != MdocIssuerSignedVerifier.ageDocType
     }
 
     private func isAdmitted(_ item: SingleUsePidInstance) -> Bool {
@@ -607,6 +652,16 @@ public final class PidBatchPool: @unchecked Sendable {
     /// Count of queued unused instances that are unexpired (`validUntil > now`) at `now`.
     public func availableCount(at now: Date) -> Int {
         lock.withLock { available.filter { $0.validUntil > now }.count }
+    }
+
+    func pidProjection(at now: Date) -> (count: Int, latestExpiry: Date?) {
+        lock.withLock {
+            let entries = available.filter {
+                $0.validUntil > now &&
+                    (try? MdocDeviceResponseBuilder.issuerSignedDocType($0.encodedCredential)) == MdocIssuerSignedVerifier.pidDocType
+            }
+            return (entries.count, entries.map(\.validUntil).max())
+        }
     }
 
     public var remainingCount: Int {
@@ -643,7 +698,7 @@ public final class PidBatchPool: @unchecked Sendable {
         at now: Date, matching: ((Data) -> Bool)? = nil, _ body: (SingleUsePidInstance) throws -> T
     ) throws -> T? {
         guard let stored = lock.withLock({
-            available.first { isAdmitted($0) && $0.validUntil > now && (matching?($0.encodedCredential) ?? true) }
+            available.first { canPresent($0) && isAdmitted($0) && $0.validUntil > now && (matching?($0.encodedCredential) ?? true) }
         }) else { return nil }
         var copy = stored.encodedCredential.withUnsafeBytes { Data($0) }
         defer { copy.resetBytes(in: copy.indices) }
@@ -667,14 +722,17 @@ public final class PidBatchPool: @unchecked Sendable {
         lock.withLock { activatedPairs.contains { $0.issuanceID == issuanceID } }
     }
 
-    func addBatch(_ instances: [SingleUsePidInstance], verifiedPair: PIDPairBinding?, supersedePID: Bool = false, agePack: Bool = false) throws -> Int {
-        var retiredAliases: [String] = []
-        let admitted = try lock.withLock {
+    func addBatch(_ instances: [SingleUsePidInstance], verifiedPair: PIDPairBinding?, supersedePID: Bool = false,
+                  agePack: Bool = false, epochID: String? = nil, retirePoaBatch: Bool = false) throws -> Int {
+        try lock.withLock {
+            try deletePendingKeysLocked()
+            let ageDocType = MdocIssuerSignedVerifier.ageDocType
+            func isAge(_ data: Data) -> Bool { (try? MdocDeviceResponseBuilder.issuerSignedDocType(data)) == ageDocType }
             if agePack {
-                let ageDocType = MdocIssuerSignedVerifier.ageDocType
-                func isAge(_ data: Data) -> Bool { (try? MdocDeviceResponseBuilder.issuerSignedDocType(data)) == ageDocType }
-                guard verifiedPair == nil, !supersedePID, instances.allSatisfy({ isAge($0.encodedCredential) }),
-                      !available.contains(where: { isAge($0.encodedCredential) })
+                guard verifiedPair == nil, !supersedePID, instances.allSatisfy({ isAge($0.encodedCredential) })
+                else { throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "") }
+                if let epochID, epochID == poaEpochID { return instances.count }
+                guard poaDrainingAliases == nil, retirePoaBatch ? epochID != nil : !available.contains(where: { isAge($0.encodedCredential) })
                 else { throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "") }
             }
             let predecessorPairs = supersedePID ? activatedPairs : []
@@ -692,12 +750,15 @@ public final class PidBatchPool: @unchecked Sendable {
                 throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "")
             }
             guard !instances.isEmpty else { throw PidBatchPoolError.emptyBatch }
-            let retired = available.filter { item in predecessorPairs.contains { $0.covers(item.detachedCopy()) } }
+            let draining = retirePoaBatch ? available.filter { isAge($0.encodedCredential) } : []
+            let drainedAliases = draining.map(\.keyAlias)
+            let nextDraining = retirePoaBatch ? Set(drainedAliases) : poaDrainingAliases
+            let retired = available.filter { item in predecessorPairs.contains { $0.covers(item.detachedCopy()) } } + draining
             let retiredIDs = Set(retired.map(\.instanceID))
             let remaining = available.filter { !retiredIDs.contains($0.instanceID) }
             let aliases = predecessorPairs.flatMap { [$0.mdocAlias, $0.sdJwtAlias] }
             let nextConsumedIDs = consumedInstanceIDs.union(retiredIDs)
-            let nextConsumedAliases = consumedKeyAliases.union(aliases)
+            let nextConsumedAliases = consumedKeyAliases.union(aliases).union(drainedAliases)
             var seenIDs: Set<String> = []
             var seenAliases: Set<String> = []
             for item in instances {
@@ -733,7 +794,8 @@ public final class PidBatchPool: @unchecked Sendable {
                     availableItems: remaining + candidateCopies,
                     consumedIDs: nextConsumedIDs,
                     consumedAliases: nextConsumedAliases,
-                    pairs: nextPairs
+                    pairs: nextPairs, keyDeletions: pendingKeyDeletions.union(aliases),
+                    ageEpoch: epochID ?? poaEpochID, drainingAliases: .some(nextDraining)
                 )
             } catch {
                 for index in candidateCopies.indices {
@@ -749,17 +811,63 @@ public final class PidBatchPool: @unchecked Sendable {
             available = remaining
             consumedInstanceIDs = nextConsumedIDs
             consumedKeyAliases = nextConsumedAliases
-            retiredAliases = aliases
+            pendingKeyDeletions.formUnion(aliases)
             activatedPairs = nextPairs
+            poaEpochID = epochID ?? poaEpochID
+            poaDrainingAliases = nextDraining
             for copy in candidateCopies {
                 available.append(copy)
                 queuedInstanceIDs.insert(copy.instanceID)
                 queuedKeyAliases.insert(copy.keyAlias)
             }
+            try deletePendingKeysLocked()
             return instances.count
         }
-        for alias in retiredAliases { onDestroyKeyAlias?(alias) }
-        return admitted
+    }
+
+    func withAgePresentation<T>(at now: Date, matching: (Data) -> Bool,
+                                _ body: (SingleUsePidInstance) throws -> T) throws -> T? {
+        try lock.withLock {
+            try deletePendingKeysLocked()
+            guard let item = available.first(where: { canPresent($0) && $0.validUntil > now && matching($0.encodedCredential) })
+            else { return nil }
+            var copy = item.encodedCredential.withUnsafeBytes { Data($0) }
+            defer { copy.resetBytes(in: copy.indices) }
+            let response = try body(SingleUsePidInstance(instanceID: item.instanceID, keyAlias: item.keyAlias,
+                statusIndex: item.statusIndex, encodedCredential: copy, validUntil: item.validUntil, statusURI: item.statusURI))
+            try removeLocked(items: [item], pairs: [], clearPID: false)
+            return response
+        }
+    }
+
+    func removeCredentials(docType: String) throws {
+        try lock.withLock {
+            try deletePendingKeysLocked()
+            let clearPID = docType == MdocIssuerSignedVerifier.pidDocType
+            let items = available.filter { (try? MdocDeviceResponseBuilder.issuerSignedDocType($0.encodedCredential)) == docType }
+            try removeLocked(items: items, pairs: clearPID ? activatedPairs : [], clearPID: clearPID,
+                             clearPoa: docType == MdocIssuerSignedVerifier.ageDocType)
+        }
+    }
+
+    private func removeLocked(items: [StoredInstance], pairs: [PIDPairBinding], clearPID: Bool, clearPoa: Bool = false) throws {
+        let ids = Set(items.map(\.instanceID))
+        let aliases = Set(items.map(\.keyAlias) + pairs.flatMap { [$0.mdocAlias, $0.sdJwtAlias] })
+        let remaining = available.filter { !ids.contains($0.instanceID) }
+        let deletions = pendingKeyDeletions.union(aliases).union(clearPoa ? (poaDrainingAliases ?? []) : [])
+        try persistSnapshotLocked(availableItems: remaining, consumedIDs: consumedInstanceIDs.union(ids),
+            consumedAliases: consumedKeyAliases.union(aliases), pairs: clearPID ? [] : activatedPairs, keyDeletions: deletions,
+            ageEpoch: clearPoa ? nil : poaEpochID, drainingAliases: .some(clearPoa ? nil : poaDrainingAliases))
+        for index in available.indices where ids.contains(available[index].instanceID) { available[index].wipe() }
+        available = remaining
+        queuedInstanceIDs.subtract(ids)
+        queuedKeyAliases.subtract(aliases)
+        consumedInstanceIDs.formUnion(ids)
+        consumedKeyAliases.formUnion(aliases)
+        pendingKeyDeletions = deletions
+        if clearPID { activatedPairs = [] }
+        if clearPoa { poaEpochID = nil; poaDrainingAliases = nil }
+        try deletePendingKeysLocked()
     }
 
     /// Atomically burns the next non-expired PID instance and persists the burn-list BEFORE
@@ -784,11 +892,13 @@ public final class PidBatchPool: @unchecked Sendable {
     ) throws -> ConsumedSingleUsePid {
         var expiredAliases: [String] = []
         let selected: SingleUsePidInstance? = try lock.withLock {
+            try deletePendingKeysLocked()
             var burned: [Int] = []
             var chosen: SingleUsePidInstance?
             var nextConsumedIDs = consumedInstanceIDs
             var nextConsumedAliases = consumedKeyAliases
             for (index, candidate) in available.enumerated() {
+                if !canPresent(candidate) { continue }
                 let expired = !isAdmitted(candidate) || candidate.validUntil <= now
                 if !expired, let matching, !matching(candidate.encodedCredential) { continue }
                 burned.append(index)
@@ -821,12 +931,13 @@ public final class PidBatchPool: @unchecked Sendable {
             return chosen
         }
         for alias in expiredAliases {
-            onDestroyKeyAlias?(alias)
+            try onDestroyKeyAlias?(alias)
         }
         guard let selected else {
             throw PidBatchPoolError.exhausted
         }
-        return ConsumedSingleUsePid(instance: selected, onDestroyKeyAlias: onDestroyKeyAlias)
+        let destroy = onDestroyKeyAlias
+        return ConsumedSingleUsePid(instance: selected, onDestroyKeyAlias: { alias in try? destroy?(alias) })
     }
 
     public func isConsumed(_ instanceID: String) -> Bool {
@@ -853,7 +964,8 @@ public final class PidBatchPool: @unchecked Sendable {
         PidBatchPoolSnapshot(
             available: available.map { $0.detachedCopy() },
             consumedInstanceIDs: consumedInstanceIDs,
-            consumedKeyAliases: consumedKeyAliases, activatedPairs: activatedPairs
+            consumedKeyAliases: consumedKeyAliases, activatedPairs: activatedPairs, pendingKeyDeletions: pendingKeyDeletions,
+            poaEpochID: poaEpochID, poaDrainingAliases: poaDrainingAliases
         )
     }
 
@@ -861,13 +973,18 @@ public final class PidBatchPool: @unchecked Sendable {
         availableItems: [StoredInstance],
         consumedIDs: Set<String>,
         consumedAliases: Set<String>,
-        pairs: [PIDPairBinding]? = nil
+        pairs: [PIDPairBinding]? = nil,
+        keyDeletions: Set<String>? = nil,
+        ageEpoch: String? = nil, drainingAliases: Set<String>?? = nil
     ) throws {
         guard let persistence else { return }
         let snap = PidBatchPoolSnapshot(
             available: availableItems.map { $0.detachedCopy() },
             consumedInstanceIDs: consumedIDs,
-            consumedKeyAliases: consumedAliases, activatedPairs: pairs ?? activatedPairs
+            consumedKeyAliases: consumedAliases, activatedPairs: pairs ?? activatedPairs,
+            pendingKeyDeletions: keyDeletions ?? pendingKeyDeletions,
+            poaEpochID: drainingAliases == nil ? poaEpochID : ageEpoch,
+            poaDrainingAliases: drainingAliases ?? poaDrainingAliases
         )
         try persistence.save(snap)
     }

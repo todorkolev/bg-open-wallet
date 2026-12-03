@@ -487,7 +487,13 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     }
     #expect(sentMessages2 == [EstablishedMdocSession.encodeSessionTermination()])
     #expect(!sentMessages2[0].contains("issuer-auth-marker".data(using: .utf8)!))
-    #expect(destroyed.values == ["alias-sign-ok", "alias-sign-fail"])
+    #expect(destroyed.values == ["alias-sign-ok"])
+    #expect(!pool.isConsumed("pid-sign-fail"))
+    let (retry, _) = try makeIncoming()
+    defer { retry.close() }
+    try model.approveIncomingBlePresentation(retry, deviceSecured: true,
+        signDeviceAuth: { _, payload in try WalletECDSA.signRaw(payload, with: holderKey) },
+        sendMessage: { _ in #expect(destroyed.values == ["alias-sign-ok", "alias-sign-fail"]) })
 }
 
 @Test func blePeripheralSessionStateBindsActiveCentralOnlyOnStateStartAndRejectsNonActiveWrites() throws {
@@ -558,8 +564,12 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     let pool = PidBatchPool(lowWaterMark: 1)
     let expired = SingleUsePidInstance(instanceID: "pid-expired", keyAlias: "alias-expired", statusIndex: 1,
         encodedCredential: Data("expired-mdoc".utf8), validUntil: now.addingTimeInterval(-60))
+    let issuer = try TestMdocIssuer()
+    let holder = try WalletECDSA.generate()
+    let pid = try issuer.issuerSigned(docType: MdocIssuerSignedVerifier.pidDocType,
+        elements: TestMdocIssuer.pidElements, deviceKey: holder.publicKey)
     let usable = SingleUsePidInstance(instanceID: "pid-usable", keyAlias: "alias-usable", statusIndex: 2,
-        encodedCredential: Data("usable-mdoc".utf8), validUntil: now.addingTimeInterval(3_600))
+        encodedCredential: pid, validUntil: now.addingTimeInterval(3_600))
     try pool.addBatch([expired])
     let pair = PIDPairBinding(issuanceID: "issuance", issuer: "https://pid.bg-open-wallet.test", activatedAt: now,
         receiptDigest: String(repeating: "a", count: 64), orderedPairDigest: String(repeating: "b", count: 64),
@@ -580,8 +590,12 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     let gateway = LiveWalletHTTPGateway(
         transport: UnusedTransport(), domains: .synthetic, storage: MemoryWalletStorage(),
         pidBatchPool: pool, clock: { now })
+    let age = try issuer.issuerSigned(deviceKey: holder.publicKey)
+    try pool.addBatch([SingleUsePidInstance(instanceID: "hidden-age", keyAlias: "age-key", statusIndex: 3,
+        encodedCredential: age, validUntil: now.addingTimeInterval(7_200))])
     let pidDoc = try #require(await gateway.snapshot().documents.first { $0.kind == .pid })
     #expect(pidDoc.remainingCount == 1)
     #expect(pidDoc.count == 1)
     #expect(pidDoc.isValid(at: now))
+    #expect(pidDoc.expires == usable.validUntil)
 }

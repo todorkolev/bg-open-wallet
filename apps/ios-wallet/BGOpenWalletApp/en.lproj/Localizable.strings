@@ -490,3 +490,5 @@
 
 "storage.trustAnchorsMissing" = "Production trust anchors are missing or invalid.";
 "issuance.auth.reason" = "Verify your identity to issue this document.";
+
+"error.LIVE_PREDICATE_NOT_SATISFIED" = "This wallet is not eligible for a proof of age.";

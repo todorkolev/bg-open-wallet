@@ -53,11 +53,15 @@ public enum MdocIssuerSignedVerifier {
 
         var validityCursor = MdocCBORCursor(try required(mso["validityInfo"]))
         let validity = try validityCursor.readStringMap()
+        try requireContract(validity["expectedUpdate"] == nil, "MSO expectedUpdate is forbidden")
         let signed = try dateTime(try required(validity["signed"]))
         let validFrom = try dateTime(try required(validity["validFrom"]))
         let validUntil = try dateTime(try required(validity["validUntil"]))
         try requireContract(signed == validFrom, "MSO signed must equal validFrom")
         try requireContract(validFrom < validUntil, "MSO validity window is empty")
+        let signerValidity = try certificateValidity(issuerSigningCertificate)
+        try requireContract(signerValidity.contains(validFrom) && signerValidity.contains(validUntil),
+                            "MSO exceeds document signer validity")
         try requireContract(validFrom <= now && now < validUntil, "Issued credential is not valid now")
 
         var digestsCursor = MdocCBORCursor(try required(mso["valueDigests"]))
@@ -68,6 +72,8 @@ public enum MdocIssuerSignedVerifier {
 
         var deviceKeyInfoCursor = MdocCBORCursor(try required(mso["deviceKeyInfo"]))
         let deviceKeyInfo = try deviceKeyInfoCursor.readStringMap()
+        try requireContract(deviceKeyInfo["keyInfo"] == nil && deviceKeyInfo["keyAuthorizations"] == nil,
+                            "Forbidden MSO device key fields")
         let deviceKey = try coseP256Key(try required(deviceKeyInfo["deviceKey"]))
         try requireContract(
             deviceKey.x == expectedDeviceKey.x && deviceKey.y == expectedDeviceKey.y,
@@ -118,7 +124,7 @@ public enum MdocIssuerSignedVerifier {
                 if isAge {
                     try requireContract(name == "age_over_18", "Unexpected proof-of-age claim")
                     var valueCursor = MdocCBORCursor(try required(item["elementValue"]))
-                    _ = try valueCursor.readBool()
+                    try requireContract(try valueCursor.readBool(), "Proof of age requires age_over_18=true")
                     try valueCursor.requireEnd()
                 }
                 let unique = names.insert(name).inserted
@@ -234,6 +240,37 @@ public enum MdocIssuerSignedVerifier {
             }
         }
         throw WalletContractError.rejected("Document Signer does not chain to a trusted issuer root")
+    }
+
+    private static func certificateValidity(_ certificate: Data) throws -> ClosedRange<Date> {
+        var der = DERReader(certificate)
+        var sequence = DERReader(try der.read(tag: 0x30))
+        try requireContract(der.isAtEnd, "Trailing certificate bytes")
+        var tbs = DERReader(try sequence.read(tag: 0x30))
+        if tbs.nextTag == 0xa0 { _ = try tbs.read(tag: 0xa0) }
+        _ = try tbs.read(tag: 0x02)
+        _ = try tbs.read(tag: 0x30)
+        _ = try tbs.read(tag: 0x30)
+        var validity = DERReader(try tbs.read(tag: 0x30))
+        let from = try certificateDate(&validity)
+        let until = try certificateDate(&validity)
+        try requireContract(validity.isAtEnd && from <= until, "Invalid certificate validity")
+        return from...until
+    }
+
+    static func certificateDate(_ validity: inout DERReader) throws -> Date {
+        guard let tag = validity.nextTag, tag == 0x17 || tag == 0x18,
+              let value = String(data: try validity.read(tag: tag), encoding: .ascii),
+              fullyMatches(value, tag == 0x17 ? "[0-9]{12}Z" : "[0-9]{14}Z")
+        else { throw WalletContractError.rejected("Invalid certificate date") }
+        let text = tag == 0x17 ? ((Int(value.prefix(2)) ?? 0) >= 50 ? "19" : "20") + value : value
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMddHHmmss'Z'"
+        guard let date = formatter.date(from: text), formatter.string(from: date) == text
+        else { throw WalletContractError.rejected("Invalid certificate date") }
+        return date
     }
 
     private static func digestMap(_ encoded: Data) throws -> [Int64: Data] {

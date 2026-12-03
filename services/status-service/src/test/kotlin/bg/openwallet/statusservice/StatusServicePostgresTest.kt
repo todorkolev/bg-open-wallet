@@ -568,7 +568,20 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
         val teardown = horizon.expiresAt
         val expiry = teardown.plus(Duration.ofDays(31))
         val issuer = "https://status.bg-open-wallet.test"
-        val leaf = selfSignedCa(broker.pidKey, horizon.runStart, expiry)
+        val leafDer = broker.leafCertificateDer()
+        val genesisSigner = TestSigner("pid-status-signer", broker.pidKey, leafDer)
+        val genesisPayload = JSON.createObjectNode().put("profile_id", profile).put("run_id", run).put("sequence", 0L)
+            .put("issued_at", horizon.runStart.toString())
+            .put("expires_at", horizon.runStart.plus(Duration.ofHours(24)).toString())
+            .put("previous_digest", "0".repeat(64))
+            .set("pid_mdoc_lists", JSON.createArrayNode())
+            .set("pid_sd_jwt_vc_lists", JSON.createArrayNode())
+        val genesisCompact = CompactJwsCodec(genesisSigner).sign(
+            genesisPayload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
+        )
+        broker.customPidGenesisDigest = sha256Hex(genesisCompact.bytes())
+        check(R2dbcSnapshotPersistence(profile, run, database, TransactionalOperator.create(R2dbcTransactionManager(factory)))
+            .compareAndSwap(null, PairSnapshotHead(0L, horizon.runStart, horizon.runStart.plus(Duration.ofHours(24)), "0".repeat(64), genesisCompact)))
         val otherSigners = listOf("wia-status-signer", "ka-status-signer", "poa-status-signer").map(::TestSigner)
         val authority = TestAuthority()
         val sources = listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PROOF_OF_AGE_MDOC)
@@ -584,7 +597,7 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             }
         }
         fun signer(client: bg.openwallet.infra.keys.RemoteKeyBrokerClient) = OpsKeysProjectionSigner(
-            client, broker.svid, "pid-status-signer", "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", leaf.encoded,
+            client, broker.svid, "pid-status-signer", "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", leafDer,
         )
         fun persistence() = R2dbcFinalPublicationPersistence(profile, run, database,
             TransactionalOperator.create(R2dbcTransactionManager(factory)))
@@ -615,7 +628,7 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             val chain = PairSnapshotChain(profile, run,
                 R2dbcSnapshotPersistence(profile, run, database, TransactionalOperator.create(R2dbcTransactionManager(factory))),
                 clock, SignedSnapshotHeadVerifier(profile, run, listOf(pidSigner)))
-            val expectedStatusDigests = saved.statusObjects.values.map { sha256Hex(it.bytes()) }.toSet()
+            val expectedStatusDigests = R2dbcFinalPublicationReader(profile, run, database).statusDigests()
             val handler = StatusHttpHandler(chain, run, issuer = issuer, clock = clock, plannedTeardown = teardown,
                 finalReader = R2dbcFinalPublicationReader(profile, run, database),
                 finalTrustCommitted = { digest, statuses ->
@@ -659,12 +672,12 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             val interruptedRun = interrupted.horizon.runId
             val interruptedTeardown = interrupted.horizon.expiresAt
             val interruptedExpiry = interruptedTeardown.plus(Duration.ofDays(31))
-            val interruptedLeaf = selfSignedCa(interrupted.pidKey, interrupted.horizon.runStart, interruptedExpiry)
+            val interruptedLeafDer = interrupted.leafCertificateDer()
             val interruptedSigner = OpsKeysProjectionSigner(client, interrupted.svid, "pid-status-signer",
-                "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", interruptedLeaf.encoded)
+                "PID_PAIR_STATUS_LIST_SIGNING", "pid-status", interruptedLeafDer)
             val publisher = StatusListPublisher(profile, interruptedRun, issuer, listOf(interruptedSigner),
                 authority, PrivateOperationSeal.inMemoryForTest())
-            val epoch = FinalEpoch(0, "0".repeat(64))
+            val epoch = FinalEpoch(1, interrupted.pidGenesisDigest)
             val lists = listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).map { type ->
                 val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
                 val uri = "$issuer/$lane/v1/$interruptedRun/list-1"
@@ -886,7 +899,7 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
         val final = snapshot(1, teardown, finalExpiry, sha256Hex(ordinary.compact.bytes()), lists)
         finalStore.commit(lists, final)
         val finalDigest = sha256Hex(final.compact.bytes())
-        val statusDigests = lists.map { sha256Hex(it.compact.bytes()) }.sorted()
+        val statusDigests = reader.statusDigests()
         val orderedStatusRows = lists.sortedWith(compareBy({ it.type.name }, { it.uri }))
         val decision = JSON.createObjectNode().put("teardown_at", teardown.toString())
             .put("final_pid_status_snapshot_digest", finalDigest)
@@ -919,30 +932,54 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
                 check(get("$path/objects/$finalDigest.jws").contentEquals(final.compact.bytes()))
                 for (list in lists) check(get(java.net.URI(list.uri).rawPath).contentEquals(list.compact.bytes()))
                 archive.write(sequenceOf(start, archive.cutover, teardown), final = decision)
-                check((runCatching { feed.finalPidCommitted(finalDigest, setOf("f".repeat(64))) }
+                check((runCatching { feed.finalPidCommitted(finalDigest, statusDigests.mapIndexed { index, row ->
+                    row.copy(compactJwtSha256 = statusDigests[statusDigests.lastIndex - index].compactJwtSha256)
+                }) }
                     .exceptionOrNull() as? StatusRefusal)?.code == RefusalCode.SNAPSHOT_INCOMPLETE)
                 check(get("$path/current.jws").contentEquals(final.compact.bytes()))
                 check(database.sql("SELECT finalized FROM status_upstream_trust_head WHERE run_id=:run")
                     .bind("run", run).map { row, _ -> row.get("finalized", Boolean::class.javaObjectType)!! }.one().block() == true)
 
                 val restarted = archive.feed(database, clock)
+                val missingFinal = object : SnapshotPersistence by persistence {
+                    override fun loadFinal(): PairSnapshotHead? = null
+                }
+                val coldChain = PairSnapshotChain(profile, run, missingFinal, clock, headVerifier)
+                val coldHandler = StatusHttpHandler(coldChain, run, objectStore, issuer, clock, teardown, reader,
+                    finalTrustCommitted = restarted::finalPidCommitted)
+                val coldRouter = StatusServiceConfiguration().statusRoutes(coldHandler)
+                val coldServer = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+                    .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+                        org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(coldRouter),
+                    )).bindNow()
+                try {
+                    check(coldChain.ordinaryHeadOrNull()?.expiresAt?.isAfter(clock.instant()) == true)
+                    val refused = http.send(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${coldServer.port()}$path/current.jws")).GET().build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                    )
+                    check(refused.statusCode() == 503 && refused.body().isEmpty())
+                } finally {
+                    coldServer.disposeNow()
+                }
+                val coldFeed = archive.feed(database, clock)
                 database.sql("ALTER TABLE status_upstream_trust_head RENAME TO status_upstream_trust_head_unavailable")
                     .fetch().rowsUpdated().block()
                 try {
-                    check(feed.finalPidCommitted(finalDigest, statusDigests.toSet()))
-                    check(runCatching { restarted.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
+                    check(feed.finalPidCommitted(finalDigest, statusDigests))
+                    check(runCatching { coldFeed.finalPidCommitted(finalDigest, statusDigests) }.isFailure)
                     check(get("$path/current.jws").contentEquals(final.compact.bytes()))
                 } finally {
                     database.sql("ALTER TABLE status_upstream_trust_head_unavailable RENAME TO status_upstream_trust_head")
                         .fetch().rowsUpdated().block()
                 }
                 java.nio.file.Files.delete(finalPath)
-                check(runCatching { restarted.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
+                check(runCatching { coldFeed.finalPidCommitted(finalDigest, statusDigests) }.isFailure)
                 check(get("$path/current.jws").contentEquals(final.compact.bytes()))
                 database.sql("UPDATE status_upstream_trust_head SET finalized=NULL WHERE run_id=:run")
                     .bind("run", run).fetch().rowsUpdated().block()
                 val upgraded = archive.feed(database, clock)
-                check(runCatching { upgraded.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
+                check(runCatching { upgraded.finalPidCommitted(finalDigest, statusDigests) }.isFailure)
             }
         } finally {
             server.disposeNow()

@@ -219,7 +219,8 @@ internal class CanonicalH2Server(
     private fun timedEndpoint(request: RawRequest, deadline: Long, nonce: Boolean, nonceSource: String? = null): WireResponse = try {
         if (nonce) {
             requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
-            padded(200, service.nonce(ExactBytes(request.body), nonceSource), CanonicalAttestationProfile.nonceResponseBytes)
+            val result = service.nonceResponse(ExactBytes(request.body), nonceSource)
+            padded(200, result.body, CanonicalAttestationProfile.nonceResponseBytes).copy(releaseDeadline = result.expiresAt)
         } else {
             requireHeaders(request, CanonicalAttestationProfile.credentialRequestHeaders, CanonicalAttestationProfile.credentialRequestBytes)
             val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
@@ -325,12 +326,18 @@ internal class CanonicalH2Server(
 
         fun writeResponse(response: WireResponse, completedAt: Long) {
             requireExchangeTime(deadline)
-            val headers = listOf(Header(":status", response.status.toString())) + response.headers
-            val headerBlock = encodeNeverIndexed(headers)
             if (response.timed) awaitResponseRelease(completedAt)
-            try {
+            val released = try {
                 requireResponseRelease(response, completedAt)
-                writeResponseFrames(response, headerBlock, completedAt)
+                response
+            } catch (failure: ProtocolFailure) {
+                service.purgeSuppressedResponse()
+                error(failure.reason, response.body.size)
+            }
+            val headers = listOf(Header(":status", released.status.toString())) + released.headers
+            val headerBlock = encodeNeverIndexed(headers)
+            try {
+                writeResponseFrames(released, headerBlock, completedAt)
             } catch (failure: ProtocolFailure) {
                 service.purgeSuppressedResponse()
                 throw failure
@@ -386,8 +393,8 @@ internal class CanonicalH2Server(
                 val count = minOf(H2_FRAME_BYTES, bodySize - offset)
                 if (offset > 0 || !firstFrameChecked) {
                     awaitResponseWindow(count)
-                    requireResponseOpen(response)
                 }
+                requireResponseOpen(response)
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

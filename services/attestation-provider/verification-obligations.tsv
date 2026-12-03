@@ -9,10 +9,13 @@ FAULT_ASSOCIATED_PHASE_LOCAL_RECOVERY	associated-phase-crash-recovery
 AC2_FORBIDDEN_ASSOCIATION_INPUTS	association-injection-rejection
 AC3_TRANSPORT_PADDING_HPACK_FRAMING_TIMING	transport-and-release-window
 AC3_UTC_REPLAY_INVALID_NONCE_RESTART	fixed-recovery-and-invalid-nonce
+R21_OPAQUE_NONCE_WORKLOAD_HANDOFF	opaque-nonce-callback
 AC3_ALL_30_RETIREMENT	all-30-retirement
 R19_DELIVERY_AWARE_BATCH_SWEEP	round19-delivery-aware-sweep
 R19_TEARDOWN_DURING_HTTP_COVER	round19-teardown-during-cover
 R20_DURABLE_HTTP2_DISPATCH	round20-dispatch-survives-crash
+R21_HTTP2_FLOW_CONTROL_DOES_NOT_LOCK_JOURNAL	dispatch-does-not-lock-journal
+R21_JOURNAL_LOCK_DEADLINE_AND_STAGING_ERASURE	journal-clock-and-staging-sweep
 R20_RECOVERY_DEADLINE_AT_HTTP2_RELEASE	round20-recovery-cover-deadline
 AC4_GENERIC_ROUTE_ABSENCE	generic-route-absence
 CTR026_DISTINCT_ACCESS_TOKEN_AND_GRANT	grant-access-token-and-dpop

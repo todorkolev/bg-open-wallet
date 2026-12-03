@@ -3,6 +3,7 @@ package bg.openwallet.infra.keys
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
 import java.util.zip.Inflater
@@ -31,6 +32,12 @@ internal fun canonicalJwsSegment(segment: String): JsonObject {
     val json = StrictJson.parse(bytes).objectValue()
     require(CanonicalJson.bytes(json).contentEquals(bytes))
     return json
+}
+
+internal fun publicationType(input: ByteArray): String {
+    val end = input.indexOf('.'.code.toByte())
+    require(end > 0)
+    return canonicalJwsSegment(input.copyOf(end).toString(Charsets.US_ASCII)).text("typ")
 }
 
 internal fun publicationSigningInput(input: ByteArray, kid: String, typ: String): JsonObject {
@@ -64,6 +71,11 @@ private enum class StatusType(val domain: String, val namespace: String, val bit
 /** Digest row shared by the final projection producer and the broker's exact wire validation. */
 data class FinalStatusListDigest(val statusType: String, val listUri: String, val compactJwtSha256: String) {
     companion object {
+        fun requireComplete(rows: List<FinalStatusListDigest>, runId: String) {
+            requireOrdered(rows, runId)
+            require(rows.map { it.statusType }.toSet() == StatusType.entries.map { it.name }.toSet())
+        }
+
         fun requireOrdered(rows: List<FinalStatusListDigest>, runId: String) {
             require(rows.isNotEmpty())
             var previous: FinalStatusListDigest? = null
@@ -85,8 +97,7 @@ internal fun requireFinalStatusLists(
 ): List<FinalStatusList> {
     val types = StatusType.entries.filter { it.domain == domain }
     val pid = domain == "pid-status"
-    val fields = setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id") +
-        if (pid) setOf("pid_status_epoch") else emptySet()
+    val fields = statusListFields(domain)
     val seenUris = HashSet<String>()
     var validatedCertificate: String? = null
     return inputs.map { input ->
@@ -121,12 +132,15 @@ internal fun requireFinalStatusLists(
         require(seenUris.add(uri))
         val status = payload.members.getValue("status_list").objectValue()
         require(status.members.keys == setOf("bits", "lst") && status.integer("bits") == type.bits.toLong())
-        requirePackedStatusList(decodeCanonical(status.text("lst")), type.bits)
+        requireFinalStatusPacking(status.text("lst"), type.bits)
         FinalStatusList(type.name, uri, if (pid) payload.integer("pid_status_epoch").also { require(it >= 0) } else null)
     }
 }
 
-private fun requirePackedStatusList(compressed: ByteArray, bits: Int) {
+/** Validates the canonical compressed final bitmap and the observable fixed-decoy counts. */
+fun requireFinalStatusPacking(encoded: String, bits: Int) {
+    require(bits == 1 || bits == 2)
+    val compressed = decodeCanonical(encoded)
     val expected = 16_384 * bits / 8
     val packed = ByteArray(expected + 1)
     val inflater = Inflater()
@@ -139,16 +153,84 @@ private fun requirePackedStatusList(compressed: ByteArray, bits: Int) {
             length += count
         }
         require(inflater.finished() && inflater.remaining == 0 && length == expected)
-        if (bits == 2) {
-            // Each pair of adjacent set bits would encode the reserved value 3.
-            require(packed.none { value -> (value.toInt() and (value.toInt() ushr 1) and 0x55) != 0 })
+        if (bits == 1) {
+            val invalid = (0 until expected).sumOf { Integer.bitCount(packed[it].toInt() and 0xff) }
+            require(invalid in 4_096..13_312)
+        } else {
+            val counts = IntArray(4)
+            for (index in 0 until expected) {
+                val octet = packed[index].toInt()
+                for (offset in 0..6 step 2) counts[(octet ushr offset) and 3]++
+            }
+            require(counts[3] == 0 && counts[2] == 2_048 && counts[1] in 2_048..11_264)
         }
     } finally { inflater.end() }
 }
 
+internal const val PID_SNAPSHOT_TYP = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
+
+internal data class PidSnapshotLink(val sequence: Long, val previousDigest: String, val issuedAt: Instant)
+
+internal fun requireOrdinaryStatusInput(
+    input: ByteArray, domain: String, kid: String, horizon: RunHorizon, now: Instant,
+): PidSnapshotLink? {
+    require(input.size <= MAX_COMPACT_CHAIN_BYTES - COMPACT_ES256_SUFFIX_BYTES)
+    if (domain == "pid-status" && publicationType(input) == PID_SNAPSHOT_TYP) {
+        val payload = publicationSigningInput(input, kid, PID_SNAPSHOT_TYP)
+        require(payload.members.keys == pidSnapshotFields)
+        val link = pidSnapshotLink(payload, horizon)
+        require(link.issuedAt >= horizon.runStart && link.issuedAt < horizon.expiresAt && link.issuedAt <= now.plusSeconds(300))
+        ChainWindow.requireExact(link.issuedAt, ChainWindow.timestamp(payload.text("expires_at")), horizon)
+        for ((field, type) in pidSnapshotLanes) {
+            var previous = ""
+            val rows = payload.members.getValue(field).arrayValue().values
+            require(rows.isNotEmpty())
+            for (row in rows.map(JsonValue::objectValue)) {
+                val uri = row.text("uri")
+                require(row.members.keys == setOf("uri", "compact_jws_sha256") && uri > previous &&
+                    type.matches(uri, horizon.runId) && row.text("compact_jws_sha256").matches(publicationDigestPattern))
+                previous = uri
+            }
+        }
+        return link
+    }
+    val parts = input.toString(Charsets.US_ASCII).split('.', limit = 3)
+    require(parts.size == 2)
+    val header = canonicalJwsSegment(parts[0])
+    require(header.members.keys == setOf("alg", "kid", "typ", "x5c") && header.text("alg") == "ES256" &&
+        header.text("kid") == kid && header.text("typ") == "statuslist+jwt")
+    val payload = canonicalJwsSegment(parts[1])
+    val types = StatusType.entries.filter { it.domain == domain }
+    require(payload.members.keys == statusListFields(domain) && payload.text("iss") == STATUS_ORIGIN &&
+        payload.text("profile_id") == horizon.profileId && payload.text("run_id") == horizon.runId &&
+        types.any { it.matches(payload.text("sub"), horizon.runId) })
+    val issued = Instant.ofEpochSecond(payload.integer("iat"))
+    val expires = Instant.ofEpochSecond(payload.integer("exp"))
+    require(issued >= horizon.runStart && issued < horizon.expiresAt && issued <= now.plusSeconds(300) &&
+        expires > issued && expires <= issued.plus(ChainWindow.finalHeadValidity) && payload.integer("ttl") == 900L)
+    return null
+}
+
+private fun statusListFields(domain: String) =
+    setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id") +
+        if (domain == "pid-status") setOf("pid_status_epoch") else emptySet()
+
+private val pidSnapshotFields = setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at",
+    "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists")
+private val pidSnapshotLanes = listOf("pid_mdoc_lists" to StatusType.PID_MDOC, "pid_sd_jwt_vc_lists" to StatusType.PID_SD_JWT_VC)
+
+private fun pidSnapshotLink(snapshot: JsonObject, horizon: RunHorizon): PidSnapshotLink {
+    val link = PidSnapshotLink(snapshot.integer("sequence"), snapshot.text("previous_digest"),
+        ChainWindow.timestamp(snapshot.text("issued_at")))
+    require(snapshot.text("profile_id") == horizon.profileId && snapshot.text("run_id") == horizon.runId &&
+        link.sequence in 1..9_007_199_254_740_991L && link.previousDigest.matches(publicationDigestPattern) &&
+        link.previousDigest != "0".repeat(64))
+    return link
+}
+
 internal fun validateFinalPidTemplate(
     template: FinalJwsDigestTemplate, lists: List<FinalStatusList>, kid: String, horizon: RunHorizon,
-): String {
+): PidSnapshotLink {
     // Every replacement changes between trials, including across slots.
     val first = lists.indices.map { it.toString(16).padStart(64, '0') }
     val second = lists.indices.map { it.toString(16).padStart(64, 'f') }
@@ -159,19 +241,16 @@ internal fun validateFinalPidTemplate(
 
 internal fun requireFinalPidSnapshot(
     input: ByteArray, lists: List<FinalStatusList>, digests: List<String>, kid: String, horizon: RunHorizon,
-): String {
+): PidSnapshotLink {
     require(input.size <= MAX_COMPACT_CHAIN_BYTES - COMPACT_ES256_SUFFIX_BYTES)
-    val snapshot = publicationSigningInput(input, kid, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws")
-    require(snapshot.members.keys == setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at",
-        "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"))
-    val epoch = snapshot.integer("sequence")
-    val predecessor = snapshot.text("previous_digest")
-    require(snapshot.text("profile_id") == horizon.profileId && snapshot.text("run_id") == horizon.runId &&
-        ChainWindow.timestamp(snapshot.text("issued_at")) == horizon.expiresAt &&
+    val snapshot = publicationSigningInput(input, kid, PID_SNAPSHOT_TYP)
+    require(snapshot.members.keys == pidSnapshotFields)
+    val link = pidSnapshotLink(snapshot, horizon)
+    require(link.issuedAt == horizon.expiresAt &&
         ChainWindow.timestamp(snapshot.text("expires_at")) == horizon.expiresAt.plus(ChainWindow.finalHeadValidity) &&
-        epoch >= 0 && predecessor.matches(publicationDigestPattern) && lists.all { it.epoch == epoch })
+        lists.all { it.epoch == link.sequence })
     var index = 0
-    for ((field, type) in listOf("pid_mdoc_lists" to StatusType.PID_MDOC, "pid_sd_jwt_vc_lists" to StatusType.PID_SD_JWT_VC)) {
+    for ((field, type) in pidSnapshotLanes) {
         val rows = snapshot.members.getValue(field).arrayValue().values
         require(rows.isNotEmpty())
         var previousUri = ""
@@ -186,7 +265,7 @@ internal fun requireFinalPidSnapshot(
         }
     }
     require(index == lists.size)
-    return predecessor
+    return link
 }
 
 private fun JsonObject.text(name: String) = members.getValue(name).stringValue()

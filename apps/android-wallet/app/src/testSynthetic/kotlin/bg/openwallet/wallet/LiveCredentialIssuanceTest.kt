@@ -986,7 +986,7 @@ class LiveCredentialIssuanceTest {
             }
         }
 
-        fun poaLane(expectedKey: ECPublicKey, exchangeSizes: MutableList<Pair<Int, Int>>): bg.openwallet.wallet.net.LiveProofOfAgeTransport {
+        fun poaLane(expectedKey: ECPublicKey, exchangeSizes: MutableList<Pair<Int, Int>>, negative: Boolean = false): bg.openwallet.wallet.net.LiveProofOfAgeTransport {
             val nonce = url(ByteArray(32) { 1 })
             val rotated = url(ByteArray(32) { 4 })
             val ka = fixtureKa(nonce, 30)
@@ -1041,7 +1041,8 @@ class LiveCredentialIssuanceTest {
                     assertEquals(ka, request["ka_compact_jwt"])
                     assertEquals(wia, request["wia_compact_jwt"])
                     assertEquals(targets, (request["ordered_target_public_keys"] as List<*>).map { ecKey(it as Map<*, *>) })
-                    mapOf("derivation_grant" to grant)
+                    if (negative) mapOf("outcome" to "PREDICATE_NOT_SATISFIED", "issuance_request_id" to request.getValue("issuance_request_id"))
+                    else mapOf("derivation_grant" to grant)
                 }
             }
             route("/attest/openid4vci/$RUN/credential") { exchange ->
@@ -1161,7 +1162,7 @@ class LiveCredentialIssuanceTest {
                     admitted += instances
                 }
             },
-            pidRemaining = { at -> pool.availableCountAt(at) },
+            pidRemaining = { at -> pool.availableCountAt(at, MdocIssuerSignedVerifier.PID_DOC_TYPE) },
             pidRoots = { pidRoots },
             eaaRoots = { eaaRoots },
             pidValidUntil = { pool.latestValidUntil },
@@ -1174,7 +1175,10 @@ class LiveCredentialIssuanceTest {
                 }
             },
             hasActivatedPair = pool::hasActivatedPair,
-            admitPoa = { pool.addBatch(it, agePack = true) },
+            admitPoa = { instances, epoch, retire -> pool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire) },
+            finishPoa = pool::finishPoaRetirement,
+            removeFromPool = pool::removeCredentials,
+            retryPoolKeyDeletions = pool::retryPendingKeyDeletions,
             admitVerifiedPair = { pair, mdoc, issuer, at, supersedePid ->
                 pool.addBatch(listOf(mdoc), issuer = issuer, issuedAt = at, verifiedPair = pair, supersedePid = supersedePid).also { admitted += mdoc }
             },
@@ -1194,10 +1198,14 @@ class LiveCredentialIssuanceTest {
             PidSigningHistory.Row(PidSigningHistory.RECEIPT, LivePidPairActivation.keyVersionId(receiptSigner),
                 "", LivePidPairActivation.sha256Hex(receiptSigner.encoded), "CURRENT", NOW.minusSeconds(999), NOW.plusSeconds(86_400)),
         ))
-        fun reopenGateway(poa: bg.openwallet.wallet.net.LiveProofOfAgeTransport? = null) = LiveWalletHttpGateway(
+        fun reopenGateway(poa: bg.openwallet.wallet.net.LiveProofOfAgeTransport? = null,
+                          restoredAuthorization: LiveWalletCredentialAuthorization? = liveAuthorization) = LiveWalletHttpGateway(
             settings, services.transport, MemoryCatalogueCheckpoint(), clock = clock,
-            credentialAuthorization = liveAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
+            credentialAuthorization = restoredAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
             activationStore = activation, lostUnitReplacement = replacement, proofOfAge = poa,
+            poaIssuerTrust = bg.openwallet.wallet.net.PoaIssuerTrust { encoded, target, _, at ->
+                MdocIssuerSignedVerifier.verify(encoded, listOf(services.pki.iaca), target, setOf(MdocIssuerSignedVerifier.AGE_DOC_TYPE), at)
+            },
             pidActivationReceiptKey = receiptSigner, pidSdJwtRoots = listOf(services.sdJwtPki.iaca), pidSigningHistory = signingHistory,
             physicalWalletKeys = AndroidHardwareKeyStore(EnrolledUnitKey(services.enrolledUnitKey), { true }, {}),
         )
@@ -1397,6 +1405,183 @@ class LiveCredentialIssuanceTest {
         assertThrows(IllegalArgumentException::class.java) { verify(claims, 32, "other") }
         val invalidDate = claims.map { if (it.first == "birth_date") it.first to CborEncoding.text("2000-01-01") else it }
         assertThrows(IllegalArgumentException::class.java) { verify(invalidDate, 32) }
+    }
+
+    @Test
+    fun membershipAdmissionRequiresTrueStatusNamespaceAndCataloguePolicy() {
+        val issuer = "https://membership.issuer.bg-open-wallet.test"
+        val pki = MdocTestPki.create(NOW, dsEku = false, sanUris = listOf(issuer))
+        val key = TestX509.p256().public as ECPublicKey
+        val vct = "urn:bg-open-wallet:synthetic:demo-membership:1"
+        val catalogueRef = "a".repeat(64)
+        val policy = mapOf("rulebook" to "rulebook", "standard_pin" to "standard", "disclosure_claims" to listOf("member"))
+        fun verify(value: Any, reference: String = catalogueRef, uri: String = "https://status.bg-open-wallet.test/membership/$RUN/list-1", idx: Long = 3) {
+            val disclosure = url(json(listOf(url(ByteArray(16)), "member", value)))
+            val header = url(json(mapOf("alg" to "ES256", "typ" to "dc+sd-jwt",
+                "x5c" to listOf(Base64.getEncoder().encodeToString(pki.ds.encoded)))))
+            val payload = url(json(mapOf(
+                "iss" to issuer, "vct" to vct, "iat" to NOW.epochSecond, "nbf" to NOW.epochSecond, "exp" to NOW.plusSeconds(60).epochSecond,
+                "_sd_alg" to "sha-256", "_sd" to listOf(url(LiveWalletCredentialAuthorization.sha256(disclosure.toByteArray()))),
+                "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(key)), "status" to mapOf("status_list" to mapOf("idx" to idx, "uri" to uri)),
+                "disclosure_policy" to mapOf("rulebook" to "rulebook", "standard_pin" to "standard", "claims" to listOf("member"),
+                    "catalogue_reference" to reference),
+            )))
+            val input = "$header.$payload"
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.dsKey.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                TestX509.derToP1363(sign())
+            }
+            HolderSdJwtVerifier.verify("$input.${url(signature)}~$disclosure~", vct, issuer, key, listOf(pki.iaca), NOW,
+                membershipPolicy = policy, catalogueReference = catalogueRef, membershipRunId = RUN)
+        }
+        verify(true)
+        assertThrows(LiveRefusal::class.java) { verify(false) }
+        assertThrows(LiveRefusal::class.java) { verify("true") }
+        assertThrows(LiveRefusal::class.java) { verify(true, reference = "b".repeat(64)) }
+        assertThrows(LiveRefusal::class.java) { verify(true, idx = 16_384) }
+        assertThrows(LiveRefusal::class.java) { verify(true, uri = "https://other.bg-open-wallet.test/membership/$RUN/list-1") }
+    }
+
+    @Test
+    fun deferredMembershipReopensWithTheExactTransactionTokenAndDpopKey() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            val alias = LiveWalletCredentialAuthorization.DPOP_ALIAS
+            val key = wallet.keys.generate(alias) as ECPublicKey
+            val destination = URI("https://membership.issuer.bg-open-wallet.test/deferred")
+            val journal = bg.openwallet.wallet.net.LiveDeferredMembership(wallet.oauthStorage)
+            for ((id, token) in listOf("first" to "token-first", "second" to "token-second")) {
+                journal.put(bg.openwallet.wallet.net.DeferredMembership(id, "issuer", "account", 5, NOW.toEpochMilli(),
+                    holderKey = "holder-$id", accessToken = token, dpopAlias = alias))
+            }
+            val reopened = bg.openwallet.wallet.net.LiveDeferredMembership(wallet.oauthStorage)
+            val authorizer = LiveWalletCredentialAuthorization(wallet.keys, null, LiveCredentialWiring.REDIRECT_URI, clock = wallet.clock)
+            val membership = bg.openwallet.wallet.net.LiveFullMembershipAuthorization(
+                authorizer, wallet.keys, destination, wallet.oauthStorage, { emptyList() }, {},
+            )
+            for (record in reopened.entries()) {
+                val headers = membership.deferred(record, destination)
+                assertEquals(record.accessToken, headers.accessToken)
+                val parts = headers.dpop.split('.')
+                val claims = objectOf(Base64.getUrlDecoder().decode(parts[1]))
+                assertEquals(url(LiveWalletCredentialAuthorization.sha256(headers.accessToken.toByteArray())), claims["ath"])
+                assertTrue(Signature.getInstance("SHA256withECDSA").run {
+                    initVerify(key)
+                    update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+                    verify(LiveCredentialProofs.p1363ToDer(Base64.getUrlDecoder().decode(parts[2])))
+                })
+            }
+        }
+    }
+
+    @Test
+    fun predecessorGrantIsRevokedAfterSuccessorCutoverWithoutDeletingSuccessorFamily() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services, productionAuthorizer = true)
+            val oauth = PidOAuthJournal(wallet.oauthStorage)
+            val predecessor = url(ByteArray(16) { 77 })
+            val oldOrdinary = "predecessor-dpop"
+            val oldFamily = "predecessor-family-dpop"
+            wallet.keys.generate(oldOrdinary)
+            wallet.keys.generate(oldFamily)
+            val oldKeys = bg.openwallet.wallet.net.PidOAuthKeys(oldOrdinary, oldFamily, RUN)
+            oauth.stage(oldKeys)
+            oauth.promote(oldKeys, bg.openwallet.wallet.net.PidReplenishmentGrant(RUN, predecessor, url(ByteArray(32) { 7 }), oldFamily),
+                wallet.keys::destroy)
+            val prior = SingleUsePidInstance(predecessor, "prior-key", 3, byteArrayOf(1), NOW.plusSeconds(600))
+            val pair = bg.openwallet.wallet.PidPairBinding(predecessor, "a".repeat(64), "b".repeat(64), prior.instanceId, prior.keyAlias,
+                LivePidPairActivation.sha256Hex(prior.encodedCredential), "prior-sd-jwt", "prior-sd-key")
+            wallet.pool.addBatch(listOf(prior), issuer = services.pidIssuer, issuedAt = NOW, verifiedPair = pair)
+            services.activationLineage = PidActivationLineage(PidActivationLineage.Kind.ORDINARY_REISSUANCE, predecessor)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            wallet.gateway.completeCredentialAuthorization(services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)))
+            val authorization = requireNotNull(wallet.liveAuthorization)
+            val successor = requireNotNull(authorization.pidIssuanceTransactionId())
+            assertNotNull(authorization.replenishmentGrant(RUN, predecessor))
+            assertEquals(1, wallet.gateway.issuePidBatch())
+            assertNull(authorization.replenishmentGrant(RUN, predecessor))
+            assertNull(wallet.keys.publicKey(oldFamily))
+            assertNotNull(authorization.replenishmentGrant(RUN, successor))
+        }
+    }
+
+    @Test
+    fun localPidDeletionErasesStoredPairAndBothKeys() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services, destroyRetiredKeys = true)
+            wallet.gateway.issuePidBatch()
+            val pair = wallet.pool.snapshot().activatedPairs.single()
+            wallet.gateway.removeCredential(CredentialKind.PID)
+            assertNull(wallet.vault.pendingPidPair())
+            assertFalse(wallet.gateway.snapshot().credentials.any { it.kind == CredentialKind.PID })
+            assertNull(wallet.keys.publicKey(pair.mdocAlias))
+            assertNull(wallet.keys.publicKey(pair.sdJwtAlias))
+        }
+    }
+
+    @Test
+    fun proofOfAgeTrustRequiresDedicatedRootHistoryAndFreshUnrevokedCrl() {
+        val domain = "https://trust.bg-open-wallet.test"
+        val doc = MdocIssuerSignedVerifier.AGE_DOC_TYPE
+        val point = "$domain/mdoc/$doc/crl/$RUN.crl"
+        val name = TestX509.tlv(0xa0, TestX509.tlv(0xa0, TestX509.tlv(0x86, point.toByteArray(Charsets.US_ASCII))))
+        val pki = MdocTestPki.create(NOW, dsExtensions = listOf(TestX509.ext("2.5.29.31", false, TestX509.seq(TestX509.seq(name)))))
+        val pid = MdocTestPki.create(NOW, name = "Unrelated PID IACA")
+        val key = TestX509.p256().public as ECPublicKey
+        val encoded = MdocTestIssuer.issuerSigned(pki, doc, doc, listOf("age_over_18" to MdocTestIssuer.TRUE),
+            key, NOW.minusSeconds(20), NOW.plusSeconds(600))
+        val signer = "poa-mdoc-document-signer"
+        fun trust(root: X509Certificate = pki.iaca, role: String = signer, revoked: Boolean = false, stale: Boolean = false):
+            bg.openwallet.wallet.net.PoaIssuerTrust {
+            val algorithm = TestX509.seq(TestX509.oid("1.2.840.10045.4.3.2"))
+            val revokedEntries = if (revoked) arrayOf(TestX509.seq(TestX509.seq(
+                TestX509.int(pki.ds.serialNumber), TestX509.utc(NOW.minusSeconds(90)),
+            ))) else emptyArray()
+            val tbs = TestX509.seq(TestX509.int(BigInteger.ONE), algorithm, pki.iaca.subjectX500Principal.encoded,
+                TestX509.utc(NOW.minusSeconds(120)), TestX509.utc(if (stale) NOW.minusSeconds(1) else NOW.plusSeconds(600)),
+                *revokedEntries, TestX509.tlv(0xa0, TestX509.seq(TestX509.ext("2.5.29.28", true, TestX509.seq(name)))))
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(pki.iacaKey.private)
+                update(tbs)
+                sign()
+            }
+            val der = TestX509.seq(tbs, algorithm, TestX509.bits(signature))
+            val spki = pki.ds.publicKey.encoded
+            val history = json(mapOf("run_id" to RUN, "key_history" to listOf(mapOf(
+                "logical_key_id" to role, "key_version_id" to "$role.${url(LiveWalletCredentialAuthorization.sha256(spki))}",
+                "certificate_der_sha256" to LivePidPairActivation.sha256Hex(pki.ds.encoded),
+                "spki_sha256" to LivePidPairActivation.sha256Hex(spki), "state" to "CURRENT",
+                "signing_not_before" to NOW.minusSeconds(60).toString(), "signing_not_after" to NOW.plusSeconds(60).toString(),
+            ))))
+            val b64 = Base64.getEncoder()
+            return requireNotNull(bg.openwallet.wallet.net.PoaIssuerTrust.fromRelease(
+                b64.encodeToString(root.encoded), b64.encodeToString(history), b64.encodeToString(der), URI(domain), "",
+            ))
+        }
+        assertEquals(doc, trust().verify(encoded, key, RUN, NOW).docType)
+        for (invalid in listOf(trust(root = pid.iaca), trust(role = "pid-mdoc-document-signer"), trust(revoked = true), trust(stale = true))) {
+            assertTrue(runCatching { invalid.verify(encoded, key, RUN, NOW) }.isFailure)
+        }
+    }
+
+    @Test
+    fun proofOfAgeMsoRejectsFalsePredicatesForbiddenFieldsAndOutOfCertificateDates() {
+        val pki = MdocTestPki.create(NOW)
+        val holder = TestX509.p256().public as ECPublicKey
+        val doc = MdocIssuerSignedVerifier.AGE_DOC_TYPE
+        fun verify(value: ByteArray, field: String? = null, until: Instant = NOW.plusSeconds(60)) =
+            MdocIssuerSignedVerifier.verify(MdocTestIssuer.issuerSigned(pki, doc, doc,
+                listOf("age_over_18" to value), holder, NOW.minusSeconds(30), until, forbiddenMsoField = field),
+                listOf(pki.iaca), holder, setOf(doc), NOW)
+        for (field in listOf("keyInfo", "keyAuthorizations", "expectedUpdate")) {
+            assertThrows(IllegalArgumentException::class.java) { verify(MdocTestIssuer.TRUE, field) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { verify(MdocTestIssuer.FALSE) }
+        assertThrows(IllegalArgumentException::class.java) {
+            verify(MdocTestIssuer.TRUE, until = pki.ds.notAfter.toInstant().plusSeconds(1))
+        }
+        assertEquals(doc, verify(MdocTestIssuer.TRUE).docType)
     }
 
     @Test
@@ -1993,7 +2178,98 @@ class LiveCredentialIssuanceTest {
             val restarted = Wallet(services, productionAuthorizer = true, oauthStorageOverride = wallet.oauthStorage, keysOverride = wallet.keys)
             assertEquals(url(ByteArray(32) { 4 }), requireNotNull(restarted.liveAuthorization).replenishmentGrant(RUN, issuanceId)?.refreshToken)
             assertEquals(30, wallet.pool.availableCountAt(NOW, MdocIssuerSignedVerifier.AGE_DOC_TYPE))
+            assertEquals(1, wallet.pool.availableCountAt(NOW, MdocIssuerSignedVerifier.PID_DOC_TYPE))
+            assertEquals(1, gateway.snapshot().credentials.single { it.kind == CredentialKind.PID }.remainingCount)
             assertEquals(listOf(16_384 to 16_384, 65_536 to 32_768, 16_384 to 16_384, 65_536 to 1_048_576), sizes.toList())
+        }
+    }
+
+    @Test
+    fun lostRefreshResponseRetainsExactPaddedBodyAndKeysForRestartRecovery() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services, productionAuthorizer = true)
+            val auth = requireNotNull(wallet.liveAuthorization)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            wallet.gateway.completeCredentialAuthorization(services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)))
+            val issuance = requireNotNull(auth.pidIssuanceTransactionId())
+            wallet.gateway.issuePidBatch()
+            val family = requireNotNull(auth.replenishmentGrant(RUN, issuance))
+            val dpop = wallet.keys.publicKey(family.keyAlias) as ECPublicKey
+            val delegate = services.poaLane(dpop, mutableListOf())
+            val bodies = mutableListOf<ByteArray>()
+            val proofs = mutableListOf<String>()
+            val lane = object : bg.openwallet.wallet.net.LiveProofOfAgeTransport by delegate {
+                override suspend fun exchange(destination: URI, headers: Map<String, String>, paddedBody: ByteArray, responseSize: Int):
+                    bg.openwallet.wallet.net.PoaCoverResponse {
+                    val response = delegate.exchange(destination, headers, paddedBody, responseSize)
+                    if (destination.path.endsWith("/token")) {
+                        bodies += paddedBody.copyOf()
+                        proofs += headers.getValue("DPoP")
+                        if (bodies.size == 1) throw java.io.IOException("Committed response was lost")
+                    }
+                    return response
+                }
+            }
+            assertTrue(runCatching { wallet.reopenGateway(lane).issueProofOfAge() }.exceptionOrNull() is java.io.IOException)
+            val staged = auth.poaFlow(family)
+            val aliases = staged.getValue("aliases").split(',')
+            assertEquals(30, aliases.size)
+            assertTrue(aliases.all { wallet.keys.publicKey(it) != null })
+            val reopened = LiveCredentialWiring.authorization(wallet.keys, services.settings(), services.transport,
+                wallet.clock, PidOAuthJournal(wallet.oauthStorage))
+            wallet.clock.current = Instant.ofEpochSecond((wallet.clock.instant().epochSecond / 60 + 1) * 60)
+            assertEquals(30, wallet.reopenGateway(lane, reopened).issueProofOfAge().epoch.issuedCredentialCount)
+            assertArrayEquals(bodies[0], bodies[1])
+            assertTrue(proofs[0] != proofs[1])
+            assertEquals(url(ByteArray(32) { 4 }), reopened.replenishmentGrant(RUN, issuance)?.refreshToken)
+        }
+    }
+
+    @Test
+    fun terminalAgeDecisionClearsTheRefreshFamilyAndNeverRequestsCredentials() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services, productionAuthorizer = true)
+            val auth = requireNotNull(wallet.liveAuthorization)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            wallet.gateway.completeCredentialAuthorization(services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID)))
+            val issuance = requireNotNull(auth.pidIssuanceTransactionId())
+            wallet.gateway.issuePidBatch()
+            val family = requireNotNull(auth.replenishmentGrant(RUN, issuance))
+            val sizes = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Int>>()
+            val lane = services.poaLane(wallet.keys.publicKey(family.keyAlias) as ECPublicKey, sizes, negative = true)
+            val refusal = runCatching { wallet.reopenGateway(lane).issueProofOfAge() }.exceptionOrNull() as LiveRefusal
+            assertEquals(LiveIssue.PREDICATE_NOT_SATISFIED, refusal.issue)
+            assertNull(auth.replenishmentGrant(RUN, issuance))
+            assertNull(wallet.keys.publicKey(family.keyAlias))
+            assertFalse(wallet.keys.keys.keys.any { it.contains("poa.attested") })
+            assertEquals(3, sizes.size)
+        }
+    }
+
+    @Test
+    fun durablePoolHoldsDrainingKeysUntilRetirementAndRecoversPredecessorDeletion() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            val key = TestX509.p256().public as ECPublicKey
+            val doc = MdocIssuerSignedVerifier.AGE_DOC_TYPE
+            fun batch(generation: Int) = List(30) { ordinal ->
+                SingleUsePidInstance("$generation-$ordinal", "key-$generation-$ordinal", ordinal,
+                    MdocTestIssuer.issuerSigned(services.pki, doc, doc, listOf("age_over_18" to MdocTestIssuer.TRUE),
+                        key, NOW.minusSeconds(30), NOW.plusSeconds(600)), NOW.plusSeconds(600))
+            }
+            val removed = mutableListOf<String>()
+            val first = PidBatchPool(store = wallet.poolStore, onDestroyKeyAlias = { removed += it })
+            first.addBatch(batch(1), agePack = true, epochId = "epoch-one")
+            first.addBatch(batch(2), agePack = true, epochId = "epoch-two", retirePoaBatch = true)
+            assertTrue(removed.isEmpty())
+            assertFalse(first.hasAvailableAt(NOW, doc))
+            val retry = PidBatchPool(store = wallet.poolStore, onDestroyKeyAlias = { error("Key service unavailable") })
+            assertThrows(IllegalStateException::class.java) { retry.finishPoaRetirement("epoch-two") }
+            assertEquals(30, retry.snapshot().pendingKeyDeletions.size)
+            val reopened = PidBatchPool(store = wallet.poolStore, onDestroyKeyAlias = { removed += it })
+            reopened.retryPendingKeyDeletions()
+            assertEquals(batch(1).map(SingleUsePidInstance::keyAlias).toSet(), removed.toSet())
+            assertTrue(reopened.hasAvailableAt(NOW, doc))
         }
     }
 
@@ -2809,7 +3085,6 @@ class LiveCredentialIssuanceTest {
             services.extendedValidFrom = NOW.minusSeconds(60)
             services.extendedValidUntil = year2300
             val wallet = Wallet(services)
-            wallet.gateway.issueDrivingLicence()
             wallet.gateway.issueHealthCard()
             // Also persist a PID summary with a far-future 2300 expiry directly through the vault.
             val pidStorage = EncryptedWalletStorage({ wallet.sealed?.copyOf() }, { wallet.sealed = it.copyOf() }, wallet.cipher)
@@ -2822,6 +3097,10 @@ class LiveCredentialIssuanceTest {
                 pidValidUntil = { year2300 },
                 clock = FixedClock(NOW),
             )
+            directVault.storeExtended(bg.openwallet.wallet.net.StoredLiveCredential(
+                CredentialKind.MDL, services.extendedIssuer, NOW.minusSeconds(60), year2300, "mdl-2300",
+                "mso_mdoc", "opaque-mdoc-record", null, null,
+            ))
             directVault.admitPidBatch(
                 listOf(SingleUsePidInstance("pid-2300", "alias-2300", 1, byteArrayOf(1), validUntil = year2300)),
                 services.pidIssuer,

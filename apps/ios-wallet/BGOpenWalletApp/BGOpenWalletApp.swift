@@ -155,14 +155,26 @@ struct BGOpenWalletApp: App {
                 allowsSyntheticDomains: walletAllowsDemoMode,
                 walletDomain: info("BGOWWalletDomain"),
                 selfCareDomain: info("BGOWSelfCareDomain"))
-            let transport = PinnedWalletTransport(trustStore: try liveTrustStore(domains: domains))
+            let tlsTrust = try liveTrustStore(domains: domains)
+            let transport = PinnedWalletTransport(trustStore: tlsTrust)
+            let signingHistory = info("BGOWPIDSigningHistoryBase64")
+                .flatMap { Data(base64Encoded: $0) }
+                .flatMap { try? PIDSigningHistory.fromRelease($0) }
+            let poaStatusKey = info("BGOWPoAStatusSignerSPKI").flatMap { Data(base64Encoded: $0) }
+                .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) }
+            let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
+            let poaTrust = signingHistory.flatMap { history in
+                info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.map {
+                    LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
+                        crl: $0, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey, pidRoots: issuerRoots)
+                }
+            }
             let pidPool = try PidBatchPool(
                 persistence: WalletPlatformPidBatchPoolStore(storage: storage),
                 onDestroyKeyAlias: { alias in
-                    try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
+                    try SecureEnclaveOperationFacade.deletePidKey(alias: alias)
                 }
             )
-            let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
             let eaaIssuerRoots = derRoots(infoKey: "BGOWEAAIssuerRootsDERBase64")
             if !walletAllowsDemoMode, (issuerRoots.isEmpty || readerTrustRoots().isEmpty) {
                 throw StartupFailure.trustAnchorsMissing
@@ -188,10 +200,11 @@ struct BGOpenWalletApp: App {
                     .flatMap { Data(base64Encoded: $0) }
                     .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) },
                 pidSdJwtTrustRoots: derRoots(infoKey: "BGOWPIDSDJWTIssuerRootsDERBase64"),
-                pidSigningHistory: info("BGOWPIDSigningHistoryBase64")
-                    .flatMap { Data(base64Encoded: $0) }
-                    .flatMap { try? PIDSigningHistory.fromRelease($0) },
-                lostUnitReplacement: try lostUnitReplacement()
+                pidSigningHistory: signingHistory,
+                lostUnitReplacement: try lostUnitReplacement(),
+                poaTransport: PinnedPoaTransport(trustStore: tlsTrust),
+                poaIssuerTrust: poaTrust,
+                poaHardwareAttester: AppleAppAttestHolderHardwareAttester()
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live

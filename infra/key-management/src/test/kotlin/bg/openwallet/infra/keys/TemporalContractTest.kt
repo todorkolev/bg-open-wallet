@@ -79,6 +79,15 @@ internal fun exactExpiry(issued: Instant): Instant = issued.plus(24, ChronoUnit.
 /** The one documented exception: the single final head signed at the exact teardown expires 31 days later. */
 internal fun finalHeadExpiry(teardown: Instant): Instant = teardown.plus(31, ChronoUnit.DAYS)
 
+private val leafHistory by lazy {
+    trustLeaves.values.flatten().map { (artifact, keyId, _) ->
+        history(keyId, keypair()).objectValue().apply {
+            members["artifact_ids"] = JsonArray(mutableListOf(ts(artifact)))
+            members["certificate_der_sha256"] = ts(sha(keyId.toByteArray()))
+        }
+    }
+}
+
 internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.ofHours(25)): TemporalFixture {
     val bootstrap = keypair()
     val trust = keypair()
@@ -89,8 +98,7 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
         generated, generated.plus(10, ChronoUnit.MINUTES), generated.plus(runLength))
     val anchor0 = anchorJws(time, version("trusted-time-signer", time), horizon, 0, horizon.runStart,
         exactExpiry(horizon.runStart), null)
-    val roots = JsonArray((0 until 9).map { index ->
-        val name = "DOMAIN_%02d".format(index)
+    val roots = JsonArray(trustLeaves.keys.sorted().mapIndexed { index, name ->
         val rootSpki = sha("$name:spki".toByteArray())
         tj("trust_domain_id" to ts(name), "root_artifact_id" to ts("ROOT_$name"),
             "root_logical_key_id" to ts("root-$index"), "root_key_version_id" to
@@ -112,8 +120,9 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
         "bootstrap_signer_spki_sha256" to ts(sha(bootstrap.public.encoded)),
         "initial_trust_projection_signer_key_version_id" to ts(version("trust-projection-signer", trust)),
         "trust_roots" to roots,
-        "key_history" to JsonArray(mutableListOf(history("synthetic-run-bootstrap-signer", bootstrap),
-            history("trust-projection-signer", trust), history("trusted-time-signer", time))),
+        "key_history" to JsonArray((listOf(history("synthetic-run-bootstrap-signer", bootstrap),
+            history("trust-projection-signer", trust), history("trusted-time-signer", time)) + leafHistory)
+            .sortedBy { it.objectValue().members.getValue("logical_key_id").stringValue() }.toMutableList()),
         "initial_monotonic_chain_genesis_digests" to JsonObject(LinkedHashMap(genesis.mapValues { ts(it.value) })))
     return TemporalFixture(CanonicalJson.bytes(body), binding, bootstrap, trust, next, time, anchor0)
 }
@@ -159,7 +168,7 @@ internal fun withPreparedTrustSigner(fixture: TemporalFixture, actualSpki: ByteA
     return fixture.copy(payload = CanonicalJson.bytes(body))
 }
 
-private fun replacePublic(row: JsonObject, actualSpki: ByteArray) {
+internal fun replacePublic(row: JsonObject, actualSpki: ByteArray) {
     val id = row.members.getValue("logical_key_id").stringValue()
     val public = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(actualSpki)) as ECPublicKey
     row.members["key_version_id"] =
@@ -176,12 +185,23 @@ internal fun initialProjection(fixture: TemporalFixture, bootstrapJws: String,
     tokenSigner: ((ByteArray) -> ByteArray)? = null): String {
     val bootstrap = StrictJson.parse(fixture.payload).objectValue()
     val roots = bootstrap.members.getValue("trust_roots").arrayValue().values
+    val oldHistory = bootstrap.members.getValue("key_history").arrayValue().values
     val domains = JsonArray(roots.map { root ->
         val fields = LinkedHashMap(root.objectValue().members)
-        fields["leaf_records"] = JsonArray(mutableListOf<JsonValue>())
+        val templates = trustLeaves.getValue(fields.getValue("trust_domain_id").stringValue())
+        fields["leaf_records"] = JsonArray(templates.map { (artifact, keyId, purpose) ->
+            val key = oldHistory.map(JsonValue::objectValue).single { it.members["logical_key_id"] == ts(keyId) }
+            tj("artifact_id" to ts(artifact), "logical_key_id" to ts(keyId), "purpose" to ts(purpose),
+                "key_version_id" to key.members.getValue("key_version_id"),
+                "leaf_der_sha256" to key.members.getValue("certificate_der_sha256"),
+                "leaf_spki_sha256" to key.members.getValue("spki_sha256"),
+                "issuer_root_der_sha256" to fields.getValue("root_der_sha256"),
+                "not_before" to key.members.getValue("valid_from"),
+                "not_after" to key.members.getValue("valid_until"), "status" to ts("CURRENT"))
+        }.toMutableList())
         JsonObject(fields)
     }.toMutableList())
-    val oldHistory = bootstrap.members.getValue("key_history").arrayValue().values
+
     val history = mutableListOf<JsonValue>()
     oldHistory.forEach { item ->
         val fields = LinkedHashMap(item.objectValue().members)
@@ -189,11 +209,16 @@ internal fun initialProjection(fixture: TemporalFixture, bootstrapJws: String,
             fields["state"] = ts("RETIRED_VALIDATION_ONLY")
             fields["signing_not_after"] = ts(retiredStamp(fixture.binding.horizon.generatedAt.plusSeconds(1)))
         }
+        if (fields.getValue("logical_key_id").stringValue() == "trust-projection-signer") {
+            fields["signing_not_after"] = ts(fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).toString())
+        }
         history += JsonObject(fields)
     }
     val nextFields = LinkedHashMap(history("trust-projection-signer", fixture.nextKey).objectValue().members)
     nextFields["state"] = ts("NEXT")
     nextFields["activation_sequence"] = JsonInteger(2)
+    nextFields["signing_not_before"] = ts(fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).toString())
+    nextFields["signing_not_after"] = ts(fixture.binding.horizon.expiresAt.toString())
     val nextRow = JsonObject(nextFields)
     replacePublic(nextRow, nextSpki)
     history += nextRow
@@ -405,7 +430,7 @@ internal fun temporalNonLiveContractTest() {
                     version, fixture.nextKey.public.encoded)
             }.isFailure) { "a fractional-second trust projection timestamp was accepted" }
         }
-        resumed.recordInitialProjection(projectionDigest)
+        resumed.recordInitialProjection(projectionDigest, TrustProjectionJws.nextFingerprint(projection, version))
         refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { resumed.beginCutover(version) }
         now[0] = fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).plusNanos(250_000_000)
         // The first anchor is stale by now: a clock that says "exact boundary" cannot authorize cutover.
@@ -667,6 +692,17 @@ internal fun temporalGenesisAndCatchUpTest() {
             GenesisJws.Artefact.STATUS_PID_PAIR_SNAPSHOT) {
                 it["pid_mdoc_lists"] = JsonArray(mutableListOf(tj("uri" to ts("u"), "extra" to ts("x"))))
             }, h, signer)
+    }
+    val oversized = genesisPayload(fixture, GenesisJws.Artefact.PROJECTION_RP_REGISTRY) { fields ->
+        val inner = tj("rows" to ts("x".repeat(200_000)))
+        fields["payload"] = inner
+        fields["payload_digest"] = ts(sha(CanonicalJson.bytes(inner)))
+    }
+    check(oversized.size < 262_144)
+    refuse(KeyBrokerRefusalReason.INVALID_GENESIS_OBJECT) {
+        GenesisJws.sign(GenesisJws.Artefact.PROJECTION_RP_REGISTRY, "k", oversized, h) {
+            error("oversized encoded genesis reached the private operation")
+        }
     }
     // list_row_order URI_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE: UTF-8 byte order (U+FF5E < U+10000 there,
     // the reverse of UTF-16 code-unit order), unique, well-formed rows.
@@ -1080,6 +1116,7 @@ internal fun certificateBootstrap(fixture: TemporalFixture, issued: Map<String, 
             "root_spki_sha256" to ts(sha(spki)), "valid_from" to window(subject)[0], "valid_until" to window(subject)[1]))
     }
     for ((subject, value) in issued) {
+        history.removeAll { it.members["logical_key_id"] == ts(subject) }
         val (der, spki) = value
         history += tj("logical_key_id" to ts(subject), "key_version_id" to ts(RunCertificatePlan.keyVersionId(subject, spki)),
             "artifact_ids" to JsonArray(mutableListOf(ts("CERTIFICATE_" + subject.uppercase()))),

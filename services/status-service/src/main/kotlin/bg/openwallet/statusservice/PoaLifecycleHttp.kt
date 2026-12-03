@@ -339,10 +339,15 @@ internal class PoaInternalLifecycle(
                     retirement, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false,
                 ).bytes().toString(Charsets.US_ASCII)
             }.subscribeOn(Schedulers.boundedElastic()).flatMap { issued ->
+                requireMutationOpen()
                 database.sql(
                     """UPDATE poa_lifecycle_reservation SET preparation_sha256=:digest,retirement_receipt=:receipt
                        WHERE association_id=:id""",
-                ).bind("digest", digest).bind("receipt", issued).bind("id", association.associationId).fetch().rowsUpdated().thenReturn(issued)
+                ).bind("digest", digest).bind("receipt", issued).bind("id", association.associationId).fetch().rowsUpdated().map { updated ->
+                    check(updated == 1L)
+                    requireMutationOpen()
+                    issued
+                }
             }
         }
     }.single().block()!!

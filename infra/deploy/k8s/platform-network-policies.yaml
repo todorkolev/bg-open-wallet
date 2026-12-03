@@ -752,6 +752,14 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    # Prometheus Operator metrics; this does not allow access to kubelets.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: kube-prometheus-stack-operator
+      ports:
+        - protocol: TCP
+          port: 10250
     # Use the node-exporter DaemonSet's pod addresses (hostNetwork disabled).
     # Direct kubelet scrapes require node-only CIDRs. See infra/deploy/README.md.
     - to:

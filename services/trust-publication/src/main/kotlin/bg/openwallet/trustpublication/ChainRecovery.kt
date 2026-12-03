@@ -23,11 +23,54 @@ internal class ChainEngine(
     private var conflicted = false
 
     fun isEmpty(): Boolean = heads.isEmpty()
-    fun isFinalized(): Boolean = persisted?.finalized == true
-    fun all(): List<ProjectionHead> = heads
+    @Synchronized fun isFinalized(): Boolean = persisted?.finalized == true
+    @Synchronized fun all(): List<ProjectionHead> = heads
+    fun earlyShutdownAt(): Instant? = persistence.earlyShutdownAt(namespace)
+    fun recordEarlyShutdown(at: Instant) = persistence.recordEarlyShutdown(namespace, at)
+
+    @Synchronized fun prepareFinalAnchor(signer: ProjectionSigner): ProjectionHead {
+        requireHealthy()
+        requireFinalSecond()
+        preparedFinalAnchor()?.let { return it }
+        if (isFinalized() || contract.artifactId != profile.trustedTime.artifactId) invalid()
+        val prior = heads.lastOrNull() ?: invalid()
+        val digest = sha256Hex(prior.compact.bytes())
+        val payload = envelope(context.teardown, null, profile.finalTeardownValidityHours, prior.sequence + 1, digest)
+        val input = codec.signingInput(payload, signer)
+        val head = signHead(input, payload, signer.keyVersionId, finalize = true)
+        requireFinalSecond()
+        if (!persistence.storePreparedFinal(namespace, digest, head.compact)) conflict()
+        return head
+    }
+
+    @Synchronized fun preparedFinalAnchor(): ProjectionHead? {
+        requireHealthy()
+        if (isFinalized()) return heads.last()
+        val compact = persistence.preparedFinal(namespace) ?: return null
+        val prior = heads.lastOrNull() ?: invalid()
+        val bytes = compact.bytes()
+        if (bytes.size > profile.chainObjectMaximumBytes) invalid()
+        val (payload, kid) = codec.verify(bytes)
+        if (!Jcs.encode(payload).contentEquals(Jcs.encode(envelope(context.teardown, null,
+                profile.finalTeardownValidityHours, prior.sequence + 1, sha256Hex(prior.compact.bytes()))))) invalid()
+        return ProjectionHead(prior.sequence + 1, context.teardown, payload.instant("expires_at"), compact, null, kid)
+    }
+
+    private fun requireFinalSecond() {
+        if (clock.instant().epochSecond != context.teardown.epochSecond) invalid()
+    }
+
+    private fun envelope(at: Instant, decision: ObjectNode?, validityHours: Long, sequence: Long,
+        previous: String): ObjectNode {
+        val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
+            .put("sequence", sequence).put("issued_at", at.toString())
+            .put("expires_at", at.plus(Duration.ofHours(validityHours)).toString()).put("previous_digest", previous)
+        if (decision != null) payload.put("payload_digest", sha256Hex(Jcs.encode(decision))).set("payload", decision)
+        return payload
+    }
 
     @Synchronized fun append(at: Instant, decision: ObjectNode?, signer: ProjectionSigner, validityHours: Long = contract.signedValidityHours,
-        finalize: Boolean = false): ProjectionHead {
+        finalize: Boolean = false, beforeFinalCommit: () -> Unit = {}): ProjectionHead {
         requireHealthy()
         if (isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
         val issued = at.truncatedTo(ChronoUnit.SECONDS)
@@ -36,11 +79,7 @@ internal class ChainEngine(
         ) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         val sequence = heads.size.toLong()
         val previous = heads.lastOrNull()?.compact?.bytes()?.let(::sha256Hex) ?: profile.emptyChainValue
-        val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
-            .put("sequence", sequence).put("issued_at", issued.toString())
-            .put("expires_at", issued.plus(Duration.ofHours(validityHours)).toString()).put("previous_digest", previous)
-        val decisionBytes = decision?.let(Jcs::encode)
-        if (decision != null) payload.put("payload_digest", sha256Hex(requireNotNull(decisionBytes))).set("payload", decision)
+        val payload = envelope(issued, decision, validityHours, sequence, previous)
         val input = codec.signingInput(payload, signer)
         if (input.size + 87 > profile.chainObjectMaximumBytes) invalid()
         // The ordinary trust broker advances its head before returning the signature.
@@ -50,10 +89,10 @@ internal class ChainEngine(
                 if (!persistence.prepare(namespace, it)) conflict()
             }
         } else null
-        return signAndCommit(input, payload, signer.keyVersionId, finalize, pending)
+        return signAndCommit(input, payload, signer.keyVersionId, finalize, pending, beforeFinalCommit)
     }
 
-    @Synchronized fun recoverPending(validate: (ObjectNode, String, Boolean) -> Unit): Boolean {
+    @Synchronized fun recoverPending(allowOrdinary: Boolean, beforeFinalCommit: (ObjectNode) -> Unit, validate: (ObjectNode, String, Boolean) -> Unit): Boolean {
         val pending = persistence.pending(namespace) ?: return false
         val input = pending.signingInput.bytes()
         val last = heads.lastOrNull() ?: invalid()
@@ -68,6 +107,7 @@ internal class ChainEngine(
         val issued = payload.instant("issued_at")
         val previous = sha256Hex(last.compact.bytes())
         val finalize = issued == context.teardown
+        if (!finalize && !allowOrdinary) return false
         val validityHours = if (finalize) profile.finalTeardownValidityHours else contract.signedValidityHours
         if (payload.propertyNames().toSet() != contract.payloadFields.toSet() ||
             payload.text("profile_id") != context.profileId || payload.text("run_id") != context.runId ||
@@ -78,31 +118,40 @@ internal class ChainEngine(
         val decision = payload["payload"] as? ObjectNode ?: invalid()
         if (payload.text("payload_digest") != sha256Hex(Jcs.encode(decision))) invalid()
         validate(payload, kid, finalize)
-        signAndCommit(input, payload, kid, finalize, pending)
+        signAndCommit(input, payload, kid, finalize, pending) { beforeFinalCommit(decision) }
         return true
     }
 
-    private fun signAndCommit(
-        input: ByteArray, payload: ObjectNode, kid: String, finalize: Boolean, pending: PendingChainLink?,
-    ): ProjectionHead {
-        if (finalize && clock.instant().epochSecond != context.teardown.epochSecond) invalid()
+    private fun signHead(input: ByteArray, payload: ObjectNode, kid: String, finalize: Boolean): ProjectionHead {
         val compact = codec.sign(input, kid, finalize)
         try {
             codec.verify(compact.bytes())
         } catch (failure: TrustRefusal) {
             throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE, failure)
         }
-        val nextHead = ProjectionHead(heads.size.toLong(), payload.instant("issued_at"), payload.instant("expires_at"), compact,
+        return ProjectionHead(heads.size.toLong(), payload.instant("issued_at"), payload.instant("expires_at"), compact,
             payload["payload"]?.let { ExactBytes(Jcs.encode(it)) }, kid)
-        val nextState = PersistedChain(persisted?.objects.orEmpty() + compact, finalize)
+    }
+
+    private fun signAndCommit(
+        input: ByteArray, payload: ObjectNode, kid: String, finalize: Boolean, pending: PendingChainLink?,
+        beforeFinalCommit: () -> Unit,
+    ): ProjectionHead {
+        if (finalize) requireFinalSecond()
+        val nextHead = signHead(input, payload, kid, finalize)
+        val nextState = PersistedChain(persisted?.objects.orEmpty() + nextHead.compact, finalize)
         val expectedDigest = persisted?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
         val committed = persistence.compareAndSwap(namespace, expectedDigest, persisted, nextState) {
-            if (finalize && clock.instant().epochSecond != context.teardown.epochSecond) invalid()
+            if (finalize) {
+                beforeFinalCommit()
+                requireFinalSecond()
+            }
         }
         if (!committed) conflict()
         persisted = nextState
         heads = heads + nextHead
-        pending?.let { persistence.clearPending(namespace, it) }
+        // The CAS accepted the decision. Cleanup is retried before staging the next successor.
+        pending?.let { runCatching { persistence.clearPending(namespace, it) } }
         return nextHead
     }
 
@@ -113,23 +162,26 @@ internal class ChainEngine(
 
     private fun invalid(): Nothing = throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
 
-    @Synchronized fun current(): ProjectionHead {
+    @Synchronized fun current(committedFinal: ProjectionHead? = null, keepThroughTeardownSecond: Boolean = false): ProjectionHead {
         requireHealthy()
-        val head = heads.lastOrNull() ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val head = committedFinal ?: heads.lastOrNull() ?: invalid()
         val now = clock.instant()
-        if (now >= head.expiresAt || now >= context.teardown && !isFinalized() ||
+        val waitingForCommit = keepThroughTeardownSecond && now.epochSecond == context.teardown.epochSecond
+        if (now < context.runStart || now >= head.expiresAt || now >= context.teardown && !isFinalized() && committedFinal == null && !waitingForCommit ||
             head.compact.bytes().size > profile.currentResponseMaximumBytes) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         }
         return head
     }
 
-    @Synchronized fun chainPage(firstSequence: Long, targetSequence: Long): ObjectNode {
+    @Synchronized fun chainPage(firstSequence: Long, targetSequence: Long, committedFinal: ProjectionHead? = null): ObjectNode {
         requireHealthy()
-        if (firstSequence < 0 || targetSequence < firstSequence || targetSequence >= heads.size) {
+        if (clock.instant() < context.runStart) invalid()
+        val visible = if (committedFinal != null && !isFinalized()) heads + committedFinal else heads
+        if (firstSequence < 0 || targetSequence < firstSequence || targetSequence >= visible.size) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         }
-        val target = heads[targetSequence.toInt()]
+        val target = visible[targetSequence.toInt()]
         val page = JSON.createObjectNode().put("schema_version", 1).put("artifact_id", contract.artifactId)
             .put("profile_id", context.profileId).put("run_id", context.runId).put("first_sequence", firstSequence)
             .put("last_sequence", firstSequence).put("target_head_sequence", targetSequence)
@@ -138,7 +190,7 @@ internal class ChainEngine(
         val objects = page["objects"] as ArrayNode
         val maximumLast = minOf(targetSequence, firstSequence + profile.chainObjectCardinalityMaximum - 1)
         for (sequence in firstSequence..maximumLast) {
-            val compact = heads[sequence.toInt()].compact.bytes()
+            val compact = visible[sequence.toInt()].compact.bytes()
             if (compact.size > profile.chainObjectMaximumBytes) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             objects.add(compact.toString(StandardCharsets.US_ASCII))
             page.put("last_sequence", sequence).put("has_more", sequence < targetSequence)
@@ -165,8 +217,11 @@ internal class ChainEngine(
                 payload["sequence"]?.asLong() != index.toLong()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             val issued = payload.instant("issued_at")
             val expires = payload.instant("expires_at")
+            val final = stored.finalized && index == stored.objects.lastIndex
+            val validity = if (final) profile.finalTeardownValidityHours else contract.signedValidityHours
             if (priorIssued?.let { issued < it } == true || issued > clock.instant().plus(Duration.ofMinutes(profile.issuedAtSkewMinutes)) ||
-                expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))
+                issued < context.runStart || issued > context.teardown || final != (issued == context.teardown) ||
+                expires != issued.plus(Duration.ofHours(validity))
             ) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             val expectedPrior = previous?.let(::sha256Hex) ?: profile.emptyChainValue
             if (payload.text("previous_digest") != expectedPrior || (index == 0) != (expectedPrior == profile.emptyChainValue)) {
@@ -224,7 +279,7 @@ internal class ChainPageVerifier(
             if (pageBytes.isEmpty() || !capturedDigest.matches(Regex("^[0-9a-f]{64}$"))) invalid()
             var expectedSequence = prior?.sequence?.plus(1) ?: 0L
             var previousDigest = prior?.compact?.bytes()?.let(::sha256Hex) ?: profile.emptyChainValue
-            var priorIssued = prior?.issuedAt
+            var previous = prior
             var final: ProjectionHead? = null
             pageBytes.forEachIndexed { pageIndex, raw ->
                 if (raw.size > profile.chainResponseMaximumBytesPerPage || !raw.contentEquals(Jcs.encodeRaw(raw))) invalid()
@@ -255,17 +310,22 @@ internal class ChainPageVerifier(
                     } else {
                         contract.signedValidityHours
                     }
-                    if (priorIssued?.let { issued < it } == true ||
+                    if (previous?.let { issued < it.issuedAt || it.issuedAt == context.teardown } == true ||
+                        expectedSequence == 0L && issued != context.runStart ||
                         issued > at.plus(Duration.ofMinutes(profile.issuedAtSkewMinutes)) ||
                         issued < context.runStart || issued > context.teardown ||
                         expires != issued.plus(Duration.ofHours(expectedValidityHours))
                     ) invalid()
                     val decision = payload["payload"]?.let(Jcs::encode)
                     if (decision != null && payload.text("payload_digest") != sha256Hex(decision)) invalid()
-                    final = ProjectionHead(expectedSequence, issued, expires, ExactBytes(compact), decision?.let(::ExactBytes), kid)
+                    if (contract.artifactId == profile.projection.artifactId) {
+                        verifyProjectionSigner(payload["payload"] as? ObjectNode ?: invalid(), kid, issued, previous)
+                    }
+                    val head = ProjectionHead(expectedSequence, issued, expires, ExactBytes(compact), decision?.let(::ExactBytes), kid)
+                    final = head
+                    previous = head
                     previousDigest = sha256Hex(compact)
                     if (expectedSequence == 0L && previousDigest != expectedGenesisDigest) invalid()
-                    priorIssued = issued
                     expectedSequence++
                 }
             }
@@ -277,6 +337,38 @@ internal class ChainPageVerifier(
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
         } catch (failure: Exception) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
+    }
+
+    private fun verifyProjectionSigner(decision: ObjectNode, kid: String, issued: Instant, previous: ProjectionHead?) {
+        val cutover = context.runStart.plus(Duration.ofHours(profile.rotationHours))
+        fun signerRows(value: ObjectNode): List<ObjectNode> {
+            val history = value["key_history"] as? ArrayNode ?: invalid()
+            return history.toList().map { it as? ObjectNode ?: invalid() }.filter { it.text("logical_key_id") == contract.logicalKeyId }
+        }
+        val rows = signerRows(decision)
+        if (rows.size != 2 || rows.map { it.text("key_version_id") }.toSet().size != 2) invalid()
+        val predecessor = rows.single { it.chainInteger("activation_sequence") == 1L }
+        val successor = rows.single { it.chainInteger("activation_sequence") == 2L }
+        val preCutover = issued < cutover
+        val signer = if (preCutover) predecessor else successor
+        if (predecessor.text("state") != if (preCutover) "CURRENT" else "RETIRED_VALIDATION_ONLY") invalid()
+        if (successor.text("state") != if (preCutover) "NEXT" else "CURRENT") invalid()
+        if (predecessor.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
+            successor.instant("signing_not_after") <= cutover ||
+            kid != signer.text("key_version_id") || issued < signer.instant("signing_not_before") ||
+            issued != context.teardown && issued >= signer.instant("signing_not_after") ||
+            issued < signer.instant("valid_from") || issued > signer.instant("valid_until") ||
+            issued == signer.instant("valid_until") && issued != context.teardown
+        ) invalid()
+        if (previous != null) {
+            val priorDecision = JSON.readTree(previous.decisionPayload?.bytes() ?: invalid()) as? ObjectNode ?: invalid()
+            val oldRows = signerRows(priorDecision).associateBy { it.text("key_version_id") }
+            if (previous.issuedAt < cutover && !preCutover && issued != cutover) invalid()
+            for (row in rows) {
+                val priorRow = oldRows[row.text("key_version_id")] ?: invalid()
+                if (priorRow.deepCopy().put("state", row.text("state")) != row) invalid()
+            }
         }
     }
 

@@ -145,10 +145,12 @@ Use the same `BGOW_PID_PUBLIC_ORIGIN` configured on PID Provider. Set
 It verifies the issuer and expiry and consumes each issuer's `jti` once when
 committing the Key Attestation. Setting `BGOW_WP_INTERNAL_BASE_URL` on an issuer
 enables HMAC-authenticated preregistration using `BGOW_WP_ISSUER_CALLBACK_SECRET`.
-The session-bound HMAC registration format remains supported. The mobile KA
-`nonce` claim binds a signed issuer nonce as
-`sha256:<base64url SHA-256 of the compact nonce JWS>`. Each holder proof
-carries the full compact nonce.
+Configure the same callback URL and secret on SVC-ATTEST for the standard PoA
+exchange. SVC-ATTEST registers the opaque nonce before returning it to the
+wallet. SVC-WP consumes the registration when issuing the nonce-bound WIA and
+30-key KA. Session-bound HMAC registrations remain supported. The signed-nonce
+mobile path carries the exact compact issuer nonce JWS in the KA `nonce` claim
+and in every holder proof.
 
 Standalone PID and extended mDL/EHIC issuance use the configured minimum
 assurance from `BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE` and

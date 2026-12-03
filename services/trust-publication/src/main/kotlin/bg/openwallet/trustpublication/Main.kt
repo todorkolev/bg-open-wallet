@@ -28,6 +28,7 @@ data class TrustRuntimeInputs(
     val projectionPersistence: ChainPersistence,
     val timePersistence: ChainPersistence,
     val clock: Clock,
+    val finalStatus: FinalStatusPublicationSource? = null,
 )
 
 @SpringBootApplication(proxyBeanMethods = false)
@@ -42,13 +43,14 @@ class TrustPublicationConfiguration {
     @Bean fun trustRuntimeInputs(profile: CanonicalTrustProfile, environment: Environment): TrustRuntimeInputs =
         ProductionTrustRuntime.load(profile, System.getenv(), environment.getProperty("bgow.trust.read-only") == "true")
 
-    @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustProjectionService = TrustProjectionService(
+    @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs,
+        anchors: TrustedTimeAnchorService): TrustProjectionService = TrustProjectionService(
         profile, inputs.bootstrap, inputs.currentTrustSigner, inputs.successorTrustSigner, inputs.initialTrustDecision,
-        inputs.projectionPersistence, inputs.clock,
+        inputs.projectionPersistence, inputs.clock, inputs.finalStatus, anchors,
     )
 
     @Bean fun trustedTimeAnchorService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustedTimeAnchorService = TrustedTimeAnchorService(
-        profile, inputs.bootstrap.context, inputs.trustedTimeSigner, inputs.timePersistence, inputs.clock,
+        profile, inputs.bootstrap.context, inputs.trustedTimeSigner, inputs.timePersistence, inputs.clock, inputs.bootstrap.genesisDigests.getValue(profile.trustedTime.artifactId),
     )
 
     @Bean fun trustedTimeRefreshService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs, anchors: TrustedTimeAnchorService): TrustedTimeRefreshService =

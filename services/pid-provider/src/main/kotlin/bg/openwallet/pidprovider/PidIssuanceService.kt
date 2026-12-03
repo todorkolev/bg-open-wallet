@@ -174,7 +174,9 @@ class PidIssuanceService(
         val presentedJkt = command.dpopJkt.takeIf(String::isNotEmpty)
         if (presentedJkt != null && !isB64(presentedJkt, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val dpop = command.dpopProof?.let {
-            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen)
+            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen).also { proof ->
+                if (!isB64(proof.jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
         }
         val dpopJkt = dpop?.keyThumbprint ?: presentedJkt ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (grant is ScopeGrant.Standalone) return parStandalone(command, grant.requestedScope, dpopJkt, dpop)
@@ -771,7 +773,8 @@ class PidIssuanceService(
         if (keyThumbprints.distinct().size != 30 || keyThumbprints.any { it in reservedRoleKeys }) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        val ka = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys)
+        val recovering = transaction.poaGrantBinding == binding && transaction.poaGrantResponse != null
+        val ka = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys, requireFresh = !recovering)
         if (!transaction.hasActivePoaAuthorization() || transaction.poaAccessToken != command.accessToken) {
             throw ProtocolFailure(FailureReason.CONFLICT)
         }
@@ -795,7 +798,9 @@ class PidIssuanceService(
             val premises = commitPremises(listOf(dpop), listOf(bindingDeadline))
             transaction.poaGrantBinding = binding
             if (predicateValue == PredicateValue.TRUE) {
-                val now = clock.instant(); val reference = randomB64(16); val jti = randomB64(16)
+                val now = clock.instant()
+                val reference = randomB64(16)
+                val jti = poaGrantTokenBinding(command.accessToken, reference)
                 transaction.poaPredicateEvidenceBinding = predicateEvidenceBinding(predicateEvidenceDigest,
                     requestId, reference, jti, "GRANTED")
                 val payload = JSON.createObjectNode().put("aud", "SVC-ATTEST").put("derivation_reference", reference)
@@ -916,9 +921,7 @@ class PidIssuanceService(
         val configuration = configuration(command.configurations.single())
         val expected = if (transaction.issued.isEmpty()) PidConfiguration.MDOC else PidConfiguration.SD_JWT
         if (configuration != expected) throw ProtocolFailure(FailureReason.WRONG_ORDER)
-        val proof = certificateVerifier.verifyCredentialProof(command.proof, transaction.runId) { nonce ->
-            issuerNonceTokens?.verifies(nonce, publicOrigin) == true
-        }
+        val proof = certificateVerifier.verifyCredentialProof(command.proof, transaction.runId)
         val targetJkt = proof.key.thumbprint()
         if (transaction.restartTargetJkt != null && transaction.restartTargetJkt != targetJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (targetJkt in transaction.usedTargetKeys ||
@@ -1325,7 +1328,8 @@ class PidIssuanceService(
                         Jose.decode(token).payload["jti"].requireText(FailureReason.WRONG_BODY) == jti
                     } == true)
         } ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val committedAt = transaction.epochTerminalizedAt ?: clock.instant().truncatedTo(ChronoUnit.SECONDS).also { now ->
+        val priorCommit = transaction.epochTerminalizedAt?.takeIf { transaction.epochTerminalizationDigest == digest }
+        val committedAt = priorCommit ?: clock.instant().truncatedTo(ChronoUnit.SECONDS).also { now ->
             transaction.clearPoaEpoch()
             transaction.poaPreviousRefreshTokenSha256 = null
             transaction.poaRotationBinding = null

@@ -7,6 +7,7 @@ import bg.openwallet.verifier.proximity.ProvisioningTextStore
 import bg.openwallet.verifier.proximity.ReaderRequestSigner
 import bg.openwallet.verifier.proximity.VerifierReaderProvisioning
 import bg.openwallet.verifier.proximity.VerifierTrustListLoader
+import bg.openwallet.verifier.proximity.VerifierTrustedTime
 import bg.openwallet.verifier.proximity.VerifierStatusListBundle
 import bg.openwallet.verifier.proximity.PoaVerifierTrust
 import java.util.Base64
@@ -28,6 +29,7 @@ internal class VerifierTrustConfiguration(
     private val packagedStatusBundle: () -> String? = { null },
     poaTrust: PoaVerifierTrust? = null,
     private val operatorAnchors: List<X509Certificate> = emptyList(),
+    val trustedTime: VerifierTrustedTime? = null,
 ) {
     private val trustList = FileTextStore(File(directory, "iaca-trust-list.jws"))
     private val trustSequence = FileTextStore(File(directory, "iaca-trust-list.sequence"))
@@ -133,13 +135,20 @@ internal class VerifierTrustConfiguration(
         fun create(context: Context): VerifierTrustConfiguration {
             val directory = File(context.noBackupFilesDir, "verifier-trust").apply { mkdirs() }
             val operatorAnchors = VerifierTrustListLoader.configuredOperatorAnchors()
+            val trustedTime = runCatching {
+                val pins = requireNotNull(packagedText("verifier-trusted-time.json", MAX_TRUST_LIST_BYTES))
+                VerifierTrustedTime.fromRelease(pins, android.os.SystemClock::elapsedRealtime)
+            }.getOrNull()
+            val clock = { checkNotNull(trustedTime?.now()) { "Trusted time is unconfigured" } }
             return VerifierTrustConfiguration(
                 directory = directory,
                 reader = VerifierReaderProvisioning(
                     AndroidReaderProvisioningKeyStore(),
                     FileTextStore(File(directory, "reader-chain.pem")),
                 ),
-                loader = VerifierTrustListLoader(operatorAnchors),
+                loader = VerifierTrustListLoader(operatorAnchors, clock),
+                clock = clock,
+                trustedTime = trustedTime,
                 operatorAnchors = operatorAnchors,
                 packagedTrustList = { packagedText("verifier-iaca-trust-list.jws", MAX_TRUST_LIST_BYTES) },
                 packagedStatusBundle = { packagedText("status-lists.jws", VerifierStatusListBundle.MAX_BYTES) },

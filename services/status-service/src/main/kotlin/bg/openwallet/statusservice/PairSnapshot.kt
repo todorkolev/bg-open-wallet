@@ -75,8 +75,12 @@ class PairSnapshotPublisher(
                 payload["profile_id"]?.asString() != profileId || payload["run_id"]?.asString() != runId
             ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
         }
-        val previousDigest = chain.currentOrNull()?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
+        val priorHead = chain.currentOrNull()
+        val previousDigest = priorHead?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
         if (previousDigest != (expectedPriorDigest ?: "0".repeat(64))) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+        if (priorHead != null) {
+            signer.recordPublishedPidSnapshot(priorHead.compact.bytes().toString(Charsets.US_ASCII))
+        }
         val issuedAt = at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         val expiresAt = issuedAt.plus(Duration.ofHours(24))
         val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId).put("sequence", sequence)
@@ -88,6 +92,7 @@ class PairSnapshotPublisher(
         )
         val head = PairSnapshotHead(sequence, issuedAt, expiresAt, previousDigest, compact)
         if (!chain.compareAndSwap(expectedPriorDigest, head)) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+        signer.recordPublishedPidSnapshot(head.compact.bytes().toString(Charsets.US_ASCII))
         return head
     }
 

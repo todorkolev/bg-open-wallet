@@ -55,8 +55,12 @@ private class MacLookupDouble(
 private fun testBrokerOpcodeParity(moduleRoot: Path) {
     val source = Files.readString(moduleRoot.resolve("src/main/kotlin/bg/openwallet/infra/keys/BrokerRpc.kt"))
     val server = source.substring(source.indexOf("private fun handle("))
-    val arms = Regex("(?m)^ {16}(\\d+) ->").findAll(server).map { it.groupValues[1].toInt() }.toList()
-    val calls = Regex("call\\(\\s*(?:svid|null),\\s*(\\d+),").findAll(source).map { it.groupValues[1].toInt() }.toList()
+    val numbers = Regex("""\d+""")
+    fun opcodes(pattern: Regex, text: String): List<Int> = pattern.findAll(text).flatMap { match ->
+        numbers.findAll(match.groupValues[1]).map { it.value.toInt() }
+    }.toList()
+    val arms = opcodes(Regex("""(?m)^ {16}(\d+(?:, \d+)*) ->"""), server)
+    val calls = opcodes(Regex("""call\(\s*(?:svid|null),\s*(\d+|if \([^()\n]*\) \d+ else \d+),"""), source)
     check(arms.size == arms.toSet().size) { "duplicate dispatch arm in $arms" }
     check(calls.size == calls.toSet().size) { "duplicate client call number in $calls" }
     check(arms.toSet() == calls.toSet()) { "server arms $arms differ from client calls $calls" }

@@ -1,7 +1,10 @@
 import copy
 import re
+import shutil
 import unittest
 from pathlib import Path
+
+import yaml
 
 from verify_deploy import (
     CHART,
@@ -17,6 +20,7 @@ from verify_deploy import (
     deep_merge,
     helm_headless_service_name,
     helm_suffixed_name,
+    helm_template,
     helm_template_source_failures,
     infrastructure_failures,
     is_internal_ip_block,
@@ -696,6 +700,7 @@ import {{
         source = '''
 variable "enabled" { type = bool }
 variable "limit" { type = number }
+variable "limits" { type = list(number) }
 locals { invalid_limit = var.enabled + 1 }
 resource "terraform_data" "counted" { count = 2 }
 import {
@@ -711,6 +716,9 @@ import {
             ("range(0, var . enabled + 1)", "cannot evaluate numeric argument"),
             ("range(0, var.enabled + length([]))", "cannot evaluate numeric argument"),
             ("range(0, length([]) + (var . enabled * 2))", "cannot evaluate numeric argument"),
+            ("range(0, var.limits[0] + var . enabled)", "cannot evaluate numeric argument"),
+            ("range(0, (var.limits)[0] + (var . enabled * 2))", "cannot evaluate numeric argument"),
+            ("range(0, var.limits[0] + var.limit)", None),
             ("range(0, local.invalid_limit)", "cannot evaluate numeric argument"),
             ("range(0, var.limit + 1)", None),
             ("range(0, var . limit + length([]))", None),
@@ -879,6 +887,180 @@ resource "{kind}" "extra_managed_policy" {{
                     failures = infrastructure_failures({**files, path: extra}, TERRAFORM)
                     self.assertTrue(any("extra_managed_policy" in failure and description in failure
                                         for failure in failures), failures)
+
+    def test_role_level_managed_policy_arns_conflicts_with_standalone_attachments(self):
+        files = terraform_files(TERRAFORM)
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        for role, policies in (
+            ("ebs_csi", '[]'),
+            ("nodes", '["arn:aws:iam::aws:policy/ReadOnlyAccess"]'),
+            ("cluster", '["arn:aws:iam::aws:policy/AmazonEKSClusterPolicy", "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"]'),
+        ):
+            with self.subTest(role=role, policies=policies):
+                opening = f'resource "aws_iam_role" "{role}" {{'
+                changed = files[path].replace(opening, f"{opening}\n  managed_policy_arns = {policies}", 1)
+                self.assertNotEqual(changed, files[path])
+                failures = infrastructure_failures({**files, path: changed}, TERRAFORM)
+                self.assertTrue(any(f"{role} must omit exclusive managed_policy_arns" in failure for failure in failures), failures)
+
+    def test_ebs_kms_requires_key_use_and_grant_actions_and_rejects_denies(self):
+        files = terraform_files(TERRAFORM)
+        path = TERRAFORM / "modules/kubernetes/main.tf"
+        source = files[path]
+        resources = {
+            "node_ebs": ('resource "aws_kms_key" "node_ebs" {', "node EBS KMS policy"),
+            "pv_ebs": ('resource "aws_kms_key" "pv_ebs" {', "EBS CSI PV KMS key"),
+            "ebs_csi_kms": ('resource "aws_iam_role_policy" "ebs_csi_kms" {', "EBS CSI role must allow all required"),
+        }
+        for resource, (opening, expected) in resources.items():
+            header, block = source.split(opening, 1)
+            body, trailer = block.split("\n}\n", 1)
+            for action, accepted in (
+                ('Action = "kms:CreateGrant"', False),
+                ('Action = ["kms:ReEncryptTo", "KMS:GeneratedataKEY*"]', False),
+                ('NotAction = "kms:ScheduleKeyDeletion"', False),
+                ('Action = "kms:ScheduleKeyDeletion"', True),
+            ):
+                with self.subTest(resource=resource, action=action):
+                    principal = '' if resource == "ebs_csi_kms" else 'Principal = "*"\n'
+                    addition = f'        {{\nEffect = "Deny"\n{principal}{action}\nResource = "*"\n}},'
+                    changed = body.replace("Statement = [", f"Statement = [\n{addition}", 1)
+                    failures = infrastructure_failures({**files, path: header + opening + changed + "\n}\n" + trailer}, TERRAFORM)
+                    self.assertEqual(not any(expected in failure for failure in failures), accepted, failures)
+            for required in ('"kms:Encrypt"', '"kms:Decrypt"', '"kms:GenerateDataKey*"', '"kms:ListGrants"', '"kms:RevokeGrant"'):
+                if required in body:
+                    with self.subTest(resource=resource, missing=required):
+                        changed = body.replace(required, '"kms:ScheduleKeyDeletion"', 1)
+                        failures = infrastructure_failures({**files, path: header + opening + changed + "\n}\n" + trailer}, TERRAFORM)
+                        self.assertTrue(any(expected in failure for failure in failures), failures)
+
+    def test_vpc_flow_log_field_allowlist_retention_and_archive_hsm_identity(self):
+        files = terraform_files(TERRAFORM)
+        network = TERRAFORM / "modules/network/main.tf"
+        hsm = TERRAFORM / "modules/hsm-pkcs11/main.tf"
+        for path, old, new, expected in (
+            (network, "$${flow-direction}", "$${srcaddr} $${dstaddr} $${bytes}", "minimised field allowlist"),
+            (network, "retention_in_days = 7", "retention_in_days = 365", "seven-day retention"),
+            (hsm, '    "ops-keys",', '    "ops-keys",\n    "trust-publication",', "trust-publication must have no HSM client identity"),
+        ):
+            with self.subTest(old=old):
+                changed = files[path].replace(old, new, 1)
+                self.assertNotEqual(changed, files[path])
+                failures = infrastructure_failures({**files, path: changed}, TERRAFORM)
+                self.assertTrue(any(expected in failure for failure in failures), failures)
+
+
+class DeploymentConvergenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.helm = shutil.which("helm")
+        if not cls.helm:
+            raise unittest.SkipTest("Helm is required for rendered convergence regressions")
+        cls.base = load_yaml(VALUES)
+        cls.production = deep_merge(deep_merge(cls.base, load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        cls.production = deep_merge(cls.production, {"global": {"ingress": {"manageControllerConfigMap": True}}})
+        cls.production_values = [PRODUCTION_VALUES, CI_FIXTURE]
+        ok, output = helm_template(cls.helm, cls.production_values, extra_args=["--set", "global.ingress.manageControllerConfigMap=true"])
+        if not ok:
+            raise AssertionError(output)
+        cls.documents = [doc for doc in yaml.safe_load_all(output) if doc]
+
+    @staticmethod
+    def component(documents, kind, name):
+        return next(doc for doc in documents if doc["kind"] == kind
+                    and (doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == name)
+
+    def assert_rejects(self, docs, expected):
+        failures = rendered_deployment_failures(docs, self.production)
+        self.assertTrue(any(expected in failure for failure in failures), failures)
+
+    def test_trust_archive_is_read_only_without_hsm_or_external_egress(self):
+        self.assertEqual(rendered_deployment_failures(self.documents, self.production), [])
+        docs = copy.deepcopy(self.documents)
+        pod = self.component(docs, "Deployment", "trust-publication")["spec"]["template"]["spec"]
+        env = pod["containers"][0]["env"]
+        next(entry for entry in env if entry["name"] == "BGOW_TRUST_READ_ONLY")["value"] = "false"
+        self.assert_rejects(docs, "must set BGOW_TRUST_READ_ONLY=true")
+        pod["volumes"].append({"name": "publisher", "secret": {"secretName": "archive-hsm-pin"}})
+        self.assert_rejects(docs, "must have no HSM client, credentials or PIN mounts")
+        netpol = self.component(docs, "NetworkPolicy", "trust-publication")["spec"]
+        netpol["egress"].append({"to": [{"ipBlock": {"cidr": "203.0.113.0/24"}}], "ports": [{"port": 8443}]})
+        self.assert_rejects(docs, "must permit only cluster DNS egress")
+
+    def test_operator_portal_origin_and_scoped_keycloak_egress(self):
+        ok, output = helm_template(self.helm, [])
+        self.assertTrue(ok, output)
+        staging_docs = [doc for doc in yaml.safe_load_all(output) if doc]
+        for docs, host in ((self.documents, "ops.wallet.egov.bg"), (staging_docs, "ops.staging.wallet.egov.bg")):
+            ingress = self.component(docs, "Ingress", "operator-portal")
+            self.assertEqual(ingress["spec"]["rules"][0]["host"], host)
+            pod = self.component(docs, "Deployment", "operator-portal")["spec"]["template"]["spec"]
+            self.assertIn({"name": "OPERATOR_ORIGIN", "value": f"https://{host}"}, pod["containers"][0]["env"])
+        docs = copy.deepcopy(self.documents)
+        pod = self.component(docs, "Deployment", "operator-portal")["spec"]["template"]["spec"]
+        next(entry for entry in pod["containers"][0]["env"] if entry["name"] == "OPERATOR_ORIGIN")["value"] = "https://ops.staging.wallet.egov.bg"
+        self.assert_rejects(docs, "OPERATOR_ORIGIN must match the HTTPS ingress host")
+        ingress = self.component(docs, "Ingress", "operator-portal")
+        ingress["spec"]["rules"][0]["host"] = "ops.staging.wallet.egov.bg"
+        self.assert_rejects(docs, "rendered route must advertise the configured HTTPS host")
+        netpol = self.component(docs, "NetworkPolicy", "operator-portal")["spec"]
+        rule = next(rule for rule in netpol["egress"] if any(
+            peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "keycloak" for peer in rule["to"]
+        ))
+        rule["to"][0].pop("namespaceSelector")
+        self.assert_rejects(docs, "needs Keycloak HTTPS egress on TCP 8443")
+
+    def test_https_ingress_rejects_unverified_wrong_name_or_missing_client_identity(self):
+        for service in ("trust-publication", "rp-registry"):
+            for name in ("proxy-ssl-verify", "proxy-ssl-name", "proxy-ssl-secret", "proxy-ssl-server-name"):
+                with self.subTest(service=service, annotation=name):
+                    docs = copy.deepcopy(self.documents)
+                    ingress = self.component(docs, "Ingress", service)
+                    del ingress["metadata"]["annotations"][f"nginx.ingress.kubernetes.io/{name}"]
+                    self.assert_rejects(docs, f"{service}: HTTPS Ingress must authenticate its backend")
+
+    def test_ingress_controller_access_log_has_only_status(self):
+        for extra in ("$remote_addr", "$http_user_agent", "$request_uri", "$req_id", "$body_bytes_sent", "$time_local"):
+            with self.subTest(extra=extra):
+                docs = copy.deepcopy(self.documents)
+                config = self.component(docs, "ConfigMap", "ingress-controller-config")
+                config["data"]["log-format-upstream"] += f" {extra}"
+                self.assert_rejects(docs, "allowlisted HTTP response status")
+
+    def test_bootstrap_renders_adoptable_storage_class_before_workloads(self):
+        ok, output = helm_template(self.helm, self.production_values, extra_args=["--show-only", "templates/storageclass.yaml"])
+        self.assertTrue(ok, output)
+        docs = [doc for doc in yaml.safe_load_all(output) if doc]
+        self.assertEqual(docs, [doc for doc in self.documents if doc["kind"] == "StorageClass"])
+        storage_class, = docs
+        self.assertEqual(storage_class["metadata"]["name"], "bgow-encrypted-gp3")
+        self.assertEqual(storage_class["volumeBindingMode"], "WaitForFirstConsumer")
+        damaged = copy.deepcopy(self.documents)
+        target = next(doc for doc in damaged if doc["kind"] == "StorageClass")
+        del target["metadata"]["annotations"]["meta.helm.sh/release-name"]
+        self.assert_rejects(damaged, "must be ready for volume bootstrap and Helm adoption")
+
+    def test_rendered_policy_requires_declared_caller_on_listener_port(self):
+        for mutate in ("missing", "wrong port", "wrong namespace", "caller drift", "egress only"):
+            with self.subTest(mutate=mutate):
+                docs = copy.deepcopy(self.documents)
+                policy = self.component(docs, "NetworkPolicy", "rp-registry")["spec"]
+                rule = next(rule for rule in policy["ingress"] if any(
+                    peer["podSelector"]["matchLabels"].get("app.kubernetes.io/component") == "operator-portal"
+                    for peer in rule["from"]
+                ))
+                if mutate == "missing":
+                    policy["ingress"].remove(rule)
+                elif mutate == "wrong port":
+                    rule["ports"][0]["port"] = 8443
+                elif mutate == "wrong namespace":
+                    rule["from"][0]["namespaceSelector"] = {"matchLabels": {"kubernetes.io/metadata.name": "other"}}
+                elif mutate == "caller drift":
+                    caller = self.component(docs, "Deployment", "operator-portal")
+                    caller["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/instance"] = "other"
+                else:
+                    policy["policyTypes"] = ["Egress"]
+                self.assert_rejects(docs, "rp-registry: rendered NetworkPolicy must admit operator-portal ingress on TCP 8080")
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
@@ -1197,7 +1379,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         }
         internal_values = deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-            "services": {"trust-publication": {"extraEgress": [internal_rule]}},
+            "services": {"transparency-service": {"extraEgress": [internal_rule]}},
         })
         self.assertEqual(render_guard_failures(internal_values), [])
         docs_internal = self._witness_docs(
@@ -1218,7 +1400,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             with self.subTest(label=label):
                 variant = deep_merge(production, {
                     "global": {"networkPolicy": {"externalHttpsCidrs": []}},
-                    "services": {"trust-publication": {"extraEgress": [egress_rule]}},
+                    "services": {"transparency-service": {"extraEgress": [egress_rule]}},
                 })
                 guard_failures = render_guard_failures(variant)
                 self.assertTrue(any("externalHttpsCidrs" in f for f in guard_failures), guard_failures)
@@ -2352,8 +2534,8 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 peer = {"ipBlock": {"cidr": "10.40.32.0/24"}, selector: {}}
                 rule = {"to": [peer], "ports": [{"port": 8080}]}
-                invalid = deep_merge(production, {"services": {"trust-publication": {"extraEgress": [rule]}}})
-                self.assertTrue(any("trust-publication: extraEgress has invalid NetworkPolicy peer" in f
+                invalid = deep_merge(production, {"services": {"transparency-service": {"extraEgress": [rule]}}})
+                self.assertTrue(any("transparency-service: extraEgress has invalid NetworkPolicy peer" in f
                                     for f in render_guard_failures(invalid)))
 
                 docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
@@ -2660,6 +2842,34 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 findings = Findings()
                 check_platform_policies(findings, values, documents=docs)
                 self.assertTrue(any(expected in finding for finding in findings.items), findings.items)
+
+    def test_prometheus_operator_10250_scrape_requires_both_policy_directions(self):
+        for workload, direction, peer_field in (("prometheus", "egress", "to"), ("prometheus-operator", "ingress", "from")):
+            with self.subTest(workload=workload):
+                docs = load_yaml_documents(PLATFORM_POLICIES)
+                policy = next(doc["spec"] for doc in docs if doc["metadata"]["name"] == workload)
+                policy[direction] = [rule for rule in policy[direction] if not (
+                    permits_tcp_port(rule, 10250) and any("podSelector" in peer for peer in rule[peer_field])
+                )]
+                findings = Findings()
+                check_platform_policies(findings, load_yaml(VALUES), documents=docs)
+                self.assertTrue(any(f"'{workload}') {direction} TCP 10250 must use scoped peers" in item
+                                    for item in findings.items), findings.items)
+
+    def test_scalar_ports_produce_diagnostics_without_hiding_valid_entries(self):
+        self.assertFalse(permits_tcp_port({"ports": [9100]}, 9100))
+        self.assertFalse(permits_tcp_port({"ports": 9100}, 9100))
+        self.assertTrue(permits_tcp_port({"ports": [9100, {"port": 10250}]}, 10250))
+        docs = load_yaml_documents(PLATFORM_POLICIES)
+        policy = next(doc["spec"] for doc in docs if doc["metadata"]["name"] == "prometheus")
+        node_scrape = next(rule for rule in policy["egress"] if permits_tcp_port(rule, 9100))
+        node_scrape["ports"] = [9100]
+        api_access = next(rule for rule in policy["egress"] if permits_tcp_port(rule, 443))
+        api_access["ports"].append(443)
+        findings = Findings()
+        check_platform_policies(findings, load_yaml(VALUES), documents=docs)
+        self.assertTrue(any("malformed port entry 9100" in item and "malformed port entry 443" in item
+                            and "use scoped peers" in item for item in findings.items), findings.items)
 
     def test_platform_missing_workload_egress_ports_returns_every_baseline_finding(self):
         values = load_yaml(VALUES)

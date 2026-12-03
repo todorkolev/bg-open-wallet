@@ -105,7 +105,15 @@ internal fun poaLifecycleHttpProof(
     val inputs = StatusRuntimeInputs(profile, runId, now.minusSeconds(1), validUntil.plusSeconds(60), listOf(signer),
         TestAuthority(), InMemorySnapshotPersistence(), InMemoryPublishedObjectStore(), PairSnapshotHeartbeatPublisher {},
         UpstreamStatusReader { UpstreamState.VALID }, clock, poaLifecycleSigner = signer, issuer = issuer)
-    val lifecycle = PoaInternalLifecycle(inputs, StatusStateStore(repository, seal), repository, database, transactions, database, signer, seal)
+    val crossTeardownOnSign = java.util.concurrent.atomic.AtomicBoolean(false)
+    val lifecycleSigner = object : ProjectionSigner by signer {
+        override fun signP1363(signingInput: ByteArray): ByteArray = signer.signP1363(signingInput).also {
+            if (crossTeardownOnSign.getAndSet(false)) {
+                clock.advanceSeconds(java.time.Duration.between(clock.instant(), inputs.plannedTeardown).seconds + 1)
+            }
+        }
+    }
+    val lifecycle = PoaInternalLifecycle(inputs, StatusStateStore(repository, seal), repository, database, transactions, database, lifecycleSigner, seal)
     val publicHttp = PoaPublicHttp(inputs, repository, database, transactions, seal, releaseDelay = Duration.ZERO)
     val routes = poaLifecycleRouter(PoaLifecycleHttp(bearer, lifecycle)).andOther(poaPublicRouter(publicHttp))
     val server = HttpServer.create().host("127.0.0.1").port(0)
@@ -260,6 +268,14 @@ internal fun poaLifecycleHttpProof(
             val bindingNode = JSON.createObjectNode().put("family_dpop_jkt", familyJkt).put("successor_generation_id", 2)
             val gen2PrepareReq = JSON.createObjectNode().set("association", gen2Assoc)
                 .set("prior", priorNode).set("retirement_binding", bindingNode)
+            val beforeSign = clock.instant()
+            crossTeardownOnSign.set(true)
+            val latePrepare = send("associations/prepare", gen2PrepareReq)
+            check(latePrepare.statusCode() == 503 && JSON.readTree(latePrepare.body())["error"].asString() == "TEARDOWN_SEALED")
+            check(database.sql(
+                "SELECT 1 FROM poa_lifecycle_reservation WHERE association_id=:id AND retirement_receipt IS NULL AND preparation_sha256 IS NULL",
+            ).bind("id", gen2Id).fetch().one().block() != null)
+            clock.advanceSeconds(java.time.Duration.between(clock.instant(), beforeSign).seconds)
             val prepareTime = Instant.ofEpochSecond(clock.instant().epochSecond)
             val preparedReceipt = post("associations/prepare", gen2PrepareReq)["retirement_authorization_receipt"].asString()
             check(preparedReceipt != "NONE")

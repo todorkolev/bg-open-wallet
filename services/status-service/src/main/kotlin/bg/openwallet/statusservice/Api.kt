@@ -1,5 +1,6 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -21,7 +22,7 @@ class StatusHttpHandler(
     private val finalReader: R2dbcFinalPublicationReader? = null,
     private val walletStatusLists: WalletStatusListService? = null,
     private val seal: PrivateOperationSeal? = null,
-    private val finalTrustCommitted: (String, Set<String>) -> Boolean = { _, _ -> false },
+    private val finalTrustCommitted: (String?, List<FinalStatusListDigest>) -> Boolean = { _, _ -> false },
 ) {
     @Volatile private var verifiedFinalDigest: String? = null
 
@@ -34,20 +35,19 @@ class StatusHttpHandler(
         val teardown = plannedTeardown
         if (teardown != null && now >= teardown) {
             val final = preparedFinalHead(now)
-            if (final != null) {
-                val digest = sha256Hex(final.compact.bytes())
-                val trusted = runCatching {
-                    verifiedFinalDigest == digest ||
-                        finalTrustCommitted(digest, finalReader?.statusDigests().orEmpty())
-                }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
-                if (trusted) {
-                    verifiedFinalDigest = digest
-                    if (target != null && target != final.sequence) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-                    requireFinalPidObjects(final)
-                    return final
+            val digest = final?.let { sha256Hex(it.compact.bytes()) }
+            val trusted = runCatching {
+                digest != null && verifiedFinalDigest == digest ||
+                    finalTrustCommitted(digest, if (final == null) emptyList() else finalReader?.statusDigests().orEmpty())
+            }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+            if (trusted || verifiedFinalDigest != null) {
+                if (!trusted || final == null || (target != null && target != final.sequence)) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 }
+                verifiedFinalDigest = digest
+                requireFinalPidObjects(final)
+                return final
             }
-            if (verifiedFinalDigest != null) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
             return chain.ordinaryHeadOrNull()?.takeIf {
                 now < it.expiresAt && (target == null || target <= it.sequence) && it.compact.bytes().size <= 262_144
             } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)

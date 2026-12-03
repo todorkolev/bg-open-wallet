@@ -392,6 +392,9 @@ private fun evidenceObligationCompleteness() {
 }
 
 private fun mutationLoadBearing() {
+    androidSourceSetRegressions()
+    swiftIdentifierRegressions()
+    gradleAarRegressions()
     val modelPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Model.kt")
     val validationPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/ValidationService.kt")
     val outcomePath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Outcome.kt")
@@ -1719,6 +1722,83 @@ private fun mutationLoadBearing() {
     }
     checkThat(!Files.exists(scratch) && !Files.exists(scratchRoot), "mutation scratch was not removed")
     println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-settings+coordinate+build+compose AC7=E2E-selected-payment-stub+iOS+settings AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
+}
+
+private fun androidSourceSetRegressions() {
+    val fixture = Files.createTempDirectory("disabled-android-src")
+    try {
+        val wallet = fixture.resolve("apps/android-wallet")
+        fun source(path: String, declaration: String): Path = wallet.resolve(path).also {
+            Files.createDirectories(it.parent)
+            Files.writeString(it, declaration)
+        }
+        for (root in listOf(
+            "src/main", "app/wallet-core/src/main", "app/wallet-core/src/synthetic",
+            "app/src/main", "app/src/production", "app/src/synthetic", "app/src/syntheticDebug", "app/src/syntheticRelease",
+        )) {
+            source("$root/kotlin/Regular.kt", "fun normal() = Unit")
+        }
+        source("app/src/androidTestProductionDebug/java/TestOnly.java", "class QesTestOnly {}")
+        source("app/src/main/java/Regular.java", "class Regular { String comment = \"class QesFake {}\"; }")
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(DisabledCapabilitiesOracle.androidWalletSources(fixture), emptyMap())
+        for ((path, declaration) in mapOf(
+            "app/src/debug/kotlin/Probe.kt" to "fun qualifiedSigningIntent() = Unit",
+            "app/src/release/java/Probe.java" to "class Probe { void launchQtspFlow() {} }",
+            "app/src/productionDebug/java/Probe.java" to "public record Probe(String qsealToken) {}",
+            "app/wallet-core/src/productionRelease/java/Probe.java" to "class \\u0051esFlow {}",
+        )) {
+            val probe = source(path, declaration)
+            expectRedWith(path, "ANDROID_DISABLED_DECLARATION_PRESENT") {
+                DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(DisabledCapabilitiesOracle.androidWalletSources(fixture), emptyMap())
+            }
+            Files.delete(probe)
+        }
+    } finally {
+        deleteTree(fixture)
+    }
+}
+
+private fun swiftIdentifierRegressions() {
+    val examples = listOf(
+        "func ЖqualifiedSigningIntent() {}" to listOf("ЖqualifiedSigningIntent"),
+        "struct 🧪QesSigner {}" to listOf("🧪QesSigner"),
+        "let (e\u0301, (🧪: Ⅳ, qualifiedSigningIntent)) = (1, (2, 3))" to
+            listOf("e\u0301", "Ⅳ", "qualifiedSigningIntent"),
+        "var 🧪 = 1, e\u0301 = 2, `qes: alias` = 3" to listOf("🧪", "e\u0301", "qes: alias"),
+        "let (`a,b`, `class`, qualifiedSigningIntent) = (1, 2, 3)" to
+            listOf("a,b", "class", "qualifiedSigningIntent"),
+    )
+    for ((declaration, names) in examples) {
+        val source = mapOf("Probe.swift" to declaration)
+        val inventory = DisabledCapabilitiesOracle.declarationInventory(source, "swift")
+        checkThat(inventory.map { it.substringAfter(':').substringAfter(':') }.sorted() == names.sorted(), "Swift inventory: $inventory")
+        expectRedWith(declaration, "IOS_DISABLED_DECLARATION_PRESENT") {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(emptyMap(), source)
+        }
+    }
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+        emptyMap(), mapOf("Probe.swift" to "let `let qes` = 1".replace("qes", "ordinary")),
+    )
+}
+
+private fun gradleAarRegressions() {
+    fun metadata(artifact: String, trust: String = "") = """
+        <verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+          <configuration><trusted-artifacts>$trust</trusted-artifacts></configuration>
+          <components><component group="example" name="mobile" version="13.7">
+            <artifact name="$artifact"/>
+          </component></components>
+        </verification-metadata>
+    """.trimIndent()
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("mobile-13.7.aar"))
+    expectRedWith("nested Android artifact", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("vendor-qes-13.7.aar"))
+    }
+    expectRedWith("versioned Android artifact regex", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            metadata("mobile-13.7.aar", """<trust file="(?:vendor|custom)-qes-13\.7\.aar" regex="true"/>"""),
+        )
+    }
 }
 
 private fun expectRed(reason: String, block: () -> Unit) {

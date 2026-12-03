@@ -20,6 +20,8 @@ metadata:
     app.kubernetes.io/part-of: "bg-open-wallet"
     app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
   annotations:
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
     helm.sh/resource-policy: "keep"
 provisioner: {{ $sc.provisioner | default "ebs.csi.aws.com" | quote }}
 parameters:

@@ -1,6 +1,12 @@
 package bg.openwallet.integration.disabledcapabilities
 
+import com.sun.source.tree.ClassTree
+import com.sun.source.tree.MethodTree
+import com.sun.source.tree.VariableTree
+import com.sun.source.util.JavacTask
+import com.sun.source.util.TreeScanner
 import java.io.StringReader
+import java.net.URI
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -9,6 +15,11 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.stream.Collectors
+import javax.tools.Diagnostic
+import javax.tools.DiagnosticCollector
+import javax.tools.JavaFileObject
+import javax.tools.SimpleJavaFileObject
+import javax.tools.ToolProvider
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
@@ -1761,23 +1772,35 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun androidWalletSources(repositoryRoot: Path): Map<String, String> {
-        val roots = linkedMapOf(
-            "core" to repositoryRoot.resolve("apps/android-wallet/src/main/kotlin"),
-            "wallet-core-main" to repositoryRoot.resolve("apps/android-wallet/app/wallet-core/src/main/kotlin"),
-            "wallet-core-synthetic" to repositoryRoot.resolve("apps/android-wallet/app/wallet-core/src/synthetic/kotlin"),
-            "app-main" to repositoryRoot.resolve("apps/android-wallet/app/src/main/kotlin"),
-            "app-production" to repositoryRoot.resolve("apps/android-wallet/app/src/production/kotlin"),
-            "app-synthetic" to repositoryRoot.resolve("apps/android-wallet/app/src/synthetic/kotlin"),
-            "app-synthetic-debug" to repositoryRoot.resolve("apps/android-wallet/app/src/syntheticDebug/kotlin"),
-            "app-synthetic-release" to repositoryRoot.resolve("apps/android-wallet/app/src/syntheticRelease/kotlin"),
-        )
+        val wallet = repositoryRoot.resolve("apps/android-wallet")
         val merged = linkedMapOf<String, String>()
-        roots.forEach { (prefix, dir) ->
-            prove(Files.isDirectory(dir), "ANDROID_WALLET_SOURCE_ROOT_MISSING $prefix=$dir")
-            val files = sourceFiles(dir, ".kt")
-            prove(files.isNotEmpty(), "ANDROID_WALLET_SOURCE_ROOT_EMPTY $prefix=$dir")
-            files.forEach { (relativePath, content) ->
-                merged["$prefix/$relativePath"] = content
+
+        fun scanSourceSet(prefix: String, sourceSet: Path, required: Boolean) {
+            prove(!required || Files.isDirectory(sourceSet), "ANDROID_WALLET_SOURCE_ROOT_MISSING $prefix=$sourceSet")
+            val startSize = merged.size
+            for (languageDir in listOf("kotlin", "java")) {
+                val root = sourceSet.resolve(languageDir)
+                if (!Files.isDirectory(root)) continue
+                val pathPrefix = if (languageDir == "kotlin") prefix else "$prefix/java"
+                for (suffix in listOf(".kt", ".java")) {
+                    sourceFiles(root, suffix).forEach { (relativePath, content) ->
+                        merged["$pathPrefix/$relativePath"] = content
+                    }
+                }
+            }
+            prove(!required || merged.size > startSize, "ANDROID_WALLET_SOURCE_ROOT_EMPTY $prefix=$sourceSet")
+        }
+
+        scanSourceSet("core", wallet.resolve("src/main"), required = true)
+        val testSourceSet = Regex("(?:testFixtures|androidTest|test)(?:[A-Z].*)?")
+        for ((module, sourceRoot, requiredSets) in listOf(
+            Triple("wallet-core", wallet.resolve("app/wallet-core/src"), setOf("main", "synthetic")),
+            Triple("app", wallet.resolve("app/src"), setOf("main", "production", "synthetic", "syntheticDebug", "syntheticRelease")),
+        )) {
+            val sourceSets = requiredSets + childDirectories(sourceRoot).filterNot(testSourceSet::matches)
+            for (sourceSet in sourceSets.sorted()) {
+                val label = Regex("[A-Z]").replace(sourceSet) { "-${it.value.lowercase()}" }
+                scanSourceSet("$module-$label", sourceRoot.resolve(sourceSet), sourceSet in requiredSets)
             }
         }
         return merged
@@ -1860,15 +1883,51 @@ internal object DisabledCapabilitiesOracle {
     )
 
     private val swiftDeclarationPattern = Regex(
-        "\\b((?:class|static)\\s+(?:func|let|var)|enum|struct|class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|" +
-            "actor|protocol|func|typealias|let|var)\\s+(?=(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*|\\())",
+        "`[^`\\n]+`|\\b((?:class|static)\\s+(?:func|let|var)|enum|struct|" +
+            "class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|actor|protocol|func|typealias|let|var)\\s+",
     )
+
+    // Swift Language Reference, Lexical Structure, identifier-head and identifier-character.
+    // Read code points so supplementary-plane identifiers survive UTF-16 surrogate pairs.
+    private val swiftIdentifierHead = listOf(
+        0x41..0x5A, 0x5F..0x5F, 0x61..0x7A, 0xA8..0xA8, 0xAA..0xAA, 0xAD..0xAD, 0xAF..0xAF,
+        0xB2..0xB5, 0xB7..0xBA, 0xBC..0xBE, 0xC0..0xD6, 0xD8..0xF6, 0xF8..0x2FF,
+        0x370..0x167F, 0x1681..0x180D, 0x180F..0x1DBF, 0x1E00..0x1FFF, 0x200B..0x200D,
+        0x202A..0x202E, 0x203F..0x2040, 0x2054..0x2054, 0x2060..0x20CF, 0x2100..0x218F,
+        0x2460..0x24FF, 0x2776..0x2793, 0x2C00..0x2DFF, 0x2E80..0x2FFF, 0x3004..0x3007,
+        0x3021..0x302F, 0x3031..0x303F, 0x3040..0xD7FF, 0xF900..0xFD3D, 0xFD40..0xFDCF,
+        0xFDF0..0xFE1F, 0xFE30..0xFE44, 0xFE47..0xFFFD,
+    ) + (1..14).map { (it shl 16)..((it shl 16) + 0xFFFD) }
+    private val swiftIdentifierCharacter = swiftIdentifierHead + listOf(
+        0x30..0x39, 0x300..0x36F, 0x1DC0..0x1DFF, 0x20D0..0x20FF, 0xFE20..0xFE2F,
+    )
+
+    private fun readSwiftIdentifier(text: String, start: Int): Pair<String, Int>? {
+        if (start >= text.length) return null
+        if (text[start] == '`') {
+            val raw = readDeclarationIdentifier(text, start) ?: return null
+            return raw.takeUnless { (name, _) -> name.any { it == '\\' || it == '\u0000' || it == '\r' } }
+        }
+        val head = text.codePointAt(start)
+        if (swiftIdentifierHead.none { head in it }) return null
+        var end = start + Character.charCount(head)
+        while (end < text.length) {
+            val next = text.codePointAt(end)
+            if (swiftIdentifierCharacter.none { next in it }) break
+            end += Character.charCount(next)
+        }
+        return text.substring(start, end) to end
+    }
 
     private fun skipBalanced(text: String, start: Int, open: Char, close: Char): Int? {
         if (start >= text.length || text[start] != open) return null
         var depth = 0
         var i = start
         while (i < text.length) {
+            if (text[i] == '`') {
+                i = readDeclarationIdentifier(text, i)?.second ?: return null
+                continue
+            }
             when (text[i]) {
                 open -> depth++
                 close -> {
@@ -1997,6 +2056,11 @@ internal object DisabledCapabilitiesOracle {
         while (i < text.length) {
             val ch = text[i]
             when (ch) {
+                '`' -> {
+                    i = readSwiftIdentifier(text, i)?.second ?: return null
+                    previous = '`'
+                    continue
+                }
                 ',' -> return skipWhitespace(text, i + 1)
                 ';', ')', ']', '}' -> return null
                 '\n' -> {
@@ -2041,14 +2105,14 @@ internal object DisabledCapabilitiesOracle {
 
     private fun readSwiftBindingPattern(text: String, start: Int): Pair<List<String>, Int>? {
         if (text.getOrNull(start) != '(') {
-            val (name, end) = readDeclarationIdentifier(text, start) ?: return null
+            val (name, end) = readSwiftIdentifier(text, start) ?: return null
             return listOfNotNull(name.takeUnless { it == "_" }) to end
         }
 
         val names = mutableListOf<String>()
         var i = skipWhitespace(text, start + 1)
         while (true) {
-            val label = readDeclarationIdentifier(text, i)
+            val label = readSwiftIdentifier(text, i)
             if (label != null) {
                 val colon = skipWhitespace(text, label.second)
                 if (text.getOrNull(colon) == ':') i = skipWhitespace(text, colon + 1)
@@ -2066,20 +2130,26 @@ internal object DisabledCapabilitiesOracle {
 
     private fun extractSwiftDeclarations(path: String, masked: String): List<String> = buildList {
         for (match in swiftDeclarationPattern.findAll(masked)) {
-            val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
-            val first = requireNotNull(match.groups[2])
+            val keyword = match.groups[1] ?: continue
+            if (match.range.first > 0) {
+                val previous = masked.codePointBefore(match.range.first)
+                if (swiftIdentifierCharacter.any { previous in it }) continue
+            }
+            val kind = keyword.value.replace(Regex("\\s+"), " ")
+            val start = match.range.last + 1
             if (kind.substringAfterLast(' ') !in setOf("let", "var")) {
-                if (first.value != "(") add("$path:$kind:${first.value.trim('`')}")
+                val identifier = readSwiftIdentifier(masked, start) ?: continue
+                add("$path:$kind:${identifier.first}")
                 continue
             }
-            val (names, firstEnd) = readSwiftBindingPattern(masked, first.range.first) ?: continue
+            val (names, firstEnd) = readSwiftBindingPattern(masked, start) ?: continue
             names.forEach { add("$path:$kind:$it") }
             if (isSwiftConditionalBinding(masked, match.range.first)) continue
 
             var end = firstEnd
             while (true) {
-                val start = nextSwiftBinding(masked, end) ?: break
-                val (bindingNames, bindingEnd) = readSwiftBindingPattern(masked, start) ?: break
+                val sibling = nextSwiftBinding(masked, end) ?: break
+                val (bindingNames, bindingEnd) = readSwiftBindingPattern(masked, sibling) ?: break
                 val separator = masked.getOrNull(skipWhitespace(masked, bindingEnd))
                 if (separator !in listOf(':', '=', ',')) break
                 bindingNames.forEach { add("$path:$kind:$it") }
@@ -2088,10 +2158,43 @@ internal object DisabledCapabilitiesOracle {
         }
     }
 
+    private fun extractJavaDeclarations(path: String, source: String): List<String> {
+        val compiler = ToolProvider.getSystemJavaCompiler() ?: throw ProofFailure("ANDROID_JAVA_COMPILER_MISSING")
+        val input = object : SimpleJavaFileObject(URI.create("string:///WalletSource.java"), JavaFileObject.Kind.SOURCE) {
+            override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = source
+        }
+        val diagnostics = DiagnosticCollector<JavaFileObject>()
+        return compiler.getStandardFileManager(diagnostics, null, null).use { files ->
+            val task = compiler.getTask(null, files, diagnostics, listOf("-proc:none"), null, listOf(input)) as JavacTask
+            val units = task.parse().toList()
+            prove(diagnostics.diagnostics.none { it.kind == Diagnostic.Kind.ERROR }, "ANDROID_JAVA_DECLARATION_PARSE_FAILED $path")
+            buildList {
+                val visitor = object : TreeScanner<Unit, Unit>() {
+                    override fun visitClass(node: ClassTree, context: Unit) {
+                        if (node.simpleName.isNotEmpty()) add("$path:${node.kind.name.lowercase()}:${node.simpleName}")
+                        super.visitClass(node, context)
+                    }
+
+                    override fun visitMethod(node: MethodTree, context: Unit) {
+                        if (node.returnType != null) add("$path:method:${node.name}")
+                        super.visitMethod(node, context)
+                    }
+
+                    override fun visitVariable(node: VariableTree, context: Unit) {
+                        add("$path:variable:${node.name}")
+                        super.visitVariable(node, context)
+                    }
+                }
+                units.forEach { visitor.scan(it, Unit) }
+            }
+        }
+    }
+
     fun declarationInventory(sources: Map<String, String>, language: String): List<String> = when (language) {
         "kotlin" -> sources.flatMap { (path, source) ->
             extractKotlinDeclarations(path, code(source, SourceLanguage.KOTLIN, maskStrings = true))
         }.sorted()
+        "java" -> sources.flatMap { (path, source) -> extractJavaDeclarations(path, source) }.sorted()
         "swift" -> sources.flatMap { (path, source) ->
             extractSwiftDeclarations(path, code(source, SourceLanguage.SWIFT, maskStrings = true))
         }.sorted()
@@ -2099,11 +2202,15 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun inspectWalletSourceAllowlists(androidSources: Map<String, String>, iosSources: Map<String, String>) {
-        val android = declarationInventory(androidSources, "kotlin")
+        val java = androidSources.filterKeys { it.endsWith(".java") }
+        val android = declarationInventory(androidSources - java.keys, "kotlin") + declarationInventory(java, "java")
         val disabledAndroid = android.filter { disabledWalletDeclaration.containsMatchIn(it.substringAfterLast(':')) }
         prove(disabledAndroid.isEmpty(), "ANDROID_DISABLED_DECLARATION_PRESENT actual=$disabledAndroid")
-        val ios = declarationInventory(iosSources, "swift")
-        val disabledIos = ios.filter { disabledWalletDeclaration.containsMatchIn(it.substringAfterLast(':')) }
+        val disabledIos = iosSources.flatMap { (path, source) ->
+            extractSwiftDeclarations(path, code(source, SourceLanguage.SWIFT, maskStrings = true)).filter {
+                disabledWalletDeclaration.containsMatchIn(it.removePrefix("$path:").substringAfter(':'))
+            }
+        }.sorted()
         prove(disabledIos.isEmpty(), "IOS_DISABLED_DECLARATION_PRESENT actual=$disabledIos")
     }
 
@@ -2154,7 +2261,9 @@ internal object DisabledCapabilitiesOracle {
                 versionProbeText.findAll(filePattern).forEach { add(it.value) }
             }
             val files = names.flatMap { name ->
-                listOf(name, "$name.jar") + versions.flatMap { listOf("$name-$it.jar", "$name-$it.pom") }
+                listOf(name, "$name.jar", "$name.aar") + versions.flatMap {
+                    listOf("$name-$it.jar", "$name-$it.pom", "$name-$it.aar")
+                }
             }
             val probes = mapOf(
                 "group" to if ("name" in patterns || "file" in patterns) groups else groups + "bg.openwallet",
@@ -2198,7 +2307,7 @@ internal object DisabledCapabilitiesOracle {
         } catch (error: Exception) {
             throw ProofFailure("VERIFICATION_METADATA_XML_INVALID error=${error.message}")
         }
-        val coordinateElements = listOf("component", "trust", "trusting", "trusted-key")
+        val coordinateElements = listOf("component", "artifact", "trust", "trusting", "trusted-key")
         val disabled = buildList {
             for (tag in coordinateElements) {
                 val nodes = document.getElementsByTagNameNS("*", tag)

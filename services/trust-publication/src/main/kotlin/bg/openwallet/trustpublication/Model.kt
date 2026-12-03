@@ -68,6 +68,12 @@ interface ChainPersistence {
     fun pending(namespace: ProjectionNamespace): PendingChainLink?
     fun prepare(namespace: ProjectionNamespace, link: PendingChainLink): Boolean
     fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink)
+    fun earlyShutdownAt(namespace: ProjectionNamespace): Instant? = null
+    fun recordEarlyShutdown(namespace: ProjectionNamespace, at: Instant): Unit = throw TrustRefusal(RefusalCode.FINALIZED)
+    fun preparedFinal(namespace: ProjectionNamespace): ExactBytes? = null
+    fun storePreparedFinal(namespace: ProjectionNamespace, expectedPriorDigest: String, compact: ExactBytes): Boolean =
+        throw TrustRefusal(RefusalCode.FINALIZED)
+
     fun compareAndSwap(
         namespace: ProjectionNamespace,
         expectedPriorDigest: String?,
@@ -80,6 +86,24 @@ interface ChainPersistence {
 class InMemoryChainPersistence : ChainPersistence {
     private val states = mutableMapOf<ProjectionNamespace, PersistedChain>()
     private val prepared = mutableMapOf<ProjectionNamespace, PendingChainLink>()
+
+    private val earlyShutdown = mutableMapOf<ProjectionNamespace, Instant>()
+    private val finalObjects = mutableMapOf<ProjectionNamespace, ExactBytes>()
+
+    @Synchronized override fun earlyShutdownAt(namespace: ProjectionNamespace): Instant? = earlyShutdown[namespace]
+
+    @Synchronized override fun recordEarlyShutdown(namespace: ProjectionNamespace, at: Instant) {
+        if (earlyShutdown.putIfAbsent(namespace, at)?.let { it != at } == true) throw TrustRefusal(RefusalCode.FINALIZED)
+    }
+
+    @Synchronized override fun preparedFinal(namespace: ProjectionNamespace): ExactBytes? = finalObjects[namespace]
+
+    @Synchronized override fun storePreparedFinal(namespace: ProjectionNamespace, expectedPriorDigest: String,
+        compact: ExactBytes): Boolean {
+        val state = states[namespace] ?: return false
+        if (state.finalized || sha256Hex(state.objects.last().bytes()) != expectedPriorDigest) return false
+        return finalObjects.putIfAbsent(namespace, compact)?.let { it == compact } ?: true
+    }
 
     @Synchronized override fun pending(namespace: ProjectionNamespace): PendingChainLink? = prepared[namespace]
 

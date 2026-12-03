@@ -76,6 +76,7 @@ internal data class AttestationConfiguration(
     val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
     val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
     val extendedAuthority: String? = null,
+    val poaNonceCallback: IssuerNonceCallback? = null,
 )
 
 private val AUTHORITY_PATTERN = Regex(
@@ -268,6 +269,7 @@ internal class AttestationApplication private constructor(
                 issuerNonceTokens = configuration.issuerNonceTokens,
                 extendedMinimumKeyAssurance = configuration.extendedMinimumKeyAssurance,
                 pidIssuer = configuration.pidIssuer,
+                poaNonceCallback = configuration.poaNonceCallback,
             )
             return AttestationApplication(
                 service = service,
@@ -940,7 +942,8 @@ private class AttestationH2Ingress(
     private fun timedEndpoint(request: AppRawRequest, deadline: Long, nonce: Boolean, nonceSource: String? = null): AppWireResponse = try {
         if (nonce) {
             requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
-            padded(200, service.nonce(ExactBytes(request.body), nonceSource), CanonicalAttestationProfile.nonceResponseBytes)
+            val result = service.nonceResponse(ExactBytes(request.body), nonceSource)
+            padded(200, result.body, CanonicalAttestationProfile.nonceResponseBytes).copy(releaseDeadline = result.expiresAt)
         } else {
             requireHeaders(request, CanonicalAttestationProfile.credentialRequestHeaders, CanonicalAttestationProfile.credentialRequestBytes)
             val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
@@ -1065,12 +1068,18 @@ private class AttestationH2Ingress(
 
         fun writeResponse(response: AppWireResponse, completedAt: Long) {
             requireExchangeTime(deadline)
-            val headers = listOf(AppHeader(":status", response.status.toString())) + response.headers
-            val headerBlock = encodeNeverIndexed(headers)
             if (response.timed) awaitResponseRelease(completedAt)
-            try {
+            val released = try {
                 requireResponseRelease(response, completedAt)
-                writeResponseFrames(response, headerBlock, completedAt)
+                response
+            } catch (failure: ProtocolFailure) {
+                service.purgeSuppressedResponse()
+                paddedError(failure.reason, response.body.size)
+            }
+            val headers = listOf(AppHeader(":status", released.status.toString())) + released.headers
+            val headerBlock = encodeNeverIndexed(headers)
+            try {
+                writeResponseFrames(released, headerBlock, completedAt)
             } catch (failure: ProtocolFailure) {
                 service.purgeSuppressedResponse()
                 throw failure
@@ -1127,8 +1136,8 @@ private class AttestationH2Ingress(
                 val count = minOf(APP_H2_FRAME_BYTES, bodySize - offset)
                 if (offset > 0 || !firstFrameChecked) {
                     awaitResponseWindow(count)
-                    requireResponseOpen(response)
                 }
+                requireResponseOpen(response)
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, APP_H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

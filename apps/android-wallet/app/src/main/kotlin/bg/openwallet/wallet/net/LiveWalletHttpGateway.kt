@@ -45,6 +45,7 @@ internal interface LiveMembershipAuthorization {
     suspend fun accountBinding(): String
     suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs
     suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders
+    suspend fun deferred(pending: DeferredMembership, destination: URI): LiveMembershipHeaders = deferred(pending.reference, destination)
     suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot)
     /** Commit by issuer/account/transaction identity. Repeating a committed install must succeed without duplication. */
     suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot)
@@ -58,6 +59,7 @@ internal class LiveMembershipProofs(
     val tokenReceivedAt: Instant,
     /** The original token response's expires_in, in seconds. */
     val tokenExpiresInSeconds: Long? = null,
+    val dpopAlias: String? = null,
 )
 
 internal interface LivePresentationAuthorization {
@@ -92,6 +94,8 @@ internal class LiveWalletHttpGateway(
     private val pidSigningHistory: PidSigningHistory? = null,
     private val lostUnitReplacement: PidActivationLineage? = settings.pidReplacement,
     private val proofOfAge: LiveProofOfAgeTransport? = null,
+    private val poaCover: LivePoaCoverClient? = null,
+    private val poaIssuerTrust: PoaIssuerTrust? = null,
 ) : WalletFlowGateway, FullFlowGateway {
     private val runId = settings.runId
     private val pidStatusOrigin = settings.pidStatusOrigin
@@ -211,7 +215,9 @@ internal class LiveWalletHttpGateway(
             val lifetime = proofs.tokenExpiresInSeconds?.takeIf { it >= 0 }
                 ?.coerceAtMost(MAX_MEMBERSHIP_TOKEN_SECONDS) ?: MAX_MEMBERSHIP_TOKEN_SECONDS
             val pending = DeferredMembership(body.string("transaction_id").opaqueId(), routes.issuer.toASCIIString(), binding,
-                interval, nextPoll(interval), authorizationExpiresAt = proofs.tokenReceivedAt.plusSeconds(lifetime).toEpochMilli(), holderKey = holderKeys.single())
+                interval, nextPoll(interval), authorizationExpiresAt = proofs.tokenReceivedAt.plusSeconds(lifetime).toEpochMilli(), holderKey = holderKeys.single(),
+                accessToken = proofs.headers.accessToken.takeIf { proofs.dpopAlias != null }, dpopAlias = proofs.dpopAlias,
+                catalogueReference = admission.current().digest)
             journal.put(pending)
             return pending.progress()
         }
@@ -239,7 +245,7 @@ internal class LiveWalletHttpGateway(
             if (pending.credentials.isEmpty()) {
                 if (clock.millis() < pending.nextPollAt) return@withLock pending.progress()
                 val destination = membershipRoutes(policy.issuer(), policy).deferred
-                val headers = authorizer.deferred(reference, destination)
+                val headers = authorizer.deferred(pending, destination)
                 requireRefusal(authorizer.accountBinding() == account)
                 requireDeferredPolicy(admission.current(), pending, journal)
                 // Older rows were last scheduled after token receipt. Fix the fallback before rescheduling.
@@ -284,7 +290,7 @@ internal class LiveWalletHttpGateway(
                 val credentials = body.credentials()
                 requireRefusal(credentials.size == 1)
                 requireRefusal(LiveCredentialWire.membershipCredentialKey(credentials.single()) == pending.holderKey)
-                pending = pending.copy(credentials = credentials)
+                pending = pending.copy(credentials = credentials, accessToken = null, dpopAlias = null)
                 journal.put(pending)
                 // The issuer policy can change while the poll is in flight.
                 admission = refreshCatalogue()
@@ -1303,6 +1309,8 @@ internal class LiveWalletHttpGateway(
         vault: LiveIssuedCredentialVault,
     ): Int {
         if (vault.pidPairAlreadyCommitted(pending.issuanceId)) {
+            vault.retryKeyDeletions()
+            retirePredecessorFamily(pending)
             vault.savePendingPidPair(null)
             return 1
         }
@@ -1356,8 +1364,17 @@ internal class LiveWalletHttpGateway(
             pending.mdoc.keyAlias, LivePidPairActivation.sha256Hex(pending.mdoc.encodedCredential), pending.sdJwt, pending.sdJwtAlias)
         val admitted = vault.admitActivatedPair(pair, pending.mdoc, pending.issuer, activatedAt,
             supersedePid = pending.lineage.kind == PidActivationLineage.Kind.ORDINARY_REISSUANCE)
+        retirePredecessorFamily(pending)
         vault.savePendingPidPair(null)
         return admitted
+    }
+
+    private fun retirePredecessorFamily(pending: PendingLivePidPair) {
+        if (pending.lineage.kind == PidActivationLineage.Kind.ORDINARY_REISSUANCE) {
+            requireRefusal(pending.lineage.predecessor != pending.issuanceId)
+            (credentialAuthorization as? LiveWalletCredentialAuthorization)
+                ?.retirePoaFamily(pending.runId, pending.lineage.predecessor)
+        }
     }
 
     private suspend fun discardPendingPidPair(pending: PendingLivePidPair, vault: LiveIssuedCredentialVault, keys: LiveCredentialKeys) {
@@ -1607,7 +1624,6 @@ internal class LiveWalletHttpGateway(
         return URI("${base.scheme}://${base.host}$portSuffix$cleanPath$querySuffix").withoutDefaultHttpsPort()
     }
     override suspend fun issueProofOfAge(): ProofOfAgeResult = pidIssuanceLock.withLock {
-        val lane = proofOfAge ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization
             ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
@@ -1615,9 +1631,88 @@ internal class LiveWalletHttpGateway(
         val pair = vault.predecessorPairReference() ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val persisted = authorization.replenishmentGrant(runId, pair) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val pid = endpoints[LiveService.PID] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
-        issueLiveProofOfAge(lane, authorization, keys, vault, persisted, pid, pidStatusOrigin, clock)
+        val lane = proofOfAge ?: poaCover?.let { configuredPoaLane(it, authorization) }
+            ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+        val trust = poaIssuerTrust ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+        trust.requireSeparateRoots(vault.pidIssuerRoots())
+        issueLiveProofOfAge(lane, authorization, keys, vault, persisted, pid, pidStatusOrigin, clock, trust)
     }
-    override suspend fun removeCredential(kind: CredentialKind, id: String?) = unavailable()
+    private fun configuredPoaLane(client: LivePoaCoverClient, authorization: LiveWalletCredentialAuthorization) =
+        object : LiveProofOfAgeTransport {
+            override val issuer = client.issuer
+
+            override suspend fun exchange(destination: URI, headers: Map<String, String>, paddedBody: ByteArray, responseSize: Int) =
+                client.exchange(destination, headers, paddedBody, responseSize)
+
+            override suspend fun attest(runId: String, nonce: String, holders: List<LiveHolderKey>): Pair<LiveClientAttestation, String> =
+                activationLock.withLock {
+                    val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                    val session = ensureProviderSession(unit)
+                    val bearer = providerSession.copyBearer(session.sessionHandle)
+                        ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                    val token = ByteArray(bearer.size) { bearer[it].code.toByte() }
+                    bearer.fill(0.toChar())
+                    val ath = try { LiveWalletCredentialAuthorization.b64url(LiveWalletCredentialAuthorization.sha256(token)) }
+                        finally { token.fill(0) }
+                    requireRefusal(holders.size == 30 && holders.all { it.certificateChain.isNotEmpty() })
+                    val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(
+                        requirePhysicalWalletKeys().unitPublicKey(unit.unitHandle, unit.keyId),
+                    )) as ECPublicKey
+                    val base = endpoints.getValue(LiveService.WALLET_PROVIDER)
+                    val endpoint = sameOrigin(base, "/proof-of-age/v1/$runId/wallet-attestations")
+                    val process = reference()
+                    val b64 = Base64.getEncoder()
+                    val body = json(mapOf("c_nonce" to nonce, "credential_format" to "PROOF_OF_AGE",
+                        "issuance_process_id" to process, "ordered_target_public_keys" to holders.map {
+                            LiveCredentialProofs.jwk(it.publicKey as ECPublicKey)
+                        }, "profile_id" to LivePidPairActivation.PROFILE_ID, "target_issuer" to issuer.toASCIIString(),
+                        "device_evidence" to "", "device_evidence_signature" to "", "hardware_attestation" to mapOf(
+                            "type" to "android_key_attestation",
+                            "certificate_chains" to holders.map { it.certificateChain.map(b64::encodeToString) },
+                        )))
+                    val now = clock.instant().epochSecond
+                    val binding = LivePidPairActivation.sha256Hex(body)
+                    val proof = authorization.sign(mapOf("alg" to "ES256", "typ" to "bgow-wallet-unit-authorization+jwt"),
+                        mapOf("ath" to ath, "body_sha256" to binding, "htm" to "POST", "htu" to endpoint.toASCIIString(),
+                            "iat" to now, "exp" to now + 60, "jti" to reference())) {
+                        signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, it)
+                    }
+                    val result = post(endpoint, body, 65_536, 65_536,
+                        "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+                        "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json", mapOf("Wallet-Unit-Authorization" to proof))
+                    requireRefusal(result.keys == setOf("issuance_process_id", "wia_compact_jwt", "ka_compact_jwt") &&
+                        result["issuance_process_id"] == process)
+                    authorization.admitClientAttestation(LiveUnitPopKey(unit.unitHandle, unit.keyId, publicKey), result["wia_compact_jwt"]) to
+                        result.wireAscii("ka_compact_jwt", 1..32_768)
+                }
+        }
+
+    override suspend fun removeCredential(kind: CredentialKind, id: String?) = pidIssuanceLock.withLock {
+        val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+        val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+        if (kind == CredentialKind.PID || kind == CredentialKind.AGE) {
+            val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization
+            val pair = vault.predecessorPairReference()
+            if (pair != null) authorization?.retirePoaFamily(runId, pair)
+            if (kind == CredentialKind.PID) {
+                val pending = vault.pendingPidPair()?.issuanceId
+                if (pending != null) authorization?.retirePoaFamily(runId, pending)
+                vault.remove(CredentialKind.AGE, null, keys::destroy)
+            }
+        }
+        if (kind == CredentialKind.MEMBERSHIP) {
+            val membership = membershipAuthorization as? LiveFullMembershipAuthorization
+                ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+            val journal = deferredMembership
+            if (journal == null) membership.remove(id, emptyList()) else journal.lock.withLock {
+                val pending = journal.entries().filter { id == null || it.reference == id }
+                membership.remove(id, pending.mapNotNull(DeferredMembership::holderKey))
+                pending.forEach(journal::remove)
+            }
+        } else {
+            vault.remove(kind, id, keys::destroy)
+        }
+    }
     override suspend fun reviewSigning(): SigningReview = unavailable()
     override suspend fun sign(reviewId: String): SyntheticSigningReceipt = unavailable()
     override suspend fun cancelSigning() = Unit

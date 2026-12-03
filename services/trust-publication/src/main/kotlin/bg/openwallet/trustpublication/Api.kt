@@ -21,6 +21,8 @@ class TrustPublicationHttpHandler(
     private val refresh: TrustedTimeRefreshService,
     private val trustedRefreshProxy: InetAddress? = null,
 ) {
+    init { anchors.bindFinalProjection(projections) }
+
     fun health(request: ServerRequest): Mono<ServerResponse> = guarded {
         requireRetrieval(request)
         projections.current()

@@ -269,3 +269,8 @@ internal object BgowPad {
 }
 
 internal fun randomB64(bytes: Int, random: SecureRandom): String = B64.encodeToString(ByteArray(bytes).also(random::nextBytes))
+
+// The signed grant's JTI binds it to the exact DPoP access token without adding claims.
+internal fun poaGrantTokenBinding(accessToken: String, reference: String): String =
+    B64.encodeToString(sha256("BGOW_POA_GRANT_TOKEN_BINDING_V1\n$reference\n$accessToken".toByteArray(Charsets.US_ASCII))
+        .copyOf(16))

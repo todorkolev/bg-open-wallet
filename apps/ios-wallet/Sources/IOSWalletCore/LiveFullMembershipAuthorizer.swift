@@ -15,7 +15,16 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
     private var browser: AsyncStream<URL>.Continuation?
     private var channel: MembershipAuthorizationChannel?
 
+    private struct DeferredToken: Codable {
+        let accessToken: String
+        let keyAlias: String
+        let expiresAt: Date
+    }
+
+    private var preparedToken: DeferredToken?
+
     private struct Store: Codable {
+        var deferredTokens: [String: DeferredToken]?
         var aliases: [String: String] = [:]
         var installed: [String: [String]] = [:]
     }
@@ -91,6 +100,11 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
         try save(stored)
         let headers = try await authorization.headers(configurationID: Self.scope, destination: destination.absoluteString)
         let wia = try await authorization.clientAttestation(configurationID: Self.scope)
+        if mode == .deferred {
+            preparedToken = DeferredToken(accessToken: token.accessToken,
+                keyAlias: token.pidKeys?.ordinaryAlias ?? LiveWalletCredentialAuthorizer.dpopAlias,
+                expiresAt: token.expiresAt)
+        }
         issued = true
         return LiveMembershipProofs(accessToken: headers.accessToken, dpop: headers.dpop, attestation: wia,
             credentialProofs: proofs, expiresIn: Int(token.expiresAt.timeIntervalSince(now)), tokenReceivedAt: now,
@@ -99,9 +113,24 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
 
     public func authorizeDeferred(reference: String, authorizationReference: String, destination: URL) async throws ->
         (accessToken: String, dpop: String) {
-        let headers = try await authorization.headers(configurationID: Self.scope, destination: destination.absoluteString)
-        guard try tokenReference(headers.accessToken) == authorizationReference else { throw LiveWalletError.authorizationRequired }
-        return headers
+        guard let token = try load().deferredTokens?[reference], clock() < token.expiresAt,
+              try tokenReference(token.accessToken) == authorizationReference
+        else { throw LiveWalletError.authorizationRequired }
+        return try await authorization.deferredMembershipHeaders(accessToken: token.accessToken,
+            alias: token.keyAlias, destination: destination)
+    }
+
+    public func bindDeferred(reference: String, authorizationReference: String) async throws {
+        guard let token = preparedToken, clock() < token.expiresAt,
+              try tokenReference(token.accessToken) == authorizationReference
+        else { throw LiveWalletError.authorizationRequired }
+        var state = try load()
+        var tokens = (state.deferredTokens ?? [:]).filter { $0.value.expiresAt > clock() }
+        guard tokens[reference] == nil else { throw LiveWalletError.authorizationRequired }
+        tokens[reference] = token
+        state.deferredTokens = tokens
+        try save(state)
+        preparedToken = nil
     }
 
     public func credentialSigningKey(issuer: FullIssuer, keyID: String) throws -> WalletECPublicKey {
@@ -130,7 +159,29 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
             guard let alias = stored.aliases[thumbprint], keys.publicKey(alias: alias) == holder else { throw WalletIssue.invalidSignature }
         }
         stored.installed[transactionID] = credentials
+        stored.deferredTokens?.removeValue(forKey: transactionID)
         try save(stored)
+    }
+
+    func remove(transactionID: String) throws {
+        var state = try load()
+        for credential in state.installed[transactionID] ?? [] {
+            let parts = credential.prefix { $0 != "~" }.split(separator: ".").map(String.init)
+            guard parts.count == 3 else { throw WalletIssue.invalidSignature }
+            let claims = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[1], field: "credential claims"))
+            guard let jwk = (claims["cnf"] as? [String: Any])?["jwk"] as? [String: String],
+                  let x = jwk["x"], let y = jwk["y"] else { throw WalletIssue.invalidSignature }
+            let key = try WalletECDSA.publicKey(x: WalletEncoding.decodeBase64URL(x, field: "x"),
+                                                y: WalletEncoding.decodeBase64URL(y, field: "y"))
+            let thumbprint = try key.rfc7638Thumbprint
+            if let alias = state.aliases[thumbprint] {
+                try keys.delete(alias: alias)
+                state.aliases.removeValue(forKey: thumbprint)
+            }
+        }
+        state.installed.removeValue(forKey: transactionID)
+        state.deferredTokens?.removeValue(forKey: transactionID)
+        try save(state)
     }
 
     private func tokenReference(_ accessToken: String) throws -> String {

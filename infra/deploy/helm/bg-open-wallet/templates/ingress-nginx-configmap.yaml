@@ -33,7 +33,9 @@ metadata:
     app.kubernetes.io/part-of: "bg-open-wallet"
     app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
 data:
+  log-format-upstream: 'status=$status'
   allow-snippet-annotations: "false"
+  annotations-risk-level: "High"
   ssl-protocols: {{ printf "TLSv%s" .Values.global.ingress.tlsMinVersion | quote }}
   # TLS 1.3 IANA ciphersuites are enforced via OpenSSL SSL_CONF_cmd (ssl_conf_command Ciphersuites);
   # ssl-ciphers (SSL_CTX_set_cipher_list) is TLS 1.2-only and rejects TLS 1.3 suite names.

@@ -767,7 +767,7 @@ private class Fixture(
             .put("iss", BaselineOracle.clientId).put("jti", fresh("wia")), key,
     )
 
-    fun dpop(key: KeyPair, endpoint: String, token: String? = null, issuedAt: Instant = clock.instant(), jti: String = fresh("dpop"), extraHeader: Boolean = false,
+    fun dpop(key: KeyPair, endpoint: String, token: String? = null, issuedAt: Instant = clock.instant(), jti: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)), extraHeader: Boolean = false,
         method: String = "POST"): String {
         val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", jwk(key).canonicalNode()).put("typ", BaselineOracle.dpopType)
         if (extraHeader) header.put("kid", "forbidden")
@@ -3721,6 +3721,9 @@ private fun testPoaTrueGrantFamily() {
     val replay = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
     check(f.http.poaGrant(replay).contentEquals(response))
     expectReason(FailureReason.REPLAY) { f.http.poaGrant(replay) }
+    f.clock.advance(Duration.ofSeconds(61))
+    check(f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken)))
+        .contentEquals(response))
     check(f.sourceLookups == 1)
     val wrongRole = command.copy(dpop = f.dpop(epoch.flow.ordinaryDpop, command.endpoint, epoch.accessToken))
     expectReason(FailureReason.WRONG_JKT) { f.http.poaGrant(wrongRole) }
@@ -3766,12 +3769,26 @@ private fun testEpochTerminalizationWire() {
         check(terminal.poaFamilyState == PoaFamilyState.ACTIVE)
         val newWiaKey = ecKey()
         val endpoint = f.service.oauthEndpoint(f.runId, "token")
+        f.clock.advance(Duration.ofSeconds(5))
+        val newWia = f.wia(newWiaKey, f.runId)
         val renewed = f.service.refreshPoa(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId,
-            epoch.rotatedRefreshToken, BaselineOracle.proofOfAgeScope, f.wia(newWiaKey, f.runId), f.wiaPop(newWiaKey, endpoint),
+            epoch.rotatedRefreshToken, BaselineOracle.proofOfAgeScope, newWia, f.wiaPop(newWiaKey, endpoint),
             f.dpop(epoch.flow.poaDpop, endpoint)))
         check(Jose.decodeProjectWire(renewed.accessToken).payload["epoch_id"].asString() == "2")
         val replay = JSON.readTree(http.exchange("POST", path, Jcs.encode(command), authenticated).body())
         check(replay["command_digest"] == json["command_digest"] && replay["committed_at"] == json["committed_at"])
+        val next = PoaEpoch(epoch.flow, newWia, newWiaKey, renewed.accessToken, renewed.refreshToken, renewed.paddedBody.bytes())
+        val nextResponse = f.http.poaGrant(poaGrantRequest(f, next).first)
+        val nextGrant = Jose.decodeProjectWire(
+            JSON.readTree(oracleUnpad(nextResponse, BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString(),
+        ).payload
+        val nextToken = Jose.decodeProjectWire(next.accessToken).payload
+        val nextCommand = command.deepCopy().put("access_token_jti", nextToken["jti"].asString())
+            .put("epoch_id", "2").put("grant_jti", nextGrant["jti"].asString())
+            .put("wia_sha256", nextGrant["wia_sha256"].asString()).put("ka_sha256", nextGrant["ka_sha256"].asString())
+        val nextReceipt = JSON.readTree(http.exchange("POST", path, Jcs.encode(nextCommand), authenticated).body())
+        check(nextReceipt["committed_at"].asLong() > json["committed_at"].asLong())
+        check(f.service.storeView(epoch.flow.issuanceId).let { it.poaAccessToken == null && it.poaGrantJti == null })
     }
 }
 
@@ -3926,6 +3943,13 @@ private fun testRound19PoaPaddedFailuresAndTeardown() {
         check(JSON.readTree(oracleUnpad(refused.body(), BaselineOracle.poaGrantResponseBytes))["error"].asString() == "AMBIGUOUS_FAILURE")
         check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
         databaseDown.set(false)
+        started = System.nanoTime()
+        val missingScope = http.exchange("POST", path, "grant_type=refresh_token&refresh_token=unknown".toByteArray(),
+            mapOf("Content-Type" to "application/x-www-form-urlencoded"), endpoint, returnErrors = true)
+        check(missingScope.statusCode() == 400)
+        check(missingScope.headers().firstValue("Content-Encoding").orElseThrow() == "bgow-pad-v1")
+        check(JSON.readTree(oracleUnpad(missingScope.body(), BaselineOracle.poaRefreshResponseBytes))["error"].asString() == "invalid_request")
+        check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
 
         started = System.nanoTime()
         val oversized = http.exchange("POST", path, ByteArray(BaselineOracle.poaRefreshRequestBytes + 1), headers,
@@ -3933,11 +3957,13 @@ private fun testRound19PoaPaddedFailuresAndTeardown() {
         check(oversized.statusCode() == 400 && Duration.ofNanos(System.nanoTime() - started).seconds >= 7)
 
         val response = java.util.concurrent.CompletableFuture.supplyAsync {
-            runCatching { http.poaRefresh(prepared.command, prepared.exactPaddedBody) }
+            expectRefreshOAuthError(400, "invalid_grant") {
+                http.poaRefresh(prepared.command, prepared.exactPaddedBody)
+            }
         }
         check(refreshCommitted.await(4, java.util.concurrent.TimeUnit.SECONDS))
         fixture.clock.advance(Duration.between(fixture.clock.instant(), teardown))
-        check(response.get(7, java.util.concurrent.TimeUnit.SECONDS).exceptionOrNull() is java.io.IOException)
+        response.get(7, java.util.concurrent.TimeUnit.SECONDS)
     }
 }
 
@@ -3970,6 +3996,12 @@ private fun testRound20ParDpopAndExtensions() {
     fun requireCacheHeaders(response: java.net.http.HttpResponse<ByteArray>) {
         check(response.headers().firstValue("Cache-Control").orElseThrow() == "no-store")
         check(response.headers().firstValue("Pragma").orElseThrow() == "no-cache")
+    }
+    for (malformed in listOf("short", B64.encodeToString(ByteArray(17)), "A".repeat(21) + "B")) {
+        val par = canonicalPar(f)
+        val invalidDpop = f.dpop(ecKey(), par.endpoint, jti = malformed)
+        val refused = submit(par.copy(dpopJkt = "", dpopProof = invalidDpop))
+        check(refused.statusCode() == 400 && JSON.readTree(refused.body())["error"].asString() == FailureReason.WRONG_BODY.name)
     }
     val command = canonicalPar(f)
     val conflict = submit(command.copy(dpopJkt = jwk(ecKey()).thumbprint()))
@@ -4116,10 +4148,16 @@ private fun testRound19CanonicalBrowserConsentAndSignedNonce() {
             .put("exp", now.plusSeconds(60).epochSecond).put("nonce", nonce)), holder)
     val walletKa = wallet.mobileKeyAttestation(wallet.authenticateMobileCredentialAttestation("Bearer $token"), nonce,
         listOf(P256PublicJwk(holderJwk.x, holderJwk.y)), listOf(holderProof))
-    check(Jose.decode(walletKa).payload["nonce"].asString() == "sha256:${oracleSha256B64(nonce)}")
+    check(Jose.decode(walletKa).payload["nonce"].asString() == nonce)
     val command = fixture.credentialCommand(flow, PidConfiguration.MDOC, holder, nonce).copy(
         proof = fixture.credentialProof(holder, nonce, externalKa = walletKa),
     )
+    val kaClaims = Jose.decode(walletKa)
+    val digestBoundKa = Jose.sign(kaClaims.header, kaClaims.payload.deepCopy().put("nonce", "sha256:${oracleSha256B64(nonce)}"),
+        fixture.kaCertificates.leafKey)
+    expectReason(FailureReason.WRONG_BODY) {
+        fixture.http.credential(command.copy(proof = fixture.credentialProof(holder, nonce, externalKa = digestBoundKa)))
+    }
     check(fixture.http.credential(command).targetJkt == holderJwk.thumbprint())
 }
 

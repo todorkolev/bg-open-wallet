@@ -71,6 +71,7 @@ struct LiveCredentialVault: Sendable {
     struct Contents: Codable, Equatable {
         var credentials: [StoredLiveCredential] = []
         var pendingPIDPair: PendingPIDPair?
+        var keyDeletions: Set<String>?
     }
 
     let storage: any DemoWalletStorage
@@ -93,6 +94,22 @@ struct LiveCredentialVault: Sendable {
     func savePendingPIDPair(_ pair: PendingPIDPair?) throws {
         var contents = try load()
         contents.pendingPIDPair = pair
+        try save(contents)
+    }
+
+    func remove(id: String, keys: any LiveCredentialKeys) throws {
+        var contents = try load()
+        var aliases = contents.keyDeletions ?? []
+        if id == "pid-batch", let pair = contents.pendingPIDPair {
+            aliases.formUnion([pair.mdoc.keyAlias, pair.sdJwtAlias])
+            contents.pendingPIDPair = nil
+        }
+        for item in contents.credentials where item.id == id { aliases.insert(item.keyAlias) }
+        contents.credentials.removeAll { $0.id == id }
+        contents.keyDeletions = aliases
+        try save(contents)
+        for alias in aliases { try keys.delete(alias: alias) }
+        contents.keyDeletions = nil
         try save(contents)
     }
 
@@ -406,6 +423,8 @@ enum LiveCredentialWire {
 public struct PIDSigningHistory: Sendable {
     enum Role: String, Sendable {
         case mdoc = "pid-mdoc-document-signer"
+        case poaMdoc = "poa-mdoc-document-signer"
+        case poaStatus = "poa-status-signer"
         case sdJwt = "pid-sd-jwt-signer"
         case receipt = "pid-activation-receipt-signer"
     }

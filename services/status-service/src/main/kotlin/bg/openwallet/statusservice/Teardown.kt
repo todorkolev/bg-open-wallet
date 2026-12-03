@@ -1,5 +1,6 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.infra.keys.FinalJwsDigestTemplate
 
 import org.springframework.r2dbc.core.DatabaseClient
@@ -254,12 +255,17 @@ class R2dbcFinalPublicationReader(
         row.get("list_uri", String::class.java)!! to ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!)
     }.all().collectList().block().orEmpty().associate { it }
 
-    internal fun statusDigests(): Set<String> = database.sql(
-        """SELECT exact_compact_jws FROM final_status_publication
+    internal fun statusDigests(): List<FinalStatusListDigest> = database.sql(
+        """SELECT list_type,list_uri,exact_compact_jws FROM final_status_publication
            WHERE profile_id=:profile AND run_id=:run""",
-    ).bind("profile", profileId).bind("run", runId)
-        .map { row, _ -> sha256Hex(row.get("exact_compact_jws", ByteArray::class.java)!!) }
-        .all().collectList().block().orEmpty().toSet()
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        FinalStatusListDigest(
+            row.get("list_type", String::class.java)!!,
+            row.get("list_uri", String::class.java)!!,
+            sha256Hex(row.get("exact_compact_jws", ByteArray::class.java)!!),
+        )
+    }.all().collectList().block().orEmpty()
+        .sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
 
     fun statusObject(uri: String): ExactBytes? = database.sql(
         """SELECT exact_compact_jws FROM final_status_publication

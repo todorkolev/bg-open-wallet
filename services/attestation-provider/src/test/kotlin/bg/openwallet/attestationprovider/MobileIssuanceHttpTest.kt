@@ -483,7 +483,7 @@ private class MobileHttpWallet(
         keyReply(keys, nonce, hardwareEvidence).compact("key_attestation").also {
             val claims = Jose.decode(it).payload
             val assurance = if (hardwareEvidence == null) "iso_18045_basic" else "iso_18045_high"
-            check(claims["nonce"].asString() == "sha256:${sha256B64(nonce)}" && claims["key_storage"][0].asString() == assurance)
+            check(claims["nonce"].asString() == nonce && claims["key_storage"][0].asString() == assurance)
         }
 
     fun dpop(key: KeyPair, endpoint: String, token: String? = null): String = Jose.sign(

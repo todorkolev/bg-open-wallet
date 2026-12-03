@@ -230,6 +230,9 @@ class RemoteKeyBrokerClient(
         })
     }
 
+    override fun recordPublishedPidSnapshot(svid: WorkloadSvid, compactJws: String) =
+        call(svid, 32, { writeBounded(compactJws.toByteArray(Charsets.US_ASCII), MAX_FINAL_HEAD_BYTES) }, { readBoolean() })
+
     override fun retainSignedReference(svid: WorkloadSvid, compactProof: String) =
         call(svid, 23, { writeBounded(compactProof.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
 
@@ -429,6 +432,7 @@ class BrokerRpcServer(
                 13 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.prepareProspective(svid, RunHorizon(
                         input.readUTF(), input.readUTF(), input.readUTF(),
                         Instant.parse(input.readUTF()), Instant.parse(input.readUTF()),
@@ -437,6 +441,7 @@ class BrokerRpcServer(
                 14 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     val version = input.readUTF()
                     val spki = input.readBounded(MAX_TEMPORAL_BYTES)
                     val roots = input.readUTF()
@@ -448,24 +453,28 @@ class BrokerRpcServer(
                 15 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBounded(temporal.signBootstrap(svid, input.readBounded(MAX_TEMPORAL_BYTES))
                         .toByteArray(Charsets.US_ASCII))
                 }
                 16 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.retireBootstrap(svid,
                         input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
                 }
                 17 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.acceptBootstrap(svid,
                         input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
                 }
                 18 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     temporal.preparedPublic(svid, input.readUTF()).let {
                         result.writeUTF(it.keyVersionId); result.writeBounded(it.spki)
                     }
@@ -473,6 +482,7 @@ class BrokerRpcServer(
                 19 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     temporal.stageTrustNext(svid).let {
                         result.writeUTF(it.keyVersionId); result.writeBounded(it.spki)
                     }
@@ -480,12 +490,14 @@ class BrokerRpcServer(
                 20 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.recordInitialProjection(svid,
                         input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
                 }
                 21 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.cutoverTrust(svid, input.readUTF()))
                 }
                 22 -> {
@@ -505,36 +517,36 @@ class BrokerRpcServer(
                 23 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.REFERENCE_PRODUCER)
                     result.writeBoolean(temporal.retainSignedReference(svid,
                         input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
                 }
                 24 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBoolean(temporal.canRemoveVerification(svid, input.readUTF()))
                 }
                 25 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.TIME_PRODUCER)
                     result.writeBoolean(temporal.acceptTimeAnchor(svid,
                         input.readBounded(MAX_LINK_BYTES).toString(Charsets.US_ASCII)))
                 }
                 26 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBounded(temporal.signGenesis(svid, input.readUTF(), input.readBounded(MAX_GENESIS_BYTES))
                         .toByteArray(Charsets.US_ASCII))
                 }
                 27 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.TIME_PRODUCER)
                     val count = input.readInt()
                     if (count !in 1..MAX_CHAIN_LINKS) throw IOException("invalid time chain length")
-                    // Only the two producers may deliver a chain, and that is decided before a single frame is
-                    // read; every frame and the whole chain are then bounded, so nothing attacker-sized is buffered.
-                    if (!CHAIN_PRODUCERS.any(leaf::hasOnlySpiffeId)) {
-                        throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_IDENTITY)
-                    }
                     var total = 0
                     val links = (0 until count).map {
                         val link = input.readBounded(MAX_LINK_BYTES)
@@ -547,6 +559,7 @@ class BrokerRpcServer(
                 29 -> {
                     val temporal = operations as? TemporalRunOperations
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.MANAGER)
                     result.writeBounded(temporal.signRunCertificate(svid, input.readUTF(),
                         input.readBounded(MAX_TEMPORAL_BYTES), input.readBounded(MAX_TEMPORAL_BYTES)))
                 }
@@ -560,6 +573,13 @@ class BrokerRpcServer(
                         result.writeByte(tags.size)
                         tags.forEach(result::writeBounded)
                     }
+                }
+                32 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    requireTemporalCaller(operations, svid, TemporalCaller.PID_STATUS_PRODUCER)
+                    result.writeBoolean(temporal.recordPublishedPidSnapshot(svid,
+                        input.readBounded(MAX_FINAL_HEAD_BYTES, minimum = 1).toString(Charsets.US_ASCII)))
                 }
                 30, 31 -> {
                     val broker = operations as? FinalSetRpcBackend
@@ -639,7 +659,11 @@ private val RPC_DEADLINE_TIMER: ScheduledExecutorService = java.util.concurrent.
     Thread(task, "bgow-broker-rpc-deadline").apply { isDaemon = true }
 }.apply { removeOnCancelPolicy = true }
 
-private val CHAIN_PRODUCERS: List<String> get() = listOf(SpiffeTrustDomain.id("ops-platform"), SpiffeTrustDomain.id("svc-trust"))
+private fun requireTemporalCaller(operations: OpaqueKeyOperations, svid: WorkloadSvid, caller: TemporalCaller) {
+    val authorizer = operations as? TemporalPreReadAuthorizer
+        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+    authorizer.requireTemporalIdentity(svid, caller)
+}
 private val GENESIS_NAMES = listOf("PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR")
 
 private fun DataOutputStream.writeBounded(value: ByteArray, limit: Int = MAX_BYTES) {
