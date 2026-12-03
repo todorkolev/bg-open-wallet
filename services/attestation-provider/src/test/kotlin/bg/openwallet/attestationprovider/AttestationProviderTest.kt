@@ -1469,6 +1469,7 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "prepared-prior-preserved-across-recovery" to ::testPreparedPriorPreservedAcrossRecovery,
     "concurrent-same-family-renewal-no-fork" to ::testConcurrentSameFamilyRenewalNoFork,
     "concurrent-same-grant-retry-no-slot-leak" to ::testConcurrentSameGrantRetryNoSlotLeak,
+    "expired-inflight-batch-does-not-block-family" to ::testExpiredInFlightBatchDoesNotBlockFamily,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -2288,7 +2289,9 @@ private fun testRollingUpgradeFractionalTimestamps() {
         for (field in listOf("committed_at", "cutover_at", "access_token_expires_at", "grant_expires_at", "nonce_expires_at", "proof_expires_at")) {
             check(batchRow[field].isIntegralNumber) { "batch.$field must be integral JSON number, got ${batchRow[field]}" }
         }
-        check(batchRow["cutover_at"].longValue() == cutoverAt.epochSecond)
+        // Fractional cutover_at stores the ceiling integer second under cutover_at plus exact companion fields.
+        check(batchRow["cutover_at"].longValue() == cutoverAt.epochSecond + 1L)
+        check(batchRow["cutover_at_exact_epoch_second"].isIntegralNumber && batchRow["cutover_at_exact_epoch_second"].longValue() == cutoverAt.epochSecond)
         check(batchRow["cutover_at_nanos"].isIntegralNumber && batchRow["cutover_at_nanos"].intValue() == 900_000_000)
 
         // Restart preserves exact fractional precision, idempotency, and 120s retirement barrier.
@@ -2299,12 +2302,46 @@ private fun testRollingUpgradeFractionalTimestamps() {
             fixture.service.confirmCutover(1L, Instant.parse("2026-12-03T04:10:05Z"))
         }.exceptionOrNull()
         check((truncatedConflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+
+        // R15 #9: Simulate a mixed-version older writer (eff73ed4 / c26958d8) reading cutover_at=04:10:06 and
+        // rewriting state.jcs without companion fields: idempotency for 04:10:05.900Z still holds, truncated
+        // 04:10:05.000Z still conflicts, and the 120s retirement barrier NEVER moves 900ms earlier!
+        val mixedRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val mixedBatch = (mixedRoot["batches"] as ArrayNode)[0] as ObjectNode
+        mixedBatch.remove("cutover_at_exact_epoch_second")
+        mixedBatch.remove("cutover_at_nanos")
+        check(mixedBatch["cutover_at"].longValue() == Instant.parse("2026-12-03T04:10:06Z").epochSecond)
+        Files.write(fixture.statePath, Jcs.encode(mixedRoot))
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == Instant.parse("2026-12-03T04:10:06Z"))
+        fixture.service.confirmCutover(1L, cutoverAt)
+        val mixedTruncatedConflict = runCatching {
+            fixture.service.confirmCutover(1L, Instant.parse("2026-12-03T04:10:05Z"))
+        }.exceptionOrNull()
+        check((mixedTruncatedConflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+        // Retirement at +119.1s (04:12:05.000Z) and +119.999s (04:12:05.899Z) and 04:12:05.900Z is refused until ceiling +120s!
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.000Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.899Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.900Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:06.000Z")) == 1)
+
+        // Restore exact companion fields on a fresh cutover check: exact 04:12:05.900Z barrier works when companion fields intact.
+        val exactRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val exactBatch = (exactRoot["batches"] as ArrayNode)[0] as ObjectNode
+        exactBatch.putNull("retired_at")
+        exactBatch.put("cutover_at", cutoverAt.epochSecond + 1L)
+        exactBatch.put("cutover_at_exact_epoch_second", cutoverAt.epochSecond)
+        exactBatch.put("cutover_at_nanos", 900_000_000)
+        Files.write(fixture.statePath, Jcs.encode(exactRoot))
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == cutoverAt)
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.899Z")) == 0)
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.900Z")) == 1)
 
         // Verify backward-compatibility reading a c26958d8-era ISO-8601 string timestamp in state.jcs.
         val legacyRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
         val legacyBatch = (legacyRoot["batches"] as ArrayNode)[0] as ObjectNode
+        legacyBatch.remove("cutover_at_exact_epoch_second")
         legacyBatch.remove("cutover_at_nanos")
         legacyBatch.put("cutover_at", cutoverAt.toString())
         Files.write(fixture.statePath, Jcs.encode(legacyRoot))
@@ -2501,6 +2538,94 @@ private fun testConcurrentSameGrantRetryNoSlotLeak() {
             check(replay.replay && replay.response == first.response && fixture.status.allocations == 1) {
                 "expected idempotent replay with zero extra allocations, allocations=${fixture.status.allocations}"
             }
+        }
+    }
+}
+
+/** R15 #3: Interrupted PREPARED or ASSOCIATED issuance must not permanently block later grants after grant expiry. */
+private fun testExpiredInFlightBatchDoesNotBlockFamily() {
+    val initial = Instant.parse("2026-12-03T04:50:00Z")
+    val clock = MutableClock(initial)
+    val statusKey = ecKey()
+    val delegate = ScriptedStatusPort(statusKey, clock)
+    var failNextCommit = false
+    val statusPort = object : StatusLifecycleCounterpart {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus = delegate.resolveWiaStatus(runId, wiaDigest)
+        override fun findAllocationValidity(runId: String, associationId: String): Instant? = delegate.findAllocationValidity(runId, associationId)
+        override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> =
+            delegate.allocate(runId, associationId, count, validUntil)
+        override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String =
+            delegate.prepareAssociation(association, prior)
+        override fun commitAssociation(association: StatusAssociation, prior: RetirementCommand?, preparedRetirementReceipt: String): StatusCommitEvidence {
+            if (failNextCommit) {
+                failNextCommit = false
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
+            return delegate.commitAssociation(association, prior, preparedRetirementReceipt)
+        }
+        override fun retire(command: RetirementCommand): RetirementEvidence = delegate.retire(command)
+    }
+
+    Fixture("expired-inflight-unblock", initial = initial, statusCounterpart = statusPort, statusEvidenceSigner = statusKey).use { fixture ->
+        val familyKey = ecKey()
+        // 1. Commit generation 1 for familyKey.
+        val req1 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req1).status == 200)
+        check(fixture.service.state().single().generationId == 1L)
+
+        // 2. Crash gen 2 in PREPARED phase.
+        val req2 = fixture.prepare(dpopKey = familyKey)
+        failNextCommit = true
+        expectHttpReason("status_unavailable", fixture.issue(req2))
+        val preparedGen2 = fixture.service.state().single { it.generationId == 2L }
+        check(preparedGen2.phase == BatchPhase.PREPARED)
+
+        // While gen 2's grant is still live, a different grant for the SAME familyKey MUST still conflict!
+        val concurrentReq = fixture.prepare(dpopKey = familyKey)
+        val liveConflict = runCatching { fixture.service.credential(fixture.command(concurrentReq)) }.exceptionOrNull()
+        check((liveConflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT) {
+            "live PREPARED batch must still block another grant for same family, got $liveConflict"
+        }
+
+        // 3. Advance clock past gen 2's grant expiry (10 minutes + 1s), restart, and issue a fresh grant for SAME familyKey!
+        clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        fixture.clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        fixture.restart()
+        val req3 = fixture.prepare(dpopKey = familyKey)
+        val res3 = fixture.issue(req3)
+        check(res3.status == 200) { "fresh grant after abandoned PREPARED grant expired must succeed, got ${res3.status}" }
+        val gen2After = fixture.service.state().single { it.generationId == 2L }
+        val gen3 = fixture.service.state().single { it.generationId == 3L }
+        check(gen2After.phase == BatchPhase.TERMINAL) { "abandoned PREPARED batch must be terminalized" }
+        check(gen3.phase == BatchPhase.COMMITTED && gen3.priorGenerationId == 1L) {
+            "gen 3 must commit cleanly with prior=1, got phase=${gen3.phase} prior=${gen3.priorGenerationId}"
+        }
+
+        // 4. Simulate a crash in ASSOCIATED phase (gen 4 externally committed in status-service, crashed before local commit).
+        val req4 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req4).status == 200)
+        // Downgrade gen 4 back to ASSOCIATED in state.jcs to simulate crash right after status commit & store.associate!
+        val assocRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val batches = assocRoot["batches"] as ArrayNode
+        val gen4Node = (0 until batches.size()).map { batches[it] as ObjectNode }.single { it["generation_id"].longValue() == 4L }
+        gen4Node.put("phase", BatchPhase.ASSOCIATED.name)
+        gen4Node.putNull("committed_at")
+        Files.write(fixture.statePath, Jcs.encode(assocRoot))
+        val retirementsBefore = delegate.retirementCommits
+        // Advance clock past gen 4's grant expiry, restart, and issue a fresh grant for SAME familyKey!
+        clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        fixture.clock.advance(Duration.ofSeconds(CanonicalAttestationProfile.grantTtlSeconds + 1L))
+        fixture.restart()
+        val req5 = fixture.prepare(dpopKey = familyKey)
+        val res5 = fixture.issue(req5)
+        check(res5.status == 200) { "fresh grant after abandoned ASSOCIATED grant expired must succeed, got ${res5.status}" }
+        val gen4After = fixture.service.state().single { it.generationId == 4L }
+        val gen5 = fixture.service.state().single { it.generationId == 5L }
+        check(gen4After.phase == BatchPhase.TERMINAL && gen4After.retiredAt != null && delegate.retirementCommits == retirementsBefore + 1) {
+            "abandoned ASSOCIATED batch must be terminalized and its status slots retired"
+        }
+        check(gen5.phase == BatchPhase.COMMITTED && gen5.priorGenerationId == 3L) {
+            "gen 5 must commit cleanly with prior=3, got phase=${gen5.phase} prior=${gen5.priorGenerationId}"
         }
     }
 }

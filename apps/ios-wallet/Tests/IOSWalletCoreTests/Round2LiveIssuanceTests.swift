@@ -78,7 +78,8 @@ private actor IssuerFixture: WalletHTTPTransport {
     private let endpointQuery: String
     private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
     private var attestHost: String { LiveWalletService.attestation.authority(in: domains) }
-    private var pidIssuer: String { "https://" + pidHost + (explicitPIDPort ? ":443" : "") }
+    private var pidIssuer: String { "https://" + pidHost }
+    private var pidEndpointBase: String { "https://" + pidHost + (explicitPIDPort ? ":443" : "") }
     private var attestIssuer: String { "https://" + attestHost }
     private var advertisedAttestIssuer: String { attestIssuer + (explicitExtendedPort ? ":443" : "") }
     var advertisedAttestAudience: String { advertisedAttestIssuer }
@@ -101,7 +102,9 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var pidNonceEndpoint: String?
     private var pidNonce: String?
     private var pidNonceResponse: Data?
-    private var advertisedPIDBatchSize: Int?
+    private var advertisedPIDBatchSize: Int? = LiveWalletHTTPGateway.defaultPIDBatch
+    private var advertiseBatchMetadata = true
+    private var rawBatchMetadataOverride: Data?
     private var rejectKeyAssurance = false
 
     init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false, explicitExtendedPort: Bool = false,
@@ -122,12 +125,15 @@ private actor IssuerFixture: WalletHTTPTransport {
 
     func corruptEHIC(_ part: EHICJSONPart, with fault: WireJSONFault) { ehicJSONFault = (part, fault) }
 
-    func configurePIDNonce(mobile: Bool, endpoint: String? = nil, batchSize: Int? = nil, explicitPort: Bool = false,
+    func configurePIDNonce(mobile: Bool, endpoint: String? = nil, batchSize: Int? = LiveWalletHTTPGateway.defaultPIDBatch,
+                           advertiseBatch: Bool = true, rawBatchMetadata: Data? = nil, explicitPort: Bool = false,
                            issuerOverride: String? = nil) {
         advertiseMobileNonce = mobile
         explicitPIDPort = explicitPort
         pidNonceEndpoint = endpoint
         advertisedPIDBatchSize = batchSize
+        advertiseBatchMetadata = advertiseBatch
+        rawBatchMetadataOverride = rawBatchMetadata
         pidIssuerOverride = issuerOverride
     }
 
@@ -152,12 +158,15 @@ private actor IssuerFixture: WalletHTTPTransport {
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, path) {
         case (pidHost, "/.well-known/openid-credential-issuer"):
-            var metadata: [String: Any] = ["credential_issuer": pidIssuerOverride ?? pidIssuer,
-                                            "nonce_endpoint": pidIssuer + "/advertised/nonce" + endpointQuery]
-            if advertiseMobileNonce {
-                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidIssuer + "/advertised/mobile-nonce" + endpointQuery
+            if let rawBatchMetadataOverride {
+                return WalletHTTPResponse(status: 200, contentType: "application/json", body: rawBatchMetadataOverride)
             }
-            if let advertisedPIDBatchSize {
+            var metadata: [String: Any] = ["credential_issuer": pidIssuerOverride ?? pidIssuer,
+                                            "nonce_endpoint": pidEndpointBase + "/advertised/nonce" + endpointQuery]
+            if advertiseMobileNonce {
+                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidEndpointBase + "/advertised/mobile-nonce" + endpointQuery
+            }
+            if advertiseBatchMetadata, let advertisedPIDBatchSize {
                 metadata["batch_credential_issuance"] = ["batch_size": advertisedPIDBatchSize]
             }
             return ok(metadata)
@@ -317,10 +326,11 @@ private actor IssuerFixture: WalletHTTPTransport {
 }
 
 private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, pool: PidBatchPool,
-                         storage: MemoryWalletStorage, roots: [Data],
+                         storage: MemoryWalletStorage, roots: [Data], eaaRoots: [Data]? = nil,
                          authorizer: (any LiveCredentialAuthorizer)? = GrantedAuthorizer()) -> LiveWalletHTTPGateway {
     LiveWalletHTTPGateway(transport: fixture, domains: fixture.domains, storage: storage, credentialAuthorizer: authorizer,
-                          credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots)
+                          credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
+                          eaaIssuerTrustRoots: eaaRoots ?? roots)
 }
 
 @Test func round2PidBatchIssuesVerifiedSingleUseInstancesBoundToFreshHardwareKeys() async throws {
@@ -720,7 +730,7 @@ private actor OAuthServices: WalletHTTPTransport {
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, rawPath) {
         case (pidHost, "/.well-known/oauth-authorization-server"):
-            return ok(["issuer": pidIssuer, "authorization_endpoint": "\(pidIssuer)\(oauthPathPrefix)/authorize",
+            return ok(["issuer": pidIssuer, "authorization_endpoint": "\(pidIssuer)\(oauthPathPrefix)/authorize\(oauthQuery)",
                        "pushed_authorization_request_endpoint": "\(pidIssuer)\(oauthPathPrefix)/par\(oauthQuery)",
                        "token_endpoint": "\(pidIssuer)\(oauthPathPrefix)/token\(oauthQuery)",
                        "code_challenge_methods_supported": ["S256"]])
@@ -905,7 +915,7 @@ private actor OAuthServices: WalletHTTPTransport {
 }
 
 private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredentialKeys, pool: PidBatchPool,
-                               roots: [Data]) throws -> LiveWalletHTTPGateway {
+                               roots: [Data], eaaRoots: [Data]? = nil) throws -> LiveWalletHTTPGateway {
     let store = MemoryLiveActivationStateStore()
     try store.save(JSONEncoder().encode(LiveActivationState(unit: .init(
         unitHandle: "unit", accountHandle: "account", keyReference: "unit",
@@ -914,7 +924,8 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
         transport: services, domains: services.issuer.domains, storage: MemoryWalletStorage(),
         activationStore: store, sessionKeys: services.unitKeys,
         credentialAuthorizer: LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: services.issuer.domains),
-        credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots)
+        credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
+        eaaIssuerTrustRoots: eaaRoots ?? roots)
 }
 
 @Test(arguments: [false, true])
@@ -1361,22 +1372,28 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
         }
     }
 
-    // Separated PID vs EAA trust roots refuse cross-role issuance.
+    // Separated PID vs EAA trust roots refuse cross-role issuance, including when eaaIssuerTrustRoots is omitted (default []).
     let fixture = try IssuerFixture()
-    let pidOnlyGateway = LiveWalletHTTPGateway(
+    let pidOnlyDefaultGateway = LiveWalletHTTPGateway(
         transport: fixture, domains: fixture.domains, storage: MemoryWalletStorage(),
         credentialAuthorizer: GrantedAuthorizer(), credentialKeys: MemoryCredentialKeys(),
         pidBatchPool: PidBatchPool(lowWaterMark: 0),
-        issuerTrustRoots: [fixture.mdoc.rootDER],
-        eaaIssuerTrustRoots: [])
-    await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyGateway.issueEHIC() }
-    #expect(try await pidOnlyGateway.issuePIDBatch(count: 1) == 1)
+        issuerTrustRoots: [fixture.mdoc.rootDER])
+    await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyDefaultGateway.issueMDL() }
+    await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyDefaultGateway.issueEHIC() }
+    #expect(try await pidOnlyDefaultGateway.issuePIDBatch(count: 1) == 1)
 }
 
-@Test func pidDiscoveryRejectsDifferentIssuerPathOnSameHost() async throws {
-    // Direct OpenID4VCI §12.2.4 exact-path checks (normalizing only HTTPS :443 and host case).
+@Test func pidDiscoveryRejectsDifferentIssuerPathOrSpelling() async throws {
+    // Direct OpenID4VCI §12.2.4 exact UTF-8 string equality checks (no host-case folding or :443 stripping).
     #expect(LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://issuer.bg-open-wallet.bg:443", target: "https://issuer.bg-open-wallet.bg:443"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
         "https://PID.EXAMPLE:443/tenant-a", target: "https://pid.example/tenant-a"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://pid.example:443/tenant-a", target: "https://pid.example/tenant-a"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://PID.EXAMPLE/tenant-a", target: "https://pid.example/tenant-a"))
     #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
         "https://pid.example/tenant-b", target: "https://pid.example/tenant-a"))
     #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
@@ -1384,17 +1401,54 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
         "https://pid.example/", target: "https://pid.example"))
 
-    // End-to-end PID discovery rejects metadata claiming a different path on the PID host.
-    let fixture = try IssuerFixture()
-    await fixture.configurePIDNonce(mobile: true, issuerOverride: pidIssuer + "/tenant-b")
-    let keys = MemoryCredentialKeys()
-    let pool = PidBatchPool(lowWaterMark: 0)
-    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
-    await #expect(throws: LiveWalletError.unexpectedResponse) {
-        _ = try await gateway.issuePIDBatch(count: 1)
+    // End-to-end PID discovery rejects metadata claiming a different path, host case, or explicit :443 on the PID host.
+    for wrongIssuer in [pidIssuer + "/tenant-b", pidIssuer + ":443", "https://PID.bg-open-wallet.test"] {
+        let fixture = try IssuerFixture()
+        await fixture.configurePIDNonce(mobile: true, issuerOverride: wrongIssuer)
+        let keys = MemoryCredentialKeys()
+        let pool = PidBatchPool(lowWaterMark: 0)
+        let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+        await #expect(throws: LiveWalletError.unexpectedResponse) {
+            _ = try await gateway.issuePIDBatch(count: 1)
+        }
+        #expect(keys.liveAliases.isEmpty)
+        #expect(pool.remainingCount == 0)
     }
-    #expect(keys.liveAliases.isEmpty)
-    #expect(pool.remainingCount == 0)
+}
+
+@Test func pidBatchRejectsInvalidBatchSizeAndCapsOmittedBatchMetadataToSingleProof() async throws {
+    let invalidPayloads = [
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":{"batch_size":1}}"#,
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":{"batch_size":0}}"#,
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":{"batch_size":-2}}"#,
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":{"batch_size":2.5}}"#,
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":{"batch_size":"2"}}"#,
+        #"{"credential_issuer":"\#(pidIssuer)","mobile_nonce_endpoint":"\#(pidIssuer)/advertised/mobile-nonce","batch_credential_issuance":null}"#,
+    ]
+    for raw in invalidPayloads {
+        let fixture = try IssuerFixture()
+        await fixture.configurePIDNonce(mobile: true, rawBatchMetadata: Data(raw.utf8))
+        let keys = MemoryCredentialKeys()
+        let pool = PidBatchPool(lowWaterMark: 0)
+        let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+        await #expect(throws: LiveWalletError.unexpectedResponse) {
+            _ = try await gateway.issuePIDBatch(count: 2)
+        }
+        #expect(keys.liveAliases.isEmpty)
+        #expect(await fixture.proofCount == 0)
+    }
+
+    // When batch_credential_issuance is omitted, cap requested proofs to 1 (never 10).
+    let singleFixture = try IssuerFixture()
+    await singleFixture.configurePIDNonce(mobile: true, batchSize: nil, advertiseBatch: false)
+    let singleKeys = MemoryCredentialKeys()
+    let singlePool = PidBatchPool(lowWaterMark: 0)
+    let singleGateway = liveGateway(singleFixture, keys: singleKeys, pool: singlePool, storage: MemoryWalletStorage(),
+                                    roots: await singleFixture.roots)
+    #expect(try await singleGateway.issuePIDBatch(count: LiveWalletHTTPGateway.defaultPIDBatch) == 1)
+    #expect(await singleFixture.proofCount == 1)
+    #expect(singleKeys.liveAliases.count == 1)
+    #expect(singlePool.remainingCount == 1)
 }
 
 @Test func advertisedEndpointsRetainQueryParametersWhileDpopHtuOmitsQuery() async throws {
@@ -1411,6 +1465,8 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
 
     for kind in [CredentialKind.pid, .mdl, .ehic] {
         let authorizeURL = try await gateway.beginCredentialAuthorization(kind)
+        #expect(authorizeURL.absoluteString.hasPrefix(
+            "https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/authorize?tenant=bg&client_id="))
         let callback = try await services.authorize(authorizeURL)
         let configuration = try await gateway.completeCredentialAuthorization(callback: callback)
         try await gateway.issueAuthorizedCredential(configurationID: configuration)

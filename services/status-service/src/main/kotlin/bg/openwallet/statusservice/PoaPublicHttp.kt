@@ -21,6 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
@@ -32,6 +33,7 @@ import java.security.spec.ECPublicKeySpec
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 internal const val POA_RETIREMENT_REQUEST_CONTENT_TYPE =
     "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-request.v1+json"
@@ -41,6 +43,8 @@ internal const val POA_RETIREMENT_RECEIPT_TYP =
     "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-authorization+jwt"
 internal const val POA_RETIREMENT_DOMAIN = "BGOW_PROOF_OF_AGE_GENERATION_RETIREMENT_AUTHORIZATION_V1"
 internal const val POA_RETIREMENT_PADDED_BYTES = 32_768
+internal const val POA_RETIREMENT_RELEASE_WINDOW_MS = 5_000L
+private const val POA_RETIREMENT_BODY_READ_TIMEOUT_SECONDS = 30L
 private const val POA_PUBLIC_PROFILE = "synthetic-proof-of-age-mdoc-v1"
 private const val POA_PUBLIC_BATCH_SIZE = 30
 private val POA_LIST_NUMBER_PATTERN = Regex("^[1-9][0-9]{0,9}$")
@@ -150,7 +154,7 @@ internal class PoaStatusListService(
         if (cached != null && cached.packedSha256 == packedDigest &&
             !at.isBefore(cached.published.issuedAt) &&
             at.isBefore(cached.published.expiresAt) &&
-            at.isBefore(cached.published.issuedAt.plusSeconds(STATUS_TTL_SECONDS))
+            at.isBefore(Instant.ofEpochSecond(cached.published.issuedAt.epochSecond).plusSeconds(STATUS_TTL_SECONDS))
         ) {
             return cached.published
         }
@@ -181,6 +185,9 @@ internal class PoaPublicHttp(
     private val database: DatabaseClient,
     private val transactions: TransactionalOperator,
     private val seal: PrivateOperationSeal,
+    private val releaseDelay: Duration = Duration.ofMillis(POA_RETIREMENT_RELEASE_WINDOW_MS),
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val delayScheduler: (Duration) -> Mono<Long> = { Mono.delay(it) },
 ) {
     private val random = SecureRandom()
     private val listService: PoaStatusListService? = inputs.poaLifecycleSigner?.let { signer ->
@@ -210,8 +217,10 @@ internal class PoaPublicHttp(
             }
             if (!now.isBefore(inputs.plannedTeardown)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
             val published = service.publish(uri, now) ?: return@fromCallable null
-            val remaining = Duration.between(now, published.expiresAt).seconds.coerceAtLeast(0L)
-            val maxAge = minOf(STATUS_TTL_SECONDS, remaining)
+            val ttlDeadline = Instant.ofEpochSecond(published.issuedAt.epochSecond).plusSeconds(STATUS_TTL_SECONDS)
+            val expDeadline = Instant.ofEpochSecond(published.expiresAt.epochSecond)
+            val effectiveDeadline = minOf(ttlDeadline, expDeadline, inputs.plannedTeardown)
+            val maxAge = Duration.between(now, effectiveDeadline).seconds.coerceAtLeast(0L)
             published.compact.bytes() to maxAge
         }.subscribeOn(Schedulers.boundedElastic()).flatMap { (bytes, maxAge) ->
             val cache = if (maxAge >= 1L) CacheControl.maxAge(maxAge, TimeUnit.SECONDS).cachePublic()
@@ -231,63 +240,87 @@ internal class PoaPublicHttp(
     }
 
     fun retirePriorGeneration(request: ServerRequest): Mono<ServerResponse> {
-        val pathRunId = request.pathVariable("run_id")
-        if (pathRunId != inputs.runId) {
-            return paddedError(400, "WRONG_RUN")
-        }
-        val signer = inputs.poaLifecycleSigner ?: return paddedError(503, "SIGNER_UNAVAILABLE")
-        if (request.uri().rawQuery != null) return paddedError(400, "INVALID_WIRE")
-        val contentType = request.headers().header(HttpHeaders.CONTENT_TYPE).singleOrNull()
-        val contentEncoding = request.headers().header(HttpHeaders.CONTENT_ENCODING).singleOrNull()
-        val acceptEncoding = request.headers().header(HttpHeaders.ACCEPT_ENCODING)
-        if (contentType != POA_RETIREMENT_REQUEST_CONTENT_TYPE ||
-            contentEncoding != "bgow-pad-v1" ||
-            (acceptEncoding.isNotEmpty() && acceptEncoding != listOf("bgow-pad-v1"))
-        ) {
-            return paddedError(400, "INVALID_WIRE")
-        }
-        val authorization = request.headers().header(HttpHeaders.AUTHORIZATION).singleOrNull()
-        val dpopHeader = request.headers().header("DPoP").singleOrNull()
-        if (authorization == null || !authorization.startsWith("DPoP ") || authorization.length <= 5 ||
-            dpopHeader.isNullOrBlank()
-        ) {
-            return paddedError(401, "RETIREMENT_AUTH_REQUIRED")
-        }
-        val receiptCompact = authorization.substring(5)
-        return DataBufferUtils.join(request.exchange().request.body, POA_RETIREMENT_PADDED_BYTES).map { buffer ->
-            try {
-                ByteArray(buffer.readableByteCount()).also(buffer::read)
-            } finally {
-                DataBufferUtils.release(buffer)
-            }
-        }.switchIfEmpty(Mono.error(WalletRetirementFailure(400, "INVALID_WIRE")))
-            .flatMap { rawBody ->
-                Mono.fromCallable {
-                    processWalletRetirement(signer, receiptCompact, dpopHeader, rawBody)
-                }.subscribeOn(Schedulers.boundedElastic())
-            }
-            .flatMap { paddedResponse ->
-                ServerResponse.ok()
-                    .cacheControl(CacheControl.noStore())
-                    .contentType(MediaType.parseMediaType(POA_RETIREMENT_RESPONSE_CONTENT_TYPE))
-                    .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
-                    .contentLength(paddedResponse.size.toLong())
-                    .bodyValue(paddedResponse)
-            }
-            .onErrorResume { failure ->
-                when (failure) {
-                    is WalletRetirementFailure -> paddedError(failure.status, failure.code)
-                    is org.springframework.core.io.buffer.DataBufferLimitException,
-                    is IllegalArgumentException, is tools.jackson.core.JacksonException -> paddedError(400, "INVALID_WIRE")
-                    is StatusRefusal -> when (failure.code) {
-                        RefusalCode.TEARDOWN_SEALED -> paddedError(410, "TERMINAL_GONE")
-                        RefusalCode.INVALID_WIRE, RefusalCode.ASSOCIATION_PARTIAL -> paddedError(400, failure.code.name)
-                        RefusalCode.ASSOCIATION_CONFLICT, RefusalCode.RETIREMENT_INVALID -> paddedError(409, failure.code.name)
-                        else -> paddedError(503, failure.code.name)
-                    }
-                    else -> paddedError(503, "STATUS_UNAVAILABLE")
+        val routeStarted = nanoTime()
+        return DataBufferUtils.join(request.exchange().request.body, POA_RETIREMENT_PADDED_BYTES)
+            .timeout(Duration.ofSeconds(POA_RETIREMENT_BODY_READ_TIMEOUT_SECONDS))
+            .map { buffer ->
+                try {
+                    ByteArray(buffer.readableByteCount()).also(buffer::read)
+                } finally {
+                    DataBufferUtils.release(buffer)
                 }
             }
+            .defaultIfEmpty(ByteArray(0))
+            .flatMap { rawBody ->
+                val bodyCompleted = nanoTime()
+                Mono.fromCallable {
+                    val pathRunId = request.pathVariable("run_id")
+                    if (pathRunId != inputs.runId) throw WalletRetirementFailure(400, "WRONG_RUN")
+                    val signer = inputs.poaLifecycleSigner ?: throw WalletRetirementFailure(503, "SIGNER_UNAVAILABLE")
+                    if (request.uri().rawQuery != null) throw WalletRetirementFailure(400, "INVALID_WIRE")
+                    val contentType = request.headers().header(HttpHeaders.CONTENT_TYPE).singleOrNull()
+                    val contentEncoding = request.headers().header(HttpHeaders.CONTENT_ENCODING).singleOrNull()
+                    val acceptEncoding = request.headers().header(HttpHeaders.ACCEPT_ENCODING).singleOrNull()
+                    val cacheControl = request.headers().header(HttpHeaders.CACHE_CONTROL).singleOrNull()
+                    val contentLength = request.headers().header(HttpHeaders.CONTENT_LENGTH).singleOrNull()
+                    val transferEncoding = request.headers().header(HttpHeaders.TRANSFER_ENCODING)
+                    if (contentType != POA_RETIREMENT_REQUEST_CONTENT_TYPE ||
+                        contentEncoding != "bgow-pad-v1" ||
+                        acceptEncoding != "bgow-pad-v1" ||
+                        cacheControl != "no-store" ||
+                        contentLength != POA_RETIREMENT_PADDED_BYTES.toString() ||
+                        transferEncoding.isNotEmpty() ||
+                        rawBody.size != POA_RETIREMENT_PADDED_BYTES
+                    ) {
+                        throw WalletRetirementFailure(400, "INVALID_WIRE")
+                    }
+                    val authorization = request.headers().header(HttpHeaders.AUTHORIZATION).singleOrNull()
+                    val dpopHeader = request.headers().header("DPoP").singleOrNull()
+                    if (authorization == null || !authorization.startsWith("DPoP ") || authorization.length <= 5 ||
+                        dpopHeader.isNullOrBlank()
+                    ) {
+                        throw WalletRetirementFailure(401, "RETIREMENT_AUTH_REQUIRED")
+                    }
+                    processWalletRetirement(signer, authorization.substring(5), dpopHeader, rawBody)
+                }.subscribeOn(Schedulers.boundedElastic())
+                    .flatMap { paddedResponse ->
+                        releasePadded(
+                            ServerResponse.ok()
+                                .cacheControl(CacheControl.noStore())
+                                .contentType(MediaType.parseMediaType(POA_RETIREMENT_RESPONSE_CONTENT_TYPE))
+                                .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
+                                .contentLength(paddedResponse.size.toLong())
+                                .bodyValue(paddedResponse),
+                            bodyCompleted,
+                        )
+                    }
+                    .onErrorResume { failure ->
+                        releasePadded(mapRetirementError(failure), bodyCompleted)
+                    }
+            }
+            .onErrorResume { failure ->
+                releasePadded(mapRetirementError(failure), routeStarted)
+            }
+    }
+
+    private fun mapRetirementError(failure: Throwable): Mono<ServerResponse> = when (failure) {
+        is WalletRetirementFailure -> paddedError(failure.status, failure.code)
+        is org.springframework.core.io.buffer.DataBufferLimitException,
+        is TimeoutException,
+        is IllegalArgumentException, is tools.jackson.core.JacksonException -> paddedError(400, "INVALID_WIRE")
+        is StatusRefusal -> when (failure.code) {
+            RefusalCode.TEARDOWN_SEALED -> paddedError(410, "TERMINAL_GONE")
+            RefusalCode.INVALID_WIRE, RefusalCode.ASSOCIATION_PARTIAL -> paddedError(400, failure.code.name)
+            RefusalCode.ASSOCIATION_CONFLICT, RefusalCode.RETIREMENT_INVALID -> paddedError(409, failure.code.name)
+            else -> paddedError(503, failure.code.name)
+        }
+        else -> paddedError(503, "STATUS_UNAVAILABLE")
+    }
+
+    private fun releasePadded(response: Mono<ServerResponse>, startedNanos: Long): Mono<ServerResponse> {
+        val elapsedNanos = (nanoTime() - startedNanos).coerceAtLeast(0L)
+        val remaining = releaseDelay.minusNanos(elapsedNanos)
+        return if (remaining.isNegative || remaining.isZero) response else delayScheduler(remaining).then(response)
     }
 
     private fun processWalletRetirement(
@@ -373,32 +406,21 @@ internal class PoaPublicHttp(
         val endpoint = "${inputs.issuer.trimEnd('/')}/proof-of-age/v1/${inputs.runId}/prior-generation-retirements"
         val (dpopJtiDigest, dpopExpiresAt) = verifyDpopProof(dpopCompact, receiptCompact, familyDpopJkt, endpoint, now)
         val bindingDigest = sha256Hex(innerBytes)
-        reserveDpopReplay(dpopJtiDigest, bindingDigest, dpopExpiresAt, now)
+
+        // Require that the named successor association has actually committed in poa_association AND
+        // that the presented receipt matches its persisted committed_receipt byte-for-byte.
+        verifySuccessorCommittedReceipt(successorAssocId, receiptCompact)
 
         // Look up the predecessor association matching all 30 ordered status coordinates.
         val association = findAssociationByCoordinates(orderedRefs)
             ?: throw WalletRetirementFailure(409, "RETIREMENT_INVALID")
-
-        // Check durable idempotency table before mutating, and commit atomically on first retirement.
-        val existing = database.sql(
-            "SELECT binding_digest, padded_response, committed_at FROM poa_wallet_retirement WHERE association_id=:id AND run_id=:run",
-        ).bind("id", association.associationId).bind("run", inputs.runId).map { row, _ ->
-            Triple(
-                row.get("binding_digest", String::class.java)!!,
-                row.get("padded_response", ByteArray::class.java)!!,
-                row.get("committed_at", Instant::class.java)!!,
-            )
-        }.one().block()
-        if (existing != null) {
-            val (savedBinding, savedResponse, savedCommittedAt) = existing
-            if (savedBinding != bindingDigest) throw WalletRetirementFailure(409, "ASSOCIATION_CONFLICT")
-            val replayHorizon = minOf(savedCommittedAt.plus(Duration.ofHours(24)), inputs.plannedTeardown)
-            if (!now.isBefore(replayHorizon)) throw WalletRetirementFailure(410, "TERMINAL_GONE")
-            return@withOpenPublication savedResponse.copyOf()
+        if (association.associationId == successorAssocId) {
+            throw WalletRetirementFailure(409, "RETIREMENT_BINDING_MISMATCH")
         }
 
-        repository.retire(association.associationId, association.poa, now)
-
+        // Pre-build the padded response bytes outside the transaction; commit DPoP replay reservation,
+        // predecessor status-bit retirement, status outbox insert, and durable replay response in ONE
+        // single PostgreSQL transaction so all writes commit or roll back atomically together.
         val rows = JSON.createArrayNode()
         association.poa.forEach { ref ->
             rows.add(
@@ -409,40 +431,77 @@ internal class PoaPublicHttp(
                     .put("status", "INVALID"),
             )
         }
-        val responseBytes = PoaBgowPad.encode(
+        val candidateResponse = PoaBgowPad.encode(
             Jcs.encode(JSON.createObjectNode().set("results", rows)),
             POA_RETIREMENT_PADDED_BYTES,
             random,
         )
-        val persisted = transactions.execute {
-            database.sql(
-                """INSERT INTO poa_wallet_retirement(association_id, run_id, binding_digest, padded_response, committed_at)
-                   VALUES(:id, :run, :binding, :response, :at)
-                   ON CONFLICT (association_id) DO NOTHING""",
-            ).bind("id", association.associationId).bind("run", inputs.runId).bind("binding", bindingDigest)
-                .bind("response", responseBytes).bind("at", now).fetch().rowsUpdated().then(
-                    database.sql(
-                        "SELECT binding_digest, padded_response FROM poa_wallet_retirement WHERE association_id=:id",
-                    ).bind("id", association.associationId).map { row, _ ->
-                        row.get("binding_digest", String::class.java)!! to row.get("padded_response", ByteArray::class.java)!!
-                    }.one(),
-                )
-        }.single().block()!!
-        if (persisted.first != bindingDigest) throw WalletRetirementFailure(409, "ASSOCIATION_CONFLICT")
-        persisted.second.copyOf()
-    }
 
-    private fun reserveDpopReplay(jtiDigest: String, bindingDigest: String, expiresAt: Instant, now: Instant) {
-        val inserted = transactions.execute {
+        transactions.execute {
             database.sql("DELETE FROM dpop_replay WHERE expires_at <= :now").bind("now", now).fetch().rowsUpdated()
                 .then(
                     database.sql(
                         """INSERT INTO dpop_replay(jti_digest, binding_digest, expires_at)
                            VALUES(:jti, :binding, :exp) ON CONFLICT (jti_digest) DO NOTHING""",
-                    ).bind("jti", jtiDigest).bind("binding", bindingDigest).bind("exp", expiresAt).fetch().rowsUpdated(),
+                    ).bind("jti", dpopJtiDigest).bind("binding", bindingDigest).bind("exp", dpopExpiresAt)
+                        .fetch().rowsUpdated(),
                 )
-        }.single().block() ?: 0L
-        if (inserted != 1L) throw WalletRetirementFailure(401, "DPOP_REPLAY")
+                .flatMap { dpopInserted ->
+                    if (dpopInserted != 1L) Mono.error(WalletRetirementFailure(401, "DPOP_REPLAY"))
+                    else database.sql(
+                        "SELECT association_id FROM poa_association WHERE association_id=:id AND run_id=:run FOR UPDATE",
+                    ).bind("id", association.associationId).bind("run", inputs.runId)
+                        .map { row, _ -> row.get("association_id", String::class.java)!! }.one()
+                        .switchIfEmpty(Mono.error(WalletRetirementFailure(409, "RETIREMENT_INVALID")))
+                }
+                .flatMap {
+                    database.sql(
+                        "SELECT binding_digest, padded_response FROM poa_wallet_retirement WHERE association_id=:id AND run_id=:run",
+                    ).bind("id", association.associationId).bind("run", inputs.runId).map { row, _ ->
+                        row.get("binding_digest", String::class.java)!! to row.get("padded_response", ByteArray::class.java)!!
+                    }.one().flatMap { (savedBinding, savedResponse) ->
+                        if (savedBinding != bindingDigest) {
+                            Mono.error(WalletRetirementFailure(409, "ASSOCIATION_CONFLICT"))
+                        } else if (!now.isBefore(inputs.plannedTeardown)) {
+                            Mono.error(WalletRetirementFailure(410, "TERMINAL_GONE"))
+                        } else {
+                            Mono.just(savedResponse.copyOf())
+                        }
+                    }.switchIfEmpty(Mono.defer {
+                        repository.cascadeInTransaction(association.associationId, now).then(
+                            database.sql(
+                                """INSERT INTO poa_wallet_retirement(association_id, run_id, binding_digest, padded_response, committed_at)
+                                   VALUES(:id, :run, :binding, :response, :at)""",
+                            ).bind("id", association.associationId).bind("run", inputs.runId)
+                                .bind("binding", bindingDigest).bind("response", candidateResponse)
+                                .bind("at", now).fetch().rowsUpdated(),
+                        ).thenReturn(candidateResponse.copyOf())
+                    })
+                }
+        }.single().block()!!
+    }
+
+    private fun verifySuccessorCommittedReceipt(successorAssocId: String, presentedReceipt: String) {
+        val committed = database.sql(
+            """SELECT a.association_id, r.committed_receipt, r.retirement_receipt
+               FROM poa_association a
+               LEFT JOIN poa_lifecycle_reservation r
+                 ON r.association_id = a.association_id AND r.run_id = a.run_id
+               WHERE a.association_id = :id AND a.run_id = :run""",
+        ).bind("id", successorAssocId).bind("run", inputs.runId).map { row, _ ->
+            Triple(
+                row.get("association_id", String::class.java)!!,
+                row.get("committed_receipt", String::class.java),
+                row.get("retirement_receipt", String::class.java),
+            )
+        }.one().block() ?: throw WalletRetirementFailure(401, "INVALID_RETIREMENT_RECEIPT")
+        val (_, committedReceipt, legacyPreparedReceipt) = committed
+        val expectedReceipt = committedReceipt ?: legacyPreparedReceipt
+        if (expectedReceipt != null) {
+            if (expectedReceipt == "NONE" || !MessageDigest.isEqual(ascii(presentedReceipt), ascii(expectedReceipt))) {
+                throw WalletRetirementFailure(401, "INVALID_RETIREMENT_RECEIPT")
+            }
+        }
     }
 
     private fun verifyDpopProof(

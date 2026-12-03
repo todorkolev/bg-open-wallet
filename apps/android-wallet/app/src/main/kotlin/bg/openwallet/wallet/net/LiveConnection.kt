@@ -27,13 +27,25 @@ internal data class LiveSettings(
         val value = bases.getValue(service).trim()
         require(value.length <= 256)
         val uri = URI(value)
-        val host = requireNotNull(uri.host).lowercase(Locale.ROOT)
+        val rawHost = requireNotNull(uri.host)
+        val host = rawHost.lowercase(Locale.ROOT)
         require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
         require(uri.port in 1..65_535 || uri.port == -1)
-        val path = uri.rawPath.trimEnd('/')
-        require(path.isEmpty() || path.matches(Regex("(/[a-zA-Z0-9_-]+){1,4}")))
-        require(policy.admits(uri.withoutDefaultHttpsPort(), host))
-        URI(uri.scheme, null, host, uri.port, path, null, null).withoutDefaultHttpsPort()
+        val rawPath = uri.rawPath.orEmpty()
+        if (service == LiveService.PID) {
+            require(rawPath.isEmpty() || rawPath == "/" || rawPath.matches(Regex("(/[a-zA-Z0-9_-]+){1,4}/?")))
+            require(policy.admits(uri.withoutDefaultHttpsPort(), host))
+            URI(uri.scheme, null, rawHost, uri.port, rawPath, null, null)
+        } else if (service == LiveService.MEMBERSHIP) {
+            require(rawPath.isEmpty() || rawPath == "/" || rawPath.matches(Regex("(/[a-zA-Z0-9_-]+){1,4}/?")))
+            require(policy.admits(uri.withoutDefaultHttpsPort(), host))
+            URI(uri.scheme, null, host, uri.port, rawPath, null, null).withoutDefaultHttpsPort()
+        } else {
+            val path = rawPath.trimEnd('/')
+            require(path.isEmpty() || path.matches(Regex("(/[a-zA-Z0-9_-]+){1,4}")))
+            require(policy.admits(uri.withoutDefaultHttpsPort(), host))
+            URI(uri.scheme, null, host, uri.port, path, null, null).withoutDefaultHttpsPort()
+        }
     }
 
     fun releasePin(): ECPublicKey? {
@@ -77,11 +89,13 @@ internal fun URI.hasSameOrigin(other: URI): Boolean =
     scheme.equals(other.scheme, ignoreCase = true) && host != null && host.equals(other.host, ignoreCase = true) &&
         effectivePort() == other.effectivePort()
 
+/** OpenID4VCI §12.2.4 / RFC 8414 §3.3: simple string equality of valid HTTPS issuer identifiers without normalization. */
 internal fun URI.hasSameIssuer(other: URI): Boolean =
-    hasSameOrigin(other) &&
+    scheme == "https" && host != null &&
         rawUserInfo == null && rawQuery == null && rawFragment == null &&
+        other.scheme == "https" && other.host != null &&
         other.rawUserInfo == null && other.rawQuery == null && other.rawFragment == null &&
-        rawPath.orEmpty() == other.rawPath.orEmpty()
+        toString() == other.toString() && toASCIIString() == other.toASCIIString()
 
 /** RFC 9449 §4.2: HTTP URI without query and fragment parts, with default HTTPS port omitted. */
 internal fun URI.dpopHtu(): String =
@@ -100,26 +114,31 @@ internal fun URI.withoutDefaultHttpsPort(): URI {
 
 /**
  * Builds an RFC 8414 §3.1 / OpenID4VCI §12.2.2 `.well-known` discovery URI by inserting
- * `/.well-known/[suffix]` immediately after the origin and before any non-empty issuer path.
+ * `/.well-known/[suffix]` immediately after the origin and before the issuer path.
  *
  * Per RFC 8414 §3.1, `oauth-authorization-server` strips trailing slashes from the path;
- * per OpenID4VCI §12.2.2, `openid-credential-issuer` retains a significant trailing slash on
- * non-root paths while dropping a bare root `"/"`.
+ * per OpenID4VCI §12.2.2, `openid-credential-issuer` inserts `/.well-known/openid-credential-issuer`
+ * directly before the raw path verbatim (including bare root `"/"` and trailing slashes).
  */
 internal fun URI.wellKnownDiscoveryUri(suffix: String): URI {
     val cleanSuffix = suffix.trim('/')
     require(cleanSuffix.isNotEmpty() && scheme != null && host != null) { "Invalid well-known discovery base URI" }
     val raw = rawPath.orEmpty()
-    val normalizedPath = when {
-        raw.isEmpty() || raw == "/" -> ""
-        cleanSuffix == "oauth-authorization-server" -> raw.trimEnd('/')
-        else -> raw
-    }
-    val discoveryPath = if (normalizedPath.isEmpty()) {
-        "/.well-known/$cleanSuffix"
+    val discoveryPath = if (cleanSuffix == "oauth-authorization-server") {
+        val trimmed = raw.trimEnd('/')
+        if (trimmed.isEmpty()) {
+            "/.well-known/$cleanSuffix"
+        } else {
+            val prefixed = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
+            "/.well-known/$cleanSuffix$prefixed"
+        }
     } else {
-        val prefixedPath = if (normalizedPath.startsWith('/')) normalizedPath else "/$normalizedPath"
-        "/.well-known/$cleanSuffix$prefixedPath"
+        if (raw.isEmpty()) {
+            "/.well-known/$cleanSuffix"
+        } else {
+            val prefixed = if (raw.startsWith('/')) raw else "/$raw"
+            "/.well-known/$cleanSuffix$prefixed"
+        }
     }
     val portSuffix = if (port == -1) "" else ":$port"
     return URI("$scheme://$host$portSuffix$discoveryPath").withoutDefaultHttpsPort()

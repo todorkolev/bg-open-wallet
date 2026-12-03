@@ -82,13 +82,18 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         ProximityRequestGate.requireSatisfiable(request, pidBatchPool, now)
 
     /** PID issuance/activation hand-off: stores a freshly issued single-use mdoc PID batch. */
-    fun storeIssuedPidBatch(instances: List<SingleUsePidInstance>, now: Instant = Instant.now()): Int =
+    fun storeIssuedPidBatch(
+        instances: List<SingleUsePidInstance>,
+        now: Instant = Instant.now(),
+        issuer: String? = null,
+    ): Int =
         PidBatchIssuance.admitIssuedBatch(
             pool = pidBatchPool,
             instances = instances,
             trustedIssuerRoots = trustStore.pidIssuerRoots(),
             deviceKeyFor = ::hardwarePublicKey,
             now = now,
+            issuer = issuer,
         )
 
     fun signDeviceAuthenticationWithAlias(keyAlias: String, deviceAuthenticationBytes: ByteArray): ByteArray? =
@@ -133,8 +138,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     init {
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
+        factory.credentialHooks.admitPidWithIssuer = { instances, issuer -> storeIssuedPidBatch(instances, issuer = issuer) }
         factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
+        factory.credentialHooks.pidLastMetadata = { pidBatchPool.lastAdmittedMetadata }
         factory.credentialHooks.pidIssuerRoots = { trustStore.pidIssuerRoots() }
         factory.credentialHooks.eaaIssuerRoots = { trustStore.eaaIssuerRoots() }
     }

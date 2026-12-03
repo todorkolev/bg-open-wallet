@@ -47,11 +47,23 @@ data class SingleUsePidInstance(
     }
 }
 
+/** Durable metadata of the most recently admitted PID batch (survives exhaustion and restarts). */
+data class PidBatchMetadata(
+    val issuer: String? = null,
+    val batchCount: Int,
+    val issuedAtEpochSeconds: Long,
+    val expiresAtEpochSeconds: Long,
+)
+
 /** Serializable snapshot of unconsumed PID instances plus durable burn-list across restarts. */
 data class PidBatchPoolSnapshot(
     val available: List<SingleUsePidInstance>,
     val consumedInstanceIds: Set<String>,
     val consumedKeyAliases: Set<String>,
+    val lastBatchIssuer: String? = null,
+    val lastBatchCount: Int? = null,
+    val lastBatchIssuedAtEpochSeconds: Long? = null,
+    val lastBatchExpiresAtEpochSeconds: Long? = null,
 )
 
 /** Persistence contract for durable PID pool + burn-list storage across app restarts. */
@@ -85,20 +97,27 @@ internal class EncryptedPidBatchPoolStore(
 
         internal fun encode(snapshot: PidBatchPoolSnapshot): Map<String, Any> {
             val encoder = Base64.getEncoder()
-            return mapOf(
-                "version" to 1,
-                "available" to snapshot.available.map { item ->
-                    mapOf(
-                        "instance_id" to item.instanceId,
-                        "key_alias" to item.keyAlias,
-                        "status_index" to item.statusIndex,
-                        "encoded_credential" to encoder.encodeToString(item.encodedCredential),
-                        "valid_until" to item.validUntil.toString(),
-                    ).let { entry -> item.statusUri?.let { entry + ("status_uri" to it) } ?: entry }
-                },
-                "consumed_instance_ids" to snapshot.consumedInstanceIds.sorted(),
-                "consumed_key_aliases" to snapshot.consumedKeyAliases.sorted(),
-            )
+            return buildMap {
+                put("version", 1)
+                put(
+                    "available",
+                    snapshot.available.map { item ->
+                        mapOf(
+                            "instance_id" to item.instanceId,
+                            "key_alias" to item.keyAlias,
+                            "status_index" to item.statusIndex,
+                            "encoded_credential" to encoder.encodeToString(item.encodedCredential),
+                            "valid_until" to item.validUntil.toString(),
+                        ).let { entry -> item.statusUri?.let { entry + ("status_uri" to it) } ?: entry }
+                    },
+                )
+                put("consumed_instance_ids", snapshot.consumedInstanceIds.sorted())
+                put("consumed_key_aliases", snapshot.consumedKeyAliases.sorted())
+                snapshot.lastBatchIssuer?.let { put("last_batch_issuer", it) }
+                snapshot.lastBatchCount?.let { put("last_batch_count", it) }
+                snapshot.lastBatchIssuedAtEpochSeconds?.let { put("last_batch_issued_at", it) }
+                snapshot.lastBatchExpiresAtEpochSeconds?.let { put("last_batch_expires_at", it) }
+            }
         }
 
         internal fun decode(map: Map<String, Any>): PidBatchPoolSnapshot {
@@ -128,7 +147,15 @@ internal class EncryptedPidBatchPoolStore(
             val consumedAliases = (map["consumed_key_aliases"] as? List<*>).orEmpty()
                 .map { it as? String ?: throw IllegalArgumentException("Invalid consumed_key_alias") }
                 .toSet()
-            return PidBatchPoolSnapshot(rawAvailable, consumedIds, consumedAliases)
+            return PidBatchPoolSnapshot(
+                available = rawAvailable,
+                consumedInstanceIds = consumedIds,
+                consumedKeyAliases = consumedAliases,
+                lastBatchIssuer = map["last_batch_issuer"] as? String,
+                lastBatchCount = (map["last_batch_count"] as? Number)?.toInt(),
+                lastBatchIssuedAtEpochSeconds = (map["last_batch_issued_at"] as? Number)?.toLong(),
+                lastBatchExpiresAtEpochSeconds = (map["last_batch_expires_at"] as? Number)?.toLong(),
+            )
         }
     }
 }
@@ -187,12 +214,20 @@ class PidBatchPool(
     private val queuedKeyAliases = HashSet<String>()
     private val consumedInstanceIds = HashSet<String>()
     private val consumedKeyAliases = HashSet<String>()
+    private var lastBatchIssuer: String? = null
+    private var lastBatchCount: Int? = null
+    private var lastBatchIssuedAtEpochSeconds: Long? = null
+    private var lastBatchExpiresAtEpochSeconds: Long? = null
 
     init {
         store?.load()?.let { restored ->
             synchronized(lock) {
                 consumedInstanceIds.addAll(restored.consumedInstanceIds)
                 consumedKeyAliases.addAll(restored.consumedKeyAliases)
+                lastBatchIssuer = restored.lastBatchIssuer
+                lastBatchCount = restored.lastBatchCount
+                lastBatchIssuedAtEpochSeconds = restored.lastBatchIssuedAtEpochSeconds
+                lastBatchExpiresAtEpochSeconds = restored.lastBatchExpiresAtEpochSeconds
                 for (item in restored.available) {
                     if (item.instanceId !in consumedInstanceIds &&
                         item.keyAlias !in consumedKeyAliases &&
@@ -221,6 +256,19 @@ class PidBatchPool(
 
     val latestValidUntil: Instant?
         get() = synchronized(lock) { available.maxOfOrNull { it.validUntil } }
+
+    val lastAdmittedMetadata: PidBatchMetadata?
+        get() = synchronized(lock) {
+            val count = lastBatchCount ?: return@synchronized null
+            val expires = lastBatchExpiresAtEpochSeconds ?: lastBatchIssuedAtEpochSeconds ?: return@synchronized null
+            val issued = lastBatchIssuedAtEpochSeconds ?: expires
+            PidBatchMetadata(
+                issuer = lastBatchIssuer,
+                batchCount = count,
+                issuedAtEpochSeconds = issued,
+                expiresAtEpochSeconds = expires,
+            )
+        }
 
     fun snapshot(): PidBatchPoolSnapshot = synchronized(lock) { snapshotLocked() }
 
@@ -259,7 +307,11 @@ class PidBatchPool(
         }
     }
 
-    fun addBatch(instances: List<SingleUsePidInstance>): Int = synchronized(lock) {
+    fun addBatch(
+        instances: List<SingleUsePidInstance>,
+        issuer: String? = null,
+        issuedAt: Instant? = null,
+    ): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         val seenIds = HashSet<String>(instances.size)
         val seenAliases = HashSet<String>(instances.size)
@@ -274,11 +326,22 @@ class PidBatchPool(
             }
         }
         val candidateCopies = instances.map { it.copy(encodedCredential = it.encodedCredential.copyOf()) }
+        val nextIssuer = issuer ?: lastBatchIssuer
+        val nextBatchCount = (lastBatchCount ?: 0) + instances.size
+        val nextExpiresAt = (available + candidateCopies)
+            .map { it.validUntil }
+            .filter { it != Instant.MAX }
+            .maxOrNull()?.epochSecond ?: lastBatchExpiresAtEpochSeconds
+        val nextIssuedAt = issuedAt?.epochSecond ?: lastBatchIssuedAtEpochSeconds ?: nextExpiresAt
         try {
             persistSnapshotLocked(
                 availableItems = available + candidateCopies,
                 consumedIds = consumedInstanceIds,
                 consumedAliases = consumedKeyAliases,
+                batchIssuer = nextIssuer,
+                batchCount = nextBatchCount,
+                batchIssuedAt = nextIssuedAt,
+                batchExpiresAt = nextExpiresAt,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -289,6 +352,10 @@ class PidBatchPool(
             queuedInstanceIds += copy.instanceId
             queuedKeyAliases += copy.keyAlias
         }
+        lastBatchIssuer = nextIssuer
+        lastBatchCount = nextBatchCount
+        lastBatchIssuedAtEpochSeconds = nextIssuedAt
+        lastBatchExpiresAtEpochSeconds = nextExpiresAt
         instances.size
     }
 
@@ -391,18 +458,30 @@ class PidBatchPool(
         available = available.map { it.copy(encodedCredential = it.encodedCredential.copyOf()) },
         consumedInstanceIds = consumedInstanceIds.toSet(),
         consumedKeyAliases = consumedKeyAliases.toSet(),
+        lastBatchIssuer = lastBatchIssuer,
+        lastBatchCount = lastBatchCount,
+        lastBatchIssuedAtEpochSeconds = lastBatchIssuedAtEpochSeconds,
+        lastBatchExpiresAtEpochSeconds = lastBatchExpiresAtEpochSeconds,
     )
 
     private fun persistSnapshotLocked(
         availableItems: List<SingleUsePidInstance>,
         consumedIds: Set<String>,
         consumedAliases: Set<String>,
+        batchIssuer: String? = lastBatchIssuer,
+        batchCount: Int? = lastBatchCount,
+        batchIssuedAt: Long? = lastBatchIssuedAtEpochSeconds,
+        batchExpiresAt: Long? = lastBatchExpiresAtEpochSeconds,
     ) {
         val currentStore = store ?: return
         val snap = PidBatchPoolSnapshot(
             available = availableItems.map { it.copy(encodedCredential = it.encodedCredential.copyOf()) },
             consumedInstanceIds = consumedIds.toSet(),
             consumedKeyAliases = consumedAliases.toSet(),
+            lastBatchIssuer = batchIssuer,
+            lastBatchCount = batchCount,
+            lastBatchIssuedAtEpochSeconds = batchIssuedAt,
+            lastBatchExpiresAtEpochSeconds = batchExpiresAt,
         )
         try {
             currentStore.save(snap)
@@ -440,6 +519,7 @@ object PidBatchIssuance {
         deviceKeyFor: (keyAlias: String) -> java.security.PublicKey?,
         admittedDocTypes: Set<String> = ADMITTED_DOC_TYPES,
         now: Instant = Instant.now(),
+        issuer: String? = null,
     ): Int {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         require(instances.map { it.instanceId }.toSet().size == instances.size) { "PID batch has duplicate instance IDs" }
@@ -459,7 +539,7 @@ object PidBatchIssuance {
                 verified.statusUri == instance.statusUri) { "Issued PID status reference does not match the MSO" }
             if (instance.validUntil.isAfter(verified.validUntil)) instance.copy(validUntil = verified.validUntil) else instance
         }
-        return pool.addBatch(admitted)
+        return pool.addBatch(admitted, issuer = issuer, issuedAt = now)
     }
 }
 

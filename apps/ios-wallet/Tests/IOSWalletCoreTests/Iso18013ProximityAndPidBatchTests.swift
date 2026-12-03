@@ -270,7 +270,7 @@ final class DestroyedAliasRecorder: @unchecked Sendable {
     }
     #expect(signedID == "pid-fresh-1")
     #expect(destroyed.values == ["alias-expired", "alias-fresh-1"])
-    #expect(pool1.remainingCount == 1)
+    #expect(pool1.availableCount(at: now) == 1)
 
     // Restart with fresh pool backed by same store: burned IDs remain rejected
     let pool2 = try PidBatchPool(
@@ -278,7 +278,7 @@ final class DestroyedAliasRecorder: @unchecked Sendable {
         persistence: store,
         onDestroyKeyAlias: { destroyed.record($0) }
     )
-    #expect(pool2.remainingCount == 1)
+    #expect(pool2.availableCount(at: now) == 1)
     #expect(pool2.isConsumed("pid-expired"))
     #expect(pool2.isConsumed("pid-fresh-1"))
     #expect(throws: PidBatchPoolError.duplicateOrBurnedInstance("pid-fresh-1")) {

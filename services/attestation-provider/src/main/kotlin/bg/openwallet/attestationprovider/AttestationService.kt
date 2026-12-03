@@ -168,6 +168,7 @@ internal class AttestationService(
 
         val existing = store.findByGrant(grant.jti)
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
+        store.expiredInFlight(now, dpopJkt).forEach(::terminalizeUnclaimed)
         val nonceState = store.nonce(verified.nonce)
         if (nonceState == null || nonceState.purpose != NoncePurpose.POA || !now.isBefore(nonceState.expiresAt)) {
             terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
@@ -258,6 +259,7 @@ internal class AttestationService(
 
     fun retireDueGenerations(now: Instant = clock.instant()): Int {
         requireLive()
+        store.expiredInFlight(now).forEach { store.terminal(it.grantJti) }
         var count = 0
         val dueCommitted = store.committedGenerations()
             .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }

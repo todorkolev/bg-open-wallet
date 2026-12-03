@@ -34,6 +34,9 @@ fun main(args: Array<String>) {
         "M2_TRANSIENT_UNVERIFIABLE_DOES_NOT_CASCADE_BEFORE_DEADLINE" to ::m2TransientUnverifiableBeforeDeadline,
         "M3_HANGING_LIST_NEVER_STARVES_HEALTHY_ASSOCIATIONS" to ::m3HangingListNeverStarvesHealthyAssociations,
         "PRODUCTION_RUNTIME_ENVIRONMENT_AND_VERIFIED_UPSTREAM" to ::productionRuntimeEnvironmentAndVerifiedUpstream,
+        "R15_MISSED_DEADLINE_VALID_UPSTREAM_INVALIDATES_ALL_30" to ::r15MissedDeadlineValidUpstreamInvalidatesAll30,
+        "R15_UPSTREAM_SIGNER_NAMESPACE_BINDING" to ::r15UpstreamSignerNamespaceBinding,
+        "R15_HEARTBEAT_REFUSES_PUBLISH_AFTER_PLANNED_TEARDOWN" to ::r15HeartbeatRefusesPublishAfterPlannedTeardown,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -795,40 +798,50 @@ private fun m3HangingListNeverStarvesHealthyAssociations() {
     val due = created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusSeconds(1)
     fun id(kind: Int, index: Int) = B64.encodeToString(ByteArray(16).also { it[0] = kind.toByte(); it[14] = (index shr 8).toByte(); it[15] = index.toByte() })
     val clock = MutableClock(due)
-    val signer = TestSigner("wia-status-signer")
+    val wiaSigner = TestSigner("wia-status-signer")
+    val kaSigner = TestSigner("ka-status-signer")
     val authority = TestAuthority()
     val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test",
-        listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
-    val hanging = "https://status.bg-open-wallet.test/wia/run/hanging"
-    val healthy = "https://status.bg-open-wallet.test/wia/run/healthy"
-    val list = StatusList.create(healthy, StatusListType.WIA_CLIENT_STATUS, SecureRandom())
+        listOf(wiaSigner, kaSigner), authority, PrivateOperationSeal.inMemoryForTest())
+    val hangingWia = "https://status.bg-open-wallet.test/wia/run/hanging"
+    val hangingKa = "https://status.bg-open-wallet.test/ka/run/hanging"
+    val healthyWia = "https://status.bg-open-wallet.test/wia/run/healthy"
+    val healthyKa = "https://status.bg-open-wallet.test/ka/run/healthy"
     val random = SecureRandom()
-    val valid = list.allocate { bound -> random.nextInt(bound) }
-    val revoked = list.allocate { bound -> random.nextInt(bound) }
-    list.set(revoked, StatusCode.INVALID)
-    val compact = publisher.publish(list, healthy, due).compact.bytes()
+    val wiaList = StatusList.create(healthyWia, StatusListType.WIA_CLIENT_STATUS, random)
+    val kaList = StatusList.create(healthyKa, StatusListType.KA_KEY_STORAGE_STATUS, random)
+    val validWia = wiaList.allocate { bound -> random.nextInt(bound) }
+    val validKa = kaList.allocate { bound -> random.nextInt(bound) }
+    val revokedKa = kaList.allocate { bound -> random.nextInt(bound) }
+    kaList.set(revokedKa, StatusCode.INVALID)
+    val compactWia = publisher.publish(wiaList, healthyWia, due).compact.bytes()
+    val compactKa = publisher.publish(kaList, healthyKa, due).compact.bytes()
     // A hanging fetch costs its full 10 s deadline on this monotonic clock.
     var nanos = 0L
     val fetches = linkedMapOf<String, Int>()
-    val reader = VerifiedHttpStatusListReader(listOf(signer), clock) { uri ->
+    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { uri ->
         fetches.merge(uri.toString(), 1, Int::plus)
-        if (uri.toString() == healthy) compact else { nanos += 10_000_000_000L; null }
+        when (uri.toString()) {
+            healthyWia -> compactWia
+            healthyKa -> compactKa
+            else -> { nanos += 10_000_000_000L; null }
+        }
     }
     val repository = InMemoryAssociationRepository()
     val service = LifecycleCascadeService(repository, reader, PrivateOperationSeal.inMemoryForTest(), nanoTime = { nanos })
     val stuckCount = AssociationRepository.DEFAULT_DUE_LIMIT - 2
     repeat(stuckCount) { index ->
-        service.register(association(created).copy(associationId = id(1, index), wia = StatusReference(hanging, 4), ka = StatusReference(hanging, 5)))
+        service.register(association(created).copy(associationId = id(1, index), wia = StatusReference(hangingWia, 4), ka = StatusReference(hangingKa, 5)))
     }
-    val good = service.register(association(created).copy(associationId = id(2, 0), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, valid)))
-    val bad = service.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, revoked)))
+    val good = service.register(association(created).copy(associationId = id(2, 0), wia = StatusReference(healthyWia, validWia), ka = StatusReference(healthyKa, validKa)))
+    val bad = service.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthyWia, validWia), ka = StatusReference(healthyKa, revokedKa)))
     val first = service.checkDue(due)
-    check(fetches == mapOf(hanging to 1, healthy to 1)) { "one fetch per list per sweep, got $fetches" }
+    check(fetches == mapOf(hangingWia to 1, hangingKa to 1, healthyWia to 1, healthyKa to 1)) { "one fetch per list per sweep, got $fetches" }
     check(first.single().associationId == bad.associationId && first.single().invalidated.size == 30)
     check(repository.due(due).isEmpty()) { "healthy checked and stuck deferred in the first sweep" }
-    check(nanos == 10_000_000_000L)
-    // Backoff is counted from the read (due+10s), doubles per failure and is capped below the deadline.
-    val firstRetry = due.plusSeconds(10).plus(UNVERIFIABLE_RETRY_BACKOFF)
+    check(nanos == 20_000_000_000L)
+    // Backoff is counted from the read (due+20s), doubles per failure and is capped below the deadline.
+    val firstRetry = due.plusSeconds(20).plus(UNVERIFIABLE_RETRY_BACKOFF)
     check(repository.due(firstRetry.minusSeconds(1), limit = 1000).isEmpty() && repository.due(firstRetry, limit = 1000).size == stuckCount)
     check((0..12).map { unverifiableBackoff(it).toMinutes() } == listOf(1L, 2, 4, 8, 16, 32, 32, 32, 32, 32, 32, 32, 32))
     check(repository.due(firstRetry).first().consecutiveFailures == 1)
@@ -847,13 +860,13 @@ private fun m3HangingListNeverStarvesHealthyAssociations() {
     val bounded = LifecycleCascadeService(crowded, reader, PrivateOperationSeal.inMemoryForTest(), nanoTime = { nanos })
     repeat(20) { index ->
         bounded.register(association(created).copy(associationId = id(1, index),
-            wia = StatusReference("$hanging-$index", 4), ka = StatusReference("$hanging-$index", 5)))
+            wia = StatusReference("$hangingWia-$index", 4), ka = StatusReference("$hangingKa-$index", 5)))
     }
-    bounded.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthy, valid), ka = StatusReference(healthy, revoked)))
+    bounded.register(association(created).copy(associationId = id(2, 1), wia = StatusReference(healthyWia, validWia), ka = StatusReference(healthyKa, revokedKa)))
     check(bounded.checkDue(due).isEmpty() && nanos == DEFAULT_CASCADE_SWEEP_BUDGET.toNanos()) { "sweep budget bounds the first sweep" }
     var cascaded = emptyList<CascadeResult>()
     var sweeps = 1
-    while (cascaded.isEmpty() && sweeps < 4) { cascaded = bounded.checkDue(due.plusSeconds(61L * sweeps)); sweeps++ }
+    while (cascaded.isEmpty() && sweeps < 10) { cascaded = bounded.checkDue(due.plusSeconds(61L * sweeps)); sweeps++ }
     check(cascaded.single().associationId == id(2, 1)) { "healthy association reached within bounded sweeps" }
 
     // The HTTP fetch deadline is total: a body that drips forever is abandoned.
@@ -920,4 +933,95 @@ private fun productionRuntimeEnvironmentAndVerifiedUpstream() {
     // A non-HTTPS upstream URI is never fetched and is unverifiable.
     check(reader.status(StatusReference("http://status.bg-open-wallet.test/wia/run/list-1", valid)) == UpstreamState.UNVERIFIABLE)
     println("PROOF production-runtime env=fail-closed-named authority=pinned upstream=verified-fresh-subject-bound tamper/unknown-signer/expired=UNVERIFIABLE")
+}
+
+/** R15 #4: Missing the 24h upstream deadline must invalidate all 30 credentials even if upstream returns VALID. */
+private fun r15MissedDeadlineValidUpstreamInvalidatesAll30() {
+    val created = Instant.parse("2026-08-01T00:00:00Z")
+    val repository = InMemoryAssociationRepository()
+    val item = association(created)
+    val service = LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.VALID }, PrivateOperationSeal.inMemoryForTest())
+    service.register(item)
+    val missedAt = created.plus(LIFECYCLE_CASCADE_SLA).plusSeconds(1)
+    expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { service.checkDue(missedAt) }
+    val retry = repository.cascade(item, missedAt.plusSeconds(1))
+    check(!retry.newlyCommitted && retry.invalidated.size == 30) {
+        "missed 24h deadline must have cascaded all 30 credentials even with VALID upstream"
+    }
+    check(repository.due(missedAt.plus(DEFAULT_CASCADE_CHECK_INTERVAL)).isEmpty())
+    println("PROOF R15-#4 missed-deadline-valid-upstream=cascaded-30 red=LIFECYCLE_DEADLINE_MISSED")
+}
+
+/** R15 #5: Upstream status reader must strictly bind WIA vs KA signers to their own namespace. */
+private fun r15UpstreamSignerNamespaceBinding() {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at)
+    val wiaSigner = TestSigner("wia-status-signer")
+    val kaSigner = TestSigner("ka-status-signer")
+    val authority = TestAuthority()
+    val wiaUri = "https://status.bg-open-wallet.test/wia/v1/run-1/list-1"
+    val kaUri = "https://status.bg-open-wallet.test/ka/v1/run-1/list-1"
+    val random = SecureRandom()
+    val wiaList = StatusList.create(wiaUri, StatusListType.WIA_CLIENT_STATUS, random)
+    val kaList = StatusList.create(kaUri, StatusListType.KA_KEY_STORAGE_STATUS, random)
+    val wiaIdx = wiaList.allocate { random.nextInt(it) }
+    val kaIdx = kaList.allocate { random.nextInt(it) }
+
+    // Genuine WIA signed by wia-status-signer and KA signed by ka-status-signer verify in their own namespaces.
+    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run-1", "https://status.bg-open-wallet.test",
+        listOf(wiaSigner, kaSigner), authority, PrivateOperationSeal.inMemoryForTest())
+    val validWiaCompact = publisher.publish(wiaList, wiaUri, at).compact.bytes()
+    val validKaCompact = publisher.publish(kaList, kaUri, at).compact.bytes()
+
+    // Forged cross-namespace lists: WIA URI signed by ka-status-signer, and KA URI signed by wia-status-signer.
+    val kaSignedWia = CompactJwsCodec(kaSigner).sign(
+        JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("sub", wiaUri)
+            .put("iat", at.epochSecond).put("exp", at.plusSeconds(STATUS_EXPIRY_SECONDS).epochSecond)
+            .put("ttl", STATUS_TTL_SECONDS)
+            .set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", zlibBase64Url(wiaList.packed())))
+            .put("profile_id", "onboarding-synthetic-v1").put("run_id", "run-1"),
+        "statuslist+jwt", statusHeader = true,
+    ).bytes()
+    val wiaSignedKa = CompactJwsCodec(wiaSigner).sign(
+        JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("sub", kaUri)
+            .put("iat", at.epochSecond).put("exp", at.plusSeconds(STATUS_EXPIRY_SECONDS).epochSecond)
+            .put("ttl", STATUS_TTL_SECONDS)
+            .set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", zlibBase64Url(kaList.packed())))
+            .put("profile_id", "onboarding-synthetic-v1").put("run_id", "run-1"),
+        "statuslist+jwt", statusHeader = true,
+    ).bytes()
+
+    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner, kaSigner), clock) { null }
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, validWiaCompact, StatusReference(wiaUri, wiaIdx)) == UpstreamState.VALID)
+    check(reader.classify(StatusListType.KA_KEY_STORAGE_STATUS, validKaCompact, StatusReference(kaUri, kaIdx)) == UpstreamState.VALID)
+    // Cross-namespace signer MUST be rejected in both directions!
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, kaSignedWia, StatusReference(wiaUri, wiaIdx)) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(StatusListType.KA_KEY_STORAGE_STATUS, wiaSignedKa, StatusReference(kaUri, kaIdx)) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(kaSignedWia, StatusReference(wiaUri, wiaIdx)) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(wiaSignedKa, StatusReference(kaUri, kaIdx)) == UpstreamState.UNVERIFIABLE)
+    // Swapped URI namespace vs expectedType MUST also be rejected!
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, validKaCompact, StatusReference(kaUri, kaIdx)) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(StatusListType.KA_KEY_STORAGE_STATUS, validWiaCompact, StatusReference(wiaUri, wiaIdx)) == UpstreamState.UNVERIFIABLE)
+    println("PROOF R15-#5 cross-namespace-signer=UNVERIFIABLE swapped-uri-type=UNVERIFIABLE")
+}
+
+/** R15 #8 (unit): StatusHeartbeat seals and refuses publishing an ordinary PID snapshot at/after plannedTeardown. */
+private fun r15HeartbeatRefusesPublishAfterPlannedTeardown() {
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val teardown = start.plusSeconds(1_800)
+    val clock = MutableClock(start)
+    val persistence = InMemorySnapshotPersistence()
+    val head0 = PairSnapshotHead(0, start, start.plusSeconds(86_400), "0".repeat(64), ExactBytes(ascii("head-0")))
+    persistence.compareAndSwap(null, head0)
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", "run-1", persistence, clock, UNSIGNED_TEST_HEADS)
+    val seal = PrivateOperationSeal.inMemoryForTest()
+    var publishCalls = 0
+    val heartbeat = StatusHeartbeat(chain, PairSnapshotHeartbeatPublisher { publishCalls++ }, clock, seal, plannedTeardown = teardown)
+    clock.advanceSeconds(1_800)
+    check(chain.heartbeatDue())
+    heartbeat.observeDue()
+    check(publishCalls == 0 && !seal.isOpen() && chain.currentOrNull()?.sequence == 0L) {
+        "heartbeat after plannedTeardown must seal without publishing (calls=$publishCalls, open=${seal.isOpen()})"
+    }
+    println("PROOF R15-#8 post-teardown-heartbeat=sealed publish_calls=0")
 }

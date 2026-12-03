@@ -75,7 +75,7 @@ object TestX509 {
         return seq(*rdns.toTypedArray())
     }
 
-    private fun ext(oid: String, critical: Boolean, inner: ByteArray) =
+    fun ext(oid: String, critical: Boolean, inner: ByteArray) =
         if (critical) seq(oid(oid), bool(true), octet(inner)) else seq(oid(oid), octet(inner))
 
     fun issue(
@@ -91,6 +91,7 @@ object TestX509 {
         ekus: List<String>? = null,
         sanDnsNames: List<String> = emptyList(),
         sanUris: List<String> = emptyList(),
+        extraExtensions: List<ByteArray> = emptyList(),
     ): X509Certificate {
         val extensions = buildList {
             add(ext("2.5.29.19", true, if (ca) seq(*listOfNotNull(bool(true), pathLen?.let { int(BigInteger.valueOf(it.toLong())) }).toTypedArray()) else seq()))
@@ -101,6 +102,7 @@ object TestX509 {
                     sanUris.map { tlv(0x86, it.toByteArray(Charsets.US_ASCII)) }
                 add(ext("2.5.29.17", false, seq(*generalNames.toTypedArray())))
             }
+            addAll(extraExtensions)
         }
         val algorithm = seq(oid("1.2.840.10045.4.3.2"))
         val tbs = seq(
@@ -190,6 +192,7 @@ class MdocTestPki private constructor(
     val iaca: X509Certificate,
     val dsKey: KeyPair,
     val ds: X509Certificate,
+    val intermediates: List<X509Certificate> = emptyList(),
 ) {
     companion object {
         fun create(
@@ -211,6 +214,38 @@ class MdocTestPki private constructor(
                 sanUris = sanUris,
             )
             return MdocTestPki(iacaKey, iaca, dsKey, ds)
+        }
+
+        fun createWithIntermediate(
+            now: Instant = Instant.now(),
+            dsEku: Boolean = true,
+            name: String = "Test IACA",
+            sanDnsNames: List<String> = emptyList(),
+            sanUris: List<String> = emptyList(),
+            intermediateExtraExtensions: List<ByteArray> = emptyList(),
+        ): MdocTestPki {
+            val iacaKey = TestX509.p256()
+            val interKey = TestX509.p256()
+            val dsKey = TestX509.p256()
+            val iacaName = TestX509.name(name)
+            val interName = TestX509.name("$name Intermediate CA")
+            val iaca = TestX509.issue(
+                iacaName, iacaName, iacaKey.public, iacaKey.private, 1,
+                now.minusSeconds(86_400), now.plusSeconds(365L * 86_400), ca = true, pathLen = 1,
+            )
+            val intermediate = TestX509.issue(
+                interName, iacaName, interKey.public, iacaKey.private, 2,
+                now.minusSeconds(43_200), now.plusSeconds(300L * 86_400), ca = true, pathLen = 0,
+                extraExtensions = intermediateExtraExtensions,
+            )
+            val ds = TestX509.issue(
+                TestX509.name("$name Document Signer"), interName, dsKey.public, interKey.private, 3,
+                now.minusSeconds(3_600), now.plusSeconds(180L * 86_400), ca = false,
+                ekus = if (dsEku) listOf(TestX509.DS_EKU) else null,
+                sanDnsNames = sanDnsNames,
+                sanUris = sanUris,
+            )
+            return MdocTestPki(iacaKey, iaca, dsKey, ds, listOf(intermediate))
         }
     }
 }
@@ -292,9 +327,14 @@ object MdocTestIssuer {
                 sign()
             },
         )
+        val x5chain = if (pki.intermediates.isEmpty()) {
+            CborEncoding.bytes(pki.ds.encoded)
+        } else {
+            CborEncoding.array(*(listOf(pki.ds) + pki.intermediates).map { CborEncoding.bytes(it.encoded) }.toTypedArray())
+        }
         val issuerAuth = CborEncoding.array(
             CborEncoding.bytes(protectedHeader),
-            CborEncoding.map(CborEncoding.integer(33) to CborEncoding.bytes(pki.ds.encoded)),
+            CborEncoding.map(CborEncoding.integer(33) to x5chain),
             CborEncoding.bytes(payload),
             CborEncoding.bytes(signature),
         )

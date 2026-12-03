@@ -158,7 +158,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             throw LiveWalletError.unexpectedResponse
         }
         let par = try endpoint(metadata["pushed_authorization_request_endpoint"], allowQuery: true)
-        let authorize = try endpoint(metadata["authorization_endpoint"], allowQuery: false)
+        let authorize = try endpoint(metadata["authorization_endpoint"], allowQuery: true)
         let tokenPath = try endpoint(metadata["token_endpoint"], allowQuery: true)
         let verifier = Self.random(32)
         let state = Self.random(32)
@@ -180,7 +180,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             configurationID: configurationID, verifier: verifier, issuer: issuer, tokenPath: tokenPath,
             expiresAt: now.addingTimeInterval(TimeInterval(lifetime) + 300), attestation: attestation)
         let query = String(decoding: Self.form(["client_id": attestation.clientID, "request_uri": requestURI]), as: UTF8.self)
-        guard let url = URL(string: "https://\(authorizationServer)\(authorize)?\(query)")
+        let separator: String
+        if authorize.contains("?") {
+            separator = authorize.hasSuffix("?") ? "" : "&"
+        } else {
+            separator = "?"
+        }
+        guard let url = URL(string: "https://\(authorizationServer)\(authorize)\(separator)\(query)")
         else { throw LiveWalletError.unexpectedResponse }
         return url
     }

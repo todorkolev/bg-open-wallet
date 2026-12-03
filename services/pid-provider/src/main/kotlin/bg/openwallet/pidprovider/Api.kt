@@ -683,18 +683,35 @@ class PidController @Autowired constructor(
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>
     private fun paddedProtocolFailure(failure: ProtocolFailure, grant: Boolean, started: Long): Mono<ResponseEntity<ByteArray>> {
-        val status = when (failure.reason) {
-            FailureReason.WRONG_ATH, FailureReason.WRONG_JKT, FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED
-            FailureReason.CONFLICT, FailureReason.REPLAY, FailureReason.AMBIGUOUS_FAILURE -> HttpStatus.CONFLICT
-            FailureReason.EXPIRED -> HttpStatus.GONE
-            else -> HttpStatus.BAD_REQUEST
+        val (status, errorCode) = if (grant) {
+            val s = when (failure.reason) {
+                FailureReason.WRONG_ATH, FailureReason.WRONG_JKT, FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED
+                FailureReason.CONFLICT, FailureReason.REPLAY, FailureReason.AMBIGUOUS_FAILURE -> HttpStatus.CONFLICT
+                FailureReason.EXPIRED -> HttpStatus.GONE
+                else -> HttpStatus.BAD_REQUEST
+            }
+            s to failure.reason.name
+        } else {
+            when (failure.reason) {
+                FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED to "invalid_client"
+                FailureReason.WRONG_ATH, FailureReason.WRONG_JKT -> HttpStatus.UNAUTHORIZED to "invalid_token"
+                FailureReason.EXPIRED, FailureReason.CONFLICT, FailureReason.REPLAY,
+                FailureReason.WIA_REUSE, FailureReason.WRONG_TIME, FailureReason.AMBIGUOUS_FAILURE ->
+                    HttpStatus.BAD_REQUEST to "invalid_grant"
+                else -> HttpStatus.BAD_REQUEST to "invalid_request"
+            }
         }
         val size = if (grant) CanonicalPidProfile.poaGrantResponseBytes else CanonicalPidProfile.poaRefreshResponseBytes
         val mediaType = if (grant) MediaType.parseMediaType("application/vnd.bg-open-wallet.proof-of-age-derivation-grant.v1+json") else MediaType.APPLICATION_JSON
-        val body = BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("error", failure.reason.name)), size, SecureRandom()).bytes()
+        val body = BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("error", errorCode)), size, SecureRandom()).bytes()
         var builder = ResponseEntity.status(status).contentType(mediaType).header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
             .contentLength(size.toLong()).cacheControl(CacheControl.noStore())
-        if (!grant) builder = builder.header(HttpHeaders.PRAGMA, "no-cache")
+        if (!grant) {
+            builder = builder.header(HttpHeaders.PRAGMA, "no-cache")
+            if (status == HttpStatus.UNAUTHORIZED && errorCode == "invalid_token") {
+                builder = builder.header(HttpHeaders.WWW_AUTHENTICATE, """DPoP error="invalid_token"""")
+            }
+        }
         return releasePadded(builder.body(body), started)
     }
     private fun <T : Any> releasePadded(response: ResponseEntity<T>, started: Long): Mono<ResponseEntity<T>> {

@@ -82,7 +82,12 @@ class StatusServiceConfiguration {
     ): SmartInitializingSingleton = SmartInitializingSingleton {
         val heartbeat = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat ?: return@SmartInitializingSingleton
         heartbeat.bind(chain, seal)
-        if (seal.isOpen()) heartbeat.publishGenesisIfAbsent(inputs.clock.instant())
+        val now = inputs.clock.instant()
+        if (!now.isBefore(inputs.plannedTeardown)) {
+            seal.seal()
+        } else if (seal.isOpen()) {
+            heartbeat.publishGenesisIfAbsent(now)
+        }
     }
 
     @DependsOn("migrations")
@@ -92,10 +97,12 @@ class StatusServiceConfiguration {
         SignedSnapshotHeadVerifier(inputs.profileId, inputs.runId, inputs.signers),
     )
     @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
-        StatusHttpHandler(chain, inputs.runId)
+        StatusHttpHandler(chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown)
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+        .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-mdoc") }
+        .andRoute(GET("/pid-sd-jwt/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-sd-jwt") }
 
     @Bean
     fun poaPublicRoutes(
@@ -135,7 +142,7 @@ class StatusServiceConfiguration {
     }
 
     @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs, seal: PrivateOperationSeal): StatusHeartbeat =
-        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal)
+        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal, inputs.plannedTeardown)
     @Bean fun lifecycleCascade(
         repository: R2dbcStatusRepository,
         inputs: StatusRuntimeInputs,
@@ -173,6 +180,7 @@ class StatusHeartbeat(
     private val publisher: PairSnapshotHeartbeatPublisher,
     private val clock: Clock,
     private val seal: PrivateOperationSeal,
+    private val plannedTeardown: Instant? = null,
 ) {
     private var retryNotBefore: Instant? = null
     private var consecutiveConflicts = 0
@@ -181,6 +189,10 @@ class StatusHeartbeat(
     fun observeDue() = synchronized(chain) {
         if (!seal.isOpen()) return@synchronized
         val now = clock.instant()
+        if (plannedTeardown != null && !now.isBefore(plannedTeardown)) {
+            seal.seal()
+            return@synchronized
+        }
         if (retryNotBefore?.let(now::isBefore) == true || !chain.heartbeatDue()) return@synchronized
         try {
             seal.withOpenPublication { publisher.publish(now) }

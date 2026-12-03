@@ -3448,7 +3448,7 @@ private fun activePoaEpoch(f: Fixture): PoaEpoch {
         "refresh_token" to prepared.flow.token.refreshToken,
         "scope" to BaselineOracle.proofOfAgeScope,
     ))
-    expectReason(FailureReason.WRONG_BODY) { f.http.poaRefresh(prepared.command.copy(
+    expectRefreshOAuthError(400, "invalid_request") { f.http.poaRefresh(prepared.command.copy(
         dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)),
         oraclePad(wrongOrder, BaselineOracle.poaRefreshRequestBytes)) }
     val response = f.http.poaRefresh(prepared.command, prepared.exactPaddedBody)
@@ -3472,10 +3472,10 @@ private fun activePoaEpoch(f: Fixture): PoaEpoch {
     val retry = prepared.command.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint),
         dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint))
     check(f.http.poaRefresh(retry, prepared.exactPaddedBody).contentEquals(response))
-    expectReason(FailureReason.REPLAY) {
+    expectRefreshOAuthError(400, "invalid_grant") {
         f.http.poaRefresh(retry.copy(dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)), prepared.exactPaddedBody)
     }
-    expectReason(FailureReason.REPLAY) {
+    expectRefreshOAuthError(400, "invalid_grant") {
         f.http.poaRefresh(retry.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint)), prepared.exactPaddedBody)
     }
     return PoaEpoch(prepared.flow, prepared.wia, prepared.wiaKey,
@@ -3917,11 +3917,14 @@ private fun testPoaReleaseTimingAndExactHeaders() {
         timedGrantHttp.poaGrant(grantedCommand, mapOf("X-BGOW-Test-Body-Publisher-Failure" to "true"))
     }
 
-    rejected("refresh_wrong_content_type") {
+    fun rejectedRefresh(name: String, expectedStatus: Int = 400, expectedError: String = "invalid_request", action: () -> Unit) {
+        frameworkRejections[name] = timed { expectRefreshOAuthError(expectedStatus, expectedError, action) }
+    }
+    rejectedRefresh("refresh_wrong_content_type") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             mapOf("Content-Type" to "application/octet-stream"))
     }
-    rejected("refresh_missing_content_type") {
+    rejectedRefresh("refresh_missing_content_type") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             removedHeaders = setOf("Content-Type"))
     }
@@ -3932,28 +3935,28 @@ private fun testPoaReleaseTimingAndExactHeaders() {
                 "OAuth-Client-Attestation-PoP" to preparedRefresh.command.wiaPop, "DPoP" to preparedRefresh.command.dpop),
             preparedRefresh.command.endpoint)
     }
-    rejected("refresh_mobile_accept_encoding") {
+    rejectedRefresh("refresh_mobile_accept_encoding") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             mapOf("Accept-Encoding" to "gzip"))
     }
-    rejected("refresh_wrong_method") {
+    rejectedRefresh("refresh_wrong_method") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody, method = "PUT")
     }
-    rejected("refresh_query") {
+    rejectedRefresh("refresh_query") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             path = URI(preparedRefresh.command.endpoint).rawPath + "?tracking=stable")
     }
-    rejected("refresh_absent_body") {
+    rejectedRefresh("refresh_absent_body") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, ByteArray(0))
     }
-    rejected("refresh_oversize_body", FailureReason.WRONG_BODY) {
+    rejectedRefresh("refresh_oversize_body") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command,
             ByteArray(BaselineOracle.poaRefreshRequestBytes + 1))
     }
-    rejected("refresh_chunked_body") {
+    rejectedRefresh("refresh_chunked_body") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody, chunked = true)
     }
-    rejected("refresh_body_publisher_failure", FailureReason.WRONG_BODY) {
+    rejectedRefresh("refresh_body_publisher_failure") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             mapOf("X-BGOW-Test-Body-Publisher-Failure" to "true"))
     }
@@ -4016,7 +4019,7 @@ private fun testPoaFailClosed() {
     val changedWiaKey = ecKey(); val changedWia = conflict.wia(changedWiaKey, conflict.runId)
     val conflictingForm = oracleForm(linkedMapOf("client_id" to BaselineOracle.clientId, "grant_type" to "refresh_token",
         "refresh_token" to conflictEpoch.flow.token.refreshToken, "scope" to BaselineOracle.proofOfAgeScope))
-    expectReason(FailureReason.CONFLICT) { conflict.http.poaRefresh(PoaRefreshCommand(conflict.runId, endpoint,
+    expectRefreshOAuthError(400, "invalid_grant") { conflict.http.poaRefresh(PoaRefreshCommand(conflict.runId, endpoint,
         BaselineOracle.clientId, conflictEpoch.flow.token.refreshToken, BaselineOracle.proofOfAgeScope, changedWia,
         conflict.wiaPop(changedWiaKey, endpoint), conflict.dpop(conflictEpoch.flow.poaDpop, endpoint)),
         oraclePad(conflictingForm, BaselineOracle.poaRefreshRequestBytes)) }
@@ -4483,6 +4486,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "poa-false-unknown-cleanup" to ::testPoaFalseUnknownCleanup,
     "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
     "poa-fail-closed" to ::testPoaFailClosed,
+    "poa-refresh-rfc6749-errors" to ::testPoaRefreshRfc6749Errors,
     "attestation-profiles" to ::testAttestationProfilesAndSingleProcess,
     "attestation-signer-role-binding" to ::testAttestationSignerRoleBinding,
     "attestation-certificate-constraints" to ::testAttestationCertificateConstraints,
@@ -5075,6 +5079,74 @@ fun main(args: Array<String>) {
             execute()
         }
     } finally { HttpContractHarness.closeAll() }
+}
+
+private fun expectRefreshOAuthError(expectedStatus: Int, expectedError: String, block: () -> Unit): PoaRefreshOAuthError {
+    val failure = try { block(); error("expected RFC 6749 refresh error $expectedStatus/$expectedError") } catch (e: PoaRefreshOAuthError) { e }
+    check(failure.status == expectedStatus && failure.error == expectedError) {
+        "expected RFC 6749 refresh error $expectedStatus/$expectedError, got ${failure.status}/${failure.error}"
+    }
+    return failure
+}
+
+/** R15 #15: PID refresh endpoint returns RFC 6749 400/401 JSON errors (never project 410 EXPIRED or 409 CONFLICT). */
+private fun testPoaRefreshRfc6749Errors() {
+    val f = Fixture()
+    val epoch = activePoaEpoch(f)
+    val endpoint = f.service.oauthEndpoint(f.runId, "token")
+    fun paddedForm(refreshToken: String): ByteArray = oraclePad(
+        oracleForm(linkedMapOf(
+            "client_id" to BaselineOracle.clientId,
+            "grant_type" to "refresh_token",
+            "refresh_token" to refreshToken,
+            "scope" to BaselineOracle.proofOfAgeScope,
+        )),
+        BaselineOracle.poaRefreshRequestBytes,
+    )
+
+    // 1. Wrong DPoP key -> HTTP 401 invalid_token with WWW-Authenticate: DPoP error="invalid_token"
+    val nextWiaKey = ecKey(); val nextWia = f.wia(nextWiaKey, f.runId)
+    val wrongDpopErr = expectRefreshOAuthError(401, "invalid_token") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(nextWiaKey, endpoint), f.dpop(ecKey(), endpoint)),
+            paddedForm(epoch.rotatedRefreshToken))
+    }
+    check(wrongDpopErr.wwwAuthenticate == """DPoP error="invalid_token"""") {
+        "expected WWW-Authenticate for 401 invalid_token, got ${wrongDpopErr.wwwAuthenticate}"
+    }
+
+    // 2. Wrong WIA client attestation (mismatched PoP key) -> HTTP 401 invalid_client
+    expectRefreshOAuthError(401, "invalid_client") {
+        f.http.poaRefresh(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId, epoch.rotatedRefreshToken,
+            BaselineOracle.proofOfAgeScope, nextWia, f.wiaPop(ecKey(), endpoint), f.dpop(epoch.flow.poaDpop, endpoint)),
+            paddedForm(epoch.rotatedRefreshToken))
+    }
+
+    // 3. Conflicting replay binding (changed WIA on prior refresh token) -> HTTP 400 invalid_grant (NOT 409 CONFLICT!)
+    val conflict = Fixture()
+    val conflictEpoch = activePoaEpoch(conflict)
+    val conflictEndpoint = conflict.service.oauthEndpoint(conflict.runId, "token")
+    val conflictWiaKey = ecKey(); val conflictWia = conflict.wia(conflictWiaKey, conflict.runId)
+    expectRefreshOAuthError(400, "invalid_grant") {
+        conflict.http.poaRefresh(PoaRefreshCommand(conflict.runId, conflictEndpoint, BaselineOracle.clientId,
+            conflictEpoch.flow.token.refreshToken, BaselineOracle.proofOfAgeScope, conflictWia,
+            conflict.wiaPop(conflictWiaKey, conflictEndpoint), conflict.dpop(conflictEpoch.flow.poaDpop, conflictEndpoint)),
+            paddedForm(conflictEpoch.flow.token.refreshToken))
+    }
+
+    // 4. Expired refresh family / post-teardown -> HTTP 400 invalid_grant (NOT 410 EXPIRED!)
+    val expired = Fixture()
+    val expiredEpoch = activePoaEpoch(expired)
+    val expiredEndpoint = expired.service.oauthEndpoint(expired.runId, "token")
+    expired.clock.advance(Duration.ofDays(10))
+    val expiredWiaKey = ecKey(); val expiredWia = expired.wia(expiredWiaKey, expired.runId)
+    expectRefreshOAuthError(400, "invalid_grant") {
+        expired.http.poaRefresh(PoaRefreshCommand(expired.runId, expiredEndpoint, BaselineOracle.clientId,
+            expiredEpoch.rotatedRefreshToken, BaselineOracle.proofOfAgeScope, expiredWia,
+            expired.wiaPop(expiredWiaKey, expiredEndpoint), expired.dpop(expiredEpoch.flow.poaDpop, expiredEndpoint)),
+            paddedForm(expiredEpoch.rotatedRefreshToken))
+    }
+    println("PROOF R15-#15 poa-refresh-rfc6749-errors expired=400/invalid_grant conflict=400/invalid_grant wrong_dpop=401/invalid_token wrong_client=401/invalid_client")
 }
 
 private fun expectAnyProtocolFailure(block: () -> Unit) {

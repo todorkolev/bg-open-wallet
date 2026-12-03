@@ -13,6 +13,7 @@ public struct LiveServiceDomains: Sendable, Equatable {
     private let walletDomain: String
     private let selfCareDomain: String
     private let attestationDomain: String
+    private let attestationConfiguredAuthority: String
 
     /// Throws `LiveWalletError.trustRequired` for malformed or inadmissible DNS names.
     public init(base configured: String?, allowsSyntheticDomains: Bool = false,
@@ -27,9 +28,12 @@ public struct LiveServiceDomains: Sendable, Equatable {
         self.selfCareDomain = try Self.admittedDomain(selfCareDomain ?? "selfcare." + admittedBase,
                                                       allowsSyntheticDomains: allowsSyntheticDomains)
         let authority = attestationAuthority ?? "attest." + admittedBase
-        self.attestationDomain = try Self.admittedDomain(
-            authority.hasSuffix(":443") ? String(authority.dropLast(4)) : authority,
+        let hasExplicitDefaultPort = authority.hasSuffix(":443")
+        let admittedAttestation = try Self.admittedDomain(
+            hasExplicitDefaultPort ? String(authority.dropLast(4)) : authority,
             allowsSyntheticDomains: allowsSyntheticDomains)
+        self.attestationDomain = admittedAttestation
+        self.attestationConfiguredAuthority = hasExplicitDefaultPort ? admittedAttestation + ":443" : admittedAttestation
     }
 
     private init(validatedBase: String) {
@@ -37,6 +41,7 @@ public struct LiveServiceDomains: Sendable, Equatable {
         walletDomain = "wallet." + validatedBase
         selfCareDomain = "selfcare." + validatedBase
         attestationDomain = "attest." + validatedBase
+        attestationConfiguredAuthority = "attest." + validatedBase
     }
 
     /// True for reserved, never-public test domains (RFC 2606 / RFC 6761).
@@ -48,6 +53,14 @@ public struct LiveServiceDomains: Sendable, Equatable {
         case "selfcare": selfCareDomain
         case "attest": attestationDomain
         default: label + "." + base
+        }
+    }
+
+    /// Exact configured HTTPS issuer identifier (retaining explicit `:443` when configured).
+    public func issuerIdentifier(_ label: String) -> String {
+        switch label {
+        case "attest": "https://" + attestationConfiguredAuthority
+        default: "https://" + authority(label)
         }
     }
 

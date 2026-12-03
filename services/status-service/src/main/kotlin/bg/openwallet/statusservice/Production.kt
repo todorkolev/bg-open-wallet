@@ -112,7 +112,7 @@ object ProductionStatusRuntime {
                 readCertificate(Path.of(it)).encoded)
         }
         val authority = PinnedTrustProjectionAuthority(csv(value("BGOW_STATUS_TRUSTED_KEY_VERSIONS")).toSet())
-        val objectStore = InMemoryPublishedObjectStore()
+        val objectStore = R2dbcPublishedObjectStore(database)
         val issuer = value("BGOW_STATUS_ISSUER")
         val heartbeat = ProductionPairSnapshotHeartbeat(
             profileId, runId, issuer, pidSigner, authority, objectStore, pidLists,
@@ -189,24 +189,54 @@ class VerifiedHttpStatusListReader internal constructor(
     internal constructor(signers: List<ProjectionSigner>, client: HttpClient, clock: Clock) :
         this(signers, clock, { uri -> fetchBounded(client, uri, FETCH_DEADLINE) })
 
-    override fun status(reference: StatusReference): UpstreamState = verifiedValues(reference.listUri).stateOf(reference)
+    override fun status(reference: StatusReference): UpstreamState {
+        val inferred = inferUpstreamType(reference.listUri) ?: return UpstreamState.UNVERIFIABLE
+        return status(inferred, reference)
+    }
 
-    /** One fetch and one verification per status-list URI, including a failed or hanging one. */
+    override fun status(expectedType: StatusListType, reference: StatusReference): UpstreamState =
+        verifiedValues(expectedType, reference.listUri).stateOf(reference)
+
+    /** One fetch and one verification per (namespace, status-list URI), including a failed or hanging one. */
     override fun sweep(): UpstreamStatusReader {
-        val lists = HashMap<String, IntArray?>()
-        return UpstreamStatusReader { reference ->
-            if (reference.listUri !in lists) lists[reference.listUri] = verifiedValues(reference.listUri)
-            lists[reference.listUri].stateOf(reference)
+        val lists = HashMap<Pair<StatusListType, String>, IntArray?>()
+        return object : UpstreamStatusReader {
+            override fun status(reference: StatusReference): UpstreamState {
+                val inferred = inferUpstreamType(reference.listUri) ?: return UpstreamState.UNVERIFIABLE
+                return status(inferred, reference)
+            }
+
+            override fun status(expectedType: StatusListType, reference: StatusReference): UpstreamState {
+                val key = expectedType to reference.listUri
+                if (key !in lists) lists[key] = verifiedValues(expectedType, reference.listUri)
+                return lists[key].stateOf(reference)
+            }
         }
     }
 
-    internal fun classify(compact: ByteArray, reference: StatusReference): UpstreamState =
-        verify(compact, reference.listUri).stateOf(reference)
+    internal fun classify(compact: ByteArray, reference: StatusReference): UpstreamState {
+        val inferred = inferUpstreamType(reference.listUri) ?: return UpstreamState.UNVERIFIABLE
+        return classify(inferred, compact, reference)
+    }
 
-    private fun verifiedValues(listUri: String): IntArray? = try {
+    internal fun classify(expectedType: StatusListType, compact: ByteArray, reference: StatusReference): UpstreamState =
+        verify(expectedType, compact, reference.listUri).stateOf(reference)
+
+    private fun inferUpstreamType(listUri: String): StatusListType? {
+        val uri = runCatching { URI(listUri) }.getOrNull() ?: return null
+        val path = uri.rawPath ?: return null
+        return when {
+            path.startsWith("/wia/") -> StatusListType.WIA_CLIENT_STATUS
+            path.startsWith("/ka/") -> StatusListType.KA_KEY_STORAGE_STATUS
+            else -> null
+        }
+    }
+
+    private fun verifiedValues(expectedType: StatusListType, listUri: String): IntArray? = try {
         val uri = URI(listUri)
         require(uri.scheme == "https" && uri.rawQuery == null && uri.rawFragment == null)
-        fetch(uri)?.let { verify(it, listUri) }
+        if (inferUpstreamType(listUri) != expectedType) return null
+        fetch(uri)?.let { verify(expectedType, it, listUri) }
     } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
         null
@@ -214,8 +244,11 @@ class VerifiedHttpStatusListReader internal constructor(
         null
     }
 
-    private fun verify(compact: ByteArray, listUri: String): IntArray? {
-        val payload = signers.firstNotNullOfOrNull { signer ->
+    private fun verify(expectedType: StatusListType, compact: ByteArray, listUri: String): IntArray? {
+        if (expectedType != StatusListType.WIA_CLIENT_STATUS && expectedType != StatusListType.KA_KEY_STORAGE_STATUS) return null
+        if (inferUpstreamType(listUri) != expectedType) return null
+        val expectedLogicalSigner = expectedType.logicalSigner
+        val payload = signers.filter { it.logicalKeyId == expectedLogicalSigner }.firstNotNullOfOrNull { signer ->
             runCatching {
                 CompactJwsCodec(signer).verify(compact, "statuslist+jwt", STATUS_LIST_FIELDS, statusHeader = true)
             }.getOrNull()
@@ -225,7 +258,9 @@ class VerifiedHttpStatusListReader internal constructor(
         if (payload["sub"]?.asString() != listUri || (payload["exp"]?.asLong() ?: 0L) <= now ||
             (payload["iat"]?.asLong() ?: Long.MAX_VALUE) > now + CLOCK_SKEW_SECONDS || list == null || !list.isObject
         ) return null
-        return decodeStatusList(list["bits"]?.asInt() ?: return null, list["lst"]?.asString() ?: return null)
+        val bits = list["bits"]?.asInt() ?: return null
+        if (bits != expectedType.bits) return null
+        return decodeStatusList(bits, list["lst"]?.asString() ?: return null)
     }
 
     private fun IntArray?.stateOf(reference: StatusReference): UpstreamState = when (this?.getOrNull(reference.statusIndex)) {
@@ -288,6 +323,7 @@ class ProductionPairSnapshotHeartbeat(
         val list: StatusListPublisher,
         val snapshot: PairSnapshotPublisher,
         val poaLists: PoaStatusListService?,
+        val seal: PrivateOperationSeal,
     )
     @Volatile private var bound: Bound? = null
 
@@ -302,12 +338,17 @@ class ProductionPairSnapshotHeartbeat(
             StatusListPublisher(profileId, runId, issuer, listOf(pidSigner), authority, seal),
             PairSnapshotPublisher(profileId, runId, pidSigner, authority, objectStore, chain, seal),
             poaLists,
+            seal,
         )
     }
 
     /** Publishes the genesis head when the durable chain is still empty; a lost race converges. */
     fun publishGenesisIfAbsent(at: Instant) {
         val target = bound ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        if (plannedTeardown != null && !at.isBefore(plannedTeardown)) {
+            target.seal.seal()
+            return
+        }
         if (target.chain.currentOrNull() != null) return
         try {
             publish(at)
@@ -318,11 +359,17 @@ class ProductionPairSnapshotHeartbeat(
 
     override fun publish(at: Instant) {
         val target = bound ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        if (plannedTeardown != null && !at.isBefore(plannedTeardown)) {
+            target.seal.seal()
+            throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        }
+        val effectiveMdocUris = (mdocUris + pidLists.listUris(runId, StatusListType.PID_MDOC)).distinct().sorted()
+        val effectiveSdJwtUris = (sdJwtUris + pidLists.listUris(runId, StatusListType.PID_SD_JWT_VC)).distinct().sorted()
         fun sources(uris: List<String>) = uris.map { uri ->
             StatusListSource(pidLists.load(uri) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE), uri)
         }
         RepublishingPairSnapshotHeartbeat(
-            target.list, target.snapshot, objectStore, target.chain, sources(mdocUris), sources(sdJwtUris),
+            target.list, target.snapshot, objectStore, target.chain, sources(effectiveMdocUris), sources(effectiveSdJwtUris),
         ).publish(at)
         target.poaLists?.publishAll(at)
     }

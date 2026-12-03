@@ -142,29 +142,33 @@ class R2dbcStatusRepository(
     override fun cascade(association: LifecycleAssociation, at: Instant): CascadeResult {
         val refs = association.poa.filter { it.credentialValidUntil > at }.map { StatusReference(it.listUri, it.statusIndex) }
         val changed = transactions.execute { _ ->
-            database.sql("UPDATE poa_association SET cascaded_at=:at,last_upstream_check_at=:at WHERE association_id=:id AND cascaded_at IS NULL")
-                .bind("at", at).bind("id", association.associationId).fetch().rowsUpdated().flatMap { updated ->
-                    if (updated == 0L) Mono.just(0L) else database.sql(
-                        "UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id AND credential_valid_until>:at",
-                    ).bind("id", association.associationId).bind("at", at).fetch().rowsUpdated().flatMap { count ->
-                        database.sql(
-                            """UPDATE status_index_allocation allocation SET status_value=1
-                               FROM status_list list, poa_status_reference ref
-                               WHERE ref.association_id=:id AND ref.credential_valid_until>:at
-                               AND list.list_uri=ref.list_uri AND list.list_type='PROOF_OF_AGE_MDOC'
-                               AND allocation.list_id=list.list_id AND allocation.status_index=ref.status_index
-                               AND allocation.index_state='ASSIGNED'""",
-                        ).bind("id", association.associationId).bind("at", at).fetch().rowsUpdated().then(
-                            database.sql(
-                                "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('POA_CASCADE_INVALID',:id,:payload,:at)",
-                            ).bind("id", association.associationId).bind("payload", count.toString()).bind("at", at)
-                                .fetch().rowsUpdated().map { count },
-                        )
-                    }
-                }
+            cascadeInTransaction(association.associationId, at)
         }.single().block() ?: 0L
         return CascadeResult(association.associationId, refs, changed > 0)
     }
+
+    /** Executes the PoA association cascade inside an already-open caller transaction. */
+    internal fun cascadeInTransaction(associationId: String, at: Instant): Mono<Long> =
+        database.sql("UPDATE poa_association SET cascaded_at=:at,last_upstream_check_at=:at WHERE association_id=:id AND cascaded_at IS NULL")
+            .bind("at", at).bind("id", associationId).fetch().rowsUpdated().flatMap { updated ->
+                if (updated == 0L) Mono.just(0L) else database.sql(
+                    "UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id AND credential_valid_until>:at",
+                ).bind("id", associationId).bind("at", at).fetch().rowsUpdated().flatMap { count ->
+                    database.sql(
+                        """UPDATE status_index_allocation allocation SET status_value=1
+                           FROM status_list list, poa_status_reference ref
+                           WHERE ref.association_id=:id AND ref.credential_valid_until>:at
+                           AND list.list_uri=ref.list_uri AND list.list_type='PROOF_OF_AGE_MDOC'
+                           AND allocation.list_id=list.list_id AND allocation.status_index=ref.status_index
+                           AND allocation.index_state='ASSIGNED'""",
+                    ).bind("id", associationId).bind("at", at).fetch().rowsUpdated().then(
+                        database.sql(
+                            "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('POA_CASCADE_INVALID',:id,:payload,:at)",
+                        ).bind("id", associationId).bind("payload", count.toString()).bind("at", at)
+                            .fetch().rowsUpdated().map { count },
+                    )
+                }
+            }
 
     override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
         val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
@@ -365,4 +369,28 @@ class R2dbcSnapshotPersistence(
             false
         }
     }
+}
+
+/** Durable PostgreSQL store for published signed status-list objects keyed by SHA-256 digest. */
+class R2dbcPublishedObjectStore(
+    private val database: DatabaseClient,
+) : PublishedObjectStore {
+    override fun putIfAbsent(digest: String, compact: ExactBytes): Boolean {
+        val bytes = compact.bytes()
+        require(sha256Hex(bytes) == digest)
+        val inserted = database.sql(
+            """INSERT INTO published_status_object(compact_jws_sha256, exact_compact_jws)
+               VALUES(:digest, :compact)
+               ON CONFLICT (compact_jws_sha256) DO NOTHING""",
+        ).bind("digest", digest).bind("compact", bytes).fetch().rowsUpdated().block() ?: 0L
+        if (inserted == 1L) return true
+        val existing = get(digest) ?: return false
+        return existing.bytes().contentEquals(bytes)
+    }
+
+    override fun get(digest: String): ExactBytes? = database.sql(
+        "SELECT exact_compact_jws FROM published_status_object WHERE compact_jws_sha256=:digest",
+    ).bind("digest", digest)
+        .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }
+        .one().block()
 }

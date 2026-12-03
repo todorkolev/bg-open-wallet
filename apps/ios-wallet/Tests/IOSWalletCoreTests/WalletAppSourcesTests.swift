@@ -470,6 +470,9 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(plist.contains("<key>NSCameraUsageDescription</key>"))
     #expect(!plist.contains("NFCReaderUsageDescription"))
     #expect(plist.contains("<key>BGOWIssuerRootsDERBase64</key><string>$(BGOW_ISSUER_ROOTS_DER_BASE64)</string>"))
+    #expect(plist.contains("<key>BGOWEAAIssuerRootsDERBase64</key><string>$(BGOW_EAA_ISSUER_ROOTS_DER_BASE64)</string>"))
+    #expect(app.contains(#"derRoots(infoKey: "BGOWEAAIssuerRootsDERBase64")"#))
+    #expect(app.contains("eaaIssuerTrustRoots: eaaIssuerRoots"))
     #expect(!(try source("Sources/IOSWalletCore/Iso18013ProximityTransport.swift")).contains("Iso18013NfcHandoverController"))
 
     // Live camera QR engagement scanner, validated before anything is shown.

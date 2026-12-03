@@ -373,66 +373,77 @@ internal class PoaInternalLifecycle(
                 if (expectedPrepared == null || presentedReceipt != expectedPrepared) {
                     throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
                 }
-                Mono.fromCallable {
-                    if (retirement == null) {
-                        "NONE"
-                    } else {
-                        val preparedClaims = CompactJwsCodec(signer).verify(
-                            ascii(expectedPrepared), POA_RETIREMENT_RECEIPT_TYP, RECEIPT_CLAIMS_SET, statusHeader = false,
-                        )
-                        val preparedIat = preparedClaims["iat"].asLong()
-                        if (preparedIat == commitTime.epochSecond) {
-                            expectedPrepared
-                        } else {
-                            val commitClaims = retirement.deepCopy()
-                            commitClaims.put("jti", preparedClaims["jti"].asString())
-                            commitClaims.put("iat", commitTime.epochSecond)
-                            CompactJwsCodec(signer).sign(commitClaims, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false)
-                                .bytes().toString(Charsets.US_ASCII)
-                        }
+                database.sql("SELECT created_at FROM poa_association WHERE association_id=:id")
+                    .bind("id", association.associationId)
+                    .map { existingRow, _ -> existingRow.get("created_at", Instant::class.java)!! }.one()
+                    .flatMap { existingCreatedAt ->
+                        // Pre-V6 committed association whose committed_receipt/committed_at were null:
+                        // backfill deterministically from the historical prepared receipt & created_at without re-signing with now.
+                        val historicalCommittedAt = Instant.ofEpochSecond(existingCreatedAt.epochSecond)
+                        database.sql(
+                            """UPDATE poa_lifecycle_reservation
+                               SET preparation_sha256=:digest,
+                                   retirement_receipt=COALESCE(retirement_receipt,:prepared),
+                                   committed_receipt=:committed,
+                                   committed_at=:at
+                               WHERE association_id=:id""",
+                        ).bind("digest", digest).bind("prepared", expectedPrepared)
+                            .bind("committed", expectedPrepared).bind("at", historicalCommittedAt)
+                            .bind("id", association.associationId).fetch().rowsUpdated()
+                            .thenReturn(expectedPrepared to historicalCommittedAt)
                     }
-                }.subscribeOn(Schedulers.boundedElastic()).flatMap { committedReceipt ->
-                    database.sql("SELECT 1 FROM poa_association WHERE association_id=:id")
-                        .bind("id", association.associationId).map { _, _ -> true }.one()
-                        .defaultIfEmpty(false)
-                        .flatMap { exists ->
-                            val registerMono: Mono<Void> = if (exists) {
-                                Mono.empty()
+                    .switchIfEmpty(Mono.defer {
+                        Mono.fromCallable {
+                            if (retirement == null) {
+                                "NONE"
                             } else {
-                                database.sql(
-                                    """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
-                                       ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
-                                       VALUES(:profile,:run,:id,:wu,:wi,:we,:ku,:ki,:ke,:created,:expires,:created)""",
-                                ).bind("profile", association.profileId).bind("run", association.runId).bind("id", association.associationId)
-                                    .bind("wu", association.wia.listUri).bind("wi", association.wia.statusIndex).bind("we", association.wiaStatusExp)
-                                    .bind("ku", association.ka.listUri).bind("ki", association.ka.statusIndex).bind("ke", association.kaStatusExp)
-                                    .bind("created", association.createdAt).bind("expires", association.expiresAt).fetch().rowsUpdated()
-                                    .thenMany(reactor.core.publisher.Flux.fromIterable(association.poa).concatMap { ref ->
-                                        database.sql(
-                                            """INSERT INTO poa_status_reference(association_id,credential_ordinal,list_uri,status_index,credential_valid_until,status_value)
-                                               VALUES(:id,:ordinal,:uri,:idx,:until,0)""",
-                                        ).bind("id", association.associationId).bind("ordinal", ref.credentialOrdinal).bind("uri", ref.listUri)
-                                            .bind("idx", ref.statusIndex).bind("until", ref.credentialValidUntil).fetch().rowsUpdated()
-                                    }).then(
-                                        database.sql(
-                                            "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('ASSOCIATION_REGISTERED',:id,:payload,:at)",
-                                        ).bind("id", association.associationId).bind("payload", "30").bind("at", association.createdAt).fetch().rowsUpdated(),
-                                    ).then()
+                                val preparedClaims = CompactJwsCodec(signer).verify(
+                                    ascii(expectedPrepared), POA_RETIREMENT_RECEIPT_TYP, RECEIPT_CLAIMS_SET, statusHeader = false,
+                                )
+                                val preparedIat = preparedClaims["iat"].asLong()
+                                if (preparedIat == commitTime.epochSecond) {
+                                    expectedPrepared
+                                } else {
+                                    val commitClaims = retirement.deepCopy()
+                                    commitClaims.put("jti", preparedClaims["jti"].asString())
+                                    commitClaims.put("iat", commitTime.epochSecond)
+                                    CompactJwsCodec(signer).sign(commitClaims, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false)
+                                        .bytes().toString(Charsets.US_ASCII)
+                                }
                             }
-                            registerMono.then(
-                                database.sql(
-                                    """UPDATE poa_lifecycle_reservation
-                                       SET preparation_sha256=:digest,
-                                           retirement_receipt=COALESCE(retirement_receipt,:prepared),
-                                           committed_receipt=:committed,
-                                           committed_at=:at
-                                       WHERE association_id=:id""",
-                                ).bind("digest", digest).bind("prepared", expectedPrepared)
-                                    .bind("committed", committedReceipt).bind("at", commitTime)
-                                    .bind("id", association.associationId).fetch().rowsUpdated(),
-                            ).thenReturn(committedReceipt to commitTime)
+                        }.subscribeOn(Schedulers.boundedElastic()).flatMap { committedReceipt ->
+                            database.sql(
+                                """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
+                                   ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
+                                   VALUES(:profile,:run,:id,:wu,:wi,:we,:ku,:ki,:ke,:created,:expires,:created)""",
+                            ).bind("profile", association.profileId).bind("run", association.runId).bind("id", association.associationId)
+                                .bind("wu", association.wia.listUri).bind("wi", association.wia.statusIndex).bind("we", association.wiaStatusExp)
+                                .bind("ku", association.ka.listUri).bind("ki", association.ka.statusIndex).bind("ke", association.kaStatusExp)
+                                .bind("created", association.createdAt).bind("expires", association.expiresAt).fetch().rowsUpdated()
+                                .thenMany(reactor.core.publisher.Flux.fromIterable(association.poa).concatMap { ref ->
+                                    database.sql(
+                                        """INSERT INTO poa_status_reference(association_id,credential_ordinal,list_uri,status_index,credential_valid_until,status_value)
+                                           VALUES(:id,:ordinal,:uri,:idx,:until,0)""",
+                                    ).bind("id", association.associationId).bind("ordinal", ref.credentialOrdinal).bind("uri", ref.listUri)
+                                        .bind("idx", ref.statusIndex).bind("until", ref.credentialValidUntil).fetch().rowsUpdated()
+                                }).then(
+                                    database.sql(
+                                        "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('ASSOCIATION_REGISTERED',:id,:payload,:at)",
+                                    ).bind("id", association.associationId).bind("payload", "30").bind("at", association.createdAt).fetch().rowsUpdated(),
+                                ).then(
+                                    database.sql(
+                                        """UPDATE poa_lifecycle_reservation
+                                           SET preparation_sha256=:digest,
+                                               retirement_receipt=COALESCE(retirement_receipt,:prepared),
+                                               committed_receipt=:committed,
+                                               committed_at=:at
+                                           WHERE association_id=:id""",
+                                    ).bind("digest", digest).bind("prepared", expectedPrepared)
+                                        .bind("committed", committedReceipt).bind("at", commitTime)
+                                        .bind("id", association.associationId).fetch().rowsUpdated(),
+                                ).thenReturn(committedReceipt to commitTime)
                         }
-                }
+                    })
             }
         }.single().block()!!
     }

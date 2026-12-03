@@ -1799,16 +1799,20 @@ internal object DisabledCapabilitiesOracle {
             // A generic parameter list and an extension receiver may precede a
             // Kotlin function name; either language may backtick the name.
             "kotlin" -> Regex(
-                "\\b(enum class|data class|value class|sealed interface|class|object|interface|fun)\\s+" +
+                "\\b(enum\\s+class|data\\s+class|value\\s+class|sealed\\s+class|inner\\s+class|annotation\\s+class|" +
+                    "data\\s+object|sealed\\s+interface|fun\\s+interface|class|object|interface|typealias|fun)\\s+" +
                     "(?:<[^>\\n]*>\\s*)?(?:[A-Za-z_][A-Za-z0-9_<>?,. ]*\\.)?(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
             )
-            "swift" -> Regex("\\b(enum|struct|class|protocol|func)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)")
+            "swift" -> Regex(
+                "\\b(enum|struct|class|actor|protocol|func|typealias)\\s+(`[^`\\n]+`|[A-Za-z_][A-Za-z0-9_]*)",
+            )
             else -> throw ProofFailure("unknown declaration language: $language")
         }
         val sourceLanguage = if (language == "swift") SourceLanguage.SWIFT else SourceLanguage.KOTLIN
         return sources.flatMap { (path, source) ->
             pattern.findAll(code(source, sourceLanguage, maskStrings = true)).map { match ->
-                "$path:${match.groupValues[1]}:${match.groupValues[2].trim('`')}"
+                val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
+                "$path:$kind:${match.groupValues[2].trim('`')}"
             }.toList()
         }.sorted()
     }

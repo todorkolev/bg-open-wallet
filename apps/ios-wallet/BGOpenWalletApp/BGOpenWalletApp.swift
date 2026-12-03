@@ -156,6 +156,7 @@ struct BGOpenWalletApp: App {
                 }
             )
             let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
+            let eaaIssuerRoots = derRoots(infoKey: "BGOWEAAIssuerRootsDERBase64")
             if !walletAllowsDemoMode, (issuerRoots.isEmpty || readerTrustRoots().isEmpty) {
                 throw StartupFailure.trustAnchorsMissing
             }
@@ -170,7 +171,8 @@ struct BGOpenWalletApp: App {
                     runID: info("BGOWLiveRunID") ?? "", domains: domains),
                 credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
                 pidBatchPool: pidPool,
-                issuerTrustRoots: issuerRoots
+                issuerTrustRoots: issuerRoots,
+                eaaIssuerTrustRoots: eaaIssuerRoots
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live

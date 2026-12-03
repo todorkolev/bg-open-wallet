@@ -164,7 +164,7 @@ internal class LiveWalletCredentialAuthorization(
         val transport = requireChannel()
         val metadata = authorizationServer(transport, issuer)
         val par = metadata.endpoint(transport, issuer, "pushed_authorization_request_endpoint", allowQuery = true)
-        val authorize = metadata.endpoint(transport, issuer, "authorization_endpoint", allowQuery = false)
+        val authorize = metadata.endpoint(transport, issuer, "authorization_endpoint", allowQuery = true)
         val tokenEndpoint = metadata.endpoint(transport, issuer, "token_endpoint", allowQuery = true)
         val verifier = nonce(32)
         val state = nonce(32)
@@ -192,7 +192,12 @@ internal class LiveWalletCredentialAuthorization(
             pending.entries.removeIf { !clock.instant().isBefore(it.value.expiresAt) }
             pending[state] = PendingAuthorization(scopes, verifier, issuerId, tokenEndpoint, clock.instant().plusSeconds(expiresIn + 300), attestation)
         }
-        return URI(authorize.toASCIIString() + "?" + form(mapOf("client_id" to attestation.clientId, "request_uri" to requestUri)))
+        val separator = when {
+            authorize.rawQuery == null -> "?"
+            authorize.rawQuery.isEmpty() -> ""
+            else -> "&"
+        }
+        return URI(authorize.toASCIIString() + separator + form(mapOf("client_id" to attestation.clientId, "request_uri" to requestUri)))
     }
 
     /**
@@ -334,9 +339,10 @@ internal class LiveWalletCredentialAuthorization(
 
     private suspend fun authorizationServer(transport: LiveCredentialAuthorizationChannel, issuer: URI): Map<String, Any?> {
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
-        requireRefusal(transport.admits(issuer))
+        requireRefusal(transport.admits(issuer.withoutDefaultHttpsPort()))
         val metadata = transport.getJson(issuer.wellKnownDiscoveryUri("oauth-authorization-server"))
-        requireRefusal(metadata.uri("issuer").hasSameIssuer(issuer))
+        val advertised = metadata.text("issuer")
+        requireRefusal(metadata.uri("issuer").hasSameIssuer(issuer) && advertised == issuer.toASCIIString())
         requireRefusal((metadata["code_challenge_methods_supported"] as? List<*>)?.contains("S256") != false)
         return metadata
     }
@@ -349,7 +355,7 @@ internal class LiveWalletCredentialAuthorization(
     ): URI {
         val uri = uri(name)
         requireRefusal(uri.hasSameOrigin(issuer))
-        requireRefusal(uri.rawUserInfo == null && (allowQuery || uri.rawQuery == null) && uri.rawFragment == null && transport.admits(uri))
+        requireRefusal(uri.rawUserInfo == null && (allowQuery || uri.rawQuery == null) && uri.rawFragment == null && transport.admits(uri.withoutDefaultHttpsPort()))
         return uri.withoutDefaultHttpsPort()
     }
 
@@ -432,9 +438,10 @@ internal object LiveCredentialWiring {
         val path = pid.rawPath.orEmpty()
         when {
             path.endsWith("/pid") -> URI(pid.scheme, null, pid.host, pid.port, path.removeSuffix("/pid") + "/attest", null, null)
+            path.endsWith("/pid/") -> URI(pid.scheme, null, pid.host, pid.port, path.removeSuffix("/pid/") + "/attest/", null, null)
             pid.host.startsWith("pid.") -> URI(pid.scheme, null, "attest." + pid.host.removePrefix("pid."), pid.port, path, null, null)
             else -> null
-        }?.takeIf { transport.admits(it, it.host) }
+        }?.takeIf { transport.admits(it.withoutDefaultHttpsPort(), it.host.lowercase(java.util.Locale.ROOT)) }
     }.getOrNull()
 }
 

@@ -39,6 +39,7 @@ fun main() {
         concurrentFinalAndHeartbeatProof(database, factory)
         ordinaryPublicationSigningLockProof(database, factory, postgres)
         durableTeardownProof(database, factory)
+        pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
         productionCompositionProbe(postgres)
     }
 }
@@ -374,6 +375,20 @@ private fun scheduledAssociationCascadeProof(repository: R2dbcStatusRepository) 
     expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { scheduler.observeDue() }
     check(repository.poaInvalidCount(late.associationId) == 30L)
     check(repository.outboxCount(late.associationId, "POA_CASCADE_INVALID") == 1L)
+
+    // R15 #4 (Postgres): Late check past the 24h SLA with upstream returning VALID MUST still invalidate all 30 + emit outbox!
+    val lateValid = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 14 }))
+    repository.register(lateValid)
+    val validScheduler = LifecycleCascadeScheduler(
+        LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.VALID }, PrivateOperationSeal.inMemoryForTest()), clock,
+    )
+    expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { validScheduler.observeDue() }
+    check(repository.poaInvalidCount(lateValid.associationId) == 30L) {
+        "missed 24h deadline with VALID upstream must still invalidate all 30 PoA credentials in Postgres"
+    }
+    check(repository.outboxCount(lateValid.associationId, "POA_CASCADE_INVALID") == 1L) {
+        "missed 24h deadline with VALID upstream must write POA_CASCADE_INVALID outbox row"
+    }
     println("PASS POSTGRES_AC3_PRODUCTION_SCHEDULED_CASCADE")
     println("PROOF AC#3-scheduler bean=production-@Scheduled repository=PostgreSQL device_contact=absent invalidated=30 outbox=one attack=late-first-completion red=LIFECYCLE_DEADLINE_MISSED")
 }
@@ -488,6 +503,190 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
 private fun repositoryCount(database: DatabaseClient, aggregateId: String, eventType: String): Long = database.sql(
     "SELECT count(*) AS n FROM status_outbox WHERE aggregate_id=:id AND event_type=:type",
 ).bind("id", aggregateId).bind("type", eventType).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
+
+private fun pidRestartRolloverAndPostTeardownProof(
+    database: DatabaseClient,
+    factory: io.r2dbc.spi.ConnectionFactory,
+    postgres: EmbeddedPostgres,
+) {
+    val profileId = "onboarding-synthetic-v1"
+    val runId = newAssociationId()
+    val issuer = "https://status.bg-open-wallet.test"
+    val start = Instant.parse("2026-08-10T00:00:00Z")
+    val plannedTeardown = start.plusSeconds(3_600)
+    val clock = MutableClock(start)
+    val random = SecureRandom()
+
+    // Provision PID publication input view (matching pid-provider V4 schema) in the same embedded PostgreSQL instance.
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS pid_status_list_layout (
+               list_id text PRIMARY KEY,
+               run_id text NOT NULL,
+               configuration text NOT NULL,
+               decoys bytea NOT NULL
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS pid_status_publication_slot (
+               list_id text NOT NULL REFERENCES pid_status_list_layout(list_id) ON DELETE CASCADE,
+               status_index integer NOT NULL,
+               status_value integer NOT NULL,
+               PRIMARY KEY (list_id, status_index)
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE OR REPLACE VIEW pid_status_publication_input AS
+           SELECT layout.list_id, layout.configuration, layout.decoys,
+                  COALESCE(slots.assigned, ARRAY[]::integer[]) AS assigned,
+                  COALESCE(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status
+           FROM pid_status_list_layout layout
+           LEFT JOIN LATERAL (
+               SELECT array_agg(slot.status_index ORDER BY slot.status_index) AS assigned,
+                      array_agg(slot.status_value ORDER BY slot.status_index) AS assigned_status
+               FROM pid_status_publication_slot slot
+               WHERE slot.list_id = layout.list_id
+           ) slots ON true""",
+    ).fetch().rowsUpdated().block()
+
+    fun insertPidList(uri: String, type: StatusListType) {
+        val configuration = if (type == StatusListType.PID_MDOC) "MDOC" else "SD_JWT"
+        val decoys = PidStatusLists.newLayout(uri, type, emptySet(), random)
+        val freeSlot = (0 until STATUS_ENTRY_COUNT).first { decoys[it].toInt() == 0 }
+        database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:id, :run, :cfg, :decoys)")
+            .bind("id", uri).bind("run", runId).bind("cfg", configuration).bind("decoys", decoys).fetch().rowsUpdated().block()
+        database.sql("INSERT INTO pid_status_publication_slot(list_id, status_index, status_value) VALUES(:id, :idx, 0)")
+            .bind("id", uri).bind("idx", freeSlot).fetch().rowsUpdated().block()
+    }
+
+    val mdocList1 = "$issuer/pid-mdoc/v1/$runId/list-1"
+    val sdJwtList1 = "$issuer/pid-sd-jwt/v1/$runId/list-1"
+    insertPidList(mdocList1, StatusListType.PID_MDOC)
+    insertPidList(sdJwtList1, StatusListType.PID_SD_JWT_VC)
+
+    val pidSigner = TestSigner("pid-status-signer")
+    val authority = TestAuthority()
+    val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val objectStore = R2dbcPublishedObjectStore(database)
+    val persistence = R2dbcSnapshotPersistence(profileId, runId, database, transactions)
+    val finalPersistence = R2dbcFinalPublicationPersistence(profileId, runId, database, transactions)
+    val seal = PrivateOperationSeal.durable(finalPersistence)
+    val chain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(pidSigner)))
+    val pidLists = PidStatusListReader(database)
+    // Intentionally pass poaSigner = null (ZERO PoA lists) to test both R15 #6, #7, and #8!
+    val heartbeatPublisher = ProductionPairSnapshotHeartbeat(
+        profileId, runId, issuer, pidSigner, authority, objectStore, pidLists,
+        listOf(mdocList1), listOf(sdJwtList1), database = database, poaSigner = null, plannedTeardown = plannedTeardown,
+    )
+    heartbeatPublisher.bind(chain, seal)
+    heartbeatPublisher.publishGenesisIfAbsent(clock.instant())
+    check(chain.current().sequence == 0L)
+
+    // --- R15 #6: Restart PostgreSQL and recreate fresh service beans (zero in-memory cache), fetch head & every list URI ---
+    postgres.restart()
+    val restartedFactory = ConnectionFactories.get(postgres.r2dbcUrl)
+    val restartedDb = DatabaseClient.create(restartedFactory)
+    val restartedTx = TransactionalOperator.create(R2dbcTransactionManager(restartedFactory))
+    val restartedPersistence = R2dbcSnapshotPersistence(profileId, runId, restartedDb, restartedTx)
+    val restartedStore = R2dbcPublishedObjectStore(restartedDb)
+    val restartedFinal = R2dbcFinalPublicationPersistence(profileId, runId, restartedDb, restartedTx)
+    val restartedSeal = PrivateOperationSeal.durable(restartedFinal)
+    val restartedChain = PairSnapshotChain(profileId, runId, restartedPersistence, clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(pidSigner)))
+    val restartedPidLists = PidStatusListReader(restartedDb)
+    val restartedPublisher = ProductionPairSnapshotHeartbeat(
+        profileId, runId, issuer, pidSigner, authority, restartedStore, restartedPidLists,
+        listOf(mdocList1), listOf(sdJwtList1), database = restartedDb, poaSigner = null, plannedTeardown = plannedTeardown,
+    )
+    restartedPublisher.bind(restartedChain, restartedSeal)
+    val restartedInputs = StatusRuntimeInputs(
+        profileId, runId, start, plannedTeardown, listOf(pidSigner), authority, restartedPersistence, restartedStore,
+        restartedPublisher, UpstreamStatusReader { UpstreamState.VALID }, clock, poaLifecycleSigner = null, issuer = issuer,
+    )
+    val config = StatusServiceConfiguration()
+    val handler = config.statusHttpHandler(restartedChain, restartedInputs)
+    val routes = config.statusRoutes(handler)
+    val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+        .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+            org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(routes),
+        )).bindNow()
+    try {
+        java.net.http.HttpClient.newHttpClient().use { client ->
+            fun get(path: String): java.net.http.HttpResponse<ByteArray> = client.send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path")).GET().build(),
+                java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            fun fetchAndVerifyHead(): tools.jackson.databind.JsonNode {
+                val headResp = get("/pid-pair-snapshot/v1/$runId/current.jws")
+                check(headResp.statusCode() == 200) { "GET current.jws returned ${headResp.statusCode()}" }
+                return CompactJwsCodec(pidSigner).verify(
+                    headResp.body(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+                    setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"),
+                    statusHeader = false,
+                )
+            }
+            fun verifyAllListsInHead(headPayload: tools.jackson.databind.JsonNode): Set<String> {
+                val uris = mutableSetOf<String>()
+                for (field in listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists")) {
+                    for (row in headPayload[field]) {
+                        val rowUri = row["uri"].asString()
+                        val expectedSha = row["compact_jws_sha256"].asString()
+                        val path = java.net.URI(rowUri).rawPath
+                        val resp = get(path)
+                        check(resp.statusCode() == 200) { "GET $path returned ${resp.statusCode()}" }
+                        check(resp.headers().firstValue("content-type").orElse("").startsWith("application/statuslist+jwt"))
+                        check(sha256Hex(resp.body()) == expectedSha) { "digest mismatch for $rowUri" }
+                        uris += rowUri
+                    }
+                }
+                return uris
+            }
+
+            // Verify every PID mdoc and SD-JWT list URI referenced in head survives restart and matches exact SHA-256!
+            val head0 = fetchAndVerifyHead()
+            val uris0 = verifyAllListsInHead(head0)
+            check(uris0 == setOf(mdocList1, sdJwtList1)) { "expected initial lists, got $uris0" }
+            check(get("/pid-mdoc/v1/$runId/list-99").statusCode() == 404)
+            check(get("/pid-sd-jwt/v1/$runId/list-99").statusCode() == 404)
+
+            // --- R15 #7: Allocate rollover list-2 for both PID mdoc and PID SD-JWT; next heartbeat includes & serves list-2! ---
+            val mdocList2 = "$issuer/pid-mdoc/v1/$runId/list-2"
+            val sdJwtList2 = "$issuer/pid-sd-jwt/v1/$runId/list-2"
+            fun insertRestartedPidList(uri: String, type: StatusListType) {
+                val configuration = if (type == StatusListType.PID_MDOC) "MDOC" else "SD_JWT"
+                val decoys = PidStatusLists.newLayout(uri, type, emptySet(), random)
+                val freeSlot = (0 until STATUS_ENTRY_COUNT).first { decoys[it].toInt() == 0 }
+                restartedDb.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:id, :run, :cfg, :decoys)")
+                    .bind("id", uri).bind("run", runId).bind("cfg", configuration).bind("decoys", decoys).fetch().rowsUpdated().block()
+                restartedDb.sql("INSERT INTO pid_status_publication_slot(list_id, status_index, status_value) VALUES(:id, :idx, 0)")
+                    .bind("id", uri).bind("idx", freeSlot).fetch().rowsUpdated().block()
+            }
+            insertRestartedPidList(mdocList2, StatusListType.PID_MDOC)
+            insertRestartedPidList(sdJwtList2, StatusListType.PID_SD_JWT_VC)
+
+            clock.advanceSeconds(900)
+            val scheduledHeartbeat = config.heartbeat(restartedChain, restartedInputs, restartedSeal)
+            scheduledHeartbeat.observeDue()
+            check(restartedChain.current().sequence == 1L)
+            val head1 = fetchAndVerifyHead()
+            val uris1 = verifyAllListsInHead(head1)
+            check(uris1 == setOf(mdocList1, mdocList2, sdJwtList1, sdJwtList2)) {
+                "rollover lists must appear in next snapshot head and be served, got $uris1"
+            }
+
+            // --- R15 #8: Advance clock past plannedTeardown with ZERO PoA lists -> heartbeat refuses to publish and seals! ---
+            clock.advanceSeconds(3_600) // past plannedTeardown
+            check(restartedChain.heartbeatDue())
+            scheduledHeartbeat.observeDue()
+            check(!restartedSeal.isOpen()) { "heartbeat past plannedTeardown must seal" }
+            check(restartedChain.currentOrNull()?.sequence == 1L) { "PID snapshot head must NOT advance after plannedTeardown" }
+            check(restartedPersistence.load().size == 2) { "no new pair_snapshot_head row may be written after plannedTeardown" }
+            expectRefusal(RefusalCode.TEARDOWN_SEALED) { restartedPublisher.publish(clock.instant()) }
+        }
+    } finally {
+        server.disposeNow()
+    }
+    println("PASS POSTGRES_R15_PID_RESTART_ROLLOVER_AND_POST_TEARDOWN")
+    println("PROOF R15-#6/#7/#8 durable_objects=postgres restart_get=200+exact_sha256 rollover_list2=included_and_served post_teardown_zero_poa=sealed")
+}
 
 private fun productionCompositionProbe(postgres: EmbeddedPostgres) {
     val classpath = requireNotNull(System.getProperty("bgow.status-service.main-classpath"))

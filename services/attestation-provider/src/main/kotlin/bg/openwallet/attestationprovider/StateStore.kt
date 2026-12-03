@@ -355,9 +355,18 @@ internal class AttestationStateStore(
         }
         val otherBatch = batches.values.any { other ->
             other.grantJti != grantJti && other.dpopJkt == dpopJkt &&
-                (other.phase == BatchPhase.PREPARED || other.phase == BatchPhase.ASSOCIATED)
+                (other.phase == BatchPhase.PREPARED || other.phase == BatchPhase.ASSOCIATED) &&
+                now.isBefore(other.grantExpiresAt)
         }
         if (otherIntent || otherBatch) throw ProtocolFailure(FailureReason.CONFLICT)
+    }
+
+    @Synchronized fun expiredInFlight(now: Instant, dpopJkt: String? = null): List<BatchRecord> = withLockedState {
+        batches.values.filter { record ->
+            (dpopJkt == null || record.dpopJkt == dpopJkt) &&
+                (record.phase == BatchPhase.PREPARED || record.phase == BatchPhase.ASSOCIATED) &&
+                !now.isBefore(record.grantExpiresAt)
+        }.map(BatchRecord::copySafe)
     }
 
     @Synchronized fun beginAllocation(
@@ -522,7 +531,14 @@ internal class AttestationStateStore(
     @Synchronized fun cutover(generationId: Long, now: Instant) = withLockedState {
         val record = batches.values.singleOrNull { it.generationId == generationId && it.phase == BatchPhase.COMMITTED }
             ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        if (record.cutoverAt != null && record.cutoverAt != now) throw ProtocolFailure(FailureReason.CONFLICT)
+        val existing = record.cutoverAt
+        if (existing != null && existing != now) {
+            // An older replica that dropped sub-second companion fields preserved the ceiling whole second;
+            // accept the original fractional cutover idempotently without lowering the retirement barrier.
+            val ceilingMatch = existing.nano == 0 && now.nano > 0 && ceilEpochSecond(now) == existing.epochSecond
+            if (!ceilingMatch) throw ProtocolFailure(FailureReason.CONFLICT)
+            return@withLockedState
+        }
         val updated = record.copy(cutoverAt = now)
         val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
         persistUnlocked(batchRowsMap = stagedBatches)
@@ -750,7 +766,7 @@ internal class AttestationStateStore(
                         .put("list_uri", ref.uri).put("status_index", ref.index))
                 } })
             val batchNode = JSON.createObjectNode().put("binding_digest", record.bindingDigest).putInstant("committed_at", record.committedAt)
-                .putInstant("cutover_at", record.cutoverAt).put("dpop_jkt", record.dpopJkt).put("generation_id", record.generationId)
+                .putCeilingInstant("cutover_at", record.cutoverAt).put("dpop_jkt", record.dpopJkt).put("generation_id", record.generationId)
                 .putInstant("access_token_expires_at", record.accessTokenExpiresAt).put("access_token_jti", record.accessTokenJti)
                 .put("epoch_id", record.epochId)
                 .putInstant("grant_expires_at", record.grantExpiresAt).put("grant_jti", record.grantJti).put("ka_digest", record.kaDigest)
@@ -765,6 +781,24 @@ internal class AttestationStateStore(
         }
         root.set("batches", batchRows)
         return root
+    }
+
+    private fun ceilEpochSecond(value: Instant): Long =
+        if (value.nano > 0) value.epochSecond + 1L else value.epochSecond
+
+    private fun ObjectNode.putCeilingInstant(name: String, value: Instant?): ObjectNode {
+        if (value == null) return putNull(name)
+        if (value.nano == 0) {
+            put(name, value.epochSecond)
+        } else {
+            // Store the ceiling whole second under the canonical field so an older replica dropping
+            // companion fields never moves the lower-bound 120s retirement barrier earlier; carry the
+            // exact floor second and nanos for upgraded replicas.
+            put(name, ceilEpochSecond(value))
+            put("${name}_exact_epoch_second", value.epochSecond)
+            put("${name}_nanos", value.nano)
+        }
+        return this
     }
 
     private fun ObjectNode.putInstant(name: String, value: Instant?): ObjectNode {
@@ -792,7 +826,14 @@ internal class AttestationStateStore(
                 require(nanosNode.isIntegralNumber && nanosNode.canConvertToInt()) { "invalid persisted instant nanos" }
                 val nanos = nanosNode.intValue()
                 require(nanos in 0..999_999_999) { "persisted instant nanos out of range" }
-                return Instant.ofEpochSecond(raw.longValue(), nanos.toLong())
+                val exactEpochNode = node["${name}_exact_epoch_second"]?.takeUnless { it.isNull }
+                val epochSecond = if (exactEpochNode != null) {
+                    require(exactEpochNode.isIntegralNumber) { "invalid persisted exact epoch second" }
+                    exactEpochNode.longValue()
+                } else {
+                    raw.longValue()
+                }
+                return Instant.ofEpochSecond(epochSecond, nanos.toLong())
             }
             return Instant.ofEpochSecond(raw.longValue())
         }

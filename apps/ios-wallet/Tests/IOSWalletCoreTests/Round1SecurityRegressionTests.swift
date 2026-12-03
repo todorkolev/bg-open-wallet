@@ -286,10 +286,18 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
     catFields["profile_index"] = WalletEncoding.base64URL(input.profileIndex)
     let catBody = try CanonicalJSON.encode(catFields)
 
+    let metaBody = try CanonicalJSON.encode([
+        "credential_issuer": DemoMembershipIssuer.origin,
+        "nonce_endpoint": "\(DemoMembershipIssuer.origin)/nonce",
+        "credential_endpoint": "\(DemoMembershipIssuer.origin)/credential",
+        "deferred_credential_endpoint": "\(DemoMembershipIssuer.origin)/deferred_credential",
+    ])
+
     // 1. Offer missing credential_issuer is rejected with unexpectedResponse.
     do {
         let transport = R1LiveTransport([
             (200, catBody),
+            (200, metaBody),
             (200, Data("{\"issuer\":\"wrong-field\"}".utf8)),
         ])
         let cat = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
@@ -306,6 +314,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
     do {
         let transport = R1LiveTransport([
             (200, catBody),
+            (200, metaBody),
             (200, Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8)),
             (200, Data("{\"c_nonce\":\"n1\"}".utf8)),
         ])
@@ -335,6 +344,7 @@ private actor R1LiveMembership: LiveMembershipAuthorizer {
         let credBody = try CanonicalJSON.encode(["credentials": [["credential": credWithoutExp]]])
         let transport = R1LiveTransport([
             (200, catBody),
+            (200, metaBody),
             (200, Data("{\"credential_issuer\":\"\(DemoMembershipIssuer.origin)\"}".utf8)),
             (200, Data("{\"c_nonce\":\"n1\"}".utf8)),
             (200, credBody),

@@ -217,6 +217,35 @@ Deployment name for a specific BGOW microservice.
 {{- end -}}
 {{- end -}}
 
+{{- define "bg-open-wallet.persistentPathEnvNames" -}}
+{{- $map := dict
+  "witness-service" (list "BGOW_WITNESS_ARCHIVE_ROOT")
+  "transparency-service" (list "BGOW_TRANSPARENCY_ROOT")
+  "rp-registry" (list "BGOW_RPREG_ACCESS_ARTIFACTS_PATH" "BGOW_RPREG_REGISTRY_STATE_PATH" "BGOW_RPREG_AUDIT_STATE_PATH")
+-}}
+{{- toJson (dict "names" (get $map . | default list)) -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.validatePersistentPath" -}}
+{{- if not (and (kindIs "string" .mountPath) (hasPrefix "/" .mountPath)) -}}
+{{- fail (printf "Service %s persistence.mountPath (%v) must be an absolute path" .serviceName .mountPath) -}}
+{{- end -}}
+{{- $normMount := clean .mountPath -}}
+{{- if or (eq $normMount "/") (eq $normMount "/tmp") (hasPrefix "/tmp/" $normMount) -}}
+{{- fail (printf "Service %s persistence.mountPath (%q) must not be root or under /tmp" .serviceName .mountPath) -}}
+{{- end -}}
+{{- if not (and (kindIs "string" .value) (hasPrefix "/" .value)) -}}
+{{- fail (printf "Service %s persistent path env %s (%v) must be an absolute path inside persistence.mountPath %q" .serviceName .envName .value $normMount) -}}
+{{- end -}}
+{{- $normPath := clean .value -}}
+{{- if or (eq $normPath "/tmp") (hasPrefix "/tmp/" $normPath) -}}
+{{- fail (printf "Service %s persistent path env %s (%q) must not point to /tmp" .serviceName .envName .value) -}}
+{{- end -}}
+{{- if not (or (eq $normPath $normMount) (hasPrefix (printf "%s/" $normMount) $normPath)) -}}
+{{- fail (printf "Service %s persistent path env %s (%q -> %q) must be contained within persistence.mountPath %q" .serviceName .envName .value $normPath $normMount) -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Per-service runtime environment Secret (deployment-specific and secret variables listed in
 services.<name>.requiredEnv), provisioned out-of-band and injected with envFrom.
@@ -292,7 +321,7 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $context := dict "root" $root "serviceName" $name -}}
 {{- $service := include "bg-open-wallet.serviceName" $context -}}
 {{- $names := list $service (printf "%s-%s" $root.Release.Name $name) -}}
-{{- if $target.statefulSet -}}
+{{- if and (kindIs "bool" $target.statefulSet) $target.statefulSet -}}
 {{- $statefulSet := include "bg-open-wallet.statefulSetName" $context -}}
 {{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $context -}}
 {{- $legacy := printf "%s-%s" $root.Release.Name $name -}}
@@ -489,6 +518,9 @@ true
 {{- $metricsAllowedPorts = append $metricsAllowedPorts $allowedStr -}}
 {{- end -}}
 {{- range $name, $svc := .Values.services -}}
+{{- if and (hasKey $svc "statefulSet") (not (kindIs "bool" $svc.statefulSet)) -}}
+{{- fail (printf "Service %s statefulSet must be a boolean (got %v)" $name $svc.statefulSet) -}}
+{{- end -}}
 {{- $proxyEnv := $svc.trustedProxyCidrsEnv | default "" -}}
 {{- $proxyExempt := trim (toString ($svc.trustedProxyCidrsExemptReason | default "")) -}}
 {{- if and $svc.ingress $svc.ingress.exposed -}}
@@ -566,10 +598,11 @@ true
 {{- if and $prod (not $svc.productionReady) -}}
 {{- fail (printf "Service %s is not production-ready and must stay disabled in production: %s" $name ($svc.pendingReason | default "no reason recorded")) -}}
 {{- end -}}
-{{- if and $prod (has $name (list "witness-service" "transparency-service")) (not $svc.statefulSet) -}}
+{{- $isStatefulSet := and (kindIs "bool" $svc.statefulSet) $svc.statefulSet -}}
+{{- if and $prod (has $name (list "witness-service" "transparency-service" "rp-registry")) (not $isStatefulSet) -}}
 {{- fail (printf "Service %s is a stateful archive service and requires statefulSet: true in production" $name) -}}
 {{- end -}}
-{{- if $svc.statefulSet -}}
+{{- if $isStatefulSet -}}
 {{- if ne (int $svc.replicaCount) 1 -}}
 {{- fail (printf "Service %s is a single-writer StatefulSet and must run exactly 1 replica (got %v)" $name $svc.replicaCount) -}}
 {{- end -}}
@@ -578,6 +611,33 @@ true
 {{- end -}}
 {{- if not (and $svc.persistence $svc.persistence.mountPath $svc.persistence.size) -}}
 {{- fail (printf "Service %s is a StatefulSet and must declare persistence.mountPath and persistence.size" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $prod (has $name (list "witness-service" "transparency-service" "rp-registry")) -}}
+{{- $persistentEnvs := (include "bg-open-wallet.persistentPathEnvNames" $name | fromJson).names | default list -}}
+{{- $persistentSeen := dict -}}
+{{- $mountPath := ($svc.persistence | default dict).mountPath -}}
+{{- range $envName, $envVal := ($svc.env | default dict) -}}
+{{- if has $envName $persistentEnvs -}}
+{{- $resolved := tpl (toString $envVal) $ -}}
+{{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $name "envName" $envName "value" $resolved "mountPath" $mountPath) -}}
+{{- $_ := set $persistentSeen $envName true -}}
+{{- end -}}
+{{- end -}}
+{{- range $entry := ($svc.extraEnv | default list) -}}
+{{- if has $entry.name $persistentEnvs -}}
+{{- if hasKey $entry "value" -}}
+{{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $name "envName" $entry.name "value" $entry.value "mountPath" $mountPath) -}}
+{{- $_ := set $persistentSeen $entry.name true -}}
+{{- else -}}
+{{- fail (printf "Service %s persistent path env %s must specify a literal value inside persistence.mountPath %v" $name $entry.name $mountPath) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $reqPathEnv := $persistentEnvs -}}
+{{- if not (hasKey $persistentSeen $reqPathEnv) -}}
+{{- fail (printf "Service %s must set persistent path env %s inside persistence.mountPath %v" $name $reqPathEnv $mountPath) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

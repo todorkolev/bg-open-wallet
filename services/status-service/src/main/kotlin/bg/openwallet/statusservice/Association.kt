@@ -125,6 +125,9 @@ fun interface UpstreamStatusReader {
     /** No device handle or callback exists in this interface, removing phone-home as a possible cascade dependency. */
     fun status(reference: StatusReference): UpstreamState
 
+    /** Reads status bound strictly to the expected upstream status-list namespace (WIA vs KA). */
+    fun status(expectedType: StatusListType, reference: StatusReference): UpstreamState = status(reference)
+
     /** A view for exactly one sweep; remote readers fetch each status list at most once through it. */
     fun sweep(): UpstreamStatusReader = this
 }
@@ -161,12 +164,19 @@ class LifecycleCascadeService(
             if (!operationSeal.isOpen()) break
             // Unvisited associations keep their position and lead the next sweep.
             if (nanoTime() - started >= sweepBudget.toNanos()) break
-            if (at > due.deadline && firstFailure == null) {
+            val deadlineMissed = at > due.deadline
+            if (deadlineMissed && firstFailure == null) {
                 firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
             }
             val association = due.association
-            val wia = runCatching { sweep.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
-            val ka = runCatching { sweep.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            if (deadlineMissed) {
+                // Contract: missing the 24h upstream lifecycle check deadline always invalidates all
+                // unexpired associated PoA indices fail-closed, even if upstream later reports VALID.
+                results += repository.cascade(association, at)
+                continue
+            }
+            val wia = runCatching { sweep.status(StatusListType.WIA_CLIENT_STATUS, association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            val ka = runCatching { sweep.status(StatusListType.KA_KEY_STORAGE_STATUS, association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
             if (!operationSeal.isOpen()) break
             when {
                 wia == UpstreamState.VALID && ka == UpstreamState.VALID ->

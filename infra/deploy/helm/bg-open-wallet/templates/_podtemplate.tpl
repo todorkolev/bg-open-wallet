@@ -15,6 +15,9 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- $cloudhsm := eq $g.hsm.provider "cloudhsm" -}}
 {{- $tlsEnabled := and $svc.tls $svc.tls.enabled -}}
 {{- $persistence := $svc.persistence | default dict -}}
+{{- if and (hasKey $svc "statefulSet") (not (kindIs "bool" $svc.statefulSet)) -}}
+{{- fail (printf "Service %s statefulSet must be a boolean (got %v)" $serviceName $svc.statefulSet) -}}
+{{- end -}}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
 metadata:
   labels:
@@ -246,7 +249,7 @@ spec:
         medium: Memory
         sizeLimit: 64Mi
     {{- if not $svc.statefulSet }}
-    {{- if and (eq (include "bg-open-wallet.environment" $g.environment) "production") (has $serviceName (list "witness-service" "transparency-service")) }}
+    {{- if and (eq (include "bg-open-wallet.environment" $g.environment) "production") (has $serviceName (list "witness-service" "transparency-service" "rp-registry")) }}
     {{- fail (printf "Service %s cannot mount an ephemeral emptyDir work volume in production; set statefulSet: true" $serviceName) }}
     {{- end }}
     - name: work
@@ -428,6 +431,10 @@ spec:
           value: {{ join "," $proxyCidrs | quote }}
           {{- end }}
         {{- end }}
+        {{- $prod := eq (include "bg-open-wallet.environment" $g.environment) "production" }}
+        {{- $persistentEnvs := (include "bg-open-wallet.persistentPathEnvNames" $serviceName | fromJson).names | default list }}
+        {{- $persistentSeen := dict }}
+        {{- $mountPath := ($svc.persistence | default dict).mountPath }}
         {{- $listenerEnv := include "bg-open-wallet.listenerEnvName" $serviceName }}
         {{- $listenerSeen := false }}
         {{- range $name, $value := ($svc.env | default dict) }}
@@ -435,6 +442,10 @@ spec:
         {{- if and $listenerEnv (eq $name $listenerEnv) }}
         {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" $name "value" $resolved "port" $svc.port) }}
         {{- $listenerSeen = true }}
+        {{- end }}
+        {{- if and $prod (has $name $persistentEnvs) }}
+        {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $serviceName "envName" $name "value" $resolved "mountPath" $mountPath) }}
+        {{- $_ := set $persistentSeen $name true }}
         {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" $resolved) }}
         - name: {{ $name | quote }}
@@ -450,14 +461,27 @@ spec:
         {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" .name "value" .value "port" $svc.port) }}
         {{- $listenerSeen = true }}
         {{- end }}
+        {{- if and $prod (has .name $persistentEnvs) }}
+        {{- include "bg-open-wallet.validatePersistentPath" (dict "serviceName" $serviceName "envName" .name "value" .value "mountPath" $mountPath) }}
+        {{- $_ := set $persistentSeen .name true }}
+        {{- end }}
         {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" .value) }}
         {{- else if and $listenerEnv (eq .name $listenerEnv) }}
         {{- fail (printf "Service %s listener env %s must specify a literal value matching port %v" $serviceName .name $svc.port) }}
+        {{- else if and $prod (has .name $persistentEnvs) }}
+        {{- fail (printf "Service %s persistent path env %s must specify a literal value inside persistence.mountPath %v" $serviceName .name $mountPath) }}
         {{- end }}
         {{- end }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         {{- if and $listenerEnv (not $listenerSeen) }}
         {{- fail (printf "Service %s must set listener env %s to match configured port %v" $serviceName $listenerEnv $svc.port) }}
+        {{- end }}
+        {{- if $prod }}
+        {{- range $reqPathEnv := $persistentEnvs }}
+        {{- if not (hasKey $persistentSeen $reqPathEnv) }}
+        {{- fail (printf "Service %s must set persistent path env %s inside persistence.mountPath %v" $serviceName $reqPathEnv $mountPath) }}
+        {{- end }}
+        {{- end }}
         {{- end }}
 {{- end -}}

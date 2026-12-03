@@ -67,6 +67,12 @@ private class CanonicalEndpointHeaderFilter : WebFilter {
         }).build())
 }
 
+internal class PoaRefreshOAuthError(
+    val status: Int,
+    val error: String,
+    val wwwAuthenticate: String? = null,
+) : RuntimeException("$status:$error")
+
 internal class HttpContractHarness(
     private val service: PidIssuanceService,
     nonceTrustedProxy: String = "",
@@ -476,16 +482,36 @@ internal class HttpContractHarness(
         return response
     }
     private fun failure(response: HttpResponse<ByteArray>): Nothing {
-        failure(response.statusCode(), response.body())
+        failure(
+            response.statusCode(),
+            response.body(),
+            wwwAuthenticate = response.headers().firstValue("WWW-Authenticate").orElse(null),
+            pragma = response.headers().firstValue("Pragma").orElse(null),
+        )
     }
-    private fun failure(status: Int, body: ByteArray): Nothing {
+    private fun failure(status: Int, body: ByteArray, wwwAuthenticate: String? = null, pragma: String? = null): Nothing {
         if (status >= 500) throw IllegalStateException("HTTP $status PID provider infrastructure failure")
+        val paddedRefresh = body.size == BaselineOracle.poaRefreshResponseBytes &&
+            body.copyOfRange(0, 8).contentEquals("BGOWPAD1".toByteArray(StandardCharsets.US_ASCII))
         val decoded = if (body.size in setOf(BaselineOracle.poaRefreshResponseBytes, BaselineOracle.poaGrantResponseBytes) &&
             body.copyOfRange(0, 8).contentEquals("BGOWPAD1".toByteArray(StandardCharsets.US_ASCII))) {
             oracleUnpad(body)
         } else body
         val error = runCatching { JSON.readTree(decoded) }.getOrElse {
             throw IllegalStateException("HTTP $status PID provider unattributed non-JSON failure", it)
+        }
+        if (paddedRefresh) {
+            if (status !in setOf(400, 401) || pragma != "no-cache" ||
+                !error.isObject || error.propertyNames().toSet() != setOf("error") ||
+                error["error"] == null || !error["error"].isString
+            ) {
+                throw IllegalStateException("HTTP $status PID refresh non-RFC6749 failure (pragma=$pragma): ${String(decoded, StandardCharsets.UTF_8)}")
+            }
+            val code = error["error"].asString()
+            check(code in setOf("invalid_request", "invalid_client", "invalid_grant", "invalid_token")) {
+                "PID refresh returned non-RFC6749 error code: $code"
+            }
+            throw PoaRefreshOAuthError(status, code, wwwAuthenticate)
         }
         if (status !in setOf(400, 401, 409, 410, 429) || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
             error["error"] == null || !error["error"].isString) {

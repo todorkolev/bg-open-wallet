@@ -40,6 +40,20 @@ object MdocIssuerSignedVerifier {
     const val MDL_DOC_TYPE = "org.iso.18013.5.1.mDL"
     const val DS_EKU_OID = "1.0.18013.5.1.2"
     private const val MAX_ISSUER_SIGNED_BYTES = 256 * 1024
+    private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+    )
+    private val SUPPORTED_LEAF_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.37", // ExtendedKeyUsage
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+        "2.5.29.17", // SubjectAlternativeName
+    )
 
     fun verify(
         issuerSigned: ByteArray,
@@ -144,7 +158,10 @@ object MdocIssuerSignedVerifier {
         require(leaf.basicConstraints < 0) { "Document Signer must not be a CA" }
         require(leaf.keyUsage?.getOrNull(0) == true) { "Document Signer lacks digitalSignature" }
         require(leaf.extendedKeyUsage?.contains(DS_EKU_OID) == true) { "Document Signer lacks the mdoc DS EKU" }
-        require(!leaf.hasUnsupportedCriticalExtension()) { "Document Signer has an unsupported critical extension" }
+        require(
+            !leaf.hasUnsupportedCriticalExtension() &&
+                leaf.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_LEAF_CRITICAL_EXTENSIONS },
+        ) { "Document Signer has an unsupported critical extension" }
         val anchored = trustedRoots.any { root ->
             runCatching {
                 root.checkValidity(at)
@@ -153,6 +170,10 @@ object MdocIssuerSignedVerifier {
                 for (i in 0 until path.lastIndex) {
                     val issuer = path[i + 1]
                     issuer.checkValidity(at)
+                    require(
+                        !issuer.hasUnsupportedCriticalExtension() &&
+                            issuer.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_CA_CRITICAL_EXTENSIONS },
+                    ) { "Intermediate CA has an unsupported critical extension" }
                     require(issuer.basicConstraints >= i && issuer.keyUsage?.getOrNull(5) == true)
                     require(path[i].issuerX500Principal == issuer.subjectX500Principal)
                     path[i].verify(issuer.publicKey)

@@ -965,12 +965,48 @@ private fun mutationLoadBearing() {
             ios,
         )
     }
+    expectRedWith("AC4_ANDROID_FUN_INTERFACE_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nfun interface QesSigner { fun sign(): String }\n"
+            },
+            ios,
+        )
+    }
+    expectRedWith("AC4_ANDROID_DATA_OBJECT_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\ndata object QesSigner\n"
+            },
+            ios,
+        )
+    }
     expectRed("AC4_IOS_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android,
             ios.toMutableMap().also { sources ->
                 val path = "Sources/IOSWalletCore/Domain.swift"
                 sources[path] = sources.getValue(path) + "\npublic func qualifiedSigningIntent() {}\n"
+            },
+        )
+    }
+    expectRedWith("AC4_IOS_ACTOR_QES_SIGNER_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android,
+            ios.toMutableMap().also { sources ->
+                val path = "Sources/IOSWalletCore/Domain.swift"
+                sources[path] = sources.getValue(path) + "\npublic actor QesSigner {}\n"
+            },
+        )
+    }
+    expectRedWith("AC4_IOS_TYPEALIAS_QES_SIGNER_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android,
+            ios.toMutableMap().also { sources ->
+                val path = "Sources/IOSWalletCore/Domain.swift"
+                sources[path] = sources.getValue(path) + "\npublic typealias QesSigner = String\n"
             },
         )
     }

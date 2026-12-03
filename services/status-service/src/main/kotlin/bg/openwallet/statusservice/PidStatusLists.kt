@@ -61,4 +61,20 @@ class PidStatusListReader(private val database: DatabaseClient) {
         }
         PidStatusLists.restore(uri, type, decoys, assigned)
     }.one().block()
+
+    /** Lists all PID status-list URIs (including rolled-over list-2, list-3, ...) present for [runId] and [type]. */
+    fun listUris(runId: String, type: StatusListType): List<String> {
+        val (configuration, format) = when (type) {
+            StatusListType.PID_MDOC -> "MDOC" to "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "SD_JWT" to "pid-sd-jwt"
+            else -> throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
+        val prefix = "https://status.bg-open-wallet.test/$format/v1/$runId/list-"
+        return database.sql(
+            "SELECT list_id FROM pid_status_publication_input WHERE configuration=:configuration ORDER BY list_id",
+        ).bind("configuration", configuration)
+            .map { row, _ -> checkNotNull(row.get("list_id", String::class.java)) }
+            .all().collectList().block().orEmpty()
+            .filter { it.startsWith(prefix) && PidStatusLists.isPidListUri(it) }
+    }
 }

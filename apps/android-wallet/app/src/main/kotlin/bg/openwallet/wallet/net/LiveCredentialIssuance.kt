@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.MdocIssuerSignedVerifier
 import bg.openwallet.wallet.AndroidHardwareKeyBackend
+import bg.openwallet.wallet.PidBatchMetadata
 import bg.openwallet.wallet.PlatformSigningPrompt
 import bg.openwallet.wallet.SingleUsePidInstance
 import bg.openwallet.wallet.generateHardwareKey
@@ -418,21 +419,45 @@ internal object HolderSdJwtVerifier {
         return Verified(notBefore, expiry, claims, statusList?.get("idx") as? Long, statusList?.get("uri") as? String)
     }
 
+    private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+    )
+    private val SUPPORTED_LEAF_CRITICAL_EXTENSIONS = setOf(
+        "2.5.29.19", // BasicConstraints
+        "2.5.29.15", // KeyUsage
+        "2.5.29.17", // SubjectAlternativeName
+        "2.5.29.14", // SubjectKeyIdentifier
+        "2.5.29.35", // AuthorityKeyIdentifier
+    )
+
     private fun chainsToRoot(chain: List<X509Certificate>, roots: List<X509Certificate>, now: Instant): Boolean = runCatching {
         val at = Date.from(now)
         val leaf = chain.first()
         leaf.checkValidity(at)
-        require(leaf.basicConstraints < 0 && leaf.keyUsage?.getOrNull(0) == true && !leaf.hasUnsupportedCriticalExtension())
+        require(
+            leaf.basicConstraints < 0 &&
+                leaf.keyUsage?.getOrNull(0) == true &&
+                !leaf.hasUnsupportedCriticalExtension() &&
+                leaf.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_LEAF_CRITICAL_EXTENSIONS },
+        )
         roots.any { root ->
             runCatching {
                 root.checkValidity(at)
                 require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
                 val path = if (chain.size >= 2 && chain.last().encoded.contentEquals(root.encoded)) chain.dropLast(1) else chain
                 for (i in 0 until path.lastIndex) {
-                    path[i + 1].checkValidity(at)
-                    require(path[i + 1].basicConstraints >= i && path[i + 1].keyUsage?.getOrNull(5) == true)
-                    require(path[i].issuerX500Principal == path[i + 1].subjectX500Principal)
-                    path[i].verify(path[i + 1].publicKey)
+                    val issuer = path[i + 1]
+                    issuer.checkValidity(at)
+                    require(
+                        !issuer.hasUnsupportedCriticalExtension() &&
+                            issuer.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_CA_CRITICAL_EXTENSIONS },
+                    )
+                    require(issuer.basicConstraints >= i && issuer.keyUsage?.getOrNull(5) == true)
+                    require(path[i].issuerX500Principal == issuer.subjectX500Principal)
+                    path[i].verify(issuer.publicKey)
                 }
                 require(path.last().issuerX500Principal == root.subjectX500Principal)
                 path.last().verify(root.publicKey)
@@ -490,6 +515,8 @@ internal class EncryptedLiveCredentialVault(
     private val pidValidUntil: () -> Instant? = { null },
     private val pidIssuerFallback: () -> String = { "" },
     private val clock: Clock = Clock.systemUTC(),
+    private val pidLastMetadata: () -> PidBatchMetadata? = { null },
+    private val admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null,
 ) : LiveIssuedCredentialVault {
     private val lock = Mutex()
     private var lastAdmittedPid: PidSummary? = null
@@ -500,7 +527,7 @@ internal class EncryptedLiveCredentialVault(
 
     override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int = lock.withLock {
         val admitted = try {
-            admitPid(instances)
+            admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
         } catch (_: IllegalArgumentException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         } catch (_: java.security.GeneralSecurityException) {
@@ -545,14 +572,15 @@ internal class EncryptedLiveCredentialVault(
         val now = clock.instant()
         val remaining = pidRemaining(now)
         val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
+        val poolMeta = pidLastMetadata()
         buildList {
-            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null || lastAdmittedPid != null) {
+            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null || lastAdmittedPid != null || poolMeta != null) {
                 val fallback = lastAdmittedPid
-                val validUntil = poolExpiry ?: fallback?.validUntil ?: now.epochSecond
+                val validUntil = poolExpiry ?: fallback?.validUntil ?: poolMeta?.expiresAtEpochSeconds ?: now.epochSecond
                 PidSummary(
-                    issuer = fallback?.issuer ?: pidIssuerFallback(),
-                    batchCount = maxOf(fallback?.batchCount ?: remaining, remaining),
-                    issuedAt = fallback?.issuedAt ?: minOf(now.epochSecond, validUntil),
+                    issuer = fallback?.issuer ?: poolMeta?.issuer ?: pidIssuerFallback(),
+                    batchCount = maxOf(fallback?.batchCount ?: poolMeta?.batchCount ?: remaining, remaining),
+                    issuedAt = fallback?.issuedAt ?: poolMeta?.issuedAtEpochSeconds ?: minOf(now.epochSecond, validUntil),
                     validUntil = validUntil,
                 )
             } else {
@@ -778,8 +806,10 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
 /** Session-owned hooks the gateway factory uses to build the live credential vault. */
 internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
+    @Volatile var admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null
     @Volatile var pidRemaining: (Instant) -> Int = { 0 }
     @Volatile var pidValidUntil: () -> Instant? = { null }
+    @Volatile var pidLastMetadata: () -> PidBatchMetadata? = { null }
     @Volatile var pidIssuerRoots: () -> List<X509Certificate> = { emptyList() }
     @Volatile var eaaIssuerRoots: () -> List<X509Certificate> = { emptyList() }
 
@@ -792,6 +822,10 @@ internal class LiveCredentialHooks {
             { eaaIssuerRoots() },
             { pidValidUntil() },
             { defaultPidIssuer },
+            pidLastMetadata = { pidLastMetadata() },
+            admitPidWithIssuer = { instances, issuer ->
+                admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
+            },
         )
 
     companion object {

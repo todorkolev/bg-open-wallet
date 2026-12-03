@@ -647,6 +647,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
     struct Step: Sendable {
         let service: LiveWalletService
         let path: String
+        var query: String? = nil
         let method: String
         let status: Int
         let body: Data
@@ -656,9 +657,11 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
 
     private var steps: [Step]
     private(set) var deferredPolls = 0
+    private(set) var seenURLs: [String] = []
     init(_ steps: [Step]) { self.steps = steps }
 
     func exchange(_ request: URLRequest, limit: Int) throws -> WalletHTTPResponse {
+        if let absolute = request.url?.absoluteString { seenURLs.append(absolute) }
         if request.url?.path == "/deferred_credential" { deferredPolls += 1 }
         let step = try #require(steps.first)
         steps.removeFirst()
@@ -666,6 +669,9 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         #expect(request.url?.host == step.service.authority(in: .synthetic))
         #expect(request.url?.port == nil)
         #expect(request.url?.path == step.path)
+        if let expectedQuery = step.query {
+            #expect(request.url?.query == expectedQuery)
+        }
         #expect(request.httpMethod == step.method)
         #expect(step.body.count <= limit)
         if ["/credential", "/deferred_credential"].contains(step.path) {
@@ -796,30 +802,78 @@ private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String =
     return String(decoding: jwt, as: UTF8.self) + "~" + disclosure + "~"
 }
 
-private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
-                                 body: String, nonce: String = "synthetic-nonce",
-                                 offeredIssuer: String = DemoMembershipIssuer.origin) -> [ScriptedLiveTransport.Step] {
-    [catalogueStep,
-     .init(service: .membership, path: "/credential-offer", method: "POST", status: 200,
-           body: Data("{\"credential_issuer\":\"\(offeredIssuer)\"}".utf8)),
-     .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"\(nonce)\"}".utf8)),
-     .init(service: .membership, path: "/credential", method: "POST", status: status, body: Data(body.utf8))]
+private func liveMembershipMetadataStep(issuer: String = DemoMembershipIssuer.origin,
+                                        endpointAuthority: String = DemoMembershipIssuer.origin,
+                                        query: String = "") -> ScriptedLiveTransport.Step {
+    let body = """
+    {"credential_issuer":"\(issuer)","nonce_endpoint":"\(endpointAuthority)/nonce\(query)","credential_endpoint":"\(endpointAuthority)/credential\(query)","deferred_credential_endpoint":"\(endpointAuthority)/deferred_credential\(query)"}
+    """
+    return .init(service: .membership, path: "/.well-known/openid-credential-issuer", method: "GET", status: 200,
+                 body: Data(body.utf8))
 }
 
-@Test func liveMembershipNormalizesExplicitHTTPSDefaultPortBeforeAuthorization() async throws {
+private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
+                                 body: String, nonce: String = "synthetic-nonce",
+                                 offeredIssuer: String = DemoMembershipIssuer.origin,
+                                 endpointAuthority: String = DemoMembershipIssuer.origin,
+                                 query: String = "") -> [ScriptedLiveTransport.Step] {
+    let expectedQuery = query.hasPrefix("?") ? String(query.dropFirst()) : (query.isEmpty ? nil : query)
+    return [catalogueStep,
+            liveMembershipMetadataStep(endpointAuthority: endpointAuthority, query: query),
+            .init(service: .membership, path: "/credential-offer", method: "POST", status: 200,
+                  body: Data("{\"credential_issuer\":\"\(offeredIssuer)\"}".utf8)),
+            .init(service: .membership, path: "/nonce", query: expectedQuery, method: "POST", status: 200,
+                  body: Data("{\"c_nonce\":\"\(nonce)\"}".utf8)),
+            .init(service: .membership, path: "/credential", query: expectedQuery, method: "POST", status: status,
+                  body: Data(body.utf8))]
+}
+
+@Test func liveMembershipRejectsNonExactCredentialIssuerWithExplicitDefaultPort() async throws {
     let key = try WalletECDSA.generate()
     let issuer = try DemoMembershipIssuer()
     let catalogueStep = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
-    let transport = ScriptedLiveTransport(liveMembershipStart(
+    let steps = liveMembershipStart(
         catalogueStep, status: 202, body: #"{"transaction_id":"transaction-reference","interval":5}"#,
-        offeredIssuer: DemoMembershipIssuer.origin + ":443"))
+        offeredIssuer: DemoMembershipIssuer.origin + ":443")
+    let transport = ScriptedLiveTransport(Array(steps.prefix(3)))
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
     let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                         membership: authorizer, storage: MemoryWalletStorage(), clock: { now })
+    await #expect(throws: LiveWalletError.unexpectedResponse) {
+        try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    }
+    #expect(await authorizer.authorizationAttempts == 0)
+    #expect(await transport.isEmpty)
+}
+
+@Test func liveMembershipUsesAdvertisedEndpointURLsWithQueryWhileDpopHtuOmitsQuery() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let catalogueStep = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let endpointAuthority = DemoMembershipIssuer.origin + ":443"
+    let query = "?tenant=bg"
+    let startSteps = liveMembershipStart(
+        catalogueStep, status: 202, body: #"{"transaction_id":"transaction-reference","interval":5}"#,
+        endpointAuthority: endpointAuthority, query: query)
+    let pollSteps = [catalogueStep] + livePoll(
+        status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}",
+        endpointAuthority: endpointAuthority, query: query)
+    let transport = ScriptedLiveTransport(startSteps + pollSteps)
+    let clock = AuditClock()
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
+                                        membership: authorizer, storage: MemoryWalletStorage(), clock: clock.read)
     let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     #expect(pending.pending && pending.reference == "transaction-reference")
-    #expect(await authorizer.authorizationAttempts == 1)
+    clock.set(now.addingTimeInterval(5))
+    let finished = try await gateway.finishMembership(reference: pending.reference)
+    #expect(!finished.pending && finished.count == 1)
     #expect(await transport.isEmpty)
+    let urls = await transport.seenURLs
+    #expect(urls.contains("\(DemoMembershipIssuer.origin)/nonce?tenant=bg"))
+    #expect(urls.contains("\(DemoMembershipIssuer.origin)/credential?tenant=bg"))
+    #expect(urls.contains("\(DemoMembershipIssuer.origin)/deferred_credential?tenant=bg"))
 }
 
 private func liveDeferredStart(_ catalogueStep: ScriptedLiveTransport.Step, reference: String = "transaction-reference",
@@ -827,9 +881,15 @@ private func liveDeferredStart(_ catalogueStep: ScriptedLiveTransport.Step, refe
     liveMembershipStart(catalogueStep, status: 202, body: "{\"transaction_id\":\"\(reference)\",\"interval\":\(interval)}")
 }
 
-private func livePoll(status: Int, body: String, beforeResponse: (@Sendable () -> Void)? = nil) -> ScriptedLiveTransport.Step {
-    .init(service: .membership, path: "/deferred_credential", method: "POST", status: status,
-          body: Data(body.utf8), beforeResponse: beforeResponse)
+private func livePoll(status: Int, body: String, endpointAuthority: String = DemoMembershipIssuer.origin,
+                      query: String = "", failure: URLError.Code? = nil,
+                      beforeResponse: (@Sendable () -> Void)? = nil) -> [ScriptedLiveTransport.Step] {
+    let expectedQuery = query.hasPrefix("?") ? String(query.dropFirst()) : (query.isEmpty ? nil : query)
+    return [
+        liveMembershipMetadataStep(endpointAuthority: endpointAuthority, query: query),
+        .init(service: .membership, path: "/deferred_credential", query: expectedQuery, method: "POST", status: status,
+              body: Data(body.utf8), failure: failure, beforeResponse: beforeResponse),
+    ]
 }
 
 @Test func liveMembershipRejectsOversizedNonceBeforeAuthorization() async throws {
@@ -862,16 +922,13 @@ private func livePoll(status: Int, body: String, beforeResponse: (@Sendable () -
         .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
               body: Data("verified-request".utf8)),
         catalogueStep,
-        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 202,
-              body: Data("{\"transaction_id\":\"transaction-reference\",\"interval\":7}".utf8)),
+    ] + livePoll(status: 202, body: "{\"transaction_id\":\"transaction-reference\",\"interval\":7}") + [
         catalogueStep,
-        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 400,
-              body: Data("{\"error\":\"issuance_pending\"}".utf8)),
+    ] + livePoll(status: 400, body: "{\"error\":\"issuance_pending\"}") + [
         catalogueStep,
-        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 0,
-              body: Data(), failure: .networkConnectionLost),
+    ] + livePoll(status: 0, body: "", failure: .networkConnectionLost) + [
         catalogueStep,
-        livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"),
+    ] + livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") + [
         catalogueStep,
     ])
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
@@ -948,9 +1005,9 @@ func liveDeferredAuthorizationExpiresAndAllowsFreshIssuance(inFlightAtExpiry: Bo
     let keys = [issuer.keyID: issuer.key.publicKey]
     let authorizer = ScriptedMembership(keys: keys, expiresIn: 12)
     let expired = "{\"error\":\"invalid_token\"}"
-    var steps = liveDeferredStart(snapshot) + [snapshot, livePoll(status: 401, body: expired)]
+    var steps = liveDeferredStart(snapshot) + [snapshot] + livePoll(status: 401, body: expired)
     if inFlightAtExpiry {
-        steps += [snapshot, livePoll(status: 401, body: expired) { clock.set(now.addingTimeInterval(12)) }]
+        steps += [snapshot] + livePoll(status: 401, body: expired) { clock.set(now.addingTimeInterval(12)) }
     }
     let transport = ScriptedLiveTransport(steps)
     let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
@@ -993,7 +1050,8 @@ func liveMembershipRetryRefusesChangedCatalogueAuthority(withdrawn: Bool) async 
     let snapshot = try liveCatalogueStep(original)
     let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
     let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [
-        snapshot, livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"),
+        snapshot,
+    ] + livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") + [
         try liveCatalogueStep(successor),
     ])
     let clock = AuditClock()
@@ -1069,7 +1127,7 @@ func liveMembershipRetryRechecksPersistedMode(removedMode: MembershipMode) async
     let currentSnapshot = try liveCatalogueStep(successor)
     let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
     let body = "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"
-    var steps = liveDeferredStart(snapshot) + [snapshot, livePoll(status: 200, body: body), currentSnapshot]
+    var steps = liveDeferredStart(snapshot) + [snapshot] + livePoll(status: 200, body: body) + [currentSnapshot]
     if removedMode == .deferred {
         steps += [currentSnapshot] + liveMembershipStart(currentSnapshot, status: 200, body: body)
     }
@@ -1142,8 +1200,8 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     #expect(await startTransport.isEmpty)
     if legacyMode { try saveLegacyMembershipState() }
 
-    let pollTransport = ScriptedLiveTransport([snapshot, livePoll(status: 200,
-        body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}")])
+    let pollTransport = ScriptedLiveTransport([snapshot] + livePoll(status: 200,
+        body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"))
     let failingAuthorizer = ScriptedMembership(keys: keys, failure: committedBeforeRelaunch ? .afterCommit : .beforeCommit,
                                               storage: installedStorage)
     let polling = LiveWalletHTTPGateway(transport: pollTransport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
@@ -1231,9 +1289,10 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     let clock = AuditClock()
     let storage = MemoryWalletStorage()
     let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [
-        snapshot, livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") {
-            storage.failSave(.liveMembership, true)
-        },
+        snapshot,
+    ] + livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") {
+        storage.failSave(.liveMembership, true)
+    } + [
         snapshot,
     ])
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
@@ -1345,7 +1404,7 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     let body = "{\"credentials\":[{\"credential\":\"\(jwt)~\(modified)~\"}]}"
     let clock = AuditClock()
     let storage = MemoryWalletStorage()
-    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [snapshot, livePoll(status: 200, body: body)])
+    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [snapshot] + livePoll(status: 200, body: body))
     let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
     let gateway = LiveWalletHTTPGateway(transport: transport, domains: .synthetic, catalogue: catalogue(key, issuer: issuer),
                                           membership: authorizer, storage: storage, clock: clock.read)
@@ -1367,7 +1426,7 @@ func liveMembershipClearsRejectedCredentialAndAllowsFreshIssuance(mode: Membersh
     let credential = try liveCredential(key: wrongIssuer ? issuer.key : WalletECDSA.generate(), keyID: issuer.keyID,
         issuer: wrongIssuer ? "https://pid.bg-open-wallet.test" : DemoMembershipIssuer.origin)
     let body = "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"
-    let steps = mode == .deferred ? liveDeferredStart(snapshot) + [snapshot, livePoll(status: 200, body: body)] :
+    let steps = mode == .deferred ? liveDeferredStart(snapshot) + [snapshot] + livePoll(status: 200, body: body) :
         liveMembershipStart(snapshot, status: 200, body: body)
     let clock = AuditClock()
     let storage = MemoryWalletStorage()

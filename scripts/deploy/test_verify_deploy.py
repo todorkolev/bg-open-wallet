@@ -582,24 +582,112 @@ import {{
         failures = run("toset(var.mixed)", "terraform_data.counted[each.key]", mixed_tuple_var)
         self.assertEqual(len(failures), 1, failures)
 
+    def test_heterogeneous_import_for_each_rejected_unconditionally(self):
+        def run(for_each, target, extra_decls=""):
+            return terraform_reference_failures({
+                ROOT / "main.tf": f'''
+{extra_decls}
+resource "aws_s3_bucket" "fixture" {{}}
+resource "terraform_data" "counted" {{ count = 2 }}
+import {{
+  for_each = {for_each}
+  to       = {target}
+  id       = "fixed-id"
+}}
+''',
+            }, ROOT)
+
+        for bad_set in ("toset([0, true])", 'toset(["a", { b = 1 }])', "toset([0, [1]])"):
+            for target in ("terraform_data.counted[0]", "aws_s3_bucket.fixture"):
+                with self.subTest(bad_set=bad_set, target=target):
+                    failures = run(bad_set, target)
+                    self.assertEqual(len(failures), 1, failures)
+                    self.assertIn("import.for_each", failures[0])
+
+        mixed_tuple_var = 'variable "mixed" {\n  type = tuple([number, bool])\n}\n'
+        for target in ("terraform_data.counted[0]", "aws_s3_bucket.fixture"):
+            with self.subTest(mixed=target):
+                failures = run("toset(var.mixed)", target, mixed_tuple_var)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("import.for_each", failures[0])
+
+    def test_list_literal_and_fractional_range_each_value_rejected_on_count(self):
+        def run(for_each, target):
+            return terraform_reference_failures({
+                ROOT / "main.tf": f'''
+resource "terraform_data" "counted" {{ count = 2 }}
+resource "aws_s3_bucket" "keyed" {{ for_each = {{ zero = true, "0" = true }} }}
+import {{
+  for_each = {for_each}
+  to       = {target}
+  id       = "fixed-id"
+}}
+''',
+            }, ROOT)
+
+        # List literal ["zero"]: each.key is numeric index (valid for count), each.value is string (invalid for count, valid for for_each).
+        self.assertEqual(run('["zero"]', "terraform_data.counted[each.key]"), [])
+        self.assertEqual(run('["zero"]', "aws_s3_bucket.keyed[each.value]"), [])
+        failures = run('["zero"]', "terraform_data.counted[each.value]")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires an integer index", failures[0])
+
+        # Numeric list literal [0]: each.value is integer (valid for count, invalid for for_each).
+        self.assertEqual(run("[0]", "terraform_data.counted[each.value]"), [])
+        failures = run("[0]", "aws_s3_bucket.keyed[each.value]")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("requires a string key", failures[0])
+
+        # Non-integer / boolean list elements cannot index count resources via each.value.
+        for bad_list in ("[0.5]", "[true]", '[0, "zero"]'):
+            with self.subTest(bad_list=bad_list):
+                failures = run(bad_list, "terraform_data.counted[each.value]")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("requires an integer index", failures[0])
+
+        # Fractional range(...) produces non-integer numbers and must be rejected for count indices.
+        for bad_range, target in (
+            ("toset(range(0.5, 1))", "terraform_data.counted[each.value]"),
+            ("toset(range(0.5, 1))", "terraform_data.counted[each.key]"),
+            ("toset(range(0, 2, 0.5))", "terraform_data.counted[each.value]"),
+            ("range(0.5, 1)", "terraform_data.counted[each.value]"),
+            ("toset(range(-1, 2))", "terraform_data.counted[each.value]"),
+        ):
+            with self.subTest(bad_range=bad_range, target=target):
+                failures = run(bad_range, target)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("requires an integer index", failures[0])
+
+        # Integer range(...) remains valid for count resources.
+        self.assertEqual(run("toset(range(2))", "terraform_data.counted[each.value]"), [])
+        self.assertEqual(run("toset(range(0, 2))", "terraform_data.counted[each.key]"), [])
+        self.assertEqual(run("range(2)", "terraform_data.counted[each.value]"), [])
+
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
-    def _witness_values(self, prefix="bgow", external_https=None, metrics_port=None, metrics_allowed_ports=None):
+    def _witness_values(
+        self, prefix="bgow", external_https=None, metrics_port=None, metrics_allowed_ports=None,
+        environment=None, mount_path="/var/lib/bgow/witness-service", stateful_set=True,
+    ):
+        global_cfg = {
+            "networkPolicy": {
+                "enabled": True,
+                "externalHttpsCidrs": external_https if external_https is not None else [],
+                "metricsAllowedPorts": metrics_allowed_ports if metrics_allowed_ports is not None else [9090],
+            },
+        }
+        if environment is not None:
+            global_cfg["environment"] = environment
         return {
             "fullnameOverride": prefix,
-            "global": {
-                "networkPolicy": {
-                    "enabled": True,
-                    "externalHttpsCidrs": external_https if external_https is not None else [],
-                    "metricsAllowedPorts": metrics_allowed_ports if metrics_allowed_ports is not None else [9090],
-                },
-            },
+            "global": global_cfg,
             "services": {
                 "witness-service": {
                     "enabled": True,
-                    "statefulSet": True,
+                    "statefulSet": stateful_set,
                     "port": 8080,
                     "metricsPort": metrics_port,
+                    "persistence": {"mountPath": mount_path, "size": "20Gi"},
                 },
             },
         }
@@ -608,6 +696,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         self, sts_name, headless_name, svc_name, *,
         init_args=None, egress_rules=None, listen_value="0.0.0.0:8080",
         metrics_port=None, annotations=None, vct_names=("data",), volume_mounts=None,
+        archive_root="/var/lib/bgow/witness-service/archive",
     ):
         svc_ports = [{"name": "http", "port": 8080, "targetPort": "http"}]
         ctr_ports = [{"name": "http", "containerPort": 8080}]
@@ -622,6 +711,9 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             {"name": "tmp", "mountPath": "/tmp"},
             {"name": "data", "mountPath": "/var/lib/bgow/witness-service"},
         ]
+        env_entries = [{"name": "BGOW_WITNESS_LISTEN", "value": listen_value}]
+        if archive_root is not None:
+            env_entries.append({"name": "BGOW_WITNESS_ARCHIVE_ROOT", "value": archive_root})
         return [
             {
                 "kind": "Service",
@@ -648,7 +740,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                             "containers": [{
                                 "name": "witness-service",
                                 "ports": ctr_ports,
-                                "env": [{"name": "BGOW_WITNESS_LISTEN", "value": listen_value}],
+                                "env": env_entries,
                                 "volumeMounts": mounts,
                                 "startupProbe": {"tcpSocket": {"port": "http"}},
                                 "readinessProbe": {"tcpSocket": {"port": "http"}},
@@ -1060,7 +1152,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
 
     def test_production_stateful_archive_services_require_statefulset_and_forbid_emptydir(self):
         production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
-        for svc in ("witness-service", "transparency-service"):
+        for svc in ("witness-service", "transparency-service", "rp-registry"):
             with self.subTest(service=svc):
                 mutated = deep_merge(production, {"services": {svc: {"statefulSet": False}}})
                 failures = render_guard_failures(mutated)
@@ -1322,6 +1414,317 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 variant[field] = value
                 failures = render_guard_failures(variant)
                 self.assertTrue(any(field in f and "RFC 1035 DNS label" in f for f in failures), failures)
+
+    def test_production_persistent_paths_must_stay_inside_pvc_mount(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        # Changing persistence.mountPath to /archive-disk without updating env paths fails pre-render for all 3 persistent services.
+        for svc in ("witness-service", "transparency-service", "rp-registry"):
+            with self.subTest(mount_drift=svc):
+                variant = deep_merge(production, {"services": {svc: {"persistence": {"mountPath": "/archive-disk"}}}})
+                failures = render_guard_failures(variant)
+                self.assertTrue(any("must be contained within persistence.mountPath" in f for f in failures), failures)
+
+        # Setting archive/registry env to /tmp/archive or escaping via .. fails pre-render.
+        for svc, env_name, bad_path, expected in (
+            ("witness-service", "BGOW_WITNESS_ARCHIVE_ROOT", "/tmp/archive", "must not point to /tmp"),
+            ("witness-service", "BGOW_WITNESS_ARCHIVE_ROOT", "/var/lib/bgow/witness-service/../tmp/archive", "must be contained within persistence.mountPath"),
+            ("transparency-service", "BGOW_TRANSPARENCY_ROOT", "/tmp/archive", "must not point to /tmp"),
+            ("rp-registry", "BGOW_RPREG_REGISTRY_STATE_PATH", "/tmp/registry-state.json", "must not point to /tmp"),
+            ("rp-registry", "BGOW_RPREG_AUDIT_STATE_PATH", "/var/lib/other/audit-state.json", "must be contained within persistence.mountPath"),
+        ):
+            with self.subTest(svc=svc, env_name=env_name, bad_path=bad_path):
+                variant = deep_merge(production, {"services": {svc: {"env": {env_name: bad_path}}}})
+                failures = render_guard_failures(variant)
+                self.assertTrue(any(expected in f for f in failures), failures)
+
+        # Consistently moving BOTH persistence.mountPath and env paths to /archive-disk passes pre-render.
+        consistent = deep_merge(production, {
+            "services": {
+                "witness-service": {
+                    "persistence": {"mountPath": "/archive-disk"},
+                    "env": {"BGOW_WITNESS_ARCHIVE_ROOT": "/archive-disk/archive"},
+                },
+            },
+        })
+        self.assertEqual(render_guard_failures(consistent), [])
+
+        # Rendered deployment checks catch persistence.mountPath=/archive-disk mismatch and /tmp/archive env.
+        drift_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            volume_mounts=[{"name": "tmp", "mountPath": "/tmp"}, {"name": "data", "mountPath": "/archive-disk"}],
+            archive_root="/var/lib/bgow/witness-service/archive",
+        )
+        drift_values = self._witness_values(environment="production", mount_path="/archive-disk")
+        failures = rendered_deployment_failures(drift_docs, drift_values)
+        self.assertTrue(any("must be contained within persistence.mountPath" in f for f in failures), failures)
+
+        tmp_docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+            archive_root="/tmp/archive",
+        )
+        tmp_values = self._witness_values(environment="production")
+        failures = rendered_deployment_failures(tmp_docs, tmp_values)
+        self.assertTrue(any("must not point to /tmp" in f for f in failures), failures)
+
+        # Rendered rp-registry Deployment (statefulSet=False) fails production checks.
+        rp_values = {
+            "fullnameOverride": "bgow",
+            "global": {"environment": "production", "networkPolicy": {"enabled": True, "externalHttpsCidrs": [], "metricsAllowedPorts": [9090]}},
+            "services": {
+                "rp-registry": {
+                    "enabled": True, "statefulSet": False, "port": 8080, "metricsPort": None,
+                    "persistence": {"mountPath": "/var/lib/bgow/rp-registry", "size": "50Gi"},
+                },
+            },
+        }
+        rp_docs = [
+            {
+                "kind": "Service",
+                "metadata": {"name": "bgow-rp-registry", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                "spec": {"ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
+            },
+            {
+                "kind": "Deployment",
+                "metadata": {"name": "bgow-rp-registry", "labels": {"app.kubernetes.io/component": "rp-registry"}},
+                "spec": {
+                    "template": {
+                        "metadata": {"annotations": {"prometheus.io/scrape": "false"}},
+                        "spec": {
+                            "containers": [{
+                                "name": "rp-registry",
+                                "ports": [{"name": "http", "containerPort": 8080}],
+                                "env": [
+                                    {"name": "SERVER_PORT", "value": "8080"},
+                                    {"name": "BGOW_RPREG_ACCESS_ARTIFACTS_PATH", "value": "/var/lib/bgow/rp-registry/access-artifacts.json"},
+                                    {"name": "BGOW_RPREG_REGISTRY_STATE_PATH", "value": "/var/lib/bgow/rp-registry/registry-state.json"},
+                                    {"name": "BGOW_RPREG_AUDIT_STATE_PATH", "value": "/var/lib/bgow/rp-registry/audit-state.json"},
+                                ],
+                                "volumeMounts": [
+                                    {"name": "tmp", "mountPath": "/tmp"},
+                                    {"name": "work", "mountPath": "/var/lib/bgow/rp-registry"},
+                                ],
+                                "startupProbe": {"httpGet": {"port": "http"}},
+                                "readinessProbe": {"httpGet": {"port": "http"}},
+                                "livenessProbe": {"httpGet": {"port": "http"}},
+                            }],
+                            "volumes": [
+                                {"name": "tmp", "emptyDir": {"medium": "Memory"}},
+                                {"name": "work", "emptyDir": {"sizeLimit": "1Gi"}},
+                            ],
+                        },
+                    },
+                },
+            },
+        ]
+        rp_failures = rendered_deployment_failures(rp_docs, rp_values)
+        self.assertTrue(any("statefulSet=true" in f for f in rp_failures), rp_failures)
+        self.assertTrue(any("Deployment" in f and "StatefulSet" in f for f in rp_failures), rp_failures)
+        self.assertTrue(any("emptyDir" in f for f in rp_failures), rp_failures)
+
+    def test_statefulset_must_be_strict_boolean(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        for bad_val in ("false", "true", 1):
+            with self.subTest(bad_val=bad_val):
+                variant = deep_merge(production, {"services": {"witness-service": {"statefulSet": bad_val}}})
+                failures = render_guard_failures(variant)
+                self.assertTrue(any("statefulSet must be a boolean" in f for f in failures), failures)
+
+        docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+        )
+        bad_rendered_values = self._witness_values(environment="production", stateful_set="false")
+        failures = rendered_deployment_failures(docs, bad_rendered_values)
+        self.assertTrue(any("statefulSet must be a boolean" in f for f in failures), failures)
+
+    def test_sidecar_emptydir_mount_does_not_fail_primary_pvc_archive(self):
+        docs = self._witness_docs(
+            "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
+        )
+        docs[2]["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "tmp", "emptyDir": {"medium": "Memory"}},
+            {"name": "sidecar-scratch", "emptyDir": {}},
+        ]
+        docs[2]["spec"]["template"]["spec"]["containers"].append({
+            "name": "metrics-sidecar",
+            "volumeMounts": [{"name": "sidecar-scratch", "mountPath": "/var/lib/bgow/witness-service"}],
+        })
+        prod_values = self._witness_values(environment="production")
+        self.assertEqual(rendered_deployment_failures(docs, prod_values), [])
+
+    def test_coredns_canary_policy_cannot_satisfy_required_rules_and_extra_ports_still_caught(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+
+        # Moving TCP 53 ingress to a rollout=canary policy leaves ordinary CoreDNS pods without TCP 53 -> must fail.
+        canary_in = copy.deepcopy(documents)
+        for doc in canary_in:
+            if (doc.get("metadata") or {}).get("name") == "coredns":
+                for rule in doc["spec"].get("ingress", []):
+                    if {"namespaceSelector": {}} in (rule.get("from") or []):
+                        rule["ports"] = [p for p in rule["ports"] if p.get("protocol") != "TCP"]
+        canary_in.append({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "coredns-canary-in", "namespace": "kube-system"},
+            "spec": {
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns", "rollout": "canary"}},
+                "policyTypes": ["Ingress"],
+                "ingress": [{
+                    "from": [{"namespaceSelector": {}}],
+                    "ports": [{"protocol": "TCP", "port": 53}],
+                }],
+            },
+        })
+        failures = platform_policy_failures(canary_in, values, subnets, control_plane, resolver)
+        self.assertTrue(any("CoreDNS ingress" in f for f in failures), failures)
+
+        # Moving TCP 53 resolver egress to a rollout=canary policy leaves ordinary CoreDNS pods without TCP 53 -> must fail.
+        canary_out = copy.deepcopy(documents)
+        for doc in canary_out:
+            if (doc.get("metadata") or {}).get("name") == "coredns":
+                for rule in doc["spec"].get("egress", []):
+                    if any("ipBlock" in p and p["ipBlock"]["cidr"] in resolver for p in (rule.get("to") or [])):
+                        rule["ports"] = [p for p in rule["ports"] if p.get("protocol") != "TCP"]
+        canary_out.append({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "coredns-canary-out", "namespace": "kube-system"},
+            "spec": {
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns", "rollout": "canary"}},
+                "policyTypes": ["Egress"],
+                "egress": [{
+                    "to": [{"ipBlock": {"cidr": cidr}} for cidr in sorted(resolver)],
+                    "ports": [{"protocol": "TCP", "port": 53}],
+                }],
+            },
+        })
+        failures = platform_policy_failures(canary_out, values, subnets, control_plane, resolver)
+        self.assertTrue(any("CoreDNS egress to VPC resolver" in f for f in failures), failures)
+
+        # Prohibited extra port TCP 54 granted only on a rollout=canary policy is still caught.
+        canary_extra = copy.deepcopy(documents) + [{
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "coredns-canary-extra-port", "namespace": "kube-system"},
+            "spec": {
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns", "rollout": "canary"}},
+                "policyTypes": ["Ingress", "Egress"],
+                "ingress": [{
+                    "from": [{"namespaceSelector": {}}],
+                    "ports": [{"protocol": "TCP", "port": 54}],
+                }],
+                "egress": [{
+                    "to": [{"ipBlock": {"cidr": sorted(resolver)[0]}}],
+                    "ports": [{"protocol": "TCP", "port": 54}],
+                }],
+            },
+        }]
+        failures = platform_policy_failures(canary_extra, values, subnets, control_plane, resolver)
+        self.assertTrue(any("CoreDNS ingress" in f for f in failures), failures)
+        self.assertTrue(any("CoreDNS egress to VPC resolver" in f for f in failures), failures)
+
+    def test_coredns_all_namespaces_peer_accepts_empty_pod_selector(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+
+        for equiv_peer in (
+            {"namespaceSelector": {}, "podSelector": {}},
+            {"namespaceSelector": {"matchLabels": {}, "matchExpressions": []}, "podSelector": {"matchLabels": {}, "matchExpressions": []}},
+        ):
+            with self.subTest(equiv_peer=equiv_peer):
+                mutated = copy.deepcopy(documents)
+                for doc in mutated:
+                    if (doc.get("metadata") or {}).get("name") == "coredns":
+                        for rule in doc["spec"].get("ingress", []):
+                            if {"namespaceSelector": {}} in (rule.get("from") or []):
+                                rule["from"] = [
+                                    equiv_peer if p == {"namespaceSelector": {}} else p
+                                    for p in rule["from"]
+                                ]
+                self.assertEqual(platform_policy_failures(mutated, values, subnets, control_plane, resolver), [])
+
+        # Narrowed peers must still fail.
+        for narrow_peer in (
+            {"podSelector": {}},
+            {"namespaceSelector": {}, "podSelector": {"matchLabels": {"app": "only-one"}}},
+        ):
+            with self.subTest(narrow_peer=narrow_peer):
+                mutated = copy.deepcopy(documents)
+                for doc in mutated:
+                    if (doc.get("metadata") or {}).get("name") == "coredns":
+                        for rule in doc["spec"].get("ingress", []):
+                            if {"namespaceSelector": {}} in (rule.get("from") or []):
+                                rule["from"] = [
+                                    narrow_peer if p == {"namespaceSelector": {}} else p
+                                    for p in rule["from"]
+                                ]
+                failures = platform_policy_failures(mutated, values, subnets, control_plane, resolver)
+                self.assertTrue(any("CoreDNS ingress" in f for f in failures), failures)
+
+    def test_ebs_csi_dns_egress_must_target_coredns(self):
+        documents = load_yaml_documents(PLATFORM_POLICIES)
+        values = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+
+        for app in ("ebs-csi-controller", "ebs-csi-node"):
+            with self.subTest(wrong_target=app):
+                mutated = copy.deepcopy(documents)
+                for doc in mutated:
+                    if (doc.get("metadata") or {}).get("name") == app:
+                        for rule in doc["spec"].get("egress", []):
+                            if any((p.get("podSelector") or {}).get("matchLabels") == {"k8s-app": "kube-dns"} for p in (rule.get("to") or [])):
+                                rule["to"] = [{
+                                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                                    "podSelector": {"matchLabels": {"app": "ebs-csi-node"}},
+                                }]
+                failures = platform_policy_failures(mutated, values, subnets, control_plane, resolver)
+                self.assertTrue(any(f"EBS CSI {app}" in f and "CoreDNS DNS egress" in f for f in failures), failures)
+
+        # Extra port TCP 54 to CoreDNS on EBS CSI controller is also rejected.
+        extra_port = copy.deepcopy(documents)
+        for doc in extra_port:
+            if (doc.get("metadata") or {}).get("name") == "ebs-csi-controller":
+                for rule in doc["spec"].get("egress", []):
+                    if any((p.get("podSelector") or {}).get("matchLabels") == {"k8s-app": "kube-dns"} for p in (rule.get("to") or [])):
+                        rule["ports"].append({"protocol": "TCP", "port": 54})
+        failures = platform_policy_failures(extra_port, values, subnets, control_plane, resolver)
+        self.assertTrue(any("EBS CSI ebs-csi-controller" in f and "CoreDNS DNS egress" in f for f in failures), failures)
+
+    def test_check_platform_policies_accepts_9090_9091_metrics_allowlist(self):
+        base = deep_merge(load_yaml(VALUES), {"global": {"networkPolicy": {"metricsAllowedPorts": [9090, 9091]}}})
+        prod_only = deep_merge(load_yaml(PRODUCTION_VALUES), {"global": {"networkPolicy": {"metricsAllowedPorts": [9090, 9091]}}})
+        production = deep_merge(base, prod_only)
+        production_fixture = deep_merge(production, load_yaml(CI_FIXTURE))
+        documents = copy.deepcopy(load_yaml_documents(PLATFORM_POLICIES))
+        for doc in documents:
+            if (doc.get("metadata") or {}).get("name") == "prometheus":
+                for rule in doc["spec"].get("egress", []):
+                    if any(
+                        peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}}
+                        for peer in rule.get("to", [])
+                    ):
+                        rule["ports"].append({"protocol": "TCP", "port": 9091})
+        findings = Findings()
+        check_platform_policies(
+            findings,
+            production_fixture,
+            base_values=base,
+            production_values=production,
+            documents=documents,
+        )
+        self.assertEqual(findings.items, [])
+
+    def test_pick_unlisted_port_wraps_to_low_ports(self):
+        self.assertEqual(pick_unlisted_port(list(range(9191, 65536))), 1)
+        self.assertEqual(pick_unlisted_port(list(range(9191, 65536)) + [1, 2]), 3)
 
 
 if __name__ == "__main__":

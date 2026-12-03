@@ -43,3 +43,4 @@ R14_ROLLING_UPGRADE_FRACTIONAL_TIMESTAMPS	rolling-upgrade-fractional-timestamps
 R14_PREPARED_PRIOR_PRESERVED_ACROSS_RECOVERY	prepared-prior-preserved-across-recovery
 R14_CONCURRENT_SAME_FAMILY_RENEWAL_NO_FORK	concurrent-same-family-renewal-no-fork
 R14_CONCURRENT_SAME_GRANT_RETRY_NO_SLOT_LEAK	concurrent-same-grant-retry-no-slot-leak
+R15_EXPIRED_INFLIGHT_FAMILY_UNBLOCK	expired-inflight-batch-does-not-block-family
