@@ -406,9 +406,9 @@ object VerifierQrDecoder {
                         else -> return null
                     }
                     charset = when (assignment) {
-                        3 -> Charsets.ISO_8859_1
+                        1, 3 -> Charsets.ISO_8859_1
                         26 -> Charsets.UTF_8
-                        27 -> Charsets.US_ASCII
+                        27, 170 -> Charsets.US_ASCII
                         else -> return null
                     }
                 }

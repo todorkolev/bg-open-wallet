@@ -15,9 +15,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.GeneralSecurityException
 import java.security.KeyPair
 import java.security.KeyStore
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.Signature
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -409,6 +412,7 @@ internal data class ExtendedStatusEntry(
     val index: Int,
     val validUntil: Instant,
     val revoked: Boolean = false,
+    val exactValidUntil: Boolean = true,
 )
 
 /** Persistence for allocated extended-credential status entries. */
@@ -485,17 +489,36 @@ internal class FileExtendedStatusStore(
         val version = root["version"]?.asInt()
         val fields = setOf("entries", "run_id", "status_base_uri", "version")
         val expectedFields = if (version == 1) fields else fields + "sealed_through"
-        check(version in setOf(1, 2) && root.propertyNames().toSet() == expectedFields) {
+        check(version in setOf(1, 2, 3) && root.propertyNames().toSet() == expectedFields) {
             "extended status store has unexpected members: $path"
         }
         check(root["run_id"].asString() == runId && root["status_base_uri"].asString() == statusBaseUri) {
             "extended status store belongs to another run or status origin: $path"
         }
         val rows = root["entries"] as? ArrayNode ?: throw IllegalStateException("extended status entries must be an array")
+        val baseEntryFields = setOf("index", "list_id", "revoked", "status_type", "valid_until")
         val entries = (0 until rows.size()).map { index ->
             val row = rows[index] as? ObjectNode ?: throw IllegalStateException("extended status entry $index is not an object")
-            check(row.propertyNames().toSet() == setOf("index", "list_id", "revoked", "status_type", "valid_until")) {
-                "extended status entry $index has unexpected members"
+            val rowFields = row.propertyNames().toSet()
+            val exactValidUntil = when (version) {
+                1, 2 -> {
+                    check(rowFields == baseEntryFields) { "extended status entry $index has unexpected members" }
+                    false
+                }
+                else -> {
+                    check(rowFields == baseEntryFields || rowFields == baseEntryFields + "exact_valid_until") {
+                        "extended status entry $index has unexpected members"
+                    }
+                    val flag = row["exact_valid_until"]
+                    if (flag == null) {
+                        true
+                    } else {
+                        check(flag.isBoolean && !flag.asBoolean()) {
+                            "extended status entry $index has invalid exact_valid_until"
+                        }
+                        false
+                    }
+                }
             }
             ExtendedStatusEntry(
                 statusType = row["status_type"].asString(),
@@ -503,6 +526,7 @@ internal class FileExtendedStatusStore(
                 index = row["index"].asInt(),
                 validUntil = Instant.ofEpochSecond(row["valid_until"].asLong()),
                 revoked = row["revoked"].asBoolean(),
+                exactValidUntil = exactValidUntil,
             )
         }
         val sealedThrough = if (version == 1) null else root["sealed_through"].let {
@@ -516,11 +540,13 @@ internal class FileExtendedStatusStore(
         val root = JSON.createObjectNode()
         root.set("entries", JSON.createArrayNode().also { rows ->
             entries.sortedWith(compareBy(ExtendedStatusEntry::statusType, ExtendedStatusEntry::listId, ExtendedStatusEntry::index)).forEach { entry ->
-                rows.add(JSON.createObjectNode().put("index", entry.index).put("list_id", entry.listId).put("revoked", entry.revoked)
-                    .put("status_type", entry.statusType).put("valid_until", entry.validUntil.epochSecond))
+                val row = JSON.createObjectNode().put("index", entry.index).put("list_id", entry.listId).put("revoked", entry.revoked)
+                    .put("status_type", entry.statusType).put("valid_until", entry.validUntil.epochSecond)
+                if (!entry.exactValidUntil) row.put("exact_valid_until", false)
+                rows.add(row)
             }
         })
-        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 2).put("sealed_through", sealedThrough)
+        root.put("run_id", runId).put("status_base_uri", statusBaseUri).put("version", 3).put("sealed_through", sealedThrough)
         val bytes = Jcs.encode(root)
         val parent = Files.createDirectories(absolutePath.parent)
         val temporary = Files.createTempFile(parent, ".extended-status-", ".new")
@@ -557,6 +583,7 @@ internal class ExtendedCredentialStatusAllocator(
     private val statusBaseUri: String = DEFAULT_ATTESTATION_ISSUER_ID,
     private val entriesPerList: Int = CanonicalAttestationProfile.statusEntriesPerList,
     private val persistence: ExtendedStatusPersistence = InMemoryExtendedStatusPersistence(),
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private data class Key(val statusType: String, val generation: Int, val index: Int)
 
@@ -578,7 +605,10 @@ internal class ExtendedCredentialStatusAllocator(
 
     private fun parseState(state: ExtendedStatusState): Pair<LinkedHashMap<Key, ExtendedStatusEntry>, Int> {
         // Version 1 pruned expired rows, so any slot in its original list range may have been issued already.
-        val resolvedSealedThrough = state.sealedThrough ?: shards
+        val resolvedSealedThrough = state.sealedThrough ?: maxOf(
+            shards,
+            state.entries.mapNotNull { listGeneration(it.listId) }.maxOrNull() ?: 0,
+        )
         val parsed = linkedMapOf<Key, ExtendedStatusEntry>()
         state.entries.forEach { entry ->
             val generation = listGeneration(entry.listId)
@@ -649,17 +679,36 @@ internal class ExtendedCredentialStatusAllocator(
         }
     }
 
-    /** Revokes by the exact status reference (`uri`, `idx`, `expectedValidUntil`) embedded in an issued credential. */
+    /** Revokes by the status reference (`uri`, `idx`, `expectedValidUntil`) embedded in an issued credential. */
     @Synchronized
     fun revoke(uri: String, index: Int, expectedValidUntil: Instant): Boolean {
         val key = referenceKey(uri, index) ?: return false
-        return executeLocked { current, _ ->
+        return executeLocked { current, currentSealed ->
             val existing = current[key] ?: return@executeLocked false to false
-            if (existing.validUntil != expectedValidUntil) return@executeLocked false to false
+            if (!matchesRevocationExpiry(key, existing, expectedValidUntil, currentSealed)) {
+                return@executeLocked false to false
+            }
             if (existing.revoked) return@executeLocked false to true
             current[key] = existing.copy(revoked = true)
             true to true
         }
+    }
+
+    private fun matchesRevocationExpiry(
+        key: Key,
+        existing: ExtendedStatusEntry,
+        expectedValidUntil: Instant,
+        currentSealed: Int,
+    ): Boolean {
+        if (expectedValidUntil == existing.validUntil) return true
+        if (existing.exactValidUntil || expectedValidUntil.isAfter(existing.validUntil)) return false
+        // Pre-upgrade v2 lists (generation > currentSealed) never recycled slots, so a signed expiry
+        // clamped at or before the persisted upper bound uniquely identifies this credential.
+        if (key.generation > currentSealed) return true
+        // Legacy v1 lists (generation <= currentSealed) only recycled slots after the previous entry's
+        // persisted deadline had passed (oldSignedExpiry <= oldValidUntil <= reuseTime <= now). A still-live
+        // credential cannot have been recycled, whereas an already-expired one with an earlier expiry fails closed.
+        return clock.instant().isBefore(expectedValidUntil)
     }
 
     /** Revokes by the exact [StatusReference] embedded in an issued credential. */
@@ -745,6 +794,22 @@ internal fun requireStatusBaseUri(value: String): String {
     return value
 }
 
+internal fun ecP256KeyPairMatches(keyPair: KeyPair, expectedPublicKey: PublicKey = keyPair.public): Boolean = try {
+    val probe = "BGOW_EXTENDED_SIGNER_BINDING_V1".toByteArray(Charsets.US_ASCII)
+    val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initSign(keyPair.private)
+        update(probe)
+        sign()
+    }
+    Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initVerify(expectedPublicKey)
+        update(probe)
+        verify(signature)
+    }
+} catch (_: GeneralSecurityException) {
+    false
+}
+
 /** Dedicated signer for extended-credential status list tokens (`statuslist+jwt`). */
 class ExtendedStatusSigner(val keyPair: KeyPair, certificateChainDer: List<ByteArray>) {
     private val chain = certificateChainDer.map(ByteArray::copyOf)
@@ -752,7 +817,9 @@ class ExtendedStatusSigner(val keyPair: KeyPair, certificateChainDer: List<ByteA
     init {
         require(chain.isNotEmpty()) { "status signer certificate chain must not be empty" }
         requireP256PublicKey(keyPair.public, FailureReason.SIGNER_UNAVAILABLE)
-        require(leaf().publicKey.encoded.contentEquals(keyPair.public.encoded)) { "status signer key does not match its certificate" }
+        val leafPublicKey = leaf().publicKey
+        require(leafPublicKey.encoded.contentEquals(keyPair.public.encoded)) { "status signer key does not match its certificate" }
+        require(ecP256KeyPairMatches(keyPair, leafPublicKey)) { "status signer private key does not match its certificate" }
     }
 
     fun certificateChainDer(): List<ByteArray> = chain.map(ByteArray::copyOf)

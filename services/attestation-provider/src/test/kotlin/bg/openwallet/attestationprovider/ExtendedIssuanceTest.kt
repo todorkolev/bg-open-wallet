@@ -20,14 +20,17 @@ import tools.jackson.databind.node.ObjectNode
 
 internal fun runExtendedIssuanceTests() {
     testListenerAuthorityAndStatusOriginValidation()
+    testMismatchedExtendedStatusSignerPrivateKeyRejected()
     testExtendedRecordProviderFactory()
     testFileExtendedStatusStoreRestartWithoutCollisions()
     testConcurrentExtendedStatusAllocatorsPreserveBothAllocations()
+    testConcurrentAttestationStateStoresPreserveBothNonces()
     testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement()
     testExtendedPreconditionsLeaveNonceAndDpopUnconsumed()
     testExtendedRedemptionDeadlines()
     testStatusReservationFailureLeavesProofUsable()
     testExtendedDefaultPortAuthority()
+    testMalformedExtendedAuthorityRejected()
     testExtendedIssuanceStatusPublicationEndToEnd()
 }
 
@@ -294,24 +297,114 @@ private fun testConcurrentExtendedStatusAllocatorsPreserveBothAllocations() {
     }
 }
 
+private fun testMismatchedExtendedStatusSignerPrivateKeyRejected() {
+    val now = Instant.parse("2026-06-01T10:00:00Z")
+    val statusPki = buildIssuerCertPair("Status-Key-Mismatch", now)
+    val otherKey = generateEcP256()
+    val mismatchedPair = KeyPair(statusPki.leafKey.public, otherKey.private)
+
+    // Matching certificate + public key paired with a different private key must fail closed immediately.
+    check(refusedWith {
+        ExtendedStatusSigner(mismatchedPair, listOf(statusPki.leafCert.encoded))
+    } is IllegalArgumentException) { "ExtendedStatusSigner must reject a mismatched private key" }
+
+    val env = mapOf(
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PUBLIC_KEY_X509" to Base64.getEncoder().encodeToString(statusPki.leafKey.public.encoded),
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PRIVATE_KEY_PKCS8" to Base64.getEncoder().encodeToString(otherKey.private.encoded),
+        "BGOW_ATTEST_EXTENDED_STATUS_SIGNER_CERTIFICATE_DER" to Base64.getEncoder().encodeToString(statusPki.leafCert.encoded),
+    )
+    check(refusedWith {
+        configuredExtendedStatusSigner(env)
+    } is IllegalArgumentException) { "configuredExtendedStatusSigner must reject a mismatched private key" }
+
+    // Matching private key succeeds.
+    val validEnv = env + ("BGOW_ATTEST_EXTENDED_STATUS_SIGNER_PRIVATE_KEY_PKCS8" to
+        Base64.getEncoder().encodeToString(statusPki.leafKey.private.encoded))
+    check(configuredExtendedStatusSigner(validEnv) != null)
+}
+
+private fun testConcurrentAttestationStateStoresPreserveBothNonces() {
+    val directory = Files.createTempDirectory("attest-state-store-concurrent")
+    try {
+        val now = Instant.parse("2026-06-01T10:00:00Z")
+        val clock = SteppingClock(now)
+        val path = directory.resolve("shared-state.jcs")
+        val first = AttestationStateStore(path, clock)
+        val second = AttestationStateStore(path, clock)
+
+        val nonceA = NonceState("nonce-from-instance-1", now, now.plusSeconds(300), purpose = NoncePurpose.EXTENDED)
+        val nonceB = NonceState("nonce-from-instance-2", now, now.plusSeconds(300), purpose = NoncePurpose.EXTENDED)
+        first.createNonce(nonceA)
+        second.createNonce(nonceB)
+
+        // Both running instances and a freshly opened third instance observe both nonces.
+        val third = AttestationStateStore(path, clock)
+        for (store in listOf(first, second, third)) {
+            check(store.nonce(nonceA.value)?.value == nonceA.value) { "missing nonceA" }
+            check(store.nonce(nonceB.value)?.value == nonceB.value) { "missing nonceB" }
+            check(store.outstandingNonceCount(now) == 2) { "expected 2 outstanding nonces, got ${store.outstandingNonceCount(now)}" }
+        }
+
+        // Consuming nonceA via instance 2 is immediately visible to instance 1 and blocks replay.
+        second.consumeExtendedIssuance(
+            tokenJti = "tok-shared-1",
+            tokenExpiresAt = now.plusSeconds(120),
+            dpopJkt = "jkt-shared-1",
+            dpopJti = "dpop-shared-1",
+            dpopExpiresAt = now.plusSeconds(120),
+            nonceValue = nonceA.value,
+            proofAndStatusDeadline = now.plusSeconds(120),
+        )
+        check((refusedWith {
+            first.requireConsumableNonce(nonceA.value, now, NoncePurpose.EXTENDED)
+        } as? ProtocolFailure)?.reason == FailureReason.INVALID_NONCE)
+        check((refusedWith {
+            first.requireUnreservedDpop("jkt-shared-1", "dpop-shared-1", now)
+        } as? ProtocolFailure)?.reason == FailureReason.REPLAY)
+        check((refusedWith {
+            first.requireUnusedExtendedToken("tok-shared-1", now)
+        } as? ProtocolFailure)?.reason == FailureReason.REPLAY)
+        check(third.nonce(nonceB.value)?.requestDigest == null)
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
 private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement() {
     val directory = Files.createTempDirectory("attest-extended-status-legacy-v1-reuse")
     try {
         val path = directory.resolve("legacy-v1-extended-status.jcs")
         val runId = "run-v1"
         val base = "https://attest.example.bg"
+        val now = Instant.parse("2026-06-01T12:00:00Z")
+        val clock = SteppingClock(now)
         val originalValidUntil = Instant.parse("2026-06-01T11:00:00Z")
         val replacementValidUntil = Instant.parse("2026-06-02T11:00:00Z")
-        // Legacy v1 state file (no `sealed_through`) where list-1 index 0 expired at T1 and was reused by T2.
+        val clampedLiveMdlExpiry = Instant.parse("2026-06-01T23:59:59Z")
+        val clampedLiveEhicExpiry = Instant.parse("2026-06-02T00:00:00Z")
+        // Legacy v1 state file (no `sealed_through`):
+        // - mdl list-1 index 0 expired at T1 and was reused by T2;
+        // - mdl list-1 index 1 and ehic list-1 index 2 were issued pre-upgrade with clamped signed expiries < persisted valid_until.
         val legacyV1 = JSON.createObjectNode().apply {
-            set("entries", JSON.createArrayNode().add(
-                JSON.createObjectNode()
+            set("entries", JSON.createArrayNode()
+                .add(JSON.createObjectNode()
                     .put("index", 0)
                     .put("list_id", "list-1")
                     .put("revoked", false)
                     .put("status_type", "mdl")
-                    .put("valid_until", replacementValidUntil.epochSecond),
-            ))
+                    .put("valid_until", replacementValidUntil.epochSecond))
+                .add(JSON.createObjectNode()
+                    .put("index", 1)
+                    .put("list_id", "list-1")
+                    .put("revoked", false)
+                    .put("status_type", "mdl")
+                    .put("valid_until", replacementValidUntil.epochSecond))
+                .add(JSON.createObjectNode()
+                    .put("index", 2)
+                    .put("list_id", "list-1")
+                    .put("revoked", false)
+                    .put("status_type", "ehic")
+                    .put("valid_until", replacementValidUntil.epochSecond)))
             put("run_id", runId)
             put("status_base_uri", base)
             put("version", 1)
@@ -321,27 +414,76 @@ private fun testLegacyV1ReusedSlotDelayedRevocationDoesNotInvalidateReplacement(
         fun open() = ExtendedCredentialStatusAllocator(
             runId = runId, shards = 2, statusBaseUri = base, entriesPerList = 8,
             persistence = FileExtendedStatusStore(path, runId, base),
+            clock = clock,
         )
         val allocator = open()
-        val listUri = allocator.listUri("mdl", "list-1")
-        val originalRef = StatusReference(ordinal = 0, uri = listUri, index = 0, validUntil = originalValidUntil)
-        val replacementRef = StatusReference(ordinal = 0, uri = listUri, index = 0, validUntil = replacementValidUntil)
+        val mdlListUri = allocator.listUri("mdl", "list-1")
+        val ehicListUri = allocator.listUri("ehic", "list-1")
+        val originalRef = StatusReference(ordinal = 0, uri = mdlListUri, index = 0, validUntil = originalValidUntil)
+        val replacementRef = StatusReference(ordinal = 0, uri = mdlListUri, index = 0, validUntil = replacementValidUntil)
 
-        // Delayed revocation for the expired original credential (T1) must NOT invalidate the replacement (T2).
+        // Delayed revocation for the expired original credential (T1 <= now) must NOT invalidate the replacement (T2).
         check(!allocator.revoke(originalRef))
-        check(!allocator.revoke(listUri, 0, originalValidUntil))
+        check(!allocator.revoke(mdlListUri, 0, originalValidUntil))
         check(allocator.entry("mdl", "list-1", 0)?.revoked == false)
         check(allocator.packed("mdl", "list-1").first[0].toInt() and 1 == 0)
 
+        // Post-upgrade allocation upgrades the file to v3 while preserving legacy exactValidUntil=false metadata.
+        val postUpgrade = allocator.allocate("mdl", replacementValidUntil)
+        check(postUpgrade.uri.endsWith("/list-3"))
+        val upgraded = open()
+
+        // Pre-upgrade live mDL and EHIC credentials whose signed expiry was clamped earlier than persisted valid_until CAN be revoked.
+        check(!upgraded.revoke(mdlListUri, 1, replacementValidUntil.plusSeconds(1)))
+        check(upgraded.revoke(mdlListUri, 1, clampedLiveMdlExpiry))
+        check(upgraded.entry("mdl", "list-1", 1)?.revoked == true)
+        check(upgraded.revoke(ehicListUri, 2, clampedLiveEhicExpiry))
+        check(upgraded.entry("ehic", "list-1", 2)?.revoked == true)
+
+        // Delayed revocation for the expired original credential (T1) STILL fails closed after upgrade.
+        check(!upgraded.revoke(originalRef))
+
+        // Post-upgrade exact-bound entry still requires exact validUntil match even while live.
+        check(!upgraded.revoke(postUpgrade.uri, postUpgrade.index, postUpgrade.validUntil.minusSeconds(1)))
+        check(upgraded.revoke(postUpgrade))
+
         // Revoking the replacement credential (T2) succeeds and flips bit 0 to 1.
-        check(allocator.revoke(replacementRef))
-        check(allocator.entry("mdl", "list-1", 0)?.revoked == true)
-        check(allocator.packed("mdl", "list-1").first[0].toInt() and 1 == 1)
+        check(upgraded.revoke(replacementRef))
+        check(upgraded.entry("mdl", "list-1", 0)?.revoked == true)
+        check(upgraded.packed("mdl", "list-1").first[0].toInt() and 1 == 1)
 
         val reloaded = open()
         check(reloaded.entry("mdl", "list-1", 0)?.revoked == true)
-        check(reloaded.packed("mdl", "list-1").first[0].toInt() and 1 == 1)
+        check(reloaded.entry("mdl", "list-1", 1)?.revoked == true)
+        check(reloaded.entry("ehic", "list-1", 2)?.revoked == true)
         check(!reloaded.revoke(originalRef))
+
+        // Pre-upgrade v2 file on a non-recycled list (generation > sealed_through) also revokes by clamped signed expiry.
+        val v2Path = directory.resolve("legacy-v2-extended-status.jcs")
+        val legacyV2 = JSON.createObjectNode().apply {
+            set("entries", JSON.createArrayNode().add(
+                JSON.createObjectNode()
+                    .put("index", 3)
+                    .put("list_id", "list-3")
+                    .put("revoked", false)
+                    .put("status_type", "ehic")
+                    .put("valid_until", replacementValidUntil.epochSecond),
+            ))
+            put("run_id", runId)
+            put("sealed_through", 2)
+            put("status_base_uri", base)
+            put("version", 2)
+        }
+        Files.write(v2Path, Jcs.encode(legacyV2))
+        val v2Allocator = ExtendedCredentialStatusAllocator(
+            runId = runId, shards = 2, statusBaseUri = base, entriesPerList = 8,
+            persistence = FileExtendedStatusStore(v2Path, runId, base),
+            clock = clock,
+        )
+        val v2Uri = v2Allocator.listUri("ehic", "list-3")
+        check(!v2Allocator.revoke(v2Uri, 3, replacementValidUntil.plusSeconds(1)))
+        check(v2Allocator.revoke(v2Uri, 3, originalValidUntil))
+        check(v2Allocator.entry("ehic", "list-3", 3)?.revoked == true)
     } finally {
         Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
@@ -404,7 +546,8 @@ private class ExtendedHarness(
         tls.first,
     )
     val client = SimpleH2Client(app.localPort, tls.second)
-    fun client(authority: String) = SimpleH2Client(app.localPort, tls.second, authority)
+    fun client(authority: String, sniHost: String = authority.substringBefore(':')) =
+        SimpleH2Client(app.localPort, tls.second, authority, sniHost)
 
     val dpopKey: KeyPair = generateEcP256()
     val dpopJkt: String = PublicJwk.fromKey(dpopKey.public).thumbprint()
@@ -741,6 +884,50 @@ private fun testExtendedDefaultPortAuthority() {
                 val dpop = h.dpop(kind, token)
                 val credential = h.request(kind, token, dpop, h.proofBody(kind, generateEcP256(), nonce), client)
                 check(credential.status == 200) { "Default-port ${kind.configurationId}: ${credential.status} ${String(credential.body)}" }
+            }
+        }
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private fun testMalformedExtendedAuthorityRejected() {
+    val directory = Files.createTempDirectory("attest-extended-malformed-authority")
+    try {
+        val records = extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FIXTURE"), Clock.systemUTC())
+        val configuredAuthority = "attest.bg-open-wallet.test:8443"
+        ExtendedHarness(directory, records, extendedAuthority = configuredAuthority).use { h ->
+            val validClient = h.client(configuredAuthority)
+            check(validClient.exchange("GET", "/openid4vci/${h.runId}/extended-credential-configurations").status == 200)
+            check(validClient.exchange("GET", "/status/${h.runId}/extended/mdl/list-1").status == 200)
+
+            for (malformed in listOf(
+                "$configuredAuthority:443",
+                "attest.bg-open-wallet.test:0443",
+                "attest.bg-open-wallet.test:",
+                "attest.bg-open-wallet.test:2147483648",
+                "user@$configuredAuthority",
+            )) {
+                val badClient = h.client(malformed, sniHost = "attest.bg-open-wallet.test")
+                check(badClient.exchange("GET", "/openid4vci/${h.runId}/extended-credential-configurations").status == 400) {
+                    "discovery must reject malformed authority $malformed"
+                }
+                check(badClient.exchange("POST", "/openid4vci/${h.runId}/extended/nonce").status == 400) {
+                    "nonce must reject malformed authority $malformed"
+                }
+                check(badClient.exchange("GET", "/status/${h.runId}/extended/mdl/list-1").status == 404) {
+                    "status list must reject malformed authority $malformed"
+                }
+                val nonceResp = validClient.exchange("POST", "/openid4vci/${h.runId}/extended/nonce")
+                check(nonceResp.status == 200)
+                val nonce = JSON.readTree(nonceResp.body)["c_nonce"].asString()
+                val token = h.pidMintedAccessToken(MDL_DOC_TYPE, "malformed-authority")
+                val dpop = h.dpop(ExtendedCredentialKind.MDL, token)
+                val body = h.proofBody(ExtendedCredentialKind.MDL, generateEcP256(), nonce)
+                val issueResp = h.request(ExtendedCredentialKind.MDL, token, dpop, body, badClient)
+                check(issueResp.status == 400 && JSON.readTree(issueResp.body)["error"].asString() == "wrong_header") {
+                    "issuance must reject malformed authority $malformed, got ${issueResp.status} ${String(issueResp.body)}"
+                }
             }
         }
     } finally {

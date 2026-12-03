@@ -4066,6 +4066,56 @@ fun main(args: Array<String>) {
             check(configWithDefaultPort.issuerNonceVerificationKeys.keys == setOf("https://attest.example.bg"))
             check(verifySignedIssuerNonce(compact, configWithDefaultPort.issuerNonceVerificationKeys, now).issuer == "https://attest.example.bg")
 
+            // A still-live nonce already consumed under the pre-upgrade explicit `:443` replay ID must be rejected on replay.
+            val replayContext = TestContext(withLifecycle = true)
+            val replayActivated = replayContext.activate()
+            val replayUnit = checkNotNull(replayContext.repository.findUnit(replayActivated.activation.unitHandle))
+            val replayNow = replayContext.clock.instant()
+            val legacyJti = "jti_legacy_443_consumed_001"
+            val legacyConsumedNonce = VerifiedIssuerNonce(
+                issuer = "https://attest.example.bg:443",
+                id = legacyJti,
+                issuedAt = replayNow,
+                expiresAt = replayNow.plusSeconds(120),
+            )
+            replayContext.repository.commitMobileAttestation(
+                unit = replayUnit,
+                nonce = null,
+                now = replayNow,
+                signedNonce = legacyConsumedNonce,
+                holderKeys = listOf(ecKeyPair().public.toJwk()),
+            ) {
+                MobileAttestation(
+                    "legacy-compact-ka",
+                    StatusIndexKind.KA_KEY_STORAGE_STATUS,
+                    StatusReference(replayContext.config.kaStatusUri, 1, replayNow.plusSeconds(3600)),
+                )
+            }
+            val upgradedNonce = verifySignedIssuerNonce(
+                signIssuerNonce("https://attest.example.bg:443", legacyJti),
+                pinned,
+                replayNow,
+            )
+            check(upgradedNonce.issuer == "https://attest.example.bg" && upgradedNonce.replayId != legacyConsumedNonce.replayId)
+            val replayErr = runCatching {
+                replayContext.repository.commitMobileAttestation(
+                    unit = replayUnit,
+                    nonce = null,
+                    now = replayNow,
+                    signedNonce = upgradedNonce,
+                    holderKeys = listOf(ecKeyPair().public.toJwk()),
+                ) {
+                    MobileAttestation(
+                        "replayed-compact-ka",
+                        StatusIndexKind.KA_KEY_STORAGE_STATUS,
+                        StatusReference(replayContext.config.kaStatusUri, 2, replayNow.plusSeconds(3600)),
+                    )
+                }
+            }.exceptionOrNull()
+            check(replayErr is WalletProviderException && replayErr.code == "WUA_NONCE_BINDING_MISMATCH") {
+                "expected WUA_NONCE_BINDING_MISMATCH for legacy :443 replay, got $replayErr"
+            }
+
             for (badIssuer in listOf(
                 "http://attest.example.bg",
                 "https://attest.example.bg:2147483648",

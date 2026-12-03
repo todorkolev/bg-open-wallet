@@ -80,6 +80,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testSecondaryPopCannotBeAttestedAsHolder(database)
         reset(database)
         testMobileHolderQuotaRetainsReuseHistory(database)
+        reset(database)
+        testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database)
     }
 }
 
@@ -1093,6 +1095,97 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
     check(count(database, "wp_mobile_holder_key_history") == 260L)
 }
 
+private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: EmbeddedPostgres) {
+    val fixture = seedFixture(database)
+    val now = fixture.clock.instant()
+    val attestKey = postgresKeyPair()
+    fun signIssuerNonce(issuer: String, jti: String): String {
+        val header = Encoding.base64Url(Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote("bgow-issuer-nonce+jwt")).toByteArray(StandardCharsets.UTF_8))
+        val payload = Encoding.base64Url(Json.objectOf(
+            "iss" to Json.quote(issuer),
+            "jti" to Json.quote(jti),
+            "iat" to now.epochSecond.toString(),
+            "exp" to now.plusSeconds(120).epochSecond.toString(),
+        ).toByteArray(StandardCharsets.UTF_8))
+        val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initSign(attestKey.private)
+            update("$header.$payload".toByteArray(Charsets.US_ASCII))
+            Encoding.base64Url(sign())
+        }
+        return "$header.$payload.$signature"
+    }
+
+    val consumedJti = "jti_pg_legacy_consumed_443_001"
+    val openJti = "jti_pg_legacy_open_443_002"
+    val legacyConsumedReplayId = VerifiedIssuerNonce.replayIdFor("https://attest.example.bg:443", consumedJti)
+    val legacyOpenReplayId = VerifiedIssuerNonce.replayIdFor("https://attest.example.bg:443", openJti)
+    val expiresAt = now.plusSeconds(120)
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.prepareStatement(
+            "INSERT INTO wp_signed_issuer_nonce (replay_id, expires_at, consumed) VALUES (?,?,?)",
+        ).use { insert ->
+            insert.setString(1, legacyConsumedReplayId)
+            insert.setTimestamp(2, java.sql.Timestamp.from(expiresAt))
+            insert.setBoolean(3, true)
+            check(insert.executeUpdate() == 1)
+            insert.setString(1, legacyOpenReplayId)
+            insert.setTimestamp(2, java.sql.Timestamp.from(expiresAt))
+            insert.setBoolean(3, false)
+            check(insert.executeUpdate() == 1)
+        }
+    }
+
+    val pinned = mapOf("https://attest.example.bg" to attestKey.public)
+    val replayedNonce = verifySignedIssuerNonce(signIssuerNonce("https://attest.example.bg:443", consumedJti), pinned, now)
+    check(replayedNonce.issuer == "https://attest.example.bg" && replayedNonce.replayId != legacyConsumedReplayId)
+    val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
+
+    // Registering a callback for an already-consumed legacy `:443` nonce must not allow later replay.
+    fixture.repository.registerSignedNonce(replayedNonce, now)
+    val replayFailure = runCatching {
+        fixture.repository.commitMobileAttestation(
+            unit = fixture.unit,
+            nonce = null,
+            now = now,
+            signedNonce = replayedNonce,
+            holderKeys = listOf(p256Jwk()),
+        ) {
+            MobileAttestation("replayed-pg-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 901, now.plusSeconds(3600)))
+        }
+    }.exceptionOrNull()
+    check(replayFailure is WalletProviderException && replayFailure.code == "WUA_NONCE_BINDING_MISMATCH") {
+        "expected WUA_NONCE_BINDING_MISMATCH for Postgres legacy :443 replay, got $replayFailure"
+    }
+
+    // An unconsumed legacy `:443` nonce can be consumed once, marking both canonical and legacy rows consumed.
+    val openNonce = verifySignedIssuerNonce(signIssuerNonce("https://attest.example.bg:443", openJti), pinned, now)
+    val committed = fixture.repository.commitMobileAttestation(
+        unit = fixture.unit,
+        nonce = null,
+        now = now,
+        signedNonce = openNonce,
+        holderKeys = listOf(p256Jwk()),
+    ) {
+        MobileAttestation("valid-pg-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 902, now.plusSeconds(3600)))
+    }
+    check(committed == "valid-pg-ka")
+    check(count(database, "wp_signed_issuer_nonce", "replay_id='$legacyOpenReplayId' AND consumed=true") == 1L)
+    check(count(database, "wp_signed_issuer_nonce", "replay_id='${openNonce.replayId}' AND consumed=true") == 1L)
+    val secondFailure = runCatching {
+        fixture.repository.commitMobileAttestation(
+            unit = fixture.unit,
+            nonce = null,
+            now = now,
+            signedNonce = openNonce,
+            holderKeys = listOf(p256Jwk()),
+        ) {
+            MobileAttestation("second-pg-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 903, now.plusSeconds(3600)))
+        }
+    }.exceptionOrNull()
+    check(secondFailure is WalletProviderException && secondFailure.code == "WUA_NONCE_BINDING_MISMATCH")
+    println("PROOF postgres-signed-nonce-default-port-upgrade legacy-consumed=rejected legacy-open=consumed-once-and-sealed")
+}
+
 private fun seedFixture(
     database: EmbeddedPostgres,
     secondaryKeys: List<DeviceKey> = emptyList(),
@@ -1257,7 +1350,7 @@ private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = t
             val hardwareTables = if (includeHardwareTables) {
                 ",wallet_app_attest_challenges,wallet_app_attest_credentials,wp_unit_session_challenge"
             } else ""
-            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status" else ""
+            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status,wp_signed_issuer_nonce" else ""
             it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables$mobileTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }

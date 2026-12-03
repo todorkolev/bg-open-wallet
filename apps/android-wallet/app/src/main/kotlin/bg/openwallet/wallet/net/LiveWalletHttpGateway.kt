@@ -1168,11 +1168,14 @@ internal class LiveWalletHttpGateway(
             } else {
                 LiveCredentialWire.ehic(body, issuerId, alias, publicKey, roots, now)
             }
-            vault.storeExtended(credential)
+            val replacedAliases = vault.storeExtended(credential)
             stored = true
+            replacedAliases.forEach { oldAlias ->
+                if (oldAlias != alias) runCatching { keys.destroy(oldAlias) }
+            }
             return WalletCredential(
-                kind = kind, issuer = issuerId, validFrom = credential.validFrom.toEpochMilli(),
-                validUntil = credential.validUntil.toEpochMilli(), claims = emptyMap(), id = "${kind.name}-$alias",
+                kind = kind, issuer = issuerId, validFrom = credential.validFrom.epochSecond,
+                validUntil = credential.validUntil.epochSecond, claims = emptyMap(), id = "${kind.name}-$alias",
             )
         } finally {
             if (!stored) runCatching { keys.destroy(alias) }

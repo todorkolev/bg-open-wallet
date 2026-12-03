@@ -185,7 +185,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: wallet-provider
       digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
@@ -266,7 +266,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: pid-provider
       digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
@@ -343,7 +343,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: attestation-provider
       digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
@@ -408,7 +408,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: trust-publication
       digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
@@ -482,7 +482,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: status-service
       digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
@@ -552,7 +552,7 @@ services:
     statefulSet: true
     replicaCount: 1
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: rp-registry
       digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
@@ -636,7 +636,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: validation-service
       digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
@@ -690,7 +690,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: verifier
       digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
@@ -743,7 +743,7 @@ services:
     statefulSet: true
     replicaCount: 1
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: transparency-service
       digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
@@ -819,7 +819,7 @@ services:
     statefulSet: true
     replicaCount: 1
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: witness-service
       digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -880,7 +880,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: catalogue
       digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -933,7 +933,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: provider-registry
       digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
@@ -984,7 +984,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: operator-portal
       digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -1053,7 +1053,7 @@ services:
     statefulSet: true
     replicaCount: 1
     port: 8443
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: ops-keys
       digest: sha256:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
@@ -1129,7 +1129,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: wallet-unit-services
       digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -1182,7 +1182,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: incident-orchestration
       digest: sha256:f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1
@@ -1236,7 +1236,7 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
-    metricsPort: 9090
+    metricsPort: null
     image:
       repository: selfcare-portal
       digest: sha256:f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2

@@ -307,19 +307,22 @@ enum HolderSdJwtVerifier {
               jwk["x"] as? String == expected["x"], jwk["y"] as? String == expected["y"]
         else { throw refused }
         guard let committed = payload["_sd"] as? [String], Set(committed).count == committed.count else { throw refused }
-        var claims: [String] = []
+        let committedSet = Set(committed)
+        let plaintextKeys = Set(payload.keys)
+        var claims = Set<String>()
         for disclosure in disclosures {
             guard let digest = try? WalletCrypto.sha256(Data(disclosure.utf8)),
-                  committed.contains(WalletEncoding.base64URL(digest)),
+                  committedSet.contains(WalletEncoding.base64URL(digest)),
                   let decoded = try? WalletEncoding.decodeBase64URL(disclosure, field: "SD-JWT disclosure"),
                   let array = try? LiveResponseJSON.array(decoded), array.count == 3,
-                  array[0] is String, let name = array[1] as? String
+                  let salt = array[0] as? String, !salt.isEmpty,
+                  let name = array[1] as? String,
+                  name != "_sd", name != "...", !plaintextKeys.contains(name),
+                  claims.insert(name).inserted
             else { throw refused }
-            claims.append(name)
         }
-        guard Set(claims).count == claims.count else { throw refused }
         let statusList = (payload["status"] as? [String: Any])?["status_list"] as? [String: Any]
-        return Verified(validFrom: validFrom, validUntil: validUntil, claims: Set(claims),
+        return Verified(validFrom: validFrom, validUntil: validUntil, claims: claims,
                         statusIndex: try? LiveCredentialWire.integer(statusList?["idx"]),
                         statusURI: statusList?["uri"] as? String)
     }

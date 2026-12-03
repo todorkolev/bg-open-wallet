@@ -39,6 +39,8 @@ class CatalogueFixture(
         state: String = "APPROVED", canonicalDefinition: Boolean = true, sourceProfiles: String = """["synthetic-registry-v1"]""",
         until: Instant = clock.instant().plusSeconds(7200), manifestOverlay: String = FULL_OVERLAY,
         membershipIncluded: Boolean = true, proof: ProofProfileDocuments? = null,
+        releaseIssuedAt: Instant = clock.instant().minusSeconds(60),
+        releaseExpiresAt: Instant = clock.instant().plusSeconds(86_340),
     ): CatalogueEnvelope {
         val membership = if (membershipIncluded) """
           {"issuer":"$issuer","issuer_key_id":"${kid("membership-credential-signer", credentialSigner)}",
@@ -66,8 +68,8 @@ class CatalogueFixture(
         val header = canonical("""{"alg":"ES256","kid":"$releaseKeyId",
             "typ":"application/vnd.bg-open-wallet.release-manifest.v1+jws"}""")
         val manifest = canonical("""{"run_id":"$runId","profile_id":"synthetic-full-v1","execution_overlay":"$manifestOverlay",
-            "active_local_profile_manifest_digest":"$digest","issued_at":"${clock.instant().minusSeconds(60)}",
-            "expires_at":"${clock.instant().plusSeconds(86_340)}"}""")
+            "active_local_profile_manifest_digest":"$digest","issued_at":"$releaseIssuedAt",
+            "expires_at":"$releaseExpiresAt"}""")
         val input = "${encoder.encodeToString(header)}.${encoder.encodeToString(manifest)}"
         val signature = sign(releaseSigner, input.toByteArray())
         return CatalogueEnvelope("$input.${encoder.encodeToString(signature)}", index, definition, stateBytes, deployment, proof)

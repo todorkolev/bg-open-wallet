@@ -219,6 +219,9 @@ class PidBatchPool(
     val needsReplenishment: Boolean
         get() = synchronized(lock) { available.size <= lowWaterMark }
 
+    val latestValidUntil: Instant?
+        get() = synchronized(lock) { available.maxOfOrNull { it.validUntil } }
+
     fun snapshot(): PidBatchPoolSnapshot = synchronized(lock) { snapshotLocked() }
 
     /** True when at least one non-expired instance is queued (checked before any consumption). */

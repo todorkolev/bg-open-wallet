@@ -113,6 +113,9 @@ internal fun DocumentsScreen(
     }
 }
 
+internal fun isCredentialExpired(validUntilEpochSeconds: Long, nowEpochSeconds: Long = Instant.now().epochSecond): Boolean =
+    nowEpochSeconds >= validUntilEpochSeconds
+
 @Composable
 internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: () -> Unit) {
     val startColor = when (item.kind) {
@@ -143,7 +146,7 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
         CredentialKind.AGE -> R.string.credential_badge_age
         CredentialKind.MEMBERSHIP -> R.string.credential_badge_membership
     }
-    val expired = Instant.now().epochSecond >= item.validUntil
+    val expired = isCredentialExpired(item.validUntil)
     val givenDisplay = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
         item.claims["given_name"]?.let { claimValue("given_name", it) }.orEmpty()
     } else ""

@@ -521,6 +521,7 @@ class TerraformModule:
         self.data: set[str] = set()
         self.modules: dict[str, tuple[str | None, list[str]]] = {}
         self.variables: dict[str, bool] = {}
+        self.variable_types: dict[str, str] = {}
         self.locals: set[str] = set()
         self.local_values: dict[str, str] = {}
         self.outputs: set[str] = set()
@@ -551,6 +552,9 @@ class TerraformModule:
                     self.modules[labels[0]] = (literal[1] if literal else None, keys)
                 elif kind == "variable" and labels:
                     self.variables[labels[0]] = "default" in keys
+                    var_type = dict(attributes).get("type")
+                    if var_type is not None:
+                        self.variable_types[labels[0]] = var_type
                 elif kind == "locals":
                     self.locals.update(keys)
                     self.local_values.update(attributes)
@@ -574,8 +578,12 @@ def hcl_address_segment(
     return segment[1], cursor, None
 
 
-def import_for_each_key_kind(expression: str, local_values: dict[str, str] | None = None) -> str | None:
-    """Return 'count' for list/tuple import for_each, 'for_each' for map/set, or None if unknown."""
+def import_for_each_key_kind(
+    expression: str,
+    local_values: dict[str, str] | None = None,
+    variable_types: dict[str, str] | None = None,
+) -> str | None:
+    """Return 'count' for list/tuple import for_each, 'for_each' for non-numeric map/set, or None if compatible with either/unknown."""
     seen: set[str] = set()
     current = expression.strip()
     while current:
@@ -592,6 +600,17 @@ def import_for_each_key_kind(expression: str, local_values: dict[str, str] | Non
             seen.add(ref[1])
             current = local_values[ref[1]].strip()
             continue
+        if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
+            var_type = compact_hcl(variable_types.get(var_ref[1], ""))
+            if re.match(r"^(?:list|tuple)\(", var_type) or var_type in {"list", "tuple"}:
+                return "count"
+            if re.match(r"^(?:map|object)\(", var_type) or var_type in {"map", "object"}:
+                return "for_each"
+            if var_type == "set(number)":
+                return None
+            if var_type == "set(string)":
+                return "for_each"
+            return None
         if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
             return "count"
         if blank.startswith("{") and pairs.get(0) == len(blank) - 1:
@@ -600,7 +619,28 @@ def import_for_each_key_kind(expression: str, local_values: dict[str, str] | Non
         if call and pairs.get(call.end() - 1) == len(blank) - 1:
             if call[1] in {"tolist", "concat", "flatten", "range", "values", "keys"}:
                 return "count"
-            if call[1] in {"toset", "tomap", "merge", "zipmap"}:
+            if call[1] == "toset":
+                inner = current[call.end():-1].strip()
+                elements = hcl_tuple(inner)
+                if elements is not None:
+                    if not elements:
+                        return None
+                    if all(
+                        import_index_kind(item, each_key_kind=None) == "count"
+                        or ((literal := hcl_static_string(item)) is not None and re.fullmatch(r"[0-9]+", literal))
+                        for item in elements
+                    ):
+                        return None
+                    return "for_each"
+                inner_compact = compact_hcl(inner)
+                if inner_compact.startswith("range("):
+                    return None
+                if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", inner_compact)):
+                    var_type = compact_hcl(variable_types.get(var_ref[1], ""))
+                    if var_type in {"list(number)", "set(number)"}:
+                        return None
+                return "for_each"
+            if call[1] in {"tomap", "merge", "zipmap"}:
                 return "for_each"
         return None
     return None
@@ -737,7 +777,11 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     attributes = hcl_attribute_spans(blank[start_body:end_body])
                     for_each_span = next(((lo, hi) for key, lo, hi in attributes if key == "for_each"), None)
                     each_key_kind = (
-                        import_for_each_key_kind(code[start_body + for_each_span[0]:start_body + for_each_span[1]], module.local_values)
+                        import_for_each_key_kind(
+                            code[start_body + for_each_span[0]:start_body + for_each_span[1]],
+                            module.local_values,
+                            module.variable_types,
+                        )
                         if for_each_span is not None else None
                     )
                     if for_each_span is not None:
@@ -2121,12 +2165,41 @@ def load_yaml_documents(path: Path) -> list[Any]:
         return [doc for doc in yaml.load_all(handle, Loader=UniqueKeyLoader) if doc is not None]  # noqa: S506
 
 
+def _rule_ports(rule: dict) -> tuple[set[tuple[str, int]], list[str]]:
+    expanded: set[tuple[str, int]] = set()
+    errors: list[str] = []
+    for entry in rule.get("ports") or []:
+        if not isinstance(entry, dict):
+            errors.append(f"has malformed port entry {entry!r}")
+            continue
+        protocol = str(entry.get("protocol", "TCP"))
+        raw_port = entry.get("port")
+        if not (isinstance(raw_port, int) and not isinstance(raw_port, bool) and 1 <= raw_port <= 65535):
+            errors.append(f"has invalid port {raw_port!r}")
+            continue
+        raw_end = entry.get("endPort")
+        if raw_end is None:
+            end_port = raw_port
+        else:
+            if not (isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_port <= raw_end <= 65535):
+                errors.append(f"has invalid endPort {raw_end!r} for port {raw_port}")
+                continue
+            end_port = raw_end
+        for number in range(raw_port, end_port + 1):
+            expanded.add((protocol, number))
+    return expanded, errors
+
+
 def _ports(rule: dict) -> set[tuple[str, int]]:
-    return {(str(port.get("protocol", "TCP")), int(port.get("port"))) for port in rule.get("ports") or []}
+    return _rule_ports(rule)[0]
 
 
 def permits_tcp_port(rule: dict, port: int) -> bool:
-    for item in rule.get("ports") or []:
+    ports = rule.get("ports")
+    # Per Kubernetes NetworkPolicy API, omitting `ports` or setting `ports: []` matches all ports.
+    if not ports:
+        return True
+    for item in ports:
         if item.get("protocol", "TCP") != "TCP":
             continue
         raw_port = item.get("port")
@@ -2140,18 +2213,31 @@ def permits_tcp_port(rule: dict, port: int) -> bool:
             start = int(raw_port)
         else:
             continue
-        raw_end = item.get("endPort", start)
-        if isinstance(raw_end, bool):
+        raw_end = item.get("endPort")
+        if raw_end is None:
             end = start
+        elif isinstance(raw_end, bool):
+            continue
         elif isinstance(raw_end, int):
             end = raw_end
         elif isinstance(raw_end, str) and raw_end.isdigit():
             end = int(raw_end)
         else:
-            end = start
+            continue
+        if end < start:
+            continue
         if start <= port <= end:
             return True
     return False
+
+
+INTERNAL_IPV4_NETWORKS = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("127.0.0.0/8"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+)
 
 
 def is_internal_cidr(cidr: str) -> bool:
@@ -2159,6 +2245,8 @@ def is_internal_cidr(cidr: str) -> bool:
         net = ipaddress.ip_network(cidr, strict=False)
     except ValueError:
         return False
+    if isinstance(net, ipaddress.IPv4Network):
+        return net.prefixlen > 0 and any(net.subnet_of(private) for private in INTERNAL_IPV4_NETWORKS)
     return net.prefixlen > 0 and (net.is_private or net.is_loopback or net.is_link_local)
 
 
@@ -2224,7 +2312,10 @@ def platform_policy_failures(
             failures.append(f"platform policies: {key} must declare policyTypes Ingress/Egress")
         for direction, peer_key in (("ingress", "from"), ("egress", "to")):
             for rule in spec.get(direction) or []:
-                if not _peers(rule, peer_key) or not _ports(rule):
+                ports, port_errors = _rule_ports(rule)
+                for err in port_errors:
+                    failures.append(f"platform policies: {key} {direction} {err}")
+                if not _peers(rule, peer_key) or not ports:
                     failures.append(f"platform policies: {key} has a {direction} rule without explicit peers and ports")
     for namespace in PLATFORM_NAMESPACES:
         deny = policies.get((namespace, "default-deny-all"), {}).get("spec") or {}
@@ -2449,6 +2540,15 @@ def check_platform_policies(findings: Findings, values: dict) -> None:
     mutations.append(("ingress-nginx drops exposed workload port", mutated_rules(
         "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}, "egress",
         lambda rule: ("TCP", 8080) not in _ports(rule))))
+    for label, end_port in (("ingress-nginx widens workload port via endPort", 8081), ("ingress-nginx invalid endPort < port", 8079)):
+        variant = copy.deepcopy(documents)
+        for doc in variant:
+            if selects(doc, "ingress-nginx", {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}):
+                for rule in doc["spec"].get("egress", []):
+                    for port_entry in rule.get("ports", []):
+                        if port_entry.get("port") == 8080:
+                            port_entry["endPort"] = end_port
+        mutations.append((label, variant))
 
     for label, variant in mutations:
         findings.check(bool(platform_policy_failures(variant, values, subnets, control_plane, resolver)), f"platform policy mutation '{label}' was not reported")
@@ -2596,6 +2696,11 @@ def check_readiness(findings: Findings, base: dict, production_only: dict, overr
     module_selection = OPS_KEYS_MODULE_SELECTION.read_text(encoding="utf-8")
     runtime_failures = runtime_env_failures(base, readme)
     findings.check(not runtime_failures, f"{runtime_failures}")
+    for svc_name, svc_cfg in sorted((base.get("services") or {}).items()):
+        findings.check(
+            svc_cfg.get("metricsPort") is None,
+            f"readiness: {svc_name} launcher does not serve a separate /metrics listener so default metricsPort must be null (got {svc_cfg.get('metricsPort')!r})",
+        )
     production = deep_merge(base, production_only)
     for values in (base, production, deep_merge(production, overrides)):
         source_failures = launcher_env_failures(values)
@@ -2724,6 +2829,7 @@ HELM_SERVICE_REFERENCE = re.compile(
 HELM_SERVICE_PORT = re.compile(r'\{\{-?\s*\(\s*index\s+\.Values\.services\s+"([a-z0-9-]+)"\s*\)\.port\s*-?\}\}')
 HTTP_UPSTREAM = re.compile(r"https?://([^/?#]*)", re.IGNORECASE | re.ASCII)
 DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+RFC1035_LABEL = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 CLUSTER_DNS_SUFFIX = r"(?:\.svc(?:(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)?)?"
 SELFCARE_HOSTNAME = re.compile(rf"(?:{DNS_LABEL}\.)+{DNS_LABEL}")
 
@@ -2742,10 +2848,7 @@ def helm_suffixed_name(prefix: str, suffix: str, limit: int = 63) -> str:
 
 
 def helm_headless_service_name(prefix: str, service: str) -> str:
-    full = f"{prefix}-{service}"
-    if len(full) <= 60:
-        return f"{full[:54].removesuffix('-')}-headless"
-    return helm_suffixed_name(prefix, f"{service}-headless", limit=63)
+    return f"{helm_suffixed_name(prefix, service, limit=52)}-headless"
 
 
 def helm_env_value(value: str, prefix: str, release: str, services: dict) -> str:
@@ -2772,7 +2875,7 @@ def upstream_guard_failures(values: dict, release: str, namespace: str) -> list[
         if not config.get("enabled"):
             legacy = f"{release}-{service}"
             if config.get("statefulSet"):
-                statefulset = helm_suffixed_name(prefix, service, limit=60)
+                statefulset = helm_suffixed_name(prefix, service, limit=52)
                 headless_names = {
                     statefulset: helm_headless_service_name(prefix, service),
                     legacy: f"{legacy[:54].removesuffix('-')}-headless",
@@ -2881,10 +2984,37 @@ LISTENER_ENV = {
 FIXED_LISTENER_PORTS = {"selfcare-portal": 8080, "ops-keys": 8443, "wallet-unit-services": 8080}
 
 
+def is_valid_listener_env(listener: str, value: Any, port: int) -> bool:
+    if not isinstance(value, str):
+        return False
+    if listener.endswith("_LISTEN"):
+        return bool(re.fullmatch(rf"(?:0\.0\.0\.0|\[::\])?:{port}", value))
+    return value == str(port)
+
+
+def parse_canonical_ipv4_cidr(cidr: Any) -> ipaddress.IPv4Network | None:
+    if not isinstance(cidr, str) or not IPV4_CIDR.fullmatch(cidr):
+        return None
+    try:
+        return ipaddress.IPv4Network(cidr, strict=True)
+    except ValueError:
+        return None
+
+
 def render_guard_failures(values: dict) -> list[str]:
     """Python mirror of the chart's fail-closed guards (validateGlobal, validateHsmPolicy,
     imageRef, postgresHost, hsm-configmap, networkpolicy and storageclass)."""
-    failures = upstream_guard_failures(values, HELM_RELEASE, NAMESPACE)
+    failures: list[str] = []
+    for field in ("nameOverride", "fullnameOverride"):
+        raw = values.get(field)
+        if raw:
+            if not isinstance(raw, str) or not re.fullmatch(RFC1035_LABEL, raw):
+                failures.append(f"{field} ({raw!r}) must be an RFC 1035 DNS label (^[a-z]([-a-z0-9]*[a-z0-9])?$, <= 63 chars)")
+    prefix = helm_fullname_prefix(values, HELM_RELEASE)
+    if not isinstance(prefix, str) or not re.fullmatch(r"[a-z](?:[a-z0-9-]*[a-z0-9])?", prefix):
+        failures.append(f"fullname prefix ({prefix!r}) must start with a lowercase letter and match ^[a-z]([-a-z0-9]*[a-z0-9])?$")
+    else:
+        failures.extend(upstream_guard_failures(values, HELM_RELEASE, NAMESPACE))
     g = values.get("global") or {}
     environment = g.get("environment")
     if environment not in HELM_ENVIRONMENTS:
@@ -2905,15 +3035,24 @@ def render_guard_failures(values: dict) -> list[str]:
         if production and str(cidr).endswith("/0"):
             failures.append("trustedProxyCidrs trusts every address (/0)")
     netpol = g.get("networkPolicy") or {}
+    hsm = g.get("hsm") or {}
+    for label, cidr_list in (
+        ("global.postgres.cidrs", (g.get("postgres") or {}).get("cidrs") or []),
+        ("global.hsm.clusterCidrs", hsm.get("clusterCidrs") or []),
+        ("global.hsm.witness.clusterCidrs", (hsm.get("witness") or {}).get("clusterCidrs") or []),
+        ("global.networkPolicy.externalHttpsCidrs", netpol.get("externalHttpsCidrs") or []),
+        ("global.networkPolicy.externalHttpsExceptCidrs", netpol.get("externalHttpsExceptCidrs") or []),
+    ):
+        for cidr in cidr_list:
+            if parse_canonical_ipv4_cidr(cidr) is None:
+                failures.append(f"{label} entry {cidr!r} is not a canonical IPv4 CIDR")
     ingress_allowed_ports: set[int] = set()
     for allowed_port in netpol.get("ingressAllowedPorts") or []:
         if isinstance(allowed_port, int) and not isinstance(allowed_port, bool) and 1 <= allowed_port <= 65535:
             ingress_allowed_ports.add(allowed_port)
         else:
             failures.append(f"global.networkPolicy.ingressAllowedPorts entry {allowed_port!r} must be an integer in 1..65535")
-    hsm = g.get("hsm") or {}
     services = values.get("services") or {}
-    prefix = helm_fullname_prefix(values, HELM_RELEASE)
     for name, svc in services.items():
         if (svc.get("ingress") or {}).get("exposed"):
             proxy_env = svc.get("trustedProxyCidrsEnv") or ""
@@ -2929,6 +3068,13 @@ def render_guard_failures(values: dict) -> list[str]:
         valid_port = isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
         if not valid_port:
             failures.append(f"{name}: port must be an integer in 1..65535 (got {port!r})")
+        metrics_port = svc.get("metricsPort")
+        if metrics_port is not None:
+            valid_metrics_port = (
+                isinstance(metrics_port, int) and not isinstance(metrics_port, bool) and 1 <= metrics_port <= 65535
+            )
+            if not valid_metrics_port:
+                failures.append(f"{name}: metricsPort must be an integer in 1..65535 (got {metrics_port!r})")
         if name in FIXED_LISTENER_PORTS and (not valid_port or port != FIXED_LISTENER_PORTS[name]):
             failures.append(f"{name}: requires port {FIXED_LISTENER_PORTS[name]} with the current runtime")
         svc_ingress = svc.get("ingress") or {}
@@ -2936,6 +3082,9 @@ def render_guard_failures(values: dict) -> list[str]:
             failures.append(
                 f"{name}: exposed through the ingress on port {port}, which is not in global.networkPolicy.ingressAllowedPorts"
             )
+        for entry in svc.get("extraEnv") or []:
+            if "value" in entry and not isinstance(entry["value"], str):
+                failures.append(f"{name}: extraEnv {entry.get('name')} value must be a string (got {entry['value']!r})")
         if valid_port and (listener := LISTENER_ENV.get(name)):
             listener_values = []
             for env_name, env_val in (svc.get("env") or {}).items():
@@ -2944,7 +3093,7 @@ def render_guard_failures(values: dict) -> list[str]:
             for entry in svc.get("extraEnv") or []:
                 if entry.get("name") == listener:
                     if "value" in entry:
-                        listener_values.append(str(entry["value"]))
+                        listener_values.append(entry["value"])
                     else:
                         failures.append(f"{name}: listener env {listener} must specify a literal value matching port {port}")
                         listener_values.append(None)
@@ -2952,14 +3101,30 @@ def render_guard_failures(values: dict) -> list[str]:
                 failures.append(f"{name}: must set listener env {listener} to match configured port {port}")
             else:
                 for val in listener_values:
-                    if val is None:
+                    if val is None or not isinstance(val, str):
                         continue
-                    ok_listener = (
-                        bool(re.fullmatch(rf"(?:[^:]*|\[::\]):{port}", val))
-                        if listener.endswith("_LISTEN") else val == str(port)
-                    )
-                    if not ok_listener:
-                        failures.append(f"{name}: listener env {listener} ({val!r}) does not match configured port {port}")
+                    if not is_valid_listener_env(listener, val, port):
+                        if listener.endswith("_LISTEN"):
+                            failures.append(
+                                f"{name}: listener env {listener} ({val!r}) must bind wildcard 0.0.0.0:{port}, :{port}, or [::]:{port}"
+                            )
+                        else:
+                            failures.append(f"{name}: listener env {listener} ({val!r}) does not match configured port {port}")
+        for rule in svc.get("extraEgress") or []:
+            for peer in rule.get("to") or []:
+                if "ipBlock" not in peer:
+                    continue
+                block = peer.get("ipBlock") or {}
+                net = parse_canonical_ipv4_cidr(block.get("cidr"))
+                if net is None:
+                    failures.append(f"{name}: extraEgress invalid ipBlock cidr {block.get('cidr')!r}")
+                    continue
+                for exc_cidr in block.get("except") or []:
+                    exc_net = parse_canonical_ipv4_cidr(exc_cidr)
+                    if exc_net is None:
+                        failures.append(f"{name}: extraEgress invalid ipBlock except {exc_cidr!r}")
+                    elif not (exc_net.subnet_of(net) and exc_net != net):
+                        failures.append(f"{name}: extraEgress ipBlock except {exc_cidr!r} is not a strict subset of {net}")
         if netpol.get("enabled") and any(
             not rule.get("to") for rule in svc.get("extraEgress") or []
         ):
@@ -2967,19 +3132,12 @@ def render_guard_failures(values: dict) -> list[str]:
         if netpol.get("enabled") and svc.get("egressExternalHttps") and netpol.get("externalHttpsCidrs"):
             except_nets = []
             for exc_cidr in netpol.get("externalHttpsExceptCidrs") or []:
-                try:
-                    if not IPV4_CIDR.fullmatch(str(exc_cidr)):
-                        raise ValueError("invalid CIDR")
-                    except_nets.append((str(exc_cidr), ipaddress.IPv4Network(str(exc_cidr), strict=True)))
-                except ValueError:
-                    failures.append(f"{name}: invalid externalHttpsExceptCidrs entry {exc_cidr!r}")
+                exc_net = parse_canonical_ipv4_cidr(exc_cidr)
+                if exc_net is not None:
+                    except_nets.append((str(exc_cidr), exc_net))
             for ext_cidr in netpol.get("externalHttpsCidrs") or []:
-                try:
-                    if not IPV4_CIDR.fullmatch(str(ext_cidr)):
-                        raise ValueError("invalid CIDR")
-                    ext_net = ipaddress.IPv4Network(str(ext_cidr), strict=True)
-                except ValueError:
-                    failures.append(f"{name}: invalid externalHttpsCidrs entry {ext_cidr!r}")
+                ext_net = parse_canonical_ipv4_cidr(ext_cidr)
+                if ext_net is None:
                     continue
                 for exc_str, exc_net in except_nets:
                     if ext_net.subnet_of(exc_net):
@@ -3120,43 +3278,54 @@ def rendered_workloads(documents: list[dict]) -> dict[str, dict]:
             for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}}
 
 
+def rendered_workload_templates(documents: list[dict]) -> dict[str, dict]:
+    return {doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["spec"]["template"]
+            for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}}
+
+
 def rendered_deployment_failures(documents: list[dict], values: dict) -> list[str]:
     failures = []
     prefix = helm_fullname_prefix(values, HELM_RELEASE)
     services = [doc for doc in documents if doc["kind"] == "Service"]
     service_names = [doc["metadata"]["name"] for doc in services]
-    if len(service_names) != len(set(service_names)) or any(not re.fullmatch(DNS_LABEL, name) for name in service_names):
+    if len(service_names) != len(set(service_names)) or any(not re.fullmatch(RFC1035_LABEL, name) for name in service_names):
         failures.append(f"invalid or colliding Service names: {service_names}")
     for doc in documents:
         name = doc["metadata"]["name"]
         if doc["kind"] == "StatefulSet":
             component = doc["metadata"]["labels"]["app.kubernetes.io/component"]
             headless = doc["spec"]["serviceName"]
-            expected_sts = helm_suffixed_name(prefix, component, limit=60)
+            # Kubernetes 1.33 requires controller-revision-hash (<sts>-<10-char-hash>) <= 63 chars -> len(sts) <= 52.
+            # This also preserves exact upgrade compatibility with ec63c49b (52-char cap + <sts>-headless).
+            expected_sts = helm_suffixed_name(prefix, component, limit=52)
             expected_headless = helm_headless_service_name(prefix, component)
-            if len(name) > 60 or len(f"{name}-0") > 63 or not re.fullmatch(DNS_LABEL, f"{name}-0") or name != expected_sts:
-                failures.append(f"{component}: invalid StatefulSet name {name}")
-            if headless != expected_headless or not re.fullmatch(DNS_LABEL, headless):
+            if (len(name) > 52 or len(f"{name}-{'0' * 10}") > 63 or len(f"{name}-0") > 63
+                    or not re.fullmatch(RFC1035_LABEL, f"{name}-0") or name != expected_sts):
+                failures.append(f"{component}: invalid StatefulSet name {name} (must be <= 52 chars for controller-revision-hash and match {expected_sts})")
+            if headless != expected_headless or not re.fullmatch(RFC1035_LABEL, headless):
                 failures.append(f"{component}: invalid headless Service name {headless} (expected {expected_headless})")
             if not any(service["metadata"]["name"] == headless and service["spec"].get("clusterIP") == "None"
                        and service["metadata"]["labels"]["app.kubernetes.io/component"] == component for service in services):
                 failures.append(f"{component}: missing matching headless Service {headless}")
-            # f64d4eb5 used truncation for both the workload and its immutable serviceName.
-            # Preserve both metadata.name (preventing data-<sts>-0 PVC disconnect) and spec.serviceName
-            # whenever the unhashed StatefulSet name fits within 60 chars (e.g. default, 37-char, 39-char).
+            # Preserve exact ec63c49b StatefulSet metadata.name (data-<sts>-0 PVC) and immutable spec.serviceName,
+            # as well as unhashed names whenever the full name fits within 52 chars.
             full = f"{prefix}-{component}"
-            legacy = f"{prefix[:63].removesuffix('-')}-{component}"[:63].removesuffix("-")
-            if len(full) <= 60:
-                if name != legacy:
-                    failures.append(f"{component}: StatefulSet renamed from {legacy} to {name} (disconnects data-{legacy}-0 PVC)")
-                if headless != f"{legacy[:54].removesuffix('-')}-headless":
+            if len(full) <= 52:
+                if name != full:
+                    failures.append(f"{component}: StatefulSet renamed from {full} to {name} (disconnects data-{full}-0 PVC)")
+                if headless != f"{full}-headless":
                     failures.append(f"{component}: StatefulSet {name} changed its immutable serviceName to {headless}")
         if doc["kind"] in {"Deployment", "StatefulSet"}:
-            for init in doc["spec"]["template"]["spec"].get("initContainers") or []:
+            pod_spec = doc["spec"]["template"]["spec"]
+            for init in pod_spec.get("initContainers") or []:
                 if init.get("name") == "hsm-client-stage":
                     script = "\n".join(str(arg) for arg in (init.get("args") or []))
                     if re.search(r"\bcp\s+-[^\s]*[ap]", script) or "/staging/." in script or "/. /staging" in script:
                         failures.append(f"{name}: hsm-client-stage must not run cp -a/-p or copy /. onto root-owned /staging")
+            for ctr in pod_spec.get("containers") or []:
+                for entry in ctr.get("env") or []:
+                    if "value" in entry and not isinstance(entry["value"], str):
+                        failures.append(f"{name}: env {entry.get('name')} value must be a string (got {entry['value']!r})")
         if doc["kind"] == "NetworkPolicy":
             for rule in doc["spec"].get("egress") or []:
                 peers = rule.get("to")
@@ -3185,6 +3354,7 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
                             failures.append(f"{name}: external TCP 443 egress with empty externalHttpsCidrs")
 
     workloads = rendered_workloads(documents)
+    templates = rendered_workload_templates(documents)
     for name, config in values["services"].items():
         if not config.get("enabled"):
             continue
@@ -3192,6 +3362,8 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
             failures.append(f"{name}: missing workload")
             continue
         port = config["port"]
+        if not (isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535):
+            failures.append(f"{name}: port must be an integer in 1..65535 (got {port!r})")
         container = workloads[name]["containers"][0]
         container_ports = [entry["containerPort"] for entry in container["ports"] if entry["name"] == "http"]
         service_ports = [
@@ -3202,15 +3374,39 @@ def rendered_deployment_failures(documents: list[dict], values: dict) -> list[st
             entries != [(port, "http")] for entries in service_ports
         ):
             failures.append(f"{name}: container and Services must use listener port {port}")
+        metrics_port = config.get("metricsPort")
+        annotations = (templates[name].get("metadata") or {}).get("annotations") or {}
+        container_metrics = [entry["containerPort"] for entry in container["ports"] if entry["name"] == "metrics"]
+        cluster_services = [
+            service for service in services
+            if service["metadata"]["labels"]["app.kubernetes.io/component"] == name and service["spec"].get("clusterIP") != "None"
+        ]
+        service_metrics = [
+            [(entry["port"], entry["targetPort"]) for entry in service["spec"]["ports"] if entry["name"] == "metrics"]
+            for service in cluster_services
+        ]
+        if metrics_port is None:
+            if (container_metrics or any(service_metrics)
+                    or annotations.get("prometheus.io/scrape") == "true"
+                    or "prometheus.io/port" in annotations or "prometheus.io/path" in annotations):
+                failures.append(f"{name}: metricsPort is unset so pod and Service must not advertise Prometheus /metrics")
+        else:
+            if not (isinstance(metrics_port, int) and not isinstance(metrics_port, bool) and 1 <= metrics_port <= 65535):
+                failures.append(f"{name}: metricsPort must be an integer in 1..65535 (got {metrics_port!r})")
+            elif (container_metrics != [metrics_port]
+                  or any(entries != [(metrics_port, "metrics")] for entries in service_metrics)
+                  or annotations.get("prometheus.io/scrape") != "true"
+                  or annotations.get("prometheus.io/port") != str(metrics_port)):
+                failures.append(f"{name}: container, Service, and Prometheus annotations must match metricsPort {metrics_port}")
         for probe_name in ("startupProbe", "readinessProbe", "livenessProbe"):
             probe = container.get(probe_name) or {}
             if (probe.get("httpGet") or probe.get("tcpSocket") or {}).get("port") != "http":
                 failures.append(f"{name}: {probe_name} must target the http listener")
         listener = LISTENER_ENV.get(name)
         if listener:
-            expected = f"0.0.0.0:{port}" if listener.endswith("_LISTEN") else str(port)
             actual = [entry.get("value") for entry in container.get("env") or [] if entry["name"] == listener]
-            if actual != [expected]:
+            if len(actual) != 1 or not is_valid_listener_env(listener, actual[0], port):
+                expected = f"0.0.0.0:{port}, :{port}, or [::]:{port}" if listener.endswith("_LISTEN") else str(port)
                 failures.append(f"{name}: {listener} must be {expected}, rendered {actual}")
         elif FIXED_LISTENER_PORTS.get(name) != port:
             failures.append(f"{name}: port {port} has no matching runtime listener")
@@ -3314,12 +3510,17 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     )
     disabled_hosts = helm_block(helpers, 'define "bg-open-wallet.disabledServiceHosts"')
     headless_helper = helm_block(helpers, 'define "bg-open-wallet.headlessServiceName"')
+    statefulset_helper = helm_block(helpers, 'define "bg-open-wallet.statefulSetName"')
+    suffixed_helper = helm_block(helpers, 'define "bg-open-wallet.suffixedName"')
+    listener_helper = helm_block(helpers, 'define "bg-open-wallet.validateListenerEnv"')
     upstream = helm_block(helpers, 'define "bg-open-wallet.validateUpstream"')
     inline_env = helm_block(pod, "range $name, $value := ($svc.env | default dict)")
     extra_env = helm_block(pod, "with $svc.extraEnv")
     hsm_init = helm_block(pod, "if $svc.hsmAccess", containing="name: hsm-client-stage")
     hsm_pod = helm_block(pod, "if $svc.hsmAccess", containing="- name: BGOW_HSM_MODE")
     hsm_egress = helm_block(network, "if $svc.hsmAccess")
+    db_egress = helm_block(network, "if $svc.databaseAccess")
+    extra_egress_netpol = helm_block(network, "with $svc.extraEgress")
     ext_https_egress = helm_block(network, "if and $svc.egressExternalHttps $.Values.global.networkPolicy.externalHttpsCidrs")
     strict_ipv4_octet = "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
     checks = {
@@ -3327,6 +3528,11 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             '{{- include "bg-open-wallet.validateGlobal" . -}}' in source["deployment.yaml"]
             and "{{- $prod := " + production + " -}}" in global_guard
             and 'fail "global.environment must be one of' in helm_block(environment, environment_guard)
+        ),
+        "RFC 1035 DNS label guard": (
+            'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.fullnameOverride' in global_guard
+            and 'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $fullnamePrefix' in global_guard
+            and 'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $result' in suffixed_helper
         ),
         "trustedProxyCidrsEnv guard": (
             'fail (printf "Service %s declares ingress.exposed but has no valid trustedProxyCidrsEnv"' in proxy_guard
@@ -3338,14 +3544,35 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             global_guard.count(strict_ipv4_octet) >= 2
             and hsm_cm.count(strict_ipv4_octet) >= 2
         ),
+        "strict HSM/PostgreSQL/extraEgress CIDR validation": (
+            'include "bg-open-wallet.ipv4Network" $pgCidr' in db_egress
+            and 'include "bg-open-wallet.ipv4Network" $hsmCidr' in hsm_egress
+            and 'include "bg-open-wallet.ipv4Network" ($block.cidr | default "")' in extra_egress_netpol
+            and '((.Values.global.postgres | default dict).cidrs | default list)' in global_guard
+            and '((.Values.global.hsm | default dict).clusterCidrs | default list)' in global_guard
+        ),
         "integer service port and ingress allowlist guard": (
             'regexMatch "^[1-9][0-9]{0,4}$" $portStr' in service_loop
+            and 'regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr' in service_loop
             and "global.networkPolicy.ingressAllowedPorts" in service_loop
+        ),
+        "conditional metrics advertisement": (
+            '{{- if $hasMetrics }}' in pod
+            and 'prometheus.io/scrape: "false"' in pod
+            and '{{- if $hasMetrics }}' in source["service.yaml"]
+            and 'if and $.Values.global.networkPolicy.monitoringNamespace $hasMetrics' in network
         ),
         "listener env port alignment guard": (
             'include "bg-open-wallet.validateListenerEnv"' in inline_env
             and 'include "bg-open-wallet.validateListenerEnv"' in extra_env
-            and 'define "bg-open-wallet.validateListenerEnv"' in helpers
+            and '^(0\\\\.0\\\\.0\\\\.0|\\\\[::\\\\])?:%s$' in listener_helper
+        ),
+        "string extraEnv value guard": (
+            'if not (kindIs "string" .value)' in extra_env
+        ),
+        "StatefulSet 52-char cap and ec63c49b headless compatibility": (
+            '"limit" 52' in statefulset_helper
+            and 'printf "%s-headless" (include "bg-open-wallet.statefulSetName" .)' in headless_helper
         ),
         "CloudHSM init container avoids cp -a on /staging": (
             bool(hsm_init)
@@ -3391,8 +3618,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and 'include "bg-open-wallet.statefulSetName" $context' in disabled_hosts
             and '^(%s-[0-9]+[.])?%s' in disabled_hosts
             and "cluster[.]local" not in disabled_hosts
-            and 'printf "%s-headless" ($full | trunc 54 | trimSuffix "-")' in headless_helper
-            and 'include "bg-open-wallet.suffixedName"' in headless_helper
+            and 'printf "%s-headless" (include "bg-open-wallet.statefulSetName" .)' in headless_helper
             and all('include "bg-open-wallet.headlessServiceName" (dict "root" $ "serviceName" $serviceName)' in source[name]
                     for name in ("service.yaml", "statefulset.yaml"))
             and 'forbidden userinfo' in helm_block(upstream, 'if contains "@" $authority')
@@ -3432,6 +3658,14 @@ def check_helm_template_sources(findings: Findings) -> None:
         ("_helpers.tpl", '(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])', '[0-9]{1,3}', "strict IPv4 octet validation"),
         ("hsm-configmap.yaml", '(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])', '[0-9]{1,3}', "strict IPv4 octet validation"),
         ("_helpers.tpl", 'regexMatch "^[1-9][0-9]{0,4}$" $portStr', 'true', "integer service port and ingress allowlist guard"),
+        ("_helpers.tpl", 'regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr', 'true', "integer service port and ingress allowlist guard"),
+        ("_helpers.tpl", 'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.fullnameOverride', 'true', "RFC 1035 DNS label guard"),
+        ("_helpers.tpl", '"limit" 52', '"limit" 60', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
+        ("_helpers.tpl", '^(0\\\\.0\\\\.0\\\\.0|\\\\[::\\\\])?:%s$', '^([^:]*|\\\\[::\\\\]):%s$', "listener env port alignment guard"),
+        ("_podtemplate.tpl", 'if not (kindIs "string" .value)', 'if false', "string extraEnv value guard"),
+        ("_podtemplate.tpl", 'prometheus.io/scrape: "false"', 'prometheus.io/scrape: "true"', "conditional metrics advertisement"),
+        ("networkpolicy.yaml", '{{- $_ := include "bg-open-wallet.ipv4Network" $pgCidr }}', '', "strict HSM/PostgreSQL/extraEgress CIDR validation"),
+        ("networkpolicy.yaml", '{{- $_ := include "bg-open-wallet.ipv4Network" $hsmCidr }}', '', "strict HSM/PostgreSQL/extraEgress CIDR validation"),
         ("_podtemplate.tpl", 'include "bg-open-wallet.validateListenerEnv"', 'include "bg-open-wallet.uncheckedListenerEnv"',
          "listener env port alignment guard"),
         ("_podtemplate.tpl", 'cp -RP "$entry" /staging/', 'cp -a {{ $installRoot }}/. /staging/',
@@ -3520,6 +3754,13 @@ def check_render_guards(
     narrow_external_https = mutated(["global", "networkPolicy", "externalHttpsCidrs"], ["203.0.113.0/24"])
     passing = render_guard_failures(narrow_external_https)
     findings.check(not passing, f"render: narrowed externalHttpsCidrs failed: {passing}")
+    for wildcard_listen in (":8080", "0.0.0.0:8080", "[::]:8080"):
+        wildcard_variant = deep_merge(production, {"services": {"witness-service": {"env": {"BGOW_WITNESS_LISTEN": wildcard_listen}}}})
+        passing = render_guard_failures(wildcard_variant)
+        findings.check(not passing, f"render: valid wildcard BGOW_WITNESS_LISTEN={wildcard_listen!r} failed: {passing}")
+    explicit_metrics = mutated(["services", "witness-service", "metricsPort"], 9090)
+    passing = render_guard_failures(explicit_metrics)
+    findings.check(not passing, f"render: explicit integer metricsPort failed: {passing}")
     # Every service in values.yaml must render in staging without silently flipping databaseAccess.
     for svc_name in base["services"]:
         individual = deep_merge(base, {"services": {svc_name: {"enabled": True}}})
@@ -3534,6 +3775,9 @@ def check_render_guards(
     }}})
     passing = render_guard_failures(independent_upstream)
     findings.check(not passing, f"render: upstream in a different namespace failed: {passing}")
+    numeric_extra_env = copy.deepcopy(production)
+    numeric_extra_env["services"]["operator-portal"]["env"].pop("OPERATOR_PORT", None)
+    numeric_extra_env["services"]["operator-portal"]["extraEnv"] = [{"name": "OPERATOR_PORT", "value": 8080}]
     headless = helm_headless_service_name(long_fullname, "ops-keys")
     selfcare_mutations = [
         ("selfcare targets disabled wallet-provider",
@@ -3568,7 +3812,28 @@ def check_render_guards(
         }), "pointing to disabled Service ops-keys"),
         ("witness listener env disagrees with port", deep_merge(production, {"services": {"witness-service": {
             "port": 8181, "env": {"BGOW_WITNESS_LISTEN": "0.0.0.0:8080"},
-        }}}), "does not match configured port"),
+        }}}), "must bind wildcard"),
+        ("witness listener env binds loopback 127.0.0.1", deep_merge(production, {"services": {"witness-service": {
+            "env": {"BGOW_WITNESS_LISTEN": "127.0.0.1:8080"},
+        }}}), "must bind wildcard"),
+        ("witness listener env binds loopback [::1]", deep_merge(production, {"services": {"witness-service": {
+            "env": {"BGOW_WITNESS_LISTEN": "[::1]:8080"},
+        }}}), "must bind wildcard"),
+        ("witness listener env binds localhost", deep_merge(production, {"services": {"witness-service": {
+            "env": {"BGOW_WITNESS_LISTEN": "localhost:8080"},
+        }}}), "must bind wildcard"),
+        ("digit-leading fullnameOverride 2026-bgow", mutated(["fullnameOverride"], "2026-bgow"), "RFC 1035 DNS label"),
+        ("digit-leading nameOverride 2026-bgow", mutated(["nameOverride"], "2026-bgow"), "RFC 1035 DNS label"),
+        ("fractional metricsPort 9090.5", mutated(["services", "witness-service", "metricsPort"], 9090.5), "metricsPort must be an integer"),
+        ("zero metricsPort 0", mutated(["services", "witness-service", "metricsPort"], 0), "metricsPort must be an integer"),
+        ("out-of-range metricsPort 65536", mutated(["services", "witness-service", "metricsPort"], 65536), "metricsPort must be an integer"),
+        ("string metricsPort", mutated(["services", "witness-service", "metricsPort"], "9090"), "metricsPort must be an integer"),
+        ("numeric extraEnv listener value", numeric_extra_env, "value must be a string"),
+        ("numeric extraEnv non-listener value", deep_merge(
+            production, {"services": {"operator-portal": {
+                "extraEnv": [{"name": "BGOW_EXTRA_NUM", "value": 8080}],
+            }}}
+        ), "value must be a string"),
         ("wallet-provider listener env disagrees with port", deep_merge(db_ready, {
             "global": {"networkPolicy": {"ingressAllowedPorts": [8080, 8181, 8443]}},
             "services": {"wallet-provider": {"port": 8181, "env": {"BGOW_WP_PORT": "8080"}}},
@@ -3644,6 +3909,11 @@ def check_render_guards(
         ("leading-zero IPv4 CloudHSM endpoint", mutated(["global", "hsm", "endpoints"], ["10.01.0.1"])),
         ("impossible IPv4 trustedProxyCidrs", mutated(["global", "ingress", "trustedProxyCidrs"], ["999.0.0.0/8"])),
         ("leading-zero IPv4 trustedProxyCidrs", mutated(["global", "ingress", "trustedProxyCidrs"], ["10.01.0.0/16"])),
+        ("impossible IPv4 HSM clusterCidrs", mutated(["global", "hsm", "clusterCidrs"], ["999.0.0.0/8"])),
+        ("impossible IPv4 witness HSM clusterCidrs", mutated(["global", "hsm", "witness", "clusterCidrs"], ["999.0.0.0/8"])),
+        ("impossible IPv4 PostgreSQL cidrs", mutated(["global", "postgres", "cidrs"], ["999.0.0.0/8"], db_ready)),
+        ("impossible IPv4 extraEgress ipBlock cidr", mutated(
+            ["services", "trust-publication", "extraEgress"], [{"to": [{"ipBlock": {"cidr": "999.0.0.0/8"}}], "ports": [{"port": 443}]}])),
         ("destinationless extra egress", mutated(
             ["services", "trust-publication", "extraEgress"], [{"to": None, "ports": [{"port": 443}]}])),
         ("PSA baseline", mutated(["global", "podSecurity", "enforce"], "baseline")),

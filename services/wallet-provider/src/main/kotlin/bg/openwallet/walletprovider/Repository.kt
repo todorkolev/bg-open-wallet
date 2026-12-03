@@ -403,8 +403,11 @@ class InMemoryWalletRepository internal constructor(
     private val signedNonces = mutableMapOf<String, Pair<Instant, Boolean>>()
 
     override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit = synchronized(this) {
+        if (nonce.expiresAt <= now) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         signedNonces.values.removeIf { it.first <= now }
-        signedNonces.putIfAbsent(nonce.replayId, nonce.expiresAt to false)
+        if (nonce.equivalentReplayIds.none { it in signedNonces }) {
+            signedNonces[nonce.replayId] = nonce.expiresAt to false
+        }
     }
 
     override fun commitMobileAttestation(
@@ -421,7 +424,9 @@ class InMemoryWalletRepository internal constructor(
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
         signedNonces.values.removeIf { it.first <= now }
-        if (signedNonce != null && (signedNonce.expiresAt <= now || signedNonces[signedNonce.replayId]?.second == true)) {
+        if (signedNonce != null && (signedNonce.expiresAt <= now ||
+                signedNonce.equivalentReplayIds.any { signedNonces[it]?.second == true })
+        ) {
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
         val canonicalKeys = holderKeys.map(P256PublicJwk::canonicalJson)
@@ -449,7 +454,14 @@ class InMemoryWalletRepository internal constructor(
         })
         lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
         if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
-        if (signedNonce != null) signedNonces[signedNonce.replayId] = signedNonce.expiresAt to true
+        if (signedNonce != null) {
+            signedNonces[signedNonce.replayId] = signedNonce.expiresAt to true
+            signedNonce.legacyReplayIds.forEach { legacyId ->
+                signedNonces[legacyId]?.let { (expiry, _) ->
+                    signedNonces[legacyId] = maxOf(expiry, signedNonce.expiresAt) to true
+                }
+            }
+        }
         val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
         if (activeKeys != unit.deviceKeys) units[unit.unitHandle] = unit.copy(deviceKeys = activeKeys)
         targetKeys += canonicalKeys
@@ -1080,6 +1092,27 @@ class JdbcWalletRepository internal constructor(
             it.setTimestamp(1, Timestamp.from(now))
             it.executeUpdate()
         }
+        val matchedLegacyIds = mutableListOf<String>()
+        if (nonce.legacyReplayIds.isNotEmpty()) {
+            val selectSql = if (consume) {
+                "SELECT consumed FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE"
+            } else {
+                "SELECT consumed FROM wp_signed_issuer_nonce WHERE replay_id = ?"
+            }
+            connection.prepareStatement(selectSql).use { statement ->
+                for (legacyId in nonce.legacyReplayIds) {
+                    statement.setString(1, legacyId)
+                    val legacyConsumed = statement.executeQuery().use { rows ->
+                        if (rows.next()) rows.getBoolean(1) else null
+                    }
+                    if (legacyConsumed == true) {
+                        if (consume) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                        return
+                    }
+                    if (legacyConsumed != null) matchedLegacyIds += legacyId
+                }
+            }
+        }
         val onConflict = if (consume) {
             """DO UPDATE SET consumed = true, expires_at = GREATEST(wp_signed_issuer_nonce.expires_at, excluded.expires_at)
                WHERE NOT wp_signed_issuer_nonce.consumed"""
@@ -1092,6 +1125,17 @@ class JdbcWalletRepository internal constructor(
             it.setTimestamp(2, Timestamp.from(nonce.expiresAt))
             it.setBoolean(3, consume)
             if (it.executeUpdate() != 1 && consume) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+        if (consume && matchedLegacyIds.isNotEmpty()) {
+            connection.prepareStatement(
+                "UPDATE wp_signed_issuer_nonce SET consumed = true, expires_at = GREATEST(expires_at, ?) WHERE replay_id = ?",
+            ).use { statement ->
+                for (legacyId in matchedLegacyIds) {
+                    statement.setTimestamp(1, Timestamp.from(nonce.expiresAt))
+                    statement.setString(2, legacyId)
+                    statement.executeUpdate()
+                }
+            }
         }
     }
 

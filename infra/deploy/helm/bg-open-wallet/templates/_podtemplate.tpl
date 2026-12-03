@@ -15,13 +15,18 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- $cloudhsm := eq $g.hsm.provider "cloudhsm" -}}
 {{- $tlsEnabled := and $svc.tls $svc.tls.enabled -}}
 {{- $persistence := $svc.persistence | default dict -}}
+{{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
 metadata:
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $root "serviceName" $serviceName) | nindent 4 }}
   annotations:
+    {{- if $hasMetrics }}
     prometheus.io/scrape: "true"
-    prometheus.io/port: {{ $svc.metricsPort | quote }}
+    prometheus.io/port: {{ int $svc.metricsPort | quote }}
     prometheus.io/path: "/metrics"
+    {{- else }}
+    prometheus.io/scrape: "false"
+    {{- end }}
     bgow.eudi.bg/production-ready: {{ $svc.productionReady | default false | toString | quote }}
     {{- if $svc.requiredEnv }}
     bgow.eudi.bg/env-secret: {{ include "bg-open-wallet.envSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
@@ -121,11 +126,13 @@ spec:
           type: RuntimeDefault
       ports:
         - name: http
-          containerPort: {{ $svc.port }}
+          containerPort: {{ int $svc.port }}
           protocol: TCP
+        {{- if $hasMetrics }}
         - name: metrics
-          containerPort: {{ $svc.metricsPort }}
+          containerPort: {{ int $svc.metricsPort }}
           protocol: TCP
+        {{- end }}
       env:
         {{- $env := include "bg-open-wallet.podEnv" . }}
         {{- $names := dict }}
@@ -433,11 +440,14 @@ spec:
         {{- with $svc.extraEnv }}
         {{- range . }}
         {{- if hasKey . "value" }}
+        {{- if not (kindIs "string" .value) }}
+        {{- fail (printf "Service %s extraEnv %s value must be a string (got %T)" $serviceName .name .value) }}
+        {{- end }}
         {{- if and $listenerEnv (eq .name $listenerEnv) }}
-        {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" .name "value" (toString .value) "port" $svc.port) }}
+        {{- include "bg-open-wallet.validateListenerEnv" (dict "serviceName" $serviceName "envName" .name "value" .value "port" $svc.port) }}
         {{- $listenerSeen = true }}
         {{- end }}
-        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" (toString .value)) }}
+        {{- include "bg-open-wallet.validateUpstream" (dict "serviceName" $serviceName "disabledHosts" $disabledHosts "value" .value) }}
         {{- else if and $listenerEnv (eq .name $listenerEnv) }}
         {{- fail (printf "Service %s listener env %s must specify a literal value matching port %v" $serviceName .name $svc.port) }}
         {{- end }}

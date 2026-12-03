@@ -1076,3 +1076,117 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(WalletHTTPResponse(status: 200, contentType: "; application/json", body: Data()).mediaType == nil)
     #expect(WalletHTTPResponse(status: 200, contentType: nil, body: Data()).mediaType == nil)
 }
+
+@Test func ehicVerifierRejectsReservedAndConflictingDisclosureNames() throws {
+    let signer = try TestMdocIssuer(documentSignerEKU: false)
+    let holder = try WalletECDSA.generate()
+    let now = Date()
+    let epoch = Int(now.timeIntervalSince1970)
+    let issuer = "https://attest.bg-open-wallet.test"
+    let vct = "eu.europa.ec.eudi.ehic.1"
+
+    func buildSdJWT(disclosures: [String], extraPayload: [String: Any] = [:]) throws -> String {
+        let digests = try disclosures.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }
+        var payload: [String: Any] = [
+            "iss": issuer, "vct": vct, "_sd_alg": "sha-256", "_sd": digests,
+            "iat": epoch - 60, "exp": epoch + 86_400,
+            "cnf": ["jwk": LiveCredentialWire.jwk(holder.publicKey)],
+            "status": ["status_list": ["idx": 3, "uri": "https://status.bg-open-wallet.test/ehic"]],
+        ]
+        for (key, value) in extraPayload { payload[key] = value }
+        let header: [String: Any] = ["alg": "ES256", "typ": "dc+sd-jwt", "x5c": [signer.leafDER.base64EncodedString()]]
+        let token = try jwt(header, payload) { try WalletECDSA.signRaw($0, with: signer.key) }
+        return ([token] + disclosures).joined(separator: "~") + "~"
+    }
+
+    let salt = WalletEncoding.base64URL(Data(repeating: 9, count: 16))
+    let validDisclosure = WalletEncoding.base64URL(json([salt, "holder_name", "Example"]))
+    let verified = try HolderSdJwtVerifier.verify(
+        try buildSdJWT(disclosures: [validDisclosure]),
+        expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+    #expect(verified.claims == ["holder_name"])
+
+    // Disclosure duplicating a plaintext claim in the payload (both standard `iss` and custom plaintext `holder_name`).
+    let dupIss = WalletEncoding.base64URL(json([salt, "iss", "https://attacker.test"]))
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try HolderSdJwtVerifier.verify(
+            try buildSdJWT(disclosures: [dupIss]),
+            expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+    }
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try HolderSdJwtVerifier.verify(
+            try buildSdJWT(disclosures: [validDisclosure], extraPayload: ["holder_name": "Plaintext"]),
+            expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+    }
+
+    // Reserved SD-JWT disclosure claim names `_sd` and `...` must be rejected (RFC 9901 §7.1).
+    for reserved in ["_sd", "..."] {
+        let disclosure = WalletEncoding.base64URL(json([salt, reserved, "bad"]))
+        #expect(throws: WalletIssue.invalidSignature) {
+            _ = try HolderSdJwtVerifier.verify(
+                try buildSdJWT(disclosures: [disclosure]),
+                expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+        }
+    }
+
+    // Empty salt string must also be rejected.
+    let emptySaltDisclosure = WalletEncoding.base64URL(json(["", "holder_name", "Example"]))
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try HolderSdJwtVerifier.verify(
+            try buildSdJWT(disclosures: [emptySaltDisclosure]),
+            expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [signer.rootDER], now: now)
+    }
+}
+
+@Test func advertisedEndpointsAllowInlineDoubleDotsAndRejectDotSegments() async throws {
+    let domains = try LiveServiceDomains(base: "bg-open-wallet.bg", attestationAuthority: "issuer.bg-open-wallet.bg:443")
+    let issuer = try IssuerFixture(domains: domains, nonceInProfile: true, explicitExtendedPort: true,
+                                   extendedEndpointPrefix: "/oauth/v1..2")
+    let services = try OAuthServices(issuer: issuer, explicitDefaultPort: true, oauthPathPrefix: "/oauth/v1..2")
+    let keys = MemoryCredentialKeys()
+    let gateway = try authorizedGateway(services, keys: keys, pool: PidBatchPool(lowWaterMark: 0), roots: await issuer.roots)
+
+    // Inline `..` inside a path segment (`/oauth/v1..2/token`, etc.) is valid and accepted end-to-end.
+    for kind in [CredentialKind.mdl, .ehic] {
+        let authorizeURL = try await gateway.beginCredentialAuthorization(kind)
+        #expect(authorizeURL.absoluteString.hasPrefix("https://pid.bg-open-wallet.bg/oauth/v1..2/authorize?"))
+        let callback = try await services.authorize(authorizeURL)
+        let configuration = try await gateway.completeCredentialAuthorization(callback: callback)
+        try await gateway.issueAuthorizedCredential(configurationID: configuration)
+    }
+    let oauthURLs = await services.oauthRequestURLs
+    #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/v1..2/par"))
+    #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/v1..2/token"))
+    let issuerURLs = await issuer.rawRequestURLs
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/oauth/v1..2/extended/nonce"))
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/oauth/v1..2/mdl-credential"))
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/oauth/v1..2/ehic-credential"))
+
+    // Actual dot-segments (raw or percent-encoded) are rejected by both authorizer and issuer endpoint checks.
+    for badPrefix in ["/oauth/..", "/oauth/.", "/oauth/%2e%2e", "/oauth/%2E%2E", "/oauth/.%2e", "/oauth/%2e", "/oauth/a%2F..%2Fb"] {
+        let badOAuthServices = try OAuthServices(issuer: issuer, explicitDefaultPort: true, oauthPathPrefix: badPrefix)
+        let badOAuthGateway = try authorizedGateway(badOAuthServices, keys: MemoryCredentialKeys(),
+                                                    pool: PidBatchPool(lowWaterMark: 0), roots: await issuer.roots)
+        await #expect(throws: LiveWalletError.unexpectedResponse) {
+            _ = try await badOAuthGateway.beginCredentialAuthorization(.mdl)
+        }
+
+        let badIssuer = try IssuerFixture(domains: domains, nonceInProfile: true, explicitExtendedPort: true,
+                                          extendedEndpointPrefix: badPrefix)
+        let badIssuerServices = try OAuthServices(issuer: badIssuer, explicitDefaultPort: true, oauthPathPrefix: "/oauth/v1..2")
+        let badIssuerGateway = try authorizedGateway(badIssuerServices, keys: MemoryCredentialKeys(),
+                                                     pool: PidBatchPool(lowWaterMark: 0), roots: await badIssuer.roots)
+        let cb = try await badIssuerServices.authorize(await badIssuerGateway.beginCredentialAuthorization(.mdl))
+        let cfg = try await badIssuerGateway.completeCredentialAuthorization(callback: cb)
+        await #expect(throws: LiveWalletError.unexpectedResponse) {
+            try await badIssuerGateway.issueAuthorizedCredential(configurationID: cfg)
+        }
+    }
+
+    // Direct dot-segment checks on URLComponents.
+    #expect(!hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/v1..2/token"))))
+    #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/../token"))))
+    #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/%2e%2e/token"))))
+    #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/%2E%2E/token"))))
+    #expect(hasDotPathSegment(try #require(URLComponents(string: "https://pid.bg-open-wallet.bg/oauth/./token"))))
+}

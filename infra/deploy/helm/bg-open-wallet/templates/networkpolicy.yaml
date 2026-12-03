@@ -18,6 +18,8 @@ spec:
 {{- end }}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if $svc.enabled }}
+{{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) }}
+{{- $hasIngress := or (and $svc.ingress $svc.ingress.exposed) (and $.Values.global.networkPolicy.monitoringNamespace $hasMetrics) (gt (len ($svc.allowedIngressServices | default list)) 0) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -33,6 +35,7 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+  {{- if $hasIngress }}
   ingress:
     {{- if and $svc.ingress $svc.ingress.exposed }}
     - from:
@@ -44,9 +47,9 @@ spec:
               {{- toYaml $.Values.global.networkPolicy.ingressControllerPodSelector | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ $svc.port }}
+          port: {{ int $svc.port }}
     {{- end }}
-    {{- if $.Values.global.networkPolicy.monitoringNamespace }}
+    {{- if and $.Values.global.networkPolicy.monitoringNamespace $hasMetrics }}
     - from:
         - namespaceSelector:
             matchLabels:
@@ -56,7 +59,7 @@ spec:
               {{- toYaml $.Values.global.networkPolicy.monitoringPodSelector | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ $svc.metricsPort }}
+          port: {{ int $svc.metricsPort }}
     {{- end }}
     {{- range $caller := $svc.allowedIngressServices }}
     - from:
@@ -65,8 +68,11 @@ spec:
               {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $caller) | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ $svc.port }}
+          port: {{ int $svc.port }}
     {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
   egress:
     - to:
         - namespaceSelector:
@@ -96,6 +102,7 @@ spec:
     {{- end }}
     - to:
         {{- range $pgCidr := $.Values.global.postgres.cidrs }}
+        {{- $_ := include "bg-open-wallet.ipv4Network" $pgCidr }}
         - ipBlock:
             cidr: {{ $pgCidr }}
         {{- end }}
@@ -114,6 +121,7 @@ spec:
     {{- end }}
     - to:
         {{- range $hsmCidr := $hsmCidrs }}
+        {{- $_ := include "bg-open-wallet.ipv4Network" $hsmCidr }}
         - ipBlock:
             cidr: {{ $hsmCidr }}
         {{- end }}
@@ -158,6 +166,24 @@ spec:
     {{- range . }}
     {{- if not .to }}
     {{- fail (printf "Service %s extraEgress requires explicit destinations" $serviceName) }}
+    {{- end }}
+    {{- range $peer := .to }}
+    {{- if hasKey $peer "ipBlock" }}
+    {{- $block := $peer.ipBlock | default dict }}
+    {{- $net := include "bg-open-wallet.ipv4Network" ($block.cidr | default "") | splitList "," }}
+    {{- $start := int64 (first $net) }}
+    {{- $size := int64 (last $net) }}
+    {{- $end := add $start $size }}
+    {{- range $exc := ($block.except | default list) }}
+    {{- $excNet := include "bg-open-wallet.ipv4Network" $exc | splitList "," }}
+    {{- $excStart := int64 (first $excNet) }}
+    {{- $excSize := int64 (last $excNet) }}
+    {{- $excEnd := add $excStart $excSize }}
+    {{- if not (and (ge $excStart $start) (le $excEnd $end) (lt $excSize $size)) }}
+    {{- fail (printf "Service %s extraEgress ipBlock except %q is not a strict subset of %q" $serviceName $exc $block.cidr) }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
     {{- end }}
     {{- end }}
     {{- toYaml . | nindent 4 }}

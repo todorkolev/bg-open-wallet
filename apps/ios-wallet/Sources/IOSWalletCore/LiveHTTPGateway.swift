@@ -1428,7 +1428,7 @@ extension LiveWalletHTTPGateway {
               components.host?.lowercased() == service.authority(in: domains).lowercased(),
               (components.port ?? 443) == 443, components.user == nil,
               components.password == nil, components.query == nil, components.fragment == nil,
-              !components.path.contains(".."), !components.percentEncodedPath.contains("..")
+              !hasDotPathSegment(components)
         else { throw LiveWalletError.unexpectedResponse }
         var canonical = components
         canonical.scheme = "https"
@@ -1437,6 +1437,27 @@ extension LiveWalletHTTPGateway {
         guard let url = canonical.url else { throw LiveWalletError.unexpectedResponse }
         return url
     }
+}
+
+/// Returns `true` if any path segment is an RFC 3986 dot-segment (`.` or `..`), checking both
+/// raw segments (after case-insensitive `%2e` decoding and full percent-decoding) and decoded segments.
+internal func hasDotPathSegment(_ components: URLComponents) -> Bool {
+    let rawSegments = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+    for raw in rawSegments {
+        let segment = String(raw)
+        if segment == "." || segment == ".." { return true }
+        let dotsDecoded = segment
+            .replacingOccurrences(of: "%2e", with: ".")
+            .replacingOccurrences(of: "%2E", with: ".")
+        if dotsDecoded == "." || dotsDecoded == ".." { return true }
+        guard let decoded = segment.removingPercentEncoding else { return true }
+        if decoded == "." || decoded == ".." { return true }
+    }
+    let decodedSegments = components.path.split(separator: "/", omittingEmptySubsequences: false)
+    for segment in decodedSegments {
+        if segment == "." || segment == ".." { return true }
+    }
+    return false
 }
 
 extension LiveWalletHTTPGateway: LiveCredentialAuthorizationChannel {

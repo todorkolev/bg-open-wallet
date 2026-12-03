@@ -11,6 +11,7 @@ import bg.openwallet.wallet.gateway.CredentialKind
 import bg.openwallet.wallet.gateway.PidScenario
 import bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys
 import bg.openwallet.wallet.net.EncryptedLiveCredentialVault
+import bg.openwallet.wallet.net.HolderSdJwtVerifier
 import bg.openwallet.wallet.net.InMemoryLiveActivationStateStore
 import bg.openwallet.wallet.net.InMemoryLiveCredentialTokenStore
 import bg.openwallet.wallet.net.LiveActivationState
@@ -87,7 +88,7 @@ class LiveCredentialIssuanceTest {
         override fun instant() = now
     }
 
-    private class MemoryKeys(private val pki: MdocTestPki) : LiveCredentialKeys {
+    private class MemoryKeys(private val pki: MdocTestPki, private val now: Instant = NOW) : LiveCredentialKeys {
         val keys = LinkedHashMap<String, KeyPair>()
         val destroyed = mutableListOf<String>()
         override fun generate(alias: String): PublicKey {
@@ -98,7 +99,7 @@ class LiveCredentialIssuanceTest {
             val publicKey = generate(alias)
             val leaf = TestX509.issue(
                 TestX509.name("Holder"), pki.iaca.subjectX500Principal.encoded, publicKey, pki.iacaKey.private,
-                keys.size.toLong() + 10, NOW.minusSeconds(60), NOW.plusSeconds(600), ca = false,
+                keys.size.toLong() + 10, now.minusSeconds(60), now.plusSeconds(600), ca = false,
             )
             return LiveHolderKey(alias, publicKey, listOf(leaf.encoded, pki.iaca.encoded))
         }
@@ -153,11 +154,12 @@ class LiveCredentialIssuanceTest {
         private val explicitPidPort: Boolean = false,
         private val explicitExtendedPort: Boolean = false,
         private val extendedHost: String = "attest.bg-open-wallet.test",
+        val now: Instant = NOW,
     ) : AutoCloseable {
         private val server = HttpsServer.create(InetSocketAddress("localhost", 0), 0)
         val port: Int get() = server.address.port
-        val pki = MdocTestPki.create(NOW)
-        private val foreign = MdocTestPki.create(NOW, name = "Foreign IACA")
+        val pki = MdocTestPki.create(now)
+        private val foreign = MdocTestPki.create(now, name = "Foreign IACA")
         var tamper = Tamper.NONE
         val proofNonces = mutableListOf<String>()
         val proofAudiences = mutableListOf<String>()
@@ -210,12 +212,16 @@ class LiveCredentialIssuanceTest {
         var trustList: Any = ""
         var chunkedTrustList = false
         var tokenScopeJson: ((String) -> String)? = null
+        var tokenOverride: String? = null
         var parLifetimeJson: String? = "90"
         var tokenLifetimeJson = "600"
+        var extendedValidFrom: Instant = now.minusSeconds(60)
+        var extendedValidUntil: Instant = now.plusSeconds(30L * 86_400)
         var wiaClaimsTransform: (ByteArray) -> ByteArray = { it }
         var ehicHeaderTransform: (ByteArray) -> ByteArray = { it }
         var ehicPayloadTransform: (ByteArray) -> ByteArray = { it }
         var ehicDisclosureTransform: (ByteArray) -> ByteArray = { it }
+        var ehicCustomSdJwt: ((ECPublicKey) -> String)? = null
         var keyAttestationPadding = ""
         val credentialRequestSizes = mutableListOf<Int>()
 
@@ -294,7 +300,7 @@ class LiveCredentialIssuanceTest {
                     val jkt = verifyDpop(exchange, "${par.issuer}/token", accessToken = null)
                     assertEquals("DPoP key must be the one bound by dpop_jkt at PAR", par.form["dpop_jkt"], jkt)
                     val scope = requireNotNull(par.form["scope"])
-                    val token = "token-$scope"
+                    val token = tokenOverride ?: "token-$scope"
                     tokenBindings[token] = jkt
                     tokenWias[token] = par.wia
                     val scopeField = tokenScopeJson?.invoke(scope) ?: ",\"scope\":\"$scope\""
@@ -434,7 +440,7 @@ class LiveCredentialIssuanceTest {
                 val mdoc = MdocTestIssuer.issuerSigned(
                     pki, MdocIssuerSignedVerifier.MDL_DOC_TYPE, "org.iso.18013.5.1",
                     listOf("family_name" to CborEncoding.text("Petrova"), "driving_privileges" to CborEncoding.array()),
-                    bound, NOW.minusSeconds(60), NOW.plusSeconds(30L * 86_400), status = 5L to MDL_STATUS,
+                    bound, extendedValidFrom, extendedValidUntil, status = 5L to MDL_STATUS,
                 )
                 val credential = Base64.getEncoder().encodeToString(mdoc)
                 respondRaw(exchange,
@@ -443,8 +449,9 @@ class LiveCredentialIssuanceTest {
             }
             route("/attest/openid4vci/$RUN/ehic-credential") { exchange ->
                 val key = admitRequest(exchange, EHIC, advertisedExtendedIssuer, "attest-nonce").single()
+                val sdJwt = ehicCustomSdJwt?.invoke(key) ?: ehic(key)
                 respondRaw(exchange,
-                    """{"format":"dc+sd-jwt","vct":"$EHIC","credential":"${ehic(key)}","status":{"idx":7,"uri":"$EHIC_STATUS"}}""",
+                    """{"format":"dc+sd-jwt","vct":"$EHIC","credential":"$sdJwt","status":{"idx":7,"uri":"$EHIC_STATUS"}}""",
                 )
             }
             server.start()
@@ -513,8 +520,8 @@ class LiveCredentialIssuanceTest {
                 "alg" to "ES256", "typ" to "dc+sd-jwt", "x5c" to listOf(Base64.getEncoder().encodeToString(pki.ds.encoded)),
             )))
             val payload = ehicPayloadTransform(json(mapOf(
-                "iss" to advertisedExtendedIssuer, "vct" to EHIC, "iat" to NOW.epochSecond - 60, "nbf" to NOW.epochSecond - 60,
-                "exp" to NOW.epochSecond + 30L * 86_400, "_sd_alg" to "sha-256", "_sd" to digests,
+                "iss" to advertisedExtendedIssuer, "vct" to EHIC, "iat" to extendedValidFrom.epochSecond, "nbf" to extendedValidFrom.epochSecond,
+                "exp" to extendedValidUntil.epochSecond, "_sd_alg" to "sha-256", "_sd" to digests,
                 "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(key)),
                 "status" to mapOf("status_list" to mapOf("idx" to 7, "uri" to EHIC_STATUS)),
             )))
@@ -634,30 +641,31 @@ class LiveCredentialIssuanceTest {
         roots: List<X509Certificate> = listOf(services.pki.iaca),
         authorized: Boolean = true,
         productionAuthorizer: Boolean = false,
-        failingSummaryStorage: Boolean = false,
+        var failingSummaryStorage: Boolean = false,
         explicitExtendedIssuer: URI? = null,
+        val now: Instant = services.now,
     ) {
-        val keys = MemoryKeys(services.pki)
+        val keys = MemoryKeys(services.pki, now)
         val authorization = Authorization(URI(services.extendedIssuer))
         val settings = services.settings()
 
         /** The production authorizer exactly as both WalletGatewayFactory flavours build it. */
         val liveAuthorization: LiveWalletCredentialAuthorization? = if (productionAuthorizer) {
             if (explicitExtendedIssuer != null) {
-                LiveWalletCredentialAuthorization(keys, explicitExtendedIssuer, LiveCredentialWiring.REDIRECT_URI, clock = FixedClock(NOW))
+                LiveWalletCredentialAuthorization(keys, explicitExtendedIssuer, LiveCredentialWiring.REDIRECT_URI, clock = FixedClock(now))
             } else {
-                LiveCredentialWiring.authorization(keys, settings, services.transport, FixedClock(NOW))
+                LiveCredentialWiring.authorization(keys, settings, services.transport, FixedClock(now))
             }
         } else {
             null
         }
         val activation = InMemoryLiveActivationStateStore().apply {
-            save(LiveActivationState(unit = OperationalLiveUnit("unit-1", "account-1", "unit-pop-1", SESSION_HANDLE, NOW.plusSeconds(3_600))))
+            save(LiveActivationState(unit = OperationalLiveUnit("unit-1", "account-1", "unit-pop-1", SESSION_HANDLE, now.plusSeconds(3_600))))
         }
         val admitted = mutableListOf<SingleUsePidInstance>()
-        private val pool = PidBatchPool(lowWaterMark = 0)
+        val pool = PidBatchPool(lowWaterMark = 0)
         var sealed: ByteArray? = null
-        private val cipher = AesGcmWalletCipher(SecretKeySpec(ByteArray(32) { (it * 7).toByte() }, "AES"))
+        val cipher = AesGcmWalletCipher(SecretKeySpec(ByteArray(32) { (it * 7).toByte() }, "AES"))
         val vault = EncryptedLiveCredentialVault(
             EncryptedWalletStorage(
                 { sealed?.copyOf() },
@@ -665,15 +673,17 @@ class LiveCredentialIssuanceTest {
                 cipher,
             ),
             admitPid = { instances ->
-                PidBatchIssuance.admitIssuedBatch(pool, instances, roots, keys::publicKey, now = NOW).also {
+                PidBatchIssuance.admitIssuedBatch(pool, instances, roots, keys::publicKey, now = now).also {
                     admitted += instances
                 }
             },
             pidRemaining = { admitted.size },
             roots = { roots },
+            pidValidUntil = { pool.latestValidUntil },
+            clock = FixedClock(now),
         )
         val gateway = LiveWalletHttpGateway(
-            settings, services.transport, MemoryCatalogueCheckpoint(), clock = FixedClock(NOW),
+            settings, services.transport, MemoryCatalogueCheckpoint(), clock = FixedClock(now),
             credentialAuthorization = liveAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
             activationStore = activation,
             physicalWalletKeys = AndroidHardwareKeyStore(EnrolledUnitKey(services.enrolledUnitKey), { true }, {}),
@@ -946,16 +956,18 @@ class LiveCredentialIssuanceTest {
             assertEquals(CredentialKind.MDL, mdl.kind)
             assertEquals(CredentialKind.EHIC, ehic.kind)
             assertEquals(services.extendedIssuer, mdl.issuer)
-            assertEquals(NOW.plusSeconds(30L * 86_400).toEpochMilli(), mdl.validUntil)
+            assertEquals(NOW.plusSeconds(30L * 86_400).epochSecond, mdl.validUntil)
             assertEquals(2, wallet.keys.keys.size)
             assertEquals(listOf(1, 1), wallet.authorization.attestedKeyCounts)
             assertEquals(setOf(CredentialKind.MDL, CredentialKind.EHIC), wallet.gateway.snapshot().credentials.map { it.kind }.toSet())
 
             val sealed = String(requireNotNull(wallet.sealed), Charsets.ISO_8859_1)
             assertFalse("credentials must be sealed at rest", "dc+sd-jwt" in sealed || "Petrova" in sealed || EHIC in sealed)
-            // Re-issuing replaces, never duplicates, the stored credential of that kind.
+            // Re-issuing replaces, never duplicates, the stored credential of that kind and destroys the old key.
             wallet.gateway.issueDrivingLicence()
             assertEquals(2, wallet.gateway.snapshot().credentials.size)
+            assertEquals(2, wallet.keys.keys.size)
+            assertEquals(1, wallet.keys.destroyed.size)
         }
     }
 
@@ -1323,6 +1335,277 @@ class LiveCredentialIssuanceTest {
             assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, (runCatching { later.headers("bgow_pid_mdoc", URI(services.pidIssuer)) }.exceptionOrNull() as LiveRefusal).issue)
             assertEquals(LiveIssue.FLOW_UNAVAILABLE, (runCatching { later.extendedIssuer() }.exceptionOrNull() as LiveRefusal).issue)
             assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { authorizer.accept(emptySet(), "t", 60, services.pidIssuer) }.exceptionOrNull() as LiveRefusal).issue)
+        }
+    }
+
+    @Test
+    fun livePidSummaryUsesMsoExpiryInEpochSecondsAndDateFormattingNeverThrows() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+            wallet.gateway.beginPid(PidScenario.STANDARD)
+
+            val pid = wallet.gateway.snapshot().credentials.single()
+            assertEquals(CredentialKind.PID, pid.kind)
+            assertEquals(NOW.epochSecond, pid.validFrom)
+            assertEquals(NOW.plusSeconds(90L * 86_400).epochSecond, pid.validUntil)
+            assertFalse(isCredentialExpired(pid.validUntil, NOW.epochSecond))
+            assertTrue(isCredentialExpired(pid.validUntil, NOW.plusSeconds(90L * 86_400).epochSecond))
+
+            val dateLabel = formatEpochSeconds(pid.validUntil, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
+            val dateTimeLabel = formatEpochSeconds(pid.validFrom, dateOnly = false, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
+            assertTrue("expected 2027 expiry label, got $dateLabel", "2027" in dateLabel)
+            assertTrue("expected 2026 issue label, got $dateTimeLabel", "2026" in dateTimeLabel)
+
+            // Defensive UI date formatting never throws DateTimeException on extreme or legacy millis timestamps.
+            for (extreme in listOf(Long.MAX_VALUE, Long.MIN_VALUE, Instant.MAX.epochSecond, Instant.MIN.epochSecond, NOW.toEpochMilli())) {
+                assertEquals("—", formatEpochSeconds(extreme, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC))
+                assertEquals("—", formatEpochSeconds(extreme, dateOnly = false, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC))
+            }
+
+            // Reloading a legacy vault that persisted PID issued_at in millis and omitted valid_until stays safe.
+            val legacyStorage = EncryptedWalletStorage(
+                { wallet.sealed?.copyOf() },
+                { wallet.sealed = it.copyOf() },
+                wallet.cipher,
+            )
+            val legacyJson = json(
+                mapOf(
+                    "v" to 1L,
+                    "pid" to mapOf("issuer" to services.pidIssuer, "batch_count" to 10L, "issued_at" to NOW.toEpochMilli()),
+                    "extended" to emptyList<Any>(),
+                ),
+            )
+            legacyStorage.write(legacyStorage.seal(legacyJson, "bg.openwallet.wallet.live.credentials.v1".toByteArray(Charsets.US_ASCII)))
+            val reloaded = EncryptedLiveCredentialVault(
+                legacyStorage,
+                admitPid = { 0 },
+                pidRemaining = { 0 },
+                roots = { listOf(services.pki.iaca) },
+                pidValidUntil = { null },
+                clock = FixedClock(NOW),
+            )
+            val legacyPid = reloaded.credentials().single()
+            assertEquals(NOW.epochSecond, legacyPid.validFrom)
+            assertEquals(NOW.epochSecond, legacyPid.validUntil)
+            assertTrue("2026" in formatEpochSeconds(legacyPid.validUntil, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC))
+        }
+    }
+
+    @Test
+    fun expiredMdlAndEhicShowAsExpiredImmediatelyAndAfterVaultReload() = runBlocking {
+        val issuedAt = Instant.parse("2025-12-31T00:00:00Z")
+        val expiresAt = Instant.parse("2026-01-01T00:00:00Z")
+        val afterExpiry = Instant.parse("2026-01-02T00:00:00Z")
+        Services(now = issuedAt).use { services ->
+            services.extendedValidFrom = issuedAt.minusSeconds(60)
+            services.extendedValidUntil = expiresAt
+            val wallet = Wallet(services, now = issuedAt)
+
+            val immediateMdl = wallet.gateway.issueDrivingLicence()
+            val immediateEhic = wallet.gateway.issueHealthCard()
+
+            for (credential in listOf(immediateMdl, immediateEhic)) {
+                assertEquals(issuedAt.minusSeconds(60).epochSecond, credential.validFrom)
+                assertEquals(expiresAt.epochSecond, credential.validUntil)
+                assertFalse("valid before expiry", isCredentialExpired(credential.validUntil, issuedAt.epochSecond))
+                assertTrue("expired on 2026-01-02", isCredentialExpired(credential.validUntil, afterExpiry.epochSecond))
+                val formatted = formatEpochSeconds(credential.validUntil, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
+                assertTrue("expected 2026 formatted expiry, got $formatted", "2026" in formatted)
+                assertFalse("must not format millis as year +57971", "57971" in formatted)
+            }
+
+            // Reload from sealed vault storage and verify both mDL and EHIC still use epoch seconds.
+            val reloadedVault = EncryptedLiveCredentialVault(
+                EncryptedWalletStorage({ wallet.sealed?.copyOf() }, { wallet.sealed = it.copyOf() }, wallet.cipher),
+                admitPid = { 0 },
+                pidRemaining = { 0 },
+                roots = { listOf(services.pki.iaca) },
+                pidValidUntil = { null },
+                clock = FixedClock(afterExpiry),
+            )
+            val reloaded = reloadedVault.credentials().associateBy { it.kind }
+            assertEquals(setOf(CredentialKind.MDL, CredentialKind.EHIC), reloaded.keys)
+            for (kind in listOf(CredentialKind.MDL, CredentialKind.EHIC)) {
+                val credential = requireNotNull(reloaded[kind])
+                assertEquals(issuedAt.minusSeconds(60).epochSecond, credential.validFrom)
+                assertEquals(expiresAt.epochSecond, credential.validUntil)
+                assertTrue("$kind must show expired on 2026-01-02", isCredentialExpired(credential.validUntil, afterExpiry.epochSecond))
+                val formatted = formatEpochSeconds(credential.validUntil, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
+                assertTrue("expected 2026 formatted expiry for $kind, got $formatted", "2026" in formatted)
+            }
+
+            // Backwards compatibility: legacy vault entries stored in epoch milliseconds reload as epoch seconds.
+            val aad = "bg.openwallet.wallet.live.credentials.v1".toByteArray(Charsets.US_ASCII)
+            val legacyStorage = EncryptedWalletStorage({ wallet.sealed?.copyOf() }, { wallet.sealed = it.copyOf() }, wallet.cipher)
+            val legacyDoc = json(
+                mapOf(
+                    "v" to 1L,
+                    "extended" to listOf(
+                        mapOf(
+                            "kind" to "MDL", "issuer" to services.extendedIssuer,
+                            "valid_from" to issuedAt.minusSeconds(60).toEpochMilli(),
+                            "valid_until" to expiresAt.toEpochMilli(),
+                            "key_alias" to "legacy-mdl", "format" to "mso_mdoc", "credential" to "YQ==",
+                        ),
+                    ),
+                ),
+            )
+            legacyStorage.write(legacyStorage.seal(legacyDoc, aad))
+            val migrated = reloadedVault.credentials().single()
+            assertEquals(issuedAt.minusSeconds(60).epochSecond, migrated.validFrom)
+            assertEquals(expiresAt.epochSecond, migrated.validUntil)
+            assertTrue(isCredentialExpired(migrated.validUntil, afterExpiry.epochSecond))
+        }
+    }
+
+    @Test
+    fun oauthCompletionAcceptsAccessTokensUpToStoreLimitAndRejectsOversized() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services, productionAuthorizer = true)
+            wallet.gateway.acceptProviderSessionHandoff(SESSION_HANDLE, services.providerBearer)
+            val authorizer = requireNotNull(wallet.liveAuthorization)
+
+            for (length in listOf(2_049, 16_384)) {
+                val expectedToken = "t".repeat(length)
+                services.tokenOverride = expectedToken
+                val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.PID))
+                val granted = wallet.gateway.completeCredentialAuthorization(callback)
+                assertEquals(setOf(LiveCredentialWire.PID_MDOC_CONFIGURATION), granted)
+                assertEquals(expectedToken, authorizer.headers(LiveCredentialWire.PID_MDOC_CONFIGURATION, URI(services.pidIssuer)).accessToken)
+            }
+
+            services.tokenOverride = "t".repeat(16_385)
+            val callback = services.browse(wallet.gateway.beginCredentialAuthorization(CredentialKind.MDL))
+            val error = runCatching { wallet.gateway.completeCredentialAuthorization(callback) }.exceptionOrNull()
+            assertEquals(LiveIssue.MALFORMED_RESPONSE, (error as LiveRefusal).issue)
+            assertFalse(authorizer.isAuthorized(LiveCredentialWire.MDL_CONFIGURATION))
+        }
+    }
+
+    @Test
+    fun reissuingMdlAndEhicDestroysReplacedHardwareKeyOnlyAfterPersistence() = runBlocking {
+        Services().use { services ->
+            val wallet = Wallet(services)
+
+            // mDL issued twice: only the second hardware key remains; the first is destroyed.
+            val mdl1 = wallet.gateway.issueDrivingLicence()
+            val mdlAlias1 = mdl1.id.removePrefix("MDL-")
+            assertEquals(setOf(mdlAlias1), wallet.keys.keys.keys)
+            assertTrue(wallet.keys.destroyed.isEmpty())
+
+            val mdl2 = wallet.gateway.issueDrivingLicence()
+            val mdlAlias2 = mdl2.id.removePrefix("MDL-")
+            assertTrue(mdlAlias1 != mdlAlias2)
+            assertEquals(setOf(mdlAlias2), wallet.keys.keys.keys)
+            assertEquals(listOf(mdlAlias1), wallet.keys.destroyed)
+
+            // EHIC issued twice: only the latest mDL + latest EHIC keys remain; the first EHIC key is destroyed.
+            val ehic1 = wallet.gateway.issueHealthCard()
+            val ehicAlias1 = ehic1.id.removePrefix("EHIC-")
+            assertEquals(setOf(mdlAlias2, ehicAlias1), wallet.keys.keys.keys)
+
+            val ehic2 = wallet.gateway.issueHealthCard()
+            val ehicAlias2 = ehic2.id.removePrefix("EHIC-")
+            assertTrue(ehicAlias1 != ehicAlias2)
+            assertEquals(setOf(mdlAlias2, ehicAlias2), wallet.keys.keys.keys)
+            assertEquals(listOf(mdlAlias1, ehicAlias1), wallet.keys.destroyed)
+
+            // If vault persistence fails during reissuance, the new key is destroyed and the existing key survives.
+            wallet.failingSummaryStorage = true
+            assertTrue(runCatching { wallet.gateway.issueDrivingLicence() }.isFailure)
+            assertEquals(setOf(mdlAlias2, ehicAlias2), wallet.keys.keys.keys)
+            assertEquals(3, wallet.keys.destroyed.size)
+            assertFalse(mdlAlias2 in wallet.keys.destroyed)
+            wallet.failingSummaryStorage = false
+            assertEquals(setOf(mdl2.id, ehic2.id), wallet.gateway.snapshot().credentials.map { it.id }.toSet())
+        }
+    }
+
+    @Test
+    fun ehicVerifierRejectsReservedAndConflictingDisclosureNamesAndMalformedDigestsOrSalts() = runBlocking {
+        Services().use { services ->
+            val holderKey = TestX509.p256().public as ECPublicKey
+            fun signSdJwt(
+                disclosures: List<String>,
+                digestsOverride: List<String>? = null,
+                extraPayload: Map<String, Any> = emptyMap(),
+            ): String {
+                val digests = digestsOverride ?: disclosures.map {
+                    url(MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.US_ASCII)))
+                }
+                val header = json(mapOf(
+                    "alg" to "ES256", "typ" to "dc+sd-jwt",
+                    "x5c" to listOf(Base64.getEncoder().encodeToString(services.pki.ds.encoded)),
+                ))
+                val payload = json(
+                    mapOf(
+                        "iss" to services.advertisedExtendedIssuer,
+                        "vct" to EHIC,
+                        "iat" to NOW.epochSecond - 60,
+                        "nbf" to NOW.epochSecond - 60,
+                        "exp" to NOW.epochSecond + 86_400,
+                        "_sd_alg" to "sha-256",
+                        "_sd" to digests,
+                        "cnf" to mapOf("jwk" to LiveCredentialProofs.jwk(holderKey)),
+                        "status" to mapOf("status_list" to mapOf("idx" to 7, "uri" to EHIC_STATUS)),
+                    ) + extraPayload,
+                )
+                val input = url(header) + "." + url(payload)
+                val sig = Signature.getInstance("SHA256withECDSA").run {
+                    initSign(services.pki.dsKey.private)
+                    update(input.toByteArray(Charsets.US_ASCII))
+                    TestX509.derToP1363(sign())
+                }
+                return input + "." + url(sig) + "~" + disclosures.joinToString("~") + "~"
+            }
+
+            fun verify(sdJwt: String) = HolderSdJwtVerifier.verify(
+                sdJwt = sdJwt,
+                expectedVct = EHIC,
+                expectedIssuer = services.advertisedExtendedIssuer,
+                deviceKey = holderKey,
+                roots = listOf(services.pki.iaca),
+                now = NOW,
+            )
+
+            // Baseline valid EHIC succeeds.
+            val validDisclosure = url(json(listOf("c2FsdC0xLWZvci1laGlj", "issuing_country", "BG")))
+            assertEquals(setOf("issuing_country"), verify(signSdJwt(listOf(validDisclosure))).claims)
+
+            // Finding 5: disclosure duplicating a plaintext claim (both existing standard claim and explicit plaintext claim).
+            val collidesWithIss = url(json(listOf("c2FsdC0xLWZvci1laGlj", "iss", "https://attacker.example")))
+            assertEquals(LiveIssue.REQUEST_REFUSED, (runCatching { verify(signSdJwt(listOf(collidesWithIss))) }.exceptionOrNull() as LiveRefusal).issue)
+            assertEquals(
+                LiveIssue.REQUEST_REFUSED,
+                (runCatching { verify(signSdJwt(listOf(validDisclosure), extraPayload = mapOf("issuing_country" to "DE"))) }.exceptionOrNull() as LiveRefusal).issue,
+            )
+
+            // Finding 5: reserved disclosure claim names "_sd" and "...".
+            for (reserved in listOf("_sd", "...")) {
+                val disclosure = url(json(listOf("c2FsdC0xLWZvci1laGlj", reserved, "bad")))
+                assertEquals(
+                    "reserved claim $reserved must be rejected",
+                    LiveIssue.REQUEST_REFUSED,
+                    (runCatching { verify(signSdJwt(listOf(disclosure))) }.exceptionOrNull() as LiveRefusal).issue,
+                )
+            }
+
+            // Finding 6: duplicate _sd digest in payload.
+            val validDigest = url(MessageDigest.getInstance("SHA-256").digest(validDisclosure.toByteArray(Charsets.US_ASCII)))
+            assertEquals(
+                LiveIssue.REQUEST_REFUSED,
+                (runCatching { verify(signSdJwt(listOf(validDisclosure), digestsOverride = listOf(validDigest, validDigest))) }.exceptionOrNull() as LiveRefusal).issue,
+            )
+
+            // Finding 6: non-string or empty disclosure salt.
+            for (rawSalt in listOf("123", "true", "null", "[]", "{}", "\"\"")) {
+                val badDisclosure = url("""[$rawSalt,"issuing_country","BG"]""".toByteArray(Charsets.UTF_8))
+                assertEquals(
+                    "salt $rawSalt must be rejected",
+                    LiveIssue.REQUEST_REFUSED,
+                    (runCatching { verify(signSdJwt(listOf(badDisclosure))) }.exceptionOrNull() as LiveRefusal).issue,
+                )
+            }
         }
     }
 

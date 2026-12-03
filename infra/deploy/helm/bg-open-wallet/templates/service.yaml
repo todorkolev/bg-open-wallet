@@ -1,5 +1,6 @@
 {{- range $serviceName, $svc := .Values.services }}
 {{- if $svc.enabled }}
+{{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) }}
 ---
 apiVersion: v1
 kind: Service
@@ -14,13 +15,15 @@ spec:
     {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
   ports:
     - name: http
-      port: {{ $svc.port }}
+      port: {{ int $svc.port }}
       targetPort: http
       protocol: TCP
+    {{- if $hasMetrics }}
     - name: metrics
-      port: {{ $svc.metricsPort }}
+      port: {{ int $svc.metricsPort }}
       targetPort: metrics
       protocol: TCP
+    {{- end }}
 {{- if $svc.statefulSet }}
 ---
 # Governing headless Service for the single-replica StatefulSet.

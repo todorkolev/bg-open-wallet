@@ -118,10 +118,12 @@ private fun strictBase64(environment: Map<String, String>, name: String): ByteAr
 
 private fun strictKeyPair(environment: Map<String, String>, publicName: String, privateName: String): KeyPair = try {
     val factory = KeyFactory.getInstance("EC")
-    KeyPair(
+    val pair = KeyPair(
         factory.generatePublic(X509EncodedKeySpec(strictBase64(environment, publicName))),
         factory.generatePrivate(PKCS8EncodedKeySpec(strictBase64(environment, privateName))),
     )
+    require(ecP256KeyPairMatches(pair)) { "$publicName / $privateName private key does not match public key" }
+    pair
 } catch (failure: java.security.GeneralSecurityException) {
     throw IllegalArgumentException("$publicName / $privateName is not a valid EC key pair", failure)
 }

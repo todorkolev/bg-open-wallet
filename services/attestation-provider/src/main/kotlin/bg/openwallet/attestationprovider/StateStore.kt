@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Clock
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 internal enum class BatchPhase { PREPARED, ASSOCIATED, COMMITTED, TERMINAL }
 
@@ -157,6 +159,8 @@ internal class AttestationStateStore(
     private val maxDpopReplay: Int = MAX_DPOP_REPLAY,
     private val maxLiveNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
 ) {
+    private val absolutePath: Path = path.toAbsolutePath().normalize()
+    private val lockPath: Path = absolutePath.resolveSibling("${absolutePath.fileName}.lock")
     private val nonces = linkedMapOf<String, NonceState>()
     private val batches = linkedMapOf<String, BatchRecord>()
     private val allocationIntents = linkedMapOf<String, AllocationIntent>()
@@ -167,10 +171,31 @@ internal class AttestationStateStore(
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
         require(maxLiveNoncesPerSource in 1..MAX_LIVE_NONCES)
-        load()
+        withLockedState {
+            if (Files.exists(absolutePath)) {
+                val now = clock.instant()
+                if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persistUnlocked()
+            }
+        }
     }
 
-    @Synchronized fun createNonce(nonce: NonceState) {
+    private fun <T> withLockedState(action: () -> T): T {
+        val jvmLock = LOCKS.computeIfAbsent(lockPath) { ReentrantLock() }
+        jvmLock.lock()
+        try {
+            Files.createDirectories(lockPath.parent)
+            FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { lockChannel ->
+                lockChannel.lock().use {
+                    reloadUnlocked()
+                    return action()
+                }
+            }
+        } finally {
+            jvmLock.unlock()
+        }
+    }
+
+    @Synchronized fun createNonce(nonce: NonceState) = withLockedState {
         val now = clock.instant()
         val live = nonces.filterTo(linkedMapOf()) { now.isBefore(it.value.expiresAt) }
         if (!now.isBefore(nonce.expiresAt) || nonce.value in live) throw ProtocolFailure(FailureReason.INVALID_NONCE)
@@ -186,22 +211,26 @@ internal class AttestationStateStore(
         if (live.size >= maxLiveNonces * RETAINED_NONCE_FACTOR) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
 
         live[nonce.value] = nonce.copy()
-        persist(nonceRows = live.values)
+        persistUnlocked(nonceRows = live.values)
         nonces.clear()
         nonces.putAll(live)
     }
 
-    @Synchronized fun nonce(value: String): NonceState? = nonces[value]?.copy()
+    @Synchronized fun nonce(value: String): NonceState? = withLockedState { nonces[value]?.copy() }
 
-    @Synchronized fun releaseUnusedNonce(value: String) {
-        if (nonces[value]?.let { it.requestDigest == null } != true) return
+    @Synchronized fun releaseUnusedNonce(value: String) = withLockedState {
+        if (nonces[value]?.let { it.requestDigest == null } != true) return@withLockedState
         val staged = LinkedHashMap(nonces).apply { remove(value) }
-        persist(nonceRows = staged.values)
+        persistUnlocked(nonceRows = staged.values)
         nonces.remove(value)
     }
 
     /** Read-only precondition: the nonce is available and belongs to the requested issuance flow. */
-    @Synchronized fun requireConsumableNonce(value: String, now: Instant, purpose: NoncePurpose) {
+    @Synchronized fun requireConsumableNonce(value: String, now: Instant, purpose: NoncePurpose) = withLockedState {
+        requireConsumableNonceUnlocked(value, now, purpose)
+    }
+
+    private fun requireConsumableNonceUnlocked(value: String, now: Instant, purpose: NoncePurpose) {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
         if (state.purpose != purpose || state.requestDigest != null || !now.isBefore(state.expiresAt)) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
@@ -209,59 +238,70 @@ internal class AttestationStateStore(
     }
 
     /** Read-only precondition: the DPoP proof identifier has not been reserved by a live entry. */
-    @Synchronized fun requireUnreservedDpop(jkt: String, jti: String, now: Instant) {
+    @Synchronized fun requireUnreservedDpop(jkt: String, jti: String, now: Instant) = withLockedState {
+        requireUnreservedDpopUnlocked(jkt, jti, now)
+    }
+
+    private fun requireUnreservedDpopUnlocked(jkt: String, jti: String, now: Instant) {
         val expiry = dpopReplay["$jkt:$jti"]
         if (expiry != null && now.isBefore(expiry)) throw ProtocolFailure(FailureReason.REPLAY)
     }
 
     /** Number of unexpired nonces that still occupy admission capacity (issued, neither consumed nor bound). */
-    @Synchronized fun outstandingNonceCount(now: Instant = clock.instant()): Int =
+    @Synchronized fun outstandingNonceCount(now: Instant = clock.instant()): Int = withLockedState {
         nonces.values.count { it.requestDigest == null && now.isBefore(it.expiresAt) }
+    }
 
-    @Synchronized fun dpopReserved(jkt: String, jti: String): Boolean = dpopReplay.containsKey("$jkt:$jti")
+    @Synchronized fun dpopReserved(jkt: String, jti: String): Boolean = withLockedState {
+        dpopReplay.containsKey("$jkt:$jti")
+    }
 
-    @Synchronized fun bindNonce(value: String, requestDigest: String) {
+    @Synchronized fun bindNonce(value: String, requestDigest: String) = withLockedState {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
         if (state.purpose != NoncePurpose.POA) throw ProtocolFailure(FailureReason.INVALID_NONCE)
-        if (state.requestDigest == requestDigest) return
+        if (state.requestDigest == requestDigest) return@withLockedState
         if (state.requestDigest != null) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         val updated = state.copy(requestDigest = requestDigest)
         val staged = LinkedHashMap(nonces).apply { put(value, updated) }
-        persist(nonceRows = staged.values)
+        persistUnlocked(nonceRows = staged.values)
         nonces[value] = updated
     }
 
-    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant, purpose: NoncePurpose) {
-        requireConsumableNonce(value, now, purpose)
+    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant, purpose: NoncePurpose) = withLockedState {
+        requireConsumableNonceUnlocked(value, now, purpose)
         val consumed = nonces.getValue(value).copy(requestDigest = "CONSUMED")
         val staged = LinkedHashMap(nonces).apply { put(value, consumed) }
-        persist(nonceRows = staged.values)
+        persistUnlocked(nonceRows = staged.values)
         nonces[value] = consumed
     }
 
-    @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) {
+    @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) = withLockedState {
         val live = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         val key = "$jkt:$jti"
         if (live.containsKey(key)) throw ProtocolFailure(FailureReason.REPLAY)
         if (live.size >= maxDpopReplay) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
         live[key] = expiresAt
-        persist(dpopReplayRows = live)
+        persistUnlocked(dpopReplayRows = live)
         dpopReplay.clear()
         dpopReplay.putAll(live)
     }
 
-    @Synchronized fun requireUnusedExtendedToken(jti: String, now: Instant) {
+    @Synchronized fun requireUnusedExtendedToken(jti: String, now: Instant) = withLockedState {
+        requireUnusedExtendedTokenUnlocked(jti, now)
+    }
+
+    private fun requireUnusedExtendedTokenUnlocked(jti: String, now: Instant) {
         if (extendedTokenUses[jti]?.isAfter(now) == true) throw ProtocolFailure(FailureReason.REPLAY)
     }
 
     @Synchronized fun consumeExtendedIssuance(
         tokenJti: String, tokenExpiresAt: Instant, dpopJkt: String, dpopJti: String, dpopExpiresAt: Instant,
         nonceValue: String, proofAndStatusDeadline: Instant,
-    ) {
+    ) = withLockedState {
         val now = clock.instant()
-        requireUnreservedDpop(dpopJkt, dpopJti, now)
-        requireConsumableNonce(nonceValue, now, NoncePurpose.EXTENDED)
-        requireUnusedExtendedToken(tokenJti, now)
+        requireUnreservedDpopUnlocked(dpopJkt, dpopJti, now)
+        requireConsumableNonceUnlocked(nonceValue, now, NoncePurpose.EXTENDED)
+        requireUnusedExtendedTokenUnlocked(tokenJti, now)
         if (!now.isBefore(minOf(tokenExpiresAt, dpopExpiresAt, proofAndStatusDeadline))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
@@ -272,7 +312,7 @@ internal class AttestationStateStore(
         replay["$dpopJkt:$dpopJti"] = dpopExpiresAt
         val consumed = nonces.getValue(nonceValue).copy(requestDigest = "CONSUMED")
         val staged = LinkedHashMap(nonces).apply { put(nonceValue, consumed) }
-        persist(nonceRows = staged.values, dpopReplayRows = replay, extendedTokenRows = tokens)
+        persistUnlocked(nonceRows = staged.values, dpopReplayRows = replay, extendedTokenRows = tokens)
         nonces[nonceValue] = consumed
         dpopReplay.clear()
         dpopReplay.putAll(replay)
@@ -280,34 +320,34 @@ internal class AttestationStateStore(
         extendedTokenUses.putAll(tokens)
     }
 
-    @Synchronized fun findByGrant(jti: String): BatchRecord? = batches[jti]?.copySafe()
+    @Synchronized fun findByGrant(jti: String): BatchRecord? = withLockedState { batches[jti]?.copySafe() }
 
-    @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent {
+    @Synchronized fun beginAllocation(intent: AllocationIntent): AllocationIntent = withLockedState {
         val existing = allocationIntents[intent.grantJti]
         if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         if (existing == null || (existing.batchValidUntil == null && existing.associationId == intent.associationId)) {
             checkNotNull(intent.batchValidUntil)
             val copied = intent.copy()
             val staged = LinkedHashMap(allocationIntents).apply { put(copied.grantJti, copied) }
-            persist(allocationIntentRows = staged.values)
+            persistUnlocked(allocationIntentRows = staged.values)
             allocationIntents[copied.grantJti] = copied
         }
-        return allocationIntents.getValue(intent.grantJti).copy()
+        allocationIntents.getValue(intent.grantJti).copy()
     }
 
-    @Synchronized fun allocationIntent(jti: String): AllocationIntent? = allocationIntents[jti]?.copy()
+    @Synchronized fun allocationIntent(jti: String): AllocationIntent? = withLockedState { allocationIntents[jti]?.copy() }
 
-    @Synchronized fun prepare(record: BatchRecord) {
+    @Synchronized fun prepare(record: BatchRecord) = withLockedState {
         if (batches.containsKey(record.grantJti)) throw ProtocolFailure(FailureReason.CONFLICT)
         val copied = record.copySafe()
         val stagedBatches = LinkedHashMap(batches).apply { put(copied.grantJti, copied) }
         val stagedIntents = LinkedHashMap(allocationIntents).apply { remove(copied.grantJti) }
-        persist(allocationIntentRows = stagedIntents.values, batchRowsMap = stagedBatches)
+        persistUnlocked(allocationIntentRows = stagedIntents.values, batchRowsMap = stagedBatches)
         batches[copied.grantJti] = copied
         allocationIntents.remove(copied.grantJti)
     }
 
-    @Synchronized fun associate(jti: String, evidenceDigest: String, retirementReceipt: String) {
+    @Synchronized fun associate(jti: String, evidenceDigest: String, retirementReceipt: String) = withLockedState {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.PREPARED && record.phase != BatchPhase.ASSOCIATED) throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.statusEvidenceDigest != null && record.statusEvidenceDigest != evidenceDigest) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -317,21 +357,21 @@ internal class AttestationStateStore(
             phase = BatchPhase.ASSOCIATED,
         )
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, updated) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = updated
     }
 
-    @Synchronized fun commit(jti: String, now: Instant) {
+    @Synchronized fun commit(jti: String, now: Instant) = withLockedState {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.ASSOCIATED || record.statusEvidenceDigest == null) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         val committed = record.copy(phase = BatchPhase.COMMITTED, committedAt = now)
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, committed) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = committed
     }
 
-    @Synchronized fun terminal(jti: String) {
-        val record = batches[jti] ?: return
+    @Synchronized fun terminal(jti: String) = withLockedState {
+        val record = batches[jti] ?: return@withLockedState
         val purged = record.copy(
             phase = BatchPhase.TERMINAL,
             replayed = true,
@@ -339,11 +379,11 @@ internal class AttestationStateStore(
             credentials = emptyList(),
         )
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, purged) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = purged
     }
 
-    @Synchronized fun markReplayed(jti: String) {
+    @Synchronized fun markReplayed(jti: String) = withLockedState {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.replayed) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         val replayed = record.copy(
@@ -352,46 +392,48 @@ internal class AttestationStateStore(
             credentials = emptyList(),
         )
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, replayed) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = replayed
     }
 
-    @Synchronized fun cutover(generationId: Long, now: Instant) {
+    @Synchronized fun cutover(generationId: Long, now: Instant) = withLockedState {
         val record = batches.values.singleOrNull { it.generationId == generationId && it.phase == BatchPhase.COMMITTED }
             ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.cutoverAt != null && record.cutoverAt != now) throw ProtocolFailure(FailureReason.CONFLICT)
         val updated = record.copy(cutoverAt = now)
         val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[record.grantJti] = updated
     }
 
-    @Synchronized fun markRetired(generationId: Long, at: Instant) {
+    @Synchronized fun markRetired(generationId: Long, at: Instant) = withLockedState {
         val record = batches.values.singleOrNull { it.generationId == generationId } ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val updated = record.copy(retiredAt = at)
         val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
-        persist(batchRowsMap = stagedBatches)
+        persistUnlocked(batchRowsMap = stagedBatches)
         batches[record.grantJti] = updated
     }
 
-    @Synchronized fun committedGenerations(): List<BatchRecord> = batches.values.filter { it.phase == BatchPhase.COMMITTED }.map(BatchRecord::copySafe)
-    @Synchronized fun snapshot(): List<BatchRecord> = batches.values.map(BatchRecord::copySafe)
-    @Synchronized fun nonceCount(): Int = nonces.size
-    @Synchronized fun dpopReplayCount(): Int = dpopReplay.size
+    @Synchronized fun committedGenerations(): List<BatchRecord> = withLockedState {
+        batches.values.filter { it.phase == BatchPhase.COMMITTED }.map(BatchRecord::copySafe)
+    }
+    @Synchronized fun snapshot(): List<BatchRecord> = withLockedState { batches.values.map(BatchRecord::copySafe) }
+    @Synchronized fun nonceCount(): Int = withLockedState { nonces.size }
+    @Synchronized fun dpopReplayCount(): Int = withLockedState { dpopReplay.size }
 
-    @Synchronized fun requireFirstInvalidNonce(epochId: String) {
+    @Synchronized fun requireFirstInvalidNonce(epochId: String) = withLockedState {
         if (invalidNonceEpochs.getOrDefault(epochId, 0) >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
     }
 
-    @Synchronized fun terminalizeInvalidNonce(epochId: String) {
+    @Synchronized fun terminalizeInvalidNonce(epochId: String) = withLockedState {
         val count = invalidNonceEpochs.getOrDefault(epochId, 0)
         if (count >= 1) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
         val staged = LinkedHashMap(invalidNonceEpochs).apply { put(epochId, 1) }
-        persist(invalidNonceEpochRows = staged)
+        persistUnlocked(invalidNonceEpochRows = staged)
         invalidNonceEpochs[epochId] = 1
     }
 
-    private fun persist(
+    private fun persistUnlocked(
         nonceRows: Collection<NonceState> = nonces.values,
         dpopReplayRows: Map<String, Instant> = dpopReplay,
         allocationIntentRows: Collection<AllocationIntent> = allocationIntents.values,
@@ -399,7 +441,7 @@ internal class AttestationStateStore(
         batchRowsMap: Map<String, BatchRecord> = batches,
         extendedTokenRows: Map<String, Instant> = extendedTokenUses,
     ) {
-        val parent = Files.createDirectories(path.toAbsolutePath().parent)
+        val parent = Files.createDirectories(absolutePath.parent)
         val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows, batchRowsMap, extendedTokenRows))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
@@ -409,7 +451,7 @@ internal class AttestationStateStore(
                 file.force(true)
             }
             FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                Files.move(temporary, absolutePath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 directory.force(true)
             }
         } finally {
@@ -417,66 +459,77 @@ internal class AttestationStateStore(
         }
     }
 
-    private fun load() {
-        if (!Files.exists(path)) return
-        val bytes = Files.readAllBytes(path)
-        val root = JSON.readTree(bytes.copyOf()) as? ObjectNode ?: error("invalid attestation state")
-        Jcs.requireExact(bytes, root)
-        root["nonces"].forEach { row ->
-            val value = row["value"].asString()
-            val requestDigest = row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString()
-            val purpose = row["purpose"]?.asString()?.let(NoncePurpose::valueOf) ?: when {
-                '.' in value || requestDigest == "CONSUMED" -> NoncePurpose.EXTENDED
-                requestDigest != null -> NoncePurpose.POA
-                // An outstanding opaque nonce from an earlier version could belong to either route.
-                else -> return@forEach
+    private fun reloadUnlocked() {
+        val loadedNonces = linkedMapOf<String, NonceState>()
+        val loadedBatches = linkedMapOf<String, BatchRecord>()
+        val loadedAllocationIntents = linkedMapOf<String, AllocationIntent>()
+        val loadedDpopReplay = linkedMapOf<String, Instant>()
+        val loadedExtendedTokenUses = linkedMapOf<String, Instant>()
+        val loadedInvalidNonceEpochs = linkedMapOf<String, Int>()
+        if (Files.exists(absolutePath)) {
+            val bytes = Files.readAllBytes(absolutePath)
+            val root = JSON.readTree(bytes.copyOf()) as? ObjectNode ?: error("invalid attestation state")
+            Jcs.requireExact(bytes, root)
+            root["nonces"].forEach { row ->
+                val value = row["value"].asString()
+                val requestDigest = row["request_digest"]?.takeUnless(JsonNodeNull::isNull)?.asString()
+                val purpose = row["purpose"]?.asString()?.let(NoncePurpose::valueOf) ?: when {
+                    '.' in value || requestDigest == "CONSUMED" -> NoncePurpose.EXTENDED
+                    requestDigest != null -> NoncePurpose.POA
+                    // An outstanding opaque nonce from an earlier version could belong to either route.
+                    else -> return@forEach
+                }
+                val nonce = NonceState(value, instant(row["issued_at"]), instant(row["expires_at"]), requestDigest,
+                    row["source"]?.takeUnless(JsonNodeNull::isNull)?.asString(), purpose)
+                loadedNonces[nonce.value] = nonce
             }
-            val nonce = NonceState(value, instant(row["issued_at"]), instant(row["expires_at"]), requestDigest,
-                row["source"]?.takeUnless(JsonNodeNull::isNull)?.asString(), purpose)
-            nonces[nonce.value] = nonce
-        }
-        root["dpop_replay"].forEach { row -> dpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
-        root["extended_token_uses"]?.forEach { row -> extendedTokenUses[row["jti"].asString()] = instant(row["expires_at"]) }
-        val allocationValidity = root["allocation_intent_validity"]
-        root["allocation_intents"].forEach { row ->
-            val grantJti = row["grant_jti"].asString()
-            val value = AllocationIntent(grantJti, row["request_digest"].asString(),
-                row["association_id"].asString(), allocationValidity?.get(grantJti)?.let(::instant))
-            allocationIntents[grantJti] = value
-        }
-        root["invalid_nonce_epochs"].forEach { row -> invalidNonceEpochs[row["epoch_id"].asString()] = row["count"].asInt() }
-        root["batches"].forEach { rawRow ->
-            val row = rawRow as ObjectNode
-            val associationNode = row["association"]
-            fun upstream(prefix: String) = UpstreamStatus(associationNode["${prefix}_status_uri"].asString(),
-                associationNode["${prefix}_status_index"].asInt(), instant(associationNode["${prefix}_status_exp"]))
-            val referenceNodes = associationNode["proof_of_age_status_references"]
-            val refs = (0 until referenceNodes.size()).map { index -> referenceNodes[index].let {
-                StatusReference(it["credential_ordinal"].asInt(), it["list_uri"].asString(), it["status_index"].asInt(), instant(it["credential_valid_until"]))
-            } }
-            val association = StatusAssociation(associationNode["profile_id"].asString(), associationNode["run_id"].asString(),
-                associationNode["association_id"].asString(), upstream("wia"), upstream("ka"), refs,
-                instant(associationNode["created_at"]), instant(associationNode["expires_at"]))
-            val phase = BatchPhase.valueOf(row["phase"].asString())
-            val replayed = row["replayed"].asBoolean()
-            val rawResponse = row["response"].asString()
-            val response = when {
-                rawResponse.isEmpty() && (phase == BatchPhase.TERMINAL || replayed) -> ExactBytes(ByteArray(0))
-                else -> ExactBytes(decodeBase64Url(rawResponse))
+            root["dpop_replay"].forEach { row -> loadedDpopReplay[row["key"].asString()] = instant(row["expires_at"]) }
+            root["extended_token_uses"]?.forEach { row -> loadedExtendedTokenUses[row["jti"].asString()] = instant(row["expires_at"]) }
+            val allocationValidity = root["allocation_intent_validity"]
+            root["allocation_intents"].forEach { row ->
+                val grantJti = row["grant_jti"].asString()
+                val value = AllocationIntent(grantJti, row["request_digest"].asString(),
+                    row["association_id"].asString(), allocationValidity?.get(grantJti)?.let(::instant))
+                loadedAllocationIntents[grantJti] = value
             }
-            val record = BatchRecord(row["binding_digest"].asString(), row["request_digest"].asString(), row["grant_jti"].asString(),
-                instant(row["grant_expires_at"]), row["access_token_jti"].asString(),
-                instant(row["access_token_expires_at"]), row["epoch_id"].asString(),
-                row["wia_digest"].asString(), row["ka_digest"].asString(), row["nonce"].asString(),
-                instant(row["nonce_expires_at"]), instant(row["proof_expires_at"]), row["dpop_jkt"].asString(), association,
-                row["generation_id"].asLong(), (0 until row["credentials"].size()).map { ExactBytes(decodeBase64Url(row["credentials"][it].asString())) },
-                response, phase,
-                text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
-                replayed, time(row, "cutover_at"), time(row, "retired_at"))
-            batches[record.grantJti] = record
+            root["invalid_nonce_epochs"].forEach { row -> loadedInvalidNonceEpochs[row["epoch_id"].asString()] = row["count"].asInt() }
+            root["batches"].forEach { rawRow ->
+                val row = rawRow as ObjectNode
+                val associationNode = row["association"]
+                fun upstream(prefix: String) = UpstreamStatus(associationNode["${prefix}_status_uri"].asString(),
+                    associationNode["${prefix}_status_index"].asInt(), instant(associationNode["${prefix}_status_exp"]))
+                val referenceNodes = associationNode["proof_of_age_status_references"]
+                val refs = (0 until referenceNodes.size()).map { index -> referenceNodes[index].let {
+                    StatusReference(it["credential_ordinal"].asInt(), it["list_uri"].asString(), it["status_index"].asInt(), instant(it["credential_valid_until"]))
+                } }
+                val association = StatusAssociation(associationNode["profile_id"].asString(), associationNode["run_id"].asString(),
+                    associationNode["association_id"].asString(), upstream("wia"), upstream("ka"), refs,
+                    instant(associationNode["created_at"]), instant(associationNode["expires_at"]))
+                val phase = BatchPhase.valueOf(row["phase"].asString())
+                val replayed = row["replayed"].asBoolean()
+                val rawResponse = row["response"].asString()
+                val response = when {
+                    rawResponse.isEmpty() && (phase == BatchPhase.TERMINAL || replayed) -> ExactBytes(ByteArray(0))
+                    else -> ExactBytes(decodeBase64Url(rawResponse))
+                }
+                val record = BatchRecord(row["binding_digest"].asString(), row["request_digest"].asString(), row["grant_jti"].asString(),
+                    instant(row["grant_expires_at"]), row["access_token_jti"].asString(),
+                    instant(row["access_token_expires_at"]), row["epoch_id"].asString(),
+                    row["wia_digest"].asString(), row["ka_digest"].asString(), row["nonce"].asString(),
+                    instant(row["nonce_expires_at"]), instant(row["proof_expires_at"]), row["dpop_jkt"].asString(), association,
+                    row["generation_id"].asLong(), (0 until row["credentials"].size()).map { ExactBytes(decodeBase64Url(row["credentials"][it].asString())) },
+                    response, phase,
+                    text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
+                    replayed, time(row, "cutover_at"), time(row, "retired_at"))
+                loadedBatches[record.grantJti] = record
+            }
         }
-        val now = clock.instant()
-        if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persist()
+        nonces.clear(); nonces.putAll(loadedNonces)
+        batches.clear(); batches.putAll(loadedBatches)
+        allocationIntents.clear(); allocationIntents.putAll(loadedAllocationIntents)
+        dpopReplay.clear(); dpopReplay.putAll(loadedDpopReplay)
+        extendedTokenUses.clear(); extendedTokenUses.putAll(loadedExtendedTokenUses)
+        invalidNonceEpochs.clear(); invalidNonceEpochs.putAll(loadedInvalidNonceEpochs)
     }
 
     private fun toNode(
@@ -548,4 +601,8 @@ internal class AttestationStateStore(
     private fun text(node: ObjectNode, name: String): String? = node[name]?.takeUnless { it.isNull }?.asString()
     private fun time(node: ObjectNode, name: String): Instant? = node[name]?.takeUnless { it.isNull }?.let(::instant)
     private object JsonNodeNull { fun isNull(node: tools.jackson.databind.JsonNode): Boolean = node.isNull }
+
+    private companion object {
+        val LOCKS = ConcurrentHashMap<Path, ReentrantLock>()
+    }
 }

@@ -221,7 +221,7 @@ internal class LiveWalletCredentialAuthorization(
             clientAuthentication(attestation, request.issuer) + ("DPoP" to dpopProof("POST", request.tokenEndpoint, null)),
         )
         requireRefusal((response["token_type"] as? String).equals("DPoP", ignoreCase = true))
-        val token = response.text("access_token")
+        val token = response.text("access_token", MAX_ACCESS_TOKEN_CHARS)
         val expiresIn = (response["expires_in"] as? Long)?.takeIf { it in 1..86_400 }
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val granted = if ("scope" in response) {
@@ -252,7 +252,7 @@ internal class LiveWalletCredentialAuthorization(
         authorizationServer: String,
         attestation: LiveClientAttestation?,
     ) {
-        requireRefusal(scopes.isNotEmpty() && accessToken.length in 1..16_384 && accessToken.all { it in '!'..'~' })
+        requireRefusal(scopes.isNotEmpty() && accessToken.length in 1..MAX_ACCESS_TOKEN_CHARS && accessToken.all { it in '!'..'~' })
         requireRefusal(expiresInSeconds in 1..86_400)
         val token = LiveCredentialToken(accessToken, clock.instant().plusSeconds(expiresInSeconds), authorizationServer, attestation)
         scopes.forEach { tokens.save(it, token) }
@@ -357,8 +357,8 @@ internal class LiveWalletCredentialAuthorization(
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
-    private fun Map<String, Any?>.text(name: String): String =
-        (this[name] as? String)?.takeIf { it.isNotBlank() && it.length <= 2_048 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    private fun Map<String, Any?>.text(name: String, maxLength: Int = 2_048): String =
+        (this[name] as? String)?.takeIf { it.isNotBlank() && it.length <= maxLength } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
     private fun requireChannel() = channel ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
 
@@ -373,6 +373,7 @@ internal class LiveWalletCredentialAuthorization(
         const val CLIENT_ATTESTATION_POP_TYP = "oauth-client-attestation-pop+jwt"
         const val WALLET_INSTANCE_ATTESTATION_PATH = "/v1/unit/credential-attestations/wallet-instance"
         const val KEY_ATTESTATION_PATH = "/v1/unit/credential-attestations/key"
+        const val MAX_ACCESS_TOKEN_CHARS = 16_384
         val DPOP_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "dpop"
         private val SCOPE = Regex("[A-Za-z0-9._:-]{1,128}")
         private val url = Base64.getUrlEncoder().withoutPadding()

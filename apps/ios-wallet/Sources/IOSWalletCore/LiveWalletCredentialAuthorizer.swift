@@ -324,7 +324,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     private func endpoint(_ value: Any?) throws -> String {
         let components = try authorizationServerResource(value)
         let path = components.percentEncodedPath
-        guard path.hasPrefix("/"), !path.contains(".."), !components.path.contains("..")
+        guard path.hasPrefix("/"), !hasDotPathSegment(components)
         else { throw LiveWalletError.unexpectedResponse }
         return path
     }

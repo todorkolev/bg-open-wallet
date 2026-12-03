@@ -51,10 +51,15 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     inputs.files(mainSources, serviceClasspath)
     outputs.dir(mainClasses)
     doFirst {
+        val outputDir = mainClasses.get().asFile
+        check(!outputDir.exists() || outputDir.deleteRecursively()) {
+            "Failed to clean stale classes in ${outputDir.absolutePath}"
+        }
+        outputDir.mkdirs()
         args(
             "-Werror", "-java-parameters", "-no-stdlib", "-no-reflect",
             "-classpath", serviceClasspath.asPath,
-            "-d", mainClasses.get().asFile.absolutePath,
+            "-d", outputDir.absolutePath,
             "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         )
@@ -71,6 +76,11 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     inputs.files(testSources, mainClasses, serviceClasspath)
     outputs.dir(testClasses)
     doFirst {
+        val outputDir = testClasses.get().asFile
+        check(!outputDir.exists() || outputDir.deleteRecursively()) {
+            "Failed to clean stale classes in ${outputDir.absolutePath}"
+        }
+        outputDir.mkdirs()
         val friendPaths = listOf(
             mainClasses.get().asFile.absolutePath,
             androidMain.get().asFile.absolutePath,
@@ -81,7 +91,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
         args(
             "-Werror", "-java-parameters", "-no-stdlib", "-no-reflect",
             "-classpath", files(mainClasses, serviceClasspath).asPath,
-            "-d", testClasses.get().asFile.absolutePath,
+            "-d", outputDir.absolutePath,
             "-Xfriend-paths=$friendPaths",
             "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),

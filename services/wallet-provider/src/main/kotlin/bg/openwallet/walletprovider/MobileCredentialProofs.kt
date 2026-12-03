@@ -74,7 +74,22 @@ private fun verifyMobileBindingProof(
 }
 
 class VerifiedIssuerNonce internal constructor(val issuer: String, val id: String, val issuedAt: Instant, val expiresAt: Instant) {
-    val replayId: String = Encoding.sha256Hex("$issuer\n$id".toByteArray(Charsets.UTF_8))
+    val replayId: String = replayIdFor(issuer, id)
+
+    /** Legacy pre-normalization replay IDs (explicit `:443` for portless HTTPS origins). */
+    internal val legacyReplayIds: List<String> = buildList {
+        val uri = runCatching { java.net.URI(issuer) }.getOrNull()
+        if (uri != null && uri.scheme == "https" && uri.port == -1) {
+            add(replayIdFor("$issuer:443", id))
+        }
+    }
+
+    internal val equivalentReplayIds: List<String> = listOf(replayId) + legacyReplayIds
+
+    internal companion object {
+        internal fun replayIdFor(issuer: String, id: String): String =
+            Encoding.sha256Hex("$issuer\n$id".toByteArray(Charsets.UTF_8))
+    }
 }
 
 internal fun verifySignedIssuerNonce(

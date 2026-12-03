@@ -132,4 +132,44 @@ class QrErrorCorrectionTest {
         for (bit in listOf(0, 1, 2)) TestQrEncoder.flipFormatBit(modules, copy = 2, bit = bit)
         assertEquals(uri, VerifierQrDecoder.decodeModules(modules))
     }
+
+    @Test
+    fun verifierDecodesAlternateEciAssignmentsAndRejectsUnsupported() {
+        val counts = VerifierQrDecoder.BLOCK_DATA_COUNTS[1][3] // version 4-L
+        val latin1 = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.EciSegment(1),
+                TestQrEncoder.Segment.ByteSegment("mdoc:caf\u00e9".toByteArray(Charsets.ISO_8859_1)),
+            ),
+            version = 4, ecBits = 1, blockDataCounts = counts,
+        )
+        assertEquals("mdoc:caf\u00e9", VerifierQrDecoder.decodeModules(latin1))
+
+        val ascii = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.EciSegment(170),
+                TestQrEncoder.Segment.ByteSegment("mdoc:ASCII170".toByteArray(Charsets.US_ASCII)),
+            ),
+            version = 4, ecBits = 1, blockDataCounts = counts,
+        )
+        assertEquals("mdoc:ASCII170", VerifierQrDecoder.decodeModules(ascii))
+
+        val nonAsciiUnder170 = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.EciSegment(170),
+                TestQrEncoder.Segment.ByteSegment(byteArrayOf('m'.code.toByte(), 0xE9.toByte())),
+            ),
+            version = 4, ecBits = 1, blockDataCounts = counts,
+        )
+        assertNull(VerifierQrDecoder.decodeModules(nonAsciiUnder170))
+
+        val unsupportedEci = TestQrEncoder.encodeSegments(
+            listOf(
+                TestQrEncoder.Segment.EciSegment(20),
+                TestQrEncoder.Segment.ByteSegment("mdoc:test".toByteArray(Charsets.US_ASCII)),
+            ),
+            version = 4, ecBits = 1, blockDataCounts = counts,
+        )
+        assertNull(VerifierQrDecoder.decodeModules(unsupportedEci))
+    }
 }

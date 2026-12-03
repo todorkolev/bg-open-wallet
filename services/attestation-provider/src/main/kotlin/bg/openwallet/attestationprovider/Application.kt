@@ -93,8 +93,23 @@ internal fun requireAuthority(value: String): String {
     return value
 }
 
-/** Canonical authority for HTTPS issuer identifiers and extended ingress routing. */
-private fun String.canonicalHttpsAuthority(): String = lowercase(java.util.Locale.ROOT).removeSuffix(":443")
+/** Canonical HTTPS authority (`host` or `host:port`, dropping default `:443`), or `null` if malformed. */
+private fun String.canonicalHttpsAuthorityOrNull(): String? {
+    val uri = try {
+        URI("https://$this")
+    } catch (_: java.net.URISyntaxException) {
+        return null
+    }
+    if (!hasValidUriAuthority(uri) || !uri.rawPath.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) {
+        return null
+    }
+    val host = uri.host.lowercase(java.util.Locale.ROOT)
+    return if (uri.port == -1 || uri.port == 443) host else "$host:${uri.port}"
+}
+
+/** Canonical authority for configured HTTPS issuer identifiers and extended ingress routing. */
+private fun String.canonicalHttpsAuthority(): String =
+    requireNotNull(canonicalHttpsAuthorityOrNull()) { "invalid HTTPS authority: $this" }
 
 /** The production inner application composition used by the entry point and protocol tests. */
 internal class AttestationApplication private constructor(
@@ -195,6 +210,7 @@ internal class AttestationApplication private constructor(
                 runId = runId,
                 statusBaseUri = statusBaseUri,
                 persistence = FileExtendedStatusStore(statusPath, runId, statusBaseUri),
+                clock = configuration.clock,
             )
             val documentSigners = buildMap {
                 configuration.mdlSigner?.let { put(ExtendedCredentialKind.MDL, it) }
@@ -590,7 +606,7 @@ private class AttestationH2Ingress(
     /** `GET /status/{runId}/extended/{credentialType}/{listId}`: a signed `statuslist+jwt` for an mDL / EHIC list. */
     private fun handleExtendedStatusList(request: AppRawRequest, pathRunId: String, statusType: String, listId: String): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-            request.value(":authority")?.canonicalHttpsAuthority() !in setOf(authority, extended.statusAuthority) || request.body.isNotEmpty()
+            request.value(":authority")?.canonicalHttpsAuthorityOrNull() !in setOf(authority, extended.statusAuthority) || request.body.isNotEmpty()
         ) {
             return generic(404)
         }
@@ -640,7 +656,7 @@ private class AttestationH2Ingress(
 
     private fun handleExtendedNonce(request: AppRawRequest, pathRunId: String, nonceSource: String?): AppWireResponse {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority")?.canonicalHttpsAuthority() != authority || request.body.isNotEmpty() ||
+            request.value(":authority")?.canonicalHttpsAuthorityOrNull() != authority || request.body.isNotEmpty() ||
             request.value("content-encoding") != null || request.value("content-length")?.let { it != "0" } == true
         ) return jsonError(400, "wrong_header")
         if (pathRunId != service.runId()) return jsonError(400, "wrong_run")
@@ -654,7 +670,7 @@ private class AttestationH2Ingress(
 
     private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String, standard: Boolean = false): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-            request.value(":authority")?.canonicalHttpsAuthority() != authority || request.body.isNotEmpty()
+            request.value(":authority")?.canonicalHttpsAuthorityOrNull() != authority || request.body.isNotEmpty()
         ) {
             return jsonError(400, "wrong_header")
         }
@@ -823,7 +839,7 @@ private class AttestationH2Ingress(
 
     private fun validateExtendedPostRequest(request: AppRawRequest, pathRunId: String): Pair<String, String> {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority")?.canonicalHttpsAuthority() != authority
+            request.value(":authority")?.canonicalHttpsAuthorityOrNull() != authority
         ) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }

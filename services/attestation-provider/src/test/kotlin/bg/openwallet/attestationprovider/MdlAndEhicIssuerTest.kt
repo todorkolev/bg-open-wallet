@@ -436,6 +436,7 @@ internal class SimpleH2Client(
     private val port: Int,
     rootCert: X509Certificate,
     private val authority: String = "attest.bg-open-wallet.test",
+    private val sniHost: String = authority.substringBefore(':'),
 ) {
     private val sslContext: SSLContext = SSLContext.getInstance("TLSv1.3").apply {
         val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
@@ -459,7 +460,7 @@ internal class SimpleH2Client(
             tls.soTimeout = 5_000
             tls.enabledProtocols = arrayOf("TLSv1.3")
             tls.sslParameters = tls.sslParameters.apply {
-                serverNames = listOf(SNIHostName(authority.substringBefore(':')))
+                serverNames = listOf(SNIHostName(sniHost))
                 applicationProtocols = arrayOf("h2")
                 endpointIdentificationAlgorithm = "HTTPS"
             }

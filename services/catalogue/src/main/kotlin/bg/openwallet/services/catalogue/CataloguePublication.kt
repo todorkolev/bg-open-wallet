@@ -56,8 +56,8 @@ class CataloguePublication(
             refuse(CatalogueReason.CONFLICT)
         }
 
-        val target = directory.resolve("%016d-%019d.snapshot".format(java.util.Locale.ROOT, next.version,
-            next.releaseIssuedAt.epochSecond))
+        if (next.releaseIssuedAt.epochSecond < 0) refuse(CatalogueReason.INVALID_DOCUMENT)
+        val target = directory.resolve(snapshotFilename(next.version, next.releaseIssuedAt))
         if (Files.exists(target, NOFOLLOW_LINKS)) refuse(CatalogueReason.CONFLICT)
         val scratch = Files.createTempFile(directory, ".catalogue-", ".pending")
         try {
@@ -113,9 +113,26 @@ class CataloguePublication(
         refuse(CatalogueReason.UNKNOWN)
     }
 
-    private fun files(): List<Path> = Files.list(directory).use { files ->
-        files.filter { file -> file.name.matches(Regex("[0-9]{16}-[0-9]{19}\\.snapshot")) }
-            .sorted().toList()
+    private fun snapshotFilename(version: Long, issuedAt: Instant): String =
+        if (issuedAt.nano == 0) {
+            "%016d-%019d.snapshot".format(java.util.Locale.ROOT, version, issuedAt.epochSecond)
+        } else {
+            "%016d-%019d-%09d.snapshot".format(java.util.Locale.ROOT, version, issuedAt.epochSecond, issuedAt.nano)
+        }
+
+    private fun parseSnapshotKey(path: Path): Triple<Long, Long, Int>? {
+        val match = SNAPSHOT_FILENAME.matchEntire(path.name) ?: return null
+        val version = match.groupValues[1].toLongOrNull() ?: return null
+        val epochSecond = match.groupValues[2].toLongOrNull() ?: return null
+        val nano = match.groupValues[3].takeIf(String::isNotEmpty)?.toIntOrNull() ?: 0
+        if (nano !in 0..999_999_999) return null
+        return Triple(version, epochSecond, nano)
+    }
+
+    private fun files(): List<Path> = Files.list(directory).use { stream ->
+        stream.toList().mapNotNull { file -> parseSnapshotKey(file)?.let { key -> key to file } }
+            .sortedWith(compareBy<Pair<Triple<Long, Long, Int>, Path>>({ it.first.first }, { it.first.second }, { it.first.third }))
+            .map { it.second }
     }
 
     private fun head(): Pair<CatalogueEnvelope, VerifiedCatalogue>? = files().lastOrNull()?.let(::readRecord)
@@ -135,6 +152,7 @@ class CataloguePublication(
     }
 
     companion object {
+        private val SNAPSHOT_FILENAME = Regex("^([0-9]{16})-([0-9]{19})(?:-([0-9]{9}))?\\.snapshot$")
         private val processLock = Any()
         fun overlayCommand(reference: String) = catalogueSha256("BGOW_CATALOGUE_OVERLAY_V1\n$reference".toByteArray())
 

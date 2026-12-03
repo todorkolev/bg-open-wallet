@@ -10,6 +10,7 @@ fun main() {
         "unsigned release and tampering" to ::tampering,
         "missing, expired and unknown" to ::unusable,
         "conflict, rollback, supersession and withdrawal" to ::lifecycle,
+        "same-version sub-second renewal" to ::sameSecondRenewal,
         "four-eyes command and source isolation" to ::approvalAndEgress,
         "provider projection version and lifecycle" to ::projection,
         "AgeAtLeast18V1 exact release-bound publication" to ::ageProofPublication,
@@ -78,6 +79,29 @@ private fun lifecycle() = withPublication { f, _, store, _ ->
     refusal(CatalogueReason.SUPERSEDED) { store.read(start.reference) }
     store.publishFixture(f.envelope(3, next.reference, state = "WITHDRAWN"))
     refusal(CatalogueReason.WITHDRAWN) { store.read() }
+}
+
+private fun sameSecondRenewal() = withPublication { f, approvals, store, directory ->
+    val baseIssuedAt = java.time.Instant.parse("2026-08-01T11:59:00Z")
+    val renewedIssuedAt = java.time.Instant.parse("2026-08-01T11:59:00.100Z")
+    val first = f.envelope(releaseIssuedAt = baseIssuedAt, releaseExpiresAt = baseIssuedAt.plusSeconds(3600))
+    val initial = store.publishFixture(first)
+    val renewed = f.envelope(releaseIssuedAt = renewedIssuedAt, releaseExpiresAt = baseIssuedAt.plusSeconds(7200))
+    val accepted = store.publishFixture(renewed)
+    check(accepted.version == initial.version && accepted.reference == initial.reference)
+    check(accepted.releaseIssuedAt == renewedIssuedAt)
+
+    val reopened = CataloguePublication(directory, f.verifier(), approvals, f.clock, 1)
+    val read = reopened.read(initial.reference)
+    check(read.releaseManifest == renewed.releaseManifest)
+
+    // Re-publishing the exact same sub-second renewal is idempotent; an earlier instant in the same second is rejected.
+    check(reopened.publishFixture(renewed).releaseIssuedAt == renewedIssuedAt)
+    val earlierSameSecond = f.envelope(
+        releaseIssuedAt = java.time.Instant.parse("2026-08-01T11:59:00.050Z"),
+        releaseExpiresAt = baseIssuedAt.plusSeconds(7200),
+    )
+    refusal(CatalogueReason.ROLLBACK) { reopened.publishFixture(earlierSameSecond) }
 }
 
 private fun approvalAndEgress() = withPublication { f, _, store, _ ->

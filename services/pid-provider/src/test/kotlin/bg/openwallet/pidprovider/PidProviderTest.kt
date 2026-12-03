@@ -5204,6 +5204,22 @@ private fun testPublicOriginAndMobileSignerConfiguration() {
     for (host in listOf("pid.bg-open-wallet.test", "foo.example", "foo.invalid", "foo.localhost", "foo.example.org", "foo.test.")) {
         check(runCatching { configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://$host")) }.isFailure)
     }
+    for (badOrigin in listOf(
+        "https://pid.example.bg:",
+        "https://pid.example.bg:0443",
+        "https://pid.example.bg:2147483648",
+        "https://pid.example.bg:0",
+        "https://pid.example.bg:65536",
+        "https://user@pid.example.bg",
+        "http://pid.example.bg",
+        "https://pid.example.bg/path",
+        "https://pid.example.bg?q=1",
+        "https://pid.example.bg#frag",
+    )) {
+        check(runCatching {
+            configuredPidPublicOrigin(mapOf("BGOW_PID_PUBLIC_ORIGIN" to badOrigin))
+        }.exceptionOrNull() is IllegalArgumentException) { "expected rejection for $badOrigin" }
+    }
     check(configuredPidPublicOrigin(prod + ("BGOW_PID_PUBLIC_ORIGIN" to "https://pid.bg-open-wallet.bg:443/")) ==
         "https://pid.bg-open-wallet.bg")
     check(runCatching { standaloneMobilePidEnabled(prod, setOf(ExtendedCredentialScope.MDL), null) }.isFailure)

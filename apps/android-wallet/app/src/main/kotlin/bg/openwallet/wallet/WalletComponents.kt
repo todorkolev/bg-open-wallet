@@ -477,12 +477,29 @@ internal fun rawClaimValue(value: bg.openwallet.androidwallet.DisclosureValue): 
     is bg.openwallet.androidwallet.BooleanDisclosureValue -> value.value.toString()
 }
 
+private const val MIN_DISPLAY_EPOCH_SECONDS = -62_135_596_800L // 0001-01-01T00:00:00Z
+private const val MAX_DISPLAY_EPOCH_SECONDS = 253_402_300_799L // 9999-12-31T23:59:59Z
+
+internal fun formatEpochSeconds(
+    seconds: Long,
+    dateOnly: Boolean = false,
+    locale: java.util.Locale = java.util.Locale.getDefault(),
+    zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String {
+    if (seconds !in MIN_DISPLAY_EPOCH_SECONDS..MAX_DISPLAY_EPOCH_SECONDS) return "—"
+    return try {
+        val instant = java.time.Instant.ofEpochSecond(seconds).atZone(zoneId)
+        val style = java.time.format.FormatStyle.MEDIUM
+        val format = if (dateOnly) java.time.format.DateTimeFormatter.ofLocalizedDate(style)
+        else java.time.format.DateTimeFormatter.ofLocalizedDateTime(style, java.time.format.FormatStyle.SHORT)
+        format.withLocale(locale).format(instant)
+    } catch (_: java.time.DateTimeException) {
+        "—"
+    }
+}
+
 @Composable
 internal fun instantLabel(seconds: Long, dateOnly: Boolean = false): String {
     val language = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val instant = java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault())
-    val style = java.time.format.FormatStyle.MEDIUM
-    val format = if (dateOnly) java.time.format.DateTimeFormatter.ofLocalizedDate(style)
-        else java.time.format.DateTimeFormatter.ofLocalizedDateTime(style, java.time.format.FormatStyle.SHORT)
-    return format.withLocale(language).format(instant)
+    return formatEpochSeconds(seconds, dateOnly, language)
 }

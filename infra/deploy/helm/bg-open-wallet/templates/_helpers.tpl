@@ -27,12 +27,18 @@ Release-qualified fullname helper.
 {{- define "bg-open-wallet.suffixedName" -}}
 {{- $full := printf "%s-%s" .prefix .suffix -}}
 {{- $limit := int (.limit | default 63) -}}
+{{- $result := $full -}}
 {{- if gt (len $full) $limit -}}
 {{- $room := int (sub (sub $limit 10) (len .suffix)) -}}
-{{- printf "%s-%s-%s" (trunc $room .prefix | trimAll "-") (sha256sum $full | trunc 8) .suffix -}}
-{{- else -}}
-{{- $full -}}
+{{- if lt $room 1 -}}
+{{- fail (printf "Cannot shorten %q within %d characters" $full $limit) -}}
 {{- end -}}
+{{- $result = printf "%s-%s-%s" (trunc $room .prefix | trimAll "-") (sha256sum $full | trunc 8) .suffix -}}
+{{- end -}}
+{{- if or (gt (len $result) $limit) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $result)) -}}
+{{- fail (printf "Rendered Kubernetes resource name %q is not a valid RFC 1035 DNS label within %d characters" $result $limit) -}}
+{{- end -}}
+{{- $result -}}
 {{- end -}}
 
 {{- define "bg-open-wallet.resourceName" -}}
@@ -84,13 +90,7 @@ Release-qualified Kubernetes Service name for a specific BGOW microservice.
 {{- end -}}
 
 {{- define "bg-open-wallet.headlessServiceName" -}}
-{{- $prefix := include "bg-open-wallet.fullnamePrefix" .root -}}
-{{- $full := printf "%s-%s" $prefix .serviceName -}}
-{{- if le (len $full) 60 -}}
-{{- printf "%s-headless" ($full | trunc 54 | trimSuffix "-") -}}
-{{- else -}}
-{{- include "bg-open-wallet.suffixedName" (dict "prefix" $prefix "suffix" (printf "%s-headless" .serviceName) "limit" 63) -}}
-{{- end -}}
+{{- printf "%s-headless" (include "bg-open-wallet.statefulSetName" .) -}}
 {{- end -}}
 
 {{/*
@@ -181,9 +181,9 @@ Deployment name for a specific BGOW microservice.
 {{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
 {{- end -}}
 
-{{/* Leave room for pod ordinals (-0..-99) within 63 chars while preserving existing StatefulSet names up to 60 chars. */}}
+{{/* Leave room for pod ordinals and the 11-character ControllerRevision suffix. */}}
 {{- define "bg-open-wallet.statefulSetName" -}}
-{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .serviceName "limit" 60) -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .serviceName "limit" 52) -}}
 {{- end -}}
 
 {{- define "bg-open-wallet.listenerEnvName" -}}
@@ -209,8 +209,8 @@ Deployment name for a specific BGOW microservice.
 {{- define "bg-open-wallet.validateListenerEnv" -}}
 {{- $portStr := printf "%d" (int .port) -}}
 {{- if hasSuffix "_LISTEN" .envName -}}
-{{- if not (regexMatch (printf "^([^:]*|\\[::\\]):%s$" $portStr) .value) -}}
-{{- fail (printf "Service %s listener env %s (%q) does not match configured port %s" .serviceName .envName .value $portStr) -}}
+{{- if not (regexMatch (printf "^(0\\.0\\.0\\.0|\\[::\\])?:%s$" $portStr) .value) -}}
+{{- fail (printf "Service %s listener env %s (%q) must bind wildcard 0.0.0.0:%s, :%s, or [::]:%s" .serviceName .envName .value $portStr $portStr $portStr) -}}
 {{- end -}}
 {{- else if ne .value $portStr -}}
 {{- fail (printf "Service %s listener env %s (%q) does not match configured port %s" .serviceName .envName .value $portStr) -}}
@@ -352,6 +352,20 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 
 {{- define "bg-open-wallet.validateGlobal" -}}
+{{- if and (hasKey .Values "nameOverride") .Values.nameOverride -}}
+{{- if not (and (kindIs "string" .Values.nameOverride) (le (len .Values.nameOverride) 63) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.nameOverride)) -}}
+{{- fail (printf "nameOverride (%v) must be an RFC 1035 DNS label (^[a-z]([-a-z0-9]*[a-z0-9])?$, <= 63 chars)" .Values.nameOverride) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (hasKey .Values "fullnameOverride") .Values.fullnameOverride -}}
+{{- if not (and (kindIs "string" .Values.fullnameOverride) (le (len .Values.fullnameOverride) 63) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.fullnameOverride)) -}}
+{{- fail (printf "fullnameOverride (%v) must be an RFC 1035 DNS label (^[a-z]([-a-z0-9]*[a-z0-9])?$, <= 63 chars)" .Values.fullnameOverride) -}}
+{{- end -}}
+{{- end -}}
+{{- $fullnamePrefix := include "bg-open-wallet.fullnamePrefix" . -}}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $fullnamePrefix) -}}
+{{- fail (printf "Resolved release name prefix %q must start with a lowercase letter and match ^[a-z]([-a-z0-9]*[a-z0-9])?$" $fullnamePrefix) -}}
+{{- end -}}
 {{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" -}}
 {{- $psa := .Values.global.podSecurity | default dict -}}
 {{- if $prod -}}
@@ -375,6 +389,21 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- end -}}
 {{- end -}}
 {{- $netpol := .Values.global.networkPolicy | default dict -}}
+{{- range $cidr := ((.Values.global.postgres | default dict).cidrs | default list) -}}
+{{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
+{{- end -}}
+{{- range $cidr := ((.Values.global.hsm | default dict).clusterCidrs | default list) -}}
+{{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
+{{- end -}}
+{{- range $cidr := (((.Values.global.hsm | default dict).witness | default dict).clusterCidrs | default list) -}}
+{{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
+{{- end -}}
+{{- range $cidr := ($netpol.externalHttpsCidrs | default list) -}}
+{{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
+{{- end -}}
+{{- range $cidr := ($netpol.externalHttpsExceptCidrs | default list) -}}
+{{- $_ := include "bg-open-wallet.ipv4Network" $cidr -}}
+{{- end -}}
 {{- $ingressAllowedPorts := list -}}
 {{- range $allowedPort := ($netpol.ingressAllowedPorts | default list) -}}
 {{- $allowedStr := printf "%v" $allowedPort -}}
@@ -398,6 +427,32 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- $portStr := printf "%v" $svc.port -}}
 {{- if not (and (or (kindIs "int" $svc.port) (kindIs "int64" $svc.port) (kindIs "float64" $svc.port)) (regexMatch "^[1-9][0-9]{0,4}$" $portStr) (ge (int $svc.port) 1) (le (int $svc.port) 65535)) -}}
 {{- fail (printf "Service %s port must be an integer in 1..65535 (got %v)" $name $svc.port) -}}
+{{- end -}}
+{{- if and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
+{{- $metricsPortStr := printf "%v" $svc.metricsPort -}}
+{{- if not (and (or (kindIs "int" $svc.metricsPort) (kindIs "int64" $svc.metricsPort) (kindIs "float64" $svc.metricsPort)) (regexMatch "^[1-9][0-9]{0,4}$" $metricsPortStr) (ge (int $svc.metricsPort) 1) (le (int $svc.metricsPort) 65535)) -}}
+{{- fail (printf "Service %s metricsPort must be an integer in 1..65535 (got %v)" $name $svc.metricsPort) -}}
+{{- end -}}
+{{- end -}}
+{{- range $rule := ($svc.extraEgress | default list) -}}
+{{- range $peer := ($rule.to | default list) -}}
+{{- if hasKey $peer "ipBlock" -}}
+{{- $block := $peer.ipBlock | default dict -}}
+{{- $net := include "bg-open-wallet.ipv4Network" ($block.cidr | default "") | splitList "," -}}
+{{- $start := int64 (first $net) -}}
+{{- $size := int64 (last $net) -}}
+{{- $end := add $start $size -}}
+{{- range $exc := ($block.except | default list) -}}
+{{- $excNet := include "bg-open-wallet.ipv4Network" $exc | splitList "," -}}
+{{- $excStart := int64 (first $excNet) -}}
+{{- $excSize := int64 (last $excNet) -}}
+{{- $excEnd := add $excStart $excSize -}}
+{{- if not (and (ge $excStart $start) (le $excEnd $end) (lt $excSize $size)) -}}
+{{- fail (printf "Service %s extraEgress ipBlock except %q is not a strict subset of %q" $name $exc $block.cidr) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "wallet-unit-services" 8080 -}}
 {{- if and (hasKey $fixedPorts $name) (ne (int $svc.port) (index $fixedPorts $name)) -}}
