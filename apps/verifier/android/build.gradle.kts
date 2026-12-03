@@ -155,44 +155,44 @@ abstract class ProvisionTrustAssets : DefaultTask() {
         private fun ByteArray.hasUtf8Bom() =
             size >= 3 && this[0] == 0xEF.toByte() && this[1] == 0xBB.toByte() && this[2] == 0xBF.toByte()
 
-        private fun statusSubject(payload: ByteArray): String {
-            require(!payload.hasUtf8Bom()) { "Status snapshot payload must not start with a UTF-8 BOM" }
-            return JsonReader(InputStreamReader(payload.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
+        private fun statusString(bytes: ByteArray, part: String, member: String): String {
+            require(!bytes.hasUtf8Bom()) { "Status snapshot $part must not start with a UTF-8 BOM" }
+            return JsonReader(InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())).use { json ->
                 json.strictness = Strictness.STRICT
                 json.beginObject()
                 val fields = mutableSetOf<String>()
-                var subject: String? = null
+                var value: String? = null
                 while (json.hasNext()) {
                     val field = json.nextName()
-                    require(fields.add(field)) { "Duplicate status snapshot payload field" }
-                    if (field == "sub") {
-                        require(json.peek() == JsonToken.STRING) { "Status snapshot subject must be a string" }
-                        subject = json.nextString()
+                    require(fields.add(field)) { "Duplicate status snapshot $part field" }
+                    if (field == member) {
+                        require(json.peek() == JsonToken.STRING) { "Status snapshot $member must be a string" }
+                        value = json.nextString()
                     } else {
-                        validateStatusValue(json, depth = 1)
+                        validateStatusValue(json, part, depth = 1)
                     }
                 }
                 json.endObject()
-                require(json.peek() == JsonToken.END_DOCUMENT) { "Unexpected data after status snapshot payload" }
-                requireNotNull(subject) { "Status snapshot has no subject" }
+                require(json.peek() == JsonToken.END_DOCUMENT) { "Unexpected data after status snapshot $part" }
+                requireNotNull(value) { "Status snapshot $part has no $member" }
             }
         }
 
-        private fun validateStatusValue(json: JsonReader, depth: Int) {
+        private fun validateStatusValue(json: JsonReader, part: String, depth: Int) {
             require(depth <= 32) { "Status snapshot JSON nesting limit exceeded" }
             when (json.peek()) {
                 JsonToken.BEGIN_OBJECT -> {
                     json.beginObject()
                     val fields = mutableSetOf<String>()
                     while (json.hasNext()) {
-                        require(fields.add(json.nextName())) { "Duplicate status snapshot payload field" }
-                        validateStatusValue(json, depth + 1)
+                        require(fields.add(json.nextName())) { "Duplicate status snapshot $part field" }
+                        validateStatusValue(json, part, depth + 1)
                     }
                     json.endObject()
                 }
                 JsonToken.BEGIN_ARRAY -> {
                     json.beginArray()
-                    while (json.hasNext()) validateStatusValue(json, depth + 1)
+                    while (json.hasNext()) validateStatusValue(json, part, depth + 1)
                     json.endArray()
                 }
                 JsonToken.NUMBER -> require(json.nextString().toLongOrNull() != null) { "Expected a status snapshot integer" }
@@ -226,7 +226,8 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                         "$name must contain one compact JWS per line"
                     }
                     val parts = line.split('.').map(decoder::decode)
-                    val subject = statusSubject(parts[1])
+                    statusString(parts[0], "header", "alg")
+                    val subject = statusString(parts[1], "payload", "sub")
                     val uri = URI.create(subject)
                     require(uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.fragment == null) {
                         "$name snapshot subject must be an HTTPS URI"
@@ -262,6 +263,15 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
         check(runCatching {
             ProvisionTrustAssets.validate(statusBundle.name, bomPayloadBundle.get().asFile)
         }.exceptionOrNull()?.message == "Status snapshot payload must not start with a UTF-8 BOM")
+        val malformedHeaders = mapOf(
+            """{"alg":"ES256","alg":"ES256"}""" to "Duplicate status snapshot header field",
+            """${0xFEFF.toChar()}{"alg":"ES256"}""" to "Status snapshot header must not start with a UTF-8 BOM",
+        )
+        for ((header, message) in malformedHeaders) {
+            statusBundle.writeText("${encoded(header)}.${first.substringAfter('.')}")
+            check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
+                .exceptionOrNull()?.message == message)
+        }
         statusBundle.writeText("${0xFEFF.toChar()}$snapshots")
         check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
             .exceptionOrNull()?.message == "status-lists.jws must not start with a UTF-8 BOM")
@@ -272,10 +282,10 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
             "empty payload" to "e30..c2ln",
             "interior blank line" to "$first\n \n$second\n",
             "duplicate subject" to "$first\n$first\n",
-            "non-JSON payload" to "e30.YQ.c2ln",
-            "missing subject" to "e30.${encoded("""{"status_list":{"bits":1}}""")}.c2ln",
-            "duplicate subject member" to "e30.${encoded("""{"sub":"https://status.example.test/pid","sub":"https://status.example.test/mdl"}""")}.c2ln",
-            "malformed nested JSON" to "e30.${encoded("""{"sub":"https://status.example.test/pid","status_list":{"bits":1,}}""")}.c2ln",
+            "non-JSON payload" to "${first.substringBefore('.')}.YQ.c2ln",
+            "missing subject" to "${first.substringBefore('.')}.${encoded("""{"status_list":{"bits":1}}""")}.c2ln",
+            "duplicate subject member" to "${first.substringBefore('.')}.${encoded("""{"sub":"https://status.example.test/pid","sub":"https://status.example.test/mdl"}""")}.c2ln",
+            "malformed nested JSON" to "${first.substringBefore('.')}.${encoded("""{"sub":"https://status.example.test/pid","status_list":{"bits":1,}}""")}.c2ln",
             "insecure subject" to snapshot("http://status.example.test/pid"),
             "undecodable header" to "a.${first.substringAfter('.')}",
             "undecodable signature" to "${first.substringBeforeLast('.')}.a",

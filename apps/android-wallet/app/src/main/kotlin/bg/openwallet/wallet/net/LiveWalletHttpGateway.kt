@@ -141,7 +141,7 @@ internal class LiveWalletHttpGateway(
         bindMembershipOrigin(origin)
         val account = authorizer.accountBinding().opaqueId()
         return journal.lock.withLock {
-            journal.entries().filter { it.issuer == origin.toASCIIString() && it.account == account }.map { it.progress() }
+            journal.entries().filter { parseUri(it.issuer)?.hasSameIssuer(origin) == true && it.account == account }.map { it.progress() }
         }
     }
 
@@ -158,7 +158,7 @@ internal class LiveWalletHttpGateway(
         val journal = deferredMembership ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         return journal.lock.withLock {
             val account = authorizer.accountBinding().opaqueId()
-            val pending = journal.entries().firstOrNull { it.issuer == origin.toASCIIString() && it.account == account }
+            val pending = journal.entries().firstOrNull { parseUri(it.issuer)?.hasSameIssuer(origin) == true && it.account == account }
             pending?.progress() ?: requestMembership(admission, policy, routes, mode, wireMode, authorizer, account)
         }
     }
@@ -174,7 +174,7 @@ internal class LiveWalletHttpGateway(
     ): MembershipProgress {
         val offer = exchangeAt(routes.offer, "POST", json(mapOf("mode" to wireMode))).body
         val proofs = try {
-            requireRefusal(parseObject(offer).string("credential_issuer") == routes.issuer.toASCIIString())
+            requireRefusal(admittedUri(parseObject(offer).string("credential_issuer")).hasSameIssuer(routes.issuer))
             val nonce = parseResponseObject(exchangeAt(routes.nonce, "POST", byteArrayOf()).body).credentialNonce()
             authorizer.authorize(offer, nonce, mode, routes.credential)
         } finally { offer.fill(0) }
@@ -209,10 +209,10 @@ internal class LiveWalletHttpGateway(
             var admission = refreshCatalogue()
             requireRefusal(authorizer.accountBinding() == account)
             val current = admission.current()
-            val issuer = admittedMembership(current)?.issuer()?.toASCIIString()
+            val issuer = admittedMembership(current)?.issuer()
             // Transaction IDs are scoped to the issuer and the wallet account.
             var pending = journal.entries().singleOrNull {
-                it.reference == reference && it.account == account && (issuer == null || it.issuer == issuer)
+                it.reference == reference && it.account == account && (issuer == null || parseUri(it.issuer)?.hasSameIssuer(issuer) == true)
             } ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
             val policy = requireDeferredPolicy(current, pending, journal)
             if (pending.credentials.isEmpty()) {
@@ -231,8 +231,19 @@ internal class LiveWalletHttpGateway(
                         200, 202, HttpURLConnection.HTTP_BAD_REQUEST, HttpURLConnection.HTTP_UNAUTHORIZED,
                     ))
                 if (response.code >= 400) {
+                    val error = if (response.code == HttpURLConnection.HTTP_BAD_REQUEST) {
+                        parseResponseObject(response.body)
+                    } else emptyMap()
+                    if (error["error"] == "issuance_pending") {
+                        if ("interval" in error) {
+                            val interval = error.pollInterval()
+                            pending = pending.copy(intervalSeconds = interval, nextPollAt = nextPoll(interval))
+                            journal.put(pending)
+                        }
+                        return@withLock pending.progress()
+                    }
                     val expired = when (response.code) {
-                        HttpURLConnection.HTTP_BAD_REQUEST -> parseResponseObject(response.body)["error"] == "invalid_transaction_id"
+                        HttpURLConnection.HTTP_BAD_REQUEST -> error["error"] == "invalid_transaction_id"
                         HttpURLConnection.HTTP_UNAUTHORIZED -> clock.millis() >= authorizationExpiresAt
                         else -> false
                     }
@@ -269,7 +280,7 @@ internal class LiveWalletHttpGateway(
         journal: LiveDeferredMembership,
     ): Map<String, Any> {
         val policy = admittedMembership(snapshot)
-        if (policy == null || policy.issuer().toASCIIString() != pending.issuer ||
+        if (policy == null || parseUri(pending.issuer)?.hasSameIssuer(policy.issuer()) != true ||
             MembershipMode.DEFERRED.name !in (policy["modes"] as? List<*>).orEmpty()
         ) {
             journal.remove(pending)
@@ -291,15 +302,15 @@ internal class LiveWalletHttpGateway(
     private suspend fun membershipRoutes(issuer: URI, policy: Map<String, Any>): MembershipRoutes {
         val base = bindMembershipOrigin(issuer)
         val metadata = membershipMetadata()
-        requireRefusal(metadata.string("credential_issuer") == issuer.toASCIIString())
+        requireRefusal(admittedUri(metadata.string("credential_issuer")).hasSameIssuer(issuer))
         val profiles = metadata["credential_configurations_supported"] as? Map<*, *>
         val profile = profiles?.get(policy.string("profile_id")) as? Map<*, *>
         requireRefusal(profile != null && profile["vct"] == policy.string("vct"))
         fun route(value: String): URI {
             val destination = admittedUri(value)
-            requireRefusal(destination.scheme == issuer.scheme && destination.rawAuthority == issuer.rawAuthority &&
+            requireRefusal(destination.hasSameOrigin(issuer) &&
                 destination.path.startsWith(issuer.path.trimEnd('/') + "/"))
-            return if (base == issuer) destination
+            return if (base.hasSameIssuer(issuer)) destination
             else URI(base.scheme, null, base.host, base.port, base.path + destination.path.removePrefix(issuer.path), null, null)
         }
         val offer = metadata["credential_offer_endpoint"] as? String ?: "${issuer.toASCIIString().trimEnd('/')}/credential-offer"
@@ -319,12 +330,12 @@ internal class LiveWalletHttpGateway(
 
     private fun bindMembershipOrigin(issuer: URI): URI {
         val base = endpoints[LiveService.MEMBERSHIP] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
-        requireRefusal(base == issuer || transport.admitsIssuerDevelopmentProxy(base))
+        requireRefusal(base.hasSameIssuer(issuer) || transport.admitsIssuerDevelopmentProxy(base))
         return base
     }
 
     private fun admittedUri(value: String): URI {
-        val uri = try { URI(value) } catch (_: java.net.URISyntaxException) { throw LiveRefusal(LiveIssue.REQUEST_REFUSED) }
+        val uri = parseUri(value)?.withoutDefaultHttpsPort() ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         requireRefusal(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
             uri.rawQuery == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65_535) &&
             (uri.rawPath.isEmpty() || uri.rawPath.matches(Regex("(/[a-zA-Z0-9_-]+){1,8}"))))
@@ -571,8 +582,10 @@ internal class LiveWalletHttpGateway(
         type: String? = "application/json",
         limit: Int = 65_536,
         credentialIssuance: Boolean = false,
+        maxRequestBytes: Int = 65_536,
     ): WireResponse = withContext(Dispatchers.IO) {
         try {
+            require(payload == null || payload.size <= maxRequestBytes)
             val factory = if (origin.scheme == "https") pinnedTls else null
             val connection = transport.openConnection(origin.withoutDefaultHttpsPort().toURL())
             try {
@@ -590,7 +603,6 @@ internal class LiveWalletHttpGateway(
                     connection.setRequestProperty(name, value)
                 }
                 if (payload != null) {
-                    require(payload.size <= 65_536)
                     connection.doOutput = true
                     connection.setRequestProperty("Content-Type", requestType)
                     connection.setFixedLengthStreamingMode(payload.size)
@@ -668,7 +680,7 @@ internal class LiveWalletHttpGateway(
         } catch (_: IllegalArgumentException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
-        requireRefusal(claims["htu"] == destination.toASCIIString() && claims["htm"] == "POST")
+        requireRefusal(claims["htu"] == destination.withoutDefaultHttpsPort().toASCIIString() && claims["htm"] == "POST")
         return mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpop)
     }
 
@@ -924,20 +936,23 @@ internal class LiveWalletHttpGateway(
     }
 
     /** Authenticated JSON requests are sent only to the configured Wallet Provider. */
-    internal suspend fun authenticatedWalletProviderRequest(path: String, request: Map<String, Any>): Map<String, Any?> =
+    internal suspend fun authenticatedWalletProviderRequest(
+        path: String, request: Map<String, Any>, maxResponseBytes: Int = WalletProviderTransport.MAX_BODY_BYTES,
+    ): Map<String, Any?> =
         activationLock.withLock {
             providerSession.requireOpen()
             val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
             val session = ensureProviderSession(unit)
-            sendWalletProviderRequest(session, path) { request }
+            sendWalletProviderRequest(session, path, maxResponseBytes) { request }
         }
 
     private suspend fun sendWalletProviderRequest(
-        session: OperationalLiveUnit, path: String, request: suspend (CharArray) -> Map<String, Any>,
+        session: OperationalLiveUnit, path: String, maxResponseBytes: Int = WalletProviderTransport.MAX_BODY_BYTES,
+        request: suspend (CharArray) -> Map<String, Any>,
     ): Map<String, Any?> {
         val bearer = providerSession.copyBearer(session.sessionHandle) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val response = try {
-            walletProvider.exchange(path, json(request(bearer)), bearer)
+            walletProvider.exchange(path, json(request(bearer)), bearer, maxResponseBytes)
         } finally {
             bearer.fill('\u0000')
         }
@@ -1088,6 +1103,7 @@ internal class LiveWalletHttpGateway(
                     clientAttestationHeaders(authorizer, LiveCredentialWire.PID_MDOC_CONFIGURATION, issuer),
                 limit = MAX_BATCH_RESPONSE_BYTES,
                 credentialIssuance = true,
+                maxRequestBytes = LiveCredentialWire.MAX_PID_BATCH_REQUEST_BYTES,
             )
             val instances = LiveCredentialWire.pidBatch(parseResponseObject(response.body), aliases, now)
             val pooled = vault.admitPidBatch(instances, issuer)
@@ -1107,14 +1123,14 @@ internal class LiveWalletHttpGateway(
         authorizer.requireAuthorized(configurationId)
         val roots = vault.issuerRoots()
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
-        val issuer = authorizer.extendedIssuer()
+        val issuer = authorizer.extendedIssuer().withoutDefaultHttpsPort()
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
         requireRefusal(transport.admits(issuer, issuer.host.lowercase(java.util.Locale.ROOT)))
         val metadata = parseResponseObject(
             exchangeAt(sameOrigin(issuer, "/openid4vci/${runId.opaqueId()}/extended-credential-configurations"), "GET", null).body,
         )
-        val issuerId = metadata.string("credential_issuer")
-        val advertisedIssuer = admittedSameOrigin(issuer, issuerId)
+        val advertisedIssuer = admittedSameOrigin(issuer, metadata.string("credential_issuer"))
+        val issuerId = advertisedIssuer.toASCIIString()
         requireRefusal(advertisedIssuer.hasSameIssuer(issuer))
         requireRefusal((metadata["credential_configurations_supported"] as? Map<*, *>)?.containsKey(configurationId) == true)
         val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"))
@@ -1214,7 +1230,7 @@ internal class LiveWalletHttpGateway(
      * operator anchors before use (see `WalletTrustStore.import`).
      */
     internal suspend fun fetchSignedTrustList(): String {
-        val body = authenticatedWalletProviderRequest(TRUST_LIST_PATH, emptyMap())
+        val body = authenticatedWalletProviderRequest(TRUST_LIST_PATH, emptyMap(), maxResponseBytes = 1_048_576)
         val jws = (body["trust_list"] as? String) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         val parts = jws.split('.')
         requireRefusal(jws.length <= MAX_TRUST_LIST_CHARS && parts.size == 3 &&

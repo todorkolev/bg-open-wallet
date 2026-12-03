@@ -4,7 +4,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ printf "%s-default-deny-all" (include "bg-open-wallet.fullname" .) | trunc 63 | trimSuffix "-" }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "default-deny-all") }}
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: {{ include "bg-open-wallet.name" . }}
@@ -22,7 +22,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ printf "%s-%s-netpol" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-netpol" $serviceName)) }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
@@ -81,13 +81,14 @@ spec:
         - protocol: TCP
           port: 53
     {{- range $target := $svc.egressTargets }}
+    {{- $targetService := index $.Values.services $target.service }}
     - to:
         - podSelector:
             matchLabels:
               {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $target.service) | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ $target.port }}
+          port: {{ $target.port | default $targetService.port }}
     {{- end }}
     {{- if $svc.databaseAccess }}
     {{- if not $.Values.global.postgres.cidrs }}

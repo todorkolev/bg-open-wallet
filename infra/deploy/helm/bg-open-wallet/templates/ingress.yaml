@@ -7,7 +7,7 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ printf "%s-%s-ingress" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-ingress" $serviceName)) }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}

@@ -223,8 +223,10 @@ internal class LiveWalletCredentialAuthorization(
         val token = response.text("access_token")
         val expiresIn = (response["expires_in"] as? Number)?.toLong()?.takeIf { it in 1..86_400 }
             ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        val granted = (response["scope"] as? String)?.split(' ')?.filter(String::isNotBlank)?.toSet()
-            ?.takeIf { it.isNotEmpty() } ?: request.scopes
+        val granted = if ("scope" in response) {
+            (response["scope"] as? String)?.split(' ')?.filter(String::isNotBlank)?.toSet()
+                ?.takeIf { it.isNotEmpty() } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        } else request.scopes
         requireRefusal(request.scopes.containsAll(granted))
         store(granted, token, expiresIn, request.issuer, attestation)
         return granted

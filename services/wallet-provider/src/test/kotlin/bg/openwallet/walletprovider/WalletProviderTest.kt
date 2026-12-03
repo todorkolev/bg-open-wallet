@@ -693,6 +693,32 @@ private fun testUnitSessionRecovery() {
     )
 }
 
+private fun testFallbackPopCannotBeAttestedAsHolder() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val (command, holderKeys) = context.activationCommand(start.attemptId, start, keyCount = 1)
+    val activation = context.service.activate(command.copy(
+        deviceEvidence = byteArrayOf(), deviceEvidenceSignature = byteArrayOf(), physicalDeviceEvidence = fixture.android(start),
+    ))
+    val unit = checkNotNull(context.repository.findUnit(start.unitHandle))
+    val pop = unit.deviceKeys.values.single()
+    check(pop.handle != WalletProviderService.WIA_POP_HANDLE)
+    val activated = Activated(context, start, activation, listOf(pop) + holderKeys,
+        context.activationRecoveryKeys.getValue(start.attemptId))
+    val nonce = context.nonce(activation = activated)
+
+    val canonicalFailure = runCatching { context.service.issue(context.issueCommand(activated, nonce)) }.exceptionOrNull()
+    check(canonicalFailure is WalletProviderException && canonicalFailure.code == "WUA_KEY_BINDING_MISMATCH")
+    val mobileFailure = runCatching {
+        context.service.mobileKeyAttestation(unit, nonce.nonce, listOf(pop.publicKey))
+    }.exceptionOrNull()
+    check(mobileFailure is WalletProviderException && mobileFailure.code == "WUA_KEY_BINDING_MISMATCH")
+    check(context.repository.findNonce(nonce.receiptId)?.consumed == false)
+    val issued = context.service.issue(context.issueCommand(activated, nonce, targetIndexes = listOf(1)))
+    check(issued.ka.targetKeys.single().publicKey == holderKeys.single().publicKey)
+}
+
 private fun testMobileUnitCredentialRoutes() {
     val context = TestContext(withLifecycle = true, mobileTrustList = "eyJhbGciOiJFUzI1NiJ9.e30.YQ")
     val lifecycle = checkNotNull(context.lifecycle)
@@ -3640,6 +3666,7 @@ fun main(args: Array<String>) {
         put("hardware-activation-platform-credential-id", ::testStandardPhysicalActivationAcceptsPlatformCredentialId)
         put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
+        put("fallback-pop-holder-key-refusal", ::testFallbackPopCannotBeAttestedAsHolder)
         put("mobile-unit-credential-routes", ::testMobileUnitCredentialRoutes)
         put("mobile-holder-hardware-attestation", ::testMobileHolderHardwareAttestation)
         put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)

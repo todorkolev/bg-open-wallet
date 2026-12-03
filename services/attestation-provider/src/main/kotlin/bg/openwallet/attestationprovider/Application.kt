@@ -91,6 +91,9 @@ internal fun requireAuthority(value: String): String {
     return value
 }
 
+/** Canonical authority for HTTPS issuer identifiers and extended ingress routing. */
+private fun String.canonicalHttpsAuthority(): String = lowercase(java.util.Locale.ROOT).removeSuffix(":443")
+
 /** The production inner application composition used by the entry point and protocol tests. */
 internal class AttestationApplication private constructor(
     val service: AttestationService,
@@ -169,9 +172,11 @@ internal class AttestationApplication private constructor(
             }
             val runId = CanonicalAttestationProfile.requireRunId(configuration.runId)
             val poaAuthority = requireAuthority(configuration.authority)
-            val authority = configuration.extendedAuthority?.let(::requireAuthority) ?: poaAuthority
+            val configuredAuthority = configuration.extendedAuthority?.let(::requireAuthority) ?: poaAuthority
+            val authority = configuredAuthority.canonicalHttpsAuthority()
             val issuerIdentifier = "https://$authority"
-            val statusBaseUri = requireStatusBaseUri(configuration.statusBaseUri ?: issuerIdentifier)
+            // Keep the existing status-list URI namespace and persisted bindings.
+            val statusBaseUri = requireStatusBaseUri(configuration.statusBaseUri ?: "https://$configuredAuthority")
             configuration.extendedStatusSigner?.let { statusSigner ->
                 require(!statusSigner.keyPair.public.encoded.contentEquals(poaPub)) {
                     "extended status signer key must be distinct from PoA document signer key"
@@ -191,7 +196,7 @@ internal class AttestationApplication private constructor(
             }
             val extended = ExtendedIssuanceRuntime(
                 authority = authority,
-                statusAuthority = URI(statusBaseUri).rawAuthority,
+                statusAuthority = URI(statusBaseUri).rawAuthority.canonicalHttpsAuthority(),
                 issuerIdentifier = issuerIdentifier,
                 signers = documentSigners,
                 recordProvider = configuration.extendedRecordProvider,
@@ -579,7 +584,7 @@ private class AttestationH2Ingress(
     /** `GET /status/{runId}/extended/{credentialType}/{listId}`: a signed `statuslist+jwt` for an mDL / EHIC list. */
     private fun handleExtendedStatusList(request: AppRawRequest, pathRunId: String, statusType: String, listId: String): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-            request.value(":authority") !in setOf(authority, extended.statusAuthority) || request.body.isNotEmpty()
+            request.value(":authority")?.canonicalHttpsAuthority() !in setOf(authority, extended.statusAuthority) || request.body.isNotEmpty()
         ) {
             return generic(404)
         }
@@ -630,7 +635,7 @@ private class AttestationH2Ingress(
 
     private fun handleExtendedNonce(request: AppRawRequest, pathRunId: String, nonceSource: String?): AppWireResponse {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority") != authority || request.body.isNotEmpty() ||
+            request.value(":authority")?.canonicalHttpsAuthority() != authority || request.body.isNotEmpty() ||
             request.value("content-encoding") != null || request.value("content-length")?.let { it != "0" } == true
         ) return jsonError(400, "wrong_header")
         if (pathRunId != service.runId()) return jsonError(400, "wrong_run")
@@ -644,7 +649,7 @@ private class AttestationH2Ingress(
 
     private fun handleExtendedConfigurations(request: AppRawRequest, pathRunId: String, standard: Boolean = false): AppWireResponse {
         if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
-            request.value(":authority") != authority || request.body.isNotEmpty()
+            request.value(":authority")?.canonicalHttpsAuthority() != authority || request.body.isNotEmpty()
         ) {
             return jsonError(400, "wrong_header")
         }
@@ -801,7 +806,7 @@ private class AttestationH2Ingress(
 
     private fun validateExtendedPostRequest(request: AppRawRequest, pathRunId: String): Pair<String, String> {
         if (request.value(":method") != "POST" || request.value(":scheme") != "https" ||
-            request.value(":authority") != authority
+            request.value(":authority")?.canonicalHttpsAuthority() != authority
         ) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }

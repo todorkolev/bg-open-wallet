@@ -8,17 +8,34 @@ Chart name helper.
 {{/*
 Release-qualified fullname helper.
 */}}
-{{- define "bg-open-wallet.fullname" -}}
-{{- if .Values.fullnameOverride -}}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
-{{- else -}}
+{{- define "bg-open-wallet.fullnamePrefix" -}}
 {{- $name := default .Chart.Name .Values.nameOverride -}}
-{{- if contains $name .Release.Name -}}
-{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride -}}
+{{- else if contains $name .Release.Name -}}
+{{- .Release.Name -}}
 {{- else -}}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-%s" .Release.Name $name -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "bg-open-wallet.fullname" -}}
+{{- include "bg-open-wallet.fullnamePrefix" . | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Keep the purpose suffix and hash the full name when shortening a DNS label. */}}
+{{- define "bg-open-wallet.suffixedName" -}}
+{{- $full := printf "%s-%s" .prefix .suffix -}}
+{{- if gt (len $full) 63 -}}
+{{- $room := int (sub 53 (len .suffix)) -}}
+{{- printf "%s-%s-%s" (trunc $room .prefix | trimAll "-") (sha256sum $full | trunc 8) .suffix -}}
+{{- else -}}
+{{- $full -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.resourceName" -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" (include "bg-open-wallet.fullnamePrefix" .root) "suffix" .suffix) -}}
 {{- end -}}
 
 {{/*
@@ -57,46 +74,51 @@ app.kubernetes.io/component: {{ .serviceName }}
 Release-qualified Kubernetes Service name for a specific BGOW microservice.
 */}}
 {{- define "bg-open-wallet.serviceName" -}}
-{{- printf "%s-%s" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
+{{- end -}}
+
+{{- define "bg-open-wallet.serviceAuthority" -}}
+{{- $target := index .root.Values.services .serviceName -}}
+{{- printf "%s:%v" (include "bg-open-wallet.serviceName" .) $target.port -}}
 {{- end -}}
 
 {{- define "bg-open-wallet.headlessServiceName" -}}
-{{- printf "%s-headless" (. | trunc 54 | trimSuffix "-") -}}
+{{- include "bg-open-wallet.suffixedName" (dict "prefix" . "suffix" "headless") -}}
 {{- end -}}
 
 {{/*
 ServiceAccount name for a specific BGOW microservice.
 */}}
 {{- define "bg-open-wallet.serviceAccountName" -}}
-{{- printf "%s-%s" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
 {{- end -}}
 
 {{/*
 Per-service SunPKCS11 ConfigMap name.
 */}}
 {{- define "bg-open-wallet.hsmConfigMapName" -}}
-{{- printf "%s-%s-pkcs11-config" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-pkcs11-config" .serviceName)) -}}
 {{- end -}}
 
 {{/*
 Per-service HSM mTLS client Secret name.
 */}}
 {{- define "bg-open-wallet.hsmMtlsSecretName" -}}
-{{- printf "%s-%s-hsm-mtls" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-hsm-mtls" .serviceName)) -}}
 {{- end -}}
 
 {{/*
 Per-service HSM PIN Secret name.
 */}}
 {{- define "bg-open-wallet.hsmPinSecretName" -}}
-{{- printf "%s-%s-hsm-pin" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-hsm-pin" .serviceName)) -}}
 {{- end -}}
 
 {{/*
 Per-service PostgreSQL credentials Secret name.
 */}}
 {{- define "bg-open-wallet.dbCredSecretName" -}}
-{{- printf "%s-%s-pg-cred" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-pg-cred" .serviceName)) -}}
 {{- end -}}
 
 {{/*
@@ -149,7 +171,7 @@ Usage: include "bg-open-wallet.imageRef" (dict "registry" $.Values.global.imageR
 Workload (Deployment/StatefulSet) name for a specific BGOW microservice.
 */}}
 {{- define "bg-open-wallet.workloadName" -}}
-{{- printf "%s-%s" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" .serviceName) -}}
 {{- end -}}
 
 {{/*
@@ -157,14 +179,14 @@ Per-service runtime environment Secret (deployment-specific and secret variables
 services.<name>.requiredEnv), provisioned out-of-band and injected with envFrom.
 */}}
 {{- define "bg-open-wallet.envSecretName" -}}
-{{- printf "%s-%s-env" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-env" .serviceName)) -}}
 {{- end -}}
 
 {{/*
 Per-service in-process TLS server Secret (tls.crt, tls.key, ca.crt).
 */}}
 {{- define "bg-open-wallet.tlsSecretName" -}}
-{{- printf "%s-%s-tls" (include "bg-open-wallet.fullname" .root) .serviceName | trunc 63 | trimSuffix "-" -}}
+{{- include "bg-open-wallet.resourceName" (dict "root" .root "suffix" (printf "%s-tls" .serviceName)) -}}
 {{- end -}}
 
 {{/*
@@ -227,7 +249,7 @@ Global fail-closed guards: PodSecurity Admission, production readiness, Stateful
 {{- range $dns := $names -}}
 {{- if $target.statefulSet -}}
 {{- $headlessDNS := include "bg-open-wallet.headlessServiceName" $dns -}}
-{{- $pattern := printf "(^|[.])%s([.]%s|[.][a-z0-9-]+[.]svc([.].+)?)?$" (regexQuoteMeta (lower $headlessDNS)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
+{{- $pattern := printf "(^|[.])%s([.]%s([.]svc([.].+)?)?)?$" (regexQuoteMeta (lower $headlessDNS)) (regexQuoteMeta (lower $root.Release.Namespace)) -}}
 {{- $_ := set $headless $pattern $name -}}
 {{- end -}}
 {{- end -}}

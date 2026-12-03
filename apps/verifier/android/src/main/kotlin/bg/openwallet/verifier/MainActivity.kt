@@ -79,8 +79,7 @@ class MainActivity : ComponentActivity() {
 
     private fun readSmallText(uri: android.net.Uri, limit: Int = MAX_IMPORT_BYTES): String =
         checkNotNull(contentResolver.openInputStream(uri)).use { input ->
-            val bytes = input.readNBytes(limit + 1)
-            require(bytes.size <= limit) { "import exceeds the size limit" }
+            val bytes = input.readBoundedBytes(limit) { "import exceeds the size limit" }
             bytes.toString(Charsets.UTF_8)
         }
 

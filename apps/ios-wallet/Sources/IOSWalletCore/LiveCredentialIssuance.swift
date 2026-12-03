@@ -144,11 +144,11 @@ enum LiveCredentialWire {
                   fullyMatches(instanceID, "[A-Za-z0-9_.:-]{1,128}") else { throw LiveWalletError.unexpectedResponse }
             let statusIndex = try integer(item["status_index"])
             try refuseUnless((0...Int64(Int32.max)).contains(statusIndex))
-            _ = try httpsURI(item["status_uri"])
+            let statusURI = try httpsURI(item["status_uri"])
             return SingleUsePidInstance(
                 instanceID: instanceID, keyAlias: aliases[index], statusIndex: Int(statusIndex),
                 encodedCredential: try decodeBase64(item["credential"]),
-                validUntil: now.addingTimeInterval(maxInstanceSeconds)
+                validUntil: now.addingTimeInterval(maxInstanceSeconds), statusURI: statusURI
             )
         }
     }

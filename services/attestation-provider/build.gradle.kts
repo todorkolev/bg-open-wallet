@@ -114,6 +114,7 @@ val attestationProviderTest by tasks.registering(JavaExec::class) {
     mainClass.set("bg.openwallet.attestationprovider.AttestationProviderTestKt")
     classpath = files(testClasses, mainClasses, mainResources, componentRuntime, crossServiceTestClasspath)
     workingDir(rootProject.projectDir)
+    systemProperty("bgow.attestation-provider.postgres-scratch", layout.buildDirectory.dir("pg").get().asFile.absolutePath)
     providers.gradleProperty("attestationProviderTestName").orNull?.let { args(it) }
 }
 

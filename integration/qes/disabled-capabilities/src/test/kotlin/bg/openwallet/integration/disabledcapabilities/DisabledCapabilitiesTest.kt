@@ -703,6 +703,11 @@ private fun mutationLoadBearing() {
         Triple("MAIN_INPUTS_SWAPPED", "inputs.files(mainSources, componentRuntime)", "inputs.files(testSources, componentRuntime)"),
         Triple("MAIN_INPUTS_UNDECLARED", "inputs.files(mainSources, componentRuntime)", "inputs.files(testSources)"),
         Triple("TEST_INPUTS_SWAPPED", "inputs.files(testSources, componentRuntime)", "inputs.files(mainSources, componentRuntime)"),
+        Triple("INPUTS_OTHER_TASK", "inputs.files(mainSources, componentRuntime)", "otherTask.inputs.files(mainSources, componentRuntime)"),
+        Triple("INPUTS_DOT_ON_NEXT_LINE", "inputs.files(mainSources, componentRuntime)", "otherTask\n    .inputs.files(mainSources, componentRuntime)"),
+        Triple("INPUTS_DOT_ON_PREVIOUS_LINE", "inputs.files(mainSources, componentRuntime)", "otherTask.\n    inputs.files(mainSources, componentRuntime)"),
+        Triple("INPUTS_NESTED", "inputs.files(mainSources, componentRuntime)", "doFirst {\n    inputs.files(mainSources, componentRuntime)\n    }"),
+        Triple("INPUTS_IN_LITERAL", "inputs.files(mainSources, componentRuntime)", "description = \"\"\"\n    inputs.files(mainSources, componentRuntime)\n    \"\"\""),
     )) {
         val mutation = qtspBuildSource.replaceFirst(from, to)
         checkThat(mutation != qtspBuildSource, "JavaExec mutation did not change $label")
@@ -710,6 +715,10 @@ private fun mutationLoadBearing() {
             DisabledCapabilitiesOracle.inspectQtspBuildFile(mutation)
         }
     }
+    DisabledCapabilitiesOracle.inspectQtspBuildFile(qtspBuildSource.replaceFirst(
+        "inputs.files(mainSources, componentRuntime)",
+        "this\n    .inputs.files(\n        mainSources, componentRuntime\n    )",
+    ))
     for ((label, from, to) in listOf(
         Triple("JVM_CLASSPATH", """jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")""",
             """jvmArgs("-cp", "fixture", "HelloKt")"""),

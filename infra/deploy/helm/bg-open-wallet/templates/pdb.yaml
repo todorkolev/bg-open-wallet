@@ -4,7 +4,7 @@
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ printf "%s-%s-pdb" (include "bg-open-wallet.fullname" $) $serviceName | trunc 63 | trimSuffix "-" }}
+  name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-pdb" $serviceName)) }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}

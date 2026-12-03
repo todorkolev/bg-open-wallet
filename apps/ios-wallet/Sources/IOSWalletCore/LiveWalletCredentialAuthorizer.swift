@@ -282,7 +282,14 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     private func dpopProof(destination: String, accessToken: String?) throws -> String {
-        var claims: [String: Any] = ["htm": "POST", "htu": destination, "iat": Int(clock().timeIntervalSince1970),
+        guard var url = URLComponents(string: destination), url.scheme?.lowercased() == "https",
+              let host = url.host, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
+        else { throw LiveWalletError.unexpectedResponse }
+        url.scheme = "https"
+        url.host = host.lowercased()
+        if url.port == 443 { url.port = nil }
+        guard let htu = url.string else { throw LiveWalletError.unexpectedResponse }
+        var claims: [String: Any] = ["htm": "POST", "htu": htu, "iat": Int(clock().timeIntervalSince1970),
                                      "jti": Self.random(16)]
         if let accessToken { claims["ath"] = try Self.digest(accessToken) }
         let publicKey = try key(Self.dpopAlias)
@@ -329,9 +336,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     private func object(_ data: Data) throws -> [String: Any] {
-        guard let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        else { throw LiveWalletError.unexpectedResponse }
-        return value
+        try LiveResponseJSON.object(data)
     }
 
     private func text(_ value: Any?, limit: Int = 2_048) throws -> String {

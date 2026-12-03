@@ -376,6 +376,7 @@ public struct SingleUsePidInstance: Sendable, Equatable, Codable {
     public let instanceID: String
     public let keyAlias: String
     public let statusIndex: Int
+    public let statusURI: String?
     public let encodedCredential: Data
     public let validUntil: Date
 
@@ -384,11 +385,13 @@ public struct SingleUsePidInstance: Sendable, Equatable, Codable {
         keyAlias: String,
         statusIndex: Int,
         encodedCredential: Data,
-        validUntil: Date = .distantFuture
+        validUntil: Date = .distantFuture,
+        statusURI: String? = nil
     ) {
         self.instanceID = instanceID
         self.keyAlias = keyAlias
         self.statusIndex = statusIndex
+        self.statusURI = statusURI
         self.encodedCredential = encodedCredential
         self.validUntil = validUntil
     }
@@ -1218,11 +1221,14 @@ public enum PidBatchIssuance {
                   !instance.isExpired(at: now), let deviceKey = deviceKeyFor(instance.keyAlias),
                   let verified = try? MdocIssuerSignedVerifier.verify(
                       instance.encodedCredential, trustedIssuerRoots: trustedIssuerRoots,
-                      expectedDeviceKey: deviceKey, admittedDocTypes: admittedDocTypes, now: now)
+                      expectedDeviceKey: deviceKey, admittedDocTypes: admittedDocTypes, now: now),
+                  let statusURI = instance.statusURI, let signedStatusURI = verified.statusURI,
+                  signedStatusURI.utf8.elementsEqual(statusURI.utf8), verified.statusIndex == Int64(instance.statusIndex)
             else { throw PidBatchPoolError.invalidInstance(instance.instanceID) }
             admitted.append(SingleUsePidInstance(
                 instanceID: instance.instanceID, keyAlias: instance.keyAlias, statusIndex: instance.statusIndex,
-                encodedCredential: instance.encodedCredential, validUntil: min(instance.validUntil, verified.validUntil)
+                encodedCredential: instance.encodedCredential, validUntil: min(instance.validUntil, verified.validUntil),
+                statusURI: statusURI
             ))
         }
         return try pool.addBatch(admitted)

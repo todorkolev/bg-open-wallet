@@ -1103,7 +1103,7 @@ internal object DisabledCapabilitiesOracle {
 
     /** Identifiers the fail-closed :adp-qtsp library build script may use (besides its own `val` names). */
     private val qtspBuildVocabulary = setOf(
-        "plugins", "base", "id", "val", "by", "it", "true", "false",
+        "plugins", "base", "id", "val", "by", "it", "this", "true", "false",
         "requireNotNull", "gradle", "gradleHomeDir", "resolve", "files", "fileTree", "include", "exclude",
         "projectDir", "layout", "buildDirectory", "dir", "configurations", "creating", "dependencies",
         "libs", "bouncycastle", "pkix", "tasks", "registering", "register", "named", "JavaExec", "class",
@@ -1219,9 +1219,33 @@ internal object DisabledCapabilitiesOracle {
     private val qtspTestClasspath = "classpath = files(testClasses, mainClasses, kotlinRuntime, componentRuntime)"
     private val qtspSourceTrees = setOf("mainSources", "testSources")
     private val qtspSourceInputs = Regex(
-        """^[ \t]*inputs\.files\(\s*(mainSources|testSources)\s*,\s*componentRuntime\s*\)[ \t]*$""",
-        RegexOption.MULTILINE,
+        """\s*(?:this\s*\.\s*)?inputs\s*\.\s*files\s*\(\s*(mainSources|testSources)\s*,\s*componentRuntime\s*\)\s*""",
     )
+
+    /** Keep Kotlin continuations and nested expressions in the statement that owns them. */
+    private fun qtspTaskStatements(masked: String, stripped: String, body: IntRange): List<IntRange> {
+        val statements = mutableListOf<IntRange>()
+        var start = body.first
+        var depth = 0
+        for (index in body) {
+            when (masked[index]) {
+                '(', '[', '{' -> depth++
+                ')', ']', '}' -> depth--
+                '\n', ';' -> if (depth == 0) {
+                    if (masked[index] == '\n') {
+                        val before = stripped.substring(start, index).lastOrNull { !it.isWhitespace() }
+                        val after = stripped.substring(index + 1, body.last + 1).firstOrNull { !it.isWhitespace() }
+                        if (before == null || before in ".=?:,+-*/%&|!<>" ||
+                            after != null && after in ".?:+-*/%&|!<([{") continue
+                    }
+                    statements += start until index
+                    start = index + 1
+                }
+            }
+        }
+        statements += start..body.last
+        return statements
+    }
     private val qtspSourceDeclarations = mapOf(
         "componentRoot" to "val componentRoot = projectDir",
         "mainSources" to """val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") }""",
@@ -1262,16 +1286,7 @@ internal object DisabledCapabilitiesOracle {
         for (registration in registrations) {
             val body = qtspBlockBody(masked, registration.range.last + 1)
             prove(body != null, "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED")
-            var depth = 0
-            var offset = body!!.first
-            val statements = mutableListOf<String>()
-            for (index in body) {
-                if (depth == 0 && masked[index] == '\n') statements += stripped.substring(offset, index).trim()
-                if (masked[index] == '\n') offset = index + 1
-                if (masked[index] == '{') depth++
-                if (masked[index] == '}') depth--
-            }
-            if (depth == 0) statements += stripped.substring(offset, body.last + 1).trim()
+            val statements = qtspTaskStatements(masked, stripped, body!!).map { stripped.substring(it).trim() }
             val mainClass = statements.mapNotNull { mainPattern.matchEntire(it)?.groupValues?.get(1) }.singleOrNull()
             prove(mainClass != null, "QTSP_BUILD_JAVAEXEC_MAINCLASS_REQUIRED")
             val expected = if (mainClass == qtspCompilerMain) qtspCompilerClasspath else qtspTestClasspath
@@ -1339,13 +1354,20 @@ internal object DisabledCapabilitiesOracle {
         )
         val sourceUseSites = mutableSetOf<Int>()
         for ((body, expectedSources) in compilerBodies) {
-            val task = masked.substring(body)
-            val inputs = qtspSourceInputs.findAll(task).singleOrNull()
+            // Gradle configures these Action lambdas with the task as their receiver.
+            val inputs = qtspTaskStatements(masked, stripped, body).mapNotNull { statement ->
+                val sources = qtspSourceInputs.matchEntire(masked.substring(statement))?.groups?.get(1)
+                if (sources != null && qtspSourceInputs.matches(stripped.substring(statement))) {
+                    sources.value to (statement.first + sources.range.first)
+                } else {
+                    null
+                }
+            }.singleOrNull()
             prove(
-                inputs != null && inputs.groupValues[1] == expectedSources && atTopLevel(task, inputs.range.first),
+                inputs?.first == expectedSources,
                 "QTSP_BUILD_COMPILER_SOURCE_INPUTS_REFUSED $expectedSources",
             )
-            sourceUseSites += body.first + inputs!!.groups[1]!!.range.first
+            sourceUseSites += inputs!!.second
         }
 
         val compilerArgumentBodies = mutableSetOf<IntRange>()

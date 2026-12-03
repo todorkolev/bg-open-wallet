@@ -39,7 +39,10 @@ private struct GrantedAuthorizer: LiveCredentialAuthorizer {
     }
 }
 
-private enum Tamper { case none, foreignIssuer, shortBatch, wrongDeviceKey, editedDisclosure, statusMismatch }
+private enum Tamper {
+    case none, foreignIssuer, shortBatch, wrongDeviceKey, editedDisclosure, statusMismatch
+    case pidStatusIndex, pidStatusURI, pidStatusMissing
+}
 
 /// In-process PID issuer + attestation provider. It verifies every `openid4vci-proof+jwt` and
 /// issues real signed credentials bound to the presented keys (unless told to tamper).
@@ -47,10 +50,12 @@ private actor IssuerFixture: WalletHTTPTransport {
     nonisolated let domains: LiveServiceDomains
     let mdoc: TestMdocIssuer
     private let nonceInProfile: Bool
+    private let explicitExtendedPort: Bool
     private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
     private var attestHost: String { LiveWalletService.attestation.authority(in: domains) }
     private var pidIssuer: String { "https://" + pidHost + (explicitPIDPort ? ":443" : "") }
     private var attestIssuer: String { "https://" + attestHost }
+    private var advertisedAttestIssuer: String { attestIssuer + (explicitExtendedPort ? ":443" : "") }
     private var extendedNoncePath: String {
         nonceInProfile ? "/openid4vci/\(fixtureRunID)/extended/nonce" : "/advertised/extended/nonce"
     }
@@ -64,12 +69,14 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var explicitPIDPort = false
     private var pidNonceEndpoint: String?
     private var pidNonce: String?
+    private var pidNonceResponse: Data?
     private var advertisedPIDBatchSize: Int?
     private var rejectKeyAssurance = false
 
-    init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false) throws {
+    init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false, explicitExtendedPort: Bool = false) throws {
         self.domains = domains
         self.nonceInProfile = nonceInProfile
+        self.explicitExtendedPort = explicitExtendedPort
         mdoc = try TestMdocIssuer()
         ehicSigner = try TestMdocIssuer(documentSignerEKU: false)
         foreign = try TestMdocIssuer()
@@ -94,11 +101,14 @@ private actor IssuerFixture: WalletHTTPTransport {
         return token.utf8.count
     }
 
+    func overridePIDNonceResponse(_ data: Data) { pidNonceResponse = data }
+
     func requireHigherKeyAssurance() { rejectKeyAssurance = true }
 
     func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
         guard let url = request.url, let host = url.host else { throw WalletIssue.liveUnavailable }
         let path = url.path
+        if host == attestHost, explicitExtendedPort, url.port != nil { throw WalletIssue.invalidSignature }
         paths.append(host + path)
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, path) {
@@ -114,6 +124,9 @@ private actor IssuerFixture: WalletHTTPTransport {
             return ok(metadata)
         case (pidHost, "/advertised/mobile-nonce"), (pidHost, "/advertised/nonce"):
             guard request.httpMethod == "POST", request.httpBody?.isEmpty == true else { throw WalletIssue.invalidSignature }
+            if let pidNonceResponse {
+                return WalletHTTPResponse(status: 200, contentType: "application/json", body: pidNonceResponse)
+            }
             return ok(["c_nonce": pidNonce ?? "nonce-\(paths.count)"])
         case (attestHost, extendedNoncePath):
             guard request.httpMethod == "POST", request.httpBody?.isEmpty == true,
@@ -129,18 +142,18 @@ private actor IssuerFixture: WalletHTTPTransport {
             return ok(try pidBatch(request, nonce: pidNonce ?? lastNonce()))
         case (attestHost, "/openid4vci/\(fixtureRunID)/extended-credential-configurations"):
             var metadata: [String: Any] = [
-                "credential_issuer": attestIssuer,
-                "mdl_credential_endpoint": "\(attestIssuer)/openid4vci/\(fixtureRunID)/mdl-credential",
-                "ehic_credential_endpoint": "\(attestIssuer)/openid4vci/\(fixtureRunID)/ehic-credential",
+                "credential_issuer": advertisedAttestIssuer,
+                "mdl_credential_endpoint": "\(advertisedAttestIssuer)/openid4vci/\(fixtureRunID)/mdl-credential",
+                "ehic_credential_endpoint": "\(advertisedAttestIssuer)/openid4vci/\(fixtureRunID)/ehic-credential",
                 "credential_configurations_supported": [
                     MdocIssuerSignedVerifier.mdlDocType: ["format": "mso_mdoc"],
                     "eu.europa.ec.eudi.ehic.1": ["format": "dc+sd-jwt"],
                 ],
             ]
-            if nonceInProfile { metadata["nonce_endpoint"] = attestIssuer + extendedNoncePath }
+            if nonceInProfile { metadata["nonce_endpoint"] = advertisedAttestIssuer + extendedNoncePath }
             return ok(metadata)
         case (attestHost, "/.well-known/openid-credential-issuer"):
-            return ok(["credential_issuer": attestIssuer, "nonce_endpoint": attestIssuer + extendedNoncePath])
+            return ok(["credential_issuer": advertisedAttestIssuer, "nonce_endpoint": advertisedAttestIssuer + extendedNoncePath])
         case (attestHost, "/openid4vci/\(fixtureRunID)/mdl-credential"):
             return ok(try mdl(request, nonce: lastNonce()))
         case (attestHost, "/openid4vci/\(fixtureRunID)/ehic-credential"):
@@ -189,10 +202,13 @@ private actor IssuerFixture: WalletHTTPTransport {
         let credentials = try keys.enumerated().map { index, key -> [String: Any] in
             let signer = tamper == .foreignIssuer && index == 0 ? foreign : mdoc
             let bound = tamper == .wrongDeviceKey && index == 0 ? other : key
+            let statusURI = "https://status.bg-open-wallet.test/pid"
+            let status: (Int64, String)? = tamper == .pidStatusMissing ? nil : (Int64(index), statusURI)
             return [
-                "instance_id": "pid-\(batch)-\(index)", "max_uses": 1, "status_index": index,
-                "status_uri": "https://status.bg-open-wallet.test/pid",
-                "credential": try signer.issuerSigned(deviceKey: bound).base64EncodedString(),
+                "instance_id": "pid-\(batch)-\(index)", "max_uses": 1,
+                "status_index": tamper == .pidStatusIndex && index == 0 ? index + 1 : index,
+                "status_uri": tamper == .pidStatusURI && index == 0 ? statusURI + "/other" : statusURI,
+                "credential": try signer.issuerSigned(deviceKey: bound, status: status).base64EncodedString(),
             ]
         }
         return ["batch_id": "batch-1", "format": "mso_mdoc", "single_use": true,
@@ -242,7 +258,7 @@ private actor IssuerFixture: WalletHTTPTransport {
 private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, pool: PidBatchPool,
                          storage: MemoryWalletStorage, roots: [Data],
                          authorizer: (any LiveCredentialAuthorizer)? = GrantedAuthorizer()) -> LiveWalletHTTPGateway {
-    LiveWalletHTTPGateway(transport: fixture, domains: .synthetic, storage: storage, credentialAuthorizer: authorizer,
+    LiveWalletHTTPGateway(transport: fixture, domains: fixture.domains, storage: storage, credentialAuthorizer: authorizer,
                           credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots)
 }
 
@@ -268,7 +284,7 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
 }
 
 @Test func round2PidBatchRefusesForgedOrIncompleteBatchesAndDestroysEveryFreshKey() async throws {
-    for tamper in [Tamper.foreignIssuer, .shortBatch, .wrongDeviceKey] {
+    for tamper in [Tamper.foreignIssuer, .shortBatch, .wrongDeviceKey, .pidStatusIndex, .pidStatusURI, .pidStatusMissing] {
         let fixture = try IssuerFixture()
         await fixture.set(tamper)
         let keys = MemoryCredentialKeys()
@@ -293,6 +309,17 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
         "pid.bg-open-wallet.test/advertised/mobile-nonce",
     ])
     #expect(keys.liveAliases.count == 2)
+}
+
+@Test func credentialNonceRejectsDuplicateMembersBeforeGeneratingKeys() async throws {
+    let fixture = try IssuerFixture()
+    await fixture.overridePIDNonceResponse(Data(#"{"c_nonce":"first","c_nonce":"second"}"#.utf8))
+    let keys = MemoryCredentialKeys()
+    let gateway = liveGateway(fixture, keys: keys, pool: PidBatchPool(lowWaterMark: 0),
+                              storage: MemoryWalletStorage(), roots: await fixture.roots)
+    await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.issuePIDBatch(count: 1) }
+    #expect(keys.liveAliases.isEmpty)
+    #expect(await fixture.proofCount == 0)
 }
 
 @Test func pidBatchRequiresMobileNonceBeforeRequestingANonceOrGeneratingKeys() async throws {
@@ -753,8 +780,10 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
 
 @Test(arguments: [false, true])
 func round3H2ProductionAuthorizerIssuesPidMdlAndEhicEndToEnd(production: Bool) async throws {
-    let domains = production ? try LiveServiceDomains(base: "bg-open-wallet.bg", allowsSyntheticDomains: false) : .synthetic
-    let issuer = try IssuerFixture(domains: domains, nonceInProfile: production)
+    let domains = production ? try LiveServiceDomains(
+        base: "bg-open-wallet.bg", attestationAuthority: "attest.bg-open-wallet.bg:443"
+    ) : .synthetic
+    let issuer = try IssuerFixture(domains: domains, nonceInProfile: production, explicitExtendedPort: production)
     let services = try OAuthServices(issuer: issuer, explicitDefaultPort: production)
     let keys = MemoryCredentialKeys()
     let pool = PidBatchPool(lowWaterMark: 0)

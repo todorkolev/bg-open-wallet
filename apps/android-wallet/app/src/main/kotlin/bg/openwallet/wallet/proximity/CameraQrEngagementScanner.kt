@@ -258,13 +258,31 @@ object PureKotlinQrDecoder {
 
         val centers = locateFinderPatterns(dark, width, height)
         if (centers.size < 3) return null
-        val ordered = orderFinderPatterns(centers.sortedByDescending { it.count }.take(3)) ?: return null
+        val topCenters = centers.sortedByDescending { it.count }.take(8)
+        for (i in 0 until topCenters.size - 2) {
+            for (j in i + 1 until topCenters.size - 1) {
+                for (k in j + 1 until topCenters.size) {
+                    val decoded = tryDecodeTriple(dark, width, height, listOf(topCenters[i], topCenters[j], topCenters[k]))
+                    if (decoded != null) return decoded
+                }
+            }
+        }
+        return null
+    }
+
+    private fun tryDecodeTriple(dark: BooleanArray, width: Int, height: Int, triple: List<FinderCenter>): String? {
+        val ordered = orderFinderPatterns(triple) ?: return null
         val (tl, tr, bl) = ordered
         val avgModule = (tl.moduleSize + tr.moduleSize + bl.moduleSize) / 3.0
         if (avgModule <= 0.5) return null
+        if (abs(tl.moduleSize - avgModule) > avgModule * 0.5 ||
+            abs(tr.moduleSize - avgModule) > avgModule * 0.5 ||
+            abs(bl.moduleSize - avgModule) > avgModule * 0.5
+        ) return null
 
         val topDist = hypot(tr.x - tl.x, tr.y - tl.y)
         val leftDist = hypot(bl.x - tl.x, bl.y - tl.y)
+        if (topDist <= 0.0 || leftDist <= 0.0) return null
         val approxDim = (((topDist + leftDist) / (2.0 * avgModule)) + 7.0).roundToInt()
         val version = ((approxDim - 17 + 2) / 4).coerceIn(1, 12)
         val dim = 4 * version + 17

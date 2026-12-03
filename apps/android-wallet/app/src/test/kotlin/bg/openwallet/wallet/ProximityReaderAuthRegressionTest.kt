@@ -279,6 +279,7 @@ class ProximityReaderAuthRegressionTest {
         val foreign = MdocTestPki.create(now, name = "Foreign IACA")
         val keys = (1..4).associate { "alias$it" to TestX509.p256() }
         val deviceKeyFor = { alias: String -> keys[alias]?.public }
+        val statusUri = "https://status.example/pid"
         fun credential(
             alias: String,
             docType: String = "eu.europa.ec.av.1",
@@ -290,10 +291,10 @@ class ProximityReaderAuthRegressionTest {
             pki, docType, docType,
             listOf("age_over_18" to MdocTestIssuer.TRUE, "age_over_21" to MdocTestIssuer.FALSE),
             keys.getValue(boundTo).public as ECPublicKey,
-            now.minusSeconds(60), until, corruptDigestOf = corrupt,
+            now.minusSeconds(60), until, status = alias.last().digitToInt().toLong() to statusUri, corruptDigestOf = corrupt,
         )
         fun admit(vararg instances: SingleUsePidInstance, pool: PidBatchPool = PidBatchPool(lowWaterMark = 1)) =
-            PidBatchIssuance.admitIssuedBatch(pool, instances.toList(), listOf(issuer.iaca), deviceKeyFor, now = now)
+            PidBatchIssuance.admitIssuedBatch(pool, instances.map { it.copy(statusUri = statusUri) }, listOf(issuer.iaca), deviceKeyFor, now = now)
 
         val rejected = listOf(
             SingleUsePidInstance("m1", "alias1", 1, credential("alias1", docType = "org.iso.18013.5.1.mDL")),

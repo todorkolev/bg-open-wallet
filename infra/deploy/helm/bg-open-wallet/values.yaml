@@ -246,15 +246,10 @@ services:
     - incident-orchestration
     egressTargets:
     - service: ops-keys
-      port: 8443
     - service: wallet-unit-services
-      port: 8080
     - service: status-service
-      port: 8080
     - service: transparency-service
-      port: 8080
     - service: incident-orchestration
-      port: 8080
 
   pid-provider:
     enabled: true
@@ -330,11 +325,8 @@ services:
     allowedIngressServices: []
     egressTargets:
     - service: status-service
-      port: 8080
     - service: wallet-unit-services
-      port: 8080
     - service: trust-publication
-      port: 8080
 
   attestation-provider:
     enabled: false
@@ -398,13 +390,9 @@ services:
     allowedIngressServices: []
     egressTargets:
     - service: ops-keys
-      port: 8443
     - service: status-service
-      port: 8080
     - service: wallet-unit-services
-      port: 8080
     - service: trust-publication
-      port: 8080
 
   trust-publication:
     enabled: true
@@ -479,7 +467,6 @@ services:
     - rp-registry
     egressTargets:
     - service: transparency-service
-      port: 8080
 
   status-service:
     enabled: false
@@ -551,7 +538,6 @@ services:
     - incident-orchestration
     egressTargets:
     - service: ops-keys
-      port: 8443
 
   rp-registry:
     enabled: true
@@ -634,9 +620,7 @@ services:
     - verifier
     egressTargets:
     - service: trust-publication
-      port: 8080
     - service: transparency-service
-      port: 8080
 
   validation-service:
     enabled: false
@@ -688,11 +672,8 @@ services:
     - operator-portal
     egressTargets:
     - service: trust-publication
-      port: 8080
     - service: status-service
-      port: 8080
     - service: rp-registry
-      port: 8080
 
   verifier:
     enabled: false
@@ -742,13 +723,9 @@ services:
     allowedIngressServices: []
     egressTargets:
     - service: validation-service
-      port: 8080
     - service: trust-publication
-      port: 8080
     - service: status-service
-      port: 8080
     - service: rp-registry
-      port: 8080
 
   transparency-service:
     enabled: true
@@ -770,7 +747,7 @@ services:
     env:
       BGOW_TRANSPARENCY_ROOT: /var/lib/bgow/transparency-service/log
       BGOW_TRANSPARENCY_LISTEN: 0.0.0.0:8080
-      BGOW_WITNESS_ENDPOINT: https://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "witness-service") }}:8080
+      BGOW_WITNESS_ENDPOINT: https://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "witness-service") }}
       BGOW_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
       BGOW_TLS_KEY_FILE: /etc/bgow/tls/tls.key
       BGOW_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
@@ -785,7 +762,7 @@ services:
       enabled: true
     secretMounts:
     - name: witness-client
-      secretName: '{{ include "bg-open-wallet.fullname" . }}-transparency-service-witness-client'
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "transparency-service-witness-client") }}'
       mountPath: /etc/bgow/witness-client
     persistence:
       mountPath: /var/lib/bgow/transparency-service
@@ -825,7 +802,6 @@ services:
     - witness-service
     egressTargets:
     - service: witness-service
-      port: 8080
 
   witness-service:
     enabled: true
@@ -886,7 +862,6 @@ services:
     - transparency-service
     egressTargets:
     - service: transparency-service
-      port: 8080
 
   catalogue:
     enabled: false
@@ -938,7 +913,6 @@ services:
     - operator-portal
     egressTargets:
     - service: provider-registry
-      port: 8080
 
   provider-registry:
     enabled: false
@@ -1045,19 +1019,12 @@ services:
     allowedIngressServices: []
     egressTargets:
     - service: wallet-provider
-      port: 8080
     - service: wallet-unit-services
-      port: 8080
     - service: rp-registry
-      port: 8080
     - service: validation-service
-      port: 8080
     - service: catalogue
-      port: 8080
     - service: provider-registry
-      port: 8080
     - service: incident-orchestration
-      port: 8080
 
   ops-keys:
     enabled: true
@@ -1107,7 +1074,7 @@ services:
     envFrom: []
     secretMounts:
     - name: broker
-      secretName: '{{ include "bg-open-wallet.fullname" . }}-ops-keys-broker'
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-broker") }}'
       mountPath: /etc/bgow/ops-keys
     persistence:
       mountPath: /var/lib/bgow/ops-keys
@@ -1192,7 +1159,6 @@ services:
     - operator-portal
     egressTargets:
     - service: status-service
-      port: 8080
 
   incident-orchestration:
     enabled: false
@@ -1244,9 +1210,7 @@ services:
     - wallet-provider
     egressTargets:
     - service: wallet-provider
-      port: 8080
     - service: status-service
-      port: 8080
 
   selfcare-portal:
     enabled: true
@@ -1265,7 +1229,7 @@ services:
     hsmCluster: main
     databaseAccess: false
     env:
-      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "wallet-provider") }}:8080
+      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "wallet-provider") }}
     requiredEnv: []
     extraEnv: []
     envFrom: []
@@ -1298,4 +1262,3 @@ services:
     allowedIngressServices: []
     egressTargets:
     - service: wallet-provider
-      port: 8080

@@ -168,6 +168,7 @@ internal object LiveCredentialProofs {
 /** Parses and verifies OpenID4VCI credential responses before anything is stored. */
 internal object LiveCredentialWire {
     const val PID_MDOC_CONFIGURATION = "bgow_pid_mdoc"
+    const val MAX_PID_BATCH_REQUEST_BYTES = 131_072
     const val MAX_NONCE_BYTES = 1_024
     const val MDL_CONFIGURATION = MdocIssuerSignedVerifier.MDL_DOC_TYPE
     const val EHIC_CONFIGURATION = "eu.europa.ec.eudi.ehic.1"
@@ -188,13 +189,14 @@ internal object LiveCredentialWire {
                 ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             val statusIndex = (item["status_index"] as? Long)?.takeIf { it in 0..Int.MAX_VALUE }
                 ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-            httpsUri(item["status_uri"])
+            val statusUri = httpsUri(item["status_uri"])
             SingleUsePidInstance(
                 instanceId = instanceId,
                 keyAlias = keyAliases[index],
                 statusIndex = statusIndex.toInt(),
                 encodedCredential = decodeBase64(item["credential"]),
                 validUntil = now.plusSeconds(MAX_INSTANCE_SECONDS),
+                statusUri = statusUri,
             )
         }
     }

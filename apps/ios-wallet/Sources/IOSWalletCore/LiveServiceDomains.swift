@@ -12,10 +12,12 @@ public struct LiveServiceDomains: Sendable, Equatable {
     public let base: String
     private let walletDomain: String
     private let selfCareDomain: String
+    private let attestationDomain: String
 
     /// Throws `LiveWalletError.trustRequired` for malformed or inadmissible DNS names.
     public init(base configured: String?, allowsSyntheticDomains: Bool = false,
-                walletDomain: String? = nil, selfCareDomain: String? = nil) throws {
+                walletDomain: String? = nil, selfCareDomain: String? = nil,
+                attestationAuthority: String? = nil) throws {
         guard let configured else { throw LiveWalletError.trustRequired }
         let admittedBase = try Self.admittedDomain(configured.trimmingCharacters(in: .whitespacesAndNewlines),
                                                    allowsSyntheticDomains: allowsSyntheticDomains)
@@ -24,12 +26,17 @@ public struct LiveServiceDomains: Sendable, Equatable {
                                                     allowsSyntheticDomains: allowsSyntheticDomains)
         self.selfCareDomain = try Self.admittedDomain(selfCareDomain ?? "selfcare." + admittedBase,
                                                       allowsSyntheticDomains: allowsSyntheticDomains)
+        let authority = attestationAuthority ?? "attest." + admittedBase
+        self.attestationDomain = try Self.admittedDomain(
+            authority.hasSuffix(":443") ? String(authority.dropLast(4)) : authority,
+            allowsSyntheticDomains: allowsSyntheticDomains)
     }
 
     private init(validatedBase: String) {
         base = validatedBase
         walletDomain = "wallet." + validatedBase
         selfCareDomain = "selfcare." + validatedBase
+        attestationDomain = "attest." + validatedBase
     }
 
     /// True for reserved, never-public test domains (RFC 2606 / RFC 6761).

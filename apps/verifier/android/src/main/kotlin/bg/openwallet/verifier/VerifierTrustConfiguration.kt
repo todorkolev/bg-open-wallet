@@ -97,8 +97,7 @@ internal class VerifierTrustConfiguration(
         }
         private fun packagedText(name: String, limit: Int): String? =
             VerifierTrustListLoader::class.java.getResourceAsStream(name)?.use { input ->
-                val bytes = input.readNBytes(limit + 1)
-                require(bytes.size <= limit) { "Packaged provisioning data exceeds the size limit" }
+                val bytes = input.readBoundedBytes(limit) { "Packaged provisioning data exceeds the size limit" }
                 bytes.toString(Charsets.UTF_8)
             }
     }
@@ -106,8 +105,7 @@ internal class VerifierTrustConfiguration(
 
 internal class FileTextStore(private val file: File, private val maxBytes: Int = 1024 * 1024) : ProvisioningTextStore {
     override fun load(): String? = file.takeIf(File::isFile)?.inputStream()?.use { input ->
-        val bytes = input.readNBytes(maxBytes + 1)
-        require(bytes.size <= maxBytes) { "Stored provisioning data exceeds the size limit" }
+        val bytes = input.readBoundedBytes(maxBytes) { "Stored provisioning data exceeds the size limit" }
         bytes.toString(Charsets.UTF_8)
     }
 

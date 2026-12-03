@@ -104,8 +104,10 @@ import javax.net.ssl.TrustManagerFactory
 
 internal fun testMobileIssuanceHttp() {
     val directory = Files.createTempDirectory("bgow-mobile-issuance")
+    val postgresScratch = System.getProperty("bgow.attestation-provider.postgres-scratch")?.let(Path::of)
+        ?: directory.resolve("postgres")
     try {
-        EmbeddedPostgres.withStarted(directory.resolve("postgres")) { database ->
+        EmbeddedPostgres.withStarted(postgresScratch) { database ->
             Flyway.configure().dataSource(database.jdbcUrl, database.user, database.password)
                 .locations("filesystem:services/wallet-provider/src/main/resources/db/migration").load().migrate()
             testMobileIssuanceHttp(directory, database)

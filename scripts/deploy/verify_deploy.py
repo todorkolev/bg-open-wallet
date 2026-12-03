@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import ipaddress
 import os
 import re
@@ -545,12 +546,14 @@ class TerraformModule:
                     self.providers.update(key for key, _ in hcl_attributes(providers))
 
 
-def hcl_address_segment(expr: str, offset: int, end: int, pairs: dict[int, int]) -> tuple[str, int] | None:
+def hcl_address_segment(
+    expr: str, offset: int, end: int, pairs: dict[int, int], *, allow_index: bool,
+) -> tuple[str, int] | None:
     segment = re.match(rf"\s*({HCL_IDENT})", expr[offset:end])
     if not segment:
         return None
     cursor = offset + segment.end()
-    index = re.match(r"\s*\[", expr[cursor:end])
+    index = re.match(r"\s*\[", expr[cursor:end]) if allow_index else None
     if index and (close := pairs.get(cursor + index.end() - 1)) is not None and close < end:
         cursor = close + 1
     return segment[1], cursor
@@ -562,7 +565,7 @@ def terraform_import_target(
     """Resolve the static address, leaving all instance index expressions to the reference checker."""
     cursor = start
     segments = []
-    while (segment := hcl_address_segment(expr, cursor, end, pairs)) is not None:
+    while (segment := hcl_address_segment(expr, cursor, end, pairs, allow_index=len(segments) % 2 == 1)) is not None:
         name, cursor = segment
         segments.append(name)
         dot = re.match(r"\s*\.", expr[cursor:end])
@@ -643,13 +646,15 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     failures.append(f"terraform: {where(path, expr, lo)} iterator shadows reserved root {name}")
             # Repetition expressions are evaluated before instances exist.
             import_targets = set()
+            import_each_scopes = []
             for header, start_body, end_body in hcl_block_spans(blank):
                 block_kind = header[1]
                 if block_kind == "import":
                     attributes = hcl_attribute_spans(blank[start_body:end_body])
                     if any(key == "for_each" for key, _, _ in attributes):
-                        scopes.extend((start_body + lo, start_body + hi, {"each"})
-                                      for key, lo, hi in attributes if key in {"to", "id"})
+                        spans = [(start_body + lo, start_body + hi) for key, lo, hi in attributes if key in {"to", "id"}]
+                        import_each_scopes.extend(spans)
+                        scopes.extend((lo, hi, {"each"}) for lo, hi in spans)
                     for key, lo, hi in attributes:
                         if key == "to":
                             start, end = start_body + lo, start_body + hi
@@ -675,10 +680,14 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                     previous -= 1
                 if previous >= 0 and expr[previous] == ".":
                     continue
-                if kind in HCL_BUILTIN_ROOTS or any(lo <= start < hi and kind in names for lo, hi, names in scopes):
-                    continue
                 attribute = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[end:])
                 location = where(path, expr, start)
+                if kind == "each" and any(lo <= start < hi for lo, hi in import_each_scopes):
+                    if not attribute or attribute[1] not in {"key", "value"}:
+                        failures.append(f"terraform: {location} import may reference only each.key or each.value")
+                    continue
+                if kind in HCL_BUILTIN_ROOTS or any(lo <= start < hi and kind in names for lo, hi, names in scopes):
+                    continue
                 if attribute is None:
                     following = expr[end:].lstrip()
                     if (kind not in HCL_KEYWORDS and not following.startswith("(") and
@@ -980,125 +989,154 @@ SECURITY_GROUP_TYPES = {"aws_security_group", "aws_default_security_group"}
 GROUP_ENDPOINTS = {"security_group_id", "source_security_group_id", "referenced_security_group_id"}
 
 
-def witness_reference_dependencies(expression: str) -> set[str]:
-    """Extract local dependency names through HCL traversals, including indexed module instances."""
-    code, _, expr = scan_hcl(expression)
-    pairs = hcl_delimiters(expr)
-    dependencies = set()
+def hcl_tuple(expression: str) -> list[str] | None:
+    """Read the elements of a literal tuple, skipping nested delimiters."""
+    code, blank = blank_hcl(expression.strip())
+    pairs = hcl_delimiters(blank)
+    if not blank.startswith("[") or pairs.get(0) != len(blank) - 1:
+        return None
+    elements = []
+    start = cursor = 1
+    while cursor < len(blank) - 1:
+        if blank[cursor] == ",":
+            elements.append(code[start:cursor].strip())
+            start = cursor + 1
+        cursor = pairs.get(cursor, cursor) + 1
+    if tail := code[start:cursor].strip():
+        elements.append(tail)
+    return elements
 
-    def attribute(offset: int) -> tuple[str, int] | None:
-        dot = re.match(rf"\s*\.\s*({HCL_IDENT})", expr[offset:])
-        if dot:
-            return dot[1], offset + dot.end()
-        key = re.match(rf'\s*\[\s*"({HCL_IDENT})"\s*\]', code[offset:])
-        return (key[1], offset + key.end()) if key else None
 
-    for root in re.finditer(r"(?<![\w.-])(?:var|local|module|each|aws_security_group|aws_cloudhsm_v2_cluster)\b", expr):
-        if expr[:root.start()].rstrip().endswith("."):
-            continue
-        member = attribute(root.end())
-        if not member:
-            continue
-        name, cursor = member
-        reference = f"{root[0]}.{name}"
-        if root[0] == "module":
-            # The first index can select a module instance. A literal output index
-            # can also select directly on a non-repeated module.
-            index = re.match(r"\s*\[", expr[cursor:])
-            if index and (close := pairs.get(cursor + index.end() - 1)) is not None:
-                output = attribute(close + 1) or attribute(cursor)
-            else:
-                output = attribute(cursor)
-            if output:
-                reference += f".{output[0]}"
-        dependencies.add(reference)
-    return dependencies
+def security_group_lookup_id(body: str) -> str:
+    """Find a concrete ID constraint on an aws_security_group data source."""
+    if group_id := dict(hcl_attributes(body)).get("id"):
+        return group_id
+    filters = [(labels, source) for kind, labels, source in hcl_blocks(*blank_hcl(body))
+               if kind == "filter" or (kind == "dynamic" and labels == ["filter"])]
+    if len(filters) != 1 or filters[0][0]:
+        return ""
+    attributes = dict(hcl_attributes(filters[0][1]))
+    values = hcl_tuple(attributes.get("values", ""))
+    return values[0] if attributes.get("name") == '"group-id"' and values and len(values) == 1 else ""
 
 
 def cross_module_witness_rule_failures(files: dict[Path, str], root: Path) -> list[str]:
-    """Propagate witness group identity through locals and local module interfaces."""
+    """Resolve rule endpoints in their module call scope and reject unknown groups."""
     modules: dict[Path, list[tuple[str, list[str], str]]] = {}
     for path, source in sorted(files.items()):
         if path.suffix == ".tf":
             modules.setdefault(path.parent, []).extend(hcl_blocks(*blank_hcl(source)))
     hsm = root / "modules/hsm-pkcs11"
     network = root / "modules/network"
-    witness_refs = {(hsm, WITNESS_HSM_CLUSTER), (network, WITNESS_POD_GROUP)}
-    flows: dict[tuple[Path, str], set[tuple[Path, str]]] = {}
+    instances: dict[tuple[str, ...], Path] = {}
+    expressions: dict[tuple[tuple[str, ...], str], tuple[tuple[str, ...], str]] = {}
+    groups: dict[tuple[tuple[str, ...], str], bool] = {}
 
-    def bind(target: tuple[Path, str], source_dir: Path, expression: str) -> None:
-        flows.setdefault(target, set()).update((source_dir, dep) for dep in witness_reference_dependencies(expression))
+    def visit(directory: Path, scope: tuple[str, ...], parents: frozenset[Path]) -> None:
+        if directory in parents or directory not in modules:
+            return
+        instances[scope] = directory
+        for kind, labels, body in modules[directory]:
+            attributes = dict(hcl_attributes(body))
+            if kind == "module":
+                source = attributes.get("source", "").strip('"')
+                if source.startswith(("./", "../")):
+                    child_scope = (*scope, labels[0])
+                    visit((directory / source).resolve(), child_scope, parents | {directory})
+                    for name, value in attributes.items():
+                        if name not in HCL_META_ARGUMENTS:
+                            expressions[child_scope, f"var.{name}"] = (scope, value)
+            elif kind == "locals":
+                for name, value in attributes.items():
+                    expressions[scope, f"local.{name}"] = (scope, value)
+            elif kind == "variable" and "default" in attributes:
+                expressions[scope, f"var.{labels[0]}"] = (scope, attributes["default"])
+            elif kind == "output" and "value" in attributes:
+                expressions[scope, f"output.{labels[0]}"] = (scope, attributes["value"])
+            elif kind == "data" and len(labels) == 2 and labels[0] == "aws_security_group":
+                expressions[scope, f"data.{'.'.join(labels)}.id"] = (scope, security_group_lookup_id(body))
+            elif kind == "resource" and len(labels) == 2:
+                address = ".".join(labels)
+                if labels[0] in SECURITY_GROUP_TYPES:
+                    groups[scope, f"{address}.id"] = directory == network and address == WITNESS_POD_GROUP
+                elif labels[0] == "aws_cloudhsm_v2_cluster":
+                    groups[scope, f"{address}.security_group_id"] = directory == hsm and address == WITNESS_HSM_CLUSTER
+                elif labels[0] == "aws_eks_cluster":
+                    groups[scope, f"{address}.vpc_config[0].cluster_security_group_id"] = False
 
-    outputs = {directory: [labels[0] for kind, labels, _ in blocks if kind == "output" and labels]
-               for directory, blocks in modules.items()}
-    for directory, blocks in modules.items():
-        for kind, labels, body in blocks:
-            if kind not in {"locals", "variable", "output", "module"}:
-                continue
-            attributes = hcl_attributes(body)
-            if kind == "locals":
-                for name, value in attributes:
-                    bind((directory, f"local.{name}"), directory, value)
-            elif kind in {"variable", "output"} and labels:
-                value_key = "default" if kind == "variable" else "value"
-                prefix = "var" if kind == "variable" else "output"
-                for key, value in attributes:
-                    if key == value_key:
-                        bind((directory, f"{prefix}.{labels[0]}"), directory, value)
-            elif kind == "module" and labels:
-                source = dict(attributes).get("source", "").strip('"')
-                if not source.startswith(("./", "../")):
-                    continue
-                child = (directory / source).resolve()
-                repetition = dict(attributes).get("for_each", "")
-                for name, value in attributes:
-                    if name not in HCL_META_ARGUMENTS:
-                        target = (child, f"var.{name}")
-                        bind(target, directory, value)
-                        if {(directory, "each.key"), (directory, "each.value")} & flows[target]:
-                            bind(target, directory, repetition)
-                for output in outputs.get(child, []):
-                    dependency = (child, f"output.{output}")
-                    flows.setdefault((directory, f"module.{labels[0]}.{output}"), set()).add(dependency)
-                    flows.setdefault((directory, f"module.{labels[0]}"), set()).add(dependency)
+    visit(root, (), frozenset())
 
-    # Union all call sites to catch a child rule reachable with witness inputs
-    # from any caller, including a sibling whose outputs depend on those inputs.
-    while True:
-        new_refs = {target for target, sources in flows.items() if not witness_refs.isdisjoint(sources)}
-        if new_refs <= witness_refs:
-            break
-        witness_refs.update(new_refs)
+    def identity(
+        scope: tuple[str, ...], value: str, *,
+        seen: frozenset[tuple[tuple[str, ...], str, int | None]] = frozenset(), projection: int | None = None,
+    ) -> bool | None:
+        """True for witness, False for a known different group, None if unproven."""
+        value = compact_hcl(value)
+        key = (scope, value, projection)
+        if key in seen:
+            return None
+        seen = seen | {key}
+        if projection is not None and (elements := hcl_tuple(value)) is not None:
+            return identity(scope, elements[projection], seen=seen) if projection < len(elements) else None
+
+        if projection is None and (scope, value) in groups:
+            return groups[scope, value]
+        if value.startswith("module."):
+            _, blank = blank_hcl(value)
+            child = hcl_address_segment(blank, len("module."), len(blank), hcl_delimiters(blank), allow_index=True)
+            output = re.fullmatch(rf"\.({HCL_IDENT})", value[child[1]:]) if child else None
+            if not child or not output:
+                return None
+            scope = (*scope, child[0])
+            value = f"output.{output[1]}"
+        elif indexed := re.fullmatch(rf"((?:var|local)\.{HCL_IDENT})\[([0-9]+)\]", value):
+            if projection is not None:
+                return None
+            value, projection = indexed[1], int(indexed[2])
+        binding = expressions.get((scope, value))
+        return identity(*binding, seen=seen, projection=projection) if binding else None
 
     failures = []
-    for directory, blocks in modules.items():
+    for scope, directory in instances.items():
         if directory == hsm:
-            # The dedicated module uses the stricter two-rule check above.
+            # The dedicated module uses the stricter two-rule check.
             continue
-        refs = {reference for scope, reference in witness_refs if scope == directory}
-        for kind, labels, body in blocks:
+        for kind, labels, body in modules[directory]:
             if kind != "resource" or len(labels) != 2:
                 continue
             resource_type, name = labels
             address = ".".join(labels)
             attributes = hcl_attributes(body)
             if resource_type in SECURITY_GROUP_RULE_TYPES:
-                related = any(not refs.isdisjoint(witness_reference_dependencies(value))
-                              for key, value in attributes if key in GROUP_ENDPOINTS | {"for_each", "count"})
                 if directory == network and resource_type == "aws_security_group_rule" and reviewed_witness_pod_rule(name, attributes):
                     continue
+                endpoints = {key: value for key, value in attributes if key in GROUP_ENDPOINTS}
+                endpoints.setdefault("security_group_id", "")
+                identities = [identity(scope, value) for key, value in endpoints.items()
+                              if key == "security_group_id" or value != "null"]
             elif resource_type in SECURITY_GROUP_TYPES:
                 directions = {"ingress", "egress"}
-                rules = [source for block, names, source in hcl_blocks(*blank_hcl(body))
-                         if block in directions or (block == "dynamic" and directions.intersection(names))]
-                rules.extend(value for key, value in attributes if key in directions and compact_hcl(value) != "[]")
-                related = bool(rules) and (address in refs or any(
-                    not refs.isdisjoint(witness_reference_dependencies(rule)) for rule in rules
-                ))
+                identities = []
+                for block, names, source in hcl_blocks(*blank_hcl(body)):
+                    if block == "dynamic" and directions.intersection(names):
+                        identities.append(None)
+                    elif block in directions:
+                        peers = dict(hcl_attributes(source)).get("security_groups", "[]")
+                        elements = hcl_tuple(peers)
+                        if elements is not None:
+                            identities.extend(identity(scope, value) for value in elements)
+                        elif peers != "null":
+                            identities.append(None)
+                        identities.append(identity(scope, f"{address}.id"))
+                if any(key in directions and compact_hcl(value) != "[]" for key, value in attributes):
+                    identities.append(None)
             else:
                 continue
-            if related:
-                failures.append(f"terraform: witness PKCS#11 rules: unreviewed rule {address} in {directory.relative_to(root)}")
+            if any(group is not False for group in identities):
+                location = directory.relative_to(root)
+                instance = f" (module {'.'.join(scope)})" if scope else ""
+                reason = " (unresolved security group endpoint)" if None in identities else ""
+                failures.append(f"terraform: witness PKCS#11 rules: unreviewed rule {address} in {location}{instance}{reason}")
     return failures
 
 
@@ -2363,8 +2401,8 @@ PROXY_EXEMPT_SERVICES = ("trust-publication", "status-service", "rp-registry", "
 HELM_RELEASE = "bgow"
 HELM_FULLNAME = re.compile(r'\{\{-?\s*include\s+"bg-open-wallet\.fullname"\s+\.\s*-?\}\}')
 HELM_RELEASE_NAME = re.compile(r"\{\{-?\s*\.Release\.Name\s*-?\}\}")
-HELM_SERVICE_NAME = re.compile(
-    r'\{\{-?\s*include\s+"bg-open-wallet\.serviceName"\s+\(\s*dict\s+"root"\s+\.\s+'
+HELM_SERVICE_REFERENCE = re.compile(
+    r'\{\{-?\s*include\s+"bg-open-wallet\.(serviceName|serviceAuthority)"\s+\(\s*dict\s+"root"\s+\.\s+'
     r'"serviceName"\s+"([a-z0-9-]+)"\s*\)\s*-?\}\}'
 )
 HTTP_UPSTREAM = re.compile(r"https?://([^/?#]*)", re.IGNORECASE | re.ASCII)
@@ -2372,35 +2410,44 @@ DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 SELFCARE_HOSTNAME = re.compile(rf"(?:{DNS_LABEL}\.)+{DNS_LABEL}")
 
 
-def helm_fullname(values: dict, release: str) -> str:
+def helm_fullname_prefix(values: dict, release: str) -> str:
     chart_name = values.get("nameOverride") or "bg-open-wallet"
-    fullname = values.get("fullnameOverride") or (release if chart_name in release else f"{release}-{chart_name}")
-    return fullname[:63].removesuffix("-")
+    return values.get("fullnameOverride") or (release if chart_name in release else f"{release}-{chart_name}")
 
 
-def helm_service_name(fullname: str, service: str) -> str:
-    return f"{fullname}-{service}"[:63].removesuffix("-")
+def helm_suffixed_name(prefix: str, suffix: str) -> str:
+    full = f"{prefix}-{suffix}"
+    if len(full) <= 63:
+        return full
+    digest = hashlib.sha256(full.encode()).hexdigest()[:8]
+    return f"{prefix[:53 - len(suffix)].strip('-')}-{digest}-{suffix}"
 
 
-def helm_env_value(value: str, fullname: str, release: str) -> str:
-    value = HELM_SERVICE_NAME.sub(lambda match: helm_service_name(fullname, match[1]), value)
+def helm_env_value(value: str, prefix: str, release: str, services: dict) -> str:
+    def service_reference(match: re.Match) -> str:
+        helper, service = match.groups()
+        name = helm_suffixed_name(prefix, service)
+        return f"{name}:{services[service]['port']}" if helper == "serviceAuthority" else name
+
+    fullname = prefix[:63].removesuffix("-")
+    value = HELM_SERVICE_REFERENCE.sub(service_reference, value)
     return HELM_RELEASE_NAME.sub(release, HELM_FULLNAME.sub(fullname, value))
 
 
 def upstream_guard_failures(values: dict, release: str, namespace: str) -> list[str]:
     services = values.get("services") or {}
-    fullname = helm_fullname(values, release)
+    prefix = helm_fullname_prefix(values, release)
     disabled_hosts = {}
     disabled_headless = {}
     for service, config in services.items():
         if not config.get("enabled"):
-            names = [helm_service_name(fullname, service), f"{release}-{service}"]
+            names = [helm_suffixed_name(prefix, service), f"{release}-{service}"]
             for dns in names:
                 if config.get("statefulSet"):
-                    headless = f"{dns[:54].removesuffix('-')}-headless"
+                    headless = helm_suffixed_name(dns, "headless")
                     pattern = (
                         rf"(?:^|\.){re.escape(headless.lower())}"
-                        rf"(?:\.{re.escape(namespace.lower())}|\.[a-z0-9-]+\.svc(?:\..+)?)?$"
+                        rf"(?:\.{re.escape(namespace.lower())}(?:\.svc(?:\..+)?)?)?$"
                     )
                     disabled_headless[re.compile(pattern)] = service
                 qualified = f"{dns}.{namespace}"
@@ -2412,7 +2459,7 @@ def upstream_guard_failures(values: dict, release: str, namespace: str) -> list[
             continue
         # The offline evaluator recognizes the chart's naming helpers.
         # Helm evaluates all env templates before applying the same DNS test.
-        env = [helm_env_value(str(value), fullname, release)
+        env = [helm_env_value(str(value), prefix, release, services)
                for value in (config.get("env") or {}).values()]
         env.extend(str(entry["value"]) for entry in (config.get("extraEnv") or []) if "value" in entry)
         for value in env:
@@ -2643,6 +2690,54 @@ def helm_template(helm: str, value_files: list[Path]) -> tuple[bool, str]:
     return (True, result.stdout) if result.returncode == 0 else (False, result.stderr.strip()[-400:])
 
 
+def rendered_workloads(documents: list[dict]) -> dict[str, dict]:
+    return {doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["spec"]["template"]["spec"]
+            for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}}
+
+
+def rendered_upstream_failures(documents: list[dict], values: dict) -> list[str]:
+    targets = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: (
+            doc["metadata"]["name"], next(port["port"] for port in doc["spec"]["ports"] if port["name"] == "http"),
+        )
+        for doc in documents if doc["kind"] == "Service" and doc["spec"].get("clusterIP") != "None"
+    }
+    failures = []
+    for service, pod in rendered_workloads(documents).items():
+        env = pod["containers"][0].get("env", [])
+        for name, value in (values["services"][service].get("env") or {}).items():
+            upstream = HTTP_UPSTREAM.match(str(value).strip())
+            reference = HELM_SERVICE_REFERENCE.search(upstream[1]) if upstream else None
+            if not reference:
+                continue
+            target = reference[2]
+            expected = targets.get(target)
+            resolved = [entry.get("value", "") for entry in env if entry["name"] == name]
+            authorities = [match[1] for url in resolved if (match := HTTP_UPSTREAM.match(url.strip()))]
+            if expected is None or len(resolved) != 1 or authorities != [f"{expected[0]}:{expected[1]}"]:
+                failures.append(f"{service} {name} has upstream {resolved!r}, expected the rendered Service {target}: {expected}")
+    return failures
+
+
+def rendered_generated_secrets(pod: dict, service: dict) -> dict[str, str]:
+    volume_purposes = {"tls": "tls", "hsm-mtls-client": "hsm-mtls", "hsm-pin": "hsm-pin"}
+    volume_purposes.update({f"secret-{mount['name']}": mount["name"] for mount in service.get("secretMounts", [])
+                            if 'include "bg-open-wallet.resourceName"' in mount["secretName"]})
+    secrets = {volume_purposes[volume["name"]]: volume["secret"]["secretName"] for volume in pod.get("volumes", [])
+               if volume["name"] in volume_purposes}
+    container = pod["containers"][0]
+    if service.get("requiredEnv"):
+        secrets["env"] = container["envFrom"][0]["secretRef"]["name"]
+    if service.get("databaseAccess"):
+        db = service["database"]
+        refs = {entry["name"]: entry["valueFrom"]["secretKeyRef"]["name"] for entry in container["env"]
+                if entry["name"] in {db["userEnv"], db["passwordEnv"]}}
+        if refs.keys() != {db["userEnv"], db["passwordEnv"]} or len(set(refs.values())) != 1:
+            raise ValueError("the database user and password must reference the same credentials Secret")
+        secrets["pg-cred"] = refs[db["userEnv"]]
+    return secrets
+
+
 HELM_ACTION = re.compile(r'\{\{-?\s*((?:"(?:\\.|[^"\\])*"|`[^`]*`|(?!-?\}\}).)*?)\s*-?\}\}', re.DOTALL)
 HELM_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.DOTALL)
 
@@ -2747,7 +2842,9 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
         "disabled upstream guard": (
             'pointing to disabled Service' in upstream
             and 'include "bg-open-wallet.headlessServiceName" $dns' in disabled_hosts
-            and 'trunc 54 | trimSuffix "-"' in helm_block(helpers, 'define "bg-open-wallet.headlessServiceName"')
+            and 'include "bg-open-wallet.suffixedName" (dict "prefix" . "suffix" "headless")' in helm_block(
+                helpers, 'define "bg-open-wallet.headlessServiceName"',
+            )
             and all('include "bg-open-wallet.headlessServiceName" (include "bg-open-wallet.serviceName"' in source[name]
                     for name in ("service.yaml", "statefulset.yaml"))
             and 'forbidden userinfo' in helm_block(upstream, 'if contains "@" $authority')
@@ -2838,22 +2935,28 @@ def check_render_guards(
     selfcare_ready_failures = render_guard_failures(selfcare_ready)
     findings.check(not selfcare_ready_failures, f"render: ready-selfcare baseline fails: {selfcare_ready_failures}")
     long_fullname = "bgow-" + "a" * 44
-    long_upstreams = deep_merge(selfcare_ready, {"fullnameOverride": long_fullname})
-    upstreams = (
+    custom_ports = {"wallet-provider": 8181, "witness-service": 8282}
+    long_upstreams = deep_merge(selfcare_ready, {"fullnameOverride": long_fullname, "services": {
+        target: {"port": port} for target, port in custom_ports.items()
+    }})
+    default_upstreams = (
         ("selfcare-portal", "BGOW_SELFCARE_WALLET_PROVIDER_URL", "wallet-provider", "http"),
         ("transparency-service", "BGOW_WITNESS_ENDPOINT", "witness-service", "https"),
     )
-    long_urls = {}
-    for service, name, target, scheme in upstreams:
-        value = long_upstreams["services"][service]["env"][name]
-        # Both consumers must use the generated Service's DNS label, even if the
-        # untruncated name would exceed Kubernetes' 63-character limit.
-        dns = f"{long_fullname}-{target}"[:63]
-        long_urls[name] = f"{scheme}://{dns}:8080"
-        resolved = helm_env_value(value, helm_fullname(long_upstreams, HELM_RELEASE), HELM_RELEASE)
-        findings.check(resolved == long_urls[name], f"render: {service} upstream resolved to {resolved!r}, expected {long_urls[name]!r}")
+    long_services = long_upstreams["services"]
+    for service, name, target, scheme in default_upstreams:
+        value = long_services[service]["env"][name]
+        expected = f"{scheme}://{helm_suffixed_name(long_fullname, target)}:{custom_ports[target]}"
+        resolved = helm_env_value(value, long_fullname, HELM_RELEASE, long_services)
+        findings.check(resolved == expected, f"render: {service} upstream resolved to {resolved!r}, expected {expected!r}")
     passing = render_guard_failures(long_upstreams)
     findings.check(not passing, f"render: long upstream Service names failed: {passing}")
+    independent_upstream = deep_merge(production, {"services": {"operator-portal": {
+        "env": {"UPSTREAM": "https://bgow-ops-keys-0.bgow-ops-keys-headless.independent.svc.cluster.local:8443"},
+    }}})
+    passing = render_guard_failures(independent_upstream)
+    findings.check(not passing, f"render: upstream in a different namespace failed: {passing}")
+    headless = helm_suffixed_name(f"{long_fullname}-ops-keys", "headless")
     selfcare_mutations = [
         ("selfcare targets disabled wallet-provider",
          mutated(["services", "wallet-provider", "enabled"], False, selfcare_ready), "pointing to disabled Service wallet-provider"),
@@ -2868,7 +2971,7 @@ def check_render_guards(
             "env": {"UPSTREAM": "http://bgow-ops-keys-headless:8443"},
         }}}), "pointing to disabled Service ops-keys"),
         ("disabled StatefulSet pod FQDN", deep_merge(production, {"services": {"operator-portal": {
-            "env": {"UPSTREAM": "https://bgow-ops-keys-0.bgow-ops-keys-headless.bgow.svc.cluster.local:8443"},
+            "env": {"UPSTREAM": f"https://bgow-ops-keys-0.bgow-ops-keys-headless.{NAMESPACE}.svc.cluster.local:8443"},
         }}}), "pointing to disabled Service ops-keys"),
         ("disabled StatefulSet short pod address", deep_merge(production, {"services": {"operator-portal": {
             "env": {"UPSTREAM": "https://bgow-ops-keys-7.bgow-ops-keys-headless:8443"},
@@ -2876,7 +2979,7 @@ def check_render_guards(
         ("disabled truncated headless Service FQDN", deep_merge(production, {
             "fullnameOverride": long_fullname,
             "services": {"operator-portal": {"env": {
-                "UPSTREAM": f"https://{long_fullname}-ops-headless.{NAMESPACE}.svc.cluster.local.:8443/a@b",
+                "UPSTREAM": f"https://{headless}.{NAMESPACE}.svc.cluster.local.:8443/a@b",
             }}},
         }), "pointing to disabled Service ops-keys"),
         ("selfcare disjoint CIDR", mutated(
@@ -2974,10 +3077,15 @@ def check_render_guards(
         findings.check(defaults_ok, f"helm template defaults failed: {defaults_output if not defaults_ok else ''}")
         if defaults_ok:
             verify_selfcare_pod_env(defaults_output, base)
+            documents = [doc for doc in yaml.load_all(defaults_output, Loader=UniqueKeyLoader) if doc]
+            failures = rendered_upstream_failures(documents, base)
+            findings.check(not failures, f"helm template defaults: {failures}")
         ok, output = helm_template(helm, [PRODUCTION_VALUES, CI_FIXTURE])
         findings.check(ok, f"helm template values-production + CI fixture failed: {output if not ok else ''}")
         if ok:
             documents = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc]
+            failures = rendered_upstream_failures(documents, production)
+            findings.check(not failures, f"helm template production: {failures}")
             groups = [doc for doc in documents if doc["kind"] == "SecurityGroupPolicy"]
             witness = next((doc for doc in documents if doc["kind"] == "StatefulSet"
                             and doc["metadata"]["name"].endswith("-witness-service")), None)
@@ -3027,20 +3135,50 @@ def check_render_guards(
             findings.check(ok, f"helm template ready-selfcare baseline failed: {output if not ok else ''}")
             if ok:
                 verify_selfcare_pod_env(output, selfcare_ready)
-            baseline_file.write_text(yaml.safe_dump(long_upstreams), encoding="utf-8")
-            ok, output = helm_template(helm, [baseline_file])
-            findings.check(ok, f"helm template with long upstream Service names failed: {output if not ok else ''}")
-            if ok:
+            baseline_file.write_text(yaml.safe_dump(independent_upstream), encoding="utf-8")
+            ok, error = helm_template(helm, [baseline_file])
+            findings.check(ok, f"helm template rejected an upstream in a different namespace: {error if not ok else ''}")
+            earlier_secrets = set()
+            for prefix in (long_fullname, long_fullname + "b" * 14, long_fullname + "b" * 13 + "c"):
+                variant = {**long_upstreams, "fullnameOverride": prefix}
+                baseline_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
+                ok, output = helm_template(helm, [baseline_file])
+                findings.check(ok, f"helm template failed with fullnameOverride {prefix!r}: {output if not ok else ''}")
+                if not ok:
+                    continue
                 documents = [doc for doc in yaml.load_all(output, Loader=UniqueKeyLoader) if doc]
-                names = {doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["metadata"]["name"]
+                resources = [(doc["kind"], doc["metadata"].get("namespace"), doc["metadata"]["name"]) for doc in documents]
+                findings.check(len(resources) == len(set(resources)),
+                               f"helm template: duplicate resources for fullnameOverride {prefix!r}")
+                upstream_failures = rendered_upstream_failures(documents, variant)
+                findings.check(not upstream_failures, f"helm template custom ports: {upstream_failures}")
+                ports = {doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["spec"]["ports"][0]["port"]
                          for doc in documents if doc["kind"] == "Service" and doc["spec"].get("clusterIP") != "None"}
-                workloads = {doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["spec"]["template"]["spec"]
-                             for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}}
-                for service, name, target, scheme in upstreams:
-                    env = workloads[service]["containers"][0]["env"]
-                    resolved = [entry.get("value") for entry in env if entry.get("name") == name]
-                    findings.check(resolved == [long_urls[name]] == [f"{scheme}://{names[target]}:8080"],
-                                   f"helm template: {service} upstream {resolved} does not match Service {names[target]}")
+                findings.check(all(ports.get(target) == port for target, port in custom_ports.items()),
+                               f"helm template: incorrect Service ports {ports}")
+                policies = {doc["metadata"].get("labels", {}).get("app.kubernetes.io/component"): doc["spec"]
+                            for doc in documents if doc["kind"] == "NetworkPolicy"}
+                for service, _, target, _ in default_upstreams:
+                    ports = [port["port"] for rule in policies.get(service, {}).get("egress", [])
+                             if any(peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/component")
+                                    == target for peer in rule.get("to", []))
+                             for port in rule.get("ports", [])]
+                    findings.check(ports == [custom_ports[target]],
+                                   f"helm template: {service} policy allows {target} ports {ports}")
+                secrets = {component: rendered_generated_secrets(pod, variant["services"][component])
+                           for component, pod in rendered_workloads(documents).items()}
+                witness = secrets.get("witness-service", {})
+                findings.check(set(witness) == {"tls", "hsm-mtls", "hsm-pin", "env"},
+                               f"helm template: witness must use all four generated Secrets, got {witness}")
+                names = [name for refs in secrets.values() for name in refs.values()]
+                findings.check(
+                    len(names) == len(set(names)) and earlier_secrets.isdisjoint(names) and all(
+                        re.fullmatch(DNS_LABEL, name) and name.endswith(f"-{component}-{purpose}")
+                        for component, refs in secrets.items() for purpose, name in refs.items()
+                    ),
+                    f"helm template: invalid or colliding per-service Secret names for fullnameOverride {prefix!r}: {secrets}",
+                )
+                earlier_secrets.update(names)
             for label, variant in mutations:
                 variant_file = Path(scratch) / "variant.yaml"
                 variant_file.write_text(yaml.safe_dump(variant), encoding="utf-8")
@@ -3113,6 +3251,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Terraform root module to check (default: infra/deploy/terraform)",
     )
     parser.add_argument("--require-tools", action="store_true", help="Require Terraform, its offline provider mirror, and Helm")
+    parser.add_argument("--strict-rendered-helm", action="store_true", help="Require the rendered Helm checks")
     arguments = parser.parse_args(argv)
     TERRAFORM = arguments.terraform_root.resolve()
     findings = Findings()
@@ -3124,6 +3263,8 @@ def main(argv: list[str] | None = None) -> int:
         findings.check(not missing, f"--require-tools: missing {', '.join(missing)}")
     elif missing:
         print(f"WARNING: missing {', '.join(missing)}; running the available offline checks", file=sys.stderr)
+    if arguments.strict_rendered_helm:
+        findings.check(helm is not None, "--strict-rendered-helm: missing helm")
     for index, name in enumerate(missing_tools(None, None, None)):
         availability = ["terraform", Path("/mirror"), "helm"]
         availability[index] = None

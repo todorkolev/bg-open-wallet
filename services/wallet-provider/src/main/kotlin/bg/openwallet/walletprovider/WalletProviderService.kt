@@ -718,10 +718,11 @@ class WalletProviderService(
         return unit
     }
 
-    private fun validateRequestedTargetKeys(command: IssueCommand): List<P256PublicJwk> {
+    private fun validateRequestedTargetKeys(command: IssueCommand, unit: UnitRecord): List<P256PublicJwk> {
         val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
         val requestedKeys = command.targetKeys.toList()
-        if (requestedKeys.size != count || requestedKeys.distinct().size != count) {
+        val popKey = enrolledWalletPop(unit)?.publicKey
+        if (requestedKeys.size != count || requestedKeys.distinct().size != count || (popKey != null && popKey in requestedKeys)) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
         return requestedKeys.map { it.requireValid() }
@@ -730,7 +731,7 @@ class WalletProviderService(
     fun issueWithHardwareEvidence(command: IssueCommand, evidence: HardwareKeyEvidence): IssuanceResult {
         val now = clock.instant()
         val unit = authenticateUnitForIssuance(command, now)
-        val requestedKeys = validateRequestedTargetKeys(command)
+        val requestedKeys = validateRequestedTargetKeys(command, unit)
         val targetSpkis = requestedKeys.map { it.toPublicKey().encoded }
         when (evidence) {
             is HardwareKeyEvidence.AndroidKeyAttestationEvidence,
@@ -861,7 +862,7 @@ class WalletProviderService(
         val now = clock.instant()
         // Authenticate and authorize the wallet unit BEFORE any hardware attestation crypto/parsing.
         val unit = authenticateUnitForIssuance(command, now)
-        val requestedKeys = validateRequestedTargetKeys(command)
+        val requestedKeys = validateRequestedTargetKeys(command, unit)
         val evidence = verifyHttpHardwareAttestation(unit, command.processId, command.nonce, requestedKeys, hardwareAttestation, now)
         return issueWithHardwareEvidence(command, evidence)
     }
@@ -1041,7 +1042,7 @@ class WalletProviderService(
     ): IssuanceResult {
         val resolvedAssurance = resolveKeyAssurance(evaluatedAssurance)
         val unit = authenticatedUnit ?: authenticateUnitForIssuance(command, now)
-        val requestedKeys = validateRequestedTargetKeys(command)
+        val requestedKeys = validateRequestedTargetKeys(command, unit)
         if (fullSelfCareEnabled && unit.webAuthn.publicKey in requestedKeys) {
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }

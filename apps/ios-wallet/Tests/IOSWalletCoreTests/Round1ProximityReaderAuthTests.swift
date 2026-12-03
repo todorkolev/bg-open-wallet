@@ -299,19 +299,21 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
 @Test @MainActor func round1H2PidIssuanceHelperAdmitsOnlyValidPidBatchesIntoThePool() async throws {
     let issuer = try TestMdocIssuer()
     let keys = MemoryCredentialKeys()
+    let statusURI = "https://status.example/pid"
     func instance(_ id: String, validFor: TimeInterval = 3600,
                   sign: (WalletECPublicKey) throws -> Data) throws -> SingleUsePidInstance {
         let key = try keys.generate(alias: "alias-" + id)
         return SingleUsePidInstance(instanceID: id, keyAlias: "alias-" + id, statusIndex: 1,
-                                    encodedCredential: try sign(key), validUntil: Date().addingTimeInterval(validFor))
+                                    encodedCredential: try sign(key), validUntil: Date().addingTimeInterval(validFor),
+                                    statusURI: statusURI)
     }
     let pool = PidBatchPool(lowWaterMark: 0)
     let gateway = try SyntheticDemoGateway()
     let model = WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
                                 issuerTrustRoots: [issuer.rootDER], pidDeviceKey: { keys.publicKey(alias: $0) })
     #expect(try model.storeIssuedPidBatch([
-        instance("issued-1") { try issuer.issuerSigned(deviceKey: $0) },
-        instance("issued-2") { try issuer.issuerSigned(deviceKey: $0) },
+        instance("issued-1") { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI)) },
+        instance("issued-2") { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI)) },
     ]) == 2)
     #expect(pool.remainingCount == 2)
 
@@ -319,39 +321,39 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     // another key, tampered element value and a missing hardware key are each refused.
     #expect(throws: PidBatchPoolError.invalidInstance("wrong-doc")) {
         try model.storeIssuedPidBatch([try instance("wrong-doc") {
-            try issuer.issuerSigned(docType: MdocIssuerSignedVerifier.mdlDocType, deviceKey: $0) }])
+            try issuer.issuerSigned(docType: MdocIssuerSignedVerifier.mdlDocType, deviceKey: $0, status: (1, statusURI)) }])
     }
     #expect(throws: PidBatchPoolError.invalidInstance("stale")) {
-        try model.storeIssuedPidBatch([try instance("stale", validFor: -1) { try issuer.issuerSigned(deviceKey: $0) }])
+        try model.storeIssuedPidBatch([try instance("stale", validFor: -1) { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI)) }])
     }
     #expect(throws: PidBatchPoolError.invalidInstance("fake")) {
         try model.storeIssuedPidBatch([try instance("fake") { _ in testIssuerSigned() }])
     }
     let foreign = try TestMdocIssuer()
     #expect(throws: PidBatchPoolError.invalidInstance("foreign")) {
-        try model.storeIssuedPidBatch([try instance("foreign") { try foreign.issuerSigned(deviceKey: $0) }])
+        try model.storeIssuedPidBatch([try instance("foreign") { try foreign.issuerSigned(deviceKey: $0, status: (1, statusURI)) }])
     }
     let noEKU = try TestMdocIssuer(documentSignerEKU: false)
     let noEKUModel = WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
                                      issuerTrustRoots: [noEKU.rootDER], pidDeviceKey: { keys.publicKey(alias: $0) })
     #expect(throws: PidBatchPoolError.invalidInstance("no-eku")) {
-        try noEKUModel.storeIssuedPidBatch([try instance("no-eku") { try noEKU.issuerSigned(deviceKey: $0) }])
+        try noEKUModel.storeIssuedPidBatch([try instance("no-eku") { try noEKU.issuerSigned(deviceKey: $0, status: (1, statusURI)) }])
     }
     let other = try WalletECDSA.generate()
     #expect(throws: PidBatchPoolError.invalidInstance("other-key")) {
-        try model.storeIssuedPidBatch([try instance("other-key") { _ in try issuer.issuerSigned(deviceKey: other.publicKey) }])
+        try model.storeIssuedPidBatch([try instance("other-key") { _ in try issuer.issuerSigned(deviceKey: other.publicKey, status: (1, statusURI)) }])
     }
     #expect(throws: PidBatchPoolError.invalidInstance("tampered")) {
-        try model.storeIssuedPidBatch([try instance("tampered") { try issuer.issuerSigned(deviceKey: $0, tamperElement: true) }])
+        try model.storeIssuedPidBatch([try instance("tampered") { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI), tamperElement: true) }])
     }
     let orphan = SingleUsePidInstance(instanceID: "orphan", keyAlias: "missing", statusIndex: 1,
-                                      encodedCredential: try issuer.issuerSigned(deviceKey: other.publicKey),
-                                      validUntil: Date().addingTimeInterval(3600))
+                                      encodedCredential: try issuer.issuerSigned(deviceKey: other.publicKey, status: (1, statusURI)),
+                                      validUntil: Date().addingTimeInterval(3600), statusURI: statusURI)
     #expect(throws: PidBatchPoolError.invalidInstance("orphan")) { try model.storeIssuedPidBatch([orphan]) }
     // One bad instance rejects the whole batch.
     #expect(throws: PidBatchPoolError.invalidInstance("bad")) {
         try model.storeIssuedPidBatch([
-            try instance("good") { try issuer.issuerSigned(deviceKey: $0) },
+            try instance("good") { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI)) },
             try instance("bad") { _ in testIssuerSigned() },
         ])
     }
@@ -359,7 +361,7 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     let untrusted = WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
                                     pidDeviceKey: { keys.publicKey(alias: $0) })
     #expect(throws: PidBatchPoolError.invalidInstance("unrooted")) {
-        try untrusted.storeIssuedPidBatch([try instance("unrooted") { try issuer.issuerSigned(deviceKey: $0) }])
+        try untrusted.storeIssuedPidBatch([try instance("unrooted") { try issuer.issuerSigned(deviceKey: $0, status: (1, statusURI)) }])
     }
     #expect(throws: PidBatchPoolError.emptyBatch) { try model.storeIssuedPidBatch([]) }
     #expect(pool.remainingCount == 2)

@@ -4,6 +4,7 @@ import bg.openwallet.androidwallet.AdmittedCatalogueSnapshot
 import bg.openwallet.androidwallet.CatalogueAdmissionFailure
 import bg.openwallet.androidwallet.CatalogueAdmissionReason
 import bg.openwallet.androidwallet.RemoteAgeProofBuild
+import bg.openwallet.androidwallet.WalletWireJson
 import bg.openwallet.wallet.demo.*
 import bg.openwallet.wallet.gateway.*
 import bg.openwallet.wallet.net.*
@@ -11,8 +12,10 @@ import bg.openwallet.wallet.storage.AesGcmWalletCipher
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.URL
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -210,6 +213,75 @@ class LiveWalletHttpGatewayTest {
     }
 
     @Test
+    fun membershipNormalizesDefaultPortAcrossCatalogueRequestsAndDpopAndRetainsPendingPoll() = runBlocking {
+        Services().use { runtime ->
+            val issuer = URI(MEMBERSHIP_ORIGIN)
+            val destinations = mutableListOf<String>()
+            val transport = object : LiveTransportPolicy {
+                override val userAgent = SyntheticTransport(true).userAgent
+                override fun admits(uri: URI, host: String) = host == issuer.host || host == "127.0.0.1"
+                override fun socketFactory(settings: LiveSettings): javax.net.ssl.SSLSocketFactory? = null
+                override fun openConnection(url: URL): HttpURLConnection {
+                    if (url.host != issuer.host) return super.openConnection(url)
+                    destinations += url.toExternalForm()
+                    return super.openConnection(URI("http://127.0.0.1:${runtime.port}/membership${url.file}").toURL())
+                }
+            }
+            val settings = runtime.settings().let {
+                it.copy(bases = it.bases + (LiveService.MEMBERSHIP to "HTTPS://${issuer.host.uppercase()}:443"))
+            }
+            runtime.route("/membership/.well-known/openid-credential-issuer") {
+                val metadata = objectOf(runtime.issuerMetadata()) +
+                    mapOf("nonce_endpoint" to "$MEMBERSHIP_ORIGIN:443/fresh-proof",
+                        "credential_endpoint" to "$MEMBERSHIP_ORIGIN:443/issue")
+                Services.respond(it, 200, json(metadata))
+            }
+            runtime.route("/membership/credential-offer") {
+                Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
+            }
+            runtime.route("/membership/fresh-proof") { Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
+            runtime.route("/membership/issue") {
+                assertEquals(MembershipAuthorization.headers(URI("$MEMBERSHIP_ORIGIN/issue")).dpop, it.requestHeaders.getFirst("DPoP"))
+                Services.respond(it, 202, json(mapOf("transaction_id" to "deferred-transaction", "interval" to 5)))
+            }
+            var polls = 0
+            runtime.route("/membership/collect") {
+                assertEquals(MembershipAuthorization.headers(URI("$MEMBERSHIP_ORIGIN/collect")).dpop, it.requestHeaders.getFirst("DPoP"))
+                val reply = if (++polls == 1) mapOf("error" to "issuance_pending")
+                    else mapOf("error" to "issuance_pending", "interval" to 7)
+                Services.respond(it, 400, json(reply))
+            }
+            val gateway = LiveWalletHttpGateway(settings, transport, runtime.checkpoints,
+                membershipAuthorization = MembershipAuthorization(runtime.clock), clock = runtime.clock,
+                deferredMembership = runtime.journal())
+            val selected = gateway.issuerCatalogue().single()
+            val pending = gateway.startMembership(selected, MembershipMode.DEFERRED)
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            assertEquals(pending, gateway.finishMembership(pending.reference))
+            assertEquals(listOf(pending), gateway.pendingMembership(selected))
+            assertEquals(runtime.clock.millis() + 5_000, runtime.journal().entries().single().nextPollAt)
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            assertEquals(pending, gateway.finishMembership(pending.reference))
+            val rescheduled = runtime.journal().entries().single()
+            assertEquals(7L, rescheduled.intervalSeconds)
+            assertEquals(runtime.clock.millis() + 7_000, rescheduled.nextPollAt)
+            assertEquals(3, destinations.count { it.endsWith("/.well-known/openid-credential-issuer") })
+            assertTrue(destinations.all { it.startsWith("$MEMBERSHIP_ORIGIN/") })
+        }
+    }
+
+    @Test
+    fun ignoredResponseExtensionsMayContainNestedNull() {
+        val response = """{"c_nonce":"n","extension":{"optional":null,"items":[null,"ok"]}}""".toByteArray()
+        val decoded = WalletWireJson.decodeResponseObject(response)
+        assertEquals("n", decoded["c_nonce"])
+        assertEquals(mapOf("optional" to null, "items" to listOf(null, "ok")), decoded["extension"])
+        assertThrows(IllegalArgumentException::class.java) {
+            WalletWireJson.json(mapOf("optional" to null))
+        }
+    }
+
+    @Test
     fun membershipRejectsOversizedNonceBeforeAuthorization() = runBlocking {
         Services().use { runtime ->
             val authorization = MembershipAuthorization(runtime.clock)
@@ -297,7 +369,7 @@ class LiveWalletHttpGatewayTest {
             }
             runtime.route("/membership/credential-offer") {
                 assertEquals("POST", it.requestMethod)
-                assertEquals("DEFERRED", objectOf(it.requestBody.readAllBytes())["mode"])
+                assertEquals("DEFERRED", objectOf(it.requestBody.readBytes())["mode"])
                 Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
             }
             runtime.route("/membership/fresh-proof") {
@@ -311,14 +383,14 @@ class LiveWalletHttpGatewayTest {
                 assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
                 assertEquals("wallet-attestation", it.requestHeaders.getFirst("OAuth-Client-Attestation"))
                 assertEquals(mapOf("credential_configuration_id" to CATALOGUE_MEMBERSHIP_PROFILE,
-                    "proofs" to mapOf("jwt" to listOf("holder-jwt"))), objectOf(it.requestBody.readAllBytes()))
+                    "proofs" to mapOf("jwt" to listOf("holder-jwt"))), objectOf(it.requestBody.readBytes()))
                 Services.respond(it, 202, json(mapOf("transaction_id" to "deferred-transaction", "interval" to 5)))
             }
             runtime.route("/membership/collect") {
                 polls++
                 val destination = URI("http://127.0.0.1:${runtime.port}/membership/collect")
                 assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
-                assertEquals("deferred-transaction", objectOf(it.requestBody.readAllBytes())["transaction_id"])
+                assertEquals("deferred-transaction", objectOf(it.requestBody.readBytes())["transaction_id"])
                 Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to "verified-by-live-session")))))
             }
             assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
@@ -574,7 +646,7 @@ class LiveWalletHttpGatewayTest {
             runtime.route("/oid4vp/response/${runtime.requestId}") {
                 assertEquals("POST", it.requestMethod)
                 assertEquals("application/x-www-form-urlencoded", it.requestHeaders.getFirst("Content-Type"))
-                assertEquals("response=a.b.c.d.e", it.requestBody.readAllBytes().toString(Charsets.US_ASCII))
+                assertEquals("response=a.b.c.d.e", it.requestBody.readBytes().toString(Charsets.US_ASCII))
                 Services.respond(it, 200, "{}".toByteArray())
             }
             runtime.route("/.well-known/openid-credential-issuer") {

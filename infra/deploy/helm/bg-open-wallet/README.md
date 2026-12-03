@@ -53,9 +53,16 @@ The chart uses the following sources for runtime configuration.
 | `services.<svc>.extraEnv` / `envFrom` | appended verbatim (`EnvVar` / `EnvFromSource` lists) |
 | `services.<svc>.tls.enabled` | Secret `<fullname>-<svc>-tls` (`tls.crt`, `tls.key`, `ca.crt`) mounted at `/etc/bgow/tls` |
 | `services.<svc>.secretMounts` | additional read-only Secret mounts (e.g. the transparency to witness mTLS client) |
+| `services.<svc>.egressTargets` | in-cluster NetworkPolicy egress rules that use the target Service port unless the entry specifies a port |
 | `services.<svc>.extraEgress` | extra NetworkPolicy egress rules (e.g. the signer endpoints below) |
 | `services.<svc>.trustedProxyCidrsEnv` | An exposed service that resolves forwarded client addresses names the launcher variable that receives the ingress peer CIDRs. An enabled exposure requires a nonempty list. Production refuses `/0`. Selfcare's nginx launcher takes one CIDR in `BGOW_SELFCARE_TRUSTED_INGRESS_CIDR` from `global.ingress.selfcareTrustedProxyCidr`. Use the narrowest CIDR covering the controller pod subnets. The selfcare NetworkPolicy selects the ingress controller pods. |
 | `services.<svc>.trustedProxyCidrsExemptReason` | Required instead of a proxy variable for the reviewed exemptions in trust-publication, status-service, rp-registry and catalogue. Trust publication uses the socket peer with the chart's refresh proxy setting unset. |
+
+When a generated Secret name exceeds 63 characters, the chart shortens its release prefix and
+adds eight hex digits from the SHA-256 of the full name before the service and purpose suffix.
+Use the Secret references from `helm template` when provisioning Secrets for a long release prefix.
+The default selfcare and transparency upstream URLs use their target Services' rendered names
+and ports.
 
 Wallet Provider, PID Provider, Attestation Provider, Verifier and Operator Portal read
 `BGOW_WP_TRUSTED_PROXY_CIDRS`, `BGOW_PID_TRUSTED_PROXY_CIDRS`,

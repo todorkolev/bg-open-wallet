@@ -12,6 +12,7 @@ data class SingleUsePidInstance(
     val statusIndex: Int,
     val encodedCredential: ByteArray,
     val validUntil: Instant = Instant.MAX,
+    val statusUri: String? = null,
 ) {
     init {
         require(instanceId.isNotBlank()) { "instanceId must not be blank" }
@@ -31,6 +32,7 @@ data class SingleUsePidInstance(
             instanceId == other.instanceId &&
             keyAlias == other.keyAlias &&
             statusIndex == other.statusIndex &&
+            statusUri == other.statusUri &&
             validUntil == other.validUntil &&
             encodedCredential.contentEquals(other.encodedCredential)
 
@@ -38,6 +40,7 @@ data class SingleUsePidInstance(
         var result = instanceId.hashCode()
         result = 31 * result + keyAlias.hashCode()
         result = 31 * result + statusIndex
+        result = 31 * result + statusUri.hashCode()
         result = 31 * result + validUntil.hashCode()
         result = 31 * result + encodedCredential.contentHashCode()
         return result
@@ -91,7 +94,7 @@ internal class EncryptedPidBatchPoolStore(
                         "status_index" to item.statusIndex,
                         "encoded_credential" to encoder.encodeToString(item.encodedCredential),
                         "valid_until" to item.validUntil.toString(),
-                    )
+                    ).let { entry -> item.statusUri?.let { entry + ("status_uri" to it) } ?: entry }
                 },
                 "consumed_instance_ids" to snapshot.consumedInstanceIds.sorted(),
                 "consumed_key_aliases" to snapshot.consumedKeyAliases.sorted(),
@@ -116,6 +119,7 @@ internal class EncryptedPidBatchPoolStore(
                     statusIndex = statusIndex,
                     encodedCredential = decoder.decode(credBase64),
                     validUntil = validUntil,
+                    statusUri = obj["status_uri"] as? String,
                 )
             }
             val consumedIds = (map["consumed_instance_ids"] as? List<*>).orEmpty()
@@ -438,6 +442,8 @@ object PidBatchIssuance {
                 admittedDocTypes = admittedDocTypes,
                 now = now,
             )
+            require(instance.statusUri != null && verified.statusIndex == instance.statusIndex.toLong() &&
+                verified.statusUri == instance.statusUri) { "Issued PID status reference does not match the MSO" }
             if (instance.validUntil.isAfter(verified.validUntil)) instance.copy(validUntil = verified.validUntil) else instance
         }
         return pool.addBatch(admitted)

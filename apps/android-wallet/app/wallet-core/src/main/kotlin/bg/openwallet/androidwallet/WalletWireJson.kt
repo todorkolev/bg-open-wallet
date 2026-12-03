@@ -7,7 +7,7 @@ object WalletWireJson {
 
     fun decodeResponseObject(bytes: ByteArray): Map<String, Any?> =
         (CanonicalJson.parse(bytes, "wallet response") as JsonObject).values
-            .mapValues { (_, value) -> if (value == JsonNull) null else decode(value) }
+            .mapValues { (_, value) -> decodeResponseValue(value) }
 
     fun decodePasskeyResponse(bytes: ByteArray): Pair<String, Map<String, String>> {
         val credential = CanonicalJson.parse(bytes, "passkey response") as JsonObject
@@ -38,6 +38,13 @@ object WalletWireJson {
             (key as String) to encode(requireNotNull(entry))
         }))
         else -> error("Unsupported wallet JSON value")
+    }
+
+    private fun decodeResponseValue(value: JsonValue): Any? = when (value) {
+        JsonNull -> null
+        is JsonArray -> value.values.map(::decodeResponseValue)
+        is JsonObject -> value.values.mapValues { decodeResponseValue(it.value) }
+        else -> decode(value)
     }
 
     private fun decode(value: JsonValue): Any = when (value) {

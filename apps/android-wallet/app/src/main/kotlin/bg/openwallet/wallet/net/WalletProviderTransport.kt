@@ -19,10 +19,12 @@ import kotlinx.coroutines.withContext
 
 /** Writes only the provider's permitted HTTP/1.1 request headers. Each exchange owns its socket. */
 internal class WalletProviderTransport(
-    private val base: URI,
+    base: URI,
     private val userAgent: String,
     private val tlsFactory: () -> SSLSocketFactory?,
 ) {
+    private val base = base.withoutDefaultHttpsPort()
+
     data class Response(val status: Int, val body: ByteArray) {
         fun requireSuccess() {
             if (status != 200) throw LiveRefusal(when (status) {
@@ -32,8 +34,11 @@ internal class WalletProviderTransport(
         }
     }
 
-    suspend fun exchange(path: String, payload: ByteArray? = null, bearer: CharArray? = null): Response = try {
+    suspend fun exchange(
+        path: String, payload: ByteArray? = null, bearer: CharArray? = null, maxResponseBytes: Int = MAX_BODY_BYTES,
+    ): Response = try {
         withContext(Dispatchers.IO) {
+            require(maxResponseBytes >= 0)
             require(path.matches(Regex("(/[a-zA-Z0-9_-]+){1,8}")))
             require(userAgent.isNotEmpty() && userAgent.all { it in ' '..'~' })
             val maxRequestBytes = if (path == LiveWalletCredentialAuthorization.KEY_ATTESTATION_PATH) MAX_HOLDER_EVIDENCE_BYTES else MAX_BODY_BYTES
@@ -48,9 +53,9 @@ internal class WalletProviderTransport(
                     (factory.createSocket(connection, base.host, port, true) as SSLSocket).use { socket ->
                         socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                         socket.startHandshake()
-                        socket.exchange(path, payload, bearer)
+                        socket.exchange(path, payload, bearer, maxResponseBytes)
                     }
-                } else connection.exchange(path, payload, bearer)
+                } else connection.exchange(path, payload, bearer, maxResponseBytes)
             }
         }
     } catch (_: SSLException) {
@@ -62,19 +67,10 @@ internal class WalletProviderTransport(
         bearer?.fill('\u0000')
     }
 
-    private fun Socket.exchange(path: String, payload: ByteArray?, bearer: CharArray?): Response {
-        val method = if (payload == null) "GET" else "POST"
-        val headers = buildString {
-            append("$method ${base.rawPath}$path HTTP/1.1\r\n")
-            append("Host: ${base.rawAuthority}\r\n")
-            append("User-Agent: $userAgent\r\n")
-            append("Accept: application/json\r\n")
-            append("Accept-Encoding: identity\r\n")
-            if (payload != null) {
-                append("Content-Type: application/json\r\n")
-                append("Content-Length: ${payload.size}\r\n")
-            }
-        }
+    private fun Socket.exchange(
+        path: String, payload: ByteArray?, bearer: CharArray?, maxResponseBytes: Int,
+    ): Response {
+        val headers = requestHeaders(path, payload?.size)
         val output = getOutputStream()
         output.write(headers.toByteArray(Charsets.US_ASCII))
         if (bearer != null) {
@@ -91,10 +87,25 @@ internal class WalletProviderTransport(
         output.write(CRLF)
         if (payload != null) output.write(payload)
         output.flush()
-        return readResponse(requireJson = payload != null)
+        return readResponse(requireJson = payload != null, maxResponseBytes = maxResponseBytes)
     }
 
-    private fun Socket.readResponse(requireJson: Boolean): Response {
+    internal fun requestHeaders(path: String, payloadSize: Int?): String {
+        val method = if (payloadSize == null) "GET" else "POST"
+        return buildString {
+            append("$method ${base.rawPath}$path HTTP/1.1\r\n")
+            append("Host: ${base.rawAuthority}\r\n")
+            append("User-Agent: $userAgent\r\n")
+            append("Accept: application/json\r\n")
+            append("Accept-Encoding: identity\r\n")
+            if (payloadSize != null) {
+                append("Content-Type: application/json\r\n")
+                append("Content-Length: $payloadSize\r\n")
+            }
+        }
+    }
+
+    private fun Socket.readResponse(requireJson: Boolean, maxResponseBytes: Int): Response {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         val timed = object : FilterInputStream(getInputStream()) {
             override fun read(): Int {
@@ -117,13 +128,13 @@ internal class WalletProviderTransport(
             fun clear() { buf.fill(0) }
         }
         return try {
-            input.response(requireJson)
+            input.response(requireJson, maxResponseBytes)
         } finally {
             input.clear()
         }
     }
 
-    private fun BufferedInputStream.response(requireJson: Boolean): Response {
+    private fun BufferedInputStream.response(requireJson: Boolean, maxResponseBytes: Int): Response {
         val status = STATUS.matchEntire(line())?.groupValues?.get(1)?.toInt()
             ?: malformed()
         // Activation rejection responses carry a JSON error code/error body (including 409 ambiguous commit).
@@ -132,8 +143,8 @@ internal class WalletProviderTransport(
         repeat(64) {
             val line = line()
             if (line.isEmpty()) {
-                val body = if (status == 200) readBody(headers, requireJson = requireJson)
-                    else runCatching { readBody(headers, requireJson = false) }.getOrDefault(byteArrayOf())
+                val body = if (status == 200) readBody(headers, requireJson, maxResponseBytes)
+                    else runCatching { readBody(headers, requireJson = false, maxResponseBytes = minOf(MAX_BODY_BYTES, maxResponseBytes)) }.getOrDefault(byteArrayOf())
                 return Response(status, body)
             }
             val name = line.substringBefore(':')
@@ -143,7 +154,9 @@ internal class WalletProviderTransport(
         malformed()
     }
 
-    private fun BufferedInputStream.readBody(headers: Map<String, List<String>>, requireJson: Boolean): ByteArray {
+    private fun BufferedInputStream.readBody(
+        headers: Map<String, List<String>>, requireJson: Boolean, maxResponseBytes: Int,
+    ): ByteArray {
         fun header(name: String) = headers[name]?.let { it.singleOrNull() ?: malformed() }
         val type = header("content-type")?.substringBefore(';')?.trim()
         if (requireJson && !type.equals("application/json", ignoreCase = true)) malformed()
@@ -152,22 +165,22 @@ internal class WalletProviderTransport(
         val transfer = header("transfer-encoding")
         if (transfer != null) {
             if (length != null || !transfer.equals("chunked", ignoreCase = true)) malformed()
-            return readChunks()
+            return readChunks(maxResponseBytes)
         }
         // The provider frames successful responses with Content-Length or chunked transfer encoding.
-        val size = length?.takeIf { it.matches(DECIMAL) }?.toIntOrNull()?.takeIf { it in 0..MAX_BODY_BYTES }
+        val size = length?.takeIf { it.matches(DECIMAL) }?.toIntOrNull()?.takeIf { it in 0..maxResponseBytes }
             ?: malformed()
         return exactBytes(size)
     }
 
-    private fun BufferedInputStream.readChunks(): ByteArray {
+    private fun BufferedInputStream.readChunks(maxResponseBytes: Int): ByteArray {
         // A single bounded work buffer lets us erase partial responses as well as complete ones.
-        val body = ByteArray(MAX_BODY_BYTES)
+        val body = ByteArray(maxResponseBytes)
         try {
             var used = 0
             while (true) {
                 val size = line().substringBefore(';').takeIf { it.matches(HEX) }?.toIntOrNull(16)
-                    ?.takeIf { it in 0..MAX_BODY_BYTES - used } ?: malformed()
+                    ?.takeIf { it in 0..maxResponseBytes - used } ?: malformed()
                 if (size == 0) {
                     repeat(64) { if (line().isEmpty()) return body.copyOf(used) }
                     malformed()
@@ -217,16 +230,16 @@ internal class WalletProviderTransport(
         malformed()
     }
 
-    private companion object {
+    companion object {
         const val MAX_BODY_BYTES = 65_536
-        const val MAX_HOLDER_EVIDENCE_BYTES = 6 * 1024 * 1024
-        val CRLF = byteArrayOf(13, 10)
-        val BEARER_PREFIX = "Authorization: Bearer ".toByteArray(Charsets.US_ASCII)
-        val STATUS = Regex("HTTP/1\\.[01] ([1-5][0-9]{2})(?: [^\\r\\n]*)?")
-        val HEADER_NAME = Regex("[A-Za-z0-9-]+")
-        val HEX = Regex("[0-9A-Fa-f]{1,8}")
-        val DECIMAL = Regex("[0-9]+")
+        private const val MAX_HOLDER_EVIDENCE_BYTES = 6 * 1024 * 1024
+        private val CRLF = byteArrayOf(13, 10)
+        private val BEARER_PREFIX = "Authorization: Bearer ".toByteArray(Charsets.US_ASCII)
+        private val STATUS = Regex("HTTP/1\\.[01] ([1-5][0-9]{2})(?: [^\\r\\n]*)?")
+        private val HEADER_NAME = Regex("[A-Za-z0-9-]+")
+        private val HEX = Regex("[0-9A-Fa-f]{1,8}")
+        private val DECIMAL = Regex("[0-9]+")
 
-        fun malformed(): Nothing = throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        private fun malformed(): Nothing = throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 }

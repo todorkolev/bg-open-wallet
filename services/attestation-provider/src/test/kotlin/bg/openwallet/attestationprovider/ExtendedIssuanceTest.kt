@@ -24,6 +24,7 @@ internal fun runExtendedIssuanceTests() {
     testExtendedPreconditionsLeaveNonceAndDpopUnconsumed()
     testExtendedRedemptionDeadlines()
     testStatusReservationFailureLeavesProofUsable()
+    testExtendedDefaultPortAuthority()
     testExtendedIssuanceStatusPublicationEndToEnd()
 }
 
@@ -211,6 +212,7 @@ private class ExtendedHarness(
     statusSigner: Boolean = false,
     statePath: Path = directory.resolve("state.jcs"),
     shared: ExtendedHarness? = null,
+    extendedAuthority: String? = null,
     private val liveStatusDeadline: (UpstreamStatusRole, Instant) -> Instant? = { _, _ -> null },
 ) : AutoCloseable {
     val now: Instant = shared?.now ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
@@ -239,6 +241,7 @@ private class ExtendedHarness(
             walletTerminalizationKey = generateEcP256().public,
             documentSigner = poa,
             statePath = statePath,
+            extendedAuthority = extendedAuthority,
             admittedKaSignerSpkiSha256 = setOf(sha256Hex(kaPki.leafCert.publicKey.encoded)),
             statusLifecycle = fixtureExtendedWiaStatus(runId, kaStatusExpiry),
             upstreamStatusResolver = UpstreamStatusResolver { role, _, _, at -> liveStatusDeadline(role, at) ?: kaStatusExpiry },
@@ -258,6 +261,8 @@ private class ExtendedHarness(
         tls.first,
     )
     val client = SimpleH2Client(app.localPort, tls.second)
+    fun client(authority: String) = SimpleH2Client(app.localPort, tls.second, authority)
+
     val dpopKey: KeyPair = generateEcP256()
     val dpopJkt: String = PublicJwk.fromKey(dpopKey.public).thumbprint()
 
@@ -326,7 +331,10 @@ private class ExtendedHarness(
             .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proof))))
     }
 
-    fun request(kind: ExtendedCredentialKind, accessToken: String, dpop: Dpop, body: ByteArray): SimpleH2Response = client.exchange(
+    fun request(
+        kind: ExtendedCredentialKind, accessToken: String, dpop: Dpop, body: ByteArray,
+        http: SimpleH2Client = client,
+    ): SimpleH2Response = http.exchange(
         method = "POST",
         path = "/openid4vci/$runId/${kind.pathSegment}",
         body = body,
@@ -566,6 +574,36 @@ private fun StatusListToken.bit(index: Int): Int = (bits[index / 8].toInt() shr 
 
 /** One mDL issued over HTTP/2: its status reference, holder device key and exact IssuerSigned bytes. */
 private class IssuedMdl(val uri: String, val index: Int, val holder: KeyPair, val issuerSigned: ByteArray)
+
+private fun testExtendedDefaultPortAuthority() {
+    val directory = Files.createTempDirectory("attest-extended-default-port")
+    try {
+        val records = extendedRecordProviderFromEnvironment(mapOf("BGOW_ATTEST_EXTENDED_RECORD_MODE" to "FIXTURE"), Clock.systemUTC())
+        val authority = "attest.bg-open-wallet.test"
+        ExtendedHarness(directory, records, extendedAuthority = "$authority:443").use { h ->
+            val issuer = "https://$authority"
+            check(h.app.extendedIssuerIdentifier == issuer)
+            for ((kind, host) in listOf(
+                ExtendedCredentialKind.MDL to authority,
+                ExtendedCredentialKind.EHIC to "$authority:443",
+            )) {
+                val client = h.client(host)
+                val response = client.exchange("GET", "/openid4vci/${h.runId}/extended-credential-configurations")
+                check(response.status == 200)
+                check(JSON.readTree(response.body)["credential_issuer"].asString() == issuer)
+                val challenge = client.exchange("POST", "/openid4vci/${h.runId}/extended/nonce")
+                check(challenge.status == 200)
+                val nonce = JSON.readTree(challenge.body)["c_nonce"].asString()
+                val token = h.pidMintedAccessToken(kind.configurationId, "default-port")
+                val dpop = h.dpop(kind, token)
+                val credential = h.request(kind, token, dpop, h.proofBody(kind, generateEcP256(), nonce), client)
+                check(credential.status == 200) { "Default-port ${kind.configurationId}: ${credential.status} ${String(credential.body)}" }
+            }
+        }
+    } finally {
+        Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
 
 private fun testExtendedIssuanceStatusPublicationEndToEnd() {
     val directory = Files.createTempDirectory("attest-extended-e2e")
