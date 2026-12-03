@@ -28,7 +28,7 @@ internal class EmbeddedPostgres private constructor(
 
     fun migrate() {
         val result = Flyway.configure().dataSource(jdbcUrl, user, password).locations("classpath:db/migration").load().migrate()
-        check(result.success && result.migrationsExecuted == 10 && result.targetSchemaVersion == "10")
+        check(result.success && result.migrationsExecuted == 11 && result.targetSchemaVersion == "11")
     }
 
     fun environment(): Map<String, String> = mapOf(

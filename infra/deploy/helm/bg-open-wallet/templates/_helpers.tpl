@@ -624,6 +624,9 @@ true
 {{- fail (printf "Service %s extraEgress has an invalid NetworkPolicy peer" $name) -}}
 {{- end -}}
 {{- if hasKey $peer "ipBlock" -}}
+{{- if or (hasKey $peer "podSelector") (hasKey $peer "namespaceSelector") -}}
+{{- fail (printf "Service %s extraEgress has an invalid NetworkPolicy peer: ipBlock cannot be combined with selectors" $name) -}}
+{{- end -}}
 {{- $block := $peer.ipBlock | default dict -}}
 {{- $net := include "bg-open-wallet.ipv4Network" ($block.cidr | default "") | splitList "," -}}
 {{- $start := int64 (first $net) -}}

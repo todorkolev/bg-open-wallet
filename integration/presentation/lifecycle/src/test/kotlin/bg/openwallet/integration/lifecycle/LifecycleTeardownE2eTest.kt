@@ -11,6 +11,8 @@ import bg.openwallet.integration.truststatus.statusPairFixture
 import bg.openwallet.integration.truststatus.statusRequest
 import bg.openwallet.integration.truststatus.trustedSeed
 import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.FinalJwsDigestTemplate
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.infra.keys.approvalSigningPayload
 import bg.openwallet.infra.keys.KeyBrokerRefusalException
 import bg.openwallet.infra.keys.KeyBrokerRefusalReason
@@ -25,6 +27,7 @@ import bg.openwallet.statusservice.FinalPublicationPersistence
 import bg.openwallet.statusservice.MappingDeletionDeadline
 import bg.openwallet.statusservice.PairSnapshotHead
 import bg.openwallet.statusservice.PrivateOperationSeal
+import bg.openwallet.statusservice.ProjectionSigner
 import bg.openwallet.statusservice.PublishedStatusList
 import bg.openwallet.statusservice.R2dbcFinalPublicationPersistence
 import bg.openwallet.statusservice.R2dbcFinalPublicationReader
@@ -33,6 +36,7 @@ import bg.openwallet.statusservice.R2dbcStatusRepository
 import bg.openwallet.statusservice.RandomIndexSource
 import bg.openwallet.statusservice.RefusalCode as StatusRefusalCode
 import bg.openwallet.statusservice.StatusList
+import bg.openwallet.statusservice.StatusListSource
 import bg.openwallet.statusservice.StatusListPublisher
 import bg.openwallet.statusservice.StatusListType
 import bg.openwallet.statusservice.StatusRefusal
@@ -157,8 +161,20 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val fetchedStatus = reader.statusObjects()
     val fetchedSnapshot = reader.pidSnapshot()
     checkThat(fetchedStatus == tombstone.statusObjects && fetchedSnapshot == tombstone.finalPidSnapshot, "every status byte durable and fetchable before trust head CAS")
+    val finalStatusRows = finalFixture.lists.map { list ->
+        val ns = when (list.type) {
+            StatusListType.WIA_CLIENT_STATUS -> "wia"
+            StatusListType.KA_KEY_STORAGE_STATUS -> "ka"
+            StatusListType.PROOF_OF_AGE_MDOC -> "poa"
+            StatusListType.PID_MDOC -> "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
+            StatusListType.GENERIC_MEMBERSHIP_SD_JWT_VC -> error("unexpected membership list in teardown")
+        }
+        val uri = "https://status.bg-open-wallet.test/$ns/v1/${seed.environment.context.runId}/${list.id}"
+        FinalStatusListDigest(list.type.name, uri, sha256(fetchedStatus.getValue(finalFixture.uris.getValue(list.id)).bytes()))
+    }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
     val finalTrust = seed.environment.projections.finalizeAtTeardown(
-        fetchedStatus.values.map { sha256(it.bytes()) }.sorted(), sha256(fetchedSnapshot.bytes()), sha256(finalTime.compact.bytes()),
+        finalStatusRows, sha256(fetchedSnapshot.bytes()), sha256(finalTime.compact.bytes()),
     )
     val snapshotHead = PairSnapshotHead(1, TEARDOWN, TEARDOWN.plus(Duration.ofDays(31)), sha256(initialStatus.head.compact.bytes()), fetchedSnapshot)
     val finalCandidate = TrustStatusCandidate(
@@ -198,7 +214,10 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val unrotated = TestEnvironment.create()
     unrotated.clock.now = TEARDOWN
     expectTrust(TrustRefusalCode.RECOVERY_CHAIN_INVALID) {
-        unrotated.projections.finalizeAtTeardown(listOf("1".repeat(64)), "2".repeat(64), "3".repeat(64))
+        unrotated.projections.finalizeAtTeardown(
+            listOf(FinalStatusListDigest("WIA_CLIENT_STATUS", "https://status.bg-open-wallet.test/wia/v1/${unrotated.context.runId}/list-1", "1".repeat(64))),
+            "2".repeat(64), "3".repeat(64),
+        )
     }
     println("PASS AC1_EXACT_TEARDOWN_ATOMIC_CUTOVER")
     println("PROOF AC#1 attack=wrong-predecessor+partial+mixed-epoch+cross-run+fork+rollback+stale+invalid-wire+missing-rotation red=SNAPSHOT_CAS_CONFLICT+PARTIAL+MIXED_EPOCH+CROSS_RUN+FORK+ROLLBACK+STALE+INVALID_WIRE+RECOVERY_CHAIN_INVALID durable_fetchable_before_current=true prior_complete_retained=true")
@@ -419,8 +438,20 @@ private fun postTeardownRoutingAndHorizon(postgres: EmbeddedPostgres) {
     trust.clock.now = TEARDOWN
     val finalTime = trust.anchors.finalizeAtTeardown()
     val tombstone = fixture.service.createFinal(TEARDOWN, fixture.uris, fixture.coverages)
+    val routingStatusRows = fixture.lists.map { list ->
+        val ns = when (list.type) {
+            StatusListType.WIA_CLIENT_STATUS -> "wia"
+            StatusListType.KA_KEY_STORAGE_STATUS -> "ka"
+            StatusListType.PROOF_OF_AGE_MDOC -> "poa"
+            StatusListType.PID_MDOC -> "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
+            StatusListType.GENERIC_MEMBERSHIP_SD_JWT_VC -> error("unexpected membership list in teardown")
+        }
+        val uri = "https://status.bg-open-wallet.test/$ns/v1/${trust.context.runId}/${list.id}"
+        FinalStatusListDigest(list.type.name, uri, sha256(tombstone.statusObjects.getValue(fixture.uris.getValue(list.id)).bytes()))
+    }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
     val finalTrust = trust.projections.finalizeAtTeardown(
-        tombstone.statusObjects.values.map { sha256(it.bytes()) }.sorted(), sha256(tombstone.finalPidSnapshot.bytes()), sha256(finalTime.compact.bytes()),
+        routingStatusRows, sha256(tombstone.finalPidSnapshot.bytes()), sha256(finalTime.compact.bytes()),
     )
     checkThat(finalTrust.issuedAt == TEARDOWN && finalTime.issuedAt == TEARDOWN, "final trust and time heads retain exact signed teardown")
     val durableReader = R2dbcFinalPublicationReader(PROFILE_ID, "routing-run", database.database)
@@ -615,7 +646,18 @@ private fun finalFixture(
     database: DatabaseHarness,
     persistence: FinalPublicationPersistence = R2dbcFinalPublicationPersistence(PROFILE_ID, runId, database.database, database.transactions),
 ): FinalFixture {
-    val signers = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::StatusSigner)
+    val localPid = StatusSigner("pid-status-signer")
+    val setOnlyPid = object : ProjectionSigner by localPid {
+        override fun signFinalP1363(signingInput: ByteArray): ByteArray =
+            error("The PID broker requires the complete final set")
+
+        override fun signFinalSetP1363(inputs: List<ByteArray>, snapshot: FinalJwsDigestTemplate?): List<ByteArray> {
+            check(inputs.size == 2 && snapshot != null)
+            return localPid.signFinalSetP1363(inputs, snapshot)
+        }
+    }
+    val signers = listOf(StatusSigner("wia-status-signer"), StatusSigner("ka-status-signer"),
+        setOnlyPid, StatusSigner("poa-status-signer"))
     val authority = StatusAuthority()
     val seal = PrivateOperationSeal.durable(
         R2dbcFinalPublicationPersistence(PROFILE_ID, runId, database.database, database.transactions),
@@ -647,15 +689,8 @@ private fun finalFixture(
 private fun prepareFinal(fixture: FinalFixture, persistence: FinalPublicationPersistence): PreparedFinal {
     val epoch = persistence.currentEpoch()
     val horizon = TEARDOWN.plus(Duration.ofDays(31))
-    val published = fixture.lists.map { list ->
-        val staged = list.stagedFinalization()
-        val pidEpoch = if (list.type in setOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC)) epoch.sequence else null
-        fixture.publisher.publishFinalTombstone(staged, fixture.uris.getValue(list.id), TEARDOWN, pidEpoch, horizon)
-    }
-    val snapshot = fixture.snapshotBuilder.build(
-        TEARDOWN, horizon, epoch,
-        published.filter { it.type == StatusListType.PID_MDOC }, published.filter { it.type == StatusListType.PID_SD_JWT_VC },
-    )
+    val sources = fixture.lists.map { StatusListSource(it, fixture.uris.getValue(it.id)) }
+    val (published, snapshot) = fixture.publisher.publishFinalSet(sources, fixture.snapshotBuilder, epoch, TEARDOWN, horizon)
     return PreparedFinal(published, snapshot)
 }
 

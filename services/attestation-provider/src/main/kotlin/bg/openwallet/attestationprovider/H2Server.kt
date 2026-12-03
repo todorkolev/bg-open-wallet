@@ -14,6 +14,7 @@ import java.security.SecureRandom
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -36,7 +37,10 @@ private data class Header(val name: String, val value: String)
 private data class RawRequest(val headers: List<Header>, val body: ByteArray, val completedAtNanos: Long) {
     fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
 }
-private data class WireResponse(val status: Int, val headers: List<Header>, val body: ByteArray, val timed: Boolean, val grantJti: String? = null)
+private data class WireResponse(
+    val status: Int, val headers: List<Header>, val body: ByteArray, val timed: Boolean,
+    val grantJti: String? = null, val releaseDeadline: Instant? = null,
+)
 private class RequestWireFailure(
     val requestHeaders: List<Header>, val path: String?, val completedAtNanos: Long, val genericRefusal: Boolean = false,
 ) : RuntimeException()
@@ -223,7 +227,7 @@ internal class CanonicalH2Server(
             val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
             val result = service.credential(command, deadline)
-            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti)
+            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti, releaseDeadline = result.releaseDeadline)
         }
     } catch (failure: ProtocolFailure) {
         error(failure.reason, if (nonce) CanonicalAttestationProfile.nonceResponseBytes else CanonicalAttestationProfile.credentialResponseBytes)
@@ -321,43 +325,69 @@ internal class CanonicalH2Server(
 
         fun writeResponse(response: WireResponse, completedAt: Long) {
             requireExchangeTime(deadline)
+            val headers = listOf(Header(":status", response.status.toString())) + response.headers
+            val headerBlock = encodeNeverIndexed(headers)
             if (response.timed) awaitResponseRelease(completedAt)
-            val grantJti = response.grantJti
-            if (grantJti != null) {
-                service.writeBatchResponse(grantJti) { writeResponseFrames(response, completedAt) }
-            } else {
-                writeResponseFrames(response, completedAt)
+            try {
+                requireResponseRelease(response, completedAt)
+                writeResponseFrames(response, headerBlock, completedAt)
+            } catch (failure: ProtocolFailure) {
+                service.purgeSuppressedResponse()
+                throw failure
             }
         }
 
-        private fun writeResponseFrames(response: WireResponse, completedAt: Long) {
-            val headers = listOf(Header(":status", response.status.toString())) + response.headers
-            val headerBlock = encodeNeverIndexed(headers)
+        private fun requireResponseOpen(response: WireResponse) {
             requireExchangeTime(deadline)
-            if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
-            val releasedAt = System.nanoTime()
-            if (response.timed && releasedAt - completedAt > TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
+            if (response.timed && response.status == 200) service.requireResponseReleaseOpen(response.releaseDeadline)
+        }
+
+        private fun requireResponseRelease(response: WireResponse, completedAt: Long) {
+            requireResponseOpen(response)
+            if (response.timed && System.nanoTime() - completedAt >
+                TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
                 throw ReleaseDeadlineExceeded()
             }
+        }
+
+        private fun writeResponseFrames(response: WireResponse, headerBlock: ByteArray, completedAt: Long) {
+            val releasedAt = System.nanoTime()
             writeFrame(output, 1, 4, H2_STREAM, headerBlock)
             output.flush()
             if (response.timed) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
+            val grantJti = response.grantJti
+            if (grantJti == null) {
+                writeResponseData(response)
+            } else {
+                // Check the first DATA window before recording any dispatch.
+                awaitResponseWindow(minOf(H2_FRAME_BYTES, response.body.size))
+                // HEADERS opened the response in the cover window. DATA still needs live authorization.
+                service.writeBatchResponse(grantJti, { requireResponseOpen(response) }) {
+                    writeResponseData(response, firstFrameChecked = true)
+                }
+            }
+        }
+
+        private fun awaitResponseWindow(count: Int) {
+            while (outboundConnection < count || outboundStream < count) {
+                val frame = nextFrame()
+                if (!handleControl(frame)) {
+                    if (frame.type != 0 || requestEnded) throw EOFException()
+                    trackRequest(frame)
+                }
+            }
+        }
+
+        private fun writeResponseData(response: WireResponse, firstFrameChecked: Boolean = false) {
             val bodySize = response.body.size
             if (bodySize == 0) writeFrame(output, 0, 1, H2_STREAM, ByteArray(0))
             var offset = 0
             while (offset < bodySize) {
                 val count = minOf(H2_FRAME_BYTES, bodySize - offset)
-                // The canonical profile requires whole DATA frames, including padded error responses.
-                while (outboundConnection < count || outboundStream < count) {
-                    val frame = nextFrame()
-                    if (!handleControl(frame)) {
-                        // A rejection can leave part of the bounded request in flight.
-                        if (frame.type != 0 || requestEnded) throw EOFException()
-                        trackRequest(frame)
-                    }
+                if (offset > 0 || !firstFrameChecked) {
+                    awaitResponseWindow(count)
+                    requireResponseOpen(response)
                 }
-                requireExchangeTime(deadline)
-                if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

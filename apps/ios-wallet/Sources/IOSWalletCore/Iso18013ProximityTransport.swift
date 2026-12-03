@@ -667,9 +667,18 @@ public final class PidBatchPool: @unchecked Sendable {
         lock.withLock { activatedPairs.contains { $0.issuanceID == issuanceID } }
     }
 
-    func addBatch(_ instances: [SingleUsePidInstance], verifiedPair: PIDPairBinding?) throws -> Int {
-        try lock.withLock {
-            var nextPairs = activatedPairs
+    func addBatch(_ instances: [SingleUsePidInstance], verifiedPair: PIDPairBinding?, supersedePID: Bool = false, agePack: Bool = false) throws -> Int {
+        var retiredAliases: [String] = []
+        let admitted = try lock.withLock {
+            if agePack {
+                let ageDocType = MdocIssuerSignedVerifier.ageDocType
+                func isAge(_ data: Data) -> Bool { (try? MdocDeviceResponseBuilder.issuerSignedDocType(data)) == ageDocType }
+                guard verifiedPair == nil, !supersedePID, instances.allSatisfy({ isAge($0.encodedCredential) }),
+                      !available.contains(where: { isAge($0.encodedCredential) })
+                else { throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "") }
+            }
+            let predecessorPairs = supersedePID ? activatedPairs : []
+            var nextPairs = supersedePID ? [] : activatedPairs
             if let verifiedPair {
                 guard instances.count == 1, verifiedPair.covers(instances[0]) else {
                     throw PidBatchPoolError.invalidInstance(verifiedPair.mdocID)
@@ -683,6 +692,12 @@ public final class PidBatchPool: @unchecked Sendable {
                 throw PidBatchPoolError.invalidInstance(instances.first?.instanceID ?? "")
             }
             guard !instances.isEmpty else { throw PidBatchPoolError.emptyBatch }
+            let retired = available.filter { item in predecessorPairs.contains { $0.covers(item.detachedCopy()) } }
+            let retiredIDs = Set(retired.map(\.instanceID))
+            let remaining = available.filter { !retiredIDs.contains($0.instanceID) }
+            let aliases = predecessorPairs.flatMap { [$0.mdocAlias, $0.sdJwtAlias] }
+            let nextConsumedIDs = consumedInstanceIDs.union(retiredIDs)
+            let nextConsumedAliases = consumedKeyAliases.union(aliases)
             var seenIDs: Set<String> = []
             var seenAliases: Set<String> = []
             for item in instances {
@@ -715,9 +730,9 @@ public final class PidBatchPool: @unchecked Sendable {
             }
             do {
                 try persistSnapshotLocked(
-                    availableItems: available + candidateCopies,
-                    consumedIDs: consumedInstanceIDs,
-                    consumedAliases: consumedKeyAliases,
+                    availableItems: remaining + candidateCopies,
+                    consumedIDs: nextConsumedIDs,
+                    consumedAliases: nextConsumedAliases,
                     pairs: nextPairs
                 )
             } catch {
@@ -726,6 +741,15 @@ public final class PidBatchPool: @unchecked Sendable {
                 }
                 throw error
             }
+            for index in available.indices where retiredIDs.contains(available[index].instanceID) {
+                queuedInstanceIDs.remove(available[index].instanceID)
+                queuedKeyAliases.remove(available[index].keyAlias)
+                available[index].wipe()
+            }
+            available = remaining
+            consumedInstanceIDs = nextConsumedIDs
+            consumedKeyAliases = nextConsumedAliases
+            retiredAliases = aliases
             activatedPairs = nextPairs
             for copy in candidateCopies {
                 available.append(copy)
@@ -734,6 +758,8 @@ public final class PidBatchPool: @unchecked Sendable {
             }
             return instances.count
         }
+        for alias in retiredAliases { onDestroyKeyAlias?(alias) }
+        return admitted
     }
 
     /// Atomically burns the next non-expired PID instance and persists the burn-list BEFORE

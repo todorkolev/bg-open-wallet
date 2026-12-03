@@ -32,6 +32,7 @@ data class ParCommand(
     val redirectUri: String = CanonicalPidProfile.androidRedirectUri,
     val responseType: String = "code",
     val stateValue: String = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    val dpopProof: String? = null,
 )
 data class TokenCommand(
     val runId: String, val code: String, val endpoint: String, val wia: String, val wiaPop: String, val dpop: String,
@@ -170,20 +171,26 @@ class PidIssuanceService(
         if (command.clientId != CanonicalPidProfile.clientId || command.codeChallengeMethod != "S256" ||
             command.responseType != "code" || command.redirectUri !in redirectUris ||
             !isB64(command.codeChallenge, 32) || !isB64(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (grant is ScopeGrant.Standalone) return parStandalone(command, grant.requestedScope)
+        val presentedJkt = command.dpopJkt.takeIf(String::isNotEmpty)
+        if (presentedJkt != null && !isB64(presentedJkt, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val dpop = command.dpopProof?.let {
+            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen)
+        }
+        val dpopJkt = dpop?.keyThumbprint ?: presentedJkt ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (grant is ScopeGrant.Standalone) return parStandalone(command, grant.requestedScope, dpopJkt, dpop)
         if (command.poaDpopJkt.isEmpty() || command.poaDpopProof.isEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (command.dpopJkt == command.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
+        if (dpopJkt == command.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
         val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
-        val poaProof = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, command.dpopJkt,
+        val poaProof = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, dpopJkt,
             command.poaDpopJkt, command.runId, command.clientId)
         val digest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))
         val requestUri = "urn:ietf:params:oauth:request_uri:${randomB64(32)}"
         val transaction = Transaction(command.runId, command.issuanceId, command.wia,
-            digest, wia.key.thumbprint(), command.dpopJkt, command.poaDpopJkt, command.clientId, command.redirectUri, command.stateValue,
+            digest, wia.key.thumbprint(), dpopJkt, command.poaDpopJkt, command.clientId, command.redirectUri, command.stateValue,
             command.codeChallenge, requestUri, null, null, PairState.PROOFING_PENDING,
             poaParProofDigest = poaProof.digest, requestUriExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS))
-        store.createWithWia(transaction, commitPremises(listOf(popReservation, poaProof.reservation), listOf(wia.validUntil))
+        store.createWithWia(transaction, commitPremises(listOfNotNull(popReservation, poaProof.reservation, dpop), listOf(wia.validUntil))
             .copy(admissionCutoff = admissionCutoff))
         metrics = metrics.copy(par = metrics.par + 1)
         return ParResult(command.issuanceId, requestUri)
@@ -193,8 +200,8 @@ class PidIssuanceService(
      * B-C2: an extended (mDL/EHIC) PAR. It carries no proof-of-age material, but the WIA, its PoP and
      * the single-use WIA admission are enforced exactly as for the PID pair.
      */
-    private fun parStandalone(command: ParCommand, scope: String): ParResult {
-        if (command.poaDpopJkt.isNotEmpty() || command.poaDpopProof.isNotEmpty() || !isB64(command.dpopJkt, 32)) {
+    private fun parStandalone(command: ParCommand, scope: String, dpopJkt: String, dpop: ReplayReservation?): ParResult {
+        if (command.poaDpopJkt.isNotEmpty() || command.poaDpopProof.isNotEmpty()) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
@@ -202,10 +209,10 @@ class PidIssuanceService(
         val digest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))
         val requestUri = "urn:ietf:params:oauth:request_uri:${randomB64(32)}"
         val transaction = Transaction(command.runId, command.issuanceId, command.wia,
-            digest, wia.key.thumbprint(), command.dpopJkt, "", command.clientId, command.redirectUri, command.stateValue,
+            digest, wia.key.thumbprint(), dpopJkt, "", command.clientId, command.redirectUri, command.stateValue,
             command.codeChallenge, requestUri, null, null, PairState.PROOFING_PENDING,
             requestUriExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS), grantedScope = scope)
-        store.createWithWia(transaction, commitPremises(listOf(popReservation), listOf(wia.validUntil))
+        store.createWithWia(transaction, commitPremises(listOfNotNull(popReservation, dpop), listOf(wia.validUntil))
             .copy(admissionCutoff = admissionCutoff))
         metrics = metrics.copy(par = metrics.par + 1)
         return ParResult(command.issuanceId, requestUri)
@@ -220,17 +227,6 @@ class PidIssuanceService(
         data class Redirect(val transaction: Transaction) : BrowserAuthorization
         data class Consent(val challenge: String, val browserSecret: String, val runId: String) : BrowserAuthorization
     }
-
-    private data class PendingConsent(
-        val runId: String,
-        val requestUri: String,
-        val clientId: String,
-        val issuanceId: String,
-        val revision: Long,
-        val expiresAt: Instant,
-        val browserSecret: String,
-    )
-    private val pendingConsents = mutableMapOf<String, PendingConsent>()
 
     internal fun authorizeCanonicalBrowser(runId: String, requestUri: String, clientId: String): BrowserAuthorization {
         if (eAuthBrowser != null) throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
@@ -255,15 +251,12 @@ class PidIssuanceService(
         if (consentDecision != null || transaction.grantedScope != null) {
             return BrowserAuthorization.Redirect(commitAuthorization(transaction))
         }
-        val now = clock.instant()
-        pendingConsents.values.removeIf { it.expiresAt <= now || it.issuanceId == transaction.issuanceId }
-        if (pendingConsents.size >= 4096) throw ProtocolFailure(FailureReason.CONFLICT)
         val challenge = randomB64(32)
         val secret = randomB64(32)
-        pendingConsents[challenge] = PendingConsent(
-            runId, requestUri, clientId, transaction.issuanceId, transaction.revision,
-            checkNotNull(transaction.requestUriExpiresAt), secret,
-        )
+        transaction.browserConsentChallengeDigest = sha256Hex(challenge.toByteArray(Charsets.US_ASCII))
+        transaction.browserConsentSecretDigest = sha256Hex(secret.toByteArray(Charsets.US_ASCII))
+        transaction.browserConsentRevision = transaction.revision + 1
+        store.save(transaction, premises = authorizationPremises(transaction))
         return BrowserAuthorization.Consent(challenge, secret, runId)
     }
 
@@ -271,15 +264,15 @@ class PidIssuanceService(
     internal fun finishBrowserConsent(runId: String, challenge: String, browserSecret: String): Transaction {
         requireRun(runId)
         if (!isB64(challenge, 32) || !isB64(browserSecret, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val pending = pendingConsents[challenge] ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (pending.runId != runId || !java.security.MessageDigest.isEqual(
-                browserSecret.toByteArray(Charsets.US_ASCII), pending.browserSecret.toByteArray(Charsets.US_ASCII),
-            )) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        pendingConsents.remove(challenge)
-        val transaction = checkAuthorization(runId, pending.requestUri, pending.clientId, null)
-        if (transaction.issuanceId != pending.issuanceId || transaction.revision != pending.revision) {
-            throw ProtocolFailure(FailureReason.CONFLICT)
-        }
+        requireAdmissionOpen()
+        val digest = sha256Hex(challenge.toByteArray(Charsets.US_ASCII))
+        val transaction = store.findByConsentChallenge(digest) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val secretDigest = sha256Hex(browserSecret.toByteArray(Charsets.US_ASCII))
+        if (transaction.runId != runId || transaction.state != PairState.PROOFING_PENDING ||
+            transaction.browserConsentRevision != transaction.revision || transaction.browserConsentChallengeDigest != digest ||
+            !java.security.MessageDigest.isEqual(secretDigest.toByteArray(Charsets.US_ASCII),
+                transaction.browserConsentSecretDigest.orEmpty().toByteArray(Charsets.US_ASCII))
+        ) throw ProtocolFailure(FailureReason.WRONG_BODY)
         transaction.poaConsentDecisionDigest = sha256Hex(Jcs.encode(JSON.createObjectNode()
             .put("decision", "GRANTED").put("profile_id", CanonicalPidProfile.profileId)
             .put("scope", CanonicalPidProfile.proofOfAgeScope).put("run_id", runId)
@@ -316,15 +309,23 @@ class PidIssuanceService(
     private fun completeAuthorization(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction =
         commitAuthorization(checkAuthorization(runId, requestUri, clientId, consentDecision))
 
-    private fun commitAuthorization(transaction: Transaction): Transaction {
+    private fun authorizationPremises(transaction: Transaction): CommitPremises {
         val requestExpiry = requireArtifactUnexpired(transaction.requestUriExpiresAt)
+        return CommitPremises(clock.instant(), minOf(requestExpiry, teardownAt),
+            PersistenceOutcome.ARTIFACT_EXPIRED, clock = clock)
+    }
+
+    private fun commitAuthorization(transaction: Transaction): Transaction {
+        val premises = authorizationPremises(transaction)
+        transaction.browserConsentChallengeDigest = null
+        transaction.browserConsentSecretDigest = null
+        transaction.browserConsentRevision = null
         transaction.authorizationCode = randomB64(32)
         transaction.authorizationCodeExpiresAt = clock.instant().plusSeconds(OAUTH_ARTIFACT_TTL_SECONDS)
         transaction.authorizationCodeCommitment = authorizationCodeCommitment(transaction, transaction.authorizationCode!!)
         transaction.state = PairState.SOURCE_PENDING
         val response = transaction.deepCopy()
-        store.save(transaction, premises = CommitPremises(clock.instant(), minOf(requestExpiry, teardownAt),
-            PersistenceOutcome.ARTIFACT_EXPIRED, clock = clock))
+        store.save(transaction, premises = premises)
         return response
     }
 
@@ -649,7 +650,7 @@ class PidIssuanceService(
             val body = transaction.poaRotationResponse ?: throw ProtocolFailure(FailureReason.CONFLICT)
             val accessToken = transaction.poaAccessToken ?: throw ProtocolFailure(FailureReason.CONFLICT)
             store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(retryExpiry)))
-            return PoaTokenResult(accessToken, "", accessExpiry, ExactBytes(body.bytes()))
+            return PoaTokenResult(accessToken, "", accessExpiry, ExactBytes(body.bytes()), retryExpiry)
         }
         if (transaction.poaCurrentRefreshTokenSha256 != suppliedDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         if (epochWiaDigest in transaction.poaUsedWiaDigests) {
@@ -694,7 +695,7 @@ class PidIssuanceService(
         transaction.poaGrantBinding = null; transaction.poaGrantResponse = null; transaction.poaGrantJti = null
         transaction.poaCleanupCommandDigest = null; transaction.poaCleanupReceiptDigest = null
         store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(wia.validUntil, absoluteExpiry, expiresAt)))
-        return PoaTokenResult(accessToken, successor, expiresAt, ExactBytes(padded.bytes()))
+        return PoaTokenResult(accessToken, successor, expiresAt, ExactBytes(padded.bytes()), minOf(wia.validUntil, absoluteExpiry, expiresAt))
     }
 
     @Synchronized fun grantPoa(command: PoaGrantCommand): PoaGrantResult {
@@ -756,12 +757,14 @@ class PidIssuanceService(
                 throw ProtocolFailure(FailureReason.PENDING)
             }
             val expires = transaction.poaGrantExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
-            val retryExpiry = minOf(accessExpiry, expires, teardownAt)
+            val retryExpiry = minOf(accessExpiry, expires, teardownAt,
+                transaction.poaEpochWiaExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT),
+                transaction.poaEpochKaExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT))
             if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
             // Cleanup itself may have invalidated these attestations before its receipt was delivered.
             store.save(transaction, premises = commitPremises(listOf(dpop), listOf(retryExpiry)))
-            if (pendingCleanup) return finishPoaCleanup(transaction, requestId, wiaDigest, kaDigest)
-            return PoaGrantResult(ExactBytes(checkNotNull(response).bytes()), false)
+            if (pendingCleanup) return finishPoaCleanup(transaction, requestId, wiaDigest, kaDigest, retryExpiry)
+            return PoaGrantResult(ExactBytes(checkNotNull(response).bytes()), false, retryExpiry)
         }
         val wia = certificateVerifier.verifyWia(wiaCompact, command.runId)
         val reservedRoleKeys = setOf(transaction.poaDpopJkt, transaction.dpopJkt, transaction.wiaJkt, wia.key.thumbprint())
@@ -780,7 +783,7 @@ class PidIssuanceService(
             if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
             val response = transaction.poaGrantResponse ?: throw ProtocolFailure(FailureReason.PENDING)
             store.save(transaction, premises = commitPremises(listOf(dpop), listOf(retryExpiry)))
-            return PoaGrantResult(ExactBytes(response.bytes()), true)
+            return PoaGrantResult(ExactBytes(response.bytes()), true, retryExpiry)
         }
         if (keyThumbprints.any(transaction.poaUsedTargetKeys::contains)) throw ProtocolFailure(FailureReason.WRONG_KEY)
         transaction.poaEpochKaExpiresAt = ka.artifactExpiresAt
@@ -788,7 +791,8 @@ class PidIssuanceService(
         if (!clock.instant().isBefore(predicateValidUntil)) throw ProtocolFailure(FailureReason.EXPIRED)
         val predicateEvidenceDigest = localPredicateEvidenceDigest(transaction, predicateValue)
         return run {
-            val premises = commitPremises(listOf(dpop), listOf(accessExpiry, wia.validUntil, ka.validUntil, predicateValidUntil, teardownAt))
+            val bindingDeadline = minOf(accessExpiry, wia.validUntil, ka.validUntil, predicateValidUntil, teardownAt)
+            val premises = commitPremises(listOf(dpop), listOf(bindingDeadline))
             transaction.poaGrantBinding = binding
             if (predicateValue == PredicateValue.TRUE) {
                 val now = clock.instant(); val reference = randomB64(16); val jti = randomB64(16)
@@ -814,9 +818,10 @@ class PidIssuanceService(
                 transaction.poaUsedTargetKeys.addAll(keyThumbprints)
                 transaction.poaKaDigests.add(kaDigest)
                 transaction.poaMaterialDigests.add(keySetDigest)
-                transaction.poaGrantExpiresAt = now.plusSeconds(300)
+                val grantExpiry = Instant.ofEpochSecond(payload["exp"].asLong())
+                transaction.poaGrantExpiresAt = grantExpiry
                 store.save(transaction, premises = premises)
-                PoaGrantResult(ExactBytes(response.bytes()), true)
+                PoaGrantResult(ExactBytes(response.bytes()), true, minOf(bindingDeadline, grantExpiry))
             } else {
                 transaction.poaPredicateEvidenceBinding = predicateEvidenceBinding(predicateEvidenceDigest,
                     requestId, null, null, "PREDICATE_NOT_SATISFIED")
@@ -827,7 +832,7 @@ class PidIssuanceService(
                 transaction.poaGrantExpiresAt = minOf(clock.instant().plusSeconds(24 * 60 * 60), teardownAt)
                 store.save(transaction, premises = premises)
                 finishPoaCleanup(store.load(transaction.issuanceId) ?: throw ProtocolFailure(FailureReason.CONFLICT),
-                    requestId, wiaDigest, kaDigest)
+                    requestId, wiaDigest, kaDigest, bindingDeadline)
             }
         }
     }
@@ -837,7 +842,9 @@ class PidIssuanceService(
             .put("profile_id", CanonicalPidProfile.profileId).put("run_id", transaction.runId).put("value", value.name),
     ))
 
-    private fun finishPoaCleanup(transaction: Transaction, requestId: String, wiaDigest: String, kaDigest: String): PoaGrantResult {
+    private fun finishPoaCleanup(
+        transaction: Transaction, requestId: String, wiaDigest: String, kaDigest: String, releaseDeadline: Instant,
+    ): PoaGrantResult {
         val commandDigest = transaction.poaCleanupCommandDigest ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val receipt = walletCleanup.commit(WalletCleanupCommand(commandDigest, transaction.runId, transaction.issuanceId, wiaDigest, kaDigest))
         if (!receipt.committed || receipt.commandDigest != commandDigest) throw ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
@@ -849,7 +856,7 @@ class PidIssuanceService(
         transaction.poaRotationResponse = null
         transaction.poaGrantResponse = ExactBytes(response.bytes())
         store.save(transaction, premises = CommitPremises(clock.instant(), transaction.poaGrantExpiresAt))
-        return PoaGrantResult(ExactBytes(response.bytes()), false)
+        return PoaGrantResult(ExactBytes(response.bytes()), false, releaseDeadline)
     }
 
     private fun predicateEvidenceBinding(evidenceDigest: String, requestId: String, reference: String?, jti: String?, outcome: String): String {
@@ -1359,6 +1366,7 @@ class PidIssuanceService(
     fun poaGrantEndpoint(runId: String): String =
         publicEndpoint(CanonicalPidProfile.poaGrantEndpointTemplate, runId)
     internal fun poaResponseReleaseOpen(): Boolean = !admissionCutoff.isClosed()
+    internal fun poaBindingStillValid(deadline: Instant): Boolean = clock.instant() < deadline
 
     fun poaReleaseDelay(): java.time.Duration = poaReleaseDelay
     fun runId(): String = activeRunId

@@ -83,6 +83,11 @@ public enum MdocIssuerSignedVerifier {
             try requireContract(Set(namespaces.keys) == [pidDocType] && Set(digests.keys) == [pidDocType],
                                 "PID requires its canonical namespace")
         }
+        if isAge {
+            try requireContract(Set(namespaces.keys) == [ageDocType] && Set(digests.keys) == [ageDocType]
+                && Set(try required(digests[ageDocType]).keys) == [0],
+                "Proof of age requires exactly one digest in its canonical namespace")
+        }
         var elements: [String: Set<String>] = [:]
         for (namespace, encodedItems) in namespaces {
             let expected = try required(digests[namespace])
@@ -110,7 +115,12 @@ public enum MdocIssuerSignedVerifier {
                 let digest = try required(expected[digestID])
                 try requireContract(try WalletCrypto.sha256(tagged) == digest, "IssuerSignedItem digest mismatch")
                 let name = try MdocCBORCursor.onlyText(try required(item["elementIdentifier"]))
-                try requireContract(!isAge || name != "age_over_18" || digestID == 0, "Invalid age digestID")
+                if isAge {
+                    try requireContract(name == "age_over_18", "Unexpected proof-of-age claim")
+                    var valueCursor = MdocCBORCursor(try required(item["elementValue"]))
+                    _ = try valueCursor.readBool()
+                    try valueCursor.requireEnd()
+                }
                 let unique = names.insert(name).inserted
                 if isPID {
                     try requireContract(unique && (try validPIDClaim(name, encoded: required(item["elementValue"]))), "Invalid PID element")
@@ -119,6 +129,7 @@ public enum MdocIssuerSignedVerifier {
             if isPID {
                 try requireContract(pidClaims.isSubset(of: names) && Set(expected.keys) == seen, "PID lacks a mandatory element")
             }
+            if isAge { try requireContract(seen == [0], "Proof of age requires one disclosed item") }
             elements[namespace] = names
         }
 
@@ -187,6 +198,7 @@ public enum MdocIssuerSignedVerifier {
         var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
         let unprotectedMap = try unprotectedCursor.readIntMap()
         let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(unprotectedMap[33] ?? protectedMap[33]))
+        try requireContract(chain.count == 1, "IssuerAuth x5chain must contain one document signer")
         let signerSPKI = try documentSignerSPKI(chain, roots: roots, now: now)
         let signer = try WalletECDSA.publicKey(fromSPKI: signerSPKI)
         let sigStructure = CborEncoding.array(

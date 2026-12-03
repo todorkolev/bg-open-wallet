@@ -153,6 +153,25 @@ class LiveWalletHttpGatewayTest {
     }
 
     @Test
+    fun fullMembershipFactoryListsTheConfiguredIssuerAndLeavesParentUnconfigured() = runBlocking {
+        Services().use { runtime ->
+            val application = android.app.Application()
+            val keys = bg.openwallet.wallet.net.AndroidKeystoreCredentialKeys(application, PlatformSigningPrompt(application))
+            val transport = SyntheticTransport(true)
+            val settings = runtime.settings().copy(membershipAuthorizationServer = "https://auth.membership.bg-open-wallet.test")
+            val authorization = bg.openwallet.wallet.net.LiveCredentialWiring.authorization(keys, settings, transport)
+            val storage = EncryptedWalletStorage({ null }, {}, AesGcmWalletCipher(SecretKeySpec(ByteArray(32), "AES")))
+            val configured = bg.openwallet.wallet.net.LiveCredentialWiring.fullMembership(application, keys, settings, transport,
+                authorization, { emptyList() }, storageFor = { storage })
+            assertNotNull(configured)
+            assertEquals(listOf(runtime.issuer), runtime.gateway(configured, settings).issuerCatalogue())
+            val disabled = bg.openwallet.wallet.net.LiveCredentialWiring.fullMembership(application, keys,
+                settings.copy(membershipAuthorizationServer = ""), transport, authorization, { emptyList() }, storageFor = { storage })
+            assertNull(disabled)
+        }
+    }
+
+    @Test
     fun pickerAdmitsBeforeReadingAndRejectsTamperingExpiryAndRollback() = runBlocking {
         Services().use { runtime ->
             val gateway = runtime.gateway()

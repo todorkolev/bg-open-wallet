@@ -552,7 +552,15 @@ class WalletProviderService(
                         statusExpiry.isAfter(it.maximumCredentialValidUntil)
                 } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         } else null
-        if (proofs == null && hardwareAttestation == null && requested.any(unit::hasMobileTargetKey)) {
+        val pidNonce = if (registered != null) {
+            registered.issuanceKind != IssuanceKind.PROOF_OF_AGE
+        } else {
+            config.expectedIssuers.filterKeys { it != IssuanceKind.PROOF_OF_AGE }.values.any { origin ->
+                canonicalHttpsOrigin(origin, allowTrailingSlash = false, label = "PID issuer") == signed?.issuer
+            }
+        }
+        val replacement = requested.any(unit::hasMobileTargetKey)
+        if (replacement && (proofs == null || requested.size != 1 || !pidNonce)) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
         val newKeys = requested.filter { key -> unit.deviceKeys.values.none { it.publicKey == key } }
@@ -566,23 +574,30 @@ class WalletProviderService(
             if (proofs.size != requested.size) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             requested.zip(proofs).forEach { (key, proof) -> verifyMobileKeyProof(proof, key, unit, nonceValue, now) }
         }
-        val evaluated = if (hardwareAttestation != null) {
+        val enrolledAssurance = if (replacement) repository.mobileTargetAssurance(unit, requested.single())
+            ?: throw WalletProviderException("WUA_KEY_BINDING_MISMATCH") else null
+        val assurance = if (hardwareAttestation != null) {
             val evidence = verifyHttpHardwareAttestation(unit, unit.sessionHandle, nonceValue, requested, hardwareAttestation, now)
-            evaluateBoundEvidence(unit, unit.sessionHandle, nonceValue, requested, evidence, now)
+            resolveKeyAssurance(evaluateBoundEvidence(unit, unit.sessionHandle, nonceValue, requested, evidence, now))
+        } else if (enrolledAssurance != null) {
+            // A fresh issuer nonce and PoP rebind the same enrolled key; its hardware assurance is immutable.
+            enrolledAssurance
         } else if (proofs != null) {
-            // Possession establishes control of the key, without a platform storage or biometric claim.
-            EvaluatedKeyAssurance(KeyAssuranceLevel.BASIC, KeyAssuranceLevel.BASIC, wscdCertified = false)
+            resolveKeyAssurance(EvaluatedKeyAssurance(KeyAssuranceLevel.BASIC, KeyAssuranceLevel.BASIC, wscdCertified = false))
         } else {
             if (newKeys.isNotEmpty()) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-            config.evaluatedAssurance
+            resolveKeyAssurance(config.evaluatedAssurance)
         }
-        val assurance = resolveKeyAssurance(evaluated)
+        if (enrolledAssurance != null && enrolledAssurance != assurance) {
+            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
         val expiresAt = now.plusSeconds(KEY_ATTESTATION_TTL_SECONDS).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         val enrolledKeys = newKeys.map { mobileDeviceKey(MOBILE_TARGET_PREFIX, it).copy(expiresAt = expiresAt) }
             .associateBy(DeviceKey::handle)
         val targetKeys = requested.mapIndexed { index, key -> DeviceKey("target-$index", key) }
         return repository.commitMobileAttestation(
             unit, registered, clock.instant(), signed, enrolledKeys, holderKeys = requested,
+            holderAssurance = assurance.takeIf { pidNonce }, replaceHolderKey = replacement,
         ) { reservations ->
             val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
             val nonceBinding = if (signed == null) nonceValue else {
@@ -718,11 +733,7 @@ class WalletProviderService(
 
     internal fun walletAttestationReleaseOpen(result: IssuanceResult): Boolean {
         val now = clock.instant()
-        if (!now.isBefore(config.plannedTeardown)) {
-            purgeAttestationRecoveryAtTeardown()
-            return false
-        }
-        return result.attestationsValidAt(now)
+        return now.isBefore(config.plannedTeardown) && result.attestationsValidAt(now)
     }
 
     private fun IssuanceResult.attestationsValidAt(now: Instant): Boolean =
@@ -734,10 +745,7 @@ class WalletProviderService(
     }
 
     private fun authenticateUnitForIssuance(command: IssueCommand, now: Instant): UnitRecord {
-        if (!issuanceOpen()) {
-            purgeAttestationRecoveryAtTeardown()
-            throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-        }
+        requireIssuanceOpen(command.earliestResponseReleaseAt)
         requireId(command.processId, "WUA_BINDING_FAILED")
         if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
         val proof = command.walletAttestationEndpoint?.let { endpoint ->
@@ -1129,7 +1137,7 @@ class WalletProviderService(
                 throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
             }
             requireIssuanceOpen(command.earliestResponseReleaseAt)
-            return materializePaddedResponse(command, requestDigest, stored.result)
+            return requireExactPaddedResponse(command, stored.result)
         }
         val nonce = repository.findNonceByValue(command.issuer, command.nonce)
             ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
@@ -1186,7 +1194,7 @@ class WalletProviderService(
                 )
                 val response = command.walletAttestationEndpoint?.let { WalletAttestationResponse(command.processId, wia, ka) }
                 IssuanceCommit(process, IssuanceResult(command.processId, wia, ka, response))
-            }.let { materializePaddedResponse(command, requestDigest, it) }
+            }.let { requireExactPaddedResponse(command, it) }
         } catch (failure: Throwable) {
             if (replayReservation != null) {
                 consumedReplayKeys.forEach(replayReservation.guard::release)
@@ -1195,18 +1203,12 @@ class WalletProviderService(
         }
     }
 
-    private fun materializePaddedResponse(command: IssueCommand, requestDigest: String, result: IssuanceResult): IssuanceResult {
-        if (command.walletAttestationEndpoint == null || result.paddedResponse != null) return result
-        // V16 stored the JWTs without the wire envelope. Keep CSPRNG padding and release the CAS winner.
-        val persisted = repository.backfillPaddedResponse(
-            command.processId, command.kind, requestDigest, WalletAttestationResponse(command.processId, result.wia, result.ka),
-        ) {
-            requireIssuanceOpen(command.earliestResponseReleaseAt)
-            if (!result.attestationsValidAt(clock.instant())) {
-                throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-            }
+    private fun requireExactPaddedResponse(command: IssueCommand, result: IssuanceResult): IssuanceResult {
+        // V16 never persisted the wire padding. After an upgrade, unavailable exact bytes fail closed.
+        if (command.walletAttestationEndpoint != null && result.paddedResponse == null) {
+            throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         }
-        return result.copy(paddedResponse = persisted)
+        return result
     }
 
     private fun requireFreshTargetKeyEvidence(issuedAt: Instant, nonce: IssuerNonce) {

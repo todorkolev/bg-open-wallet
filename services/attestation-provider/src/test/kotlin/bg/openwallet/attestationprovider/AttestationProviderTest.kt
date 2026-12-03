@@ -430,6 +430,7 @@ private class Fixture(
     statusEvidenceSigner: KeyPair? = null,
     private val retirementSweepInterval: Duration? = null,
     plannedTeardown: Instant = initial.plus(teardownDays, ChronoUnit.DAYS),
+    private val onBatchFlushed: (() -> Unit)? = null,
 ) : AutoCloseable {
     val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
@@ -475,7 +476,8 @@ private class Fixture(
         walletTerminalKey.public, mdoc.material, statePath,
         statusCounterpart ?: if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)),
-        upstreamStatusResolver = upstreamStatusResolver), tls.material, retirementSweepInterval = retirementSweepInterval)
+        upstreamStatusResolver = upstreamStatusResolver), tls.material, retirementSweepInterval = retirementSweepInterval,
+        onBatchFlushed = onBatchFlushed)
     fun restart() { application.close(); application = newApplication() }
     fun spawnPeer(): AttestationApplication = newApplication()
     fun invalidRunStartup(candidate: String): Throwable? = runCatching {
@@ -1145,6 +1147,9 @@ private fun testDeliveredAndUnclaimedSweep() {
         legacyBatch.remove("delivered_at")
         legacyBatch.remove("delivered_at_exact_epoch_second")
         legacyBatch.remove("delivered_at_exact_nanos")
+        legacyBatch.remove("delivery_initiated_at")
+        legacyBatch.remove("delivery_initiated_at_exact_epoch_second")
+        legacyBatch.remove("delivery_initiated_at_exact_nanos")
         Files.write(fixture.statePath, Jcs.encode(legacy))
         fixture.restart()
         check(fixture.service.retireDueGenerations() == 0)
@@ -1165,7 +1170,66 @@ private fun testAttestationTeardownDuringCover() {
         }
         fixture.clock.advance(Duration.ofSeconds(3))
         check(exchange.get(7, TimeUnit.SECONDS).isFailure)
-        check(fixture.service.state().single().deliveredAt == null)
+        val raw = JSON.readTree(Files.readAllBytes(fixture.statePath))["batches"].single()
+        check(raw["response"].asString().isEmpty() && raw["credentials"].size() == 0)
+        fixture.restart()
+        check(fixture.service.retireDueGenerations() == 0)
+        val erased = fixture.service.state().single()
+        check(erased.deliveredAt == null && erased.deliveryInitiatedAt == null)
+        check(erased.credentials.isEmpty() && erased.response.bytes().isEmpty())
+    }
+
+    Fixture("sweep-at-teardown", initial = initial, plannedTeardown = initial.plusSeconds(3)).use { fixture ->
+        fixture.service.credential(fixture.command(fixture.prepare()))
+        check(fixture.service.state().single().credentials.size == 30)
+        fixture.clock.advance(Duration.ofSeconds(3))
+        check(fixture.service.retireDueGenerations() == 0)
+        val raw = JSON.readTree(Files.readAllBytes(fixture.statePath))["batches"].single()
+        check(raw["response"].asString().isEmpty() && raw["credentials"].size() == 0)
+    }
+}
+
+private fun testDispatchSurvivesFailureAfterFlush() {
+    val flushed = java.util.concurrent.CountDownLatch(1)
+    Fixture("crash-after-final-data", onBatchFlushed = {
+        flushed.countDown()
+        throw java.io.IOException("simulated crash before delivery confirmation")
+    }).use { fixture ->
+        val response = fixture.issue(fixture.prepare())
+        check(response.status == 200 && response.body.size == CanonicalAttestationProfile.credentialResponseBytes)
+        val inner = JSON.readTree(BgowPad.decode(ExactBytes(response.body), CanonicalAttestationProfile.credentialResponseBytes))
+        check(inner["credentials"].size() == 30 && flushed.await(2, TimeUnit.SECONDS))
+        val persisted = JSON.readTree(Files.readAllBytes(fixture.statePath))["batches"].single()
+        check(persisted["delivery_initiated_at"].isIntegralNumber && !persisted.has("delivered_at"))
+        fixture.restart()
+        val dispatched = fixture.service.state().single()
+        check(dispatched.deliveryInitiatedAt != null && dispatched.deliveredAt == null && dispatched.credentials.size == 30)
+        fixture.clock.advance(Duration.between(fixture.clock.instant(), dispatched.recoveryDeadline()))
+        check(fixture.service.retireDueGenerations() == 0 && fixture.status.retired.isEmpty())
+        val row = fixture.service.state().single()
+        check(row.phase == BatchPhase.COMMITTED && row.retiredAt == null && row.association.references.size == 30)
+        val raw = JSON.readTree(Files.readAllBytes(fixture.statePath))["batches"].single()
+        check(raw["response"].asString().isEmpty() && raw["credentials"].size() == 0)
+    }
+}
+
+private fun testRecoveryDeadlineDuringCover() {
+    Fixture("recovery-deadline-during-cover").use { fixture ->
+        val request = fixture.prepare()
+        fixture.service.credential(fixture.command(request))
+        val row = fixture.service.state().single()
+        val slot = checkNotNull(row.committedAt).truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
+        fixture.clock.advance(Duration.between(fixture.clock.instant(), slot))
+        check(fixture.clock.instant() < row.recoveryDeadline())
+        val exchange = CompletableFuture.supplyAsync { runCatching { fixture.issue(request, freshDpop = true) } }
+        val timeout = System.nanoTime() + Duration.ofSeconds(4).toNanos()
+        while (!fixture.service.state().single().replayed) {
+            check(System.nanoTime() < timeout) { "Recovery did not reach the cover delay" }
+            Thread.sleep(5)
+        }
+        fixture.clock.advance(Duration.between(fixture.clock.instant(), row.recoveryDeadline()))
+        check(exchange.get(7, TimeUnit.SECONDS).isFailure)
+        check(fixture.service.state().single().deliveryInitiatedAt == null)
     }
 }
 
@@ -1508,6 +1572,8 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "all-30-retirement" to ::testAll30Retirement,
     "round19-delivery-aware-sweep" to ::testDeliveredAndUnclaimedSweep,
     "round19-teardown-during-cover" to ::testAttestationTeardownDuringCover,
+    "round20-dispatch-survives-crash" to ::testDispatchSurvivesFailureAfterFlush,
+    "round20-recovery-cover-deadline" to ::testRecoveryDeadlineDuringCover,
     "generic-route-absence" to ::testGenericRouteAbsence,
     "grant-access-token-and-dpop" to ::testGrantAccessTokenAndDpop,
     "accepted-uri-bindings" to ::testAcceptedUriBindings,
@@ -2701,10 +2767,12 @@ private fun testExpiredInFlightBatchDoesNotBlockFamily() {
             "gen 3 must commit cleanly with prior=1, got phase=${gen3.phase} prior=${gen3.priorGenerationId}"
         }
 
-        // 4. Simulate a crash in ASSOCIATED phase (gen 4 externally committed in status-service, crashed before local commit).
+        // Prepare the externally committed state without dispatching a response to the wallet.
         val req4 = fixture.prepare(dpopKey = familyKey)
-        check(fixture.issue(req4).status == 200)
-        // Downgrade gen 4 back to ASSOCIATED in state.jcs to simulate crash right after status commit & store.associate!
+        fixture.service.credential(fixture.command(req4))
+        val undispatched = fixture.service.state().single { it.generationId == 4L }
+        check(undispatched.deliveryInitiatedAt == null && undispatched.deliveredAt == null)
+        // Recreate a crash just after association, before the local commit.
         val assocRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
         val batches = assocRoot["batches"] as ArrayNode
         val gen4Node = (0 until batches.size()).map { batches[it] as ObjectNode }.single { it["generation_id"].longValue() == 4L }

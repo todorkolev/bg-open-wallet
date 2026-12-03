@@ -26,14 +26,21 @@ internal class VerifierTrustConfiguration(
     private val clock: () -> Instant = Instant::now,
     private val packagedTrustList: () -> String? = { null },
     private val packagedStatusBundle: () -> String? = { null },
-    val poaTrust: PoaVerifierTrust? = null,
+    poaTrust: PoaVerifierTrust? = null,
+    private val operatorAnchors: List<X509Certificate> = emptyList(),
 ) {
     private val trustList = FileTextStore(File(directory, "iaca-trust-list.jws"))
     private val trustSequence = FileTextStore(File(directory, "iaca-trust-list.sequence"))
     private var cached: LoadedIacaTrustList? = null
-    private val statusBundle = FileTextStore(File(directory, "status-lists.jws"), VerifierStatusListBundle.MAX_BYTES)
-    private var cachedStatusBundle: VerifierStatusListBundle? = null
+    private val packagedPoaTrust = poaTrust
+    private val statusBundle = FileTextStore(File(directory, "status-lists.jws"), MAX_STATUS_IMPORT_BYTES)
+    private var cachedStatus: StatusEpoch? = null
     private var statusBundleLoaded = false
+
+    private class StatusEpoch(val bundle: VerifierStatusListBundle, val refresh: String?)
+
+    val poaTrust: PoaVerifierTrust?
+        @Synchronized get() = runCatching { resolveTrust(currentStatus()?.refresh)?.trust ?: packagedPoaTrust }.getOrNull()
 
     @Synchronized
     fun importTrustList(jws: String): LoadedIacaTrustList {
@@ -58,25 +65,60 @@ internal class VerifierTrustConfiguration(
 
     @Synchronized
     fun importStatusBundle(text: String) {
-        val bundle = VerifierStatusListBundle.parse(text)
-        val trust = requireNotNull(poaTrust) { "Proof-of-age status trust is unconfigured" }
-        require(iacaRoots().none { iaca -> trust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } })
-        bundle.authenticate(trust, clock())
-        statusBundle.save(text)
-        cachedStatusBundle = bundle
+        val previous = currentStatus()
+        val candidate = parseStatus(text)
+        val refresh = candidate.refresh ?: previous?.refresh
+        val updated = resolveTrust(refresh)
+        val trust = requireNotNull(updated?.trust ?: packagedPoaTrust) { "Proof-of-age status trust is unconfigured" }
+        val roots = iacaRoots()
+        require(roots.none { iaca -> trust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } })
+        if (candidate.refresh != null) {
+            val current = resolveTrust(previous?.refresh)
+            val baseline = requireNotNull(current?.trust ?: packagedPoaTrust)
+            require(trust.runId == baseline.runId && trust.statusIssuer == baseline.statusIssuer)
+            if (current != null) {
+                val sequence = checkNotNull(updated).sequence
+                require(sequence > current.sequence || (sequence == current.sequence && refresh == previous?.refresh)) {
+                    "Proof-of-age trust refresh rollback or fork"
+                }
+            }
+            val oldCrl = baseline.crlHead(roots)
+            val newCrl = trust.crlHead(roots, clock())
+            require(oldCrl.issuerSpki == newCrl.issuerSpki && oldCrl.point == newCrl.point)
+            require(newCrl.number > oldCrl.number || newCrl == oldCrl) { "Document signer CRL rollback or fork" }
+        }
+        candidate.bundle.authenticate(trust, clock())
+        previous?.bundle?.let(candidate.bundle::requireSuccessor)
+        val statusText = if (candidate.refresh == null) text.trim() else text.trim().substringAfter('\n')
+        val next = if (refresh == null) statusText else "$TRUST_REFRESH_PREFIX$refresh\n$statusText"
+        require(next.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES)
+        statusBundle.save(next)
+        cachedStatus = StatusEpoch(candidate.bundle, refresh)
         statusBundleLoaded = true
     }
 
     @Synchronized
-    fun currentStatusBundle(): VerifierStatusListBundle? {
+    fun currentStatusBundle(): VerifierStatusListBundle? = runCatching { currentStatus()?.bundle }.getOrNull()
+
+    private fun currentStatus(): StatusEpoch? {
         if (!statusBundleLoaded) {
-            cachedStatusBundle = runCatching {
-                (statusBundle.load() ?: packagedStatusBundle())?.let(VerifierStatusListBundle::parse)
-            }.getOrNull()
+            cachedStatus = (statusBundle.load() ?: packagedStatusBundle())?.let(::parseStatus)
             statusBundleLoaded = true
         }
-        return cachedStatusBundle
+        return cachedStatus
     }
+
+    private fun parseStatus(text: String): StatusEpoch {
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES)
+        val input = text.trim()
+        if (!input.startsWith(TRUST_REFRESH_PREFIX)) return StatusEpoch(VerifierStatusListBundle.parse(input), null)
+        val refresh = input.substringBefore('\n').removePrefix(TRUST_REFRESH_PREFIX)
+        require(refresh.isNotBlank() && refresh.length <= MAX_TRUST_REFRESH_BYTES && '\n' in input)
+        return StatusEpoch(VerifierStatusListBundle.parse(input.substringAfter('\n')), refresh)
+    }
+
+    private fun resolveTrust(refresh: String?): PoaVerifierTrust.Companion.SignedRefresh? =
+        refresh?.let { PoaVerifierTrust.importRefresh(it, operatorAnchors, clock()) }
 
     fun readerSigner(): ReaderRequestSigner? = reader.signer()
 
@@ -84,16 +126,21 @@ internal class VerifierTrustConfiguration(
 
     companion object {
         const val MAX_TRUST_LIST_BYTES = 1024 * 1024
+        private const val MAX_TRUST_REFRESH_BYTES = 2 * 1024 * 1024
+        const val MAX_STATUS_IMPORT_BYTES = VerifierStatusListBundle.MAX_BYTES + MAX_TRUST_REFRESH_BYTES
+        private const val TRUST_REFRESH_PREFIX = "poa-trust-refresh "
 
         fun create(context: Context): VerifierTrustConfiguration {
             val directory = File(context.noBackupFilesDir, "verifier-trust").apply { mkdirs() }
+            val operatorAnchors = VerifierTrustListLoader.configuredOperatorAnchors()
             return VerifierTrustConfiguration(
                 directory = directory,
                 reader = VerifierReaderProvisioning(
                     AndroidReaderProvisioningKeyStore(),
                     FileTextStore(File(directory, "reader-chain.pem")),
                 ),
-                loader = VerifierTrustListLoader(VerifierTrustListLoader.configuredOperatorAnchors()),
+                loader = VerifierTrustListLoader(operatorAnchors),
+                operatorAnchors = operatorAnchors,
                 packagedTrustList = { packagedText("verifier-iaca-trust-list.jws", MAX_TRUST_LIST_BYTES) },
                 packagedStatusBundle = { packagedText("status-lists.jws", VerifierStatusListBundle.MAX_BYTES) },
                 poaTrust = runCatching {

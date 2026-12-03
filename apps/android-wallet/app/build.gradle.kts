@@ -92,6 +92,23 @@ val pidActivationReceiptSpki = issuerMaterial("bgowPidActivationReceiptSpki", "B
 val pidSigningHistory = issuerMaterial("bgowPidSigningHistory", "BGOW_PID_SIGNING_HISTORY_BASE64")
 val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
 
+val liveMembershipAuthorizationServer = providers.gradleProperty("bgowFullMembershipAuthorizationServer")
+    .orElse(providers.environmentVariable("BGOW_FULL_MEMBERSHIP_AUTHORIZATION_SERVER")).orElse("").map { value ->
+        require(value.isEmpty() || value.matches(Regex("https://[a-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9_-]+)*"))) {
+            "The FULL membership authorization server must be an HTTPS issuer URI."
+        }
+        value
+    }
+
+fun replacementReference(property: String, environment: String) =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orElse("").map { value ->
+        require(value.isEmpty() || value.matches(Regex("[A-Za-z0-9_-]{22}")))
+        value
+    }
+
+val replacementPredecessor = replacementReference("bgowPidReplacementPredecessor", "BGOW_PID_REPLACEMENT_PREDECESSOR")
+val replacementStatusCommit = replacementReference("bgowPidReplacementStatusCommit", "BGOW_PID_REPLACEMENT_STATUS_COMMIT")
+
 android {
     namespace = "bg.openwallet.wallet"
     compileSdk = 37
@@ -102,6 +119,10 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "LIVE_MEMBERSHIP_AUTHORIZATION_SERVER", "\"${liveMembershipAuthorizationServer.get()}\"")
+        require(replacementPredecessor.get().isEmpty() == replacementStatusCommit.get().isEmpty())
+        buildConfigField("String", "PID_REPLACEMENT_PREDECESSOR", "\"${replacementPredecessor.get()}\"")
+        buildConfigField("String", "PID_REPLACEMENT_STATUS_COMMIT", "\"${replacementStatusCommit.get()}\"")
         buildConfigField("String", "PID_ACTIVATION_RECEIPT_SPKI", "\"${pidActivationReceiptSpki.get()}\"")
         buildConfigField("String", "PID_SIGNING_HISTORY", "\"${pidSigningHistory.get()}\"")
         buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")

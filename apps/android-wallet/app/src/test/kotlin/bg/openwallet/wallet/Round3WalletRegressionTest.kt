@@ -143,7 +143,9 @@ class Round3WalletRegressionTest {
     fun bothFlavoursInjectTheProductionCredentialAuthorizer() {
         for (flavour in listOf("production", "synthetic")) {
             val factory = flavourSource(flavour, "kotlin/bg/openwallet/wallet/WalletGatewayFactory.kt")
-            assertTrue("$flavour builds the production authorizer", factory.contains("credentialAuthorization = LiveCredentialWiring.authorization("))
+            assertTrue("$flavour builds the production authorizer", factory.contains("val authorization = LiveCredentialWiring.authorization("))
+            assertTrue("$flavour installs the production authorizer", factory.contains("credentialAuthorization = authorization"))
+            assertTrue("$flavour passes the FULL membership authorizer", factory.contains("membershipAuthorization = membership"))
             assertFalse("$flavour never injects a null authorizer", factory.contains("credentialAuthorization = null"))
         }
         val wiring = source("kotlin/bg/openwallet/wallet/net/LiveWalletCredentialAuthorization.kt")

@@ -1,5 +1,8 @@
 package bg.openwallet.trustpublication
 
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.nio.channels.FileChannel
@@ -64,7 +67,7 @@ object ProductionTrustRuntime {
             .verify(projection.objects.last().bytes()).first
         val finalDecision = finalPayload["payload"]?.get("final_teardown_publication") as? ObjectNode
             ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        val expectedTime = finalDecision["final_trusted_time_anchor_digest"] ?: finalDecision["trusted_time_anchor_digest"]
+        val expectedTime = finalDecision["final_trusted_time_anchor_digest"]
         if (timePayload.instant("issued_at") != context.teardown || finalDecision.instant("teardown_at") != context.teardown ||
             expectedTime?.asString() != sha256Hex(lastTime.bytes())) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         return TrustRuntimeInputs(bootstrap, initialSigner, successor, timeSigner, decision, projectionStore, timeStore, clock)
@@ -86,15 +89,22 @@ object ProductionTrustRuntime {
 
     private fun archive(path: String, contract: ArtifactContract, context: RunContext): Pair<ChainPersistence, PersistedChain> {
         val expected = ProjectionNamespace(contract.artifactId, context.profileId, context.runId)
-        val state = decodeChain(readExact(Path.of(path), MAX_ARCHIVE_BYTES), expected)
+        val file = Path.of(path)
+        require(file.isAbsolute)
+        val state = readArchive(file, expected) ?: invalidArchive()
         if (!state.finalized || state.objects.isEmpty()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         val snapshot = object : ChainPersistence {
             override fun load(namespace: ProjectionNamespace): PersistedChain {
                 require(namespace == expected)
                 return state
             }
+            override fun pending(namespace: ProjectionNamespace): PendingChainLink? = null
+            override fun prepare(namespace: ProjectionNamespace, link: PendingChainLink): Boolean =
+                throw TrustRefusal(RefusalCode.FINALIZED)
+            override fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink) =
+                throw TrustRefusal(RefusalCode.FINALIZED)
             override fun compareAndSwap(namespace: ProjectionNamespace, expectedPriorDigest: String?,
-                expected: PersistedChain?, next: PersistedChain): Boolean = throw TrustRefusal(RefusalCode.FINALIZED)
+                expected: PersistedChain?, next: PersistedChain, beforeCommit: () -> Unit): Boolean = throw TrustRefusal(RefusalCode.FINALIZED)
         }
         return snapshot to state
     }
@@ -107,77 +117,105 @@ object ProductionTrustRuntime {
     }
 }
 
-class FileChainPersistence(path: Path) : ChainPersistence {
-    private val file = LockedChainFile(path)
-
-    override fun load(namespace: ProjectionNamespace): PersistedChain? = file.read()?.let { decodeChain(it, namespace) }
-
-    override fun compareAndSwap(namespace: ProjectionNamespace, expectedPriorDigest: String?, expected: PersistedChain?,
-        next: PersistedChain): Boolean = file.update { raw ->
-        val current = raw?.let { decodeChain(it, namespace) }
-        val digest = current?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
-        if (current != expected || digest != expectedPriorDigest) null else encode(namespace, next)
-    }
-
-    private fun encode(namespace: ProjectionNamespace, state: PersistedChain): ByteArray = Jcs.encode(JSON.createObjectNode()
-        .set("namespace", JSON.createObjectNode().put("artifact_id", namespace.artifactId)
-            .put("profile_id", namespace.profileId).put("run_id", namespace.runId))
-        .put("finalized", state.finalized)
-        .set("objects", JSON.createArrayNode().also { array ->
-            state.objects.forEach { array.add(Base64.getEncoder().encodeToString(it.bytes())) }
-        }))
-}
-
-private const val MAX_ARCHIVE_BYTES = 67_108_864
-
-private fun decodeChain(raw: ByteArray, expected: ProjectionNamespace): PersistedChain {
-    if (!raw.contentEquals(Jcs.encodeRaw(raw))) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-    val root = parseExactObject(raw, setOf("namespace", "finalized", "objects"))
-    val namespace = root["namespace"] as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-    if (namespace.propertyNames().toSet() != setOf("artifact_id", "profile_id", "run_id") ||
-        namespace.text("artifact_id") != expected.artifactId || namespace.text("profile_id") != expected.profileId ||
-        namespace.text("run_id") != expected.runId) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-    val objects = root["objects"] as? ArrayNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-    return PersistedChain((0 until objects.size()).map { index ->
-        val node = objects[index]
-        val encoded = node.takeIf { it.isString }?.asString() ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        val decoded = try { Base64.getDecoder().decode(encoded) } catch (failure: Exception) {
-            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
-        }
-        if (Base64.getEncoder().encodeToString(decoded) != encoded) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        ExactBytes(decoded)
-    }, root["finalized"]?.takeIf { it.isBoolean }?.asBoolean() ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
-}
-
-private class LockedChainFile(private val path: Path) {
+class FileChainPersistence(private val path: Path) : ChainPersistence {
     private val lockPath = path.resolveSibling("${path.fileName}.lock")
+    private val pendingPath = path.resolveSibling("${path.fileName}.pending")
+
     init {
-        require(path.isAbsolute && path != lockPath)
+        require(path.isAbsolute)
         Files.createDirectories(requireNotNull(path.parent))
-        require(!Files.isSymbolicLink(path) && !Files.isSymbolicLink(lockPath))
+        require(listOf(path, lockPath, pendingPath).none(Files::isSymbolicLink))
     }
-    fun read(): ByteArray? = locked { readUnlocked() }
-    fun update(replacement: (ByteArray?) -> ByteArray?): Boolean = locked {
-        val current = readUnlocked()
-        val next = replacement(current) ?: return@locked false
-        require(next.size <= 67_108_864 && next.contentEquals(Jcs.encodeRaw(next)))
-        val staging = path.resolveSibling(".${path.fileName}.staging")
-        require(!Files.isSymbolicLink(staging))
-        Files.write(staging, next, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
-        FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
-        Files.move(staging, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        FileChannel.open(requireNotNull(path.parent), StandardOpenOption.READ).use { it.force(true) }
+
+    override fun load(namespace: ProjectionNamespace): PersistedChain? = locked { readArchive(path, namespace) }
+
+    override fun pending(namespace: ProjectionNamespace): PendingChainLink? = locked { readPending(namespace) }
+
+    override fun prepare(namespace: ProjectionNamespace, link: PendingChainLink): Boolean = locked {
+        val existing = readPending(namespace)
+        if (existing != null) return@locked existing == link
+        var head: ExactBytes? = null
+        val finalized = scanArchive(path, namespace) { head = it }
+        val digest = head?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
+        if (finalized == true || digest != link.previousDigest) return@locked false
+        val bytes = link.signingInput.bytes()
+        require(bytes.size in 1..ARCHIVE_OBJECT_MAX_BYTES - 87)
+        atomicReplace(pendingPath) {
+            it.write(Jcs.encode(JSON.createObjectNode()
+                .set("namespace", archiveNamespace(namespace))
+                .put("previous_digest", link.previousDigest)
+                .put("signing_input", Base64.getEncoder().encodeToString(bytes))))
+        }
         true
     }
-    private fun readUnlocked(): ByteArray? {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) <= 67_108_864L)
-        return Files.readAllBytes(path)
+
+    override fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink) = locked {
+        if (readPending(namespace) == link) {
+            Files.delete(pendingPath)
+            syncDirectory(path.parent)
+        }
     }
+
+    override fun compareAndSwap(namespace: ProjectionNamespace, expectedPriorDigest: String?, expected: PersistedChain?,
+        next: PersistedChain, beforeCommit: () -> Unit): Boolean = locked {
+        var index = 0
+        var matched = true
+        var head: ExactBytes? = null
+        val finalized = scanArchive(path, namespace) { entry ->
+            if (entry != expected?.objects?.getOrNull(index)) matched = false
+            index++
+            head = entry
+        }
+        if (!matched || index != (expected?.objects?.size ?: 0) || finalized != expected?.finalized ||
+            head?.bytes()?.let(::sha256Hex) != expectedPriorDigest) return@locked false
+
+        // Write the canonical archive a record at a time. Atomic replacement keeps the old archive
+        // readable throughout the write, including readers that do not participate in the writer lock.
+        atomicReplace(path, beforeCommit) { stream ->
+            stream.write(archivePrefix(namespace, next.finalized))
+            next.objects.forEachIndexed { index, objectBytes ->
+                if (index != 0) stream.write(','.code)
+                stream.write('"'.code)
+                val bytes = objectBytes.bytes()
+                require(bytes.size in 1..ARCHIVE_OBJECT_MAX_BYTES)
+                stream.write(Base64.getEncoder().encode(bytes))
+                stream.write('"'.code)
+            }
+            stream.write(archiveEnd)
+        }
+        true
+    }
+
+    private fun readPending(namespace: ProjectionNamespace): PendingChainLink? {
+        if (!Files.exists(pendingPath, LinkOption.NOFOLLOW_LINKS)) return null
+        require(Files.isRegularFile(pendingPath, LinkOption.NOFOLLOW_LINKS))
+        val limit = ARCHIVE_OBJECT_MAX_BYTES * 2
+        val raw = Files.newInputStream(pendingPath, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
+        if (raw.size > limit || !raw.contentEquals(Jcs.encodeRaw(raw))) invalidArchive()
+        val obj = parseExactObject(raw, setOf("namespace", "previous_digest", "signing_input"))
+        if (obj["namespace"] != archiveNamespace(namespace)) invalidArchive()
+        val digest = obj.text("previous_digest")
+        if (!digest.matches(Regex("[0-9a-f]{64}"))) invalidArchive()
+        val input = decodeArchiveObject(obj.text("signing_input").toByteArray(Charsets.US_ASCII))
+        return PendingChainLink(input, digest)
+    }
+
+    private fun atomicReplace(target: Path, beforeMove: () -> Unit = {}, write: (OutputStream) -> Unit) {
+        val staging = target.resolveSibling(".${target.fileName}.staging")
+        require(!Files.isSymbolicLink(staging))
+        try {
+            Files.newOutputStream(staging, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).buffered().use(write)
+            FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
+            beforeMove()
+            Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            syncDirectory(target.parent)
+        } finally { Files.deleteIfExists(staging) }
+    }
+
     private fun <T> locked(action: () -> T): T {
         val guard = locks.computeIfAbsent(lockPath.toAbsolutePath().normalize()) { ReentrantLock() }
         return guard.withLock {
-            require(!Files.isSymbolicLink(lockPath)) { "lock path cannot be a symbolic link" }
             FileChannel.open(
                 lockPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS,
             ).use { channel -> channel.lock().use { action() } }
@@ -188,3 +226,82 @@ private class LockedChainFile(private val path: Path) {
         private val locks = ConcurrentHashMap<Path, ReentrantLock>()
     }
 }
+
+private const val ARCHIVE_OBJECT_MAX_BYTES = 262_144
+private const val MAX_BASE64_ARCHIVE_OBJECT_BYTES = (ARCHIVE_OBJECT_MAX_BYTES + 2) / 3 * 4
+private val archiveEnd = "]}".toByteArray(Charsets.US_ASCII)
+
+private fun archiveNamespace(namespace: ProjectionNamespace): ObjectNode = JSON.createObjectNode()
+    .put("artifact_id", namespace.artifactId).put("profile_id", namespace.profileId).put("run_id", namespace.runId)
+
+private fun archivePrefix(namespace: ProjectionNamespace, finalized: Boolean) =
+    """{"finalized":$finalized,"namespace":""".toByteArray(Charsets.US_ASCII) +
+        Jcs.encode(archiveNamespace(namespace)) + ""","objects":[""".toByteArray(Charsets.US_ASCII)
+
+private fun readArchive(path: Path, namespace: ProjectionNamespace): PersistedChain? {
+    val objects = ArrayList<ExactBytes>()
+    val finalized = scanArchive(path, namespace, objects::add) ?: return null
+    return PersistedChain(objects, finalized)
+}
+
+private fun scanArchive(path: Path, namespace: ProjectionNamespace, accept: (ExactBytes) -> Unit): Boolean? {
+    if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+    require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+    return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).buffered(64 * 1024).use { stream ->
+        val finalPrefix = archivePrefix(namespace, true)
+        val ordinaryPrefix = archivePrefix(namespace, false)
+        val prefix = stream.readNBytes(finalPrefix.size)
+        val finalized = when {
+            prefix.contentEquals(finalPrefix) -> true
+            prefix.contentEquals(ordinaryPrefix.copyOf(finalPrefix.size)) &&
+                stream.read() == ordinaryPrefix.last().toInt() -> false
+            else -> invalidArchive()
+        }
+        var delimiter = stream.read()
+        val buffer = ByteArray(8 * 1024)
+        if (delimiter != ']'.code) {
+            while (true) {
+                if (delimiter != '"'.code) invalidArchive()
+                accept(decodeArchiveObject(stream.readArchiveRecord(buffer)))
+                delimiter = stream.read()
+                if (delimiter != ','.code) break
+                delimiter = stream.read()
+            }
+        }
+        if (delimiter != ']'.code || stream.read() != '}'.code || stream.read() != -1) invalidArchive()
+        finalized
+    }
+}
+
+private fun BufferedInputStream.readArchiveRecord(buffer: ByteArray): ByteArray {
+    val record = ByteArrayOutputStream()
+    while (true) {
+        mark(buffer.size)
+        val count = read(buffer)
+        if (count < 0) invalidArchive()
+        var end = 0
+        while (end < count && buffer[end] != '"'.code.toByte()) end++
+        if (end > MAX_BASE64_ARCHIVE_OBJECT_BYTES - record.size()) invalidArchive()
+        record.write(buffer, 0, end)
+        if (end < count) {
+            reset()
+            skipNBytes(end + 1L)
+            return record.toByteArray()
+        }
+    }
+}
+
+private fun decodeArchiveObject(encoded: ByteArray): ExactBytes {
+    val decoded = try { Base64.getDecoder().decode(encoded) }
+    catch (failure: IllegalArgumentException) { throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure) }
+    if (decoded.size !in 1..ARCHIVE_OBJECT_MAX_BYTES || !Base64.getEncoder().encode(decoded).contentEquals(encoded)) {
+        invalidArchive()
+    }
+    return ExactBytes(decoded)
+}
+
+private fun syncDirectory(path: Path) {
+    FileChannel.open(path, StandardOpenOption.READ).use { it.force(true) }
+}
+
+private fun invalidArchive(): Nothing = throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)

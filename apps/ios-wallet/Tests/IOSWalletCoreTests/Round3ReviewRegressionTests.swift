@@ -195,3 +195,11 @@ private func round3Model(_ pool: PidBatchPool, roots: [Data]) throws -> WalletVi
         readerAuthVerified: true, readerIdentity: "Reader", intentToRetain: [pidDoc: [age: true]])) } == .intentToRetain)
     #expect(DisclosureMinimizer.agePresentableDocumentTypes == [DisclosureMinimizer.ageDocumentType, pidDoc])
 }
+
+@Test func productionAuthorizerUsesTheAppleHolderAttester() throws {
+    let source = try round3Source("BGOpenWalletApp/BGOpenWalletApp.swift")
+    #expect(source.contains("holderHardwareAttester: AppleAppAttestHolderHardwareAttester()"))
+    let adapter = try round3Source("BGOpenWalletApp/AppleAppAttestFacade.swift")
+    #expect(adapter.contains("DCAppAttestService.shared"))
+    #expect(adapter.contains("service.attestKey(keyID, clientDataHash: clientDataHash)"))
+}

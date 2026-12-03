@@ -1226,10 +1226,16 @@ private fun r18VerifiedBootstrapStatusHorizon() {
     val pidSigner = TestSigner("pid-status-signer")
     val zero = "0".repeat(64)
     val expiresAt = start.plusSeconds(86_400)
+    val mdocList = ExactBytes(ascii("staged mdoc list"))
+    val sdJwtList = ExactBytes(ascii("staged SD-JWT list"))
+    val mdocDigest = sha256Hex(mdocList.bytes())
+    val sdJwtDigest = sha256Hex(sdJwtList.bytes())
+    fun listRow(lane: String, digest: String) = JSON.createArrayNode().add(JSON.createObjectNode()
+        .put("uri", "https://status.bg-open-wallet.test/$lane/v1/$run/list-1").put("compact_jws_sha256", digest))
     val genesisClaims = JSON.createObjectNode().put("profile_id", profile).put("run_id", run)
         .put("sequence", 0).put("issued_at", start.toString()).put("expires_at", expiresAt.toString())
         .put("previous_digest", zero)
-        .set("pid_mdoc_lists", JSON.createArrayNode()).set("pid_sd_jwt_vc_lists", JSON.createArrayNode())
+        .set("pid_mdoc_lists", listRow("pid-mdoc", mdocDigest)).set("pid_sd_jwt_vc_lists", listRow("pid-sd-jwt", sdJwtDigest))
     val genesis = CompactJwsCodec(pidSigner).sign(genesisClaims,
         "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false)
     val pidGenesisDigest = sha256Hex(genesis.bytes())
@@ -1267,6 +1273,10 @@ private fun r18VerifiedBootstrapStatusHorizon() {
         PairSnapshotChain(profile, run, wrongStore, MutableClock(start), verifier)
     }
     check(store.putIfAbsent(pidGenesisDigest, genesis))
+    check(store.putIfAbsent(mdocDigest, mdocList))
+    expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) { pinned.install(chain, store) }
+    check(chain.genesisOrNull() == null)
+    check(store.putIfAbsent(sdJwtDigest, sdJwtList))
     pinned.install(chain, store)
     check(chain.current().compact == genesis)
     check(PairSnapshotChain(profile, run, persistence, MutableClock(start), verifier).current().compact == genesis)

@@ -1,5 +1,8 @@
 package bg.openwallet.infra.keys
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
@@ -12,6 +15,8 @@ import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.zip.DeflaterOutputStream
+import javax.net.ssl.SSLSocket
 
 private val encoder = Base64.getUrlEncoder().withoutPadding()
 private fun digest(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
@@ -27,11 +32,28 @@ internal fun trustProjectionSuccessor(
 ): ByteArray {
     val envelope = canonicalJwsSegment(prior.split('.')[1])
     val content = envelope.members.getValue("payload").objectValue()
+    val previousSigner = canonicalJwsSegment(prior.split('.')[0]).members.getValue("kid").stringValue()
+    if (previousSigner != kid) content.members.getValue("key_history").arrayValue().values.forEach { entry ->
+        val row = entry.objectValue()
+        when (row.members.getValue("key_version_id")) {
+            text(kid) -> row.members["state"] = text("CURRENT")
+            text(previousSigner) -> row.members["state"] = text("RETIRED_VALIDATION_ONLY")
+            else -> Unit
+        }
+    }
+    val runId = content.members.getValue("run_id").stringValue()
     val publication = if (final) json(
         "teardown_at" to text(issued.toString()),
-        "status_digests" to JsonArray(mutableListOf(text("1".repeat(64)), text("2".repeat(64)))),
-        "pid_snapshot_digest" to text("3".repeat(64)),
-        "trusted_time_anchor_digest" to text("4".repeat(64)),
+        "final_status_list_digests" to JsonArray(mutableListOf(
+            json("status_type" to text("KA_KEY_STORAGE_STATUS"),
+                "list_uri" to text("https://status.bg-open-wallet.test/ka/v1/$runId/list-1"),
+                "compact_jwt_sha256" to text("2".repeat(64))),
+            json("status_type" to text("WIA_CLIENT_STATUS"),
+                "list_uri" to text("https://status.bg-open-wallet.test/wia/v1/$runId/list-1"),
+                "compact_jwt_sha256" to text("1".repeat(64))),
+        )),
+        "final_pid_status_snapshot_digest" to text("3".repeat(64)),
+        "final_trusted_time_anchor_digest" to text("4".repeat(64)),
     ) else text("NONE")
     content.members["final_teardown_publication"] = publication
     envelope.members["sequence"] = JsonInteger(envelope.members.getValue("sequence").integerValue() + 1)
@@ -43,6 +65,31 @@ internal fun trustProjectionSuccessor(
     return jwsInput(json("alg" to text("ES256"), "kid" to text(kid),
         "typ" to text("application/vnd.bg-open-wallet.trust-projection.v1+jws")), envelope)
 }
+
+private val packedStatus = (1..2).associateWith { bits ->
+    val compressed = java.io.ByteArrayOutputStream()
+    DeflaterOutputStream(compressed).use { it.write(ByteArray(2_048 * bits) { if (bits == 1) -1 else 0x55 }) }
+    encoder.encodeToString(compressed.toByteArray())
+}
+
+internal fun finalStatusInput(
+    horizon: RunHorizon, kid: String, uri: String, leaf: ByteArray, epoch: Long? = null,
+    edit: (JsonObject) -> Unit = {},
+): ByteArray {
+    val payload = json("iss" to text("https://status.bg-open-wallet.test"), "sub" to text(uri),
+        "iat" to JsonInteger(horizon.expiresAt.epochSecond), "exp" to JsonInteger(finalHeadExpiry(horizon.expiresAt).epochSecond),
+        "ttl" to JsonInteger(900), "profile_id" to text(horizon.profileId), "run_id" to text(horizon.runId),
+        "status_list" to json("bits" to JsonInteger(if (epoch == null) 1 else 2),
+            "lst" to text(packedStatus.getValue(if (epoch == null) 1 else 2))))
+    epoch?.let { payload.members["pid_status_epoch"] = JsonInteger(it) }
+    edit(payload)
+    return jwsInput(json("alg" to text("ES256"), "kid" to text(kid), "typ" to text("statuslist+jwt"),
+        "x5c" to JsonArray(mutableListOf(text(Base64.getEncoder().encodeToString(leaf))))), payload)
+}
+
+private fun FinalStatusBrokerFixture.statusInput(keyId: String, lane: String, listId: String = "list-1", epoch: Long? = null,
+    edit: (JsonObject) -> Unit = {}) = finalStatusInput(horizon, kid(keyId),
+    "https://status.bg-open-wallet.test/$lane/v1/${horizon.runId}/$listId", leafCertificate(), epoch, edit)
 
 private fun verifySignature(input: ByteArray, result: OpaqueSignature) {
     val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(result.publicKeySpki))
@@ -76,7 +123,7 @@ internal fun testFinalVolumeOwnership(catalogue: KeyCatalogue) = withScratch { s
         val stateFile = root.resolve(".bgow-temporal/run-state.json")
         val contenderTried = CountDownLatch(1)
         val ownerReleased = CountDownLatch(1)
-        val inputs = listOf("one".toByteArray())
+        val inputs = listOf(fixture.statusInput("wia-status-signer", "wia"))
         val replacement = fixture.open().use { incumbent ->
             fixture.prepare(incumbent)
             val last = fixture.approachTeardown(incumbent)
@@ -124,14 +171,13 @@ private fun pidPublication(fixture: FinalStatusBrokerFixture, count: Int): PidPu
     val placeholder = "~".repeat(64)
     fun rows(lane: String, size: Int) = JsonArray(MutableList(size) { index ->
         val uri = "https://status.bg-open-wallet.test/$lane/v1/${h.runId}/list-${index.toString().padStart(4, '0')}"
-        inputs += jwsInput(json("alg" to text("ES256"), "kid" to text(kid), "typ" to text("statuslist+jwt")),
-            json("sub" to text(uri)))
+        inputs += finalStatusInput(h, kid, uri, fixture.leafCertificate(), epoch = 1)
         json("uri" to text(uri), "compact_jws_sha256" to text(placeholder))
     })
     val payload = json("profile_id" to text(h.profileId), "run_id" to text(h.runId),
         "sequence" to JsonInteger(1), "issued_at" to text(h.expiresAt.toString()),
         "expires_at" to text(finalHeadExpiry(h.expiresAt).toString()), "previous_digest" to text("f".repeat(64)),
-        "pid_mdoc_lists" to rows("pid-mdoc", count / 2), "pid_sd_jwt_vc_lists" to rows("pid-sd-jwt-vc", count - count / 2))
+        "pid_mdoc_lists" to rows("pid-mdoc", count / 2), "pid_sd_jwt_vc_lists" to rows("pid-sd-jwt", count - count / 2))
     val header = CanonicalJson.bytes(json("alg" to text("ES256"), "kid" to text(kid),
         "typ" to text("application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws")))
     val fragments = CanonicalJson.bytes(payload).toString(Charsets.UTF_8).split(placeholder).map { it.toByteArray() }
@@ -181,6 +227,24 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         }
         val badTemplate = FinalJwsDigestTemplate(publication.header, publication.fragments.reversed())
         refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, inputs, badTemplate) }
+        val incompatibleEpoch = inputs.toMutableList()
+        incompatibleEpoch[0] = editInput(inputs[0]) { it.members["pid_status_epoch"] = JsonInteger(2) }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, incompatibleEpoch, publication.template()) }
+        // The second row hardcodes the old stand-in. Its actual insertion point is the predecessor.
+        val oldSecondStandIn = "1".padStart(64, '0')
+        val aliased = CanonicalJson.bytes(canonicalJwsSegment(
+            publication.template().signingInput(listOf("a".repeat(64), oldSecondStandIn)).toString(Charsets.US_ASCII)
+                .substringAfter('.')).also { it.members["previous_digest"] = text("~".repeat(64)) })
+            .toString(Charsets.UTF_8).replace("a".repeat(64), "~".repeat(64))
+            .split("~".repeat(64)).map(String::toByteArray)
+        val aliasedTemplate = FinalJwsDigestTemplate(publication.header, aliased)
+        val oldTrial = canonicalJwsSegment(aliasedTemplate.signingInput(listOf("0".repeat(64), oldSecondStandIn))
+            .toString(Charsets.US_ASCII).substringAfter('.'))
+        check(oldTrial.members["previous_digest"] == text(oldSecondStandIn))
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, inputs, aliasedTemplate) }
+        val large = pidPublication(pid, 2_048)
+        check(large.template().signingInput(List(2_048) { "a".repeat(64) }).size + 87 > 262_144)
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { pidSign(broker, pid, large.inputs, large.template()) }
         check(pid.calls.get() == 0)
         check(pidSign(broker, pid, inputs, publication.template()).size == 3)
     }
@@ -199,6 +263,13 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         val anchor = timeAnchor(trust.fixture, 1, boundary, exactExpiry(boundary), trust.fixture.anchor0)
         check(broker.acceptTimeAnchor(trust.manager.svid, anchor))
         check(broker.cutoverTrust(trust.manager.svid, next.keyVersionId))
+        val unrotated = trustProjectionSuccessor(initial, next.keyVersionId, boundary, final = false) { envelope ->
+            val content = envelope.members.getValue("payload").objectValue()
+            content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+                .single { it.members["key_version_id"] == text(next.keyVersionId) }.members["state"] = text("NEXT")
+            envelope.members["payload_digest"] = text(digest(CanonicalJson.bytes(content)))
+        }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { broker.sign(trust.svid, id, purpose, "trust", unrotated) }
         val input = trustProjectionSuccessor(initial, next.keyVersionId, boundary, final = false)
         val signed = broker.sign(trust.svid, id, purpose, "trust", input)
         val repeated = broker.sign(trust.svid, id, purpose, "trust", input)
@@ -206,11 +277,16 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         val compact = "${input.toString(Charsets.US_ASCII)}.${encoder.encodeToString(RunBootstrapJws.derToJose(signed.signature))}"
         Triple(next.keyVersionId, compact, anchor)
     }
-    trust.open().use { broker ->
+    val (finalInput, finalSignature, finalTime) = trust.open().use { broker ->
         broker.resumeRun()
+        val replay = prior.substringBeforeLast('.').toByteArray(Charsets.US_ASCII)
+        val signature = broker.sign(trust.svid, id, purpose, "trust", replay)
+        check(compactJwsDigest(replay, signature.signature) == digest(prior.toByteArray(Charsets.US_ASCII)))
+        check(trust.calls.get() == 1)
         val before = teardown.minusSeconds(1)
         trust.world.now.set(before)
-        check(broker.acceptTimeAnchor(trust.manager.svid, timeAnchor(trust.fixture, 2, before, exactExpiry(before), lastAnchor)))
+        val anchor = timeAnchor(trust.fixture, 2, before, exactExpiry(before), lastAnchor)
+        check(broker.acceptTimeAnchor(trust.manager.svid, anchor))
         trust.world.now.set(teardown)
         fun final(input: ByteArray) = broker.finalSignSet(trust.svid, id, kid, purpose, "trust", listOf(input))
         val mutations = listOf(
@@ -224,6 +300,23 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
             val wrong = trustProjectionSuccessor(prior, kid, teardown, final = true) { it.members[field] = value }
             refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { final(wrong) }
         }
+        val bindingMutations: List<(JsonObject) -> Unit> = listOf(
+            { it.members["status_digests"] = it.members.remove("final_status_list_digests")!! },
+            { it.members["pid_snapshot_digest"] = it.members.remove("final_pid_status_snapshot_digest")!! },
+            { it.members["trusted_time_anchor_digest"] = it.members.remove("final_trusted_time_anchor_digest")!! },
+            { it.members.getValue("final_status_list_digests").arrayValue().values.reverse() },
+            { rows -> rows.members.getValue("final_status_list_digests").arrayValue().values.let { it[1] = it[0] } },
+            { rows -> rows.members.getValue("final_status_list_digests").arrayValue().values[0].objectValue()
+                .members["list_uri"] = text("https://wrong.example.invalid/ka/v1/trust/list-1") },
+        )
+        for (mutate in bindingMutations) {
+            val invalidBinding = trustProjectionSuccessor(prior, kid, teardown, final = true) { envelope ->
+                val content = envelope.members.getValue("payload").objectValue()
+                mutate(content.members.getValue("final_teardown_publication").objectValue())
+                envelope.members["payload_digest"] = text(digest(CanonicalJson.bytes(content)))
+            }
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { final(invalidBinding) }
+        }
         val changedDecision = trustProjectionSuccessor(prior, kid, teardown, final = true) { envelope ->
             val content = envelope.members.getValue("payload").objectValue()
             content.members.getValue("key_history").arrayValue().values.removeLast()
@@ -233,7 +326,20 @@ internal fun testFinalArtifactValidation(catalogue: KeyCatalogue) = withScratch 
         refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { final("payload without a projection".toByteArray()) }
         check(trust.calls.get() == 1)
         val valid = trustProjectionSuccessor(prior, kid, teardown, final = true)
-        verifySignature(valid, final(valid).single())
+        val signed = final(valid).single()
+        verifySignature(valid, signed)
+        val finalTime = timeAnchor(trust.fixture, 3, teardown, finalHeadExpiry(teardown), anchor)
+        check(broker.acceptTimeAnchor(trust.manager.svid, finalTime))
+        Triple(valid, signed, finalTime)
+    }
+    trust.open().use { broker ->
+        broker.resumeRun()
+        check(broker.acceptTimeAnchor(trust.manager.svid, finalTime))
+        fun replay(input: ByteArray) = broker.finalSign(trust.svid, id, kid, purpose, "trust", input)
+        check(replay(finalInput).signature.contentEquals(finalSignature.signature) && trust.calls.get() == 2)
+        refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { replay("different bytes".toByteArray()) }
+        trust.world.now.set(teardown.plusSeconds(1))
+        refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { replay(finalInput) }
     }
 }
 
@@ -244,7 +350,7 @@ internal fun testFinalTimeAnchorInterleaving() = withScratch { scratch ->
     val validated = CountDownLatch(1)
     val release = CountDownLatch(1)
     var sealReads: Int? = null
-    val state = TemporalRunState(scratch, h.runId, "trusted-time", world.now::get) {
+    val state = TemporalRunState(scratch, h.runId, "trusted-time", world.now::get, monotonicNanos = {
         if (Thread.currentThread().name == "reserve-final-anchor") {
             validated.countDown()
             await(release)
@@ -254,7 +360,7 @@ internal fun testFinalTimeAnchorInterleaving() = withScratch { scratch ->
             TimeUnit.SECONDS.toNanos(it.toLong())
         } ?: 0L
         world.mono() + offset
-    }
+    })
     state.prepareProspective(h, f.binding.lockSha256)
     state.bindBootstrapInputs(f.binding)
     state.acceptSignedBootstrap(RunBootstrapJws.sign(f.payload, f.binding) { input ->
@@ -304,7 +410,7 @@ internal fun testFinalRpcCapacityAndDefensiveCopies(catalogue: KeyCatalogue) = w
     direct.open().use { broker ->
         direct.prepare(broker)
         direct.approachTeardown(broker)
-        val original = listOf("one".toByteArray(), "two".toByteArray())
+        val original = listOf("list-1", "list-2").map { direct.statusInput("wia-status-signer", "wia", it) }
         val backing = original.map(ByteArray::copyOf).toMutableList()
         val caller = object : AbstractList<ByteArray>() {
             override val size get() = backing.size
@@ -349,6 +455,252 @@ internal fun testFinalRpcCapacityAndDefensiveCopies(catalogue: KeyCatalogue) = w
             verifySignature(template.signingInput(digests), signed.last())
         }
     }
+}
+
+private fun editInput(input: ByteArray, edit: (JsonObject) -> Unit): ByteArray {
+    val parts = input.toString(Charsets.US_ASCII).split('.')
+    return jwsInput(canonicalJwsSegment(parts[0]), canonicalJwsSegment(parts[1]).also(edit))
+}
+
+internal fun testFinalStatusAndOrdinaryTimeInputs(catalogue: KeyCatalogue) = withScratch { scratch ->
+    for ((lane, purpose) in listOf("wia" to "WIA_CLIENT_STATUS_LIST_SIGNING", "ka" to "KA_KEY_STORAGE_STATUS_LIST_SIGNING",
+        "poa" to "PROOF_OF_AGE_STATUS_LIST_SIGNING")) {
+        val domain = "$lane-status"
+        val id = "$domain-signer"
+        val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve(lane), domain = domain)
+        fixture.open().use { broker ->
+            fixture.prepare(broker)
+            fixture.approachTeardown(broker)
+            fun sign(input: ByteArray) = broker.finalSignSet(fixture.svid, id, fixture.kid(id), purpose, domain, listOf(input))
+            val valid = fixture.statusInput(id, lane)
+            val bad = listOf("one".toByteArray(), "two".toByteArray()) + listOf(
+                "iat" to JsonInteger(fixture.horizon.expiresAt.epochSecond - 1),
+                "exp" to JsonInteger(fixture.horizon.expiresAt.epochSecond),
+                "run_id" to text("other-run"),
+                "sub" to text("https://status.bg-open-wallet.test/pid-mdoc/v1/${fixture.horizon.runId}/list-1"),
+                "pid_status_epoch" to JsonInteger(1),
+                "status_list" to json("bits" to JsonInteger(1), "lst" to text("AAAAAAAA")),
+            ).map { (field, value) -> editInput(valid) { it.members[field] = value } }
+            bad.forEach { refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { sign(it) } }
+            val parts = valid.toString(Charsets.US_ASCII).split('.')
+            val header = canonicalJwsSegment(parts[0])
+            header.members.remove("x5c")
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
+                sign(jwsInput(header, canonicalJwsSegment(parts[1])))
+            }
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
+                sign(finalStatusInput(fixture.horizon, fixture.kid(id),
+                    "https://status.bg-open-wallet.test/$lane/v1/${fixture.horizon.runId}/list-1", byteArrayOf(1, 2, 3)))
+            }
+            check(fixture.calls.get() == 0)
+            verifySignature(valid, sign(valid).single())
+        }
+    }
+    val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve("time"), domain = "trusted-time")
+    val horizon = fixture.horizon
+    val id = "trusted-time-signer"
+    val purpose = catalogue.static(id)!!.purpose
+    fixture.open().use { broker ->
+        fixture.prepare(broker)
+        val before = horizon.expiresAt.minusSeconds(60)
+        val prior = timeAnchor(fixture.fixture, 1, before, exactExpiry(before), fixture.fixture.anchor0)
+        fixture.world.now.set(before)
+        check(broker.acceptTimeAnchor(fixture.manager.svid, prior))
+        fun input(at: Instant, expiry: Instant) = timeAnchor(fixture.fixture, 2, at, expiry, prior)
+            .substringBeforeLast('.').toByteArray(Charsets.US_ASCII)
+        val ordinary = input(before, exactExpiry(before))
+        val final = input(horizon.expiresAt, finalHeadExpiry(horizon.expiresAt))
+        for (bad in listOf(final, editInput(ordinary) { it.members["is_final"] = JsonBoolean(true) },
+            editInput(ordinary) { it.members["anchor_kind"] = text("FINAL") })) {
+            refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { broker.sign(fixture.svid, id, purpose, "trusted-time", bad) }
+        }
+        check(fixture.calls.get() == 0)
+        verifySignature(ordinary, broker.sign(fixture.svid, id, purpose, "trusted-time", ordinary))
+    }
+}
+
+internal fun testTemporalCloseFencesWriters(catalogue: KeyCatalogue) = withScratch { scratch ->
+    val fixture = FinalStatusBrokerFixture(catalogue, scratch, domain = "wia-status")
+    val broker = fixture.open()
+    val entered = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    try {
+        fixture.prepare(broker)
+        val at = fixture.horizon.runStart.plusSeconds(60)
+        fixture.world.now.set(at)
+        val next = timeAnchor(fixture.fixture, 1, at, exactExpiry(at), fixture.fixture.anchor0)
+        fixture.onClockRead = {
+            if (Thread.currentThread().name == "accept-before-close") {
+                entered.countDown()
+                await(resume)
+            }
+        }
+        val writer = FutureTask { broker.acceptTimeAnchor(fixture.manager.svid, next) }
+        Thread(writer, "accept-before-close").apply { isDaemon = true; start() }
+        await(entered)
+        val (closer, closing) = async { broker.close() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (closer.state != Thread.State.BLOCKED && !closing.isDone && System.nanoTime() < deadline) Thread.yield()
+        check(closer.state == Thread.State.BLOCKED)
+        check(runCatching { fixture.open().close() }.isFailure)
+        resume.countDown()
+        check(writer.get(5, TimeUnit.SECONDS))
+        closing.get(5, TimeUnit.SECONDS)
+        fixture.open().use { replacement ->
+            replacement.resumeRun()
+            fixture.world.now.set(at.plusSeconds(60))
+            val newer = timeAnchor(fixture.fixture, 2, at.plusSeconds(60), exactExpiry(at.plusSeconds(60)), next)
+            check(replacement.acceptTimeAnchor(fixture.manager.svid, newer))
+            val file = scratch.resolve(".bgow-temporal/run-state.json")
+            val durable = Files.readAllBytes(file)
+            refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { broker.acceptTimeAnchor(fixture.manager.svid, newer) }
+            check(durable.contentEquals(Files.readAllBytes(file)))
+        }
+    } finally {
+        resume.countDown()
+        broker.close()
+    }
+}
+
+internal fun testFinalPreReadAndLimits(catalogue: KeyCatalogue) = withScratch { scratch ->
+    val fixture = FinalStatusBrokerFixture(catalogue, scratch, domain = "wia-status")
+    val id = "wia-status-signer"
+    val purpose = "WIA_CLIENT_STATUS_LIST_SIGNING"
+    val kid = fixture.kid(id)
+    val domain = "wia-status"
+    fixture.open().use { broker ->
+        fixture.prepare(broker)
+        fixture.approachTeardown(broker)
+        fixture.serveListener(broker) { port ->
+            fun refusesHeader(op: Int, reason: KeyBrokerRefusalReason, managerIdentity: Boolean = false,
+                key: String = id, version: String = kid, requestedPurpose: String = purpose, requestedDomain: String = domain) {
+                (fixture.clientTls(managerIdentity).socketFactory.createSocket() as SSLSocket).use { socket ->
+                    socket.soTimeout = 3_000
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+                    socket.startHandshake()
+                    DataOutputStream(socket.outputStream).apply {
+                        writeInt(0x42474b31)
+                        writeByte(op)
+                        writeUTF(key)
+                        writeUTF(version)
+                        writeUTF(requestedPurpose)
+                        writeUTF(requestedDomain)
+                        flush()
+                    }
+                    val input = DataInputStream(socket.inputStream)
+                    check(input.readUnsignedByte() == 1 && input.readUTF() == reason.name)
+                }
+            }
+            refusesHeader(30, KeyBrokerRefusalReason.WRONG_IDENTITY, managerIdentity = true)
+            refusesHeader(22, KeyBrokerRefusalReason.WRONG_IDENTITY, managerIdentity = true)
+            refusesHeader(30, KeyBrokerRefusalReason.UNKNOWN_KEY, key = "other-signer")
+            refusesHeader(30, KeyBrokerRefusalReason.WRONG_OPERATION, version = "bad-version")
+            refusesHeader(30, KeyBrokerRefusalReason.WRONG_OPERATION, requestedPurpose = "BAD_PURPOSE")
+            refusesHeader(30, KeyBrokerRefusalReason.WRONG_OPERATION, requestedDomain = "ka-status")
+            refusesHeader(31, KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        fixture.serve(broker, onVerifyPeer = { error("oversized request reached the RPC peer") }) { client ->
+            val tooMany = object : AbstractList<ByteArray>() {
+                override val size = MAX_FINAL_STATUS_LISTS + 1
+                override fun get(index: Int): ByteArray = error("oversized list was traversed")
+            }
+            val largeFrame = ByteArray(MAX_FINAL_PAYLOAD_BYTES)
+            val firstExcess = MAX_FINAL_SET_BYTES / largeFrame.size
+            val tooLarge = object : AbstractList<ByteArray>() {
+                override val size = firstExcess + 2
+                override fun get(index: Int): ByteArray {
+                    check(index <= firstExcess) { "iteration continued past the byte bound" }
+                    return largeFrame
+                }
+            }
+            for (inputs in listOf(tooMany, tooLarge)) {
+                refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { wiaSign(broker, fixture, inputs) }
+                check(runCatching { client.finalSignSet(fixture.svid, id, kid, purpose, domain, inputs) }
+                    .exceptionOrNull() is IllegalArgumentException)
+            }
+        }
+        check(fixture.calls.get() == 0)
+        val valid = fixture.statusInput(id, "wia")
+        verifySignature(valid, wiaSign(broker, fixture, listOf(valid)).single())
+    }
+}
+
+internal fun testTrustSuccessorErasure(catalogue: KeyCatalogue) = withScratch { scratch ->
+    for (mode in listOf("explicit", "reaper", "restart")) {
+        val fixture = FinalStatusBrokerFixture(catalogue, scratch.resolve("erase-$mode"), domain = "trust")
+        val approver = TestOperatorApprover().also { fixture.approver = it }
+        val id = "trust-projection-signer"
+        val purpose = "TRUST_PROJECTION_SIGNING"
+        val domain = "trust"
+        val objectId = "$id#next"
+        val teardown = fixture.horizon.expiresAt
+        val expiry = finalHeadExpiry(teardown)
+        fixture.open().use { broker ->
+            val bootstrap = fixture.prepare(broker, seedTime = false)
+            val kid = broker.stageTrustNext(fixture.manager.svid).keyVersionId
+            fixture.acceptInitialAnchor(broker)
+            val initial = initialProjection(fixture.fixture, bootstrap)
+            check(broker.recordInitialProjection(fixture.manager.svid, initial))
+            val boundary = fixture.horizon.runStart.plusSeconds(86_400)
+            fixture.world.now.set(boundary)
+            val priorTime = timeAnchor(fixture.fixture, 1, boundary, exactExpiry(boundary), fixture.fixture.anchor0)
+            check(broker.acceptTimeAnchor(fixture.manager.svid, priorTime))
+            check(broker.cutoverTrust(fixture.manager.svid, kid))
+            val rotation = trustProjectionSuccessor(initial, kid, boundary, final = false)
+            val signed = broker.sign(fixture.svid, id, purpose, domain, rotation)
+            val prior = "${rotation.toString(Charsets.US_ASCII)}.${encoder.encodeToString(RunBootstrapJws.derToJose(signed.signature))}"
+            fixture.world.now.set(teardown)
+            broker.finalSign(fixture.svid, id, kid, purpose, domain, trustProjectionSuccessor(prior, kid, teardown, final = true))
+            check(broker.acceptTimeAnchor(fixture.manager.svid,
+                timeAnchor(fixture.fixture, 2, teardown, expiry, priorTime)))
+            if (mode == "explicit") {
+                // Keep authenticated reaper time before the boundary to exercise the approved route deterministically.
+                val beforeExpiry = fixture.world.mono() + java.time.Duration.ofDays(31).minusSeconds(1).toNanos()
+                fixture.onMonotonicRead = {
+                    if (Thread.currentThread().name == "bgow-key-lifecycle") beforeExpiry else fixture.world.mono()
+                }
+            }
+            fun destroy() = broker.destroy(fixture.svid, id, domain, setOf(
+                approver.sign("custodian", "KEY_CUSTODIAN", "DESTROY", domain, id, fixture.horizon.runId, kid),
+                approver.sign("checker", "CHECKER", "DESTROY", domain, id, fixture.horizon.runId, kid),
+            ))
+            fixture.world.now.set(expiry.minusSeconds(1))
+            refuses(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { destroy() }
+            check(objectId !in fixture.destroyed)
+            if (mode != "restart") {
+                fixture.world.now.set(expiry)
+                if (mode == "reaper") waitForDestroyed(broker, id) else check(destroy())
+                check(broker.status(id) == KeyStatus.DESTROYED && objectId in fixture.destroyed)
+            }
+        }
+        if (mode == "restart") {
+            val originalBoot = fixture.bootId
+            fixture.bootId = "00000000-0000-0000-0000-000000000002"
+            fixture.world.now.set(expiry.plusSeconds(1))
+            fixture.open().use { rebooted ->
+                rebooted.resumeRun()
+                val failure = CountDownLatch(1)
+                fixture.onClockRead = { if (Thread.currentThread().name == "bgow-key-lifecycle") failure.countDown() }
+                await(failure)
+                check(rebooted.status(id) == KeyStatus.CURRENT && objectId !in fixture.destroyed)
+            }
+            fixture.bootId = originalBoot
+            fixture.open().use { restarted ->
+                restarted.resumeRun()
+                waitForDestroyed(restarted, id)
+            }
+        }
+        fixture.open().use { replacement ->
+            replacement.resumeRun()
+            check(replacement.status(id) == KeyStatus.DESTROYED)
+        }
+    }
+}
+
+private fun waitForDestroyed(broker: Pkcs11KeyBroker, keyId: String) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (broker.status(keyId) != KeyStatus.DESTROYED && System.nanoTime() < deadline) Thread.sleep(10)
+    check(broker.status(keyId) == KeyStatus.DESTROYED)
 }
 
 private fun withScratch(test: (Path) -> Unit) {

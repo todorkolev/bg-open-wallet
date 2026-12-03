@@ -141,14 +141,15 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val physicalKeyLane = factory.physicalKeyLane
 
     init {
+        factory.credentialHooks.admitPoa = { instances -> pidBatchPool.addBatch(instances, agePack = true) }
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
         factory.credentialHooks.admitPidWithIssuer = { instances, issuer -> storeIssuedPidBatch(instances, issuer = issuer) }
         factory.credentialHooks.admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
             storeIssuedPidBatch(instances, issuer = issuer, batchId = batchId, receiptDigest = receiptDigest)
         }
         factory.credentialHooks.hasActivatedPair = pidBatchPool::hasActivatedPair
-        factory.credentialHooks.admitVerifiedPair = { pair, mdoc, issuer, at ->
-            pidBatchPool.addBatch(listOf(mdoc), issuer = issuer, issuedAt = at, verifiedPair = pair)
+        factory.credentialHooks.admitVerifiedPair = { pair, mdoc, issuer, at, supersedePid ->
+            pidBatchPool.addBatch(listOf(mdoc), issuer = issuer, issuedAt = at, verifiedPair = pair, supersedePid = supersedePid)
         }
         factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
@@ -324,6 +325,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     fun completeCredentialAuthorization(callback: URI) {
         if (!isAuthorizationCallback(callback) || connectionMode != ConnectionMode.LIVE) return
+        val current = synchronized(gatewayLock) { liveGateway as? LiveWalletHttpGateway }
+        if (current?.completeMembershipBrowser(callback) == true) return
         if (busy) {
             queuedAuthorizationCallback = callback
             return

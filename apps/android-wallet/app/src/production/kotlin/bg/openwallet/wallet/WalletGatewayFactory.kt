@@ -93,6 +93,9 @@ internal class WalletGatewayFactory(
             EncryptedWalletStorage.android(application,
                 "live-pid-oauth-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}", "bgow.wallet.pid-oauth.v1")
         }
+        val authorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport, pidOAuth = pidOAuth)
+        val membership = configuration { LiveCredentialWiring.fullMembership(application, credentialKeys, settings, ProductionTransport,
+            authorization, credentialHooks.eaaIssuerRoots) }
         return LiveWalletHttpGateway(
             settings, ProductionTransport, resolvedCheckpoints,
             physicalWalletKeys = resolvedWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
@@ -100,8 +103,8 @@ internal class WalletGatewayFactory(
             fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
             fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
             activationStore = resolvedActivationStore,
-            credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, ProductionTransport,
-                pidOAuth = pidOAuth),
+            credentialAuthorization = authorization,
+            membershipAuthorization = membership,
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
             pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),

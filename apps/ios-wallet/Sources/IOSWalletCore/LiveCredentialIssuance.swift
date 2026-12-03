@@ -19,6 +19,7 @@ public protocol LiveCredentialAuthorizer: Sendable {
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String?
     /// Wallet-Provider key attestation JWT covering exactly the holder keys, bound to the nonce.
     func keyAttestation(holders: [LiveHolderKey], nonce: String) async throws -> String
+    func replacementKeyAttestation(holder: LiveHolderKey, nonce: String) async throws -> String
 }
 
 public extension LiveCredentialAuthorizer {
@@ -26,6 +27,9 @@ public extension LiveCredentialAuthorizer {
     func requireAuthorized(configurationID: String) async throws {}
     func pidIssuanceTransactionID() async throws -> String? { nil }
     func clientAttestationPoP(configurationID: String, audience: String) async throws -> String? { nil }
+    func replacementKeyAttestation(holder: LiveHolderKey, nonce: String) async throws -> String {
+        try await keyAttestation(holders: [holder], nonce: nonce)
+    }
 }
 
 public struct LiveHolderKey: Sendable {
@@ -39,7 +43,7 @@ public protocol LiveCredentialKeys: Sendable {
     func publicKey(alias: String) -> WalletECPublicKey?
     /// Raw 64-byte IEEE P1363 ES256 signature over `payload`.
     func sign(alias: String, payload: Data) throws -> Data
-    func delete(alias: String)
+    func delete(alias: String) throws
 }
 
 /// A verified, holder-bound extended credential (mDL or EHIC) kept in the encrypted wallet partition.
@@ -149,6 +153,7 @@ struct PendingPIDPair: Codable, Equatable, Sendable {
     var requestBody: Data? = nil
     var challengeExpiresAt: Date? = nil
     var lineage: PIDActivationLineage? = nil
+    var discarding: Bool? = nil
     let mdoc: SingleUsePidInstance
     let sdJwt: String
     let sdJwtAlias: String

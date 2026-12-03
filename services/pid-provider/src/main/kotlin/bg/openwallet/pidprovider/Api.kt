@@ -40,6 +40,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.time.Instant
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
 
@@ -75,11 +76,12 @@ class PidController @Autowired constructor(
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private const val MAX_BATCH_CREDENTIAL_REQUEST_BYTES = 131_072
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
-        private val CANONICAL_PAR_FIELDS = setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
-            "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof", "redirect_uri", "response_type", "scope", "state")
-        /** B-C2: an extended (mDL/EHIC) PAR carries no proof-of-age replenishment material. */
-        private val EXTENDED_PAR_FIELDS = CANONICAL_PAR_FIELDS -
-            setOf("proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof")
+        private val REQUIRED_PAR_FIELDS = setOf("client_id", "code_challenge", "code_challenge_method",
+            "redirect_uri", "response_type", "scope", "state")
+        private val SUPPORTED_PAR_FIELDS = REQUIRED_PAR_FIELDS +
+            setOf("dpop_jkt", "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof")
+        private val UNSUPPORTED_PAR_FIELDS = setOf("request", "request_uri", "authorization_details", "resource",
+            "response_mode", "nonce", "prompt", "client_secret", "client_assertion", "client_assertion_type")
         private const val HARNESS_CONSENT_FIELD = "proof_of_age_replenishment_consent"
         private val CANONICAL_TOKEN_FIELDS = listOf("client_id", "code", "code_verifier", "grant_type",
             "proof_of_age_replenishment_dpop_proof", "redirect_uri")
@@ -177,12 +179,15 @@ class PidController @Autowired constructor(
     ): Mono<ResponseEntity<Map<String, Any>>> = exchange.formData.flatMap { form -> blocking {
             val wia = exactHeader(exchange, "OAuth-Client-Attestation") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
-            val values = exactForm(form, if (form.keys == EXTENDED_PAR_FIELDS) EXTENDED_PAR_FIELDS else CANONICAL_PAR_FIELDS)
+            val values = parForm(form)
+            val proof = exchange.request.headers["DPoP"]?.let {
+                it.singleOrNull()?.takeIf(String::isNotEmpty) ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            }
             val result = service.par(ParCommand(runId, service.newTransactionId(), requestEndpoint(exchange), wia, wiaPop,
-                values.getValue("dpop_jkt"), values["proof_of_age_replenishment_dpop_jkt"].orEmpty(),
+                values["dpop_jkt"].orEmpty(), values["proof_of_age_replenishment_dpop_jkt"].orEmpty(),
                 values["proof_of_age_replenishment_dpop_proof"].orEmpty(), values.getValue("scope").split(' '),
                 values.getValue("client_id"), values.getValue("code_challenge"), values.getValue("code_challenge_method"),
-                values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state")))
+                values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state"), proof))
             ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
                 .body(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
         }
@@ -289,7 +294,7 @@ class PidController @Autowired constructor(
     ): Mono<ResponseEntity<Any>> {
         val headerCandidate = isPoaTransportCandidate(exchange)
         return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
-            if (headerCandidate) {
+            if (headerCandidate || isPoaRefreshBody(body)) {
                 val bodyCompleted = System.nanoTime()
                 blockingPadded {
                     requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
@@ -309,8 +314,8 @@ class PidController @Autowired constructor(
                         .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
                         .contentLength(CanonicalPidProfile.poaRefreshResponseBytes.toLong())
                         .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
-                        .body(result.paddedBody.bytes())
-                }.flatMap { releasePadded(exchange, it, bodyCompleted) }
+                        .body(result.paddedBody.bytes()) to result.releaseDeadline
+                }.flatMap { (response, deadline) -> releasePadded(exchange, response, bodyCompleted, deadline) }
                     .onErrorResume(Exception::class.java) {
                         paddedProtocolFailure(exchange, it.asPaddedProtocolFailure(), grant = false, bodyCompleted)
                     }.map { it.asAnyResponse() }
@@ -376,8 +381,8 @@ class PidController @Autowired constructor(
                     "application/vnd.bg-open-wallet.proof-of-age-derivation-grant.v1+json"))
                     .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
                     .contentLength(CanonicalPidProfile.poaGrantResponseBytes.toLong())
-                    .cacheControl(CacheControl.noStore()).body(result.paddedBody.bytes())
-            }.flatMap { releasePadded(exchange, it, bodyCompleted) }
+                    .cacheControl(CacheControl.noStore()).body(result.paddedBody.bytes()) to result.releaseDeadline
+            }.flatMap { (response, deadline) -> releasePadded(exchange, response, bodyCompleted, deadline) }
                 .onErrorResume(Exception::class.java) {
                     paddedProtocolFailure(exchange, it.asPaddedProtocolFailure(), grant = true, bodyCompleted)
                 }
@@ -690,9 +695,13 @@ class PidController @Autowired constructor(
         }
     }
 
-    private fun exactForm(form: MultiValueMap<String, String>, expected: Set<String>): Map<String, String> {
-        if (form.keys != expected || form.any { it.value.size != 1 || it.value.single().isEmpty() }) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        return form.mapValues { it.value.single() }
+    private fun parForm(form: MultiValueMap<String, String>): Map<String, String> {
+        if (!form.keys.containsAll(REQUIRED_PAR_FIELDS) || form.keys.any(UNSUPPORTED_PAR_FIELDS::contains)) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        return form.filterKeys(SUPPORTED_PAR_FIELDS::contains).mapValues { (_, values) ->
+            values.singleOrNull()?.takeIf(String::isNotEmpty) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
     }
     private fun exactEncodedForm(body: ByteArray, expected: List<String>, ordered: Boolean = true): Map<String, String> {
         val ascii = try { body.toString(Charsets.US_ASCII) } catch (_: Exception) { throw ProtocolFailure(FailureReason.WRONG_BODY) }
@@ -733,7 +742,20 @@ class PidController @Autowired constructor(
         }
     }
     private fun isPoaTransportCandidate(exchange: ServerWebExchange): Boolean =
-        exchange.request.headers[HttpHeaders.CONTENT_ENCODING].orEmpty().any { it == "bgow-pad-v1" }
+        listOf(HttpHeaders.CONTENT_ENCODING, HttpHeaders.ACCEPT_ENCODING).any { name ->
+            exchange.request.headers[name].orEmpty().any { header ->
+                header.split(',').any { it.substringBefore(';').trim().equals("bgow-pad-v1", ignoreCase = true) }
+            }
+        } || exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() == CanonicalPidProfile.poaRefreshRequestBytes
+
+    private fun isPoaRefreshBody(body: ByteArray): Boolean =
+        body.size == CanonicalPidProfile.poaRefreshRequestBytes ||
+            body.toString(Charsets.US_ASCII).split('&').any { parameter ->
+                val key = parameter.substringBefore('=')
+                if (key != "scope") return@any false
+                val value = runCatching { URLDecoder.decode(parameter.substringAfter('=', ""), Charsets.UTF_8) }.getOrNull()
+                value?.split(' ')?.contains(CanonicalPidProfile.proofOfAgeScope) == true
+            }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>
@@ -780,12 +802,12 @@ class PidController @Autowired constructor(
     private fun Exception.asPaddedProtocolFailure(): ProtocolFailure =
         this as? ProtocolFailure ?: ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
 
-    private fun <T : Any> blockingPadded(body: () -> ResponseEntity<T>): Mono<ResponseEntity<T>> =
+    private fun <T : Any> blockingPadded(body: () -> T): Mono<T> =
         blocking(body).timeout(Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis - 50),
             Mono.error(ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)))
 
     private fun <T : Any> releasePadded(
-        exchange: ServerWebExchange, response: ResponseEntity<T>, started: Long,
+        exchange: ServerWebExchange, response: ResponseEntity<T>, started: Long, deadline: Instant? = null,
     ): Mono<ResponseEntity<T>> {
         val remaining = service.poaReleaseDelay().minusNanos((System.nanoTime() - started).coerceAtLeast(0))
         val release = Mono.defer {
@@ -795,6 +817,8 @@ class PidController @Autowired constructor(
                 ServerHttpRequestDecorator.getNativeRequest<HttpServerRequest>(exchange.request)
                     .withConnection { it.dispose() }
                 Mono.empty()
+            } else if (deadline != null && !service.poaBindingStillValid(deadline)) {
+                Mono.error(ProtocolFailure(FailureReason.EXPIRED))
             } else Mono.just(response)
         }
         return if (remaining <= Duration.ZERO) release else Mono.delay(remaining).then(release)
@@ -843,7 +867,7 @@ class PidController @Autowired constructor(
     }
     private fun <T : Any> noStore(body: T): ResponseEntity<T> = ResponseEntity.ok().cacheControl(CacheControl.noStore())
         .header(HttpHeaders.PRAGMA, "no-cache").body(body)
-    private fun <T : Any> blocking(body: () -> ResponseEntity<T>): Mono<ResponseEntity<T>> =
+    private fun <T : Any> blocking(body: () -> T): Mono<T> =
         Mono.fromCallable(body).subscribeOn(Schedulers.boundedElastic())
 }
 
@@ -856,27 +880,27 @@ class PidFailureAdvice {
             FailureReason.SIGNER_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
             else -> HttpStatus.BAD_REQUEST
         })
-            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.errorCode ?: failure.reason.name))
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(ErrorHttpResponse(failure.errorCode ?: failure.reason.name))
 
     @ExceptionHandler(ServerWebInputException::class)
     fun inputFailure(@Suppress("UNUSED_PARAMETER") failure: ServerWebInputException): ResponseEntity<ErrorHttpResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .contentType(MediaType.APPLICATION_JSON)
-            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
 
     @ExceptionHandler(DataBufferLimitException::class)
     fun bodyLimitFailure(@Suppress("UNUSED_PARAMETER") failure: DataBufferLimitException): ResponseEntity<ErrorHttpResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .contentType(MediaType.APPLICATION_JSON)
-            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
 
     @ExceptionHandler(Exception::class)
     fun unexpectedFailure(failure: Exception): ResponseEntity<ErrorHttpResponse> {
         if (failure is ResponseStatusException) {
-            return ResponseEntity.status(failure.statusCode).cacheControl(CacheControl.noStore()).build()
+            return ResponseEntity.status(failure.statusCode).cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").build()
         }
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
             .contentType(MediaType.APPLICATION_JSON)
-            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse("INTERNAL_ERROR"))
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(ErrorHttpResponse("INTERNAL_ERROR"))
     }
 }

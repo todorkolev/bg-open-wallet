@@ -198,7 +198,7 @@ class RemoteKeyBrokerClient(
 
     override fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
         purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
-        val copiedPayload = payload.copyOf()
+        val copiedPayload = boundedFinalPayloads(listOf(payload), domain).single()
         return call(svid, 22, {
             writeUTF(keyId); writeUTF(keyVersionId); writeUTF(purpose); writeUTF(domain); writeBounded(copiedPayload)
         }, { OpaqueSignature(readUTF(), readBounded(), readBounded()) })
@@ -214,12 +214,9 @@ class RemoteKeyBrokerClient(
 
     private fun callFinalSet(svid: WorkloadSvid, keyId: String, version: String, purpose: String, domain: String,
         payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?): List<OpaqueSignature> {
-        val copiedPayloads = payloads.map(ByteArray::copyOf)
-        val snapshotFrames = snapshot?.frames()
+        val copiedPayloads = boundedFinalPayloads(payloads, domain)
+        val snapshotFrames = snapshot?.frames
         val payloadLimit = finalPayloadLimit(domain)
-        require(copiedPayloads.size in 1..MAX_FINAL_STATUS_LISTS &&
-            copiedPayloads.all { it.size in 1..payloadLimit } &&
-            copiedPayloads.sumOf { it.size.toLong() } <= MAX_FINAL_SET_BYTES)
         // The template owns its header and fragments. The wire uses only its copied frames.
         require(snapshot == null || snapshot.validFor(copiedPayloads.size))
         val expected = copiedPayloads.size + if (snapshotFrames == null) 0 else 1
@@ -492,10 +489,15 @@ class BrokerRpcServer(
                     result.writeBoolean(temporal.cutoverTrust(svid, input.readUTF()))
                 }
                 22 -> {
-                    val temporal = operations as? TemporalRunOperations
+                    val broker = operations as? FinalSetRpcBackend
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
-                    temporal.finalSign(svid, input.readUTF(), input.readUTF(), input.readUTF(),
-                        input.readUTF(), input.readBounded(MAX_TEMPORAL_BYTES)).let {
+                    val keyId = input.readUTF()
+                    val version = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    broker.requireFinalSignAuthorised(svid, keyId, version, purpose, domain, pidSnapshot = false)
+                    val payload = input.readBounded(finalPayloadLimit(domain), minimum = 1)
+                    broker.signDecodedFinalSet(svid, keyId, version, purpose, domain, DecodedFinalSet.owned(listOf(payload), null)).single().let {
                         result.writeUTF(it.keyVersionId); result.writeBounded(it.signature)
                         result.writeBounded(it.publicKeySpki)
                     }
@@ -560,26 +562,29 @@ class BrokerRpcServer(
                     }
                 }
                 30, 31 -> {
-                    val temporal = operations as? TemporalRunOperations
+                    val broker = operations as? FinalSetRpcBackend
                         ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
                     val keyId = input.readUTF()
                     val version = input.readUTF()
                     val purpose = input.readUTF()
                     val domain = input.readUTF()
+                    broker.requireFinalSignAuthorised(svid, keyId, version, purpose, domain, pidSnapshot = operation == 31)
                     val count = input.readInt()
-                    if (count !in 1..MAX_FINAL_STATUS_LISTS) throw IOException("invalid final set length")
+                    if (count !in 1..MAX_FINAL_STATUS_LISTS || !domain.endsWith("-status") && count != 1) {
+                        throw IOException("invalid final set length")
+                    }
                     var remaining = MAX_FINAL_SET_BYTES
                     val payloads = List(count) {
-                        input.readBounded(minOf(remaining, finalPayloadLimit(domain))).also { remaining -= it.size }
+                        input.readBounded(minOf(remaining, finalPayloadLimit(domain)), minimum = 1).also { remaining -= it.size }
                     }
-                    val signed = if (operation == 31) {
+                    val snapshot = if (operation == 31) {
                         var templateRemaining = MAX_FINAL_HEAD_BYTES
                         val frames = List(count + 2) {
                             input.readBounded(templateRemaining).also { templateRemaining -= it.size }
                         }
-                        temporal.finalSignPidSet(svid, keyId, version, purpose, domain, payloads,
-                            FinalJwsDigestTemplate(frames.first(), frames.drop(1)))
-                    } else temporal.finalSignSet(svid, keyId, version, purpose, domain, payloads)
+                        FinalJwsDigestTemplate.fromDecodedFrames(frames)
+                    } else null
+                    val signed = broker.signDecodedFinalSet(svid, keyId, version, purpose, domain, DecodedFinalSet.owned(payloads, snapshot))
                     result.writeInt(signed.size)
                     signed.forEach {
                         result.writeUTF(it.keyVersionId)
@@ -643,9 +648,9 @@ private fun DataOutputStream.writeBounded(value: ByteArray, limit: Int = MAX_BYT
     write(value)
 }
 
-private fun DataInputStream.readBounded(limit: Int = MAX_BYTES): ByteArray {
+private fun DataInputStream.readBounded(limit: Int = MAX_BYTES, minimum: Int = 0): ByteArray {
     val length = readInt()
-    if (length !in 0..limit) throw IOException("broker frame exceeds limit")
+    if (length !in minimum..limit) throw IOException("broker frame exceeds limit")
     return ByteArray(length).also { readFully(it) }
 }
 

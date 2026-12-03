@@ -56,7 +56,7 @@ class ProvisionedReaderEndToEndTest {
 
         // Signed IACA trust list.
         val operator = TestLote.Operator(now)
-        val issuer = MdocTestPki.create(now)
+        val issuer = MdocTestPki.create(now, dsExtensions = listOf(poaCrlDistributionPointExtension()))
         val trust = VerifierTrustListLoader(listOf(operator.anchor), clock = { now }).load(
             operator.sign(listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))), now.minusSeconds(60), now.plusSeconds(86_400), 3),
         )
@@ -67,10 +67,7 @@ class ProvisionedReaderEndToEndTest {
         val doc = DisclosureMinimizer.AGE_DOCUMENT_TYPE
         val issuerSigned = MdocTestIssuer.issuerSigned(
             issuer, doc, doc,
-            listOf(
-                DisclosureMinimizer.AGE_ATTRIBUTE to MdocTestIssuer.TRUE,
-                "resident_city" to CborEncoding.text("never-disclosed-city"),
-            ),
+            listOf(DisclosureMinimizer.AGE_ATTRIBUTE to MdocTestIssuer.TRUE),
             device.public as ECPublicKey, now.minusSeconds(60), now.plusSeconds(86_400),
             status = 9L to statusUri,
         )

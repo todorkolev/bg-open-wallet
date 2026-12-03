@@ -120,5 +120,11 @@ class ExactBytes(bytes: ByteArray) {
     override fun hashCode(): Int = value.contentHashCode()
 }
 
-data class PoaTokenResult(val accessToken: String, val refreshToken: String, val expiresAt: Instant, val paddedBody: ExactBytes)
-data class PoaGrantResult(val paddedBody: ExactBytes, val granted: Boolean)
+data class PoaTokenResult(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAt: Instant,
+    val paddedBody: ExactBytes,
+    val releaseDeadline: Instant,
+)
+data class PoaGrantResult(val paddedBody: ExactBytes, val granted: Boolean, val releaseDeadline: Instant)

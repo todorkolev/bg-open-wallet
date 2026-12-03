@@ -43,7 +43,7 @@ class TrustedTimeAnchorService(
     }
 
     @Synchronized fun finalizeAtTeardown(): ProjectionHead {
-        if (clock.instant() != context.teardown || engine.isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
+        if (clock.instant().epochSecond != context.teardown.epochSecond || engine.isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
         return engine.append(context.teardown, null, signer, profile.finalTeardownValidityHours, finalize = true)
     }
 }

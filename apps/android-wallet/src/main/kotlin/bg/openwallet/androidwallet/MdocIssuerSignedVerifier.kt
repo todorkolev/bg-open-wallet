@@ -107,6 +107,9 @@ object MdocIssuerSignedVerifier {
         if (isPid) require(namespaces.keys == setOf(PID_DOC_TYPE) && digests.keys == namespaces.keys) {
             "PID requires its canonical namespace"
         }
+        if (isAge) require(namespaces.keys == setOf(AGE_DOC_TYPE) &&
+            digests.keys == namespaces.keys && digests.getValue(AGE_DOC_TYPE).keys == setOf(0)
+        ) { "Proof of age requires exactly one digest in its canonical namespace" }
         val elements = namespaces.mapValues { (namespace, encodedItems) ->
             val expected = requireNotNull(digests[namespace]) { "Namespace $namespace has no MSO digests" }
             val seenDigestIds = HashSet<Int>()
@@ -124,7 +127,10 @@ object MdocIssuerSignedVerifier {
                 val digest = requireNotNull(expected[digestId]) { "IssuerSignedItem digestID is not in the MSO" }
                 require(java.security.MessageDigest.isEqual(Encoding.sha256(tagged), digest)) { "IssuerSignedItem digest mismatch" }
                 val name = MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
-                require(!isAge || name != "age_over_18" || digestId == 0) { "Invalid age digestID" }
+                if (isAge) {
+                    require(name == "age_over_18") { "Unexpected proof-of-age claim" }
+                    MdocStrictCbor(requireNotNull(item["elementValue"])).onlyBoolean()
+                }
                 val unique = names.add(name)
                 if (isPid) require(unique && validPidClaim(name, requireNotNull(item["elementValue"]))) {
                     "Invalid PID element"
@@ -133,6 +139,7 @@ object MdocIssuerSignedVerifier {
             if (isPid) require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) {
                 "PID lacks a mandatory element"
             }
+            if (isAge) require(seenDigestIds == setOf(0)) { "Proof of age requires one disclosed item" }
             names
         }
         var statusIndex: Long? = null
@@ -189,6 +196,7 @@ object MdocIssuerSignedVerifier {
         val chain = MdocDeviceRequestVerifier.parseX5Chain(
             requireNotNull(unprotectedMap[33] ?: protectedMap[33]) { "IssuerAuth x5chain absent" },
         )
+        require(chain.size == 1) { "IssuerAuth x5chain must contain one document signer" }
         val signer = validateDocumentSigner(chain, trustedRoots, now)
         val sigStructure = CborEncoding.array(
             CborEncoding.text("Signature1"),

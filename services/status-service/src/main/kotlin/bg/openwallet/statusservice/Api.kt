@@ -23,23 +23,31 @@ class StatusHttpHandler(
     private val seal: PrivateOperationSeal? = null,
     private val finalTrustCommitted: (String, Set<String>) -> Boolean = { _, _ -> false },
 ) {
+    @Volatile private var verifiedFinalDigest: String? = null
+
     private fun hasQuery(request: ServerRequest): Boolean =
         runCatching { request.uri().rawQuery != null }.getOrDefault(false)
 
+    @Synchronized
     private fun pidHead(target: Long? = null): PairSnapshotHead {
         val now = clock.instant()
         val teardown = plannedTeardown
         if (teardown != null && now >= teardown) {
             val final = preparedFinalHead(now)
-            if (final != null && runCatching {
-                    val statusSet = finalReader?.statusDigests().orEmpty()
-                    finalTrustCommitted(sha256Hex(final.compact.bytes()), statusSet)
-                }.getOrDefault(false)
-            ) {
-                if (target != null && target != final.sequence) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-                requireFinalPidObjects(final)
-                return final
+            if (final != null) {
+                val digest = sha256Hex(final.compact.bytes())
+                val trusted = runCatching {
+                    verifiedFinalDigest == digest ||
+                        finalTrustCommitted(digest, finalReader?.statusDigests().orEmpty())
+                }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+                if (trusted) {
+                    verifiedFinalDigest = digest
+                    if (target != null && target != final.sequence) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                    requireFinalPidObjects(final)
+                    return final
+                }
             }
+            if (verifiedFinalDigest != null) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
             return chain.ordinaryHeadOrNull()?.takeIf {
                 now < it.expiresAt && (target == null || target <= it.sequence) && it.compact.bytes().size <= 262_144
             } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
@@ -58,7 +66,7 @@ class StatusHttpHandler(
         val expiry = teardown.plus(Duration.ofDays(31))
         if (now >= expiry) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
         val final = chain.finalHeadOrNull() ?: run {
-            runCatching { chain.resync() }
+            runCatching { chain.resync() }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
             chain.finalHeadOrNull()
         }
         if (final != null && (final.issuedAt != teardown || final.expiresAt != expiry)) {
@@ -120,6 +128,9 @@ class StatusHttpHandler(
         }.subscribeOn(Schedulers.boundedElastic())
             .flatMap { head ->
                 requireStillServeable(head)
+                if (verifiedFinalDigest != null && head.issuedAt != plannedTeardown) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                }
                 ServerResponse.ok()
                     .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain-object.v1+jws"))
                     .cacheControl(CacheControl.noCache().mustRevalidate())

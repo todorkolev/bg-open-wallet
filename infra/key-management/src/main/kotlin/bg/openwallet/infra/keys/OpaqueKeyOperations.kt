@@ -232,10 +232,12 @@ class PreparedSignerPublic internal constructor(val keyVersionId: String, spki: 
  * A dependent compact JWS whose payload contains the SHA-256 hex digests of
  * the preceding compact JWSs, exactly once each and in signing order.
  */
-class FinalJwsDigestTemplate(protectedHeader: ByteArray, payloadFragments: List<ByteArray>) {
-    private val header = protectedHeader.copyOf()
-    private val fragments = payloadFragments.map(ByteArray::copyOf)
-    internal fun frames(): List<ByteArray> = listOf(header.copyOf()) + fragments.map(ByteArray::copyOf)
+class FinalJwsDigestTemplate private constructor(internal val frames: List<ByteArray>) {
+    constructor(protectedHeader: ByteArray, payloadFragments: List<ByteArray>) :
+        this(copyTemplateFrames(protectedHeader, payloadFragments))
+
+    private val header = frames.first()
+    private val fragments = frames.subList(1, frames.size)
 
     fun signingInput(compactJwsDigests: List<String>): ByteArray {
         require(fragments.size == compactJwsDigests.size + 1)
@@ -257,8 +259,23 @@ class FinalJwsDigestTemplate(protectedHeader: ByteArray, payloadFragments: List<
         header.isNotEmpty() && fragments.size == count + 1 &&
             header.size.toLong() + fragments.sumOf { it.size.toLong() } + count * 64L <= MAX_FINAL_HEAD_BYTES * 3L / 4L - 4
 
-    private companion object {
-        val sha256Hex = Regex("[0-9a-f]{64}")
+    internal companion object {
+        private val sha256Hex = Regex("[0-9a-f]{64}")
+
+        /** Called only by the decoder after it has bounded and allocated every frame. */
+        fun fromDecodedFrames(frames: List<ByteArray>) = FinalJwsDigestTemplate(frames)
+
+        private fun copyTemplateFrames(header: ByteArray, fragments: List<ByteArray>): List<ByteArray> {
+            require(header.size in 1..MAX_FINAL_HEAD_BYTES && fragments.size in 1..MAX_FINAL_STATUS_LISTS + 1)
+            val frames = mutableListOf(header.copyOf())
+            var remaining = MAX_FINAL_HEAD_BYTES - header.size
+            for (fragment in fragments) {
+                require(frames.size <= MAX_FINAL_STATUS_LISTS + 1 && fragment.size <= remaining)
+                remaining -= fragment.size
+                frames.add(fragment.copyOf())
+            }
+            return frames
+        }
     }
 }
 
@@ -267,6 +284,38 @@ const val MAX_FINAL_STATUS_LISTS = 4_096
 internal const val MAX_FINAL_PAYLOAD_BYTES = 1_000_000
 internal const val MAX_FINAL_HEAD_BYTES = 4 * 1024 * 1024
 internal const val MAX_FINAL_SET_BYTES = 64 * 1024 * 1024
+
+/** Carries frame ownership from the RPC decoder to the broker. */
+class DecodedFinalSet private constructor(
+    internal val payloads: List<ByteArray>,
+    internal val snapshot: FinalJwsDigestTemplate?,
+) {
+    internal companion object {
+        @JvmSynthetic
+        fun owned(payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?) = DecodedFinalSet(payloads, snapshot)
+    }
+}
+
+internal interface FinalSetRpcBackend {
+    fun requireFinalSignAuthorised(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, pidSnapshot: Boolean)
+    fun signDecodedFinalSet(svid: WorkloadSvid, keyId: String, version: String, purpose: String,
+        domain: String, frames: DecodedFinalSet): List<OpaqueSignature>
+}
+
+internal fun boundedFinalPayloads(payloads: List<ByteArray>, domain: String, copy: Boolean = true): List<ByteArray> {
+    require(payloads.size in 1..MAX_FINAL_STATUS_LISTS)
+    val limit = finalPayloadLimit(domain)
+    var remaining = MAX_FINAL_SET_BYTES
+    val copies = ArrayList<ByteArray>()
+    for (payload in payloads) {
+        require(copies.size < MAX_FINAL_STATUS_LISTS && payload.size in 1..minOf(limit, remaining))
+        remaining -= payload.size
+        copies.add(if (copy) payload.copyOf() else payload)
+    }
+    require(copies.isNotEmpty())
+    return copies
+}
 
 internal fun finalPayloadLimit(domain: String): Int =
     if (domain == "trust") MAX_FINAL_HEAD_BYTES else MAX_FINAL_PAYLOAD_BYTES

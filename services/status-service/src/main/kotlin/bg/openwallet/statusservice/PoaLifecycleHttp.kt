@@ -326,6 +326,7 @@ internal class PoaInternalLifecycle(
                 row.get("reference_json", ByteArray::class.java)!!,
             )
         }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { row ->
+            requireMutationOpen()
             if (references(JSON.readTree(row.referenceJson)["references"]) != association.poa ||
                 (row.preparationSha256 != null && row.preparationSha256 != digest)
             ) {
@@ -333,6 +334,7 @@ internal class PoaInternalLifecycle(
             }
             if (row.preparedReceipt != null) return@flatMap Mono.just(row.preparedReceipt)
             Mono.fromCallable {
+                requireMutationOpen()
                 if (retirement == null) "NONE" else CompactJwsCodec(signer).sign(
                     retirement, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false,
                 ).bytes().toString(Charsets.US_ASCII)

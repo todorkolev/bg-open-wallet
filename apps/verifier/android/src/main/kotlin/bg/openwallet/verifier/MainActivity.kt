@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import bg.openwallet.verifier.proximity.VerifierProximityController
 import bg.openwallet.verifier.proximity.OfflineTokenStatusListChecker
-import bg.openwallet.verifier.proximity.VerifierStatusListBundle
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.CompletedCheck
 import bg.openwallet.verifier.proximity.ExchangeStage
@@ -55,7 +54,7 @@ class MainActivity : ComponentActivity() {
         uri ?: return@registerForActivityResult
         background.execute {
             val message = runCatching {
-                trust.importStatusBundle(readSmallText(uri, VerifierStatusListBundle.MAX_BYTES))
+                trust.importStatusBundle(readSmallText(uri, VerifierTrustConfiguration.MAX_STATUS_IMPORT_BYTES))
             }.fold({ R.string.setup_status_imported }, { R.string.setup_status_rejected })
             runOnUiThread { refreshSetup(message) }
         }

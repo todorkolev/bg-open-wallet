@@ -1,7 +1,9 @@
-#if os(iOS) && !targetEnvironment(simulator) && canImport(DeviceCheck) && canImport(Security)
-import DeviceCheck
 import Foundation
 import IOSWalletCore
+
+#if os(iOS) && !targetEnvironment(simulator) && canImport(DeviceCheck) && canImport(Security)
+import CryptoKit
+import DeviceCheck
 import Security
 
 struct AppleAppAttestFacade: AppAttestProvider {
@@ -63,3 +65,40 @@ struct AppAttestKeychain: AppAttestKeyStore {
     }
 }
 #endif
+
+struct AppleAppAttestHolderHardwareAttester: LiveHolderHardwareAttester {
+    var isSupported: Bool {
+        #if os(iOS) && !targetEnvironment(simulator) && canImport(DeviceCheck)
+        DCAppAttestService.shared.isSupported
+        #else
+        false
+        #endif
+    }
+
+    func attest(holders: [LiveHolderKey], runID: String, nonce: String,
+                context: LiveHolderAttestationContext) async throws -> [LiveAppleHolderAttestation] {
+        #if os(iOS) && !targetEnvironment(simulator) && canImport(DeviceCheck)
+        let service = DCAppAttestService.shared
+        guard service.isSupported else { throw LiveWalletError.insufficientKeyAssurance }
+        let orderedSPKI = holders.reduce(into: Data()) { $0.append($1.publicKey.spkiDER) }
+        let transcript = try JSONSerialization.data(withJSONObject: [
+            "c_nonce": nonce,
+            "issuance_process_id": context.processID,
+            "ordered_target_spki_sha256": try WalletEncoding.sha256Hex(orderedSPKI),
+            "purpose": "bgow-apple-app-attest-ka-v1",
+            "run_id": runID,
+            "unit_handle": context.unitHandle,
+        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        let clientDataHash = Data(SHA256.hash(data: transcript))
+        var attestations: [LiveAppleHolderAttestation] = []
+        for _ in holders {
+            let keyID = try await service.generateKey()
+            let evidence = try await service.attestKey(keyID, clientDataHash: clientDataHash)
+            attestations.append(LiveAppleHolderAttestation(keyID: keyID, attestationObject: evidence))
+        }
+        return attestations
+        #else
+        throw LiveWalletError.insufficientKeyAssurance
+        #endif
+    }
+}

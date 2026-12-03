@@ -1,5 +1,6 @@
 package bg.openwallet.integration.truststatus
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.statusservice.EmbeddedPostgres
 import bg.openwallet.statusservice.FinalPidSnapshotBuilder
 import bg.openwallet.statusservice.InMemorySnapshotPersistence
@@ -413,8 +414,20 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val coverage = TombstoneCoverage(RUN_START, horizon, RUN_START, horizon, RUN_START, horizon, PLANNED_TEARDOWN, horizon)
     val coverages = statusSigners.associate { it.logicalKeyId to coverage }
     val tombstone = finalizer.createFinal(PLANNED_TEARDOWN, uris, coverages)
+    val finalStatusRows = lists.map { list ->
+        val ns = when (list.type) {
+            StatusListType.WIA_CLIENT_STATUS -> "wia"
+            StatusListType.KA_KEY_STORAGE_STATUS -> "ka"
+            StatusListType.PROOF_OF_AGE_MDOC -> "poa"
+            StatusListType.PID_MDOC -> "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
+            StatusListType.GENERIC_MEMBERSHIP_SD_JWT_VC -> error("unexpected membership list in teardown")
+        }
+        val uri = "https://status.bg-open-wallet.test/$ns/v1/${trust.context.runId}/${list.id}"
+        FinalStatusListDigest(list.type.name, uri, digest(tombstone.statusObjects.getValue(uris.getValue(list.id)).bytes()))
+    }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
     val finalTrust = trust.projections.finalizeAtTeardown(
-        tombstone.statusObjects.values.map { digest(it.bytes()) }.sorted(), digest(tombstone.finalPidSnapshot.bytes()),
+        finalStatusRows, digest(tombstone.finalPidSnapshot.bytes()),
         digest(finalTime.compact.bytes()),
     )
     checkThat(tombstone.teardown == PLANNED_TEARDOWN && tombstone.expiresAt == horizon, "status retains original signed horizon")

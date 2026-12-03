@@ -1,6 +1,7 @@
 package bg.openwallet.wallet.net
 
 import bg.openwallet.androidwallet.CatalogueMembershipTrust
+import bg.openwallet.wallet.BuildConfig
 import bg.openwallet.wallet.publicKey
 import java.net.HttpURLConnection
 import java.net.Proxy
@@ -23,6 +24,10 @@ internal data class LiveSettings(
     /** Trusted ISO/IEC 18013-5 reader (RP access) roots, Base64 DER, one per line. Empty fails closed. */
     val readerRoots: String = "",
     val pidStatusOrigin: URI = defaultPidStatusOrigin,
+    val pidReplacement: PidActivationLineage? = BuildConfig.PID_REPLACEMENT_PREDECESSOR.takeIf(String::isNotEmpty)?.let {
+        PidActivationLineage(PidActivationLineage.Kind.LOST_UNIT_REPLACEMENT, it, BuildConfig.PID_REPLACEMENT_STATUS_COMMIT)
+    },
+    val membershipAuthorizationServer: String = BuildConfig.LIVE_MEMBERSHIP_AUTHORIZATION_SERVER,
 ) {
     fun endpoints(policy: LiveTransportPolicy) = LiveService.entries.associateWith { service ->
         val value = bases.getValue(service).trim()

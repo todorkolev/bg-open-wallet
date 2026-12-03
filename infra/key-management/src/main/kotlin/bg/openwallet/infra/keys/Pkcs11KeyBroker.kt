@@ -136,7 +136,8 @@ class Pkcs11KeyBroker(
      * subject has no pin for the asserted role is refused (fail closed).
      */
     private val operatorApprovalRoles: Map<String, Set<String>> = emptyMap(),
-) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, AutoCloseable {
+    retentionClock: () -> Pair<String, Long>? = ::readRetentionClock,
+) : OpaqueKeyOperations, TemporalRunOperations, PreReadOperationAuthorizer, FinalSetRpcBackend, AutoCloseable {
     init {
         require(operatorApprovalRoles.keys == operatorApprovalKeys.keys) {
             "every pinned operator approval key must pin its roles, and only pinned subjects may carry roles"
@@ -199,7 +200,7 @@ class Pkcs11KeyBroker(
         // superseded key is destroyed now, an unexpired one at its original expiry. Unreadable state refuses.
         try {
             temporal = runId?.let {
-                TemporalRunState(tokenStateRoot.resolve(".bgow-temporal"), it, domain, lifecycleClock, monotonicNanos)
+                TemporalRunState(tokenStateRoot.resolve(".bgow-temporal"), it, domain, lifecycleClock, monotonicNanos, retentionClock)
             }
             loadLives()
             loadRings()
@@ -339,6 +340,9 @@ class Pkcs11KeyBroker(
 
     /** The expiry trigger: ends every key whose expiry was reached and every superseded ring key whose overlap ended. */
     private fun reapDue() {
+        keys["trust-projection-signer"]?.takeIf { it.tokenObjectId == nextTrustObjectId }?.let { key ->
+            synchronized(key) { destroyExpiredTrustSuccessor(key) }
+        }
         val now = lifecycleNow()
         var failure: Exception? = null
         for (life in pending.mapNotNull { lives[it] }.filter { it.end == null && !now.isBefore(it.expiresAt) }) {
@@ -604,8 +608,15 @@ class Pkcs11KeyBroker(
             val state = temporal
             if (state != null && state.phase() in setOf(TemporalPhase.NEXT, TemporalPhase.CUTOVER,
                     TemporalPhase.FINAL_PENDING, TemporalPhase.SEALED)) {
+                var status = KeyStatus.CURRENT
                 val nextSpki = try { token.loadExistingP256(nextTrustObjectId) }
-                catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+                catch (failure: Exception) {
+                    if (!state.trustDestructionAuthorized()) refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
+                    try { token.requirePublicRetainedWithoutPrivate(nextTrustObjectId) }
+                    catch (invalid: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, invalid) }
+                    status = KeyStatus.DESTROYED
+                    state.nextPublicSpki()
+                }
                 if (!MessageDigest.isEqual(nextSpki, state.nextPublicSpki())) {
                     refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
                 }
@@ -615,7 +626,7 @@ class Pkcs11KeyBroker(
                         ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
                     keys[definition.keyId] = TokenKey(definition,
                         state.nextVersionId() ?: refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED),
-                        nextSpki, tokenObjectId = nextTrustObjectId)
+                        nextSpki, tokenObjectId = nextTrustObjectId).also { it.status.set(status) }
                 }
             }
         }
@@ -783,53 +794,86 @@ class Pkcs11KeyBroker(
         purpose: String, domain: String, payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate): List<OpaqueSignature> =
         signFinalBatch(svid, keyId, keyVersionId, purpose, domain, payloads, snapshot)
 
+    override fun requireFinalSignAuthorised(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, pidSnapshot: Boolean) {
+        finalSigningKey(svid, keyId, keyVersionId, purpose, domain, pidSnapshot)
+    }
+
+    private fun finalSigningKey(svid: WorkloadSvid, keyId: String, version: String,
+        purpose: String, requestedDomain: String, pidSnapshot: Boolean): TokenKey {
+        val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (domain != requestedDomain || key.definition.domain != domain || keyId != finalSignerForDomain(domain) ||
+            key.definition.purpose != purpose || key.versionId != version ||
+            (domain == "pid-status") != pidSnapshot || key.status.get() != KeyStatus.CURRENT) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) {
+            refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        }
+        val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        if (!state.hasSealedTrustReplay()) state.requireFinalOperationAvailable(keyId)
+        state.requireFinalSecond()
+        return key
+    }
+
+    // Only the RPC decoder may transfer its privately owned frame buffers.
+    override fun signDecodedFinalSet(svid: WorkloadSvid, keyId: String, version: String, purpose: String,
+        domain: String, frames: DecodedFinalSet): List<OpaqueSignature> =
+        signFinalBatch(svid, keyId, version, purpose, domain, frames.payloads, frames.snapshot, copyPayloads = false)
+
     private fun signFinalBatch(
         svid: WorkloadSvid, keyId: String, keyVersionId: String, purpose: String, domain: String,
-        payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?,
+        payloads: List<ByteArray>, snapshot: FinalJwsDigestTemplate?, copyPayloads: Boolean = true,
     ): List<OpaqueSignature> {
-        val copiedPayloads = payloads.map(ByteArray::copyOf)
-        // The template copies its input at construction and never exposes its backing arrays.
-        val snapshotFrames = snapshot?.frames().orEmpty()
-        val state = temporal ?: refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
-        val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        val key = finalSigningKey(svid, keyId, keyVersionId, purpose, domain, snapshot != null)
+        val state = requireNotNull(temporal)
         return synchronized(key) {
-            val statusDomain = domain in setOf("wia-status", "ka-status", "pid-status", "poa-status")
-            if (domain !in setOf("trusted-time", "trust") && !statusDomain ||
-                !statusDomain && copiedPayloads.size != 1 ||
-                (domain == "pid-status") != (snapshot != null) ||
-                snapshot != null && !snapshot.validFor(copiedPayloads.size) ||
-                copiedPayloads.size !in 1..MAX_FINAL_STATUS_LISTS ||
-                copiedPayloads.any { it.size !in 1..finalPayloadLimit(domain) } ||
-                copiedPayloads.sumOf { it.size.toLong() } > MAX_FINAL_SET_BYTES ||
-                domain != this.domain || key.definition.domain != domain || purpose != key.definition.purpose ||
-                key.versionId != keyVersionId || key.status.get() != KeyStatus.CURRENT
-            ) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-            if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) {
-                refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+            val statusDomain = domain.endsWith("-status")
+            val inputs = try {
+                boundedFinalPayloads(payloads, domain, copy = copyPayloads)
+            } catch (failure: IllegalArgumentException) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+            if (!statusDomain && inputs.size != 1 || snapshot != null && !snapshot.validFor(inputs.size)) {
+                refused(KeyBrokerRefusalReason.WRONG_OPERATION)
             }
-            if (snapshot != null) {
-                try { requireFinalPidSnapshot(snapshot, copiedPayloads, key.versionId, state.binding().horizon) }
-                catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+            if (domain == "trust") state.replayFinalTrustProjection(inputs.single())?.let {
+                return@synchronized listOf(OpaqueSignature(key.versionId, it, key.publicSpki))
             }
-            state.validateAndReserveFinalOperation(keyId, key.versionId, finalBatchDigest(copiedPayloads, snapshotFrames),
-                if (statusDomain) null else copiedPayloads.single())
+            val snapshotFrames = snapshot?.frames.orEmpty()
+            val horizon = state.binding().horizon
+            val lists: List<FinalStatusList>
+            val predecessor: String?
+            try {
+                lists = if (statusDomain) requireFinalStatusLists(inputs, domain, key.versionId, key.publicSpki,
+                    horizon, state.statusCertificateDigest(keyId)) else emptyList()
+                predecessor = snapshot?.let { validateFinalPidTemplate(it, lists, key.versionId, horizon) }
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+            // Recheck the key and phase after the batch is buffered and validated.
+            if (keys[keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
+            state.validateAndReserveFinalOperation(keyId, key.versionId, finalBatchDigest(inputs, snapshotFrames),
+                if (statusDomain) null else inputs.single())
             fun sign(input: ByteArray): OpaqueSignature {
                 state.requireFinalSecond()
                 val signature = try { token.signP256(key.tokenObjectId, input) }
                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 return OpaqueSignature(key.versionId, signature, key.publicSpki)
             }
-            val signed = copiedPayloads.map(::sign).toMutableList()
-            val signingInputs = copiedPayloads.toMutableList()
+            val signed = inputs.map(::sign).toMutableList()
+            val signingInputs = inputs.toMutableList()
             if (snapshot != null) {
-                val compactDigests = copiedPayloads.zip(signed).map { (input, sig) ->
+                val compactDigests = inputs.zip(signed).map { (input, sig) ->
                     compactJwsDigest(input, sig.signature)
                 }
                 val input = snapshot.signingInput(compactDigests)
+                try {
+                    require(requireFinalPidSnapshot(input, lists, compactDigests, key.versionId, horizon) == predecessor)
+                } catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
                 signingInputs += input
                 signed += sign(input)
             }
-            state.sealFinalSet(finalBatchDigest(signingInputs, signed.map(OpaqueSignature::signature)))
+            val trustResult = if (domain == "trust") inputs.single() to signed.single().signature else null
+            state.sealFinalSet(finalBatchDigest(signingInputs, signed.map(OpaqueSignature::signature)), trustResult)
             signed
         }
     }
@@ -957,17 +1001,32 @@ class Pkcs11KeyBroker(
         if (keyId == CA_KEY) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         return synchronized(key) {
-            authorised(svid, keyId, purpose, domain)
+            val projection = domain == "trust" && keyId == "trust-projection-signer" && temporal != null
+            checkKeyAccess(svid, key, purpose, domain)
+            if (keys[keyId] !== key) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             val input = payload.copyOf()
             val signature = try {
                 when (key.definition.keyClass) {
                     KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256 -> {
-                        if (domain == "trust" && keyId == "trust-projection-signer" &&
-                            temporal != null && TrustProjectionJws.isProjectionInput(input)) {
-                            temporal.signTrustProjection(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
-                        } else token.signP256(key.tokenObjectId, input)
+                        if (projection && TrustProjectionJws.isProjectionInput(input)) {
+                            val state = requireNotNull(temporal)
+                            state.replayTrustProjection(input)?.let {
+                                return@synchronized OpaqueSignature(it.keyVersionId, it.signature, it.spki)
+                            }
+                            state.signTrustProjection(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
+                        } else {
+                            requireOrdinaryKeyUse(key)
+                            if (domain == "trusted-time" && temporal != null) {
+                                try { TimeAnchorJws.requireOrdinaryInput(input, key.versionId, temporal.binding().horizon) }
+                                catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+                            }
+                            token.signP256(key.tokenObjectId, input)
+                        }
                     }
-                    KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> token.sign(key.tokenObjectId, input)
+                    KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> {
+                        requireOrdinaryKeyUse(key)
+                        token.sign(key.tokenObjectId, input)
+                    }
                     else -> refused(KeyBrokerRefusalReason.WRONG_OPERATION)
                 }
             } catch (failure: KeyBrokerRefusalException) {
@@ -1048,7 +1107,9 @@ class Pkcs11KeyBroker(
     }
 
     override fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
-        val key = authorised(svid, keyId, purpose, domain)
+        val key = if (domain == "trust" && keyId == "trust-projection-signer" && temporal != null) {
+            (keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)).also { checkKeyAccess(svid, it, purpose, domain) }
+        } else authorised(svid, keyId, purpose, domain)
         if (key.definition.keyClass !in setOf(
                 KeyClass.ONLINE_SIGNER_P256,
                 KeyClass.SYNTHETIC_CA_P256,
@@ -1529,7 +1590,8 @@ class Pkcs11KeyBroker(
                 !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.versionId)) return false
             if (key.tokenObjectId == nextTrustObjectId) {
                 if (temporal?.phase() == TemporalPhase.SEALED) {
-                    refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                    if (!destroyExpiredTrustSuccessor(key)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                    return true
                 }
                 try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
@@ -1560,6 +1622,15 @@ class Pkcs11KeyBroker(
         }
     }
 
+    /** Caller holds the key monitor. The durable expiry decision also authorizes interrupted erasure recovery. */
+    private fun destroyExpiredTrustSuccessor(key: TokenKey): Boolean {
+        if (key.status.get() == KeyStatus.DESTROYED || temporal?.authorizeExpiredTrustDestruction() != true) return false
+        try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
+        catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        key.status.set(KeyStatus.DESTROYED)
+        return true
+    }
+
     override fun status(keyId: String): KeyStatus? {
         endedIfDue(keyId)
         return existingEnvelope(keyId)?.current?.key?.status?.get()
@@ -1569,14 +1640,22 @@ class Pkcs11KeyBroker(
 
     private fun authorised(svid: WorkloadSvid, keyId: String, purpose: String, requestedDomain: String): TokenKey {
         val key = keys[keyId] ?: refused(endedRefusal(lives[keyId]))
+        checkKeyAccess(svid, key, purpose, requestedDomain)
+        requireOrdinaryKeyUse(key)
+        return key
+    }
+
+    private fun checkKeyAccess(svid: WorkloadSvid, key: TokenKey, purpose: String, requestedDomain: String) {
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         if (requestedDomain != domain || key.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         if (purpose != key.definition.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
         if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+    }
+
+    private fun requireOrdinaryKeyUse(key: TokenKey) {
+        val keyId = key.definition.keyId
         temporal?.requireOrdinaryPrivateUse(keyId)
-        // The run-horizon refusal applies first; from expires_at the key is refused and destroyed by the reaper's path.
         endedIfDue(keyId)?.let { refused(endedRefusal(it)) }
-        return key
     }
 
     private fun identityMatches(svid: WorkloadSvid, requestedDomain: String, definition: StaticKeyDefinition): Boolean =
@@ -1642,9 +1721,10 @@ class Pkcs11KeyBroker(
         operatorApprovalRoles = operatorApprovalRoles,
     )
 
-    override fun close() {
+    @Synchronized override fun close() {
         stopReaper.countDown()
-        reaper.join(5_000)
+        temporal?.close()
+        reaper.join()
         try { token.close() } finally { releaseVolume() }
     }
 

@@ -250,15 +250,36 @@ class StatusListPublisher(
             prepared.complete(prepared.signer.signP1363(prepared.signingInput.copyOf()))
         }
 
-    fun publishFinalTombstone(
-        list: StatusList,
-        uri: String,
+    fun publishFinalSet(
+        sources: List<StatusListSource>,
+        snapshotBuilder: FinalPidSnapshotBuilder,
+        epoch: FinalEpoch,
         at: Instant,
-        epoch: Long? = null,
-        expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS),
-    ): PublishedStatusList {
-        val prepared = prepare(list, uri, at, epoch, expiry)
-        return prepared.complete(prepared.signer.signFinalP1363(prepared.signingInput.copyOf()))
+        expiry: Instant,
+    ): Pair<List<PublishedStatusList>, PairSnapshotHead> = withRunLock {
+        requireFinalCapacity(sources.map(StatusListSource::list))
+        val prepared = sources.map { (list, uri) ->
+            prepare(list.stagedFinalization(), uri, at, epoch.sequence.takeIf { list.type.isPid }, expiry)
+        }
+        if (prepared.map { it.uri }.distinct().size != prepared.size) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val bySigner = prepared.groupBy { it.signer.logicalKeyId }.toSortedMap()
+            .mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.type.name }, { it.uri })) }
+        val pidLists = bySigner["pid-status-signer"] ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val snapshotTemplate = snapshotBuilder.prepare(at, expiry, epoch, pidLists)
+        val published = mutableListOf<PublishedStatusList>()
+        var snapshot: PairSnapshotHead? = null
+        operationSeal.seal()
+        bySigner.forEach { (logical, rows) ->
+            val template = snapshotTemplate.takeIf { logical == "pid-status-signer" }
+            val signatures = rows.first().signer.signFinalSetP1363(rows.map { it.signingInput }, template)
+            if (signatures.size != rows.size + if (template == null) 0 else 1) {
+                throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+            }
+            val signed = rows.mapIndexed { index, row -> row.complete(signatures[index]) }
+            published += signed
+            if (template != null) snapshot = snapshotBuilder.complete(at, expiry, epoch, template, signed, signatures.last())
+        }
+        published.toList() to checkNotNull(snapshot)
     }
 
     internal fun prepare(

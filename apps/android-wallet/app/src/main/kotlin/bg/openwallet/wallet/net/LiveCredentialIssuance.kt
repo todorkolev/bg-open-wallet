@@ -86,9 +86,11 @@ internal interface LiveIssuedCredentialVault {
         receiptDigest: String? = null,
     ): Int
 
+    suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>): Int = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+
     suspend fun pendingPidPair(): PendingLivePidPair? = null
     suspend fun savePendingPidPair(pair: PendingLivePidPair?): Unit = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
-    suspend fun admitActivatedPair(pair: PidPairBinding, mdoc: SingleUsePidInstance, issuer: String, activatedAt: Instant): Int =
+    suspend fun admitActivatedPair(pair: PidPairBinding, mdoc: SingleUsePidInstance, issuer: String, activatedAt: Instant, supersedePid: Boolean): Int =
         throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
     fun pidPairAlreadyCommitted(issuanceId: String): Boolean = false
     fun predecessorPairReference(): String? = null
@@ -120,6 +122,7 @@ internal data class PendingLivePidPair(
     val sdJwt: String,
     val sdJwtAlias: String,
     val lineage: PidActivationLineage = PidActivationLineage.initial,
+    val discarding: Boolean = false,
 )
 
 internal data class PidActivationLineage(
@@ -575,6 +578,7 @@ internal object HolderSdJwtVerifier {
         receiptSigner: PublicKey? = null,
         pidSigningHistory: PidSigningHistory? = null,
         pidStatusOrigin: URI = defaultPidStatusOrigin,
+        pinnedSignerKeyID: String? = null,
     ): Verified {
         fun refuse(): Nothing = throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
@@ -597,6 +601,12 @@ internal object HolderSdJwtVerifier {
         if (listOfNotNull(excludedSigner, receiptSigner).any { it.encoded.contentEquals(chain.first().publicKey.encoded) } ||
             !chainsToRoot(chain, roots, now)) refuse()
         if (!matchesIssuerSan(chain.first(), expectedIssuer)) refuse()
+        if (pinnedSignerKeyID != null) {
+            val fingerprint = LiveWalletCredentialAuthorization.b64url(
+                LiveWalletCredentialAuthorization.sha256(chain.first().publicKey.encoded),
+            )
+            if (header["kid"] != pinnedSignerKeyID || pinnedSignerKeyID != "membership-credential-signer.$fingerprint") refuse()
+        }
         if (isPid) {
             val spkiDigest = MessageDigest.getInstance("SHA-256").digest(chain.first().publicKey.encoded)
             val kid = "pid-sd-jwt-signer." + Base64.getUrlEncoder().withoutPadding().encodeToString(spkiDigest)
@@ -1054,11 +1064,16 @@ internal class EncryptedLiveCredentialVault(
     private val pidLastMetadata: () -> PidBatchMetadata? = { null },
     private val admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null,
     private val admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null,
-    private val admitVerifiedPair: ((PidPairBinding, SingleUsePidInstance, String, Instant) -> Int)? = null,
+    private val admitVerifiedPair: ((PidPairBinding, SingleUsePidInstance, String, Instant, Boolean) -> Int)? = null,
     private val hasActivatedPair: (String) -> Boolean = { false },
+    private val admitPoa: ((List<SingleUsePidInstance>) -> Int)? = null,
 ) : LiveIssuedCredentialVault {
     private val lock = Mutex()
     private var lastAdmittedPid: PidSummary? = null
+
+    override suspend fun admitPoaBatch(instances: List<SingleUsePidInstance>): Int = lock.withLock {
+        (admitPoa ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE))(instances)
+    }
 
     override suspend fun pendingPidPair(): PendingLivePidPair? = lock.withLock { load().pendingPair }
 
@@ -1067,10 +1082,10 @@ internal class EncryptedLiveCredentialVault(
     }
 
     override suspend fun admitActivatedPair(
-        pair: PidPairBinding, mdoc: SingleUsePidInstance, issuer: String, activatedAt: Instant,
+        pair: PidPairBinding, mdoc: SingleUsePidInstance, issuer: String, activatedAt: Instant, supersedePid: Boolean,
     ): Int = lock.withLock {
         val admit = admitVerifiedPair ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
-        admit(pair, mdoc, issuer, activatedAt)
+        admit(pair, mdoc, issuer, activatedAt, supersedePid)
     }
 
     override fun pidPairAlreadyCommitted(issuanceId: String): Boolean = hasActivatedPair(issuanceId)
@@ -1300,6 +1315,7 @@ internal class EncryptedLiveCredentialVault(
                         PidActivationLineage(PidActivationLineage.Kind.valueOf(kind), row["predecessor"] as String,
                             row["lost_unit_status_commit"] as? String)
                     } ?: PidActivationLineage.initial,
+                    discarding = row["discarding"] == true,
                 )
             }
             State(pid, extended, pending)
@@ -1316,6 +1332,7 @@ internal class EncryptedLiveCredentialVault(
                 put("pending_pid_pair", buildMap {
                     put("run_id", pending.runId)
                     put("activation_kind", pending.lineage.kind.name)
+                    if (pending.discarding) put("discarding", true)
                     put("predecessor", pending.lineage.predecessor)
                     pending.lineage.lostUnitStatusCommit?.let { put("lost_unit_status_commit", it) }
                     put("issuer", pending.issuer)
@@ -1439,7 +1456,7 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
     companion object {
         const val ALIAS_PREFIX = "bgow.wallet.credential."
         private const val PID_AUTH_WINDOW_SECONDS = 60
-        private val holderPrefixes = listOf("pid", "mdl", "ehic").map { ALIAS_PREFIX + it + ".attested." }
+        private val holderPrefixes = listOf("pid", "mdl", "ehic", "poa", "membership").map { ALIAS_PREFIX + it + ".attested." }
 
         fun isAttestedHolder(alias: String): Boolean = holderPrefixes.any(alias::startsWith)
 
@@ -1484,10 +1501,11 @@ internal class AndroidKeystoreCredentialKeys(context: Context, private val promp
 /** Session-owned hooks the gateway factory uses to build the live credential vault. */
 internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
+    @Volatile var admitPoa: ((List<SingleUsePidInstance>) -> Int)? = null
     @Volatile var admitPidWithIssuer: ((List<SingleUsePidInstance>, String) -> Int)? = null
     @Volatile var admitPidWithMetadata: ((List<SingleUsePidInstance>, String, String?, String?) -> Int)? = null
     @Volatile var hasActivatedPair: (String) -> Boolean = { false }
-    @Volatile var admitVerifiedPair: ((PidPairBinding, SingleUsePidInstance, String, Instant) -> Int)? = null
+    @Volatile var admitVerifiedPair: ((PidPairBinding, SingleUsePidInstance, String, Instant, Boolean) -> Int)? = null
     @Volatile var pidRemaining: (Instant) -> Int = { 0 }
     @Volatile var pidValidUntil: () -> Instant? = { null }
     @Volatile var pidLastMetadata: () -> PidBatchMetadata? = { null }
@@ -1508,8 +1526,9 @@ internal class LiveCredentialHooks {
                 admitPidWithIssuer?.invoke(instances, issuer) ?: admitPid(instances)
             },
             hasActivatedPair = { hasActivatedPair(it) },
-            admitVerifiedPair = { pair, mdoc, issuer, at ->
-                admitVerifiedPair?.invoke(pair, mdoc, issuer, at) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+            admitPoa = { instances -> admitPoa?.invoke(instances) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) },
+            admitVerifiedPair = { pair, mdoc, issuer, at, supersedePid ->
+                admitVerifiedPair?.invoke(pair, mdoc, issuer, at, supersedePid) ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
             },
             admitPidWithMetadata = { instances, issuer, batchId, receiptDigest ->
                 admitPidWithMetadata?.invoke(instances, issuer, batchId, receiptDigest)

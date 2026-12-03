@@ -708,8 +708,12 @@ import {
             ("range(0, 2, (1e28 + 1) - 1e28)", None),
             ("range(0, 2, (1e160 + 1) - 1e160)", "step cannot be zero"),
             ("range(0, var.enabled + 1)", "cannot evaluate numeric argument"),
+            ("range(0, var . enabled + 1)", "cannot evaluate numeric argument"),
+            ("range(0, var.enabled + length([]))", "cannot evaluate numeric argument"),
+            ("range(0, length([]) + (var . enabled * 2))", "cannot evaluate numeric argument"),
             ("range(0, local.invalid_limit)", "cannot evaluate numeric argument"),
             ("range(0, var.limit + 1)", None),
+            ("range(0, var . limit + length([]))", None),
         ):
             with self.subTest(call=call):
                 failures = terraform_reference_failures({ROOT / "main.tf": source.replace("CALL", call)}, ROOT)
@@ -854,6 +858,27 @@ resource "aws_iam_role_policy_attachment" "extra_csi" {{
 '''
                 failures = infrastructure_failures({**files, path.with_name("extra.tf"): extra}, TERRAFORM)
                 self.assertTrue(any("extra_csi" in f and "AmazonEBSCSIDriverPolicy" in f for f in failures), failures)
+
+    def test_pinned_iam_roles_reject_extra_managed_policy_attachments(self):
+        files = terraform_files(TERRAFORM)
+        path = TERRAFORM / "modules/kubernetes/extra.tf"
+        for role, description in (("ebs_csi", "EBS CSI"), ("cluster", "EKS cluster"), ("nodes", "EKS node")):
+            for kind, field, target in (
+                ("aws_iam_policy_attachment", "roles", f"[aws_iam_role.{role}.name]"),
+                ("aws_iam_policy_attachment", "roles", "local.targets"),
+                ("aws_iam_role_policy_attachment", "role", f"aws_iam_role.{role}.name"),
+            ):
+                with self.subTest(role=role, kind=kind, target=target):
+                    extra = f'''
+locals {{ targets = [aws_iam_role . {role} . id] }}
+resource "{kind}" "extra_managed_policy" {{
+  {field} = {target}
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}}
+'''
+                    failures = infrastructure_failures({**files, path: extra}, TERRAFORM)
+                    self.assertTrue(any("extra_managed_policy" in failure and description in failure
+                                        for failure in failures), failures)
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
@@ -2278,6 +2303,32 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 failures = rendered_deployment_failures([*docs, extra_allow], values)
                 self.assertTrue(any("extra-allow: allow NetworkPolicy must select exactly one" in f for f in failures), failures)
 
+    def test_unlabelled_rendered_allow_policy_in_unexpected_namespace(self):
+        docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
+        values = self._witness_values(environment="production")
+        self.assertEqual(rendered_deployment_failures(docs, values), [])
+        docs.append({
+            "kind": "NetworkPolicy", "metadata": {"name": "extra-allow", "namespace": "monitoring"},
+            "spec": {
+                "podSelector": {},
+                "policyTypes": ["Ingress"],
+                "ingress": [{"from": [{"podSelector": {}}], "ports": [{"port": 8080}]}],
+            },
+        })
+        self.assertIn("extra-allow: NetworkPolicy in unexpected namespace 'monitoring'",
+                      rendered_deployment_failures(docs, values))
+
+    def test_witness_ingress_requires_an_explicit_source_on_every_rule(self):
+        values = self._witness_values(environment="production")
+        for fields in ({}, {"from": []}):
+            with self.subTest(fields=fields):
+                docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
+                self.assertEqual(rendered_deployment_failures(docs, values), [])
+                policy = next(doc for doc in docs if doc["metadata"]["name"] == "bgow-witness-service-netpol")
+                policy["spec"].setdefault("ingress", []).append({**fields, "ports": [{"port": 8080}]})
+                self.assertIn("bgow-witness-service-netpol: ingress rule has no explicit sources",
+                              rendered_deployment_failures(docs, values))
+
     def test_empty_peer_fails_rendered_policy_and_extra_egress_on_allowed_port(self):
         docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
         values = self._witness_values(environment="production")
@@ -2294,6 +2345,26 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             "extraEgress": [{"to": [{}], "ports": [{"port": 8080}]}],
         }}})
         self.assertTrue(any("extraEgress has invalid NetworkPolicy peer {}" in f for f in render_guard_failures(invalid)))
+
+    def test_ipblock_cannot_be_combined_with_selectors_before_or_after_render(self):
+        production = deep_merge(deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES)), load_yaml(CI_FIXTURE))
+        for selector in ("podSelector", "namespaceSelector"):
+            with self.subTest(selector=selector):
+                peer = {"ipBlock": {"cidr": "10.40.32.0/24"}, selector: {}}
+                rule = {"to": [peer], "ports": [{"port": 8080}]}
+                invalid = deep_merge(production, {"services": {"trust-publication": {"extraEgress": [rule]}}})
+                self.assertTrue(any("trust-publication: extraEgress has invalid NetworkPolicy peer" in f
+                                    for f in render_guard_failures(invalid)))
+
+                docs = self._witness_docs("bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service")
+                values = self._witness_values(environment="production")
+                policy = next(doc for doc in docs if doc["metadata"]["name"] == "bgow-witness-service-netpol")
+                for direction, field in (("ingress", "from"), ("egress", "to")):
+                    policy["spec"].setdefault(direction, []).append({field: [peer], "ports": [{"port": 8080}]})
+                failures = rendered_deployment_failures(docs, values)
+                for direction in ("ingress", "egress"):
+                    self.assertIn(f"bgow-witness-service-netpol: {direction} has invalid NetworkPolicy peer {peer!r}",
+                                  failures)
 
     def test_statefulset_baseline_pvc_requires_full_writable_mount(self):
         for mutation in ({"readOnly": True}, {"subPath": "new-state"}, {"subPathExpr": "$(POD_NAME)"}):
@@ -2531,6 +2602,82 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
                 self.assertTrue(any(f"{policy} egress to bg-open-wallet" in f and "9091" in f for f in failures), failures)
                 additive["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] = "unrelated"
                 self.assertEqual(platform_policy_failures([*docs, additive], values, subnets, control_plane, resolver), [])
+
+    def test_platform_audits_admission_egress_when_chart_selector_includes_admission(self):
+        values = load_yaml(VALUES)
+        labels = values["global"]["networkPolicy"]["ingressControllerPodSelector"]
+        self.assertEqual(labels, {"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"})
+        docs = load_yaml_documents(PLATFORM_POLICIES)
+        admission = next(doc for doc in docs if doc["metadata"]["name"] == "ingress-nginx-admission-jobs")
+        additive = {
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": "admission-egress-extra", "namespace": "ingress-nginx"},
+            "spec": {
+                "podSelector": admission["spec"]["podSelector"],
+                "policyTypes": ["Egress"],
+                "egress": [{
+                    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bg-open-wallet"}}}],
+                    "ports": [{"port": 9091}],
+                }],
+            },
+        }
+        subnets = tier_subnets(TERRAFORM, "services")
+        control_plane = {str(cidr) for cidr in tier_subnets(TERRAFORM, "control_plane")}
+        resolver = vpc_resolver(TERRAFORM)
+        self.assertEqual(platform_policy_failures([*docs, additive], values, subnets, control_plane, resolver), [])
+
+        del labels["app.kubernetes.io/component"]
+        failures = platform_policy_failures([*docs, additive], values, subnets, control_plane, resolver)
+        self.assertTrue(any("egress to bg-open-wallet" in f and "9091" in f for f in failures), failures)
+
+    def test_platform_node_exporter_tcp_9100_is_scoped_in_both_directions(self):
+        values = load_yaml(VALUES)
+        for mutation, expected in (
+            ("missing ingress", "'prometheus-node-exporter') ingress TCP 9100 must use scoped peers"),
+            ("wide egress", "'prometheus') egress TCP 9100 must use scoped peers"),
+            ("wide additive ingress", "widens ('monitoring', 'prometheus-node-exporter') ingress TCP 9100"),
+            ("wide additive egress", "widens ('monitoring', 'prometheus') egress TCP 9100"),
+        ):
+            with self.subTest(mutation=mutation):
+                docs = load_yaml_documents(PLATFORM_POLICIES)
+                if mutation == "missing ingress":
+                    docs = [doc for doc in docs if doc["metadata"]["name"] != "prometheus-node-exporter"]
+                else:
+                    direction, field, name = ("ingress", "from", "prometheus-node-exporter") if mutation.endswith("ingress") else (
+                        "egress", "to", "prometheus",
+                    )
+                    policy = next(doc for doc in docs if doc["metadata"]["name"] == name)
+                    if "additive" in mutation:
+                        docs.append({
+                            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+                            "metadata": {"name": "unscoped-scrape", "namespace": "monitoring"},
+                            "spec": {"podSelector": {}, "policyTypes": [direction.capitalize()],
+                                     direction: [{field: [{"podSelector": {}}], "ports": [{"port": 9100}]}]},
+                        })
+                    else:
+                        rule = next(rule for rule in policy["spec"][direction] if permits_tcp_port(rule, 9100))
+                        rule[field] = [{"podSelector": {}}]
+                findings = Findings()
+                check_platform_policies(findings, values, documents=docs)
+                self.assertTrue(any(expected in finding for finding in findings.items), findings.items)
+
+    def test_platform_missing_workload_egress_ports_returns_every_baseline_finding(self):
+        values = load_yaml(VALUES)
+        docs = load_yaml_documents(PLATFORM_POLICIES)
+        controller = next(doc for doc in docs if doc["metadata"]["name"] == "ingress-nginx-controller")
+        for rule in controller["spec"]["egress"]:
+            if any(peer.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name")
+                   == "bg-open-wallet" for peer in rule["to"]):
+                del rule["ports"]
+                break
+        else:
+            self.fail("controller has no workload-egress rule to mutate")
+        findings = Findings()
+        check_platform_policies(findings, values, base_values=values, production_values=values, documents=docs)
+        self.assertEqual(len(findings.items), 3, findings.items)
+        for finding in findings.items:
+            self.assertIn("ingress-nginx-controller", finding)
+            self.assertIn("egress rule without explicit peers and ports", finding)
 
     def test_gateway_migration_requires_configured_dataplane_egress(self):
         values = load_yaml(VALUES)

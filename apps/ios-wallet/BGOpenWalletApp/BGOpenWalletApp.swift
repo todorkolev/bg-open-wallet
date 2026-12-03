@@ -18,6 +18,7 @@ struct BGOpenWalletApp: App {
     @State private var model: WalletViewModel?
     @State private var enrollmentKeys: EnrollmentKeyStaging?
     @State private var liveEnrollmentKeys: EnrollmentKeyStaging?
+    @State private var liveMembership: LiveFullMembershipAuthorizer?
     private enum StartupFailure: Error {
         case trustAnchorsMissing
         case storage
@@ -125,6 +126,7 @@ struct BGOpenWalletApp: App {
               url.absoluteString.split(separator: "?", maxSplits: 1).first == credentialRedirect.absoluteString[...]
         else { return }
         Task { @MainActor in
+            if await liveMembership?.completeBrowser(url) == true { return }
             await model.perform(.issuance) { gateway in
                 guard let live = gateway as? LiveWalletHTTPGateway else { throw WalletIssue.liveUnavailable }
                 let configuration = try await live.completeCredentialAuthorization(callback: url)
@@ -165,8 +167,10 @@ struct BGOpenWalletApp: App {
             if !walletAllowsDemoMode, (issuerRoots.isEmpty || readerTrustRoots().isEmpty) {
                 throw StartupFailure.trustAnchorsMissing
             }
+            let catalogue = liveCatalogue(storage: storage)
+            let membership = catalogue == nil ? nil : try fullMembershipAuthorizer(storage: storage, domains: domains)
             let live = LiveWalletHTTPGateway(
-                transport: transport, domains: domains, catalogue: liveCatalogue(storage: storage), storage: storage, enrollmentKeys: liveKeys,
+                transport: transport, domains: domains, catalogue: catalogue, membership: membership, storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
                 recoveryRegistrar: PlatformRecoveryRegistrar(transport: transport, relyingParty: domains.authority("selfcare")),
                 fullSelfCareEnabled: Bundle.main.object(forInfoDictionaryKey: "BGOWLiveFullSelfCare") as? String == "YES",
@@ -174,6 +178,7 @@ struct BGOpenWalletApp: App {
                 credentialAuthorizer: LiveWalletCredentialAuthorizer(
                     keys: SecureEnclaveOperationFacade.credentialKeys,
                     runID: info("BGOWLiveRunID") ?? "", domains: domains, oauthStorage: storage,
+                    holderHardwareAttester: AppleAppAttestHolderHardwareAttester(),
                     requiresHolderHardware: !walletAllowsDemoMode),
                 credentialKeys: SecureEnclaveOperationFacade.credentialKeys,
                 pidBatchPool: pidPool,
@@ -185,7 +190,8 @@ struct BGOpenWalletApp: App {
                 pidSdJwtTrustRoots: derRoots(infoKey: "BGOWPIDSDJWTIssuerRootsDERBase64"),
                 pidSigningHistory: info("BGOWPIDSigningHistoryBase64")
                     .flatMap { Data(base64Encoded: $0) }
-                    .flatMap { try? PIDSigningHistory.fromRelease($0) }
+                    .flatMap { try? PIDSigningHistory.fromRelease($0) },
+                lostUnitReplacement: try lostUnitReplacement()
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live
@@ -201,6 +207,7 @@ struct BGOpenWalletApp: App {
             enrollmentKeys = keys
             #endif
             liveEnrollmentKeys = liveKeys
+            liveMembership = membership
             model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool,
                                     readerTrustRoots: readerTrustRoots(),
                                     issuerTrustRoots: issuerRoots,
@@ -251,6 +258,24 @@ struct BGOpenWalletApp: App {
         guard let der = Data(base64Encoded: encoded), der.base64EncodedString() == encoded
         else { throw LiveWalletError.trustRequired }
         return try LiveTrustStore(pinnedRootDER: der, domains: domains)
+    }
+
+    private func fullMembershipAuthorizer(storage: WalletPlatformStorage, domains: LiveServiceDomains) throws -> LiveFullMembershipAuthorizer? {
+        guard let signer = info("BGOWFullMembershipSignerSPKI") else { return nil }
+        guard let data = Data(base64Encoded: signer), let runID = info("BGOWLiveRunID") else { throw LiveWalletError.trustRequired }
+        return LiveFullMembershipAuthorizer(keys: SecureEnclaveOperationFacade.credentialKeys, runID: runID, domains: domains,
+            storage: storage, signingKey: try WalletECDSA.publicKey(fromSPKI: data),
+            holderHardwareAttester: AppleAppAttestHolderHardwareAttester(), openBrowser: { url in
+                await UIApplication.shared.open(url)
+            })
+    }
+
+    private func lostUnitReplacement() throws -> PIDLostUnitReplacement? {
+        let predecessor = info("BGOWPIDReplacementPredecessor")
+        let commit = info("BGOWPIDReplacementStatusCommit")
+        if predecessor == nil && commit == nil { return nil }
+        guard let predecessor, let commit else { throw LiveWalletError.unexpectedResponse }
+        return try PIDLostUnitReplacement(predecessor: predecessor, statusCommit: commit)
     }
 
     private func liveCatalogue(storage: WalletPlatformStorage) -> CatalogueAdmission? {

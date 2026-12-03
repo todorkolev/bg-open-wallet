@@ -739,11 +739,12 @@ private class Fixture(
     fun wia(
         key: KeyPair, boundRun: String, signer: AttestationCertFixture = walletCertificates, statusIndex: Int = 7,
         statusUri: String = canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun),
+        expiresAt: Instant = clock.instant().plusSeconds(900),
     ): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaType)
             .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signer.leaf.encoded))),
         JSON.createObjectNode().set("cnf", JSON.createObjectNode().set("jwk", jwk(key).canonicalNode()))
-            .put("exp", clock.instant().plusSeconds(900).epochSecond).put("sub", BaselineOracle.clientId)
+            .put("exp", expiresAt.epochSecond).put("sub", BaselineOracle.clientId)
             .put("wallet_name", BaselineOracle.walletName).put("wallet_version", "1.0.0-test")
             .put("wallet_link", BaselineOracle.walletLink)
             .put("wallet_solution_certification_information", BaselineOracle.walletCertificationUri)
@@ -2199,7 +2200,7 @@ private fun testPostgresOAuthLookupAndSagaEncryption() {
                 .bind("jti", "wia:https://pid.bg-open-wallet.test/oauth/${legacy.runId}/$endpoint:pop-id")
                 .bind("until", persistenceResult.expiresAt.plusSeconds(index.toLong())).fetch().rowsUpdated().block() == 1L)
         }
-        check(migration().load().migrate().migrations.map { it.version } == listOf("5", "6"))
+        check(migration().load().migrate().migrations.map { it.version } == listOf("5", "6", "7"))
         val migrated = checkNotNull(persistence.findByCode(checkNotNull(legacy.authorizationCode)))
         check(migrated.record?.claims?.get("given_name") == claim && migrated.accessToken == token)
         check(migrated.authorizationCodeExpiresAt == null && migrated.revision == legacy.revision)
@@ -2574,7 +2575,7 @@ private fun upgradeSealedPidStatusList(schema: String): Set<Int> {
             .fetch().rowsUpdated().block() == STATUS_LIST_ASSIGNMENT_LIMIT.toLong())
 
         val upgrade = migration().load().migrate()
-        check(upgrade.migrations.map { it.version } == listOf("3", "4", "5", "6"))
+        check(upgrade.migrations.map { it.version } == listOf("3", "4", "5", "6", "7"))
         val reader = PidStatusListReader(database)
         val sealed = checkNotNull(reader.load(listUri))
         check(sealed.sealed && sealed.assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
@@ -3439,7 +3440,7 @@ private data class PreparedPoaRefresh(
     val exactPaddedBody: ByteArray,
 )
 
-private fun preparePoaRefresh(f: Fixture): PreparedPoaRefresh {
+private fun preparePoaRefresh(f: Fixture, wiaExpiresAt: Instant = f.clock.instant().plusSeconds(900)): PreparedPoaRefresh {
     check(CanonicalPidProfile.poaRefreshRequestBytes == BaselineOracle.poaRefreshRequestBytes)
     check(CanonicalPidProfile.poaRefreshResponseBytes == BaselineOracle.poaRefreshResponseBytes)
     check(CanonicalPidProfile.poaGrantRequestBytes == BaselineOracle.poaGrantRequestBytes)
@@ -3448,7 +3449,7 @@ private fun preparePoaRefresh(f: Fixture): PreparedPoaRefresh {
     f.activation(flow, mdoc, sd)
     check(flow.token.refreshToken.isNotEmpty())
     val wiaKey = ecKey()
-    val wia = f.wia(wiaKey, f.runId)
+    val wia = f.wia(wiaKey, f.runId, expiresAt = wiaExpiresAt)
     val endpoint = f.service.oauthEndpoint(f.runId, "token")
     val form = oracleForm(linkedMapOf(
         "client_id" to BaselineOracle.clientId,
@@ -3678,7 +3679,7 @@ private fun testPoaTrueGrantFamily() {
         "refresh_token" to epoch.rotatedRefreshToken,
         "scope" to BaselineOracle.proofOfAgeScope,
     )), BaselineOracle.poaRefreshRequestBytes)
-    expectReason(FailureReason.WRONG_HEADER) { f.http.poaRefresh(PoaRefreshCommand(f.runId,
+    expectRefreshOAuthError(400, "invalid_request") { f.http.poaRefresh(PoaRefreshCommand(f.runId,
         f.service.oauthEndpoint(f.runId, "token"), BaselineOracle.clientId, epoch.rotatedRefreshToken,
         BaselineOracle.proofOfAgeScope, epoch.wia, f.wiaPop(epoch.wiaKey, f.service.oauthEndpoint(f.runId, "token")),
         f.dpop(epoch.flow.poaDpop, f.service.oauthEndpoint(f.runId, "token"))), malformedEncoding,
@@ -3940,6 +3941,130 @@ private fun testRound19PoaPaddedFailuresAndTeardown() {
     }
 }
 
+private fun canonicalPar(f: Fixture): ParCommand {
+    val endpoint = f.service.oauthEndpoint(f.runId, "par")
+    val wiaKey = ecKey()
+    val ordinary = ecKey()
+    val poa = ecKey()
+    return ParCommand(f.runId, "unused", endpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint),
+        jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint),
+        canonicalScopes(), dpopProof = f.dpop(ordinary, endpoint))
+}
+
+private fun testRound20ParDpopAndExtensions() {
+    val f = Fixture()
+    fun submit(command: ParCommand, extension: Pair<String, String>? = null): java.net.http.HttpResponse<ByteArray> {
+        val fields = linkedMapOf("client_id" to command.clientId, "code_challenge" to command.codeChallenge,
+            "code_challenge_method" to command.codeChallengeMethod, "redirect_uri" to command.redirectUri,
+            "response_type" to command.responseType, "scope" to command.scopes.joinToString(" "), "state" to command.stateValue,
+            "proof_of_age_replenishment_dpop_jkt" to command.poaDpopJkt,
+            "proof_of_age_replenishment_dpop_proof" to command.poaDpopProof)
+        if (command.dpopJkt.isNotEmpty()) fields["dpop_jkt"] = command.dpopJkt
+        extension?.let { fields[it.first] = it.second }
+        val headers = mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
+            "OAuth-Client-Attestation-PoP" to command.wiaPop)
+        val dpop = command.dpopProof?.let { mapOf("DPoP" to it) }.orEmpty()
+        return f.http.exchange("POST", URI(command.endpoint).rawPath, f.http.form(fields), headers + dpop,
+            command.endpoint, returnErrors = true)
+    }
+    fun requireCacheHeaders(response: java.net.http.HttpResponse<ByteArray>) {
+        check(response.headers().firstValue("Cache-Control").orElseThrow() == "no-store")
+        check(response.headers().firstValue("Pragma").orElseThrow() == "no-cache")
+    }
+    val command = canonicalPar(f)
+    val conflict = submit(command.copy(dpopJkt = jwk(ecKey()).thumbprint()))
+    check(conflict.statusCode() == 400 && JSON.readTree(conflict.body())["error"].asString() == FailureReason.WRONG_JKT.name)
+    requireCacheHeaders(conflict)
+    val headerOnly = submit(command.copy(dpopJkt = ""))
+    check(headerOnly.statusCode() == 201)
+    val requestUri = JSON.readTree(headerOnly.body())["request_uri"].asString()
+    check(f.service.storeView(f.service.issuanceIdForRequestUri(requestUri)).dpopJkt == command.dpopJkt)
+    val both = canonicalPar(f)
+    val unknown = submit(both, "future_extension" to "untrusted-value")
+    check(unknown.statusCode() == 201)
+    val issuanceId = f.service.issuanceIdForRequestUri(JSON.readTree(unknown.body())["request_uri"].asString())
+    check(!JSON.writeValueAsString(f.service.storeView(issuanceId).toNode()).contains("untrusted-value"))
+    check(submit(canonicalPar(f), "request_uri" to requestUri).statusCode() == 400)
+    val token = f.service.oauthEndpoint(f.runId, "token")
+    val tokenError = f.http.exchange("POST", URI(token).rawPath, "code=unknown".toByteArray(),
+        mapOf("Content-Type" to "application/x-www-form-urlencoded"), token, returnErrors = true)
+    check(tokenError.statusCode() == 400)
+    requireCacheHeaders(tokenError)
+}
+
+private fun testRound20PostgresBrowserConsent() {
+    val fixture = Fixture(stateStore = postgresStore(migrate = true))
+    val par = fixture.http.par(canonicalPar(fixture))
+    val prompt = fixture.http.beginBrowserConsent(fixture.runId, par.requestUri, BaselineOracle.clientId)
+    val replica = fixture.newService(emptyMap(), postgresStore(migrate = false))
+    HttpContractHarness(replica).use { other ->
+        val accepted = other.acceptBrowserConsent(fixture.runId, par.issuanceId, prompt)
+        check(accepted.state == PairState.SOURCE_PENDING && accepted.poaConsentDecisionDigest != null)
+        check(accepted.browserConsentChallengeDigest == null && accepted.browserConsentSecretDigest == null)
+    }
+}
+
+private fun testRound20PoaBindingDeadlineDuringCover() {
+    for (boundary in listOf("wia", "ka", "access", "grant")) {
+        val backing = MemoryPidPersistence()
+        val observed = java.util.concurrent.CountDownLatch(1)
+        val arm = java.util.concurrent.atomic.AtomicBoolean()
+        val persistence = object : PidPersistence by backing {
+            override fun save(
+                transaction: Transaction, guards: List<Transaction>, premises: CommitPremises?,
+                invalidNoncePremise: InvalidNoncePremise?,
+            ) = backing.save(transaction, guards, premises, invalidNoncePremise).also {
+                if (arm.get() && it == PersistenceOutcome.APPLIED) observed.countDown()
+            }
+        }
+        val f = Fixture(stateStore = PidStateStore(persistence))
+        val deadline = f.now.plusSeconds(12)
+        val prepared = preparePoaRefresh(f, if (boundary == "wia") deadline else f.now.plusSeconds(900))
+        val rotation = f.service.refreshPoa(prepared.command)
+        val token = if (boundary == "access") {
+            val parsed = Jose.decodeProjectWire(rotation.accessToken)
+            val shortened = Jose.sign(parsed.header, parsed.payload.deepCopy().put("exp", deadline.epochSecond),
+                f.poaTokenKey, CanonicalPidProfile.poaAccessTokenKeyId)
+            val row = checkNotNull(backing.load(prepared.flow.issuanceId))
+            row.poaAccessToken = shortened
+            row.poaAccessTokenSha256 = sha256Hex(shortened.toByteArray(Charsets.US_ASCII))
+            row.poaAccessTokenExpiresAt = deadline
+            check(backing.save(row) == PersistenceOutcome.APPLIED)
+            shortened
+        } else rotation.accessToken
+        val epoch = PoaEpoch(prepared.flow, prepared.wia, prepared.wiaKey, token, rotation.refreshToken, rotation.paddedBody.bytes())
+        val grant = if (boundary != "wia") {
+            val command = poaGrantRequest(f, epoch, kaExpiresAt = if (boundary == "ka") deadline else f.now.plusSeconds(900)).first
+            check(f.service.grantPoa(command).granted)
+            if (boundary == "grant") {
+                val row = checkNotNull(backing.load(prepared.flow.issuanceId))
+                row.poaGrantExpiresAt = deadline
+                check(backing.save(row) == PersistenceOutcome.APPLIED)
+            }
+            command
+        } else null
+        f.clock.advance(Duration.between(f.clock.instant(), deadline.minusSeconds(2)))
+        HttpContractHarness(f.restartedService(Duration.ofSeconds(5))).use { http ->
+            arm.set(true)
+            val response = java.util.concurrent.CompletableFuture.supplyAsync {
+                val started = System.nanoTime()
+                if (grant == null) {
+                    val retry = prepared.command.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint),
+                        dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint))
+                    expectRefreshOAuthError(400, "invalid_grant") { http.poaRefresh(retry, prepared.exactPaddedBody) }
+                } else {
+                    val retry = grant.copy(dpop = f.dpop(epoch.flow.poaDpop, grant.endpoint, token))
+                    expectReason(FailureReason.EXPIRED) { http.poaGrant(retry) }
+                }
+                check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
+            }
+            check(observed.await(4, java.util.concurrent.TimeUnit.SECONDS)) { "$boundary replay did not commit before the cover release" }
+            f.clock.advance(Duration.ofSeconds(2))
+            response.get(7, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+}
+
 private fun testRound19CanonicalBrowserConsentAndSignedNonce() {
     val nonceKey = ecKey()
     val fixture = Fixture(runtimeEnvironment = mapOf("BGOW_PID_MOBILE_ISSUANCE_ENABLED" to "true"),
@@ -4087,12 +4212,13 @@ private fun testPoaReleaseTimingAndExactHeaders() {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
             removedHeaders = setOf("Content-Type"))
     }
-    expectReason(FailureReason.WRONG_BODY) {
-        timedRefreshHttp.exchange("POST", URI(preparedRefresh.command.endpoint).rawPath, preparedRefresh.exactPaddedBody,
-            mapOf("Content-Type" to "application/x-www-form-urlencoded", "Accept-Encoding" to "bgow-pad-v1",
-                "Cache-Control" to "no-store", "OAuth-Client-Attestation" to preparedRefresh.command.wia,
-                "OAuth-Client-Attestation-PoP" to preparedRefresh.command.wiaPop, "DPoP" to preparedRefresh.command.dpop),
-            preparedRefresh.command.endpoint)
+    rejectedRefresh("refresh_missing_content_encoding") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            removedHeaders = setOf("Content-Encoding"))
+    }
+    rejectedRefresh("refresh_size_only_missing_content_encoding") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            removedHeaders = setOf("Content-Encoding", "Accept-Encoding"))
     }
     rejectedRefresh("refresh_mobile_accept_encoding") {
         timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
@@ -4375,13 +4501,15 @@ private fun testObligationMap() {
         "credential-framework-compensation", "credential-request-member-handling", "metadata-jcs", "harness-attribution", "wire-format-boundary", "jose-wire-rules", "signer-infrastructure", "proof-of-age-authorization-proof",
         "unique-status-indices", "pid-reissuance-status-lineage", "configured-canonical-lineage", "poa-true-grant-family",
         "poa-age-derivation-and-deployed-issuance-composition", "poa-false-unknown-cleanup",
-        "poa-release-timing-and-exact-headers", "poa-fail-closed", "production-composition-startup")
+        "poa-release-timing-and-exact-headers", "poa-fail-closed", "production-composition-startup",
+        "round20-par-dpop-and-extensions", "round20-poa-binding-deadline-during-cover")
     check(mapped == required && required.all(TESTS::containsKey))
     check(SPECIAL_TESTS.keys.toList() == listOf(
         "durability-seed",
         "durability-verify",
         "persistence-outcome-equivalence-r2dbc",
         "teardown-r2dbc-readback",
+        "postgres-browser-consent-across-replicas",
         "postgres-indexed-token-lookup",
         "postgres-oauth-lookup-and-saga-encryption",
         "postgres-nonce-capacity-and-expiry",
@@ -4641,6 +4769,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "poa-true-grant-family" to ::testPoaTrueGrantFamily,
     "round19-poa-padded-failures-and-teardown" to ::testRound19PoaPaddedFailuresAndTeardown,
     "round19-canonical-browser-consent-and-signed-nonce" to ::testRound19CanonicalBrowserConsentAndSignedNonce,
+    "round20-par-dpop-and-extensions" to ::testRound20ParDpopAndExtensions,
+    "round20-poa-binding-deadline-during-cover" to ::testRound20PoaBindingDeadlineDuringCover,
     "poa-fractional-clock-grant" to ::testPoaFractionalClockGrant,
     "poa-rotation-retry-after-projection-expiry" to ::testPoaRotationRetryAfterProjectionExpiry,
     "poa-positive-grant-requires-live-attestation" to ::testPoaPositiveGrantRequiresLiveAttestation,
@@ -5154,6 +5284,7 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "durability-verify" to ::testDurabilityVerify,
     "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
     "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
+    "postgres-browser-consent-across-replicas" to ::testRound20PostgresBrowserConsent,
     "postgres-indexed-token-lookup" to ::testPostgresIndexedTokenLookup,
     "postgres-oauth-lookup-and-saga-encryption" to ::testPostgresOAuthLookupAndSagaEncryption,
     "postgres-nonce-capacity-and-expiry" to ::testPostgresNonceCapacityAndExpiry,

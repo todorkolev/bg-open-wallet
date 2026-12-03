@@ -117,6 +117,7 @@ internal interface PidPersistence {
     fun load(issuanceId: String): Transaction?
     fun allTransactions(): List<Transaction>
     fun findByRequestUri(requestUri: String): Transaction?
+    fun findByConsentChallenge(digest: String): Transaction?
     fun findByCode(code: String): Transaction?
     fun findByAccessToken(accessToken: String): Transaction?
     fun findByPoaRefreshTokenDigest(digest: String): Transaction?
@@ -179,6 +180,7 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
     fun load(issuanceId: String): Transaction? = persistence.load(issuanceId)
     fun allTransactions(): List<Transaction> = persistence.allTransactions()
     fun findByRequestUri(requestUri: String): Transaction? = persistence.findByRequestUri(requestUri)
+    internal fun findByConsentChallenge(digest: String): Transaction? = persistence.findByConsentChallenge(digest)
     fun findByCode(code: String): Transaction? = persistence.findByCode(code)
     fun findByAccessToken(accessToken: String): Transaction? = persistence.findByAccessToken(accessToken)
     fun findByPoaRefreshTokenDigest(digest: String): Transaction? = persistence.findByPoaRefreshTokenDigest(digest)
@@ -330,6 +332,9 @@ internal class MemoryPidPersistence(
     @Synchronized override fun allTransactions(): List<Transaction> = transactions.values.map(Transaction::deepCopy)
     @Synchronized override fun findByRequestUri(requestUri: String): Transaction? =
         findByDigest(SagaLookup(LookupKind.REQUEST_URI, artifactDigest(requestUri)))
+
+    @Synchronized override fun findByConsentChallenge(digest: String): Transaction? =
+        findByDigest(SagaLookup(LookupKind.BROWSER_CONSENT, digest))
 
     @Synchronized override fun findByCode(code: String): Transaction? =
         findByDigest(SagaLookup(LookupKind.AUTHORIZATION_CODE, artifactDigest(code)))
@@ -676,6 +681,9 @@ internal class R2dbcPidPersistence(
 
     override fun findByRequestUri(requestUri: String): Transaction? =
         findByDigest("request_uri_digest=:digest", artifactDigest(requestUri))
+
+    override fun findByConsentChallenge(digest: String): Transaction? =
+        findByDigest("browser_consent_challenge_digest=:digest", digest)
 
     override fun findByCode(code: String): Transaction? =
         findByDigest("authorization_code_digest=:digest", artifactDigest(code))
@@ -1133,8 +1141,8 @@ internal class R2dbcPidPersistence(
     private fun insertSaga(transaction: Transaction) = database.sql("""
         INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at,
             access_token_digest,poa_access_token_digest,poa_current_refresh_digest,poa_previous_refresh_digest,
-            request_uri_digest,authorization_code_digest)
-        VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated,:access,:poaAccess,:refresh,:previousRefresh,:requestUri,:authorizationCode)
+            request_uri_digest,authorization_code_digest,browser_consent_challenge_digest)
+        VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated,:access,:poaAccess,:refresh,:previousRefresh,:requestUri,:authorizationCode,:browserConsent)
         ON CONFLICT (issuance_id) DO NOTHING
     """.trimIndent()).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
         .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest)
@@ -1147,7 +1155,8 @@ internal class R2dbcPidPersistence(
             UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated,
                 access_token_digest=:access,poa_access_token_digest=:poaAccess,
                 poa_current_refresh_digest=:refresh,poa_previous_refresh_digest=:previousRefresh,
-                request_uri_digest=:requestUri,authorization_code_digest=:authorizationCode
+                request_uri_digest=:requestUri,authorization_code_digest=:authorizationCode,
+                browser_consent_challenge_digest=:browserConsent
             WHERE issuance_id=:id AND revision=:expected$expiryPredicate
         """.trimIndent()).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
             .bind("saga", sagaCipher.encrypt(transaction.copy(revision = transaction.revision + 1))).bind("updated", clock.instant())
@@ -1163,6 +1172,7 @@ internal class R2dbcPidPersistence(
             .bindDigest("previousRefresh", transaction.poaPreviousRefreshTokenSha256)
             .bindDigest("requestUri", transaction.requestUriDigest())
             .bindDigest("authorizationCode", transaction.authorizationCodeDigest())
+            .bindDigest("browserConsent", transaction.browserConsentLookupDigest())
 
     private fun DatabaseClient.GenericExecuteSpec.bindDigest(name: String, digest: String?): DatabaseClient.GenericExecuteSpec =
         if (digest == null) bindNull(name, String::class.java) else bind(name, digest)
@@ -1303,7 +1313,7 @@ internal class R2dbcPidPersistence(
 private fun Transaction.hasFirstPidLegOnly(): Boolean =
     state == PairState.READY_TO_ISSUE && issued.size == 1 && PidConfiguration.MDOC in issued
 
-private enum class LookupKind { ACCESS, POA_ACCESS, POA_REFRESH, REQUEST_URI, AUTHORIZATION_CODE }
+private enum class LookupKind { ACCESS, POA_ACCESS, POA_REFRESH, REQUEST_URI, AUTHORIZATION_CODE, BROWSER_CONSENT }
 
 private data class SagaLookup(val kind: LookupKind, val digest: String)
 
@@ -1317,8 +1327,12 @@ internal fun Transaction.requestUriDigest(): String? =
 internal fun Transaction.authorizationCodeDigest(): String? =
     if (state == PairState.SOURCE_PENDING) authorizationCode?.let(::artifactDigest) else null
 
+private fun Transaction.browserConsentLookupDigest(): String? =
+    browserConsentChallengeDigest.takeIf { state == PairState.PROOFING_PENDING }
+
 private fun Transaction.sagaLookups(): Set<SagaLookup> = buildSet {
     requestUriDigest()?.let { add(SagaLookup(LookupKind.REQUEST_URI, it)) }
+    browserConsentLookupDigest()?.let { add(SagaLookup(LookupKind.BROWSER_CONSENT, it)) }
     authorizationCodeDigest()?.let { add(SagaLookup(LookupKind.AUTHORIZATION_CODE, it)) }
     accessToken?.let { add(SagaLookup(LookupKind.ACCESS, tokenDigest(it))) }
     poaAccessTokenSha256?.let { add(SagaLookup(LookupKind.POA_ACCESS, it)) }

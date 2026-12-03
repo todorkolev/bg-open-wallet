@@ -1,7 +1,7 @@
 import Foundation
 
 public enum DemoWalletPartition: String, Sendable {
-    case vault, history, catalogue, enrollmentKeys, liveMembership, liveActivation, liveEnrollmentKeys, pidBatchPool, liveCredentials, pidOAuth
+    case vault, history, catalogue, enrollmentKeys, liveMembership, liveActivation, liveEnrollmentKeys, pidBatchPool, liveCredentials, pidOAuth, liveMembershipCredentials
 }
 public enum DemoWalletStorageError: Error, Sendable { case corruptPartition }
 

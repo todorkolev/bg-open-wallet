@@ -179,7 +179,7 @@ class TokenStatusListVerifier(
             require(payload.string("iss") == poa.statusIssuer && expectedUri.matches(
                 Regex(Regex.escape("${poa.statusIssuer}/poa/v1/${poa.runId}/list-") + "[1-9][0-9]*"),
             ))
-            require(statusList.values.keys == setOf("bits", "lst") && bits == 1L &&
+            require(bits == 1L &&
                 ttl == Duration.ofSeconds(900) && exp == iat.plusSeconds(2_678_400))
             poa.requireSigner(PoaVerifierTrust.STATUS_SIGNER, header.string("kid"), signer, iat)
         }
@@ -191,6 +191,7 @@ class TokenStatusListVerifier(
             compressedList = url.decode(lst),
             issuedAt = iat.minus(maxClockSkew),
             expiresAt = exp,
+            exactInflatedBytes = if (poa == null) null else 2_048,
         )
         val cacheUntil = listOfNotNull(exp, ttl?.let(iat::plus), now.plus(maxCacheLifetime)).min()
         require(now.isBefore(cacheUntil)) { "status list freshness window has elapsed" }

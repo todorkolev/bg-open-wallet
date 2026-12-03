@@ -496,7 +496,7 @@ private struct PlatformCredentialKeys: LiveCredentialKeys {
         try SecureEnclaveOperationFacade.signPidDeviceAuth(alias: alias, payload: payload)
     }
 
-    func delete(alias: String) {
-        try? SecureEnclaveOperationFacade.deletePidKey(alias: alias)
+    func delete(alias: String) throws {
+        try SecureEnclaveOperationFacade.deletePidKey(alias: alias)
     }
 }

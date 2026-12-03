@@ -201,6 +201,7 @@ class MdocTestPki private constructor(
             name: String = "Test IACA",
             sanDnsNames: List<String> = emptyList(),
             sanUris: List<String> = emptyList(),
+            dsExtensions: List<ByteArray> = emptyList(),
         ): MdocTestPki {
             val iacaKey = TestX509.p256()
             val dsKey = TestX509.p256()
@@ -212,6 +213,7 @@ class MdocTestPki private constructor(
                 ekus = if (dsEku) listOf(TestX509.DS_EKU) else null,
                 sanDnsNames = sanDnsNames,
                 sanUris = sanUris,
+                extraExtensions = dsExtensions,
             )
             return MdocTestPki(iacaKey, iaca, dsKey, ds)
         }
@@ -287,6 +289,8 @@ object MdocTestIssuer {
         status: Pair<Long, String>? = null,
         corruptDigestOf: String? = null,
         firstDigestId: Int = 0,
+        omitLastItem: Boolean = false,
+        appendIaca: Boolean = false,
         saltBytes: Int = if (docType in setOf("eu.europa.ec.eudi.pid.1", "eu.europa.ec.av.1")) 32 else 16,
     ): ByteArray {
         val items = elements.mapIndexed { index, (name, value) ->
@@ -341,10 +345,11 @@ object MdocTestIssuer {
                 sign()
             },
         )
-        val x5chain = if (pki.intermediates.isEmpty()) {
+        val chain = listOf(pki.ds) + pki.intermediates + listOfNotNull(pki.iaca.takeIf { appendIaca })
+        val x5chain = if (chain.size == 1) {
             CborEncoding.bytes(pki.ds.encoded)
         } else {
-            CborEncoding.array(*(listOf(pki.ds) + pki.intermediates).map { CborEncoding.bytes(it.encoded) }.toTypedArray())
+            CborEncoding.array(*chain.map { CborEncoding.bytes(it.encoded) }.toTypedArray())
         }
         val issuerAuth = CborEncoding.array(
             CborEncoding.bytes(protectedHeader),
@@ -353,7 +358,7 @@ object MdocTestIssuer {
             CborEncoding.bytes(signature),
         )
         return CborEncoding.map(
-            CborEncoding.text("nameSpaces") to CborEncoding.map(CborEncoding.text(namespace) to CborEncoding.array(*items.toTypedArray())),
+            CborEncoding.text("nameSpaces") to CborEncoding.map(CborEncoding.text(namespace) to CborEncoding.array(*(if (omitLastItem) items.dropLast(1) else items).toTypedArray())),
             CborEncoding.text("issuerAuth") to issuerAuth,
         )
     }

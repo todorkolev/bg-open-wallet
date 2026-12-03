@@ -67,6 +67,9 @@ data class Transaction(
     val poaKaDigests: MutableSet<String> = mutableSetOf(),
     val poaMaterialDigests: MutableSet<String> = mutableSetOf(),
     var poaConsentDecisionDigest: String? = null,
+    var browserConsentChallengeDigest: String? = null,
+    var browserConsentSecretDigest: String? = null,
+    var browserConsentRevision: Long? = null,
     var unitInvalidationEvidenceDigest: String? = null,
     var requestUriExpiresAt: Instant? = null,
     var authorizationCodeExpiresAt: Instant? = null,
@@ -132,6 +135,9 @@ data class Transaction(
         optional("poaPredicateEvidenceBinding", poaPredicateEvidenceBinding)
         optional("poaCleanupReceiptDigest", poaCleanupReceiptDigest)
         optional("poaConsentDecisionDigest", poaConsentDecisionDigest)
+        optional("browserConsentChallengeDigest", browserConsentChallengeDigest)
+        optional("browserConsentSecretDigest", browserConsentSecretDigest)
+        browserConsentRevision?.let { node.put("browserConsentRevision", it) }
         optional("unitInvalidationEvidenceDigest", unitInvalidationEvidenceDigest)
         optional("restartTargetJkt", restartTargetJkt); optional("activationBinding", activationBinding)
         optional("predecessorDisposition", predecessorDisposition); optional("statusOutboxCommit", statusOutboxCommit)
@@ -238,6 +244,9 @@ data class Transaction(
                 poaCleanupCommandDigest = optional("poaCleanupCommandDigest"),
                 poaCleanupReceiptDigest = optional("poaCleanupReceiptDigest"),
                 poaConsentDecisionDigest = optional("poaConsentDecisionDigest"),
+                browserConsentChallengeDigest = optional("browserConsentChallengeDigest"),
+                browserConsentSecretDigest = optional("browserConsentSecretDigest"),
+                browserConsentRevision = node["browserConsentRevision"]?.longValue(),
                 unitInvalidationEvidenceDigest = optional("unitInvalidationEvidenceDigest"),
                 requestUriExpiresAt = optional("requestUriExpiresAt")?.let(Instant::parse),
                 authorizationCodeExpiresAt = optional("authorizationCodeExpiresAt")?.let(Instant::parse))

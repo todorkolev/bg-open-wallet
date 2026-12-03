@@ -892,6 +892,9 @@ private fun mutationLoadBearing() {
         "vendor_sdk" to """<trust name="my-[qQ]tsp-sdk" regex="true"/>""",
         "unfamiliar_coordinate" to """<trust name="^some-vendor-[qQ]tsp-agent$" regex="true"/>""",
         "uppercase_file" to """<trust file="[Qq]TSP-1[.]0[.]jar" regex="true"/>""",
+        "versioned_file" to """<trust file="vendor-qes-provider-2[.]0[.]jar" regex="true"/>""",
+        "unfamiliar_version_probe" to """<trust file="vend.r-qes-prov.der-37[.]14[.]3-rc5[.]jar" regex="true"/>""",
+        "unfamiliar_literal_file" to """<trust file="unfamiliar[-]qes[-]provider-42[.]7[.]jar" regex="true"/>""",
         "wrapped_character_class" to """<trust name="custom-q[t]sp-provider" regex="true"/>""",
         "wrapped_group" to """<trust name="custom-q(?:t)sp-provider" regex="true"/>""",
         "compiled_wrapped_regex" to """<trust name="vend.r-q[eE]s-prov.der" regex="true"/>""",
@@ -1082,6 +1085,8 @@ private fun mutationLoadBearing() {
     }
     for ((label, annotation) in listOf(
         "USE_SITE" to """@receiver:Suppress("UNUSED")""",
+        "SPACED_USE_SITE" to """@receiver :kotlin.Suppress("UNUSED")""",
+        "MULTILINE_USE_SITE" to "@receiver\n:kotlin.Suppress(\"UNUSED\")",
         "CHAINED" to """@receiver:kotlin.Suppress("UNUSED") @Mark""",
         "SPACED_QUALIFIED" to "@receiver:kotlin . Suppress(\"UNUSED\")",
         "MULTILINE_QUALIFIED" to "@receiver:kotlin\n.\nSuppress(\"UNUSED\")",
@@ -1145,6 +1150,17 @@ private fun mutationLoadBearing() {
     }
     for ((label, declaration, expectedNames) in listOf(
         Triple("TUPLE_FIRST", "static let (a, qualifiedSigningIntent) = (1, {})", listOf("a", "qualifiedSigningIntent")),
+        Triple(
+            "LABELLED_TUPLE",
+            "static let (first: a, second: qualifiedSigningIntent) = (first: 1, second: 2)",
+            listOf("a", "qualifiedSigningIntent"),
+        ),
+        Triple(
+            "NESTED_LABELLED_TUPLE",
+            "static let (outer: (first: _, second: b), last: a) = (outer: (first: 1, second: 2), last: 3), " +
+                "(callback: qualifiedSigningIntent, index: c) = (callback: 4, index: 5)",
+            listOf("a", "b", "c", "qualifiedSigningIntent"),
+        ),
         Triple(
             "AFTER_TUPLE", "static let (a, b) = (1, 2), qualifiedSigningIntent: () -> Void = {}",
             listOf("a", "b", "qualifiedSigningIntent"),
@@ -1420,6 +1436,8 @@ private fun mutationLoadBearing() {
         for ((label, access) in listOf(
             "SINGLE" to "rootProject.'subprojects'",
             "DOUBLE" to """project."allprojects"""",
+            "SINGLE_CONTINUATION" to "rootProject.'sub\\\nprojects'",
+            "DOUBLE_CONTINUATION" to "rootProject.\"sub\\\nprojects\"",
             "SAFE" to "rootProject?. 'subprojects'",
             "SPREAD" to "rootProject*. 'allprojects'",
             "TRIPLE_SINGLE" to "rootProject.'''subprojects'''",

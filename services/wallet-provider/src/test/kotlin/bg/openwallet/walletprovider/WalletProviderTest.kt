@@ -1593,21 +1593,63 @@ private fun testWalletAttestationClosesAtCoverRelease() {
     val nonce = context.nonce()
     val processId = SecureValues().id128()
     val padded = paddedAttestation(attestationInner(context, wallet, nonce, processId = processId))
-    val service = context.service
+    var erasureAttempts = 0
+    var failErasure = true
+    val repository = object : WalletRepository by context.repository {
+        override fun eraseAttestationRecovery() {
+            erasureAttempts++
+            if (failErasure) throw IllegalStateException("test repository erasure unavailable")
+            context.repository.eraseAttestationRecovery()
+        }
+    }
+    val service = context.newService(repository, context.keyOperations)
     val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
     val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
-    RunningRoutes(service, coverReleaseDelay = Duration.ofSeconds(5), coverDelay = {
+    val responseMediaType = "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json"
+    RunningRoutes(service, coverReleaseDelay = Duration.ofSeconds(5), coverDelay = { delay ->
         context.testClock.advance(Duration.ofSeconds(6))
+        check(runCatching { service.purgeAttestationRecoveryAtTeardown() }.isFailure)
+        kotlinx.coroutines.delay(delay.toMillis() + 1)
     }).use { routes ->
+        val started = System.nanoTime()
         val late = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
-        check(late.status == 400 && decodedAttestation(late).string("code") == "WUA_ATTESTATION_EXPIRED")
-        val erased = checkNotNull(context.repository.findStoredIssuance(processId, nonce.issuanceKind))
-        check(erased.invalidated && erased.result.paddedResponse == null)
-        check(erased.result.wia.compactJwt.isEmpty() && erased.result.ka.compactJwt.isEmpty())
+        check(Duration.ofNanos(System.nanoTime() - started).toMillis() in 5_000..5_200)
+        check(late.status == 400 && late.bodyBytes.size == 65_536 && late.contentType == responseMediaType)
+        check(late.contentEncoding == "bgow-pad-v1" && late.cacheControl == "no-store")
+        check(BgowPad.decode(late.bodyBytes, 65_536).decodeToString() == """{"code":"WUA_ATTESTATION_EXPIRED"}""")
+        check(erasureAttempts == 1)
     }
     RunningRoutes(service).use { routes ->
         val replay = routes.postBytes(path, padded, mediaType, attestationHeaders(wallet, padded))
         check(replay.status == 400 && decodedAttestation(replay).string("code") == "WUA_ATTESTATION_EXPIRED")
+        check(erasureAttempts == 1)
+    }
+    failErasure = false
+    check(service.purgeAttestationRecoveryAtTeardown() && erasureAttempts == 2)
+    val erased = checkNotNull(context.repository.findStoredIssuance(processId, nonce.issuanceKind))
+    check(erased.invalidated && erased.result.paddedResponse == null)
+    check(erased.result.wia.compactJwt.isEmpty() && erased.result.ka.compactJwt.isEmpty())
+}
+
+private fun testLegacyWalletAttestationRefusesPaddedRecovery() {
+    val context = TestContext()
+    val wallet = context.activate()
+    val nonce = context.nonce()
+    val body = paddedAttestation(attestationInner(context, wallet, nonce, processId = SecureValues().id128()))
+    val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+    val mediaType = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json"
+    RunningRoutes(context.service).use { routes ->
+        check(routes.postBytes(path, body, mediaType, attestationHeaders(wallet, body)).status == 200)
+    }
+    val legacy = object : WalletRepository by context.repository {
+        override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? =
+            context.repository.findStoredIssuance(processId, kind)?.let { it.copy(result = it.result.copy(paddedResponse = null)) }
+    }
+    val upgraded = context.newService(legacy, context.keyOperations)
+    RunningRoutes(upgraded, coverReleaseDelay = Duration.ofSeconds(5)).use { routes ->
+        val response = routes.postBytes(path, body, mediaType, attestationHeaders(wallet, body))
+        check(response.status == 409 && response.bodyBytes.size == 65_536)
+        check(decodedAttestation(response).string("code") == "WUA_AMBIGUOUS_RESULT")
     }
 }
 
@@ -3989,6 +4031,7 @@ fun main(args: Array<String>) {
         "round18-canonical-hardware-proof-once" to ::testCanonicalHardwareAttestationConsumesProofOnce,
         "round18-wallet-attestation-cover-teardown" to ::testWalletAttestationClosesAtCoverRelease,
         "round19-wallet-attestation-cover-expiry" to ::testWalletAttestationRecoveryExpiresDuringCover,
+        "round20-wallet-attestation-legacy-recovery" to ::testLegacyWalletAttestationRefusesPaddedRecovery,
         "round19-wallet-attestation-slow-oversized-body" to ::testWalletAttestationSlowOversizedBody,
         "wallet-attestation-cover-exchange-r16" to ::testWalletAttestationCoverExchangeContract,
         "route-json-content-type" to ::testEveryPostRouteEnforcesJsonContentType,

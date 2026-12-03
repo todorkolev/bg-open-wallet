@@ -251,13 +251,23 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         store.commit(grant.jti, commitNow)
-        return IssuanceResult(ExactBytes(committedResponse.bytes()), false, grant.jti)
+        return IssuanceResult(ExactBytes(committedResponse.bytes()), false, grant.jti,
+            minOf(accessToken.expiresAt, grant.expiresAt, liveNonce.expiresAt, verified.proofExpiresAt))
     }
 
-    internal fun requireResponseReleaseOpen() = requireLive()
+    internal fun requireResponseReleaseOpen(releaseDeadline: Instant?) {
+        val now = clock.instant()
+        if (now >= teardown || (releaseDeadline != null && now >= releaseDeadline)) {
+            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
+    }
 
-    internal fun writeBatchResponse(grantJti: String, write: () -> Unit) =
-        store.writeAndConfirmDelivery(grantJti, write)
+    internal fun purgeSuppressedResponse() {
+        if (clock.instant() >= teardown) store.purgeAtTeardown()
+    }
+
+    internal fun writeBatchResponse(grantJti: String, requireReleaseOpen: () -> Unit, write: () -> Unit) =
+        store.writeAndConfirmDelivery(grantJti, requireReleaseOpen, write)
 
     fun confirmCutover(generationId: Long, at: Instant = clock.instant()) {
         requireLive()
@@ -268,7 +278,10 @@ internal class AttestationService(
     fun retireDueGenerations(now: Instant = clock.instant()): Int {
         issuanceLock.lockInterruptibly()
         try {
-            requireLive()
+            if (now >= teardown || clock.instant() >= teardown) {
+                store.purgeAtTeardown()
+                return 0
+            }
             var count = 0
             store.dueRetirements(now).sortedBy { it.batch.generationId }.forEach { (generation, unclaimed) ->
                 try {
@@ -746,14 +759,15 @@ internal class AttestationService(
             newlyCommitted = true
         }
         val committed = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false, committed.grantJti)
+        if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false, committed.grantJti,
+            minOf(committed.accessTokenExpiresAt, committed.grantExpiresAt, committed.nonceExpiresAt, committed.proofExpiresAt))
         val firstSlot = committed.committedAt!!.truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
         if (now.isBefore(firstSlot) || !now.isBefore(committed.recoveryDeadline())) {
             terminalizeUnclaimed(committed); throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         val replayResponse = ExactBytes(committed.response.bytes())
         store.markReplayed(record.grantJti)
-        return IssuanceResult(replayResponse, true, committed.grantJti)
+        return IssuanceResult(replayResponse, true, committed.grantJti, committed.recoveryDeadline())
     }
 
     private fun terminalizeInvalidNonce(accessToken: VerifiedAccessToken, grant: VerifiedGrant, kaDigest: String, now: Instant) {

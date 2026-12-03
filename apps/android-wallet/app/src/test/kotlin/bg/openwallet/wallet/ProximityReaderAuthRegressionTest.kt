@@ -290,7 +290,7 @@ class ProximityReaderAuthRegressionTest {
         ) = MdocTestIssuer.issuerSigned(
             pki, docType, docType,
             if (docType == "eu.europa.ec.eudi.pid.1") MdocTestIssuer.pidElements()
-            else listOf("age_over_18" to MdocTestIssuer.TRUE, "age_over_21" to MdocTestIssuer.FALSE),
+            else listOf("age_over_18" to MdocTestIssuer.TRUE),
             keys.getValue(boundTo).public as ECPublicKey,
             now.minusSeconds(60), until, status = alias.last().digitToInt().toLong() to statusUri, corruptDigestOf = corrupt,
         )
@@ -325,7 +325,7 @@ class ProximityReaderAuthRegressionTest {
             runCatching {
                 admit(
                     SingleUsePidInstance("ok1", "alias1", 1, credential("alias1")),
-                    SingleUsePidInstance("bad2", "alias2", 2, credential("alias2", corrupt = "age_over_21")),
+                    SingleUsePidInstance("bad2", "alias2", 2, credential("alias2", corrupt = "age_over_18")),
                     pool = pool,
                 )
             }.isFailure,

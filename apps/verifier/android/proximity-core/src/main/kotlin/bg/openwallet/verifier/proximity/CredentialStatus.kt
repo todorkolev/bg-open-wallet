@@ -38,6 +38,7 @@ class TokenStatusListEvidence(
     compressedList: ByteArray,
     private val issuedAt: Instant,
     private val expiresAt: Instant,
+    exactInflatedBytes: Int? = null,
 ) {
     private val statuses: ByteArray
 
@@ -45,7 +46,8 @@ class TokenStatusListEvidence(
         require(bits == 1 || bits == 2 || bits == 4 || bits == 8) { "Status list bits must be 1, 2, 4 or 8" }
         require(runCatching { java.net.URI(uri).scheme }.getOrNull() == "https") { "Status list URI must be HTTPS" }
         require(issuedAt.isBefore(expiresAt)) { "Status list validity window is empty" }
-        statuses = inflate(compressedList)
+        statuses = inflate(compressedList, exactInflatedBytes ?: MAX_INFLATED)
+        require(exactInflatedBytes == null || statuses.size == exactInflatedBytes) { "Incorrect status list size" }
     }
 
     fun status(reference: MsoStatusReference, now: Instant): CredentialStatus {
@@ -66,7 +68,7 @@ class TokenStatusListEvidence(
     private companion object {
         const val MAX_INFLATED = 4 * 1024 * 1024
 
-        fun inflate(compressed: ByteArray): ByteArray {
+        fun inflate(compressed: ByteArray, limit: Int): ByteArray {
             require(compressed.isNotEmpty()) { "Status list is empty" }
             val inflater = Inflater()
             try {
@@ -83,7 +85,7 @@ class TokenStatusListEvidence(
                         throw IllegalArgumentException("Status list is truncated")
                     }
                     out.write(buffer, 0, n)
-                    require(out.size() <= MAX_INFLATED) { "Status list exceeds the size limit" }
+                    require(out.size() <= limit) { "Status list exceeds the size limit" }
                 }
                 require(inflater.remaining == 0) { "Trailing bytes after the status list" }
                 return out.toByteArray()

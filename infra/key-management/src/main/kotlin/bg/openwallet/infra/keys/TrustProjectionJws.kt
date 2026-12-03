@@ -36,7 +36,8 @@ internal object TrustProjectionJws {
     }
 
     fun requireSuccessorInput(input: ByteArray, version: String, horizon: RunHorizon, bootstrapJws: String,
-        prior: ProjectionChainHead?, final: Boolean): ProjectionSuccessor? {
+        prior: ProjectionChainHead?, final: Boolean, successorVersion: String?, predecessorVersion: String?): ProjectionSuccessor? {
+        require(input.size <= MAX_COMPACT_CHAIN_BYTES - 87)
         val envelope = publicationSigningInput(input, version, TYP)
         require(envelope.members.keys == envelopeFields &&
             envelope.text("profile_id") == horizon.profileId && envelope.text("run_id") == horizon.runId)
@@ -63,15 +64,26 @@ internal object TrustProjectionJws {
         val history = content.members.getValue("key_history").arrayValue().values
         require(domains.size == 9 && domains.all { it is JsonObject } &&
             history.isNotEmpty() && history.all { it is JsonObject })
+        if (predecessorVersion != null || successorVersion == version) {
+            require(successorVersion != null && predecessorVersion != null && version == successorVersion)
+            val signers = history.map(JsonValue::objectValue).filter { it.text("logical_key_id") == "trust-projection-signer" }
+            require(signers.size == 2 &&
+                signers.single { it.text("key_version_id") == successorVersion }.text("state") == "CURRENT" &&
+                signers.single { it.text("key_version_id") == predecessorVersion }.text("state") == "RETIRED_VALIDATION_ONLY")
+        }
         if (final) {
             val binding = publication.objectValue()
-            require(binding.members.keys == setOf("teardown_at", "status_digests", "pid_snapshot_digest", "trusted_time_anchor_digest") &&
+            require(binding.members.keys == setOf("teardown_at", "final_pid_status_snapshot_digest",
+                "final_status_list_digests", "final_trusted_time_anchor_digest") &&
                 ChainWindow.timestamp(binding.text("teardown_at")) == issued &&
-                binding.text("pid_snapshot_digest").matches(publicationDigestPattern) &&
-                binding.text("trusted_time_anchor_digest").matches(publicationDigestPattern))
-            val digests = binding.members.getValue("status_digests").arrayValue().values.map(JsonValue::stringValue)
-            require(digests.isNotEmpty() && digests.all(publicationDigestPattern::matches) &&
-                digests.zipWithNext().all { (left, right) -> left < right })
+                binding.text("final_pid_status_snapshot_digest").matches(publicationDigestPattern) &&
+                binding.text("final_trusted_time_anchor_digest").matches(publicationDigestPattern))
+            val rows = binding.members.getValue("final_status_list_digests").arrayValue().values.map { value ->
+                val row = value.objectValue()
+                require(row.members.keys == setOf("status_type", "list_uri", "compact_jwt_sha256"))
+                FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
+            }
+            FinalStatusListDigest.requireOrdered(rows, horizon.runId)
             content.members["final_teardown_publication"] = JsonString("NONE")
             require(prior.decisionDigest == sha(CanonicalJson.bytes(content)))
         } else {

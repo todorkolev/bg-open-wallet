@@ -73,10 +73,7 @@ interface WalletRepository {
     fun consumeNonce(receiptId: String): Boolean
     fun findProcess(processId: String): IssuanceProcess?
     fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance?
-    fun backfillPaddedResponse(
-        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
-        requireOpen: () -> Unit,
-    ): WalletAttestationResponse = throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+    fun mobileTargetAssurance(unit: UnitRecord, key: P256PublicJwk): Pair<String, String>? = null
     fun eraseAttestationRecovery(): Unit = throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
     fun commitIssuance(
         preparation: IssuancePreparation,
@@ -87,6 +84,8 @@ interface WalletRepository {
         signedNonce: VerifiedIssuerNonce? = null,
         enrolledKeys: Map<String, DeviceKey> = emptyMap(),
         holderKeys: List<P256PublicJwk> = emptyList(),
+        holderAssurance: Pair<String, String>? = null,
+        replaceHolderKey: Boolean = false,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
     fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = null
@@ -117,6 +116,7 @@ class InMemoryWalletRepository internal constructor(
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
     private val targetKeys = mutableSetOf<String>()
     private val mobileHolderFingerprints = mutableSetOf<String>()
+    private val mobileTargetEnrollments = mutableMapOf<String, MobileTargetEnrollment>()
     private val cleanups = linkedMapOf<String, Pair<CleanupCommand, String>>()
     private val verifierProvisioning = mutableMapOf<Pair<String, String>, List<Instant>>()
     private val verifierFixtures = mutableMapOf<String, String>()
@@ -353,19 +353,6 @@ class InMemoryWalletRepository internal constructor(
         issuances[processId to kind]
     }
 
-    override fun backfillPaddedResponse(
-        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
-        requireOpen: () -> Unit,
-    ): WalletAttestationResponse = synchronized(this) {
-        requireOpen()
-        val key = processId to kind
-        val stored = issuances[key]?.takeIf { !it.invalidated && it.requestDigest == requestDigest }
-            ?: throw WalletProviderException("WUA_ATTESTATION_REPLAY")
-        stored.result.paddedResponse ?: candidate.also {
-            issuances[key] = stored.copy(result = stored.result.copy(paddedResponse = it))
-        }
-    }
-
     override fun eraseAttestationRecovery() = synchronized(this) {
         processes.replaceAll { _, process -> process.copy(wia = process.wia.copy(compactJwt = "")) }
         issuances.replaceAll { _, stored ->
@@ -461,11 +448,19 @@ class InMemoryWalletRepository internal constructor(
         }
     }
 
+    override fun mobileTargetAssurance(unit: UnitRecord, key: P256PublicJwk): Pair<String, String>? = synchronized(this) {
+        mobileTargetEnrollments[holderFingerprint(key)]?.takeIf {
+            it.unit == unit.unitHandle && it.session == unit.sessionHandle && !it.replacementUsed
+        }?.assurance
+    }
+
     override fun commitMobileAttestation(
         unit: UnitRecord, nonce: IssuerNonce?, now: Instant,
         signedNonce: VerifiedIssuerNonce?,
         enrolledKeys: Map<String, DeviceKey>,
         holderKeys: List<P256PublicJwk>,
+        holderAssurance: Pair<String, String>?,
+        replaceHolderKey: Boolean,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = synchronized(this) {
         if (units[unit.unitHandle] != unit || !unit.state.occupiesUnitSlot() || !now.isBefore(unit.sessionExpiresAt)) {
@@ -490,11 +485,15 @@ class InMemoryWalletRepository internal constructor(
             }
         }
         val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
-        if (reusedKeys.any { key ->
-                holderFingerprint(key) !in mobileHolderFingerprints ||
-                    units.values.any { other -> other.unitHandle != unit.unitHandle &&
-                        other.deviceKeys.values.any { it.publicKey == key } }
-            }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        val enrollment = holderAssurance?.let { mobileTargetEnrollment(unit, nonce, signedNonce, it) }
+        val replacement = requireReplacement(unit, now, reusedKeys, holderKeys, replaceHolderKey)
+        replacement?.let { key ->
+            val original = mobileTargetEnrollments[holderFingerprint(key)]
+            if (original == null || enrollment == null || original.replacementUsed ||
+                original.copy(originalNonce = enrollment.originalNonce) != enrollment ||
+                original.originalNonce == enrollment.originalNonce
+            ) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
         val canonicalKeys = freshKeys.map(P256PublicJwk::canonicalJson)
         val holderFingerprints = canonicalKeys.map(::fingerprint)
         if (canonicalKeys.toSet().size != canonicalKeys.size || canonicalKeys.any { it in targetKeys } ||
@@ -530,6 +529,15 @@ class InMemoryWalletRepository internal constructor(
         }
         val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
         if (activeKeys != unit.deviceKeys) units[unit.unitHandle] = unit.copy(deviceKeys = activeKeys)
+        if (enrollment != null) {
+            for (key in freshKeys.filter { fresh -> enrolledKeys.values.any { it.publicKey == fresh } }) {
+                mobileTargetEnrollments[holderFingerprint(key)] = enrollment
+            }
+        }
+        replacement?.let { key ->
+            val fingerprint = holderFingerprint(key)
+            mobileTargetEnrollments[fingerprint] = mobileTargetEnrollments.getValue(fingerprint).copy(replacementUsed = true)
+        }
         targetKeys += canonicalKeys
         mobileHolderFingerprints += holderFingerprints
         staged.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
@@ -1097,38 +1105,6 @@ class JdbcWalletRepository internal constructor(
         storedIssuance(it, processId, kind)
     }
 
-    override fun backfillPaddedResponse(
-        processId: String, kind: IssuanceKind, requestDigest: String, candidate: WalletAttestationResponse,
-        requireOpen: () -> Unit,
-    ): WalletAttestationResponse = connection().use { connection ->
-        connection.autoCommit = false
-        try {
-            lockRecoveryKeys(connection)
-            requireOpen()
-            connection.prepareStatement(
-                """UPDATE wp_issuance_leg SET padded_response=?
-                   WHERE process_id=? AND issuance_kind=? AND request_digest=? AND state='COMMITTED'
-                   AND NOT invalidated AND padded_response IS NULL""",
-            ).use { statement ->
-                statement.setBytes(1, candidate.bytes())
-                statement.setString(2, processId)
-                statement.setString(3, kind.name)
-                statement.setString(4, requestDigest)
-                statement.executeUpdate()
-            }
-            val stored = storedIssuance(connection, processId, kind)
-                ?.takeIf { !it.invalidated && it.requestDigest == requestDigest }
-                ?: throw WalletProviderException("WUA_ATTESTATION_REPLAY")
-            val response = stored.result.paddedResponse ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
-            requireOpen()
-            connection.commit()
-            response
-        } catch (failure: Exception) {
-            connection.rollback()
-            throw failure
-        }
-    }
-
     override fun eraseAttestationRecovery() = connection().use { connection ->
         connection.autoCommit = false
         try {
@@ -1304,11 +1280,61 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
+    override fun mobileTargetAssurance(unit: UnitRecord, key: P256PublicJwk): Pair<String, String>? = connection().use { connection ->
+        connection.prepareStatement(
+            """SELECT mobile_key_storage,mobile_user_authentication FROM wp_target_key
+               WHERE public_jwk=? AND issuance_kind='MOBILE_KA' AND mobile_unit=? AND mobile_session=? AND NOT replacement_used""",
+        ).use { statement ->
+            statement.setString(1, key.canonicalJson())
+            statement.setString(2, unit.unitHandle)
+            statement.setString(3, unit.sessionHandle)
+            statement.executeQuery().use { rows -> if (rows.next()) rows.getString(1) to rows.getString(2) else null }
+        }
+    }
+
+    private fun consumeMobileReplacement(connection: Connection, key: P256PublicJwk, binding: MobileTargetEnrollment) {
+        connection.prepareStatement(
+            """UPDATE wp_target_key SET replacement_used=true
+               WHERE public_jwk=? AND issuance_kind='MOBILE_KA' AND NOT replacement_used AND process_id<>?
+                 AND mobile_unit=? AND mobile_session=? AND mobile_issuer=? AND mobile_nonce_lane=?
+                 AND mobile_key_storage=? AND mobile_user_authentication=?""",
+        ).use { statement ->
+            statement.setString(1, key.canonicalJson())
+            statement.setString(2, binding.originalNonce)
+            statement.bindMobileEnrollment(binding, 3)
+            if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
+    }
+
+    private fun storeMobileEnrollment(connection: Connection, key: P256PublicJwk, binding: MobileTargetEnrollment) {
+        connection.prepareStatement(
+            """UPDATE wp_target_key SET mobile_unit=?,mobile_session=?,mobile_issuer=?,mobile_nonce_lane=?,
+                 mobile_key_storage=?,mobile_user_authentication=?,replacement_used=false
+               WHERE public_jwk=? AND issuance_kind='MOBILE_KA' AND process_id=?""",
+        ).use { statement ->
+            statement.bindMobileEnrollment(binding, 1)
+            statement.setString(7, key.canonicalJson())
+            statement.setString(8, binding.originalNonce)
+            check(statement.executeUpdate() == 1)
+        }
+    }
+
+    private fun java.sql.PreparedStatement.bindMobileEnrollment(binding: MobileTargetEnrollment, start: Int) {
+        setString(start, binding.unit)
+        setString(start + 1, binding.session)
+        setString(start + 2, binding.issuer)
+        setString(start + 3, binding.nonceLane)
+        setString(start + 4, binding.assurance.first)
+        setString(start + 5, binding.assurance.second)
+    }
+
     override fun commitMobileAttestation(
         unit: UnitRecord, nonce: IssuerNonce?, now: Instant,
         signedNonce: VerifiedIssuerNonce?,
         enrolledKeys: Map<String, DeviceKey>,
         holderKeys: List<P256PublicJwk>,
+        holderAssurance: Pair<String, String>?,
+        replaceHolderKey: Boolean,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = connection().use { connection ->
         connection.autoCommit = false
@@ -1344,17 +1370,17 @@ class JdbcWalletRepository internal constructor(
                 val requestId = nonce?.receiptId ?: signedNonce?.replayId
                     ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
                 val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
-                val enrolled = unit.deviceKeys.values.filter { it.publicKey in reusedKeys }
-                requireKeysNotUsedByOtherUnits(connection, enrolled, unit.unitHandle)
-                for (key in reusedKeys) {
-                    val mobileClaim = queryOne(connection,
-                        "SELECT 1 FROM wp_target_key WHERE public_jwk=? AND issuance_kind='MOBILE_KA'", key.canonicalJson(),
-                    ) { true } == true
-                    if (!mobileClaim || !mobileHolderKeyUsed(connection, key)) {
-                        throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
-                    }
+                val binding = holderAssurance?.let { mobileTargetEnrollment(unit, nonce, signedNonce, it) }
+                requireReplacement(unit, now, reusedKeys, holderKeys, replaceHolderKey)?.let { key ->
+                    val allowed = binding ?: throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+                    consumeMobileReplacement(connection, key, allowed)
                 }
                 claimHolderKeys(connection, freshKeys, requestId, "MOBILE_KA", "UNIT_KEY_CLONING_FORBIDDEN")
+                if (binding != null) {
+                    for (key in freshKeys.filter { fresh -> enrolledKeys.values.any { it.publicKey == fresh } }) {
+                        storeMobileEnrollment(connection, key, binding)
+                    }
+                }
             }
             val activeKeys = unit.activeDeviceKeys(now) + enrolledKeys
             if (activeKeys != unit.deviceKeys) {
@@ -1704,6 +1730,39 @@ internal fun UnitRecord.isWalletPopKey(key: P256PublicJwk): Boolean =
 
 internal fun UnitRecord.hasMobileTargetKey(key: P256PublicJwk): Boolean =
     deviceKeys[MOBILE_TARGET_PREFIX + holderFingerprint(key)]?.let { it.publicKey == key && it.expiresAt != null } == true
+
+private data class MobileTargetEnrollment(
+    val unit: String,
+    val session: String,
+    val issuer: String,
+    val nonceLane: String,
+    val originalNonce: String,
+    val assurance: Pair<String, String>,
+    val replacementUsed: Boolean = false,
+)
+
+private fun mobileTargetEnrollment(
+    unit: UnitRecord, nonce: IssuerNonce?, signedNonce: VerifiedIssuerNonce?, assurance: Pair<String, String>,
+): MobileTargetEnrollment? {
+    if (nonce != null && nonce.issuanceKind != IssuanceKind.PROOF_OF_AGE) {
+        return MobileTargetEnrollment(unit.unitHandle, unit.sessionHandle, nonce.issuer, nonce.issuanceKind.name, nonce.receiptId, assurance)
+    }
+    if (signedNonce != null) {
+        return MobileTargetEnrollment(unit.unitHandle, unit.sessionHandle, signedNonce.issuer, "signed", signedNonce.replayId, assurance)
+    }
+    return null
+}
+
+private fun requireReplacement(
+    unit: UnitRecord, now: Instant, reused: List<P256PublicJwk>, requested: List<P256PublicJwk>, replacement: Boolean,
+): P256PublicJwk? {
+    if (reused.isEmpty() && !replacement) return null
+    val key = reused.singleOrNull()
+    if (!replacement || requested.size != 1 || key == null ||
+        unit.deviceKeys[MOBILE_TARGET_PREFIX + holderFingerprint(key)]?.expiresAt?.isAfter(now) != true
+    ) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+    return key
+}
 
 private fun UnitRecord.activeDeviceKeys(now: Instant): Map<String, DeviceKey> =
     deviceKeys.filterValues { it.expiresAt?.isAfter(now) != false }

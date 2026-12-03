@@ -129,6 +129,7 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var failCompanionSdJwt = false
     private var invalidCompanionNonce = false
     private var activationExpired = false
+    private var activationRevoked = false
     private var malformedChallenge: String?
     private var credentialTransactionHeader = true
     private var statusFormatOverride: String?
@@ -162,6 +163,8 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var fractionalReceipt = false
     private var committedActivation: (Data, [String: Any])?
     private(set) var activationRequests: [Data] = []
+
+    func revokeCommittedActivation() { activationRevoked = true }
 
     func configureReceipt(lost: Bool = false, documentSigner: Bool = false, fractional: Bool = false) {
         loseActivationResponse = lost
@@ -313,6 +316,9 @@ private actor IssuerFixture: WalletHTTPTransport {
             }
             if let (prior, receipt) = committedActivation {
                 guard body == prior else { throw WalletIssue.invalidSignature }
+                if activationRevoked {
+                    return WalletHTTPResponse(status: 409, contentType: "application/json", body: json(["error": "CONFLICT"]))
+                }
                 return ok(receipt.merging(["idempotent": true]) { _, new in new })
             }
             let receipt = try completePIDPairActivation(request)
@@ -621,11 +627,13 @@ private func liveGateway(_ fixture: IssuerFixture, keys: MemoryCredentialKeys, p
                          storage: MemoryWalletStorage, roots: [Data], eaaRoots: [Data]? = nil,
                          authorizer: (any LiveCredentialAuthorizer)? = GrantedAuthorizer(),
                          receiptKey: WalletECPublicKey? = nil, signingHistory: PIDSigningHistory? = nil,
+                         lostUnitReplacement: PIDLostUnitReplacement? = nil,
                          clock: @escaping @Sendable () -> Date = Date.init) -> LiveWalletHTTPGateway {
     LiveWalletHTTPGateway(transport: fixture, domains: fixture.domains, storage: storage, credentialAuthorizer: authorizer,
                           credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
                           eaaIssuerTrustRoots: eaaRoots ?? roots, pidActivationReceiptKey: receiptKey ?? fixture.receiptKey.publicKey,
-                          pidSdJwtTrustRoots: [fixture.pidSdJwt.rootDER], pidSigningHistory: signingHistory ?? fixture.signingHistory, clock: clock)
+                          pidSdJwtTrustRoots: [fixture.pidSdJwt.rootDER], pidSigningHistory: signingHistory ?? fixture.signingHistory,
+                          lostUnitReplacement: lostUnitReplacement, clock: clock)
 }
 
 @Test func initialPIDUsesTwoOrderedSingleCredentialRequestsAndOneReceipt() async throws {
@@ -981,6 +989,7 @@ private actor OAuthServices: WalletHTTPTransport {
 
     func requireHardwareEvidence() { expectHardwareEvidence = true }
     private var tokenExpiresInJSON: String? = "900"
+    private var refreshTokenFixture = String(repeating: "A", count: 43)
     private var domains: LiveServiceDomains { issuer.domains }
     private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
     private var providerHost: String { LiveWalletService.walletProvider.authority(in: domains) }
@@ -1014,6 +1023,7 @@ private actor OAuthServices: WalletHTTPTransport {
         enrolledKey = try WalletECDSA.publicKey(fromSPKI: unitKeys.publicKey(for: handle))
     }
 
+    func setRefreshToken(_ value: String) { refreshTokenFixture = value }
     func setPARURI(_ value: String?) { parURIOverride = value }
     func setPARExpiresInJSON(_ value: String?) { parExpiresInJSON = value }
     func setTokenExpiresInJSON(_ value: String?) { tokenExpiresInJSON = value }
@@ -1075,7 +1085,7 @@ private actor OAuthServices: WalletHTTPTransport {
                 tokenKeys.insert(jkt)
                 let expiresField = tokenExpiresInJSON.map { ",\"expires_in\":\($0)" } ?? ""
                 return WalletHTTPResponse(status: 200, contentType: "application/json",
-                    body: Data("{\"access_token\":\"pid-access\",\"token_type\":\"DPoP\",\"refresh_token\":\"proof-of-age-refresh\"\(expiresField)}".utf8),
+                    body: Data("{\"access_token\":\"pid-access\",\"token_type\":\"DPoP\",\"refresh_token\":\"\(refreshTokenFixture)\"\(expiresField)}".utf8),
                     headers: ["BgOw-IsSuAnCe-TrAnSaCtIoN-Id": fixtureIssuanceID])
             }
             grants["token-" + scope] = (jkt, par.wia)
@@ -1268,7 +1278,8 @@ private actor OAuthServices: WalletHTTPTransport {
 
 private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredentialKeys, pool: PidBatchPool,
                                roots: [Data], eaaRoots: [Data]? = nil,
-                               liveAuthorizer: LiveWalletCredentialAuthorizer? = nil) throws -> LiveWalletHTTPGateway {
+                               liveAuthorizer: LiveWalletCredentialAuthorizer? = nil,
+                               proofOfAge: (any LiveProofOfAgeTransport)? = nil) throws -> LiveWalletHTTPGateway {
     let store = MemoryLiveActivationStateStore()
     try store.save(JSONEncoder().encode(LiveActivationState(unit: .init(
         unitHandle: "unit", accountHandle: "account", keyReference: "unit",
@@ -1279,7 +1290,7 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
         credentialAuthorizer: liveAuthorizer ?? LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: services.issuer.domains),
         credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
         eaaIssuerTrustRoots: eaaRoots ?? roots, pidActivationReceiptKey: services.issuer.receiptKey.publicKey,
-        pidSdJwtTrustRoots: [services.issuer.pidSdJwt.rootDER], pidSigningHistory: services.issuer.signingHistory)
+        pidSdJwtTrustRoots: [services.issuer.pidSdJwt.rootDER], pidSigningHistory: services.issuer.signingHistory, proofOfAge: proofOfAge)
 }
 
 @Test(arguments: [false, true])
@@ -2444,7 +2455,8 @@ func receiptSigningHistoryRejectsAnUnauthorizedSigner(revoked: Bool) async throw
 @Test(arguments: [false, true])
 func pidActivationBindsTheExpectedPredecessor(lostUnit: Bool) async throws {
     let fixture = try IssuerFixture()
-    let pool = PidBatchPool()
+    let keys = MemoryCredentialKeys()
+    let pool = PidBatchPool(onDestroyKeyAlias: { try? keys.delete(alias: $0) })
     let predecessor = WalletEncoding.base64URL(Data(repeating: 77, count: 16))
     let statusCommit = WalletEncoding.base64URL(Data(repeating: 31, count: 16))
     if !lostUnit {
@@ -2454,26 +2466,41 @@ func pidActivationBindsTheExpectedPredecessor(lostUnit: Bool) async throws {
             receiptDigest: String(repeating: "a", count: 64), orderedPairDigest: String(repeating: "b", count: 64),
             mdocID: mdoc.instanceID, mdocAlias: mdoc.keyAlias, mdocDigest: try WalletEncoding.sha256Hex(mdoc.encodedCredential),
             sdJwt: "prior-sd-jwt", sdJwtAlias: "prior-sd-jwt-key")
+        _ = try keys.generate(alias: pair.mdocAlias)
+        _ = try keys.generate(alias: pair.sdJwtAlias)
         _ = try pool.addBatch([mdoc], verifiedPair: pair)
     }
     let lineage = PIDActivationLineage(kind: lostUnit ? .lostUnitReplacement : .ordinaryReissuance,
         predecessor: predecessor, lostUnitStatusCommit: lostUnit ? statusCommit : nil)
     await fixture.setActivationLineage(lineage)
-    let gateway = liveGateway(fixture, keys: MemoryCredentialKeys(), pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
     let replacement = try lostUnit ? PIDLostUnitReplacement(predecessor: predecessor, statusCommit: statusCommit) : nil
-    #expect(try await gateway.issuePIDBatch(lostUnitReplacement: replacement) == 1)
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots,
+                              lostUnitReplacement: replacement)
+    _ = try await gateway.beginPID(.standard)
     #expect(pool.latestActivatedPair?.issuanceID == fixtureIssuanceID)
+    #expect(!pool.hasActivatedPair(predecessor))
+    #expect(try pool.peekNextAvailable(at: Date()) { $0.instanceID } == fixtureIssuanceID)
+    #expect(keys.publicKey(alias: "prior") == nil && keys.publicKey(alias: "prior-sd-jwt-key") == nil)
 }
 
 @Test func parAndAuthorizationCodeRejectMalformedWireValues() async throws {
     let issuer = try IssuerFixture()
     let services = try OAuthServices(issuer: issuer)
     let gateway = try authorizedGateway(services, keys: MemoryCredentialKeys(), pool: PidBatchPool(), roots: await issuer.roots)
-    for value in ["urn:ietf:params:oauth:request_uri:", "urn:other:request:1"] {
+    for value in ["urn:ietf:params:oauth:request_uri:", "urn:other:request:1",
+                  "urn:ietf:params:oauth:request_uri:a%G0", "urn:ietf:params:oauth:request_uri:a#x",
+                  "urn:ietf:params:oauth:request_uri:a?+x", "urn:ietf:params:oauth:request_uri:a b"] {
         await services.setPARURI(value)
         await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await gateway.beginCredentialAuthorization(.pid) }
     }
     await services.setPARURI(nil)
+    for token in [String(repeating: "A", count: 42), String(repeating: "A", count: 42) + "B",
+                  String(repeating: "A", count: 43) + "="] {
+        await services.setRefreshToken(token)
+        let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
+        await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await gateway.completeCredentialAuthorization(callback: callback) }
+    }
+    await services.setRefreshToken(String(repeating: "A", count: 43))
     for code in ["code-1", String(repeating: "A", count: 42) + "B", String(repeating: "A", count: 43) + "="] {
         let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
         var components = try #require(URLComponents(url: callback, resolvingAgainstBaseURL: false))
@@ -2494,7 +2521,7 @@ func pidActivationBindsTheExpectedPredecessor(lostUnit: Bool) async throws {
     _ = try await original.completeCredentialAuthorization(callback: callback)
     #expect(try await original.issuePIDBatch() == 1)
     let before = try #require(await first.replenishmentGrant(issuanceID: fixtureIssuanceID))
-    #expect(before.refreshToken == "proof-of-age-refresh")
+    #expect(before.refreshToken == String(repeating: "A", count: 43))
     #expect(before.keyAlias.contains(".poa."))
     _ = try await original.beginCredentialAuthorization(.pid)
     let abandoned = keys.liveAliases.filter { $0.hasPrefix("credential.dpop.") && $0 != before.keyAlias }
@@ -2502,6 +2529,9 @@ func pidActivationBindsTheExpectedPredecessor(lostUnit: Bool) async throws {
     let restarted = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: issuer.domains, oauthStorage: oauthStorage)
     let reopened = try authorizedGateway(services, keys: keys, pool: PidBatchPool(), roots: await issuer.roots, liveAuthorizer: restarted)
     #expect(try await restarted.replenishmentGrant(issuanceID: fixtureIssuanceID) == before)
+    keys.failNextDeletion()
+    await #expect(throws: WalletIssue.storage) { _ = try await reopened.beginCredentialAuthorization(.pid) }
+    #expect(abandoned.allSatisfy { keys.liveAliases.contains($0) })
     _ = try await reopened.beginCredentialAuthorization(.pid)
     #expect(abandoned.allSatisfy { !keys.liveAliases.contains($0) })
     #expect(keys.liveAliases.contains(before.keyAlias))
@@ -2570,4 +2600,263 @@ private struct FixtureAppleHolderAttester: LiveHolderHardwareAttester {
     await #expect(throws: LiveWalletError.insufficientKeyAssurance) {
         _ = try await unavailable.keyAttestation(holders: [holder], nonce: "nonce")
     }
+}
+
+@Test func revokedPIDActivationReplayClearsPendingKeys() async throws {
+    let fixture = try IssuerFixture()
+    let keys = MemoryCredentialKeys()
+    let pool = PidBatchPool()
+    let storage = MemoryWalletStorage()
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: storage, roots: await fixture.roots)
+    await fixture.configureReceipt(lost: true)
+    await #expect(throws: URLError.self) { _ = try await gateway.beginPID(.standard) }
+    let pending = try #require(LiveCredentialVault(storage: storage).load().pendingPIDPair)
+    #expect(keys.publicKey(alias: pending.mdoc.keyAlias) != nil)
+    await fixture.revokeCommittedActivation()
+    await #expect(throws: LiveWalletError.unexpectedResponse) { _ = try await gateway.beginPID(.standard) }
+    #expect(try LiveCredentialVault(storage: storage).load().pendingPIDPair == nil)
+    #expect(keys.liveAliases.isEmpty && pool.availableCount(at: Date()) == 0)
+}
+
+@Test func standaloneAgeRejectsExtraDigestsClaimsAndEmbeddedIACA() throws {
+    let signer = try TestMdocIssuer()
+    let holder = try WalletECDSA.generate().publicKey
+    let docType = MdocIssuerSignedVerifier.ageDocType
+    let age = [("age_over_18", Data([0xf5]))]
+    let extra = age + [("family_name", CborEncoding.text("Ivanova"))]
+    for (fields, omit, root) in [(extra, false, false), (extra, true, false), (age, false, true)] {
+        let signed = try signer.issuerSigned(elements: fields, deviceKey: holder, omitLastItem: omit, appendIACA: root)
+        #expect(throws: (any Error).self) {
+            _ = try MdocIssuerSignedVerifier.verify(signed, trustedIssuerRoots: [signer.rootDER], expectedDeviceKey: holder,
+                admittedDocTypes: [docType])
+        }
+    }
+}
+
+private actor AgePackHTTPFixture: LiveProofOfAgeTransport {
+    private let signer: TestMdocIssuer
+    private let unitKey: WalletECPublicKey
+    private let nonce = WalletEncoding.base64URL(Data(repeating: 1, count: 32))
+    private let access = "e30.e30.c2ln"
+    private let ka = "e30.e30.a2E"
+    private let grant = "e30.e30.Z3JhbnQ"
+    private let wia = "e30.e30.d2lh"
+    private var holders: [LiveHolderKey] = []
+    private(set) var dpopKeys: [WalletECPublicKey] = []
+    private(set) var requestSizes: [Int] = []
+    private(set) var responseSizes: [Int] = []
+
+    init(signer: TestMdocIssuer, unitKey: WalletECPublicKey) {
+        self.signer = signer
+        self.unitKey = unitKey
+    }
+
+    func attest(runID: String, nonce: String, holders: [LiveHolderKey]) throws -> (LiveClientAttestation, String) {
+        #expect(runID == fixtureRunID && nonce == self.nonce && holders.count == 30)
+        self.holders = holders
+        return (LiveClientAttestation(jwt: wia, clientID: "test-client", expiresAt: Date().addingTimeInterval(900),
+            key: LiveUnitPopKey(unitHandle: "unit", keyID: "unit", publicKey: unitKey)), ka)
+    }
+
+    func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+        let path = try #require(request.url?.path)
+        let requestSize = path.hasSuffix("/nonce") || path.hasSuffix("/derivation-grants") ? 16_384 : 65_536
+        let body = try BGOWPadV1.decode(envelope: #require(request.httpBody), exactSize: requestSize)
+        #expect(request.httpMethod == "POST")
+        for field in ["Content-Encoding", "Accept-Encoding"] {
+            #expect(request.value(forHTTPHeaderField: field) == "bgow-pad-v1")
+        }
+        let response: [String: Any]
+        let media: String
+        let responseSize: Int
+        switch path {
+        case "/openid4vci/\(fixtureRunID)/nonce":
+            #expect(body.isEmpty)
+            response = ["c_nonce": nonce]
+            responseSize = 16_384
+            media = "application/json"
+        case "/oauth/\(fixtureRunID)/token":
+            try verifyDPoP(request, token: nil)
+            #expect(request.value(forHTTPHeaderField: "OAuth-Client-Attestation") == wia)
+            #expect(String(decoding: body, as: UTF8.self) ==
+                "client_id=test-client&grant_type=refresh_token&refresh_token=\(String(repeating: "A", count: 43))&scope=proof_of_age_replenishment")
+            response = ["access_token": access, "refresh_token": WalletEncoding.base64URL(Data(repeating: 4, count: 32)),
+                        "token_type": "DPoP", "expires_in": 900, "scope": "proof_of_age_replenishment"]
+            responseSize = 32_768
+            media = "application/json"
+        case "/proof-of-age/v1/\(fixtureRunID)/derivation-grants":
+            try verifyDPoP(request, token: access)
+            let fields = try LiveResponseJSON.object(body)
+            let wiaValue = fields["wia_compact_jwt"] as? String
+            let kaValue = fields["ka_compact_jwt"] as? String
+            let jwkValues = fields["ordered_target_public_keys"] as? [[String: String]]
+            #expect(wiaValue == wia && kaValue == ka)
+            #expect(jwkValues == holders.map { LiveCredentialWire.jwk($0.publicKey) })
+            response = ["derivation_grant": grant]
+            responseSize = 16_384
+            media = "application/vnd.bg-open-wallet.proof-of-age-derivation-grant.v1+json"
+        case "/openid4vci/\(fixtureRunID)/credential":
+            try verifyDPoP(request, token: access)
+            let fields = try LiveResponseJSON.object(body)
+            let configuration = fields["credential_configuration_id"] as? String
+            let presentedGrant = fields["proof_of_age_derivation_grant"] as? String
+            let proofs = try #require(fields["proofs"] as? [String: [String]])
+            #expect(configuration == "synthetic_proof_of_age_mdoc_v1")
+            #expect(presentedGrant == grant)
+            let proof = try #require(proofs["jwt"]?.first)
+            #expect(proofs["jwt"]?.count == 1)
+            let parts = proof.split(separator: ".").map(String.init)
+            let proofSignature = try WalletEncoding.decodeBase64URL(parts[2], field: "credential proof")
+            #expect(try WalletECDSA.verifyRaw(proofSignature, data: Data(parts.prefix(2).joined(separator: ".").utf8),
+                                              publicKey: #require(holders.first).publicKey))
+            let rows = try holders.enumerated().map { index, holder in
+                let credential = try signer.issuerSigned(deviceKey: holder.publicKey,
+                    status: (Int64(index), "https://status.bg-open-wallet.test/poa/v1/\(fixtureRunID)/list-1"))
+                return ["credential": WalletEncoding.base64URL(credential)]
+            }
+            response = ["credentials": rows, "retirement_authorization_receipt": "NONE"]
+            responseSize = 1_048_576
+            media = "application/json"
+        default: throw LiveWalletError.unexpectedResponse
+        }
+        #expect(limit == responseSize)
+        requestSizes.append(requestSize)
+        responseSizes.append(responseSize)
+        let inner = try CanonicalJSON.encode(response)
+        let envelope = try BGOWPadV1.encode(inner: inner, exactSize: responseSize,
+                                            padding: Data(count: responseSize - 12 - inner.count))
+        return WalletHTTPResponse(status: 200, contentType: media, body: envelope, headers: ["Content-Encoding": "bgow-pad-v1"])
+    }
+
+    private func verifyDPoP(_ request: URLRequest, token: String?) throws {
+        let proof = try #require(request.value(forHTTPHeaderField: "DPoP"))
+        let parts = proof.split(separator: ".").map(String.init)
+        let header = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[0], field: "DPoP header"))
+        let claims = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[1], field: "DPoP claims"))
+        let jwk = try #require(header["jwk"] as? [String: String])
+        let holderKey = try WalletECDSA.publicKey(
+            x: WalletEncoding.decodeBase64URL(#require(jwk["x"]), field: "x"),
+            y: WalletEncoding.decodeBase64URL(#require(jwk["y"]), field: "y"))
+        let signature = try WalletEncoding.decodeBase64URL(parts[2], field: "DPoP signature")
+        #expect(WalletECDSA.verifyRaw(signature, data: Data(parts.prefix(2).joined(separator: ".").utf8), publicKey: holderKey))
+        #expect(claims["ath"] as? String == (try token.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }))
+        dpopKeys.append(holderKey)
+    }
+}
+
+@Test func initialAgePackUsesDedicatedDPoPAndStoresTheRotatedRefreshToken() async throws {
+    let issuer = try IssuerFixture()
+    let services = try OAuthServices(issuer: issuer)
+    let keys = MemoryCredentialKeys()
+    let oauth = MemoryWalletStorage()
+    let pool = PidBatchPool()
+    let auth = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: issuer.domains, oauthStorage: oauth)
+    let fixture = AgePackHTTPFixture(signer: issuer.mdoc, unitKey: services.enrolledKey)
+    let gateway = try authorizedGateway(services, keys: keys, pool: pool, roots: await issuer.roots,
+                                       liveAuthorizer: auth, proofOfAge: fixture)
+    let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
+    _ = try await gateway.completeCredentialAuthorization(callback: callback)
+    _ = try await gateway.beginPID(.standard)
+    let before = try #require(await auth.replenishmentGrant(issuanceID: fixtureIssuanceID))
+    let dedicated = try #require(keys.publicKey(alias: before.keyAlias))
+
+    let age = try await gateway.issueAge()
+    #expect(age.kind == .age && age.count == 30)
+    #expect(await fixture.dpopKeys == [dedicated, dedicated, dedicated])
+    #expect(await fixture.requestSizes == [16_384, 65_536, 16_384, 65_536])
+    #expect(await fixture.responseSizes == [16_384, 32_768, 16_384, 1_048_576])
+    let reopened = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: issuer.domains, oauthStorage: oauth)
+    #expect(try await reopened.replenishmentGrant(issuanceID: fixtureIssuanceID)?.refreshToken ==
+            WalletEncoding.base64URL(Data(repeating: 4, count: 32)))
+    let ageDocType = MdocIssuerSignedVerifier.ageDocType
+    let admitted = try pool.peekNextAvailable(at: Date(), matching: { (try? MdocDeviceResponseBuilder.issuerSignedDocType($0)) == ageDocType }) {
+        try MdocDeviceResponseBuilder.issuerSignedDocType($0.encodedCredential)
+    }
+    #expect(admitted == ageDocType)
+}
+
+private actor FullMembershipOAuthFixture: WalletHTTPTransport {
+    let services: OAuthServices
+    let catalogue: Data
+    private(set) var postedPAR = false
+    private(set) var browserURL: URL?
+
+    init(services: OAuthServices, catalogue: Data) {
+        self.services = services
+        self.catalogue = catalogue
+    }
+
+    func openBrowser(_ url: URL) -> Bool {
+        browserURL = url
+        return false
+    }
+
+    func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+        let url = try #require(request.url)
+        let domains = services.issuer.domains
+        let membershipIssuer = domains.issuerIdentifier("membership.issuer")
+        let authorizationIssuer = domains.issuerIdentifier("auth.membership")
+        let fields: [String: Any]
+        switch (url.host, url.path) {
+        case (domains.authority("catalogue"), "/snapshots/current"):
+            return WalletHTTPResponse(status: 200, contentType: "application/json", body: catalogue)
+        case (domains.authority("membership.issuer"), "/.well-known/openid-credential-issuer"):
+            fields = ["credential_issuer": membershipIssuer, "nonce_endpoint": membershipIssuer + "/nonce",
+                      "credential_endpoint": membershipIssuer + "/credential"]
+        case (domains.authority("membership.issuer"), "/credential-offer"):
+            fields = [
+                "credential_issuer": membershipIssuer, "credential_configuration_ids": [LiveFullMembershipAuthorizer.scope],
+                "grants": ["authorization_code": ["issuer_state": "offer-state", "authorization_server": authorizationIssuer]],
+            ]
+        case (domains.authority("membership.issuer"), "/nonce"):
+            fields = ["c_nonce": WalletEncoding.base64URL(Data(repeating: 1, count: 32))]
+        case (domains.authority("auth.membership"), "/.well-known/oauth-authorization-server"):
+            fields = ["issuer": authorizationIssuer, "authorization_endpoint": authorizationIssuer + "/authorize",
+                      "pushed_authorization_request_endpoint": authorizationIssuer + "/par", "token_endpoint": authorizationIssuer + "/token"]
+        case (domains.authority("auth.membership"), "/par"):
+            let form = String(decoding: try #require(request.httpBody), as: UTF8.self)
+            #expect(form.contains("issuer_state=offer-state") && form.contains("scope=synthetic-generic-attestation-v1"))
+            #expect(form.contains("code_challenge_method=S256") && form.contains("dpop_jkt=") && form.contains("key_attestations="))
+            #expect(request.value(forHTTPHeaderField: "OAuth-Client-Attestation") != nil)
+            #expect(request.value(forHTTPHeaderField: "OAuth-Client-Attestation-PoP") != nil)
+            postedPAR = true
+            fields = ["request_uri": "urn:ietf:params:oauth:request_uri:membership-par", "expires_in": 300]
+        default:
+            return try await services.exchange(request, limit: limit)
+        }
+        return WalletHTTPResponse(status: 200, contentType: "application/json", body: try CanonicalJSON.encode(fields))
+    }
+}
+
+@Test func configuredFullMembershipStartReachesLiveOAuth() async throws {
+    let issuer = try IssuerFixture()
+    let services = try OAuthServices(issuer: issuer)
+    await services.requireHardwareEvidence()
+    let membershipIssuer = try DemoMembershipIssuer()
+    let releaseKey = try WalletECDSA.generate()
+    let input = try DemoCatalogue.input(releaseKey: releaseKey, membershipKeyID: membershipIssuer.keyID, runID: fixtureRunID)
+    var fields = input.documents.filter { !$0.key.hasPrefix("proof_") }.mapValues(WalletEncoding.base64URL).mapValues { $0 as Any }
+    fields["proof_profile"] = Dictionary(uniqueKeysWithValues: input.documents.filter { $0.key.hasPrefix("proof_") }
+        .map { (String($0.key.dropFirst("proof_".count)), WalletEncoding.base64URL($0.value)) })
+    fields["release_manifest"] = input.releaseManifest
+    fields["profile_index"] = WalletEncoding.base64URL(input.profileIndex)
+    let transport = try FullMembershipOAuthFixture(services: services, catalogue: CanonicalJSON.encode(fields))
+    let storage = MemoryWalletStorage()
+    let membership = LiveFullMembershipAuthorizer(keys: MemoryCredentialKeys(), runID: fixtureRunID, domains: issuer.domains,
+        storage: storage, signingKey: membershipIssuer.key.publicKey, holderHardwareAttester: FixtureAppleHolderAttester(),
+        openBrowser: { await transport.openBrowser($0) })
+    let activation = MemoryLiveActivationStateStore()
+    try activation.save(JSONEncoder().encode(LiveActivationState(unit: .init(
+        unitHandle: "unit", accountHandle: "account", keyReference: "unit",
+        keyDigest: WalletEncoding.sha256Hex(services.enrolledKey.spkiDER)))))
+    let gateway = LiveWalletHTTPGateway(transport: transport, domains: issuer.domains,
+        catalogue: CatalogueAdmission(runID: fixtureRunID, releaseKey: releaseKey.publicKey, checkpoints: LocalCatalogueCheckpoints()),
+        membership: membership, storage: storage, activationStore: activation, sessionKeys: services.unitKeys)
+
+    await #expect(throws: LiveWalletError.authorizationRequired) {
+        _ = try await gateway.startMembership(issuer: .membershipA, mode: .immediate)
+    }
+    #expect(await transport.postedPAR)
+    #expect(await transport.browserURL?.host == "auth.membership.bg-open-wallet.test")
+    #expect(await services.attestedHolderKeys.count == 1)
 }

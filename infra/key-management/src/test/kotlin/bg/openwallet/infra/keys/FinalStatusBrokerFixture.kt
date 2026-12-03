@@ -35,6 +35,16 @@ class FinalStatusBrokerFixture(
     val calls = AtomicInteger()
 
     internal var onSign: (Int) -> Unit = {}
+    internal var onClockRead: () -> Unit = {}
+    internal var onMonotonicRead: (() -> Long)? = null
+    internal var bootId = "00000000-0000-0000-0000-000000000001"
+    internal var approver: TestOperatorApprover? = null
+    internal val destroyed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val statusLeaf by lazy {
+        statusLeafCertificate("$domain-signer", pidKey.public.encoded, fixture.key, horizon)
+    }
+    internal fun leafCertificate() = statusLeaf.copyOf()
+
     internal fun token() = object : SoftHsmToken() {
         private fun key(keyId: String) = when (keyId) {
             "trust-projection-signer" -> fixture.currentTrustKey
@@ -44,9 +54,12 @@ class FinalStatusBrokerFixture(
         }
         override fun requireAbsent(keyId: String) {}
         override fun provisionP256(keyId: String): ByteArray = key(keyId).public.encoded
-        override fun loadExistingP256(keyId: String): ByteArray = key(keyId).public.encoded
+        override fun loadExistingP256(keyId: String): ByteArray {
+            check(keyId !in destroyed)
+            return key(keyId).public.encoded
+        }
         override fun requirePublicRetainedWithoutPrivate(keyId: String) {}
-        override fun destroyPrivateRetainingPublic(keyId: String) {}
+        override fun destroyPrivateRetainingPublic(keyId: String) { check(destroyed.add(keyId)) }
         override fun signP256(keyId: String, payload: ByteArray): ByteArray {
             val call = calls.incrementAndGet()
             onSign(call)
@@ -61,7 +74,10 @@ class FinalStatusBrokerFixture(
     }
 
     internal fun open() = Pkcs11KeyBroker(catalogue, domain, token(), root, clock = Instant::now,
-        lifecycleClock = world.now::get, runId = horizon.runId, monotonicNanos = world.mono, tokenStateRoot = directory)
+        lifecycleClock = { onClockRead(); world.now.get() }, runId = horizon.runId,
+        monotonicNanos = { onMonotonicRead?.invoke() ?: world.mono() }, tokenStateRoot = directory,
+        operatorApprovalKeys = approver?.publicKeys.orEmpty(), operatorApprovalRoles = approver?.roles.orEmpty(),
+        retentionClock = { bootId to world.mono() })
 
     internal fun prepare(broker: Pkcs11KeyBroker, seedTime: Boolean = true): String {
         val binding = fixture.binding
@@ -106,15 +122,34 @@ class FinalStatusBrokerFixture(
 
     internal fun <T> serve(broker: Pkcs11KeyBroker, onVerifyPeer: (() -> Unit)? = null,
         action: (RemoteKeyBrokerClient) -> T): T {
+        return serveListener(broker) { port ->
+            action(RemoteKeyBrokerClient(temporalTls(producer, root, onVerifyPeer),
+                InetSocketAddress("127.0.0.1", port), "spiffe://bg-open-wallet.test/ops-keys"))
+        }
+    }
+
+    internal fun clientTls(managerIdentity: Boolean) = temporalTls(if (managerIdentity) manager else producer, root)
+
+    internal fun <T> serveListener(broker: Pkcs11KeyBroker, action: (Int) -> T): T {
         val server = BrokerRpcServer(temporalTls(serverIdentity, root), InetSocketAddress("127.0.0.1", 0), broker)
         val thread = Thread(server::serve).apply { start() }
         return try {
-            action(RemoteKeyBrokerClient(temporalTls(producer, root, onVerifyPeer),
-                InetSocketAddress("127.0.0.1", server.localPort()), "spiffe://bg-open-wallet.test/ops-keys"))
+            action(server.localPort())
         } finally {
             server.close()
             thread.join(5_000)
             check(!thread.isAlive)
         }
     }
+}
+
+internal fun statusLeafCertificate(keyId: String, subjectSpki: ByteArray, issuer: KeyPair, horizon: RunHorizon): ByteArray {
+    val tbs = RunCertificatePlan.tbs(requireNotNull(RunCertificatePlan.row(keyId)), horizon, issuer.public.encoded,
+        subjectSpki, java.math.BigInteger.ONE.shiftLeft(119))
+    val signature = Signature.getInstance("SHA256withECDSA").run {
+        initSign(issuer.private)
+        update(tbs)
+        sign()
+    }
+    return RunCertificatePlan.certificate(tbs, signature)
 }

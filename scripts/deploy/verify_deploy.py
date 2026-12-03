@@ -685,7 +685,7 @@ def _hcl_constant_number(
     pairs = hcl_delimiters(blank)
     if blank.startswith("(") and pairs.get(0) == len(blank) - 1:
         return _hcl_constant_number(code[1:-1], local_values, variable_types, seen)
-    if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", code)):
+    if local_values and (ref := re.fullmatch(rf"local\s*\.\s*({HCL_IDENT})", code)):
         name = ref[1]
         if name in local_values and name not in (seen or ()):
             return _hcl_constant_number(local_values[name], local_values, variable_types, (seen or set()) | {name})
@@ -702,7 +702,8 @@ def _hcl_constant_number(
 
     # Skip complete operands so signs in scientific notation and hyphens in
     # local identifiers aren't mistaken for arithmetic operators.
-    operand = re.compile(rf'(?:local|var)\.{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"|(?:true|false|null)\b')
+    operand = re.compile(rf'(?:local|var)\s*\.\s*{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"|(?:true|false|null)\b')
+    function = re.compile(rf"{HCL_IDENT}\s*\(")
     additive = multiplicative = None
     expect_operand = True
     i = 0
@@ -717,6 +718,9 @@ def _hcl_constant_number(
                 continue
             if ch in "([{" and i in pairs:
                 i = pairs[i] + 1
+            elif (call := function.match(code, i)) and (close := pairs.get(call.end() - 1)) is not None:
+                # The function result is unknown. Keep scanning the surrounding arithmetic.
+                i = close + 1
             elif match := operand.match(code, i):
                 i = match.end()
             else:
@@ -1618,39 +1622,65 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     require(dict(hcl_attributes(csi_kms)).get("role") == "aws_iam_role.ebs_csi.id"
             and _iam_kms_grants_valid(csi_kms, required_key="aws_kms_key.pv_ebs.arn"),
             "terraform: EBS CSI role must allow kms:CreateGrant on the PV key with kms:GrantIsForAWSResource=true")
-    csi_policy_arn = '"arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"'
-    csi_role_name = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role", "ebs_csi"))).get("name")
-    csi_attachment = dict(hcl_attributes(named_block(
-        kubernetes, "resource", "aws_iam_role_policy_attachment", "ebs_csi",
-    )))
-    require(csi_attachment.get("role") == "aws_iam_role.ebs_csi.name"
-            and csi_attachment.get("policy_arn") == csi_policy_arn
-            and not {"count", "for_each"} & csi_attachment.keys(),
-            "terraform: EBS CSI role must unconditionally attach AmazonEBSCSIDriverPolicy")
+    managed_policies = {
+        "ebs_csi": ("EBS CSI role", {"ebs_csi": "service-role/AmazonEBSCSIDriverPolicy"}),
+        "cluster": ("EKS cluster role", {"cluster_policy": "AmazonEKSClusterPolicy",
+                                         "pod_resource_controller": "AmazonEKSVPCResourceController"}),
+        "nodes": ("EKS node role", {"node_worker": "AmazonEKSWorkerNodePolicy", "node_cni": "AmazonEKS_CNI_Policy",
+                                    "node_ecr_readonly": "AmazonEC2ContainerRegistryReadOnly"}),
+    }
+    pinned_arns = {}
+    role_names = {}
+    for role, (description, attachments) in managed_policies.items():
+        role_names[role] = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role", role))).get("name")
+        pinned_arns[role] = set()
+        for name, policy in attachments.items():
+            arn = f'"arn:aws:iam::aws:policy/{policy}"'
+            pinned_arns[role].add(arn)
+            attributes = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role_policy_attachment", name)))
+            require(attributes.get("role") == f"aws_iam_role.{role}.name" and attributes.get("policy_arn") == arn
+                    and not {"count", "for_each"} & attributes.keys(),
+                    f"terraform: {description} must unconditionally attach {policy.rsplit('/', 1)[-1]}")
+    require(nodes.get("node_role_arn") == "aws_iam_role.nodes.arn", "terraform: EKS must use the pinned node role")
     kubernetes_dir = root / "modules/kubernetes"
     kubernetes_module = TerraformModule(kubernetes_dir, {
-        path: source for path, source in files.items() if path.parent == kubernetes_dir
+        path: source for path, source in files.items() if path.parent == kubernetes_dir and path.suffix == ".tf"
     })
+
+    def attachment_roles(expression: str, locals_: dict[str, str]) -> set[str]:
+        targets = set()
+        pending = [expression]
+        visited = set()
+        while pending:
+            value = pending.pop()
+            if value in visited:
+                continue
+            visited.add(value)
+            compact = compact_hcl(value)
+            _, _, references = scan_hcl(value)
+            targets.update(role for role, name in role_names.items() if (name and name in compact) or re.search(
+                rf"\baws_iam_role\s*\.\s*{role}\s*\.\s*(?:name|id)\b", references,
+            ))
+            pending.extend(locals_[name] for name in re.findall(rf"\blocal\s*\.\s*({HCL_IDENT})", references)
+                           if name in locals_)
+        return targets
+
     for path, source in files.items():
+        if path.suffix != ".tf":
+            continue
         for kind, labels, body in hcl_blocks(*blank_hcl(source)):
             if kind != "resource" or len(labels) != 2:
                 continue
             resource_type, resource_name = labels
-            if resource_type == "aws_iam_role_policy_attachment":
+            if resource_type in {"aws_iam_role_policy_attachment", "aws_iam_policy_attachment"}:
                 attributes = dict(hcl_attributes(body))
-                role = attributes.get("role", "")
-                seen_roles = set()
-                while (path.parent == kubernetes_dir
-                       and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact_hcl(role)))
-                       and role not in seen_roles):
-                    seen_roles.add(role)
-                    role = kubernetes_module.local_values.get(ref[1], "")
-                _, _, references = scan_hcl(role)
-                if compact_hcl(role) == csi_role_name or re.search(
-                    r"\baws_iam_role\s*\.\s*ebs_csi\s*\.\s*(?:name|id)\b", references,
-                ):
-                    require(attributes.get("policy_arn") == csi_policy_arn,
-                            f"terraform: {path.name} {resource_name} may attach only AmazonEBSCSIDriverPolicy to the EBS CSI role")
+                role_field = "roles" if resource_type == "aws_iam_policy_attachment" else "role"
+                locals_ = kubernetes_module.local_values if path.parent == kubernetes_dir else {}
+                for role in sorted(attachment_roles(attributes.get(role_field, ""), locals_)):
+                    description, attachments = managed_policies[role]
+                    allowed = ", ".join(policy.rsplit("/", 1)[-1] for policy in attachments.values())
+                    require(attributes.get("policy_arn") in pinned_arns[role],
+                            f"terraform: {path.name} {resource_name} may attach only {allowed} to the {description}")
             if resource_type in {"aws_iam_role_policy", "aws_iam_policy"} and body != csi_kms:
                 require(_iam_kms_grants_valid(body),
                         f"terraform: {path.name} {resource_name} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
@@ -3097,13 +3127,18 @@ def _peer_targets_coredns(
 
 
 def _peers(rule: dict, key: str) -> list[dict]:
-    return [peer for peer in rule.get(key) or [] if isinstance(peer, dict)]
+    peers = rule.get(key)
+    return [peer for peer in peers if isinstance(peer, dict)] if isinstance(peers, list) else []
 
 
 def _invalid_network_policy_peers(rule: dict, key: str) -> list[Any]:
-    return [peer for peer in rule.get(key) or [] if not isinstance(peer, dict) or not any(
-        isinstance(peer.get(field), dict) for field in ("namespaceSelector", "podSelector", "ipBlock")
-    )]
+    peers = rule.get(key)
+    if not isinstance(peers, list):
+        return [] if peers is None else [peers]
+    allowed_fields = {"namespaceSelector", "podSelector", "ipBlock"}
+    return [peer for peer in peers if not isinstance(peer, dict) or not peer
+            or set(peer) - allowed_fields or any(not isinstance(value, dict) for value in peer.values())
+            or ("ipBlock" in peer and len(peer) > 1)]
 
 
 def _cidrs(rule: dict, key: str) -> set[str]:
@@ -3182,11 +3217,8 @@ def _platform_workload_egress_sources(network_policy: dict) -> list[tuple[str | 
     ingress_namespace = network_policy.get("ingressControllerNamespace")
     ingress_labels = network_policy.get("ingressControllerPodSelector") or {}
     ingress_name = "gateway"
-    if ingress_namespace == "ingress-nginx" and ingress_labels == {"app.kubernetes.io/name": "ingress-nginx"}:
-        # The default chart selector names the installation. Its data-plane pods
-        # also carry component=controller, unlike the admission jobs.
+    if ingress_namespace == "ingress-nginx" and ingress_labels.get("app.kubernetes.io/name") == "ingress-nginx":
         ingress_name = "ingress-nginx-controller"
-        ingress_labels = PLATFORM_API_POLICIES[(ingress_namespace, ingress_name)]
     return [
         (ingress_namespace, ingress_name, ingress_labels, "ingressAllowedPorts"),
         (network_policy.get("monitoringNamespace"), "prometheus",
@@ -3461,24 +3493,46 @@ def platform_policy_failures(
                    for rule in api_rules):
             failures.append(f"platform policies: {key} must admit the Kubernetes API at {sorted(api_cidrs)} on TCP 443")
 
-    def only_peers(key: tuple[str, str], direction: str, port: int, expected: list[dict]) -> None:
+    def only_peers(key: tuple[str, str], direction: str, port: int, expected: list[dict],
+                   labels: dict | None = None) -> None:
         peer_key = "from" if direction == "ingress" else "to"
+
+        def permits_traffic(peer: dict) -> bool:
+            return set(peer) != {"ipBlock"} or _effective_ip_block_networks(peer["ipBlock"]) != []
+
         spec = policies.get(key, {}).get("spec") or {}
         rules = [rule for rule in spec.get(direction) or [] if permits_tcp_port(rule, port)]
-        actual = [peer for rule in rules for peer in _peers(rule, peer_key)]
+        actual = [peer for rule in rules for peer in _peers(rule, peer_key) if permits_traffic(peer)]
         if len(actual) != len(expected) or any(peer not in actual for peer in expected):
             failures.append(f"platform policies: {key} {direction} TCP {port} must use scoped peers {expected}")
+        if labels is None:
+            return
+        selector = {"matchLabels": labels}
+        if spec.get("podSelector") != selector or direction.capitalize() not in (spec.get("policyTypes") or []):
+            failures.append(f"platform policies: {key} {direction} TCP {port} must select {labels}")
+        for policy_key, doc in policies.items():
+            other = doc["spec"]
+            if policy_key == key or policy_key[0] != key[0] or not pod_selectors_overlap(selector, other.get("podSelector")):
+                continue
+            for rule in other.get(direction) or []:
+                if permits_tcp_port(rule, port) and any(
+                    peer not in expected and permits_traffic(peer) for peer in _peers(rule, peer_key)
+                ):
+                    failures.append(f"platform policies: {policy_key} widens {key} {direction} TCP {port}")
 
     def peer(labels: dict) -> dict:
         return {"podSelector": {"matchLabels": labels}}
 
     prometheus = {"app.kubernetes.io/name": "prometheus"}
+    node_exporter = {"app.kubernetes.io/name": "prometheus-node-exporter"}
     alertmanager = {"app.kubernetes.io/name": "alertmanager"}
     grafana = {"app.kubernetes.io/name": "grafana"}
     only_peers(("ingress-nginx", "ingress-nginx-controller"), "ingress", 8443,
                [{"ipBlock": {"cidr": cidr}} for cidr in sorted(control_plane)])
     only_peers(("monitoring", "prometheus"), "ingress", 9090, [peer(grafana)])
     only_peers(("monitoring", "prometheus"), "egress", 9093, [peer(alertmanager)])
+    only_peers(("monitoring", "prometheus"), "egress", 9100, [peer(node_exporter)], labels=prometheus)
+    only_peers(("monitoring", "prometheus-node-exporter"), "ingress", 9100, [peer(prometheus)], labels=node_exporter)
     only_peers(("monitoring", "alertmanager"), "ingress", 9093, [peer(prometheus), peer(grafana)])
     only_peers(("monitoring", "grafana"), "egress", 9093, [peer(alertmanager)])
     only_peers(("monitoring", "alertmanager"), "ingress", 9094, [peer(alertmanager)])
@@ -3548,6 +3602,7 @@ def check_platform_policies(
 ) -> None:
     if documents is None:
         documents = load_yaml_documents(PLATFORM_POLICIES)
+    prior_findings = len(findings.items)
     subnets = tier_subnets(TERRAFORM, "services")
     control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
     resolver = vpc_resolver(TERRAFORM)
@@ -3563,6 +3618,8 @@ def check_platform_policies(
             continue
         failures = platform_policy_failures(documents, candidate, subnets, control_plane, resolver)
         findings.check(not failures, f"platform policies ({label}): {failures}")
+    if len(findings.items) != prior_findings:
+        return
 
     def without(predicate: Callable[[dict], bool]) -> list[Any]:
         return [doc for doc in documents if not predicate(doc)]
@@ -3675,7 +3732,9 @@ def check_platform_policies(
         mutations.append((f"{source_name} drops workload egress", variant))
 
         variant = copy.deepcopy(documents)
-        entries = workload_rules(variant)[0]["ports"]
+        entries = workload_rules(variant)[0].get("ports") or []
+        if not entries:
+            continue
         entry = entries[0]
         start_port = entry["port"]
         unauthorized = next((p for p in range(start_port + 1, 65536) if p not in allowed_ports), None)
@@ -3687,7 +3746,7 @@ def check_platform_policies(
 
         variant = copy.deepcopy(documents)
         for rule in workload_rules(variant):
-            entry = next((p for p in rule["ports"] if (p.get("endPort") or p["port"]) > 1), None)
+            entry = next((p for p in (rule.get("ports") or []) if (p.get("endPort") or p["port"]) > 1), None)
             if entry is not None:
                 # A range beginning at 1 can still supply a valid start port of 2.
                 entry["port"] = max(entry["port"], 2)
@@ -4859,6 +4918,8 @@ def rendered_deployment_failures(
                 failures.append(f"{name}: spec.podSelector.matchLabels must contain only string keys/values (got {bad!r})")
             for direction, peer_key in (("ingress", "from"), ("egress", "to")):
                 for rule in doc["spec"].get(direction) or []:
+                    if direction == "ingress" and not _peers(rule, peer_key):
+                        failures.append(f"{name}: ingress rule has no explicit sources")
                     for peer in _invalid_network_policy_peers(rule, peer_key):
                         failures.append(f"{name}: {direction} has invalid NetworkPolicy peer {peer!r}")
             for rule in doc["spec"].get("egress") or []:
@@ -4912,7 +4973,11 @@ def rendered_deployment_failures(
     }
     for policy in netpol_docs:
         spec = policy["spec"]
-        if _effective_namespace(policy, namespace) != namespace or not (spec.get("ingress") or spec.get("egress")):
+        policy_namespace = _effective_namespace(policy, namespace)
+        if policy_namespace != namespace:
+            failures.append(f"{policy['metadata']['name']}: NetworkPolicy in unexpected namespace {policy_namespace!r}")
+            continue
+        if not (spec.get("ingress") or spec.get("egress")):
             continue
         selected = [workload for workload in pod_workloads if _rendered_policy_selects(policy, workload, namespace)]
         if (_is_empty_selector(spec.get("podSelector"))
@@ -5918,6 +5983,12 @@ def check_render_guards(
             ["services", "trust-publication", "extraEgress"], [{"to": None, "ports": [{"port": 443}]}])),
         ("empty extraEgress NetworkPolicy peer on TCP 8080", mutated(
             ["services", "trust-publication", "extraEgress"], [{"to": [{}], "ports": [{"port": 8080}]}])),
+        ("extraEgress ipBlock with podSelector", mutated(
+            ["services", "trust-publication", "extraEgress"],
+            [{"to": [{"ipBlock": {"cidr": "10.40.32.0/24"}, "podSelector": {}}], "ports": [{"port": 8080}]}])),
+        ("extraEgress ipBlock with namespaceSelector", mutated(
+            ["services", "trust-publication", "extraEgress"],
+            [{"to": [{"ipBlock": {"cidr": "10.40.32.0/24"}, "namespaceSelector": {}}], "ports": [{"port": 8080}]}])),
         ("PSA baseline", mutated(["global", "podSecurity", "enforce"], "baseline")),
     ]
     for label, variant in mutations:

@@ -61,18 +61,39 @@ data class ProjectionHead(
 
 data class PersistedChain(val objects: List<ExactBytes>, val finalized: Boolean = false)
 
+data class PendingChainLink(val signingInput: ExactBytes, val previousDigest: String)
+
 interface ChainPersistence {
     fun load(namespace: ProjectionNamespace): PersistedChain?
+    fun pending(namespace: ProjectionNamespace): PendingChainLink?
+    fun prepare(namespace: ProjectionNamespace, link: PendingChainLink): Boolean
+    fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink)
     fun compareAndSwap(
         namespace: ProjectionNamespace,
         expectedPriorDigest: String?,
         expected: PersistedChain?,
         next: PersistedChain,
+        beforeCommit: () -> Unit = {},
     ): Boolean
 }
 
 class InMemoryChainPersistence : ChainPersistence {
     private val states = mutableMapOf<ProjectionNamespace, PersistedChain>()
+    private val prepared = mutableMapOf<ProjectionNamespace, PendingChainLink>()
+
+    @Synchronized override fun pending(namespace: ProjectionNamespace): PendingChainLink? = prepared[namespace]
+
+    @Synchronized override fun prepare(namespace: ProjectionNamespace, link: PendingChainLink): Boolean {
+        val state = states[namespace]
+        if (state?.finalized == true || (state?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
+                ?: "0".repeat(64)) != link.previousDigest || prepared[namespace]?.let { it != link } == true) return false
+        prepared[namespace] = link
+        return true
+    }
+
+    @Synchronized override fun clearPending(namespace: ProjectionNamespace, link: PendingChainLink) {
+        prepared.remove(namespace, link)
+    }
 
     @Synchronized override fun load(namespace: ProjectionNamespace): PersistedChain? = states[namespace]?.copied()
 
@@ -81,10 +102,12 @@ class InMemoryChainPersistence : ChainPersistence {
         expectedPriorDigest: String?,
         expected: PersistedChain?,
         next: PersistedChain,
+        beforeCommit: () -> Unit,
     ): Boolean {
         val current = states[namespace]
         val currentDigest = current?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
         if (current != expected || currentDigest != expectedPriorDigest) return false
+        beforeCommit()
         states[namespace] = next.copied()
         return true
     }

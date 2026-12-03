@@ -367,6 +367,8 @@ class PidBatchPool(
         batchId: String? = null,
         receiptDigest: String? = null,
         verifiedPair: PidPairBinding? = null,
+        supersedePid: Boolean = false,
+        agePack: Boolean = false,
     ): Int = synchronized(lock) {
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
         require(verifiedPair != null || instances.all(::isAdmitted)) { "A verified pair is required" }
@@ -377,7 +379,19 @@ class PidBatchPool(
                 return@synchronized 1
             }
         }
-        val nextPairs = if (verifiedPair == null) activatedPairs else activatedPairs + verifiedPair
+        require(!supersedePid || verifiedPair != null)
+        if (agePack) {
+            require(verifiedPair == null && !supersedePid &&
+                instances.all { it.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) } &&
+                available.none { it.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) })
+        }
+        val predecessorPairs = if (supersedePid) activatedPairs else emptyList()
+        val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } }
+        val remaining = available.filterNot(retired::contains)
+        val retiredIds = retired.map(SingleUsePidInstance::instanceId)
+        val retiredAliases = predecessorPairs.flatMap { listOf(it.mdocAlias, it.sdJwtAlias) }
+        val nextPairs = if (supersedePid) listOf(checkNotNull(verifiedPair))
+            else if (verifiedPair == null) activatedPairs else activatedPairs + verifiedPair
         val seenIds = HashSet<String>(instances.size)
         val seenAliases = HashSet<String>(instances.size)
         for (item in instances) {
@@ -392,20 +406,20 @@ class PidBatchPool(
         }
         val candidateCopies = instances.map { it.copy(encodedCredential = it.encodedCredential.copyOf()) }
         val nextIssuer = issuer ?: lastBatchIssuer
-        val nextBatchCount = (lastBatchCount ?: 0) + instances.size
-        val nextExpiresAt = (available + candidateCopies)
+        val nextBatchCount = if (agePack) lastBatchCount else (if (supersedePid) 0 else lastBatchCount ?: 0) + instances.size
+        val nextExpiresAt = if (agePack) lastBatchExpiresAtEpochSeconds else (remaining + candidateCopies)
             .map { it.validUntil }
             .filter { it != Instant.MAX }
             .maxOrNull()?.epochSecond ?: lastBatchExpiresAtEpochSeconds
         val nextIssuedAt = issuedAt?.epochSecond ?: lastBatchIssuedAtEpochSeconds ?: nextExpiresAt
-        val nextGeneration = lastBatchGeneration + 1L
+        val nextGeneration = if (agePack) lastBatchGeneration else lastBatchGeneration + 1L
         val nextBatchId = verifiedPair?.issuanceId ?: batchId ?: lastBatchId
         val nextReceiptDigest = verifiedPair?.receiptDigest ?: receiptDigest ?: lastBatchReceiptDigest
         try {
             persistSnapshotLocked(
-                availableItems = available + candidateCopies,
-                consumedIds = consumedInstanceIds,
-                consumedAliases = consumedKeyAliases,
+                availableItems = remaining + candidateCopies,
+                consumedIds = consumedInstanceIds + retiredIds,
+                consumedAliases = consumedKeyAliases + retiredAliases,
                 batchIssuer = nextIssuer,
                 batchCount = nextBatchCount,
                 batchIssuedAt = nextIssuedAt,
@@ -419,6 +433,14 @@ class PidBatchPool(
             candidateCopies.forEach(SingleUsePidInstance::wipe)
             throw error
         }
+        for (item in retired) {
+            available.remove(item)
+            queuedInstanceIds.remove(item.instanceId)
+            queuedKeyAliases.remove(item.keyAlias)
+            item.wipe()
+        }
+        consumedInstanceIds.addAll(retiredIds)
+        consumedKeyAliases.addAll(retiredAliases)
         for (copy in candidateCopies) {
             available.addLast(copy)
             queuedInstanceIds += copy.instanceId
@@ -432,6 +454,7 @@ class PidBatchPool(
         lastBatchId = nextBatchId
         lastBatchReceiptDigest = nextReceiptDigest
         activatedPairs = nextPairs
+        retiredAliases.forEach { alias -> runCatching { onDestroyKeyAlias?.invoke(alias) } }
         instances.size
     }
 

@@ -17,6 +17,7 @@ internal class RevokedWia : ProtocolFailure(FailureReason.WRONG_KEY)
 class ExactBytes(bytes: ByteArray) {
     private val value = bytes.copyOf()
     fun bytes(): ByteArray = value.copyOf()
+    internal fun isEmpty(): Boolean = value.isEmpty()
     override fun equals(other: Any?): Boolean = other is ExactBytes && value.contentEquals(other.value)
     override fun hashCode(): Int = value.contentHashCode()
 }
@@ -100,4 +101,9 @@ data class CredentialRequest(
     val dpop: String,
     val paddedBody: ExactBytes,
 )
-data class IssuanceResult(val response: ExactBytes, val replay: Boolean, internal val grantJti: String? = null)
+data class IssuanceResult(
+    val response: ExactBytes,
+    val replay: Boolean,
+    internal val grantJti: String? = null,
+    internal val releaseDeadline: Instant? = null,
+)

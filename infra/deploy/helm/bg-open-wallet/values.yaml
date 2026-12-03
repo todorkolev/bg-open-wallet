@@ -118,6 +118,7 @@ global:
     ingressControllerNamespace: ingress-nginx
     ingressControllerPodSelector:
       app.kubernetes.io/name: ingress-nginx
+      app.kubernetes.io/component: controller
     # TCP ports permitted by infra/deploy/k8s/platform-network-policies.yaml from the ingress
     # controller to the bg-open-wallet namespace. Update both manifests together before exposing
     # a service on a custom listener port.

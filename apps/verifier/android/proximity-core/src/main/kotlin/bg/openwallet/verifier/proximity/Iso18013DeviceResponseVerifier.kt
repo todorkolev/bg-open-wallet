@@ -250,7 +250,7 @@ object Iso18013DeviceResponseVerifier {
         val unprotectedMap = StrictCborReader(unprotectedHeader).readIntMap()
         val x5chainRaw = requireNotNull(unprotectedMap[COSE_HEADER_X5CHAIN]) { "IssuerAuth missing x5chain" }
         val certChain = parseX5Chain(x5chainRaw)
-        require(certChain.isNotEmpty()) { "IssuerAuth x5chain is empty" }
+        require(certChain.size == 1) { "IssuerAuth x5chain must contain one document signer" }
 
         val (signerCert, matchedRoot) = validateSignerChain(certChain, trustedIacaRoots, now)
         val dsEku = signerCert.extendedKeyUsage
@@ -407,6 +407,12 @@ object Iso18013DeviceResponseVerifier {
             }
         }
 
+        if (docType == DisclosureMinimizer.AGE_DOCUMENT_TYPE) {
+            require(parsedDigests.keys == setOf(docType) && parsedDigests.getValue(docType).keys == setOf(0)) {
+                "Proof of age requires exactly one digest in its canonical namespace"
+            }
+        }
+
         val deviceKeyInfo = StrictCborReader(requireNotNull(mso["deviceKeyInfo"]) { "MSO missing deviceKeyInfo" })
             .readStringMap()
         val deviceKeyBytes = requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKeyInfo missing deviceKey" }
@@ -447,6 +453,9 @@ object Iso18013DeviceResponseVerifier {
                 itemReader.requireEnd()
 
                 val itemMap = StrictCborReader(innerItemBytes).readStringMap()
+                require(itemMap.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) {
+                    "IssuerSignedItem has unexpected fields"
+                }
                 val digestId = StrictCborReader(requireNotNull(itemMap["digestID"]) { "Item missing digestID" }).onlyInt()
                 val random = StrictCborReader(requireNotNull(itemMap["random"]) { "Item missing random" }).onlyBytes()
                 require(random.size == 32 && digestId == 0) { "Invalid proof-of-age salt or digestID" }

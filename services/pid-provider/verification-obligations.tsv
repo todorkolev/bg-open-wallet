@@ -41,3 +41,5 @@ BGOW001.15_RELEASE_TIMING	poa-release-timing-and-exact-headers
 BGOW001.15_EXACT_REQUEST_HEADERS	poa-release-timing-and-exact-headers
 BGOW001.15_TEARDOWN_PURGE	poa-fail-closed
 BGOW001.15_DEPLOYED_COMPOSITION_BUILT_FROM_PRODUCTION_CONFIGURATION	production-composition-startup
+R20_PAR_DPOP_AND_EXTENSION_PARAMETERS	round20-par-dpop-and-extensions
+R20_POA_BINDING_DEADLINE_AT_HTTP_RELEASE	round20-poa-binding-deadline-during-cover

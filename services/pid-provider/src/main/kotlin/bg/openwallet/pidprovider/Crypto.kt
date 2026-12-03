@@ -280,7 +280,7 @@ internal object Jose {
         method: String,
         endpoint: String,
         now: Instant,
-        expectedJkt: String,
+        expectedJkt: String?,
         accessToken: String?,
         replaySeen: (ReplayReservation) -> Boolean,
     ): ReplayReservation {
@@ -310,7 +310,7 @@ internal object Jose {
         }
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
         val thumbprint = jwk.thumbprint()
-        if (thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
+        if (expectedJkt != null && thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         val reservation = ReplayReservation(thumbprint, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return reservation

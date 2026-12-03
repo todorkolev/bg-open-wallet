@@ -888,6 +888,19 @@ internal fun poaLifecycleHttpProof(
             }
             check(repository.poaInvalidCount(lockedId) == 0L)
             check(repository.outboxCount(lockedId, "POA_INTERNAL_RETIREMENT_INVALID") == 0L)
+            val prepareLockedId = newAssociationId()
+            val prepareExpiry = validUntil.minusSeconds(1)
+            val prepareRefs = post("allocate", JSON.createObjectNode().put("run_id", runId)
+                .put("association_id", prepareLockedId).put("count", 30).put("valid_until", prepareExpiry.epochSecond))["references"]
+            val prepareLocked = JSON.createObjectNode().set("association", association.deepCopy()
+                .put("association_id", prepareLockedId).put("created_at", clock.instant().epochSecond)
+                .put("expires_at", prepareExpiry.epochSecond).set("proof_of_age_status_references", prepareRefs))
+            crossWithLock("SELECT association_id FROM poa_lifecycle_reservation WHERE association_id='$prepareLockedId' FOR UPDATE",
+                "%poa_lifecycle_reservation%FOR UPDATE%") {
+                send("associations/prepare", prepareLocked)
+            }
+            check(database.sql("SELECT retirement_receipt IS NULL AS absent FROM poa_lifecycle_reservation WHERE association_id=:id")
+                .bind("id", prepareLockedId).map { row, _ -> row.get("absent", Boolean::class.javaObjectType)!! }.one().block() == true)
             val (commitLockedId, commitLocked) = prepareShortAssociation(validUntil.minusSeconds(1))
             val connection = reactor.core.publisher.Mono.from(database.connectionFactory.create()).block()!!
             try {

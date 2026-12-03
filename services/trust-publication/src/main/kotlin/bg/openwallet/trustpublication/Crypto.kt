@@ -1,6 +1,9 @@
 package bg.openwallet.trustpublication
 
-import bg.openwallet.infra.keys.TypedKeyBroker
+import bg.openwallet.infra.keys.OpaqueKeyOperations
+import bg.openwallet.infra.keys.OpaqueSignature
+import bg.openwallet.infra.keys.PreparedSignerPublic
+import bg.openwallet.infra.keys.TemporalRunOperations
 import bg.openwallet.infra.keys.WorkloadSvid
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1Sequence
@@ -20,28 +23,38 @@ interface ProjectionSigner {
     val keyVersionId: String
     fun publicKeySpki(): ByteArray
     fun signP1363(signingInput: ByteArray): ByteArray
+    fun signFinalP1363(signingInput: ByteArray): ByteArray = signP1363(signingInput)
 }
 
 /** Exact CTR-036 opaque broker operation; no trust or time private material enters this service. */
 class OpsKeysProjectionSigner(
-    private val broker: TypedKeyBroker,
+    private val broker: OpaqueKeyOperations,
     private val svid: WorkloadSvid,
     override val logicalKeyId: String,
     private val purpose: String,
     private val domain: String,
+    public: PreparedSignerPublic,
 ) : ProjectionSigner {
-    private val projection by lazy {
-        broker.sign(svid, logicalKeyId, purpose, domain, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(StandardCharsets.US_ASCII))
+    override val keyVersionId: String = public.keyVersionId
+    private val spki = public.spki.copyOf()
+
+    override fun publicKeySpki(): ByteArray = spki.copyOf()
+
+    override fun signP1363(signingInput: ByteArray): ByteArray =
+        signature(broker.sign(svid, logicalKeyId, purpose, domain, signingInput.copyOf()))
+
+    override fun signFinalP1363(signingInput: ByteArray): ByteArray {
+        val temporal = broker as? TemporalRunOperations ?: throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        return signature(temporal.finalSign(svid, logicalKeyId, keyVersionId, purpose, domain, signingInput.copyOf()))
     }
-    override val keyVersionId: String get() = projection.keyVersionId
-    override fun publicKeySpki(): ByteArray = projection.publicKeySpki.copyOf()
-    override fun signP1363(signingInput: ByteArray): ByteArray = broker.sign(
-        svid, logicalKeyId, purpose, domain, signingInput.copyOf(),
-    ).also { signed ->
-        check(signed.keyVersionId == projection.keyVersionId && signed.publicKeySpki.contentEquals(projection.publicKeySpki)) {
-            "$logicalKeyId changed during its immutable interval"
+
+    private fun signature(signed: OpaqueSignature): ByteArray {
+        if (signed.keyVersionId != keyVersionId || !signed.publicKeySpki.contentEquals(spki)) {
+            throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         }
-    }.signature.let(::derEcdsaToLowP1363)
+        return derEcdsaToLowP1363(signed.signature)
+    }
+
 }
 
 internal class ProjectionCodec(
@@ -58,17 +71,35 @@ internal class ProjectionCodec(
         signers.forEach(::requireCanonicalVersion)
     }
 
-    fun sign(payload: ObjectNode, signer: ProjectionSigner): ExactBytes {
+    fun signingInput(payload: ObjectNode, signer: ProjectionSigner): ByteArray {
         require(signerByVersion[signer.keyVersionId] === signer)
         val header = JSON.createObjectNode().put("alg", profile.jwsAlgorithm).put("kid", signer.keyVersionId).put("typ", contract.typ)
         val headerBytes = Jcs.encode(header)
         val payloadBytes = Jcs.encode(payload)
         val left = B64.encodeToString(headerBytes)
         val right = B64.encodeToString(payloadBytes)
-        val input = ascii("$left.$right")
-        val signature = signer.signP1363(input.copyOf())
+        return ascii("$left.$right")
+    }
+
+    fun sign(payload: ObjectNode, signer: ProjectionSigner): ExactBytes =
+        sign(signingInput(payload, signer), signer.keyVersionId)
+
+    fun sign(input: ByteArray, kid: String, finalize: Boolean = false): ExactBytes {
+        val signer = signerByVersion[kid] ?: throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        val signature = if (finalize) signer.signFinalP1363(input.copyOf()) else signer.signP1363(input.copyOf())
         if (signature.size != 64 || highS(signature)) throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
-        return ExactBytes(ascii("$left.$right.${B64.encodeToString(signature)}"))
+        return ExactBytes(input + ascii(".${B64.encodeToString(signature)}"))
+    }
+
+    fun parseSigningInput(input: ByteArray): Pair<ObjectNode, String> {
+        val parts = input.toString(StandardCharsets.US_ASCII).split('.', limit = 3)
+        if (parts.size != 2) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val header = JSON.readTree(decodeB64(parts[0])) as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val payload = JSON.readTree(decodeB64(parts[1])) as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val kid = header.text("kid")
+        val signer = signerByVersion[kid] ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (!signingInput(payload, signer).contentEquals(input)) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        return payload to kid
     }
 
     fun verify(compactBytes: ByteArray): Pair<ObjectNode, String> = verifyCompact(

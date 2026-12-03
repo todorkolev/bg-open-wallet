@@ -46,8 +46,13 @@ public struct LiveAppleHolderAttestation: Sendable {
 
 /// Evidence must attest the exact holder key, with the run, session and nonce in its transcript.
 public protocol LiveHolderHardwareAttester: Sendable {
+    var isSupported: Bool { get }
     func attest(holders: [LiveHolderKey], runID: String, nonce: String,
                 context: LiveHolderAttestationContext) async throws -> [LiveAppleHolderAttestation]
+}
+
+public extension LiveHolderHardwareAttester {
+    var isSupported: Bool { true }
 }
 
 /// The enrolled key used to request the attestation and sign its OAuth proofs.
@@ -69,6 +74,13 @@ public struct LiveClientAttestation: Sendable, Equatable {
     public let clientID: String
     public let expiresAt: Date
     let key: LiveUnitPopKey
+
+    public init(jwt: String, clientID: String, expiresAt: Date, key: LiveUnitPopKey) {
+        self.jwt = jwt
+        self.clientID = clientID
+        self.expiresAt = expiresAt
+        self.key = key
+    }
 }
 
 /// DPoP-bound access token of one credential configuration, with the WIA its grant was pushed with.
@@ -164,10 +176,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                 oauthStorage: (any DemoWalletStorage)? = nil,
                 holderHardwareAttester: (any LiveHolderHardwareAttester)? = nil,
                 requiresHolderHardware: Bool = false,
+                authorizationServerHost: String? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.keys = keys
         run = runID
-        authorizationServer = LiveWalletService.pid.authority(in: domains)
+        authorizationServer = authorizationServerHost ?? LiveWalletService.pid.authority(in: domains)
         redirect = "https://" + domains.authority("wallet") + "/oauth2/ios/callback"
         self.tokens = tokens
         self.oauthStorage = oauthStorage
@@ -208,8 +221,18 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     }
 
     public func keyAttestation(holders: [LiveHolderKey], nonce: String) async throws -> String {
+        let hardware = holderHardwareAttester.flatMap { $0.isSupported ? $0 : nil }
+        if requiresHolderHardware && hardware == nil { throw LiveWalletError.insufficientKeyAssurance }
+        return try await requestKeyAttestation(holders: holders, nonce: nonce, holderHardwareAttester: hardware)
+    }
+
+    public func replacementKeyAttestation(holder: LiveHolderKey, nonce: String) async throws -> String {
+        try await requestKeyAttestation(holders: [holder], nonce: nonce, holderHardwareAttester: nil)
+    }
+
+    private func requestKeyAttestation(holders: [LiveHolderKey], nonce: String,
+                                       holderHardwareAttester: (any LiveHolderHardwareAttester)?) async throws -> String {
         guard !holders.isEmpty, !nonce.isEmpty else { throw LiveWalletError.unexpectedResponse }
-        if requiresHolderHardware && holderHardwareAttester == nil { throw LiveWalletError.insufficientKeyAssurance }
         let response = try await requireChannel().holderKeyAttestation { [keys, clock, holderHardwareAttester, run] context in
             let proofs = try holders.map { holder in
                 try Task.checkCancellation()
@@ -241,15 +264,19 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     /// Pushes the authorization request for one configuration and returns the URL to open in the browser.
     public func begin(configurationID: String) async throws -> URL {
+        try await begin(configurationID: configurationID, issuerState: nil, keyAttestations: [])
+    }
+
+    func begin(configurationID: String, issuerState: String?, keyAttestations: [String]) async throws -> URL {
         if !recoveredPendingKeys {
             try updateJournal { journal in
                 for material in journal.pending.values {
-                    keys.delete(alias: material.ordinaryAlias)
-                    keys.delete(alias: material.replenishmentAlias)
+                    try keys.delete(alias: material.ordinaryAlias)
+                    try keys.delete(alias: material.replenishmentAlias)
+                    journal.pending.removeValue(forKey: material.ordinaryAlias)
                 }
-                journal.pending.removeAll()
                 for grant in journal.grants.values {
-                    if let alias = grant.ordinaryAlias { keys.delete(alias: alias) }
+                    if let alias = grant.ordinaryAlias { try keys.delete(alias: alias) }
                 }
             }
             recoveredPendingKeys = true
@@ -301,15 +328,25 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                 "redirect_uri": redirect, "response_type": "code",
                 "scope": pidKeys == nil ? configurationID : Self.pidScope, "state": state,
             ]
+            if let issuerState {
+                guard configurationID == LiveFullMembershipAuthorizer.scope,
+                      (1...2).contains(keyAttestations.count) else { throw LiveWalletError.authorizationRequired }
+                fields["issuer_state"] = try text(issuerState, limit: 16_384)
+                _ = try keyAttestations.map { try compactJWS($0) }
+                fields["key_attestations"] = String(decoding: try CanonicalJSON.encode(keyAttestations), as: UTF8.self)
+            }
             if let pidKeys {
                 fields[Self.poaJKT] = try Self.thumbprint(dpopKey(alias: pidKeys.replenishmentAlias))
                 fields[Self.poaProof] = try replenishmentProof(pidKeys, issuer: issuer, path: par, clientID: attestation.clientID)
             }
             let reply = try object(await channel.authorizationServerPost(
                 path: par, form: Self.form(fields), headers: clientAuthentication(attestation, audience: issuer)))
-            requestURI = try text(reply["request_uri"])
+            guard let resource = reply["request_uri"] as? String, resource.utf8.count <= 2_048
+            else { throw LiveWalletError.unexpectedResponse }
+            requestURI = resource
             let prefix = "urn:ietf:params:oauth:request_uri:"
-            guard requestURI.hasPrefix(prefix), requestURI.utf8.count > prefix.utf8.count
+            guard requestURI.hasPrefix(prefix),
+                  requestURI.dropFirst(prefix.count).wholeMatch(of: /(?:[A-Za-z0-9._~!$&'()*+,;=:@\/-]|%[A-Fa-f0-9]{2})+/) != nil
             else { throw LiveWalletError.unexpectedResponse }
             let lifetime = try positiveInteger(reply["expires_in"], range: 300...300)
             let now = clock()
@@ -376,15 +413,17 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             let issuanceID = try http.issuanceTransactionID()
             if let material = request.pidKeys {
                 guard let issuanceID else { throw LiveWalletError.unexpectedResponse }
+                let refreshToken = try text(reply["refresh_token"], limit: 43)
+                _ = try LiveCredentialWire.canonicalBase64URL(refreshToken, bytes: 32)
                 let grant = PIDReplenishmentGrant(runID: run, issuanceTransactionID: issuanceID,
-                    refreshToken: try text(reply["refresh_token"], limit: 16_384), keyAlias: material.replenishmentAlias, ordinaryAlias: material.ordinaryAlias)
+                    refreshToken: refreshToken, keyAlias: material.replenishmentAlias, ordinaryAlias: material.ordinaryAlias)
                 var previous: PIDReplenishmentGrant?
                 try updateJournal { journal in
                     guard journal.pending.removeValue(forKey: material.ordinaryAlias) == material
                     else { throw LiveWalletError.authorizationRequired }
                     previous = journal.grants.updateValue(grant, forKey: issuanceID)
                 }
-                if let previous { keys.delete(alias: previous.keyAlias) }
+                if let previous { try? keys.delete(alias: previous.keyAlias) }
             }
             try store(accessToken, lifetime: TimeInterval(lifetime),
                       configurationID: request.configurationID, attestation: request.attestation,
@@ -395,6 +434,17 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             throw error
         }
     }
+
+    func recognizesMembershipCallback(_ callback: URL) -> Bool {
+        guard let components = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+              components.fragment == nil, components.percentEncodedQuery != nil,
+              callback.absoluteString.split(separator: "?", maxSplits: 1).first == redirect[...],
+              let state = components.queryItems?.first(where: { $0.name == "state" })?.value
+        else { return false }
+        return pending[state]?.configurationID == LiveFullMembershipAuthorizer.scope
+    }
+
+    func membershipToken() throws -> LiveCredentialToken { try token(LiveFullMembershipAuthorizer.scope) }
 
     /// Handoff of a token another authenticated wallet flow obtained for this wallet's DPoP key.
     public func accept(accessToken: String, expiresIn: TimeInterval, configurationID: String,
@@ -409,19 +459,42 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return grant
     }
 
+    func poaRefreshHeaders(_ grant: PIDReplenishmentGrant, attestation: LiveClientAttestation,
+                           issuer: String, destination: URL) async throws -> [String: String] {
+        var headers = try await clientAuthentication(attestation, audience: issuer)
+        headers["DPoP"] = try dpopProof(destination: destination.absoluteString, accessToken: nil, alias: grant.keyAlias)
+        return headers
+    }
+
+    func poaHeaders(_ grant: PIDReplenishmentGrant, accessToken: String, destination: URL) throws -> [String: String] {
+        let dpop = try dpopProof(destination: destination.absoluteString, accessToken: accessToken, alias: grant.keyAlias)
+        return ["Authorization": "DPoP " + accessToken, "DPoP": dpop]
+    }
+
+    func rotatePoaRefreshToken(_ grant: PIDReplenishmentGrant, replacement: String) throws {
+        _ = try LiveCredentialWire.canonicalBase64URL(replacement, bytes: 32)
+        guard replacement != grant.refreshToken else { throw LiveWalletError.unexpectedResponse }
+        try updateJournal { journal in
+            guard journal.grants[grant.issuanceTransactionID] == grant else { throw LiveWalletError.authorizationRequired }
+            journal.grants[grant.issuanceTransactionID] = PIDReplenishmentGrant(
+                runID: grant.runID, issuanceTransactionID: grant.issuanceTransactionID,
+                refreshToken: replacement, keyAlias: grant.keyAlias, ordinaryAlias: grant.ordinaryAlias)
+        }
+    }
+
     public func signOut() {
         if let material = tokens.load(LiveCredentialWire.pidConfiguration)?.pidKeys {
-            keys.delete(alias: material.ordinaryAlias)
+            try? keys.delete(alias: material.ordinaryAlias)
         }
         tokens.clear()
         try? updateJournal { journal in
             for material in journal.pending.values {
-                keys.delete(alias: material.ordinaryAlias)
-                keys.delete(alias: material.replenishmentAlias)
+                try keys.delete(alias: material.ordinaryAlias)
+                try keys.delete(alias: material.replenishmentAlias)
             }
             for grant in journal.grants.values {
-                keys.delete(alias: grant.keyAlias)
-                if let alias = grant.ordinaryAlias { keys.delete(alias: alias) }
+                try keys.delete(alias: grant.keyAlias)
+                if let alias = grant.ordinaryAlias { try keys.delete(alias: alias) }
             }
             journal = PIDOAuthJournal()
         }
@@ -436,7 +509,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let previous = tokens.load(configurationID)
         tokens.save(LiveCredentialToken(accessToken: accessToken, expiresAt: clock().addingTimeInterval(lifetime),
                                         attestation: attestation, issuanceTransactionID: issuanceTransactionID, pidKeys: pidKeys), for: configurationID)
-        if let material = previous?.pidKeys { keys.delete(alias: material.ordinaryAlias) }
+        if let material = previous?.pidKeys { try? keys.delete(alias: material.ordinaryAlias) }
     }
 
     private func token(_ configurationID: String) throws -> LiveCredentialToken {
@@ -540,9 +613,10 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
     private func discardPending(_ material: PIDOAuthKeys?) throws {
         guard let material else { return }
         try updateJournal { journal in
-            guard journal.pending.removeValue(forKey: material.ordinaryAlias) != nil else { return }
-            keys.delete(alias: material.ordinaryAlias)
-            keys.delete(alias: material.replenishmentAlias)
+            guard journal.pending[material.ordinaryAlias] != nil else { return }
+            try keys.delete(alias: material.ordinaryAlias)
+            try keys.delete(alias: material.replenishmentAlias)
+            journal.pending.removeValue(forKey: material.ordinaryAlias)
         }
     }
 

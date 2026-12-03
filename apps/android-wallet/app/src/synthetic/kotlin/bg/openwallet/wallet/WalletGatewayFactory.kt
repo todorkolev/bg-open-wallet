@@ -78,11 +78,14 @@ internal class WalletGatewayFactory(private val application: Application, privat
             EncryptedWalletStorage.android(application,
                 "live-pid-oauth-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}", "bgow.wallet.pid-oauth.v1")
         }
+        val authorization = LiveCredentialWiring.authorization(credentialKeys, settings, transport, pidOAuth = pidOAuth)
+        val membership = configuration { LiveCredentialWiring.fullMembership(application, credentialKeys, settings, transport,
+            authorization, credentialHooks.eaaIssuerRoots) }
         return LiveWalletHttpGateway(
             settings, transport, configuration { preferences.checkpoints(settings) },
             deferredMembership = deferredMembership,
-            credentialAuthorization = LiveCredentialWiring.authorization(credentialKeys, settings, transport,
-                pidOAuth = pidOAuth),
+            credentialAuthorization = authorization,
+            membershipAuthorization = membership,
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
             pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),

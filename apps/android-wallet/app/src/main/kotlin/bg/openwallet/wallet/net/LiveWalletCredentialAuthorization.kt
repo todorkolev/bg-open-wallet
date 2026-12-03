@@ -1,5 +1,8 @@
 package bg.openwallet.wallet.net
 
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import bg.openwallet.androidwallet.WalletWireJson
 import bg.openwallet.wallet.BuildConfig
 import bg.openwallet.wallet.json
@@ -10,6 +13,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
+import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
 import java.util.Base64
@@ -28,6 +32,7 @@ internal interface LiveCredentialAuthorizationChannel {
     suspend fun signUnitPop(key: LiveUnitPopKey, payload: ByteArray): ByteArray
     suspend fun holderKeyAttestation(request: suspend (sessionHash: String) -> Map<String, Any>): Map<String, Any?>
     fun admits(destination: URI): Boolean
+    suspend fun membershipAccount(): String
 }
 
 internal data class LiveAuthorizationResponse(val fields: Map<String, Any?>, val issuanceTransactionId: String? = null)
@@ -106,6 +111,14 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
     fun grant(runId: String, issuanceId: String): PidReplenishmentGrant? =
         load().entries.singleOrNull { (_, row) -> row["run_id"] == runId && row["issuance_id"] == issuanceId }
             ?.let { (alias, row) -> PidReplenishmentGrant(runId, issuanceId, row.getValue("refresh_token"), alias) }
+
+    @Synchronized
+    fun rotate(prior: PidReplenishmentGrant, refreshToken: String) = update { rows ->
+        val row = checkNotNull(rows[prior.keyAlias])
+        check(row["run_id"] == prior.runId && row["issuance_id"] == prior.issuanceTransactionId &&
+            row["refresh_token"] == prior.refreshToken)
+        rows[prior.keyAlias] = row + ("refresh_token" to refreshToken)
+    }
 
     @Synchronized
     fun clear(destroy: (String) -> Unit) = update { rows ->
@@ -254,14 +267,15 @@ internal class LiveWalletCredentialAuthorization(
                 }
             }
             val base64 = Base64.getEncoder()
-            require(holders.all { it.certificateChain.isNotEmpty() })
-            mapOf(
-                "nonce" to nonce, "keys" to jwks, "key_proofs" to proofs,
-                "hardware_attestation" to mapOf(
+            val fields = mutableMapOf<String, Any>("nonce" to nonce, "keys" to jwks, "key_proofs" to proofs)
+            if (holders.any { it.certificateChain.isNotEmpty() }) {
+                require(holders.all { it.certificateChain.isNotEmpty() })
+                fields["hardware_attestation"] = mapOf(
                     "type" to "android_key_attestation",
                     "certificate_chains" to holders.map { holder -> holder.certificateChain.map(base64::encodeToString) },
-                ),
-            )
+                )
+            }
+            fields
         }
         return (body["key_attestation"] as? String)?.takeIf(::isCompactJws) ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
@@ -270,7 +284,10 @@ internal class LiveWalletCredentialAuthorization(
      * Starts an authorization for [scopes] at the OAuth server of [issuer]: PAR with PKCE, client
      * attestation and `dpop_jkt`, returning the `authorization_endpoint` URL to open in the browser.
      */
-    suspend fun begin(issuer: URI, scopes: Set<String>, runId: String? = null): URI {
+    suspend fun begin(
+        issuer: URI, scopes: Set<String>, runId: String? = null,
+        issuerState: String? = null, keyAttestations: List<String> = emptyList(),
+    ): URI {
         synchronized(pending) {
             if (!recoveredPendingKeys) {
                 pidOAuth.sweep(keys::destroy)
@@ -315,13 +332,20 @@ internal class LiveWalletCredentialAuthorization(
                 "code_challenge_method" to "S256",
                 "dpop_jkt" to thumbprint(dpopKey(ordinaryAlias)),
             )
+            if (issuerState != null) {
+                requireRefusal(scopes == setOf(LiveFullMembershipAuthorization.SCOPE) &&
+                    issuerState.length in 1..16_384 && issuerState.all { it in '!'..'~' } &&
+                    keyAttestations.size in 1..2 && keyAttestations.all(::isCompactJws))
+                fields["issuer_state"] = issuerState
+                fields["key_attestations"] = String(json(keyAttestations), Charsets.US_ASCII)
+            }
             if (pidKeys != null) {
                 fields[POA_JKT] = thumbprint(dpopKey(pidKeys.replenishmentAlias))
                 fields[POA_PROOF] = replenishmentProof(pidKeys, issuerId, par, attestation.clientId)
             }
             val response = transport.postForm(par, fields, clientAuthentication(attestation, issuerId)).fields
             val uri = response.text("request_uri")
-            if (!uri.startsWith(PAR_URI_PREFIX) || uri.length == PAR_URI_PREFIX.length) {
+            if (!uri.startsWith(PAR_URI_PREFIX) || !PAR_URI_NSS.matches(uri.removePrefix(PAR_URI_PREFIX))) {
                 throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             }
             val expiresIn = (response["expires_in"] as? Long)?.takeIf { it == 300L }
@@ -396,8 +420,10 @@ internal class LiveWalletCredentialAuthorization(
             http.issuanceTransactionId?.let { LiveCredentialWire.canonicalBase64url(it, 16) }
             if (pidKeys != null) {
                 val issuanceId = http.issuanceTransactionId ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+                val refreshToken = response.text("refresh_token", 43)
+                LiveCredentialWire.canonicalBase64url(refreshToken, 32)
                 pidOAuth.promote(pidKeys, PidReplenishmentGrant(
-                    pidKeys.runId, issuanceId, response.text("refresh_token", MAX_ACCESS_TOKEN_CHARS), pidKeys.replenishmentAlias,
+                    pidKeys.runId, issuanceId, refreshToken, pidKeys.replenishmentAlias,
                 ), keys::destroy)
             }
             store(granted, token, expiresIn, request.issuer, attestation, http.issuanceTransactionId, pidKeys)
@@ -440,6 +466,18 @@ internal class LiveWalletCredentialAuthorization(
         if (!isAuthorized(scope)) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
     }
 
+    fun isPendingMembershipCallback(callback: URI): Boolean {
+        if (!isAuthorizationCallback(callback, redirectUri)) return false
+        val state = runCatching { parseQuery(callback.rawQuery.orEmpty())["state"] }.getOrNull()
+        return synchronized(pending) { pending[state]?.scopes == setOf(LiveFullMembershipAuthorization.SCOPE) }
+    }
+
+    suspend fun membershipAccount(): String = requireChannel().membershipAccount()
+
+    fun membershipToken(): LiveCredentialToken =
+        tokens.load(LiveFullMembershipAuthorization.SCOPE)?.takeIf { clock.instant() < it.expiresAt }
+            ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+
     fun isAuthorized(scope: String): Boolean = tokens.load(scope)?.let { clock.instant().isBefore(it.expiresAt) } == true
 
     fun replenishmentGrant(runId: String, issuanceId: String): PidReplenishmentGrant? =
@@ -479,6 +517,20 @@ internal class LiveWalletCredentialAuthorization(
         } == true)
         if (!clock.instant().isBefore(expiresAt)) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         return LiveClientAttestation(jwt, clientId, expiresAt, key)
+    }
+
+    suspend fun poaRefreshHeaders(
+        grant: PidReplenishmentGrant, attestation: LiveClientAttestation, issuer: URI, destination: URI,
+    ): Map<String, String> = clientAuthentication(attestation, issuer.toASCIIString()) +
+        ("DPoP" to dpopProof("POST", destination, null, grant.keyAlias))
+
+    fun poaHeaders(grant: PidReplenishmentGrant, accessToken: String, destination: URI): Map<String, String> =
+        mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpopProof("POST", destination, accessToken, grant.keyAlias))
+
+    fun rotatePoaRefreshToken(grant: PidReplenishmentGrant, token: String) {
+        LiveCredentialWire.canonicalBase64url(token, 32)
+        requireRefusal(token != grant.refreshToken)
+        pidOAuth.rotate(grant, token)
     }
 
     private suspend fun clientAuthentication(attestation: LiveClientAttestation, audience: String): Map<String, String> =
@@ -584,6 +636,7 @@ internal class LiveWalletCredentialAuthorization(
         const val MAX_ACCESS_TOKEN_CHARS = 16_384
         val DPOP_ALIAS = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "dpop"
         private const val PAR_URI_PREFIX = "urn:ietf:params:oauth:request_uri:"
+        private val PAR_URI_NSS = Regex("(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[A-Fa-f0-9]{2})+")
         private val SCOPE = Regex("[A-Za-z0-9._:-]{1,128}")
         private val url = Base64.getUrlEncoder().withoutPadding()
 
@@ -646,6 +699,25 @@ internal object LiveCredentialWiring {
         pidOAuth: PidOAuthJournal = PidOAuthJournal(),
     ): LiveWalletCredentialAuthorization =
         LiveWalletCredentialAuthorization(keys, extendedIssuer(settings, transport), REDIRECT_URI, clock = clock, pidOAuth = pidOAuth)
+
+    fun fullMembership(
+        application: Application, keys: LiveCredentialKeys, settings: LiveSettings, transport: LiveTransportPolicy,
+        authorization: LiveWalletCredentialAuthorization, roots: () -> List<X509Certificate>,
+        storageFor: (String) -> EncryptedWalletStorage = { id ->
+            EncryptedWalletStorage.android(application, "live-membership-credentials-$id", "bgow.wallet.membership.credentials.v1")
+        },
+    ): LiveFullMembershipAuthorization? {
+        val configured = settings.membershipAuthorizationServer.takeIf(String::isNotBlank) ?: return null
+        if (settings.releasePin() == null) return null
+        val server = URI(configured)
+        require(server.scheme == "https" && server.host != null && server.rawUserInfo == null &&
+            server.rawQuery == null && server.rawFragment == null && transport.admits(server, server.host))
+        val id = LiveCredentialHooks.storageId(settings.runId + "\n" + configured)
+        return LiveFullMembershipAuthorization(authorization, keys, server, storageFor(id), roots, openBrowser = { url ->
+            application.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
+                .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+    }
 
     /**
      * The extended (mDL / EHIC) issuer is the attestation provider next to the PID provider:

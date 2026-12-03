@@ -163,6 +163,7 @@ internal data class BatchRecord(
     val priorGenerationId: Long? = null,
     val deliveredAt: Instant? = null,
     val deliveryTracked: Boolean = true,
+    val deliveryInitiatedAt: Instant? = null,
 ) {
     fun copySafe(): BatchRecord = copy(credentials = credentials.map { ExactBytes(it.bytes()) }, response = ExactBytes(response.bytes()),
         association = association.copy(references = association.references.toList()))
@@ -398,6 +399,7 @@ internal class AttestationStateStore(
     }
 
     @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = withLockedState(reuseLoaded = true) {
+        purgeRawUnlocked { it.phase == BatchPhase.COMMITTED && now >= it.recoveryDeadline() && !isUnclaimed(it) }
         batches.values.mapNotNull { record ->
             if (record.retiredAt != null) return@mapNotNull null
             val unclaimed = when (record.phase) {
@@ -415,8 +417,8 @@ internal class AttestationStateStore(
     }
 
     private fun isUnclaimed(record: BatchRecord): Boolean {
-        // Older committed rows did not record writes. Their delivery cannot be inferred from a missing field.
-        if (!record.deliveryTracked || record.deliveredAt != null || record.cutoverAt != null) return false
+        // Before dispatch tracking, missing confirmation could mean the process exited after flushing DATA.
+        if (!record.deliveryTracked || record.deliveredAt != null || record.deliveryInitiatedAt != null || record.cutoverAt != null) return false
         // Confirming a predecessor's drain also confirms its already-committed successor cut over.
         val priorId = record.priorGenerationId ?: return true
         val committedAt = record.committedAt ?: return true
@@ -597,19 +599,49 @@ internal class AttestationStateStore(
         batches[jti] = replayed
     }
 
-    @Synchronized fun writeAndConfirmDelivery(jti: String, write: () -> Unit) = withLockedState(reuseLoaded = true) {
+    @Synchronized fun purgeAtTeardown() = withLockedState(reuseLoaded = true) {
+        purgeRawUnlocked { true }
+    }
+
+    private fun purgeRawUnlocked(shouldPurge: (BatchRecord) -> Boolean) {
+        val updates = batches.filterValues {
+            shouldPurge(it) && (it.credentials.isNotEmpty() || !it.response.isEmpty())
+        }.mapValues { (_, record) ->
+            // The replay allowance is exhausted. This flag also lets older readers decode erased bodies.
+            record.copy(replayed = true, credentials = emptyList(), response = ExactBytes(ByteArray(0)))
+        }
+        if (updates.isEmpty()) return
+        persistUnlocked(batchRowsMap = batches + updates)
+        batches.putAll(updates)
+    }
+
+    @Synchronized fun writeAndConfirmDelivery(
+        jti: String,
+        requireReleaseOpen: () -> Unit,
+        write: () -> Unit,
+    ) = withLockedState(reuseLoaded = true) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
             throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
-        // The atomic file version avoids decoding an unchanged archive in the response release window.
-        // Keep the durable state lock through the bounded write so another replica cannot retire it in flight.
+        requireReleaseOpen()
+        // Once DATA may leave the socket, recovery expiry can erase bytes but cannot retire the credentials.
+        val dispatch = if (record.deliveryInitiatedAt == null && record.deliveredAt == null) {
+            record.copy(deliveryInitiatedAt = clock.instant(), deliveryTracked = true).also { saveDelivery(jti, it) }
+        } else record
+        try {
+            requireReleaseOpen()
+        } catch (failure: Exception) {
+            if (dispatch !== record) saveDelivery(jti, record)
+            throw failure
+        }
         write()
-        if (record.deliveredAt != null) return@withLockedState
-        val updated = record.copy(deliveredAt = clock.instant(), deliveryTracked = true)
-        val stagedBatches = LinkedHashMap(batches).apply { put(jti, updated) }
-        persistUnlocked(batchRowsMap = stagedBatches)
-        batches[jti] = updated
+        if (dispatch.deliveredAt == null) saveDelivery(jti, dispatch.copy(deliveredAt = clock.instant()))
+    }
+
+    private fun saveDelivery(jti: String, record: BatchRecord) {
+        persistUnlocked(batchRowsMap = LinkedHashMap(batches).apply { put(jti, record) })
+        batches[jti] = record
     }
 
     @Synchronized fun cutover(generationId: Long, now: Instant) = withLockedState {
@@ -768,7 +800,8 @@ internal class AttestationStateStore(
                     text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
                     replayed, time(row, "cutover_at"), time(row, "retired_at"),
                     row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue(), time(row, "delivered_at"),
-                    deliveryTracked = phase != BatchPhase.COMMITTED || row.has("delivered_at"))
+                    deliveryTracked = phase != BatchPhase.COMMITTED || row.has("delivery_initiated_at"),
+                    deliveryInitiatedAt = time(row, "delivery_initiated_at"))
                 loadedBatches[record.grantJti] = record
             }
         }
@@ -861,7 +894,11 @@ internal class AttestationStateStore(
                 .put("retirement_receipt", record.retirementReceipt).put("status_evidence_digest", record.statusEvidenceDigest)
                 .put("wia_digest", record.wiaDigest).set("association", association)
                 .set("credentials", JSON.createArrayNode().also { a -> record.credentials.forEach { a.add(B64.encodeToString(it.bytes())) } })
-            if (record.deliveryTracked) batchNode.putCeilingInstant("delivered_at", record.deliveredAt)
+            // Older sweepers treat an absent confirmation field conservatively during dispatch.
+            if (record.deliveredAt != null || (record.deliveryTracked && record.deliveryInitiatedAt == null)) {
+                batchNode.putCeilingInstant("delivered_at", record.deliveredAt)
+            }
+            if (record.deliveryTracked) batchNode.putCeilingInstant("delivery_initiated_at", record.deliveryInitiatedAt)
             record.priorGenerationId?.let { batchNode.put("prior_generation_id", it) }
             batchRows.add(batchNode)
         }

@@ -1,5 +1,6 @@
 package bg.openwallet.statusservice
 
+import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.infra.keys.RunHorizon
 import org.springframework.r2dbc.core.DatabaseClient
 import tools.jackson.databind.JsonNode
@@ -97,6 +98,23 @@ internal class VerifiedStatusBootstrap private constructor(
     }
 }
 
+internal fun extractHeadListRows(head: PairSnapshotHead): List<Pair<String, String>>? {
+    val segments = head.compact.bytes().toString(Charsets.US_ASCII).split('.')
+    if (segments.size != 3) return null
+    val payload = runCatching { JSON.readTree(decodeB64(segments[1])) }.getOrNull() ?: return null
+    val result = mutableListOf<Pair<String, String>>()
+    for (field in listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists")) {
+        val rows = payload[field] ?: return null
+        if (!rows.isArray) return null
+        for (row in rows) {
+            val uri = row["uri"]?.asString() ?: return null
+            val digest = row["compact_jws_sha256"]?.asString() ?: return null
+            result += uri to digest
+        }
+    }
+    return result
+}
+
 /** Immutable sequence-zero bytes authenticated by the run bootstrap. */
 class PidSnapshotGenesis internal constructor(
     private val digest: String,
@@ -116,6 +134,11 @@ class PidSnapshotGenesis internal constructor(
             ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         val genesis = PairSnapshotHead(0, runStart, runStart.plusSeconds(86_400), "0".repeat(64), exact)
         verify(genesis)
+        val rows = extractHeadListRows(genesis) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        for ((_, digest) in rows) {
+            val list = objectStore.get(digest) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            if (sha256Hex(list.bytes()) != digest) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
         if (!chain.compareAndSwap(null, genesis)) {
             val durable = chain.genesisOrNull() ?: throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
             verify(durable)
@@ -179,20 +202,37 @@ internal class StatusTrustProjectionFeed(
     }.getOrDefault(false)
 
     @Synchronized
-    fun finalPidCommitted(snapshotDigest: String, statusDigests: Set<String>): Boolean = runCatching {
+    fun finalPidCommitted(snapshotDigest: String, statusDigests: Set<String>): Boolean {
         val now = clock.instant()
-        require(!now.isBefore(bootstrap.horizon.expiresAt))
-        val committed = accepted?.head?.takeIf {
-            it.finalPublication != null && now < it.expiresAt && storedHead() == it.checkpoint
-        } ?: readHead(now)
-        val final = committed.finalPublication ?: return false
-        final.pidSnapshotDigest == snapshotDigest && final.statusDigests == statusDigests
-    }.getOrDefault(false)
+        if (now < bootstrap.horizon.expiresAt) return false
+        val cached = accepted?.head?.takeIf { it.finalPublication != null && now < it.expiresAt }
+        val head = cached ?: run {
+            // Failure to read the latch must never authorize the ordinary head.
+            val prior = storedHead()
+            try {
+                readHead(now, prior)
+            } catch (failure: Exception) {
+                if (prior?.couldBeFinal() == true) throw failure
+                // A concurrent verifier may have latched a final checkpoint while this read failed.
+                if (storedHead()?.couldBeFinal() == true) throw failure
+                return false
+            }
+        }
+        val final = head.finalPublication ?: return false
+        if (final.pidSnapshotDigest != snapshotDigest || final.statusDigests != statusDigests) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
+        return true
+    }
+
+    private data class Checkpoint(val sequence: Int, val digest: String, val finalized: Boolean?) {
+        fun couldBeFinal(): Boolean = finalized != false
+    }
 
     private data class FinalPublication(val pidSnapshotDigest: String, val statusDigests: Set<String>)
 
     private data class VerifiedHead(
-        val checkpoint: Pair<Int, String>,
+        val checkpoint: Checkpoint,
         val issuedAt: Instant,
         val expiresAt: Instant,
         val domain: JsonNode,
@@ -211,9 +251,8 @@ internal class StatusTrustProjectionFeed(
         return ArchiveStamp(requireNotNull(attrs.fileKey()), attrs.size(), attrs.lastModifiedTime())
     }
 
-    private fun readHead(now: Instant): VerifiedHead {
+    private fun readHead(now: Instant, prior: Checkpoint? = storedHead()): VerifiedHead {
         val stamp = stamp()
-        val prior = storedHead()
         val cached = accepted
         if (cached?.stamp == stamp) {
             require(now >= cached.head.issuedAt && now < cached.head.expiresAt && prior == cached.head.checkpoint)
@@ -227,18 +266,19 @@ internal class StatusTrustProjectionFeed(
         return checked.head
     }
 
-    private fun verifyArchive(stamp: ArchiveStamp, prior: Pair<Int, String>?, cached: Accepted?, now: Instant): Accepted {
+    private fun verifyArchive(stamp: ArchiveStamp, prior: Checkpoint?, cached: Accepted?, now: Instant): Accepted {
         val prefix = MessageDigest.getInstance("SHA-256")
         var head: VerifiedHead? = null
         var sawPrior = prior == null
         Files.newInputStream(path, NOFOLLOW_LINKS).buffered().use { input ->
             val finalized = input.readArchivePrefix()
-            for (index in 0 until 8_192) {
+            var index = 0
+            while (true) {
                 val encoded = input.readArchiveObject()
                 prefix.update(encoded)
                 val checkpoint = cached?.head?.checkpoint
-                if (checkpoint != null && index <= checkpoint.first) {
-                    if (index == checkpoint.first) {
+                if (checkpoint != null && index <= checkpoint.sequence) {
+                    if (index == checkpoint.sequence) {
                         require((prefix.clone() as MessageDigest).digest().contentEquals(cached.prefixDigest))
                         head = cached.head
                         if (prior == checkpoint) sawPrior = true
@@ -247,22 +287,22 @@ internal class StatusTrustProjectionFeed(
                     val wire = Base64.getDecoder().decode(encoded)
                     require(Base64.getEncoder().encode(wire).contentEquals(encoded))
                     head = verifyProjection(index, wire, head, now, finalized)
-                    if (prior == head.checkpoint) sawPrior = true
+                    if (prior?.sequence == head.checkpoint.sequence && prior.digest == head.checkpoint.digest) sawPrior = true
                 }
                 // Delimit each encoded object in the prefix fingerprint so it binds array boundaries.
                 val entryEnd = input.read()
                 if (entryEnd == ']'.code) {
                     require(input.read() == '}'.code && input.read() == -1)
                     val verified = checkNotNull(head)
-                    require(sawPrior && verified.checkpoint.first == index && now >= verified.issuedAt &&
+                    require(sawPrior && verified.checkpoint.sequence == index && now >= verified.issuedAt &&
                         now < verified.expiresAt && finalized == (verified.finalPublication != null))
                     return Accepted(stamp, verified, prefix.digest())
                 }
                 require(entryEnd == ','.code)
                 prefix.update(','.code.toByte())
+                index = Math.incrementExact(index)
             }
         }
-        error("Too many status trust projections")
     }
 
     private fun BufferedInputStream.readArchivePrefix(): Boolean {
@@ -307,7 +347,7 @@ internal class StatusTrustProjectionFeed(
         val final = issuedAt == teardown
         require(envelope.text("profile_id") == profile && envelope.text("run_id") == run &&
             envelope["sequence"]?.isIntegralNumber == true && envelope["sequence"].asLong() == index.toLong() &&
-            envelope.text("previous_digest") == (previous?.checkpoint?.second ?: "0".repeat(64)) &&
+            envelope.text("previous_digest") == (previous?.checkpoint?.digest ?: "0".repeat(64)) &&
             signingRow.text("logical_key_id") == key.logicalKeyId && key.keyVersionId == claimedKid &&
             issuedAt in signingRow.second("signing_not_before")..signingRow.second("signing_not_after") && issuedAt <= now &&
             (if (final) finalized && previous != null && expiresAt == teardown.plusSeconds(31L * 86_400)
@@ -340,51 +380,62 @@ internal class StatusTrustProjectionFeed(
             val expectedCurrent = (signingRow as ObjectNode).deepCopy().put("state", "CURRENT")
             require(current == expectedCurrent)
         }
-        val publishedNext = if (issuedAt < succession) nextHistory.singleOrNull {
-            it.text("logical_key_id") == key.logicalKeyId && it.text("state") == "NEXT"
+        val continuousNext = if (issuedAt < succession) {
+            nextHistory.single {
+                it.text("logical_key_id") == key.logicalKeyId && it.text("state") == "NEXT"
+            }.also { successor ->
+                require(successor.second("signing_not_before") == succession &&
+                    successor.second("signing_not_after") > succession &&
+                    successor.text("key_version_id") == TrustVerificationKey(key.logicalKeyId, projectionSpki(successor)).keyVersionId &&
+                    (previous == null || successor == previous.continuousNext))
+            }
         } else null
-        val continuousNext = if (previous == null || publishedNext == previous.continuousNext) publishedNext else null
         val finalPublication = if (final) {
             val decision = payload["final_teardown_publication"]
             require(decision.isObject && decision.propertyNames().toSet() ==
-                setOf("teardown_at", "status_digests", "pid_snapshot_digest", "trusted_time_anchor_digest") &&
-                decision.second("teardown_at") == teardown && decision.text("trusted_time_anchor_digest").matches(TRUST_DIGEST))
-            val statusDigests = buildList {
-                for (row in decision.array("status_digests")) {
-                    require(row.isString && row.asString().matches(TRUST_DIGEST))
-                    add(row.asString())
+                setOf("teardown_at", "final_status_list_digests", "final_pid_status_snapshot_digest", "final_trusted_time_anchor_digest") &&
+                decision.second("teardown_at") == teardown && decision.text("final_trusted_time_anchor_digest").matches(TRUST_DIGEST))
+            val statusRows = buildList {
+                for (row in decision.array("final_status_list_digests")) {
+                    require(row.isObject && row.propertyNames().toSet() == setOf("status_type", "list_uri", "compact_jwt_sha256"))
+                    add(FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256")))
                 }
             }
-            require(statusDigests.isNotEmpty() && statusDigests.zipWithNext().all { (a, b) -> a < b })
-            FinalPublication(decision.text("pid_snapshot_digest").also { require(it.matches(TRUST_DIGEST)) }, statusDigests.toSet())
+            FinalStatusListDigest.requireOrdered(statusRows, run)
+            FinalPublication(
+                decision.text("final_pid_status_snapshot_digest").also { require(it.matches(TRUST_DIGEST)) },
+                statusRows.map(FinalStatusListDigest::compactJwtSha256).toSet(),
+            )
         } else {
             require(payload.text("final_teardown_publication") == "NONE")
             null
         }
-        return VerifiedHead(index to sha256Hex(wire), issuedAt, expiresAt, domain, nextHistory, claimedKid, continuousNext, finalPublication)
+        return VerifiedHead(Checkpoint(index, sha256Hex(wire), final), issuedAt, expiresAt, domain, nextHistory, claimedKid, continuousNext, finalPublication)
     }
 
-    private fun storedHead(): Pair<Int, String>? = database.sql(
-            "SELECT sequence,digest FROM status_upstream_trust_head WHERE profile_id=:profile AND run_id=:run",
-        ).bind("profile", profile).bind("run", run).map { row, _ ->
-            row.get("sequence", Int::class.javaObjectType)!! to row.get("digest", String::class.java)!!
-        }.one().block()
+    private fun storedHead(): Checkpoint? = database.sql(
+        "SELECT sequence,digest,finalized FROM status_upstream_trust_head WHERE profile_id=:profile AND run_id=:run",
+    ).bind("profile", profile).bind("run", run).map { row, _ ->
+        Checkpoint(row.get("sequence", Int::class.javaObjectType)!!, row.get("digest", String::class.java)!!,
+            row.get("finalized", Boolean::class.javaObjectType))
+    }.one().block()
 
-    private fun remember(prior: Pair<Int, String>?, next: Pair<Int, String>): Boolean {
+    private fun remember(prior: Checkpoint?, next: Checkpoint): Boolean {
         if (prior == next) return storedHead() == next
+        if (prior?.finalized == true) return false
         val writes = if (prior == null) {
             database.sql(
-                """INSERT INTO status_upstream_trust_head(profile_id,run_id,sequence,digest)
-                   VALUES(:profile,:run,:sequence,:digest) ON CONFLICT DO NOTHING""",
+                """INSERT INTO status_upstream_trust_head(profile_id,run_id,sequence,digest,finalized)
+                   VALUES(:profile,:run,:sequence,:digest,:finalized) ON CONFLICT DO NOTHING""",
             )
         } else {
             database.sql(
-                """UPDATE status_upstream_trust_head SET sequence=:sequence,digest=:digest
-                   WHERE profile_id=:profile AND run_id=:run AND sequence=:prior AND digest=:previous""",
-            ).bind("prior", prior.first).bind("previous", prior.second)
+                """UPDATE status_upstream_trust_head SET sequence=:sequence,digest=:digest,finalized=:finalized
+                   WHERE profile_id=:profile AND run_id=:run AND sequence=:prior AND digest=:previous AND finalized IS NOT TRUE""",
+            ).bind("prior", prior.sequence).bind("previous", prior.digest)
         }
-        return writes.bind("profile", profile).bind("run", run).bind("sequence", next.first)
-            .bind("digest", next.second).fetch().rowsUpdated().block() == 1L
+        return writes.bind("profile", profile).bind("run", run).bind("sequence", next.sequence)
+            .bind("digest", next.digest).bind("finalized", checkNotNull(next.finalized)).fetch().rowsUpdated().block() == 1L
     }
 
     private companion object {

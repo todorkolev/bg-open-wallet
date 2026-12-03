@@ -428,7 +428,7 @@ class ProximityVerifierTest {
         }
     }
 
-    @Test fun deviceResponseVerifierEnforcesX509PathLenConstraint() {
+    @Test fun deviceResponseVerifierEnforcesOneLeafAndTheMdocProfile() {
         val now = java.time.Instant.parse("2026-12-01T12:00:00Z")
         val notBefore = now.minusSeconds(3600)
         val notAfter = now.plusSeconds(86_400)
@@ -534,7 +534,11 @@ class ProximityVerifierTest {
             "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 4, isCa = false,
             ekus = listOf("1.0.18013.5.1.2"),
         )
-        val noEkuLeaf = issueCert("Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 7, isCa = false)
+        val noEkuLeaf = issueCert("Test DS Leaf", "Test IACA Root", dsKey.public, rootKey.private, 7, isCa = false)
+        val dsEkuLeaf = issueCert(
+            "Test DS Leaf", "Test IACA Root", dsKey.public, rootKey.private, 6, isCa = false,
+            ekus = listOf("1.0.18013.5.1.2"),
+        )
 
         val transcript = CborEncoding.array(CborEncoding.nullValue(), CborEncoding.nullValue(), CborEncoding.nullValue())
         val itemInner = CborEncoding.map(
@@ -554,7 +558,6 @@ class ProximityVerifierTest {
                 CborEncoding.text("elementValue") to byteArrayOf(0xF5.toByte()),
             ),
         )
-        val extraItemDigest = java.security.MessageDigest.getInstance("SHA-256").digest(extraItemTag24)
 
         val deviceEcPub = deviceKey.public as java.security.interfaces.ECPublicKey
         val deviceCoseKey = CborEncoding.map(
@@ -571,7 +574,6 @@ class ProximityVerifierTest {
             CborEncoding.text("valueDigests") to CborEncoding.map(
                 CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(
                     CborEncoding.integer(0L) to CborEncoding.bytes(itemDigest),
-                    CborEncoding.integer(1L) to CborEncoding.bytes(extraItemDigest),
                 ),
             ),
             CborEncoding.text("deviceKeyInfo") to CborEncoding.map(
@@ -661,9 +663,9 @@ class ProximityVerifierTest {
             )
         }
 
-        // Control: [leaf, intermediate] matched against root(pathLen=1) MUST be accepted!
+        // Control: directly issued document-signer leaf.
         val accepted = Iso18013DeviceResponseVerifier.verifyAgeResponse(
-            deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate)),
+            deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf)),
             sessionTranscript = transcript,
             trustedIacaRoots = listOf(rootPathLen1),
             verificationTime = now,
@@ -674,7 +676,7 @@ class ProximityVerifierTest {
         // Strict profile: exactly one document.
         assertThrows(IllegalArgumentException::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate), documentCount = 2),
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf), documentCount = 2),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
                 verificationTime = now,
@@ -684,7 +686,7 @@ class ProximityVerifierTest {
         // Strict profile: only age_over_18, even when the extra element is validly issuer-signed.
         assertThrows(IllegalArgumentException::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(leaf, intermediate), items = listOf(itemTag24, extraItemTag24)),
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf), items = listOf(itemTag24, extraItemTag24)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
                 verificationTime = now,
@@ -694,7 +696,7 @@ class ProximityVerifierTest {
         val unrelatedFixtureRoot = MdocTestPki.create(now, dsEku = false, name = "Synthetic fixture IACA").iaca
         assertThrows(IllegalArgumentException::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf, intermediate)),
+                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(unrelatedFixtureRoot, rootPathLen1),
                 ekuExemptIacaRoots = listOf(unrelatedFixtureRoot),
@@ -705,7 +707,7 @@ class ProximityVerifierTest {
         // DS EKU: the default (required) mode refuses a DS without the mdoc DS EKU; a present but wrong EKU is always refused.
         assertThrows(IllegalArgumentException::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf, intermediate)),
+                deviceResponseCbor = buildDeviceResponse(listOf(noEkuLeaf)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
                 verificationTime = now,
@@ -713,12 +715,12 @@ class ProximityVerifierTest {
             )
         }
         val wrongEkuLeaf = issueCert(
-            "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 5, isCa = false,
+            "Test DS Leaf", "Test IACA Root", dsKey.public, rootKey.private, 5, isCa = false,
             ekus = listOf("1.0.18013.5.1.6"),
         )
         assertThrows(IllegalArgumentException::class.java) {
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(wrongEkuLeaf, intermediate)),
+                deviceResponseCbor = buildDeviceResponse(listOf(wrongEkuLeaf)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
                 verificationTime = now,
@@ -726,13 +728,9 @@ class ProximityVerifierTest {
                 requireStatusCheck = false,
             )
         }
-        val dsEkuLeaf = issueCert(
-            "Test DS Leaf", "Test Intermediate CA", dsKey.public, intKey.private, 6, isCa = false,
-            ekus = listOf("1.0.18013.5.1.2"),
-        )
         assertTrue(
             Iso18013DeviceResponseVerifier.verifyAgeResponse(
-                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf, intermediate)),
+                deviceResponseCbor = buildDeviceResponse(listOf(dsEkuLeaf)),
                 sessionTranscript = transcript,
                 trustedIacaRoots = listOf(rootPathLen1),
                 verificationTime = now,
@@ -786,7 +784,6 @@ class ProximityVerifierTest {
                 CborEncoding.map(
                     CborEncoding.integer(33L) to CborEncoding.array(
                         CborEncoding.bytes(dsEkuLeaf.encoded),
-                        CborEncoding.bytes(intermediate.encoded),
                     ),
                 ),
                 CborEncoding.bytes(rawPayload),
@@ -905,8 +902,7 @@ class ProximityVerifierTest {
                             CborEncoding.map(
                                 CborEncoding.integer(33L) to CborEncoding.array(
                                     CborEncoding.bytes(dsEkuLeaf.encoded),
-                                    CborEncoding.bytes(intermediate.encoded),
-                                ),
+                                            ),
                             ),
                             CborEncoding.bytes(msoPayload),
                             CborEncoding.bytes(issuerSig),
@@ -954,8 +950,7 @@ class ProximityVerifierTest {
                             CborEncoding.map(
                                 CborEncoding.integer(33L) to CborEncoding.array(
                                     CborEncoding.bytes(dsEkuLeaf.encoded),
-                                    CborEncoding.bytes(intermediate.encoded),
-                                ),
+                                            ),
                             ),
                             CborEncoding.bytes(msoPayload),
                             CborEncoding.bytes(issuerSig),

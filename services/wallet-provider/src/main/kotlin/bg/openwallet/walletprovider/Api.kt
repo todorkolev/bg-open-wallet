@@ -1084,7 +1084,7 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
     val remaining = coverReleaseDelay.minusNanos((coverNanoTime() - releaseAnchor).coerceAtLeast(0L))
     if (remaining > Duration.ZERO) coverDelay(remaining)
     val releaseOpen = issued?.let(service::walletAttestationReleaseOpen)
-        ?: !service.purgeAttestationRecoveryAtTeardown()
+        ?: service.issuanceOpen()
     if (coverReleaseWindowMax > Duration.ZERO &&
         (coverNanoTime() - releaseAnchor).coerceAtLeast(0L) > coverReleaseWindowMax.toNanos()
     ) {

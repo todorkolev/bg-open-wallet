@@ -120,6 +120,7 @@ internal class AttestationApplication private constructor(
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
     onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
+    onBatchFlushed: (() -> Unit)?,
     nonceSources: NonceSourcePolicy,
     extendedPort: Int?,
     retirementSweepInterval: Duration?,
@@ -132,6 +133,7 @@ internal class AttestationApplication private constructor(
         bindAddress = bindAddress,
         port = port,
         onResponseRelease = onResponseRelease,
+        onBatchFlushed = onBatchFlushed,
         nonceSources = nonceSources,
     )
     private val extendedIngress = try {
@@ -194,6 +196,7 @@ internal class AttestationApplication private constructor(
             extendedPort: Int? = null,
             onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
             retirementSweepInterval: Duration? = null,
+            onBatchFlushed: (() -> Unit)? = null,
         ): AttestationApplication {
             require(retirementSweepInterval == null || retirementSweepInterval.toMillis() > 0)
             val poaPub = configuration.documentSigner.keyPair.public.encoded
@@ -274,6 +277,7 @@ internal class AttestationApplication private constructor(
                 bindAddress = bindAddress,
                 port = port,
                 onResponseRelease = onResponseRelease,
+                onBatchFlushed = onBatchFlushed,
                 nonceSources = configuration.nonceSources,
                 extendedPort = extendedPort,
                 retirementSweepInterval = retirementSweepInterval,
@@ -324,6 +328,7 @@ private data class AppRawRequest(val headers: List<AppHeader>, val body: ByteArr
 }
 private data class AppWireResponse(
     val status: Int, val headers: List<AppHeader>, val body: ByteArray, val timed: Boolean, val grantJti: String? = null,
+    val releaseDeadline: Instant? = null,
 )
 private class AppRequestWireFailure(
     val requestHeaders: List<AppHeader>,
@@ -348,6 +353,7 @@ private class AttestationH2Ingress(
     private val exchangeTimeout: Duration = Duration.ofSeconds(30),
     maxConcurrentExchanges: Int = 32,
     private val onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
+    private val onBatchFlushed: (() -> Unit)? = null,
     private val nonceSources: NonceSourcePolicy = NonceSourcePolicy.DEFAULT,
 ) : AutoCloseable {
     private val authority = extended.authority
@@ -942,7 +948,7 @@ private class AttestationH2Ingress(
             val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
             val result = service.credential(command, deadline)
-            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti)
+            padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes).copy(grantJti = result.grantJti, releaseDeadline = result.releaseDeadline)
         }
     } catch (failure: ProtocolFailure) {
         paddedError(failure.reason, if (nonce) CanonicalAttestationProfile.nonceResponseBytes else CanonicalAttestationProfile.credentialResponseBytes)
@@ -1062,38 +1068,67 @@ private class AttestationH2Ingress(
             val headers = listOf(AppHeader(":status", response.status.toString())) + response.headers
             val headerBlock = encodeNeverIndexed(headers)
             if (response.timed) awaitResponseRelease(completedAt)
-            val grantJti = response.grantJti
-            if (grantJti != null) {
-                service.writeBatchResponse(grantJti) { writeResponseFrames(response, headerBlock, completedAt) }
-            } else {
+            try {
+                requireResponseRelease(response, completedAt)
                 writeResponseFrames(response, headerBlock, completedAt)
+            } catch (failure: ProtocolFailure) {
+                service.purgeSuppressedResponse()
+                throw failure
+            }
+        }
+
+        private fun requireResponseOpen(response: AppWireResponse) {
+            requireExchangeTime(deadline)
+            if (response.timed && response.status == 200) service.requireResponseReleaseOpen(response.releaseDeadline)
+        }
+
+        private fun requireResponseRelease(response: AppWireResponse, completedAt: Long) {
+            requireResponseOpen(response)
+            if (response.timed && System.nanoTime() - completedAt >
+                TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
+                throw ReleaseDeadlineExceeded()
             }
         }
 
         private fun writeResponseFrames(response: AppWireResponse, headerBlock: ByteArray, completedAt: Long) {
-            requireExchangeTime(deadline)
-            if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
             val releasedAt = System.nanoTime()
-            if (response.timed && releasedAt - completedAt > TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)) {
-                throw ReleaseDeadlineExceeded()
-            }
             writeFrame(output, 1, 4, APP_H2_STREAM, headerBlock)
             output.flush()
             if (response.timed) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
+            val grantJti = response.grantJti
+            if (grantJti == null) {
+                writeResponseData(response)
+            } else {
+                // Check the first DATA window before recording any dispatch.
+                awaitResponseWindow(minOf(APP_H2_FRAME_BYTES, response.body.size))
+                // HEADERS opened the response in the cover window. DATA still needs live authorization.
+                service.writeBatchResponse(grantJti, { requireResponseOpen(response) }) {
+                    writeResponseData(response, firstFrameChecked = true)
+                    onBatchFlushed?.invoke()
+                }
+            }
+        }
+
+        private fun awaitResponseWindow(count: Int) {
+            while (outboundConnection < count || outboundStream < count) {
+                val frame = nextFrame()
+                if (!handleControl(frame)) {
+                    if (frame.type != 0 || requestEnded) throw EOFException()
+                    trackRequest(frame)
+                }
+            }
+        }
+
+        private fun writeResponseData(response: AppWireResponse, firstFrameChecked: Boolean = false) {
             val bodySize = response.body.size
             if (bodySize == 0) writeFrame(output, 0, 1, APP_H2_STREAM, ByteArray(0))
             var offset = 0
             while (offset < bodySize) {
                 val count = minOf(APP_H2_FRAME_BYTES, bodySize - offset)
-                while (outboundConnection < count || outboundStream < count) {
-                    val frame = nextFrame()
-                    if (!handleControl(frame)) {
-                        if (frame.type != 0 || requestEnded) throw EOFException()
-                        trackRequest(frame)
-                    }
+                if (offset > 0 || !firstFrameChecked) {
+                    awaitResponseWindow(count)
+                    requireResponseOpen(response)
                 }
-                requireExchangeTime(deadline)
-                if (response.timed && response.status == 200) service.requireResponseReleaseOpen()
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, APP_H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count

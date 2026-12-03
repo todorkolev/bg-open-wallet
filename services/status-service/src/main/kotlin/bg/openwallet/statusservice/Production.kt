@@ -597,23 +597,6 @@ class ProductionPairSnapshotHeartbeat(
         }
         return PublishedBaseline(headDigest, packedDigests, outboxWatermark = null)
     }
-
-    private fun extractHeadListRows(head: PairSnapshotHead): List<Pair<String, String>>? {
-        val segments = head.compact.bytes().toString(Charsets.US_ASCII).split('.')
-        if (segments.size != 3) return null
-        val payload = runCatching { JSON.readTree(decodeB64(segments[1])) }.getOrNull() ?: return null
-        val result = mutableListOf<Pair<String, String>>()
-        for (field in listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists")) {
-            val rows = payload[field] ?: return null
-            if (!rows.isArray) return null
-            for (row in rows) {
-                val uri = row["uri"]?.asString() ?: return null
-                val digest = row["compact_jws_sha256"]?.asString() ?: return null
-                result += uri to digest
-            }
-        }
-        return result
-    }
 }
 
 /**

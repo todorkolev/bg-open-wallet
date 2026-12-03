@@ -235,7 +235,9 @@ struct TestMdocIssuer {
         status: (index: Int64, uri: String)? = nil,
         tamperElement: Bool = false,
         saltBytes: Int? = nil,
-        firstDigestID: Int = 0
+        firstDigestID: Int = 0,
+        omitLastItem: Bool = false,
+        appendIACA: Bool = false
     ) throws -> Data {
         let namespace = namespace ?? docType
         let saltBytes = saltBytes ?? ([MdocIssuerSignedVerifier.pidDocType, MdocIssuerSignedVerifier.ageDocType].contains(docType) ? 32 : 16)
@@ -278,11 +280,13 @@ struct TestMdocIssuer {
         let signature = try WalletECDSA.signRaw(sigStructure, with: key)
         let issuerAuth = CborEncoding.array(
             CborEncoding.bytes(protected),
-            CborEncoding.map([(CborEncoding.integer(33), CborEncoding.bytes(leafDER))]),
+            CborEncoding.map([(CborEncoding.integer(33), appendIACA
+                ? CborEncoding.array(CborEncoding.bytes(leafDER), CborEncoding.bytes(rootDER))
+                : CborEncoding.bytes(leafDER))]),
             CborEncoding.bytes(payload),
             CborEncoding.bytes(signature)
         )
-        var presented = items
+        var presented = omitLastItem ? Array(items.dropLast()) : items
         if tamperElement, let first = elements.first {
             presented[0] = item(0, (first.0, Data([0xF4])))
         }
@@ -298,6 +302,7 @@ final class MemoryCredentialKeys: LiveCredentialKeys, @unchecked Sendable {
     private let lock = NSLock()
     private var keys: [String: WalletECDSAKey] = [:]
     private var deleted: [String] = []
+    private var failDeletion = false
 
     func generate(alias: String) throws -> WalletECPublicKey {
         let key = try WalletECDSA.generate()
@@ -312,8 +317,14 @@ final class MemoryCredentialKeys: LiveCredentialKeys, @unchecked Sendable {
         return try WalletECDSA.signRaw(payload, with: key)
     }
 
-    func delete(alias: String) {
-        lock.withLock {
+    func failNextDeletion() { lock.withLock { failDeletion = true } }
+
+    func delete(alias: String) throws {
+        try lock.withLock {
+            if failDeletion {
+                failDeletion = false
+                throw WalletIssue.storage
+            }
             keys.removeValue(forKey: alias)
             deleted.append(alias)
         }

@@ -135,6 +135,19 @@ internal object TimeAnchorJws {
         ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
     }
 
+    fun requireOrdinaryInput(input: ByteArray, keyVersionId: String, horizon: RunHorizon) {
+        // The existing opaque key-identification probe is not a JWS signing input.
+        if (input.contentEquals("BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(Charsets.US_ASCII))) return
+        val payload = publicationSigningInput(input, keyVersionId, TYP)
+        require(payload.members.keys == fields &&
+            payload.text("profile_id") == horizon.profileId && payload.text("run_id") == horizon.runId)
+        val issued = timestamp(payload.text("issued_at"))
+        require(issued >= horizon.runStart && issued < horizon.expiresAt &&
+            payload.members.getValue("sequence").integerValue() >= 0 &&
+            payload.text("previous_digest").matches(publicationDigestPattern))
+        ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
+    }
+
     private fun timestamp(text: String): Instant = ChainWindow.timestamp(text)
     private fun decode(text: String): ByteArray {
         require(text.matches(Regex("[A-Za-z0-9_-]+")))

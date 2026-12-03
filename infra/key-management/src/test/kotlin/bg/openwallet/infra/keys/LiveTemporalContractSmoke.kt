@@ -343,10 +343,14 @@ private fun finalStatus(catalogue: KeyCatalogue, root: X509Certificate, manager:
     val purpose = "WIA_CLIENT_STATUS_LIST_SIGNING"
     val payload = "non-live-final-status-fixture".toByteArray()
     var retainedVersion = ""
+    lateinit var finalInput: ByteArray
     broker(token()).use { active ->
         check(active.prepareProspective(manager, horizon, fixture.binding.lockSha256))
         val prepared = active.preparedPublic(manager, keyId)
         retainedVersion = prepared.keyVersionId
+        finalInput = finalStatusInput(horizon, retainedVersion,
+            "https://status.bg-open-wallet.test/wia/v1/${horizon.runId}/list-1",
+            statusLeafCertificate(keyId, prepared.spki, fixture.key, horizon))
         check(active.bindBootstrapInputs(manager, BootstrapInputs(fixture.binding.signerVersionId,
             fixture.binding.signerSpki, fixture.binding.trustRootRowsSha256,
             fixture.binding.lockSha256, fixture.binding.sequenceZeroDigests)))
@@ -360,7 +364,7 @@ private fun finalStatus(catalogue: KeyCatalogue, root: X509Certificate, manager:
         check(ordinary.keyVersionId == prepared.keyVersionId)
         // 28 refusal: the run's first minutes are not the exact teardown second.
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
-            active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", payload)
+            active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", finalInput)
         }
         // A fresh anchor one minute before teardown; the monotonic delta then reaches the exact second.
         val head = timeAnchor(fixture, 1, horizon.expiresAt.minusSeconds(60),
@@ -381,13 +385,13 @@ private fun finalStatus(catalogue: KeyCatalogue, root: X509Certificate, manager:
             KeyBrokerRefusalReason.WRONG_IDENTITY to
                 { active.finalSign(outsider, keyId, prepared.keyVersionId, purpose, "wia-status", payload) },
         )) refuses(reason) { call() }
-        val final = active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", payload)
+        val final = active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", finalInput)
         val public = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(prepared.spki))
         check(Signature.getInstance("SHA256withECDSA").run {
-            initVerify(public); update(payload); verify(final.signature)
+            initVerify(public); update(finalInput); verify(final.signature)
         })
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
-            active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", payload)
+            active.finalSign(producer, keyId, prepared.keyVersionId, purpose, "wia-status", finalInput)
         }
         println("NON_LIVE_CONTRACT_ONLY_ROW_28_EXACT_TIME_ONE_SHOT_FINAL_PURPOSE_VERSION_IDENTITY=PASS")
     }

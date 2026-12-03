@@ -74,7 +74,7 @@ public enum SyntheticTransportTrust {
     }
 
     public static let fullAuthorities = authorities + [
-        "catalogue.bg-open-wallet.test", "membership.issuer.bg-open-wallet.test",
+        "catalogue.bg-open-wallet.test", "membership.issuer.bg-open-wallet.test", "auth.membership.bg-open-wallet.test",
     ]
 
     public static func plan(for authority: String, fullProfile: Bool = false) throws -> TrustEvaluationPlan {

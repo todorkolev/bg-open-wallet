@@ -199,7 +199,7 @@ internal fun genesisMode(mode: String, catalogue: KeyCatalogue, root: X509Certif
         }
         val first = if (mode == "trusted-time") compact0 else fixture.anchor0
         check(mgr.acceptTimeAnchor(manager.svid, first))
-        val current = prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "ordinary-current".toByteArray())
+        val current = prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray())
         check(current.keyVersionId == prepared.keyVersionId && current.publicKeySpki.contentEquals(spki))
         println("${tag}GENESIS_${mode.uppercase().replace('-', '_')}_REAL_KEY_ORDINARY_CURRENT_SIGN=PASS")
         if (mode == "trusted-time") {
@@ -213,7 +213,7 @@ internal fun genesisMode(mode: String, catalogue: KeyCatalogue, root: X509Certif
                 links += link(prod, prepared.keyVersionId, k.toLong(), h.runStart.plus(Duration.ofMinutes(30L * (k - 1))), links.last())
             }
             check(mgr.acceptTimeAnchor(manager.svid, links[1]))
-            check(prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "after-link-1".toByteArray()).keyVersionId ==
+            check(prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray()).keyVersionId ==
                 prepared.keyVersionId)
             println("${tag}GENESIS_TRUSTED_TIME_REAL_SIGNER_CHAINS_ITS_OWN_ANCHORS=PASS")
         }
@@ -270,7 +270,7 @@ internal fun genesisMode(mode: String, catalogue: KeyCatalogue, root: X509Certif
         println("${tag}GENESIS_TRUSTED_TIME_HOSTILE_FIELDS_AND_NESTING_DO_NOT_STOP_THE_BROKER=PASS")
         // The genuine multi-page recovery: 200 links (> the page size of 120), most of them long expired, in one operation.
         check(mgr.acceptTimeChain(manager.svid, links.subList(2, 202)))
-        check(prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "after-catch-up".toByteArray())
+        check(prod.sign(producer.svid, artefact.keyId, definition.purpose, definition.domain, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray())
             .keyVersionId.startsWith(artefact.keyId + "."))
         refuses(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON) { mgr.acceptTimeChain(manager.svid, links.subList(2, 202)) }
         println("${tag}GENESIS_TRUSTED_TIME_COMPLETE_MULTI_PAGE_RESTART_CHAIN_OVER_120_ACCEPTED_AND_BOUNDED=PASS")

@@ -134,8 +134,8 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     v15.validate()
     check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-    val current = flyway("17").migrate()
-    check(current.targetSchemaVersion == "17" && current.migrationsExecuted == 2)
+    val current = flyway("18").migrate()
+    check(current.targetSchemaVersion == "18" && current.migrationsExecuted == 3)
 
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
     val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -267,8 +267,8 @@ private fun testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database: Embe
         repositoryFlyway.validate()
         check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-        val current = flywayAt(migrations, "17").migrate()
-        check(current.targetSchemaVersion == "17" && current.migrationsExecuted == 2)
+        val current = flywayAt(migrations, "18").migrate()
+        check(current.targetSchemaVersion == "18" && current.migrationsExecuted == 3)
 
         val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
         val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -830,11 +830,13 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
         }
     }
     val upgraded = service(reopened, lifecycleStore, keys, clock)
-    val backfilled = checkNotNull(upgraded.issue(canonicalCommand()).paddedResponse).bytes()
-    check(backfilled.size == 65_536 && count(database, "wp_issuance_leg", "octet_length(padded_response)=65536") == 1L)
-    check(checkNotNull(upgraded.issue(canonicalCommand()).paddedResponse).bytes().contentEquals(backfilled))
+    repeat(2) {
+        val refusal = runCatching { upgraded.issue(canonicalCommand()) }.exceptionOrNull() as? WalletProviderException
+        check(refusal?.code == "WUA_AMBIGUOUS_RESULT")
+    }
+    check(count(database, "wp_issuance_leg", "padded_response IS NULL") == 1L)
     check(keys.signingInputs.size == signingCalls)
-    println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical legacy-null=backfilled")
+    println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical legacy-null=refused")
 
     val secondLegNonce = nonce(unit, clock, "second-cleanup-leg").copy(issuanceKind = IssuanceKind.PID_SD_JWT_VC)
     check(repository.saveNonce(secondLegNonce))
@@ -1094,13 +1096,18 @@ private fun testSecondaryPopCannotBeAttestedAsHolder(database: EmbeddedPostgres)
 
 private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres) {
     val fixture = seedFixture(database)
-    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+    val hardware = PhysicalActivationFixture(fixture.clock.instant())
+    val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock,
+        hardwareVerifier = hardware.verifier)
     val authorization = "Bearer ${fixture.token}"
     val header = Encoding.base64Url("""{"alg":"ES256","typ":"bgow-wallet-key-proof+jwt"}""".toByteArray())
     val retiredKey = postgresKeyPair()
 
-    fun attest(label: String, keys: List<java.security.KeyPair>): String {
-        val unit = wallet.authenticateMobileCredentialAttestation(authorization)
+    fun attest(
+        label: String, keys: List<java.security.KeyPair>, verifyHardware: Boolean = false,
+        provider: WalletProviderService = wallet,
+    ): String {
+        val unit = provider.authenticateMobileCredentialAttestation(authorization)
         val nonce = nonce(unit, fixture.clock, label)
         check(fixture.repository.saveNonce(nonce))
         val now = fixture.clock.instant().epochSecond
@@ -1117,12 +1124,15 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
             }
             "$input.${Encoding.base64Url(signature)}"
         }
-        return wallet.mobileKeyAttestation(unit, nonce.nonce, keys.map { it.public.toPostgresJwk() }, proofs)
+        val evidence = if (verifyHardware) Json.parse(
+            hardware.androidHolderAttestation(keys, Encoding.decodeBase64Url(nonce.nonce), strongBox = true),
+        ) as JsonValue.Object else null
+        return provider.mobileKeyAttestation(unit, nonce.nonce, keys.map { it.public.toPostgresJwk() }, proofs, evidence)
     }
 
     repeat(25) { batch ->
         val keys = List(10) { index -> if (batch == 0 && index == 0) retiredKey else postgresKeyPair() }
-        val first = attest("mobile-holder-$batch", keys)
+        val first = attest("mobile-holder-$batch", keys, verifyHardware = batch == 0)
         check(first.isNotBlank())
         if (batch == 0) {
             val retried = attest("mobile-holder-fresh-nonce-retry", listOf(retiredKey))
@@ -1130,6 +1140,18 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
             val claims = Json.parse(String(Encoding.decodeBase64Url(retried.split('.')[1]))) as JsonValue.Object
             val attested = claims.fields.getValue("attested_keys") as JsonValue.Array
             check(Json.canonical(attested.values.single()) == retiredKey.public.toPostgresJwk().canonicalJson())
+            val original = Json.parse(String(Encoding.decodeBase64Url(first.split('.')[1]))) as JsonValue.Object
+            for (field in listOf("key_storage", "user_authentication")) {
+                check(Json.canonical(claims.fields.getValue(field)) == Json.canonical(original.fields.getValue(field)))
+            }
+            check(Json.canonical(claims.fields.getValue("key_storage")) == """["iso_18045_high"]""")
+            val reopened = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = fixture.lifecycleStore)
+            val replica = service(reopened, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
+            val duplicate = runCatching {
+                attest("mobile-holder-second-replacement", listOf(retiredKey), provider = replica)
+            }.exceptionOrNull() as? WalletProviderException
+            check(duplicate?.code == "WUA_KEY_BINDING_MISMATCH")
+            check(count(database, "wp_target_key", "mobile_unit IS NOT NULL AND replacement_used") == 1L)
         }
         if (batch % 10 == 9) fixture.clock.advance(Duration.ofMinutes(16))
     }
@@ -1339,6 +1361,7 @@ private fun service(
     statusOffset: Int = 0,
     statusCandidates: WalletStatusCandidates? = null,
     config: WalletProviderConfig = testWalletProviderConfig(clock, postgresPidWorkload.public),
+    hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
 ): WalletProviderService {
     var status = 100 + statusOffset
     return WalletProviderService(
@@ -1350,6 +1373,7 @@ private fun service(
         clock,
         lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { 7 })),
         statusCandidates = statusCandidates ?: defaultWalletStatusCandidates { status++ },
+        hardwareDeviceEvidenceVerifier = hardwareVerifier,
     )
 }
 

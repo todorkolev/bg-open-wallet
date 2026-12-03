@@ -6,6 +6,7 @@ import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.context.annotation.Bean
 import org.springframework.scheduling.annotation.Scheduled
+import tools.jackson.databind.node.ObjectNode
 import java.security.SecureRandom
 import java.sql.Connection
 import java.sql.DriverManager
@@ -761,6 +762,7 @@ private class TrustArchiveFixture(
     fun write(
         times: Sequence<Instant>, omitNextAt: Set<Int> = emptySet(),
         final: tools.jackson.databind.node.ObjectNode? = null,
+        alterNext: ((Int, ObjectNode) -> List<ObjectNode>)? = null,
     ) {
         java.nio.file.Files.newOutputStream(path).buffered().use { out ->
             out.write(ascii("{\"finalized\":${final != null},\"namespace\":"))
@@ -772,7 +774,9 @@ private class TrustArchiveFixture(
                 val history = JSON.createArrayNode().add(wiaKey)
                 if (at < cutover) {
                     history.add(oldKey)
-                    if (index !in omitNextAt) history.add(nextKey)
+                    if (index !in omitNextAt) {
+                        (alterNext?.invoke(index, nextKey.deepCopy()) ?: listOf(nextKey)).forEach(history::add)
+                    }
                 } else {
                     history.add(oldKey.deepCopy().put("state", "RETIRED_VALIDATION_ONLY"))
                         .add(nextKey.deepCopy().put("state", "CURRENT"))
@@ -818,7 +822,30 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
             check(!late.feed(database, atCutover).permits(StatusListType.WIA_CLIENT_STATUS, late.wia, start))
         }
 
-        val archive = TrustArchiveFixture(scratch.resolve("final.json"), start, teardown)
+        val many = TrustArchiveFixture(scratch.resolve("many.json"), start, teardown)
+        val times = sequenceOf(start, many.cutover) + (1..8698).asSequence().map { many.cutover.plusSeconds(it.toLong()) }
+        many.write(times)
+        val manyClock = MutableClock(many.cutover.plusSeconds(8698))
+        val manyFeed = many.feed(database, manyClock)
+        repeat(2) { check(manyFeed.permits(StatusListType.WIA_CLIENT_STATUS, many.wia, start)) }
+        check(database.sql("SELECT sequence FROM status_upstream_trust_head WHERE run_id=:run")
+            .bind("run", many.run).map { row, _ -> row.get("sequence", Int::class.javaObjectType)!! }.one().block() == 8699)
+
+        for ((name, alterNext) in listOf<Pair<String, (Int, ObjectNode) -> List<ObjectNode>>>(
+            "missing" to { index, row -> if (index == 1) emptyList() else listOf(row) },
+            "changed" to { index, row -> listOf(if (index == 1) row.put("signing_not_after", teardown.minusSeconds(1).toString()) else row) },
+            "duplicated" to { index, row -> if (index == 1) listOf(row, row.deepCopy().put("key_version_id", "another-next")) else listOf(row) },
+        )) {
+            val invalid = TrustArchiveFixture(scratch.resolve("$name-next.json"), start, teardown)
+            invalid.write(sequenceOf(start, start.plusSeconds(900)), alterNext = alterNext)
+            val beforeCutover = MutableClock(start.plusSeconds(900))
+            check(!invalid.feed(database, beforeCutover).permits(StatusListType.WIA_CLIENT_STATUS, invalid.wia, start))
+            check(database.sql("SELECT count(*) AS n FROM status_upstream_trust_head WHERE run_id=:run")
+                .bind("run", invalid.run).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() == 0L)
+        }
+
+        val finalPath = scratch.resolve("final.json")
+        val archive = TrustArchiveFixture(finalPath, start, teardown)
         val profile = archive.profile
         val run = archive.run
         val statusSigner = TestSigner("pid-status-signer")
@@ -860,9 +887,18 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
         finalStore.commit(lists, final)
         val finalDigest = sha256Hex(final.compact.bytes())
         val statusDigests = lists.map { sha256Hex(it.compact.bytes()) }.sorted()
-        val decision = JSON.createObjectNode().put("teardown_at", teardown.toString()).put("pid_snapshot_digest", finalDigest)
-            .put("trusted_time_anchor_digest", "e".repeat(64))
-            .set("status_digests", JSON.createArrayNode().also { rows -> statusDigests.forEach(rows::add) })
+        val orderedStatusRows = lists.sortedWith(compareBy({ it.type.name }, { it.uri }))
+        val decision = JSON.createObjectNode().put("teardown_at", teardown.toString())
+            .put("final_pid_status_snapshot_digest", finalDigest)
+            .put("final_trusted_time_anchor_digest", "e".repeat(64))
+            .set("final_status_list_digests", JSON.createArrayNode().also { rows ->
+                orderedStatusRows.forEach { list ->
+                    rows.add(JSON.createObjectNode()
+                        .put("compact_jwt_sha256", sha256Hex(list.compact.bytes()))
+                        .put("list_uri", list.uri)
+                        .put("status_type", list.type.name))
+                }
+            })
         clock.advanceSeconds(1)
         val feed = archive.feed(database, clock)
         val handler = StatusHttpHandler(chain, run, objectStore, issuer, clock, teardown, reader,
@@ -883,13 +919,35 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
                 check(get("$path/objects/$finalDigest.jws").contentEquals(final.compact.bytes()))
                 for (list in lists) check(get(java.net.URI(list.uri).rawPath).contentEquals(list.compact.bytes()))
                 archive.write(sequenceOf(start, archive.cutover, teardown), final = decision)
-                check(!feed.finalPidCommitted(finalDigest, setOf("f".repeat(64))))
+                check((runCatching { feed.finalPidCommitted(finalDigest, setOf("f".repeat(64))) }
+                    .exceptionOrNull() as? StatusRefusal)?.code == RefusalCode.SNAPSHOT_INCOMPLETE)
                 check(get("$path/current.jws").contentEquals(final.compact.bytes()))
+                check(database.sql("SELECT finalized FROM status_upstream_trust_head WHERE run_id=:run")
+                    .bind("run", run).map { row, _ -> row.get("finalized", Boolean::class.javaObjectType)!! }.one().block() == true)
+
+                val restarted = archive.feed(database, clock)
+                database.sql("ALTER TABLE status_upstream_trust_head RENAME TO status_upstream_trust_head_unavailable")
+                    .fetch().rowsUpdated().block()
+                try {
+                    check(feed.finalPidCommitted(finalDigest, statusDigests.toSet()))
+                    check(runCatching { restarted.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
+                    check(get("$path/current.jws").contentEquals(final.compact.bytes()))
+                } finally {
+                    database.sql("ALTER TABLE status_upstream_trust_head_unavailable RENAME TO status_upstream_trust_head")
+                        .fetch().rowsUpdated().block()
+                }
+                java.nio.file.Files.delete(finalPath)
+                check(runCatching { restarted.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
+                check(get("$path/current.jws").contentEquals(final.compact.bytes()))
+                database.sql("UPDATE status_upstream_trust_head SET finalized=NULL WHERE run_id=:run")
+                    .bind("run", run).fetch().rowsUpdated().block()
+                val upgraded = archive.feed(database, clock)
+                check(runCatching { upgraded.finalPidCommitted(finalDigest, statusDigests.toSet()) }.isFailure)
             }
         } finally {
             server.disposeNow()
         }
-        println("PROOF round19-status-trust streaming=2880-projections next=continuous final-pid=verified-trust-commit")
+        println("PROOF round19-status-trust streaming=8700-projections next=continuous final-pid=verified-trust-commit")
     } finally {
         scratch.toFile().deleteRecursively()
     }

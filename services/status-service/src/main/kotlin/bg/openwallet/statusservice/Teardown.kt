@@ -173,32 +173,10 @@ class TeardownService(
         }
         val horizon = plannedTeardown.plus(Duration.ofDays(31))
         coverages.forEach { (logical, coverage) -> requireFiveCover(logical, coverage, horizon) }
-        publisher.requireFinalCapacity(lists)
-        val epoch = persistence.currentEpoch()
-        val prepared = lists.map { source ->
-            val list = source.stagedFinalization()
-            val uri = uris[list.id] ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
-            publisher.prepare(list, uri, at, epoch.sequence.takeIf { list.type.isPid }, horizon)
+        val sources = lists.map { list ->
+            StatusListSource(list, uris[list.id] ?: throw StatusRefusal(RefusalCode.INVALID_WIRE))
         }
-        if (prepared.map { it.uri }.distinct().size != prepared.size) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        val bySigner = prepared.groupBy { it.signer.logicalKeyId }.toSortedMap()
-            .mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.type.name }, { it.uri })) }
-        val pidLists = bySigner["pid-status-signer"] ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        val snapshotTemplate = snapshotBuilder.prepare(at, horizon, epoch, pidLists)
-        val published = mutableListOf<PublishedStatusList>()
-        var snapshot: PairSnapshotHead? = null
-        operationSeal.seal()
-        bySigner.forEach { (logical, rows) ->
-            val template = snapshotTemplate.takeIf { logical == "pid-status-signer" }
-            val signatures = rows.first().signer.signFinalSetP1363(rows.map { it.signingInput }, template)
-            if (signatures.size != rows.size + if (template == null) 0 else 1) {
-                throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
-            }
-            val signed = rows.mapIndexed { index, row -> row.complete(signatures[index]) }
-            published += signed
-            if (template != null) snapshot = snapshotBuilder.complete(at, horizon, epoch, template, signed, signatures.last())
-        }
-        val finalSnapshot = checkNotNull(snapshot)
+        val (published, finalSnapshot) = publisher.publishFinalSet(sources, snapshotBuilder, persistence.currentEpoch(), at, horizon)
         val tombstone = FinalTombstone(
             plannedTeardown, horizon, coverages.keys.sorted(),
             published.associate { it.uri to ExactBytes(it.compact.bytes()) }, ExactBytes(finalSnapshot.compact.bytes()),

@@ -58,11 +58,11 @@ class StatusProfileAndTrustRefreshTest {
     private val now = Instant.now()
     private val statusIssuer = "https://status.example.test"
     private val statusUri = "$statusIssuer/poa/v1/$poaTestRun/list-7"
-    private val issuer = MdocTestPki.create(now)
+    private val issuer = MdocTestPki.create(now, dsExtensions = listOf(poaCrlDistributionPointExtension()))
     private val statusPki = MdocTestPki.create(now, dsEku = false, name = "Test PoA Status CA")
     private val trust = poaTestTrust(issuer, statusPki, statusIssuer, now)
 
-    private fun statusList(value: Int) = ByteArray(4).also { it[1] = (value shl 1).toByte() }
+    private fun statusList(value: Int) = ByteArray(2_048).also { it[1] = (value shl 1).toByte() }
 
     @Test
     fun credentialStatusIsMandatoryAndFailsClosed() {
@@ -79,6 +79,8 @@ class StatusProfileAndTrustRefreshTest {
             }
             run("valid", checker(token(statusList(0))))
             run("revoked", checker(token(statusList(1))))
+            run("short", checker(token(ByteArray(4))))
+            run("extension", checker(token(statusList(0), extension = true)))
             run("two-bit", checker(token(statusList(0), bits = 2)))
             run("document-iaca", checker(token(statusList(0), pki = issuer)))
             run("expired", checker(token(statusList(0), iat = now.minusSeconds(7_200), exp = now.minusSeconds(60))))
@@ -89,6 +91,8 @@ class StatusProfileAndTrustRefreshTest {
         }
         assertEquals(CheckOutcome.Verified(ageOver18 = true), outcomes["valid"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_REVOKED), outcomes["revoked"])
+        assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["short"])
+        assertEquals(CheckOutcome.Verified(ageOver18 = true), outcomes["extension"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["two-bit"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["document-iaca"])
         assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_STATUS_UNKNOWN), outcomes["expired"])
@@ -162,7 +166,7 @@ class StatusProfileAndTrustRefreshTest {
     fun extraAttributesAndMismatchedDocTypesAreRejectedOnBothSides() {
         val device = TestX509.p256()
         val ageNamespace = DisclosureMinimizer.AGE_DOCUMENT_TYPE
-        val age = credential(device, ageNamespace, status = 9L to statusUri)
+        val age = credential(device, ageNamespace, status = 9L to statusUri, extraClaim = true)
         val valid = offlineChecker(token(statusList(0)))
         var overDisclosure: CheckOutcome? = null
         present(
@@ -238,19 +242,106 @@ class StatusProfileAndTrustRefreshTest {
         }
     }
 
+    @Test
+    fun statusBundleRejectsRollbackForkAndPartialImportAfterRestart() {
+        val operator = TestLote.Operator(now)
+        val directory = Files.createTempDirectory("verifier-status").toFile()
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
+        val (reader, _) = provisionReader()
+        fun configuration() = VerifierTrustConfiguration(directory, reader, loader, { now }, poaTrust = trust)
+        val secondUri = "$statusIssuer/poa/v1/$poaTestRun/list-8"
+        fun signed(value: Int, at: Instant, uri: String = statusUri) = token(statusList(value), iat = at, uri = uri).toString(Charsets.US_ASCII)
+        val at = now.minusSeconds(60)
+        val first = signed(0, at)
+        val second = signed(0, at, secondUri)
+        try {
+            configuration().importStatusBundle("$first\n$second")
+            val reopened = configuration()
+            val active = requireNotNull(reopened.currentStatusBundle()).heads
+            for (bad in listOf(
+                "${signed(0, at.minusSeconds(1))}\n$second", "${signed(1, at)}\n$second",
+                signed(0, at.plusSeconds(1)), "$first\n${token(statusList(0), uri = secondUri, tamper = true).toString(Charsets.US_ASCII)}",
+            )) {
+                assertThrows(IllegalArgumentException::class.java) { reopened.importStatusBundle(bad) }
+                assertEquals(active, reopened.currentStatusBundle()?.heads)
+            }
+            reopened.importStatusBundle("${signed(1, at.plusSeconds(1))}\n$second")
+            assertEquals(at.epochSecond + 1, configuration().currentStatusBundle()?.heads?.get(statusUri)?.issuedAt?.epochSecond)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun trustImportUpdatesCrlAndSigningHistoryAndRejectsCrlRollback() {
+        val directory = Files.createTempDirectory("verifier-crl").toFile()
+        val operator = TestLote.Operator(now)
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
+        val (reader, _) = provisionReader()
+        val trustList = operator.sign(listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
+            now.minusSeconds(60), now.plusSeconds(86_400), 4)
+        val pin = statusPki.iaca
+        fun configuration() = VerifierTrustConfiguration(directory, reader, loader, { now },
+            packagedTrustList = { trustList }, poaTrust = trust, operatorAnchors = listOf(pin))
+        val status = token(statusList(0)).toString(Charsets.US_ASCII)
+        fun refresh(sequence: Int, crl: ByteArray, signingStart: Instant = now.minusSeconds(600)): String {
+            val url = Base64.getUrlEncoder().withoutPadding()
+            val header = url.encodeToString("""{"alg":"ES256","typ":"bgow-verifier-poa-trust+jwt"}""".toByteArray())
+            val projection = poaTestProjection(issuer, statusPki, statusIssuer, now, signingStart).replace("\"", "\\\"")
+            val payload = url.encodeToString("""{"sequence":$sequence,"projection":"$projection","document_signer_crl":"${Base64.getEncoder().encodeToString(crl)}"}""".toByteArray())
+            val input = "$header.$payload"
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(statusPki.iacaKey.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                TestX509.derToP1363(sign())
+            }
+            return "poa-trust-refresh $input.${url.encodeToString(signature)}\n$status"
+        }
+        try {
+            val first = configuration()
+            assertThrows(IllegalArgumentException::class.java) { first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = null))) }
+            assertThrows(IllegalArgumentException::class.java) { first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = 1, point = "$poaCrlPoint.other"))) }
+            first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = 2), signingStart = now.minusSeconds(30)))
+            val reopened = configuration()
+            val latest = requireNotNull(reopened.poaTrust)
+            assertEquals(2L, latest.crlHead(listOf(issuer.iaca), now).number.toLong())
+            assertThrows(IllegalArgumentException::class.java) { latest.requireDocumentSigner(issuer.ds, issuer.iaca, now.minusSeconds(60), now) }
+            assertThrows(IllegalArgumentException::class.java) { reopened.importStatusBundle(refresh(2, poaTestCrl(issuer, now, number = 1))) }
+            assertEquals(2L, reopened.poaTrust?.crlHead(listOf(issuer.iaca), now)?.number?.toLong())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun standaloneProofOfAgeRejectsExtraMsoDigestsAndEmbeddedIaca() {
+        val device = TestX509.p256()
+        val doc = DisclosureMinimizer.AGE_DOCUMENT_TYPE
+        val valid = offlineChecker(token(statusList(0)))
+        val malformed = listOf(
+            credential(device, doc, 9L to statusUri, extraClaim = true, omitLastItem = true),
+            credential(device, doc, 9L to statusUri, appendIaca = true),
+        )
+        for (encoded in malformed) present(encoded, device) { session, payload, transcript ->
+            assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
+                session.verifyProximityResponse(payload, transcript, statusChecker = valid).outcome)
+        }
+    }
+
     private fun offlineChecker(token: ByteArray) = OfflineTokenStatusListChecker({ trust }) {
         VerifierStatusListBundle.parse(token.toString(Charsets.US_ASCII))
     }
 
-    private fun credential(device: KeyPair, docType: String, status: Pair<Long, String>?, age: ByteArray = MdocTestIssuer.TRUE): ByteArray =
-        MdocTestIssuer.issuerSigned(
-            issuer, docType, docType,
-            listOf(
-                DisclosureMinimizer.AGE_ATTRIBUTE to age,
-                "family_name" to CborEncoding.text("Ivanova"),
-            ),
+    private fun credential(
+        device: KeyPair, docType: String, status: Pair<Long, String>?, age: ByteArray = MdocTestIssuer.TRUE,
+        extraClaim: Boolean = false, omitLastItem: Boolean = false, appendIaca: Boolean = false,
+    ): ByteArray = MdocTestIssuer.issuerSigned(
+            issuer, docType, docType, buildList {
+                add(DisclosureMinimizer.AGE_ATTRIBUTE to age)
+                if (extraClaim || docType == DisclosureMinimizer.PID_DOCUMENT_TYPE) add("family_name" to CborEncoding.text("Ivanova"))
+            },
             device.public as ECPublicKey, now.minusSeconds(60), now.plusSeconds(86_400),
-            status = status,
+            status = status, omitLastItem = omitLastItem, appendIaca = appendIaca,
         )
 
     /** Runs one real QR/BLE exchange; [verify] receives the decrypted DeviceResponse and transcript. */
@@ -305,11 +396,14 @@ class StatusProfileAndTrustRefreshTest {
         tamper: Boolean = false,
         pki: MdocTestPki = statusPki,
         bits: Int = 1,
+        uri: String = statusUri,
+        extension: Boolean = false,
     ): ByteArray {
         val b64 = Base64.getUrlEncoder().withoutPadding()
         val kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.STATUS_SIGNER, pki.ds.publicKey.encoded)
         val header = """{"alg":"ES256","kid":"$kid","typ":"statuslist+jwt","x5c":["${Base64.getEncoder().encodeToString(pki.ds.encoded)}"]}"""
-        val payload = """{"exp":${exp.epochSecond},"iat":${iat.epochSecond},"iss":"$statusIssuer","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","status_list":{"bits":$bits,"lst":"${b64.encodeToString(zlib(list))}"},"sub":"$statusUri","ttl":900}"""
+        val extensionField = if (extension) ",\"extension\":true" else ""
+        val payload = """{"exp":${exp.epochSecond},"iat":${iat.epochSecond},"iss":"$statusIssuer","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","status_list":{"bits":$bits,"lst":"${b64.encodeToString(zlib(list))}"$extensionField},"sub":"$uri","ttl":900}"""
         val input = b64.encodeToString(header.toByteArray()) + "." + b64.encodeToString(payload.toByteArray())
         val der = Signature.getInstance("SHA256withECDSA").run {
             initSign(pki.dsKey.private)
@@ -380,27 +474,54 @@ internal const val poaTestRun = "AAAAAAAAAAAAAAAAAAAAAA"
 internal fun poaTestTrust(
     issuer: MdocTestPki, statusPki: MdocTestPki, statusIssuer: String, now: Instant,
     revoked: Boolean = false, documentSigningStart: Instant = now.minusSeconds(600),
-): PoaVerifierTrust {
+): PoaVerifierTrust = PoaVerifierTrust.fromRelease(
+    poaTestProjection(issuer, statusPki, statusIssuer, now, documentSigningStart),
+    poaTestCrl(issuer, now, revoked = revoked),
+)
+
+private val poaCrlPoint = "https://trust.bg-open-wallet.test/mdoc/eu.europa.ec.av.1/crl/$poaTestRun.crl"
+
+private fun poaCrlFullName(point: String) = TestX509.tlv(0xa0, TestX509.tlv(0xa0, TestX509.tlv(0x86, point.toByteArray())))
+
+internal fun poaCrlDistributionPointExtension() = TestX509.ext(
+    "2.5.29.31", false, TestX509.seq(TestX509.seq(poaCrlFullName(poaCrlPoint))),
+)
+
+private fun poaTestCrl(
+    issuer: MdocTestPki, now: Instant, number: Long? = 0, revoked: Boolean = false,
+    point: String = poaCrlPoint,
+): ByteArray {
     val algorithm = TestX509.seq(TestX509.oid("1.2.840.10045.4.3.2"))
     val times = arrayOf(TestX509.utc(now.minusSeconds(120)), TestX509.utc(now.plusSeconds(600)))
     val revokedEntries = if (revoked) arrayOf(TestX509.seq(TestX509.seq(
         TestX509.int(issuer.ds.serialNumber), TestX509.utc(now.minusSeconds(90)),
     ))) else emptyArray()
+    val extensions = listOfNotNull(
+        number?.let { TestX509.ext("2.5.29.20", false, TestX509.int(java.math.BigInteger.valueOf(it))) },
+        TestX509.ext("2.5.29.28", true, TestX509.seq(poaCrlFullName(point))),
+    )
     val tbs = TestX509.seq(TestX509.int(java.math.BigInteger.ONE), algorithm,
-        issuer.iaca.subjectX500Principal.encoded, *times, *revokedEntries)
+        issuer.iaca.subjectX500Principal.encoded, *times, *revokedEntries,
+        TestX509.tlv(0xa0, TestX509.seq(*extensions.toTypedArray())))
     val signature = Signature.getInstance("SHA256withECDSA").run {
         initSign(issuer.iacaKey.private)
         update(tbs)
         sign()
     }
-    val der = TestX509.seq(tbs, algorithm, TestX509.bits(signature))
-    val crl = java.security.cert.CertificateFactory.getInstance("X.509").generateCRL(der.inputStream()) as java.security.cert.X509CRL
-    fun row(id: String, cert: X509Certificate, from: Instant): PoaVerifierTrust.Signer {
+    return TestX509.seq(tbs, algorithm, TestX509.bits(signature))
+}
+
+private fun poaTestProjection(
+    issuer: MdocTestPki, statusPki: MdocTestPki, statusIssuer: String, now: Instant,
+    documentSigningStart: Instant = now.minusSeconds(600),
+): String {
+    fun row(id: String, cert: X509Certificate, from: Instant): String {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        return PoaVerifierTrust.Signer(id, PoaVerifierTrust.keyVersion(id, cert.publicKey.encoded),
-            digest(cert.encoded), digest(cert.publicKey.encoded), "CURRENT", from, now.plusSeconds(600))
+        val kid = PoaVerifierTrust.keyVersion(id, cert.publicKey.encoded)
+        return """{"logical_key_id":"$id","key_version_id":"$kid","certificate_der_sha256":"${digest(cert.encoded)}","spki_sha256":"${digest(cert.publicKey.encoded)}","state":"CURRENT","signing_not_before":"$from","signing_not_after":"${now.plusSeconds(600)}"}"""
     }
-    return PoaVerifierTrust(poaTestRun, statusIssuer, listOf(statusPki.iaca),
-        listOf(row(PoaVerifierTrust.STATUS_SIGNER, statusPki.ds, now.minusSeconds(600)),
-            row(PoaVerifierTrust.DOCUMENT_SIGNER, issuer.ds, documentSigningStart)), crl)
+    val statusRoot = Base64.getEncoder().encodeToString(statusPki.iaca.encoded)
+    val status = row(PoaVerifierTrust.STATUS_SIGNER, statusPki.ds, now.minusSeconds(600))
+    val doc = row(PoaVerifierTrust.DOCUMENT_SIGNER, issuer.ds, documentSigningStart)
+    return """{"profile_id":"${PoaVerifierTrust.PROFILE}","run_id":"$poaTestRun","status_issuer":"$statusIssuer","status_roots":["$statusRoot"],"key_history":[$status,$doc]}"""
 }
