@@ -52,21 +52,28 @@ public enum LiveResponseJSON {
             try expect(0x7B) // {
             whitespace()
             if consume(0x7D) { return }
-            var keys: Set<Data> = []
+            var rawKeys: Set<Data> = []
+            var stringKeys: Set<String> = []
             repeat {
                 whitespace()
                 let start = position
                 let escaped = try string()
                 let raw = bytes[start..<position]
-                let key: Data
+                let keyData: Data
+                let keyString: String
                 if escaped {
                     guard let decoded = try? JSONDecoder().decode(String.self, from: Data(raw))
                     else { throw LiveWalletError.unexpectedResponse }
-                    key = Data(decoded.utf8)
+                    keyString = decoded
+                    keyData = Data(decoded.utf8)
                 } else {
-                    key = Data(raw.dropFirst().dropLast())
+                    keyData = Data(raw.dropFirst().dropLast())
+                    guard let decoded = String(data: keyData, encoding: .utf8)
+                    else { throw LiveWalletError.unexpectedResponse }
+                    keyString = decoded
                 }
-                guard keys.insert(key).inserted else { throw LiveWalletError.unexpectedResponse }
+                guard rawKeys.insert(keyData).inserted, stringKeys.insert(keyString).inserted
+                else { throw LiveWalletError.unexpectedResponse }
                 whitespace()
                 try expect(0x3A) // :
                 try value(depth: depth + 1)

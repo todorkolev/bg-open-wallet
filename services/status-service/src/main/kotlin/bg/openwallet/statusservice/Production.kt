@@ -113,9 +113,13 @@ object ProductionStatusRuntime {
         }
         val authority = PinnedTrustProjectionAuthority(csv(value("BGOW_STATUS_TRUSTED_KEY_VERSIONS")).toSet())
         val objectStore = InMemoryPublishedObjectStore()
+        val issuer = value("BGOW_STATUS_ISSUER")
         val heartbeat = ProductionPairSnapshotHeartbeat(
-            profileId, runId, value("BGOW_STATUS_ISSUER"), pidSigner, authority, objectStore, pidLists,
+            profileId, runId, issuer, pidSigner, authority, objectStore, pidLists,
             csv(value("BGOW_STATUS_PID_MDOC_LIST_URIS")), csv(value("BGOW_STATUS_PID_SD_JWT_LIST_URIS")),
+            database = database,
+            poaSigner = poaSigner,
+            plannedTeardown = plannedTeardown,
         )
         val upstream = VerifiedHttpStatusListReader(
             parseUpstreamSigners(value("BGOW_STATUS_UPSTREAM_SIGNERS")),
@@ -124,7 +128,7 @@ object ProductionStatusRuntime {
         )
         return StatusRuntimeInputs(
             profileId, runId, runStart, plannedTeardown, listOf(pidSigner), authority,
-            R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock, poaSigner,
+            R2dbcSnapshotPersistence(profileId, runId, database, transactions), objectStore, heartbeat, upstream, clock, poaSigner, issuer,
         )
     }
 
@@ -270,22 +274,34 @@ class ProductionPairSnapshotHeartbeat(
     private val pidLists: PidStatusListReader,
     private val mdocUris: List<String>,
     private val sdJwtUris: List<String>,
+    private val database: DatabaseClient? = null,
+    private val poaSigner: ProjectionSigner? = null,
+    private val plannedTeardown: Instant? = null,
 ) : PairSnapshotHeartbeatPublisher {
     init {
         require(mdocUris.isNotEmpty() && sdJwtUris.isNotEmpty() && (mdocUris + sdJwtUris).distinct().size == mdocUris.size + sdJwtUris.size)
         require(mdocUris.all(PidStatusLists::isPidListUri) && sdJwtUris.all(PidStatusLists::isPidListUri))
     }
 
-    private class Bound(val chain: PairSnapshotChain, val list: StatusListPublisher, val snapshot: PairSnapshotPublisher)
+    private class Bound(
+        val chain: PairSnapshotChain,
+        val list: StatusListPublisher,
+        val snapshot: PairSnapshotPublisher,
+        val poaLists: PoaStatusListService?,
+    )
     @Volatile private var bound: Bound? = null
 
     @Synchronized
     fun bind(chain: PairSnapshotChain, seal: PrivateOperationSeal) {
         check(bound == null) { "production heartbeat is already bound" }
+        val poaLists = if (poaSigner != null && database != null) {
+            PoaStatusListService(profileId, runId, issuer, plannedTeardown, poaSigner, authority, objectStore, database, seal)
+        } else null
         bound = Bound(
             chain,
             StatusListPublisher(profileId, runId, issuer, listOf(pidSigner), authority, seal),
             PairSnapshotPublisher(profileId, runId, pidSigner, authority, objectStore, chain, seal),
+            poaLists,
         )
     }
 
@@ -308,5 +324,6 @@ class ProductionPairSnapshotHeartbeat(
         RepublishingPairSnapshotHeartbeat(
             target.list, target.snapshot, objectStore, target.chain, sources(mdocUris), sources(sdJwtUris),
         ).publish(at)
+        target.poaLists?.publishAll(at)
     }
 }

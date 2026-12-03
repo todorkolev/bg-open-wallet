@@ -211,6 +211,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     private let credentialKeys: (any LiveCredentialKeys)?
     private let pidBatchPool: PidBatchPool?
     private let issuerTrustRoots: [Data]
+    private let eaaIssuerTrustRoots: [Data]
     private var issuanceBusy = false
 
     public static let defaultPIDBatch = 10
@@ -312,6 +313,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 credentialKeys: (any LiveCredentialKeys)? = nil,
                 pidBatchPool: PidBatchPool? = nil,
                 issuerTrustRoots: [Data] = [],
+                eaaIssuerTrustRoots: [Data]? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -327,7 +329,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.credentialAuthorizer = credentialAuthorizer
         self.credentialKeys = credentialKeys
         self.pidBatchPool = pidBatchPool
-        self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
+        let normalizedPIDRoots = issuerTrustRoots.filter { !$0.isEmpty }
+        self.issuerTrustRoots = normalizedPIDRoots
+        self.eaaIssuerTrustRoots = (eaaIssuerTrustRoots ?? normalizedPIDRoots).filter { !$0.isEmpty }
         self.clock = clock
     }
 
@@ -724,7 +728,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         defer { offer.eraseWalletBytes() }
         var offerFields = try parseResponse(offer)
         guard let offeredIssuer = offerFields["credential_issuer"] as? String,
-              offeredIssuer == issuerOrigin || offeredIssuer == issuerOrigin + ":443" else {
+              Self.matchesDiscoveryIssuer(offeredIssuer, target: issuerOrigin) else {
             throw LiveWalletError.unexpectedResponse
         }
         if offeredIssuer != issuerOrigin {
@@ -1210,7 +1214,8 @@ extension LiveWalletHTTPGateway {
         let runID = try await credentialRunID(authorizer)
         let metadata = try parseResponse(await request(.pid, path: "/.well-known/openid-credential-issuer"))
         let issuer = try CanonicalJSON.string(metadata, "credential_issuer")
-        _ = try sameOriginEndpoint(issuer, service: .pid)
+        guard Self.matchesDiscoveryIssuer(issuer, target: "https://" + LiveWalletService.pid.authority(in: domains))
+        else { throw LiveWalletError.unexpectedResponse }
         let advertisedSize: Int
         if let advertised = metadata["batch_credential_issuance"] {
             guard let batch = advertised as? [String: Any],
@@ -1256,7 +1261,7 @@ extension LiveWalletHTTPGateway {
     private func issueExtended(_ kind: CredentialKind) async throws -> WalletDocument {
         guard let authorizer = credentialAuthorizer else { throw LiveWalletError.authorizationRequired }
         guard let keys = credentialKeys else { throw WalletIssue.liveUnavailable }
-        guard !issuerTrustRoots.isEmpty else { throw LiveWalletError.trustRequired }
+        guard !eaaIssuerTrustRoots.isEmpty else { throw LiveWalletError.trustRequired }
         guard !issuanceBusy else { throw WalletIssue.invalidTransition }
         issuanceBusy = true
         defer { issuanceBusy = false }
@@ -1267,15 +1272,16 @@ extension LiveWalletHTTPGateway {
         let runID = try await credentialRunID(authorizer)
         let metadata = try parseResponse(
             await request(.attestation, path: "/openid4vci/\(runID)/extended-credential-configurations"))
-        guard let issuer = metadata["credential_issuer"] as? String else { throw LiveWalletError.unexpectedResponse }
-        let issuerURL = try sameOriginEndpoint(issuer, service: .attestation)
-        guard URLComponents(url: issuerURL, resolvingAgainstBaseURL: false)?.percentEncodedPath.isEmpty == true,
+        let expectedAttestIssuer = "https://" + LiveWalletService.attestation.authority(in: domains)
+        guard let issuer = metadata["credential_issuer"] as? String,
+              Self.matchesDiscoveryIssuer(issuer, target: expectedAttestIssuer),
               (metadata["credential_configurations_supported"] as? [String: Any])?[configurationID] != nil
         else { throw LiveWalletError.unexpectedResponse }
         let endpointURL = try sameOriginEndpoint(
-            metadata[kind == .mdl ? "mdl_credential_endpoint" : "ehic_credential_endpoint"], service: .attestation)
-        guard let endpoint = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)?.percentEncodedPath,
-              !endpoint.isEmpty
+            metadata[kind == .mdl ? "mdl_credential_endpoint" : "ehic_credential_endpoint"],
+            service: .attestation, allowQuery: true)
+        guard let endpointComponents = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false),
+              !endpointComponents.percentEncodedPath.isEmpty
         else { throw LiveWalletError.unexpectedResponse }
         // The extended profile may advertise a different nonce endpoint from the issuer's default profile.
         let nonceMetadata: [String: Any]
@@ -1284,8 +1290,8 @@ extension LiveWalletHTTPGateway {
         } else {
             nonceMetadata = try parseResponse(await request(.attestation, path: "/.well-known/openid-credential-issuer"))
         }
-        guard try URLComponents(url: sameOriginEndpoint(nonceMetadata["credential_issuer"], service: .attestation),
-                                resolvingAgainstBaseURL: false)?.percentEncodedPath.isEmpty == true
+        guard let nonceIssuer = nonceMetadata["credential_issuer"] as? String,
+              Self.matchesDiscoveryIssuer(nonceIssuer, target: expectedAttestIssuer)
         else { throw LiveWalletError.unexpectedResponse }
         let nonce = try await credentialNonce(nonceMetadata["nonce_endpoint"], service: .attestation)
 
@@ -1298,22 +1304,22 @@ extension LiveWalletHTTPGateway {
         let proof = try LiveCredentialWire.proof(keys: keys, alias: alias, publicKey: publicKey,
                                                  keyAttestation: keyAttestation, audience: issuer, nonce: nonce,
                                                  issuedAt: now)
-        var headers = try await credentialHeaders(authorizer, configurationID: configurationID,
-                                                  service: .attestation, path: endpoint)
+        var headers = try await credentialHeaders(authorizer, configurationID: configurationID, url: endpointURL)
         headers.merge(try await clientAttestationHeaders(
             authorizer, configurationID: configurationID, audience: issuer)) { $1 }
         let response = try await exchange(
-            .attestation, path: endpoint,
+            .attestation, url: endpointURL,
             body: CanonicalJSON.encode(["credential_configuration_id": configurationID,
                                         "proofs": ["jwt": [proof]]] as [String: Any]),
+            requestType: "application/json",
             limit: Self.maxBatchResponseBytes, headers: headers, credentialIssuance: true)
         let body = try parseResponse(response.body)
         let id = kind.rawValue + "-" + alias
         let credential = kind == .mdl
             ? try LiveCredentialWire.mdl(body, id: id, issuer: issuer, keyAlias: alias, deviceKey: publicKey,
-                                         roots: issuerTrustRoots, now: now)
+                                         roots: eaaIssuerTrustRoots, now: now)
             : try LiveCredentialWire.ehic(body, id: id, issuer: issuer, keyAlias: alias, deviceKey: publicKey,
-                                          roots: issuerTrustRoots, now: now)
+                                          roots: eaaIssuerTrustRoots, now: now)
         try LiveCredentialVault(storage: storage).append(credential)
         stored = true
         return credential.document
@@ -1324,12 +1330,17 @@ extension LiveWalletHTTPGateway {
     func storedDocuments() -> [WalletDocument] {
         let contents = (try? LiveCredentialVault(storage: storage).load()) ?? LiveCredentialVault.Contents()
         var documents = contents.credentials.map(\.document)
-        if let pool = pidBatchPool, pool.remainingCount > 0, let expires = pool.latestValidUntil {
-            let remaining = pool.remainingCount
-            documents.insert(WalletDocument(
-                id: "pid-batch", kind: .pid, issuer: contents.pidIssuer ?? "https://" + LiveWalletService.pid.authority(in: domains),
-                issuedAt: min(contents.pidIssuedAt ?? expires, expires), expires: expires, formats: ["mso_mdoc"],
-                receipt: nil, count: remaining, remainingCount: remaining), at: 0)
+        let now = clock()
+        if let pool = pidBatchPool {
+            let remaining = pool.availableCount(at: now)
+            if remaining > 0, let expires = pool.latestValidUntil {
+                let fallbackIssuedAt = min(now, expires.addingTimeInterval(-1))
+                let issuedAt = contents.pidIssuedAt.map { $0 < expires ? $0 : fallbackIssuedAt } ?? fallbackIssuedAt
+                documents.insert(WalletDocument(
+                    id: "pid-batch", kind: .pid, issuer: contents.pidIssuer ?? "https://" + LiveWalletService.pid.authority(in: domains),
+                    issuedAt: issuedAt, expires: expires, formats: ["mso_mdoc"],
+                    receipt: nil, count: remaining, remainingCount: remaining), at: 0)
+            }
         }
         return documents
     }
@@ -1342,9 +1353,14 @@ extension LiveWalletHTTPGateway {
 
     private func credentialHeaders(_ authorizer: any LiveCredentialAuthorizer, configurationID: String,
                                    service: LiveWalletService, path: String) async throws -> [String: String] {
-        let destination = try serviceURL(service, path: path).absoluteString
-        let granted = try await authorizer.headers(configurationID: configurationID, destination: destination)
-        return try Self.membershipHeaders(accessToken: granted.accessToken, dpop: granted.dpop, expectedHtu: destination)
+        try await credentialHeaders(authorizer, configurationID: configurationID, url: try serviceURL(service, path: path))
+    }
+
+    private func credentialHeaders(_ authorizer: any LiveCredentialAuthorizer, configurationID: String,
+                                   url: URL) async throws -> [String: String] {
+        let htu = try Self.dpopHTU(for: url)
+        let granted = try await authorizer.headers(configurationID: configurationID, destination: htu)
+        return try Self.membershipHeaders(accessToken: granted.accessToken, dpop: granted.dpop, expectedHtu: htu)
     }
 
     private func clientAttestationHeaders(_ authorizer: any LiveCredentialAuthorizer, configurationID: String,
@@ -1394,7 +1410,7 @@ extension LiveWalletHTTPGateway {
     }
 
     private func credentialNonce(_ value: Any?, service: LiveWalletService) async throws -> String {
-        let endpoint = try sameOriginEndpoint(value, service: service)
+        let endpoint = try sameOriginEndpoint(value, service: service, allowQuery: true)
         guard let path = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)?.percentEncodedPath, !path.isEmpty
         else { throw LiveWalletError.unexpectedResponse }
         let response = try await exchange(service, url: endpoint, body: Data(), requestType: nil)
@@ -1407,27 +1423,68 @@ extension LiveWalletHTTPGateway {
         return nonce
     }
 
-    private func serviceURL(_ service: LiveWalletService, path: String) throws -> URL {
+    private func serviceURL(_ service: LiveWalletService, path: String, allowQuery: Bool = false) throws -> URL {
         let authority = service.authority(in: domains)
         guard path.isEmpty || path.hasPrefix("/"),
               let components = URLComponents(string: "https://\(authority)\(path)"),
               components.scheme == "https",
               components.host?.lowercased() == authority.lowercased(),
               components.port == nil, components.user == nil, components.password == nil,
-              components.query == nil, components.fragment == nil,
-              components.percentEncodedPath == path,
-              let url = components.url
+              (allowQuery || components.percentEncodedQuery == nil), components.fragment == nil,
+              !hasDotPathSegment(components)
         else { throw LiveWalletError.unexpectedResponse }
+        let reconstructed = components.percentEncodedPath + (components.percentEncodedQuery.map { "?\($0)" } ?? "")
+        guard reconstructed == path, let url = components.url else { throw LiveWalletError.unexpectedResponse }
         return url
     }
 
+    /// OpenID4VCI §12.2.4: metadata `credential_issuer` must match the discovery target issuer's
+    /// normalized scheme, host, effective port, and exact path (normalizing only HTTPS `:443` and host case).
+    internal static func matchesDiscoveryIssuer(_ advertised: String, target: String) -> Bool {
+        guard (1...2_048).contains(advertised.utf8.count),
+              (1...2_048).contains(target.utf8.count),
+              let advertisedComponents = URLComponents(string: advertised),
+              let targetComponents = URLComponents(string: target),
+              advertisedComponents.scheme?.lowercased() == "https",
+              targetComponents.scheme?.lowercased() == "https",
+              let advertisedHost = advertisedComponents.host?.lowercased(), !advertisedHost.isEmpty,
+              let targetHost = targetComponents.host?.lowercased(), !targetHost.isEmpty,
+              advertisedHost == targetHost,
+              (advertisedComponents.port ?? 443) == (targetComponents.port ?? 443),
+              advertisedComponents.user == nil, advertisedComponents.password == nil,
+              advertisedComponents.percentEncodedQuery == nil, advertisedComponents.percentEncodedFragment == nil,
+              targetComponents.user == nil, targetComponents.password == nil,
+              targetComponents.percentEncodedQuery == nil, targetComponents.percentEncodedFragment == nil,
+              !hasDotPathSegment(advertisedComponents), !hasDotPathSegment(targetComponents),
+              advertisedComponents.percentEncodedPath == targetComponents.percentEncodedPath
+        else { return false }
+        return true
+    }
+
+    /// RFC 9449 §4.2: DPoP `htu` omits query and fragment parts while keeping the canonical HTTPS origin and path.
+    internal static func dpopHTU(for url: URL) throws -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.fragment == nil
+        else { throw LiveWalletError.unexpectedResponse }
+        components.scheme = "https"
+        components.host = host.lowercased()
+        if components.port == 443 { components.port = nil }
+        components.percentEncodedQuery = nil
+        components.percentEncodedFragment = nil
+        guard let htu = components.string else { throw LiveWalletError.unexpectedResponse }
+        return htu
+    }
+
     /// An issuer-advertised endpoint must be on the admitted HTTPS origin.
-    private func sameOriginEndpoint(_ value: Any?, service: LiveWalletService) throws -> URL {
+    private func sameOriginEndpoint(_ value: Any?, service: LiveWalletService, allowQuery: Bool = false) throws -> URL {
         guard let text = value as? String, (1...2_048).contains(text.utf8.count),
               let components = URLComponents(string: text), components.scheme?.lowercased() == "https",
               components.host?.lowercased() == service.authority(in: domains).lowercased(),
               (components.port ?? 443) == 443, components.user == nil,
-              components.password == nil, components.query == nil, components.fragment == nil,
+              components.password == nil, (allowQuery || components.percentEncodedQuery == nil), components.fragment == nil,
               !hasDotPathSegment(components)
         else { throw LiveWalletError.unexpectedResponse }
         var canonical = components
@@ -1464,8 +1521,9 @@ extension LiveWalletHTTPGateway: LiveCredentialAuthorizationChannel {
     public func authorizationServerGet(path: String) async throws -> Data { try await request(.pid, path: path) }
 
     public func authorizationServerPost(path: String, form: Data, headers: [String: String]) async throws -> Data {
-        try await exchange(.pid, path: path, body: form, requestType: "application/x-www-form-urlencoded",
-                           headers: headers, statuses: [200, 201]).body
+        let url = try serviceURL(.pid, path: path, allowQuery: true)
+        return try await exchange(.pid, url: url, body: form, requestType: "application/x-www-form-urlencoded",
+                                  headers: headers, statuses: [200, 201]).body
     }
 
     public func walletInstanceAttestation() async throws -> (key: LiveUnitPopKey, response: Data) {

@@ -295,6 +295,7 @@ enum HolderSdJwtVerifier {
             return der
         }
         guard let spki = try? MdocIssuerSignedVerifier.documentSignerSPKI(chain, roots: trusted, now: now, leafEKU: nil),
+              matchesIssuerSAN(leafDER: chain[0], expectedIssuer: expectedIssuer),
               let signer = try? WalletECDSA.publicKey(fromSPKI: spki),
               signature.count == 64,
               WalletECDSA.verifyRaw(signature, data: Data("\(jws[0]).\(jws[1])".utf8), publicKey: signer)
@@ -430,5 +431,82 @@ enum HolderSdJwtVerifier {
                                     seenDigests: &seenDigests, usedDigests: &usedDigests, claims: &claims)
         }
         return value
+    }
+
+    /// RFC 9901 §7.1 / SD-JWT VC §3.5: the verified leaf certificate must bind the signing key to
+    /// `expectedIssuer` via a SAN `uniformResourceIdentifier` (tag 6, HTTPS `:443` canonicalized)
+    /// or exact case-insensitive `dNSName` (tag 2, no wildcards).
+    private static func matchesIssuerSAN(leafDER: Data, expectedIssuer: String) -> Bool {
+        guard let expectedCanonical = canonicalIssuerURI(expectedIssuer),
+              let expectedComponents = URLComponents(string: expectedCanonical),
+              let expectedHost = expectedComponents.host?.lowercased(),
+              !expectedHost.isEmpty, !expectedHost.contains("*"),
+              let sanExtension = try? subjectAltNameExtensionValue(from: leafDER)
+        else { return false }
+        do {
+            var outer = DERReader(sanExtension)
+            var names = DERReader(try outer.read(tag: 0x30))
+            guard outer.isAtEnd, !names.isAtEnd else { return false }
+            while !names.isAtEnd {
+                guard let tag = names.nextTag else { return false }
+                let raw = try names.read(tag: tag)
+                if tag == 0x82 {
+                    guard !raw.isEmpty, raw.allSatisfy({ $0 >= 0x21 && $0 <= 0x7E }) else { continue }
+                    let dns = String(decoding: raw, as: UTF8.self)
+                    if !dns.contains("*"), dns.lowercased() == expectedHost { return true }
+                } else if tag == 0x86 {
+                    guard !raw.isEmpty, raw.allSatisfy({ $0 >= 0x21 && $0 <= 0x7E }) else { continue }
+                    let uri = String(decoding: raw, as: UTF8.self)
+                    if canonicalIssuerURI(uri) == expectedCanonical { return true }
+                }
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    private static func canonicalIssuerURI(_ raw: String) -> String? {
+        guard (1...2_048).contains(raw.utf8.count),
+              var components = URLComponents(string: raw),
+              components.scheme?.lowercased() == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.percentEncodedQuery == nil, components.percentEncodedFragment == nil
+        else { return nil }
+        components.scheme = "https"
+        components.host = host.lowercased()
+        if components.port == 443 { components.port = nil }
+        return components.string
+    }
+
+    private static func subjectAltNameExtensionValue(from der: Data) throws -> Data? {
+        var envelope = DERReader(der)
+        var certificate = DERReader(try envelope.read(tag: 0x30))
+        var tbs = DERReader(try certificate.read(tag: 0x30))
+        if tbs.nextTag == 0xA0 { _ = try tbs.read(tag: 0xA0) }
+        _ = try tbs.read(tag: 0x02) // serialNumber
+        for _ in 0..<5 { _ = try tbs.read(tag: 0x30) } // signature, issuer, validity, subject, spki
+        for optional in [UInt8(0x81), 0x82] where tbs.nextTag == optional {
+            _ = try tbs.read(tag: optional)
+        }
+        guard tbs.nextTag == 0xA3 else { return nil }
+        var wrapper = DERReader(try tbs.read(tag: 0xA3))
+        var extensions = DERReader(try wrapper.read(tag: 0x30))
+        guard wrapper.isAtEnd, tbs.isAtEnd else { return nil }
+        let sanOID = DerEncoding.oid("2.5.29.17")
+        var found: Data?
+        while !extensions.isAtEnd {
+            var item = DERReader(try extensions.read(tag: 0x30))
+            let oid = DerEncoding.value(tag: 0x06, try item.read(tag: 0x06))
+            if item.nextTag == 0x01 { _ = try item.read(tag: 0x01) }
+            let value = try item.read(tag: 0x04)
+            guard item.isAtEnd else { return nil }
+            if oid == sanOID {
+                guard found == nil else { return nil }
+                found = value
+            }
+        }
+        return found
     }
 }

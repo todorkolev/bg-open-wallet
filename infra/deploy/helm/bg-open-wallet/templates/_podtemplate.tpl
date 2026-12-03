@@ -246,6 +246,9 @@ spec:
         medium: Memory
         sizeLimit: 64Mi
     {{- if not $svc.statefulSet }}
+    {{- if and (eq (include "bg-open-wallet.environment" $g.environment) "production") (has $serviceName (list "witness-service" "transparency-service")) }}
+    {{- fail (printf "Service %s cannot mount an ephemeral emptyDir work volume in production; set statefulSet: true" $serviceName) }}
+    {{- end }}
     - name: work
       emptyDir:
         sizeLimit: 1Gi

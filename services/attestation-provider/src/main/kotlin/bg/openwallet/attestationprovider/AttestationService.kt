@@ -179,7 +179,14 @@ internal class AttestationService(
 
         val proposedValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
-        val intent = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil))
+        val intent = when (val begun = store.beginAllocation(
+            AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil,
+                dpopJkt = dpopJkt, grantExpiresAt = grant.expiresAt),
+            now,
+        )) {
+            is BeginAllocationResult.ExistingBatch -> return recover(begun.record, requestDigest, dpopJkt, accessToken, clock.instant())
+            is BeginAllocationResult.Proceed -> begun.intent
+        }
         val associationId = intent.associationId
         val generationId = checkNotNull(intent.generationId)
         val wiaStatus = statusLifecycle.resolveWiaStatus(runId, grant.wiaDigest)
@@ -192,7 +199,10 @@ internal class AttestationService(
                 recoveredExpiry > minOf(teardown, verified.kaStatus.expiresAt)) {
                 throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
             }
-            checkNotNull(store.beginAllocation(intent.copy(batchValidUntil = recoveredExpiry)).batchValidUntil)
+            when (val updated = store.beginAllocation(intent.copy(batchValidUntil = recoveredExpiry), now)) {
+                is BeginAllocationResult.ExistingBatch -> return recover(updated.record, requestDigest, dpopJkt, accessToken, clock.instant())
+                is BeginAllocationResult.Proceed -> checkNotNull(updated.intent.batchValidUntil)
+            }
         }
         val references = statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
         validateReferences(references, batchValidUntil)
@@ -213,15 +223,22 @@ internal class AttestationService(
             accessToken.expiresAt, accessToken.epochId,
             grant.wiaDigest, verified.kaDigest,
             verified.nonce, liveNonce.expiresAt, verified.proofExpiresAt, dpopJkt, association, generationId,
-            credentials.map { ExactBytes(it.bytes()) }, response, BatchPhase.PREPARED, retirementReceipt = preparedReceipt)
+            credentials.map { ExactBytes(it.bytes()) }, response, BatchPhase.PREPARED, retirementReceipt = preparedReceipt,
+            priorGenerationId = priorRecord?.generationId)
         store.prepare(prepared)
 
         val evidence = statusLifecycle.commitAssociation(workloadAssociation, prior, preparedReceipt)
         val associationDigest = associationDigest(association)
-        if (evidence.retirementAuthorizationReceipt != preparedReceipt) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        if (prior == null && evidence.retirementAuthorizationReceipt != "NONE") throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        if (prior != null && (evidence.retirementAuthorizationReceipt == "NONE" || evidence.retirementAuthorizationReceipt.isBlank())) {
+            throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        }
         verifyEvidence(evidence.commitDigest, evidence.committedAt, evidence.signature,
-            statusCommitDigest(associationDigest, preparedReceipt), statusEvidenceKey)
-        store.associate(grant.jti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt)
+            statusCommitDigest(associationDigest, evidence.retirementAuthorizationReceipt), statusEvidenceKey)
+        val committedResponse = if (evidence.retirementAuthorizationReceipt == preparedReceipt) response else {
+            BgowPad.encode(responseBody(credentials, evidence.retirementAuthorizationReceipt), CanonicalAttestationProfile.credentialResponseBytes, random)
+        }
+        store.associate(grant.jti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt, committedResponse)
         val commitNow = clock.instant()
         if (!commitNow.isBefore(teardown) || !commitNow.isBefore(accessToken.expiresAt) ||
             !commitNow.isBefore(grant.expiresAt) || !commitNow.isBefore(liveNonce.expiresAt) ||
@@ -230,7 +247,7 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
         store.commit(grant.jti, commitNow)
-        return IssuanceResult(ExactBytes(response.bytes()), false)
+        return IssuanceResult(ExactBytes(committedResponse.bytes()), false)
     }
 
     fun confirmCutover(generationId: Long, at: Instant = clock.instant()) {
@@ -674,17 +691,29 @@ internal class AttestationService(
         }
         var newlyCommitted = false
         if (record.phase == BatchPhase.PREPARED) {
-            val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.generationId < record.generationId && it.retiredAt == null }
-                .maxByOrNull(BatchRecord::generationId)?.let { RetirementCommand(runId, it.generationId, it.association.references) }
+            val prior = when {
+                record.retirementReceipt == "NONE" -> null
+                record.priorGenerationId != null -> store.findByGenerationId(record.priorGenerationId)
+                    ?.let { RetirementCommand(runId, it.generationId, it.association.references) }
+                    ?: throw ProtocolFailure(FailureReason.CONFLICT)
+                else -> store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.generationId < record.generationId && it.retiredAt == null }
+                    .maxByOrNull(BatchRecord::generationId)?.let { RetirementCommand(runId, it.generationId, it.association.references) }
+            }
             val workloadAssociation = if (prior == null) record.association else record.association.copy(
                 retirementBinding = RetirementAuthorizationBinding(dpopJkt, record.generationId),
             )
             val evidence = statusLifecycle.commitAssociation(workloadAssociation, prior, record.retirementReceipt)
             val digest = associationDigest(record.association)
-            if (evidence.retirementAuthorizationReceipt != record.retirementReceipt) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            if (prior == null && evidence.retirementAuthorizationReceipt != "NONE") throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            if (prior != null && (evidence.retirementAuthorizationReceipt == "NONE" || evidence.retirementAuthorizationReceipt.isBlank())) {
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
             verifyEvidence(evidence.commitDigest, evidence.committedAt, evidence.signature,
-                statusCommitDigest(digest, record.retirementReceipt), statusEvidenceKey)
-            store.associate(record.grantJti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt)
+                statusCommitDigest(digest, evidence.retirementAuthorizationReceipt), statusEvidenceKey)
+            val committedResponse = if (evidence.retirementAuthorizationReceipt == record.retirementReceipt) null else {
+                BgowPad.encode(responseBody(record.credentials, evidence.retirementAuthorizationReceipt), CanonicalAttestationProfile.credentialResponseBytes, random)
+            }
+            store.associate(record.grantJti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt, committedResponse)
         }
         val associated = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (associated.phase == BatchPhase.ASSOCIATED) {

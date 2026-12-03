@@ -612,21 +612,23 @@ private class AttestationH2Ingress(
         }
         val kind = ExtendedCredentialKind.fromStatusType(statusType)
         if (pathRunId != service.runId() || kind == null || !extended.allocator.isKnownList(statusType, listId)) return generic(404)
-        val token = try {
-            extended.publisher.publish(kind, listId)
+        val published = try {
+            extended.publisher.publishWithTtl(kind, listId)
         } catch (failure: ProtocolFailure) {
             return when (failure.reason) {
                 FailureReason.EXPIRED -> jsonError(410, "expired")
                 else -> jsonError(503, "signer_unavailable")
             }
         }
-        val bytes = token.toByteArray(StandardCharsets.US_ASCII)
+        val bytes = published.compact.toByteArray(StandardCharsets.US_ASCII)
+        val maxAge = minOf(60L, published.ttlSeconds)
+        val cacheControl = if (maxAge < 1L) "no-store" else "public, max-age=$maxAge"
         return AppWireResponse(
             200,
             listOf(
                 AppHeader("content-type", "application/statuslist+jwt"),
                 AppHeader("content-length", bytes.size.toString()),
-                AppHeader("cache-control", "public, max-age=60"),
+                AppHeader("cache-control", cacheControl),
             ),
             bytes,
             false,

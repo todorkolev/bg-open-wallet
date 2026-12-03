@@ -53,14 +53,26 @@ internal class WalletTrustStore(
     fun readerRoots(): List<X509Certificate> =
         current()?.rootsByServiceType?.get(LoteTrustListVerifier.WRPAC_ISSUANCE).orEmpty()
 
-    /** mdoc issuer (IACA) roots: CAs of granted PID/EAA issuance services. */
-    fun issuerRoots(): List<X509Certificate> = current()?.let { list ->
-        LoteTrustListVerifier.DEFAULT_SERVICE_TYPES.flatMap { list.rootsByServiceType[it].orEmpty() }.distinct()
+    /** PID issuer (IACA) roots: CAs of granted PID issuance services only. */
+    fun pidIssuerRoots(): List<X509Certificate> =
+        current()?.rootsByServiceType?.get(LoteTrustListVerifier.PID_ISSUANCE).orEmpty().distinct()
+
+    /** EAA (mDL / EHIC) issuer roots: CAs of granted EAA issuance services only. */
+    fun eaaIssuerRoots(): List<X509Certificate> = current()?.let { list ->
+        EAA_SERVICE_TYPES.flatMap { list.rootsByServiceType[it].orEmpty() }.distinct()
     }.orEmpty()
+
+    /** All mdoc/SD-JWT issuer roots (union of granted PID and EAA issuance services). */
+    fun issuerRoots(): List<X509Certificate> = (pidIssuerRoots() + eaaIssuerRoots()).distinct()
 
     private fun storedSequence(): Long? = vault.read()?.substringBefore('\n')?.trim()?.toLongOrNull()
 
     companion object {
+        private val EAA_SERVICE_TYPES = setOf(
+            LoteTrustListVerifier.EAA_Q,
+            LoteTrustListVerifier.EAA_PUB,
+            LoteTrustListVerifier.EAA_NON_Q,
+        )
         private const val OPERATOR_ANCHORS = "wallet-lote-operator-anchors.base64"
         private const val BUNDLED_LIST = "wallet-trust-list.jws"
         private val AAD = "bg.openwallet.wallet.trust.lote.v1".toByteArray(Charsets.US_ASCII)

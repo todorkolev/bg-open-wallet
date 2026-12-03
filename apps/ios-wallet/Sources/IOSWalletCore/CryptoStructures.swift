@@ -545,13 +545,19 @@ public struct SyntheticLeafOptions: Sendable {
     public var serialOctets: Int
     /// Adds the ISO/IEC 18013-5 mdoc Document Signer EKU (`1.0.18013.5.1.2`) to a signing leaf.
     public var documentSignerEKU: Bool = false
+    /// Optional Subject Alternative Name `dNSName` entries (tag 2) added to a signing leaf.
+    public var sanDNSNames: [String] = []
+    /// Optional Subject Alternative Name `uniformResourceIdentifier` entries (tag 6) added to a signing leaf.
+    public var sanURIs: [String] = []
 
     public init(
         purpose: SyntheticLeafPurpose, validityDays: Int = 30, identityFreeSubject: Bool = true,
         digitalSignatureOnly: Bool = true, includeQCStatements: Bool = false, serialOctets: Int = 16,
-        documentSignerEKU: Bool = false
+        documentSignerEKU: Bool = false, sanDNSNames: [String] = [], sanURIs: [String] = []
     ) {
         self.documentSignerEKU = documentSignerEKU
+        self.sanDNSNames = sanDNSNames
+        self.sanURIs = sanURIs
         self.purpose = purpose
         self.validityDays = validityDays
         self.identityFreeSubject = identityFreeSubject
@@ -613,7 +619,8 @@ public enum X509SyntheticIssuer {
             digitalSignatureOnly: options.digitalSignatureOnly,
             readerAuthEKU: options.purpose == .readerAuth,
             includeQCStatements: options.includeQCStatements, isCA: false,
-            documentSignerEKU: options.purpose == .documentSigning && options.documentSignerEKU
+            documentSignerEKU: options.purpose == .documentSigning && options.documentSignerEKU,
+            sanDNSNames: options.sanDNSNames, sanURIs: options.sanURIs
         )
         return SyntheticCertificateChain(leaf: leaf, root: root)
     }
@@ -633,7 +640,8 @@ public enum X509SyntheticIssuer {
         publicKey: WalletECPublicKey, signingKey: WalletECDSAKey,
         issuerName: String, subjectName: String, serial: Data,
         notBefore: Date, notAfter: Date, digitalSignatureOnly: Bool,
-        readerAuthEKU: Bool, includeQCStatements: Bool, isCA: Bool, documentSignerEKU: Bool = false
+        readerAuthEKU: Bool, includeQCStatements: Bool, isCA: Bool, documentSignerEKU: Bool = false,
+        sanDNSNames: [String] = [], sanURIs: [String] = []
     ) throws -> SyntheticCertificate {
         let algorithm = DerEncoding.sequence(DerEncoding.oid(ecdsaSHA256OID))
         var extensions = [Data]()
@@ -659,6 +667,14 @@ public enum X509SyntheticIssuer {
         }
         if includeQCStatements {
             extensions.append(extensionValue(oid: qcStatementsOID, critical: false, inner: DerEncoding.sequence()))
+        }
+        if !sanDNSNames.isEmpty || !sanURIs.isEmpty {
+            let generalNames = sanDNSNames.map { DerEncoding.value(tag: 0x82, Data($0.utf8)) }
+                + sanURIs.map { DerEncoding.value(tag: 0x86, Data($0.utf8)) }
+            extensions.append(extensionValue(
+                oid: "2.5.29.17", critical: false,
+                inner: DerEncoding.value(tag: 0x30, DerEncoding.join(generalNames))
+            ))
         }
         let tbs = DerEncoding.sequence(
             DerEncoding.context(0, DerEncoding.integer(2)),

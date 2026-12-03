@@ -40,6 +40,7 @@ data class StatusRuntimeInputs(
     val upstreamStatusReader: UpstreamStatusReader,
     val clock: Clock,
     val poaLifecycleSigner: ProjectionSigner? = null,
+    val issuer: String = "https://status.bg-open-wallet.test",
 )
 
 @SpringBootApplication(proxyBeanMethods = false)
@@ -95,6 +96,15 @@ class StatusServiceConfiguration {
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+
+    @Bean
+    fun poaPublicRoutes(
+        inputs: StatusRuntimeInputs,
+        repository: R2dbcStatusRepository,
+        database: DatabaseClient,
+        transactions: TransactionalOperator,
+        seal: PrivateOperationSeal,
+    ): RouterFunction<ServerResponse> = poaPublicRouter(PoaPublicHttp(inputs, repository, database, transactions, seal))
 
     @Bean
     fun poaLifecycleRoutes(

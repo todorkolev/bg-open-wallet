@@ -78,8 +78,14 @@ internal fun URI.hasSameOrigin(other: URI): Boolean =
         effectivePort() == other.effectivePort()
 
 internal fun URI.hasSameIssuer(other: URI): Boolean =
-    hasSameOrigin(other) && rawUserInfo == null && rawQuery == null && rawFragment == null &&
-        rawPath.trimEnd('/') == other.rawPath.trimEnd('/')
+    hasSameOrigin(other) &&
+        rawUserInfo == null && rawQuery == null && rawFragment == null &&
+        other.rawUserInfo == null && other.rawQuery == null && other.rawFragment == null &&
+        rawPath.orEmpty() == other.rawPath.orEmpty()
+
+/** RFC 9449 §4.2: HTTP URI without query and fragment parts, with default HTTPS port omitted. */
+internal fun URI.dpopHtu(): String =
+    withoutDefaultHttpsPort().toASCIIString().substringBefore('#').substringBefore('?')
 
 internal fun URI.withoutDefaultHttpsPort(): URI {
     if (!scheme.equals("https", ignoreCase = true) || host == null) return this
@@ -95,11 +101,20 @@ internal fun URI.withoutDefaultHttpsPort(): URI {
 /**
  * Builds an RFC 8414 §3.1 / OpenID4VCI §12.2.2 `.well-known` discovery URI by inserting
  * `/.well-known/[suffix]` immediately after the origin and before any non-empty issuer path.
+ *
+ * Per RFC 8414 §3.1, `oauth-authorization-server` strips trailing slashes from the path;
+ * per OpenID4VCI §12.2.2, `openid-credential-issuer` retains a significant trailing slash on
+ * non-root paths while dropping a bare root `"/"`.
  */
 internal fun URI.wellKnownDiscoveryUri(suffix: String): URI {
     val cleanSuffix = suffix.trim('/')
     require(cleanSuffix.isNotEmpty() && scheme != null && host != null) { "Invalid well-known discovery base URI" }
-    val normalizedPath = rawPath.orEmpty().trimEnd('/')
+    val raw = rawPath.orEmpty()
+    val normalizedPath = when {
+        raw.isEmpty() || raw == "/" -> ""
+        cleanSuffix == "oauth-authorization-server" -> raw.trimEnd('/')
+        else -> raw
+    }
     val discoveryPath = if (normalizedPath.isEmpty()) {
         "/.well-known/$cleanSuffix"
     } else {

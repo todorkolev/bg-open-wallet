@@ -309,11 +309,15 @@ internal class LiveWalletHttpGateway(
         val profile = profiles?.get(policy.string("profile_id")) as? Map<*, *>
         requireRefusal(profile != null && profile["vct"] == policy.string("vct"))
         fun route(value: String): URI {
-            val destination = admittedUri(value)
+            val destination = admittedUri(value, allowQuery = true)
             requireRefusal(destination.hasSameOrigin(issuer) &&
                 destination.path.startsWith(issuer.path.trimEnd('/') + "/"))
             return if (base.hasSameIssuer(issuer)) destination
-            else URI(base.scheme, null, base.host, base.port, base.path + destination.path.removePrefix(issuer.path), null, null)
+            else {
+                val querySuffix = destination.rawQuery?.let { "?$it" }.orEmpty()
+                val portSuffix = if (base.port == -1) "" else ":${base.port}"
+                URI("${base.scheme}://${base.host}$portSuffix${base.rawPath}${destination.rawPath.removePrefix(issuer.rawPath)}$querySuffix")
+            }
         }
         val offer = metadata["credential_offer_endpoint"] as? String ?: "${issuer.toASCIIString().trimEnd('/')}/credential-offer"
         return MembershipRoutes(issuer, route(offer), route(metadata.string("nonce_endpoint")),
@@ -336,10 +340,10 @@ internal class LiveWalletHttpGateway(
         return base
     }
 
-    private fun admittedUri(value: String): URI {
+    private fun admittedUri(value: String, allowQuery: Boolean = false): URI {
         val uri = parseUri(value)?.withoutDefaultHttpsPort() ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         requireRefusal(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
-            uri.rawQuery == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65_535) &&
+            (allowQuery || uri.rawQuery == null) && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65_535) &&
             (uri.rawPath.isEmpty() || uri.rawPath.matches(Regex("(/[a-zA-Z0-9_-]+){1,8}"))))
         return uri
     }
@@ -687,7 +691,7 @@ internal class LiveWalletHttpGateway(
         } catch (_: IllegalArgumentException) {
             throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
-        requireRefusal(claims["htu"] == destination.withoutDefaultHttpsPort().toASCIIString() && claims["htm"] == "POST")
+        requireRefusal(claims["htu"] == destination.dpopHtu() && claims["htm"] == "POST")
         return mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpop)
     }
 
@@ -1077,12 +1081,13 @@ internal class LiveWalletHttpGateway(
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         authorizer.requireAuthorized(LiveCredentialWire.PID_MDOC_CONFIGURATION)
-        if (vault.issuerRoots().isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+        if (vault.pidIssuerRoots().isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val metadata = pidMetadata()
         val issuer = metadata.string("credential_issuer")
         val base = pidRoute("")
         requireRefusal(base.scheme == "https")
-        admittedSameOrigin(base, issuer)
+        val advertisedIssuer = admittedSameOrigin(base, issuer, allowQuery = false)
+        requireRefusal(advertisedIssuer.hasSameIssuer(base))
         val batchSize = if ("batch_credential_issuance" in metadata) {
             ((metadata["batch_credential_issuance"] as? Map<*, *>)?.get("batch_size") as? Long)
                 ?.takeIf { it > 0 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
@@ -1090,7 +1095,7 @@ internal class LiveWalletHttpGateway(
             MAX_PID_BATCH.toLong()
         }
         if ("mobile_nonce_endpoint" !in metadata) throw LiveRefusal(LiveIssue.MISSING_MOBILE_NONCE_ENDPOINT)
-        val nonce = credentialNonce(admittedSameOrigin(base, metadata.string("mobile_nonce_endpoint")))
+        val nonce = credentialNonce(admittedSameOrigin(base, metadata.string("mobile_nonce_endpoint"), allowQuery = true))
         val destination = pidRoute("/openid4vci/${runId.opaqueId()}/pid-batch-credential")
         val aliases = List(minOf(count.toLong(), batchSize, MAX_PID_BATCH.toLong()).toInt()) {
             AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "pid.attested." + reference()
@@ -1128,7 +1133,7 @@ internal class LiveWalletHttpGateway(
         val vault = credentialVault ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val configurationId = if (kind == CredentialKind.MDL) LiveCredentialWire.MDL_CONFIGURATION else LiveCredentialWire.EHIC_CONFIGURATION
         authorizer.requireAuthorized(configurationId)
-        val roots = vault.issuerRoots()
+        val roots = vault.eaaIssuerRoots()
         if (roots.isEmpty()) throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         val issuer = authorizer.extendedIssuer().withoutDefaultHttpsPort()
         requireRefusal(issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null && issuer.host != null)
@@ -1137,17 +1142,17 @@ internal class LiveWalletHttpGateway(
             exchangeAt(sameOrigin(issuer, "/openid4vci/${runId.opaqueId()}/extended-credential-configurations"), "GET", null).body,
         )
         val issuerId = metadata.string("credential_issuer")
-        val advertisedIssuer = admittedSameOrigin(issuer, issuerId)
+        val advertisedIssuer = admittedSameOrigin(issuer, issuerId, allowQuery = false)
         requireRefusal(advertisedIssuer.hasSameIssuer(issuer))
         requireRefusal((metadata["credential_configurations_supported"] as? Map<*, *>)?.containsKey(configurationId) == true)
-        val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"))
+        val endpoint = admittedSameOrigin(issuer, metadata.string(if (kind == CredentialKind.MDL) "mdl_credential_endpoint" else "ehic_credential_endpoint"), allowQuery = true)
         // The extended profile may advertise a different nonce endpoint from the issuer's default profile.
         val nonceMetadata = if ("nonce_endpoint" in metadata) metadata else parseResponseObject(
             exchangeAt(issuer.wellKnownDiscoveryUri("openid-credential-issuer"), "GET", null).body,
         )
-        val nonceIssuer = admittedSameOrigin(issuer, nonceMetadata.string("credential_issuer"))
+        val nonceIssuer = admittedSameOrigin(issuer, nonceMetadata.string("credential_issuer"), allowQuery = false)
         requireRefusal(nonceIssuer.hasSameIssuer(advertisedIssuer))
-        val nonceEndpoint = admittedSameOrigin(issuer, nonceMetadata.string("nonce_endpoint"))
+        val nonceEndpoint = admittedSameOrigin(issuer, nonceMetadata.string("nonce_endpoint"), allowQuery = true)
         val nonce = credentialNonce(nonceEndpoint)
         val alias = AndroidKeystoreCredentialKeys.ALIAS_PREFIX + kind.name.lowercase(java.util.Locale.ROOT) + ".attested." + reference()
         var stored = false
@@ -1332,14 +1337,14 @@ internal class LiveWalletHttpGateway(
     private fun sameOrigin(issuer: URI, path: String): URI =
         URI(issuer.scheme, null, issuer.host, issuer.port, issuer.rawPath.trimEnd('/') + path, null, null)
 
-    private fun admittedSameOrigin(issuer: URI, value: String): URI {
+    private fun admittedSameOrigin(issuer: URI, value: String, allowQuery: Boolean = false): URI {
         val uri = try {
             URI(value)
         } catch (_: java.net.URISyntaxException) {
             throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
         }
         requireRefusal(uri.hasSameOrigin(issuer))
-        requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
+        requireRefusal(uri.rawUserInfo == null && (allowQuery || uri.rawQuery == null) && uri.rawFragment == null)
         return uri.withoutDefaultHttpsPort()
     }
     override suspend fun issueProofOfAge(): ProofOfAgeResult = unavailable()

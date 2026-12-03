@@ -89,11 +89,18 @@ object TestX509 {
         ca: Boolean,
         pathLen: Int? = null,
         ekus: List<String>? = null,
+        sanDnsNames: List<String> = emptyList(),
+        sanUris: List<String> = emptyList(),
     ): X509Certificate {
         val extensions = buildList {
             add(ext("2.5.29.19", true, if (ca) seq(*listOfNotNull(bool(true), pathLen?.let { int(BigInteger.valueOf(it.toLong())) }).toTypedArray()) else seq()))
             add(ext("2.5.29.15", true, if (ca) bits(byteArrayOf(0x06), 1) else bits(byteArrayOf(0x80.toByte()), 7)))
             ekus?.let { add(ext("2.5.29.37", false, seq(*it.map(::oid).toTypedArray()))) }
+            if (sanDnsNames.isNotEmpty() || sanUris.isNotEmpty()) {
+                val generalNames = sanDnsNames.map { tlv(0x82, it.toByteArray(Charsets.US_ASCII)) } +
+                    sanUris.map { tlv(0x86, it.toByteArray(Charsets.US_ASCII)) }
+                add(ext("2.5.29.17", false, seq(*generalNames.toTypedArray())))
+            }
         }
         val algorithm = seq(oid("1.2.840.10045.4.3.2"))
         val tbs = seq(
@@ -185,7 +192,13 @@ class MdocTestPki private constructor(
     val ds: X509Certificate,
 ) {
     companion object {
-        fun create(now: Instant = Instant.now(), dsEku: Boolean = true, name: String = "Test IACA"): MdocTestPki {
+        fun create(
+            now: Instant = Instant.now(),
+            dsEku: Boolean = true,
+            name: String = "Test IACA",
+            sanDnsNames: List<String> = emptyList(),
+            sanUris: List<String> = emptyList(),
+        ): MdocTestPki {
             val iacaKey = TestX509.p256()
             val dsKey = TestX509.p256()
             val iacaName = TestX509.name(name)
@@ -194,6 +207,8 @@ class MdocTestPki private constructor(
                 TestX509.name("$name Document Signer"), iacaName, dsKey.public, iacaKey.private, 2,
                 now.minusSeconds(3_600), now.plusSeconds(180L * 86_400), ca = false,
                 ekus = if (dsEku) listOf(TestX509.DS_EKU) else null,
+                sanDnsNames = sanDnsNames,
+                sanUris = sanUris,
             )
             return MdocTestPki(iacaKey, iaca, dsKey, ds)
         }

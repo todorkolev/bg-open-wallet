@@ -494,6 +494,7 @@ private class Fixture(
         epoch: String? = null,
         attestedKeys: List<PublicJwk> = keys.map { PublicJwk.fromKey(it.public) },
         proofAudience: String = CanonicalAttestationProfile.issuer,
+        dpopKey: KeyPair = ecKey(),
     ): PreparedRequest {
         val ka = ka(attestedKeys, nonce); val proof = proof(keys.first(), attestedKeys.first(), ka, nonce, proofAudience)
         val wiaDigest = externalWiaDigest ?: sha256Hex("synthetic-process-wia-${sequence.incrementAndGet()}".toByteArray())
@@ -509,7 +510,6 @@ private class Fixture(
         val grant = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
             .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
             .put("typ", CanonicalAttestationProfile.grantType), grantPayload, grantKey)
-        val dpopKey = ecKey()
         val epochId = epoch ?: "epoch-${sequence.incrementAndGet()}"
         val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().also { audience ->
             CanonicalAttestationProfile.accessTokenAudience.forEach(audience::add)
@@ -1465,6 +1465,10 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "concurrent-replica-distinct-generations" to ::testConcurrentReplicaDistinctGenerations,
     "lost-association-prepare-recovery" to ::testLostAssociationPrepareRecovery,
     "fractional-second-cutover-idempotency-and-retirement" to ::testFractionalSecondCutoverIdempotencyAndRetirement,
+    "rolling-upgrade-fractional-timestamps" to ::testRollingUpgradeFractionalTimestamps,
+    "prepared-prior-preserved-across-recovery" to ::testPreparedPriorPreservedAcrossRecovery,
+    "concurrent-same-family-renewal-no-fork" to ::testConcurrentSameFamilyRenewalNoFork,
+    "concurrent-same-grant-retry-no-slot-leak" to ::testConcurrentSameGrantRetryNoSlotLeak,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -2010,7 +2014,7 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         val intent = AllocationIntent(template.grantJti, template.requestDigest, template.association.associationId, template.association.expiresAt)
         obstruct { store.beginAllocation(intent) }
         check(store.allocationIntent(template.grantJti) == null)
-        val savedIntent = store.beginAllocation(intent)
+        val savedIntent = (store.beginAllocation(intent) as BeginAllocationResult.Proceed).intent
         check(store.allocationIntent(template.grantJti) == savedIntent && savedIntent.generationId == 1L)
         obstruct { store.beginAssociationPrepare(template.grantJti, template.requestDigest, template.dpopJkt, now) }
         check(store.allocationIntent(template.grantJti)?.preparationLocked == false)
@@ -2248,6 +2252,256 @@ private fun testFractionalSecondCutoverIdempotencyAndRetirement() {
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:04:05.899999999Z")) == 0)
         check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:04:05.900Z")) == 1)
         check(fixture.service.state().single().retiredAt != null)
+    }
+}
+
+private fun testRollingUpgradeFractionalTimestamps() {
+    val initial = Instant.parse("2026-12-03T04:10:00.900Z")
+    Fixture("rolling-upgrade-ts", initial = initial).use { fixture ->
+        val extraNonce = fixture.nonce()
+        check(extraNonce.isNotBlank())
+        val first = fixture.prepare()
+        check(fixture.issue(first).status == 200)
+        val cutoverAt = Instant.parse("2026-12-03T04:10:05.900Z")
+        fixture.service.confirmCutover(1L, cutoverAt)
+
+        // Inspect raw state.jcs: EVERY canonical timestamp field MUST be an integral JSON number so eff73ed4
+        // replicas calling longValue() never fail during rolling upgrade.
+        val root = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val nonceRows = root["nonces"] as ArrayNode
+        check(nonceRows.size() >= 2)
+        for (i in 0 until nonceRows.size()) {
+            val row = nonceRows[i] as ObjectNode
+            check(row["issued_at"].isIntegralNumber && row["expires_at"].isIntegralNumber) {
+                "nonce row wrote non-integer timestamp: $row"
+            }
+            // Verify eff73ed4-style longValue() succeeds without throwing.
+            check(row["issued_at"].longValue() == initial.epochSecond)
+            check(row["expires_at"].longValue() == initial.plusSeconds(300).epochSecond)
+        }
+        val replayRows = root["dpop_replay"] as ArrayNode
+        for (i in 0 until replayRows.size()) {
+            val row = replayRows[i] as ObjectNode
+            check(row["expires_at"].isIntegralNumber) { "dpop_replay wrote non-integer expires_at: $row" }
+        }
+        val batchRow = (root["batches"] as ArrayNode)[0] as ObjectNode
+        for (field in listOf("committed_at", "cutover_at", "access_token_expires_at", "grant_expires_at", "nonce_expires_at", "proof_expires_at")) {
+            check(batchRow[field].isIntegralNumber) { "batch.$field must be integral JSON number, got ${batchRow[field]}" }
+        }
+        check(batchRow["cutover_at"].longValue() == cutoverAt.epochSecond)
+        check(batchRow["cutover_at_nanos"].isIntegralNumber && batchRow["cutover_at_nanos"].intValue() == 900_000_000)
+
+        // Restart preserves exact fractional precision, idempotency, and 120s retirement barrier.
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == cutoverAt)
+        fixture.service.confirmCutover(1L, cutoverAt)
+        val truncatedConflict = runCatching {
+            fixture.service.confirmCutover(1L, Instant.parse("2026-12-03T04:10:05Z"))
+        }.exceptionOrNull()
+        check((truncatedConflict as? ProtocolFailure)?.reason == FailureReason.CONFLICT)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.899Z")) == 0)
+        check(fixture.service.retireDueGenerations(Instant.parse("2026-12-03T04:12:05.900Z")) == 1)
+
+        // Verify backward-compatibility reading a c26958d8-era ISO-8601 string timestamp in state.jcs.
+        val legacyRoot = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val legacyBatch = (legacyRoot["batches"] as ArrayNode)[0] as ObjectNode
+        legacyBatch.remove("cutover_at_nanos")
+        legacyBatch.put("cutover_at", cutoverAt.toString())
+        Files.write(fixture.statePath, Jcs.encode(legacyRoot))
+        fixture.restart()
+        check(fixture.service.state().single().cutoverAt == cutoverAt)
+    }
+}
+
+private fun testPreparedPriorPreservedAcrossRecovery() {
+    val initial = Instant.parse("2026-12-03T04:20:00Z")
+    val clock = MutableClock(initial)
+    val statusKey = ecKey()
+    val delegate = ScriptedStatusPort(statusKey, clock)
+    val preparedPriorByAssoc = linkedMapOf<String, Long?>()
+    var failNextCommit = false
+    val strictStatus = object : StatusLifecycleCounterpart {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus =
+            delegate.resolveWiaStatus(runId, wiaDigest)
+        override fun findAllocationValidity(runId: String, associationId: String): Instant? =
+            delegate.findAllocationValidity(runId, associationId)
+        override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> =
+            delegate.allocate(runId, associationId, count, validUntil)
+        override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String {
+            preparedPriorByAssoc[association.associationId] = prior?.generationId
+            return delegate.prepareAssociation(association, prior)
+        }
+        override fun commitAssociation(
+            association: StatusAssociation,
+            prior: RetirementCommand?,
+            preparedRetirementReceipt: String,
+        ): StatusCommitEvidence {
+            if (failNextCommit) {
+                failNextCommit = false
+                throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            }
+            val expectedPrior = preparedPriorByAssoc[association.associationId]
+            if (prior?.generationId != expectedPrior) {
+                throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            return delegate.commitAssociation(association, prior, preparedRetirementReceipt)
+        }
+        override fun retire(command: RetirementCommand): RetirementEvidence = delegate.retire(command)
+    }
+
+    Fixture("prepared-prior-recovery", initial = initial, statusCounterpart = strictStatus, statusEvidenceSigner = statusKey).use { fixture ->
+        val familyKey = ecKey()
+        // Commit generation 1 for familyKey.
+        val req1 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req1).status == 200)
+        val gen1 = fixture.service.state().single()
+        check(gen1.generationId == 1L)
+
+        // Prepare generation 2 (will have prior = gen 1), then fail its commit so it stays PREPARED in state.jcs.
+        val req2 = fixture.prepare(dpopKey = familyKey)
+        failNextCommit = true
+        expectHttpReason("status_unavailable", fixture.issue(req2))
+        val preparedGen2 = fixture.service.state().single { it.phase == BatchPhase.PREPARED }
+        check(preparedGen2.generationId == 2L && preparedGen2.priorGenerationId == 1L)
+
+        // Simulate a higher-id gen 3 being prepared with prior = gen 1 while a lower-numbered gen 2 commits before
+        // gen 3's recovery runs: bump prepared record to generation_id=3 and inject a committed generation_id=2 for
+        // the SAME familyKey directly into state.jcs.
+        val root = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val batches = root["batches"] as ArrayNode
+        val gen1Node = (batches[0] as ObjectNode)
+        val preparedNode = (batches[1] as ObjectNode)
+        preparedNode.put("generation_id", 3L)
+        check(preparedNode["prior_generation_id"].longValue() == 1L)
+        val injectedGen2 = gen1Node.deepCopy()
+        injectedGen2.put("generation_id", 2L)
+        injectedGen2.put("grant_jti", randomB64(16, SecureRandom()))
+        injectedGen2.put("request_digest", sha256Hex("injected-gen-2".toByteArray()))
+        batches.add(injectedGen2)
+        root.put("last_generation_id", 3L)
+        Files.write(fixture.statePath, Jcs.encode(root))
+        fixture.restart()
+
+        // Recovery of gen 3 MUST reuse persisted priorGenerationId=1 (not newly committed gen 2!) and succeed.
+        val recovered = fixture.issue(req2, freshDpop = true)
+        check(recovered.status == 200) { "recovery of PREPARED gen 3 failed after lower-numbered gen 2 committed: ${recovered.status}" }
+        val gen3 = fixture.service.state().single { it.generationId == 3L }
+        check(gen3.phase == BatchPhase.COMMITTED && gen3.priorGenerationId == 1L)
+    }
+}
+
+private fun testConcurrentSameFamilyRenewalNoFork() {
+    val initial = Instant.parse("2026-12-03T04:30:00Z")
+    val clock = MutableClock(initial)
+    val statusKey = ecKey()
+    val delegate = ScriptedStatusPort(statusKey, clock)
+    val recordedPriors = mutableListOf<Pair<Long, Long?>>()
+    val renewalEnteredAllocate = CountDownLatch(1)
+    val releaseRenewal = CountDownLatch(1)
+    val renewalPhase = AtomicInteger(0)
+    val trackingStatus = object : StatusLifecycleCounterpart {
+        override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus =
+            delegate.resolveWiaStatus(runId, wiaDigest)
+        override fun findAllocationValidity(runId: String, associationId: String): Instant? =
+            delegate.findAllocationValidity(runId, associationId)
+        override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
+            if (renewalPhase.get() == 1) {
+                renewalEnteredAllocate.countDown()
+                check(releaseRenewal.await(10, TimeUnit.SECONDS)) { "second concurrent renewal never completed" }
+            }
+            return delegate.allocate(runId, associationId, count, validUntil)
+        }
+        override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String {
+            synchronized(recordedPriors) {
+                recordedPriors += (association.retirementBinding?.successorGenerationId ?: 1L) to prior?.generationId
+            }
+            return delegate.prepareAssociation(association, prior)
+        }
+        override fun commitAssociation(
+            association: StatusAssociation,
+            prior: RetirementCommand?,
+            preparedRetirementReceipt: String,
+        ): StatusCommitEvidence = delegate.commitAssociation(association, prior, preparedRetirementReceipt)
+        override fun retire(command: RetirementCommand): RetirementEvidence = delegate.retire(command)
+    }
+
+    Fixture("same-family-no-fork", initial = initial, statusCounterpart = trackingStatus, statusEvidenceSigner = statusKey).use { fixture ->
+        fixture.spawnPeer().use { peer ->
+            val familyKey = ecKey()
+            // Commit generation 1 for familyKey.
+            val req1 = fixture.prepare(dpopKey = familyKey)
+            check(fixture.issue(req1).status == 200)
+            check(delegate.allocations == 1)
+
+            // Prepare two concurrent renewal grants for the SAME familyKey.
+            val req2 = fixture.prepare(dpopKey = familyKey)
+            val req3 = fixture.prepare(dpopKey = familyKey)
+            renewalPhase.set(1)
+            Executors.newFixedThreadPool(2).use { pool ->
+                val f2 = pool.submit<IssuanceResult> { fixture.service.credential(fixture.command(req2)) }
+                check(renewalEnteredAllocate.await(5, TimeUnit.SECONDS)) { "first renewal never reached allocate" }
+                val f3Failure = pool.submit<Throwable?> {
+                    runCatching { peer.service.credential(fixture.command(req3)) }.exceptionOrNull()
+                }.get(10, TimeUnit.SECONDS)
+                releaseRenewal.countDown()
+                check((f3Failure as? ProtocolFailure)?.reason == FailureReason.CONFLICT) {
+                    "concurrent second renewal for same DPoP family must fail with CONFLICT, got $f3Failure"
+                }
+                val r2 = f2.get(10, TimeUnit.SECONDS)
+                check(!r2.replay)
+            }
+            // Only 2 allocations total (gen 1 + gen 2); rejected concurrent req3 leaked zero slots.
+            check(delegate.allocations == 2) { "expected 2 allocations, got ${delegate.allocations}" }
+
+            // Now that gen 2 is committed, retrying req3 with fresh DPoP succeeds as gen 3 with prior=2 (linear chain!).
+            renewalPhase.set(0)
+            val r3 = peer.service.credential(fixture.command(req3, freshDpop = true))
+            check(!r3.replay && delegate.allocations == 3)
+            val committed = fixture.service.state().sortedBy(BatchRecord::generationId)
+            check(committed.map { it.generationId to it.priorGenerationId } == listOf(1L to null, 2L to 1L, 3L to 2L)) {
+                "predecessor chain forked: ${committed.map { it.generationId to it.priorGenerationId }}"
+            }
+            check(recordedPriors == listOf(1L to null, 2L to 1L, 3L to 2L)) {
+                "status-service observed forked priors: $recordedPriors"
+            }
+        }
+    }
+}
+
+private fun testConcurrentSameGrantRetryNoSlotLeak() {
+    val initial = Instant.parse("2026-12-03T04:40:05Z")
+    Fixture("same-grant-no-slot-leak", initial = initial).use { fixture ->
+        fixture.spawnPeer().use { peer ->
+            val request = fixture.prepare()
+            // Replica 1 completes the grant at 04:40:05 -> 1 allocation (30 slots).
+            val first = fixture.service.credential(fixture.command(request))
+            check(!first.replay && fixture.status.allocations == 1)
+
+            // Simulate Replica 2 entering StateStore.beginAllocation AFTER Replica 1 already committed
+            // (e.g., Replica 2 had passed findByGrant before Replica 1 committed):
+            // 1. Direct StateStore.beginAllocation returns ExistingBatch without creating any intent or bumping generation.
+            val grantJti = Jose.decode(request.grant, projectWire = true).payload["jti"].asString()
+            val requestDigest = sha256Hex(request.padded.bytes())
+            val directStore = AttestationStateStore(fixture.statePath, fixture.clock)
+            val begun = directStore.beginAllocation(
+                AllocationIntent(grantJti, requestDigest, randomB64(16, SecureRandom()),
+                    initial.plus(30, ChronoUnit.DAYS), dpopJkt = PublicJwk.fromKey(request.dpopKey.public).thumbprint()),
+                initial,
+            )
+            check(begun is BeginAllocationResult.ExistingBatch && begun.record.grantJti == grantJti) {
+                "beginAllocation must return ExistingBatch for already-committed grant, got $begun"
+            }
+            check(directStore.allocationIntent(grantJti) == null)
+            check(fixture.status.allocations == 1)
+
+            // 2. At the next UTC minute boundary (04:41:00, +55s, still before proofExpiresAt at 04:41:05),
+            //    Replica 2 replays idempotently with zero leaked slots.
+            fixture.clock.advance(Duration.ofSeconds(55))
+            val replay = peer.service.credential(fixture.command(request, freshDpop = true))
+            check(replay.replay && replay.response == first.response && fixture.status.allocations == 1) {
+                "expected idempotent replay with zero extra allocations, allocations=${fixture.status.allocations}"
+            }
+        }
     }
 }
 

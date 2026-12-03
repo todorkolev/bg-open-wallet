@@ -187,7 +187,7 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
             MobileNonceCallbackProxy(walletOrigin, client).use { callback ->
                 MobileWiaStatusServer(database, runId, poa.teardown, clock).use { status ->
                     val mdl = buildIssuerCertPair("mobile-mDL", now, ekuOid = MDL_DS_EKU_OID)
-                    val ehic = buildIssuerCertPair("mobile-EHIC", now)
+                    val ehic = buildIssuerCertPair("mobile-EHIC", now, sanDnsNames = listOf(URI(extendedIssuer).host))
                     val tls = buildAppTlsMaterial(now, "localhost")
                     val statusResolver = UpstreamStatusResolver { _, _, _, _ -> statusExpiry }
                     val configuration = AttestationConfiguration(

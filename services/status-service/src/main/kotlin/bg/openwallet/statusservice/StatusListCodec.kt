@@ -126,6 +126,21 @@ class StatusList private constructor(
             return StatusList(id, type, states, values)
         }
 
+        internal fun restorePoa(
+            id: String,
+            states: Array<IndexState>,
+            values: IntArray,
+            assignedCount: Int,
+            allocationFrozen: Boolean,
+        ): StatusList {
+            require(states.size == STATUS_ENTRY_COUNT && values.size == STATUS_ENTRY_COUNT)
+            require(assignedCount in 0..STATUS_ROLLOVER_ASSIGNMENTS)
+            return StatusList(id, StatusListType.PROOF_OF_AGE_MDOC, states.copyOf(), values.copyOf()).also {
+                it.assignments = assignedCount
+                it.allocationFrozen = allocationFrozen
+            }
+        }
+
         internal fun restorePid(id: String, type: StatusListType, decoys: ByteArray, assigned: Map<Int, StatusCode>): StatusList {
             require(type.isPid && decoys.size == STATUS_ENTRY_COUNT && assigned.size <= STATUS_ROLLOVER_ASSIGNMENTS)
             require(decoys.all { it in 0..2 } && (1..2).all { code -> decoys.count { it.toInt() == code } == STATUS_DECOY_COUNT / 2 })

@@ -163,9 +163,9 @@ internal class LiveWalletCredentialAuthorization(
         require(scopes.isNotEmpty() && scopes.all { it.matches(SCOPE) })
         val transport = requireChannel()
         val metadata = authorizationServer(transport, issuer)
-        val par = metadata.endpoint(transport, issuer, "pushed_authorization_request_endpoint")
-        val authorize = metadata.endpoint(transport, issuer, "authorization_endpoint")
-        val tokenEndpoint = metadata.endpoint(transport, issuer, "token_endpoint")
+        val par = metadata.endpoint(transport, issuer, "pushed_authorization_request_endpoint", allowQuery = true)
+        val authorize = metadata.endpoint(transport, issuer, "authorization_endpoint", allowQuery = false)
+        val tokenEndpoint = metadata.endpoint(transport, issuer, "token_endpoint", allowQuery = true)
         val verifier = nonce(32)
         val state = nonce(32)
         // A WIA is admitted for one pushed request only.
@@ -303,7 +303,7 @@ internal class LiveWalletCredentialAuthorization(
         val claims = linkedMapOf<String, Any>(
             "jti" to nonce(),
             "htm" to method,
-            "htu" to destination.withoutDefaultHttpsPort().toASCIIString(),
+            "htu" to destination.dpopHtu(),
             "iat" to clock.instant().epochSecond,
         )
         accessToken?.let { claims["ath"] = b64url(sha256(it.toByteArray(Charsets.US_ASCII))) }
@@ -341,10 +341,15 @@ internal class LiveWalletCredentialAuthorization(
         return metadata
     }
 
-    private fun Map<String, Any?>.endpoint(transport: LiveCredentialAuthorizationChannel, issuer: URI, name: String): URI {
+    private fun Map<String, Any?>.endpoint(
+        transport: LiveCredentialAuthorizationChannel,
+        issuer: URI,
+        name: String,
+        allowQuery: Boolean = false,
+    ): URI {
         val uri = uri(name)
         requireRefusal(uri.hasSameOrigin(issuer))
-        requireRefusal(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && transport.admits(uri))
+        requireRefusal(uri.rawUserInfo == null && (allowQuery || uri.rawQuery == null) && uri.rawFragment == null && transport.admits(uri))
         return uri.withoutDefaultHttpsPort()
     }
 

@@ -564,8 +564,13 @@ public final class PidBatchPool: @unchecked Sendable {
         }
     }
 
+    /// Count of queued unused instances that are unexpired (`validUntil > now`) at `now`.
+    public func availableCount(at now: Date) -> Int {
+        lock.withLock { available.filter { $0.validUntil > now }.count }
+    }
+
     public var remainingCount: Int {
-        lock.withLock { available.count }
+        availableCount(at: Date())
     }
 
     /// Latest `validUntil` among queued instances, or `nil` when the pool is empty.
@@ -577,8 +582,13 @@ public final class PidBatchPool: @unchecked Sendable {
         lock.withLock { consumedInstanceIDs.count }
     }
 
+    /// `true` when the number of queued unexpired instances at `now` is at or below `lowWaterMark`.
+    public func needsReplenishment(at now: Date) -> Bool {
+        lock.withLock { available.filter { $0.validUntil > now }.count <= lowWaterMark }
+    }
+
     public var needsReplenishment: Bool {
-        lock.withLock { available.count <= lowWaterMark }
+        needsReplenishment(at: Date())
     }
 
     /// `true` when at least one queued instance is still valid at `now`. Callers MUST check this

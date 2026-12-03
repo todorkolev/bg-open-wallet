@@ -11,6 +11,7 @@ fun main() {
         "missing, expired and unknown" to ::unusable,
         "conflict, rollback, supersession and withdrawal" to ::lifecycle,
         "same-version sub-second renewal" to ::sameSecondRenewal,
+        "backward clock adjustment rejects before releaseIssuedAt" to ::backwardClockBeforeReleaseIssuedAt,
         "four-eyes command and source isolation" to ::approvalAndEgress,
         "provider projection version and lifecycle" to ::projection,
         "AgeAtLeast18V1 exact release-bound publication" to ::ageProofPublication,
@@ -117,6 +118,24 @@ private fun sameSecondRenewal() = withPublication { f, approvals, store, directo
     )
     refusal(CatalogueReason.ROLLBACK) { reopened.publishFixture(earlierSameSecond) }
     refusal(CatalogueReason.ROLLBACK) { cache.refresh(earlierSameSecond) }
+}
+
+private fun backwardClockBeforeReleaseIssuedAt() = withPublication { f, _, store, _ ->
+    val issuedAt = f.clock.instant().plusSeconds(30)
+    // effective_from is already 60s before initial clock (so effective_from < issuedAt - 1s).
+    val envelope = f.envelope(releaseIssuedAt = issuedAt, releaseExpiresAt = issuedAt.plusSeconds(3600))
+    f.clock.time = issuedAt
+    store.publishFixture(envelope)
+    val cache = f.cache()
+    check(cache.refresh(envelope).releaseIssuedAt == issuedAt)
+    check(cache.current().releaseIssuedAt == issuedAt)
+    check(store.read().releaseManifest == envelope.releaseManifest)
+
+    // Step the clock 1 second earlier than releaseIssuedAt (still >= effectiveFrom):
+    // BOTH CataloguePublication.read() and CatalogueCache.current() must refuse with NOT_YET_EFFECTIVE.
+    f.clock.advance(-1)
+    refusal(CatalogueReason.NOT_YET_EFFECTIVE) { store.read() }
+    refusal(CatalogueReason.NOT_YET_EFFECTIVE) { cache.current() }
 }
 
 private fun approvalAndEgress() = withPublication { f, _, store, _ ->

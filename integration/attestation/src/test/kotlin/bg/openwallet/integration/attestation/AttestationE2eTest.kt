@@ -578,8 +578,7 @@ private fun exerciseAttestationReasons() {
         checkThat(store.nonce("excess") == null && accepted.contentEquals(Files.readAllBytes(statePath)),
             "nonce capacity refusal mutated the durable store")
     } finally {
-        Files.deleteIfExists(statePath)
-        Files.deleteIfExists(scratch)
+        Files.walk(scratch).use { paths -> paths.sorted(java.util.Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 }
 

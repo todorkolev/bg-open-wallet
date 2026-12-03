@@ -32,6 +32,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -584,7 +585,7 @@ def _hcl_scalar_kind(
     variable_types: dict[str, str] | None = None,
     seen: set[str] | None = None,
 ) -> str | None:
-    """Classify one HCL scalar expression into 'string', 'number_int', 'number_unknown', 'number_invalid', 'bool', or None."""
+    """Classify one HCL expression into 'string', 'number_int', 'number_unknown', 'number_invalid', 'bool', 'null', 'collection', 'object', or None."""
     seen = set(seen or ())
     current = expression.strip()
     while current:
@@ -609,6 +610,10 @@ def _hcl_scalar_kind(
                 return "number_unknown"
             if var_type == "bool":
                 return "bool"
+            if re.match(r"^(?:list|set|tuple)(?:\(|$)", var_type):
+                return "collection"
+            if re.match(r"^(?:map|object)(?:\(|$)", var_type):
+                return "object"
             return None
         if re.fullmatch(r'"(?:\\.|[^"\\])*"', compact):
             return "string"
@@ -617,6 +622,12 @@ def _hcl_scalar_kind(
             return "number_int" if number >= 0 and number == number.to_integral_value() else "number_invalid"
         if compact in {"true", "false"}:
             return "bool"
+        if compact == "null":
+            return "null"
+        if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
+            return "collection"
+        if blank.startswith("{") and pairs.get(0) == len(blank) - 1:
+            return "object"
         return None
     return None
 
@@ -650,18 +661,22 @@ def _toset_element_key_kind(
                 return "count"
             if var_type in {"list(string)", "set(string)"}:
                 return "for_each"
-            if var_type in {"list(bool)", "set(bool)"}:
+            if var_type in {"list(bool)", "set(bool)"} or re.match(
+                r"^(?:list|set)\((?:list|set|tuple|map|object)(?:\(|$)", var_type
+            ):
                 return "invalid"
             if var_type.startswith("tuple(") and var_type.endswith(")"):
                 elem_types = hcl_tuple(var_type[6:-1])
                 if elem_types:
+                    if any(re.match(r"^(?:list|set|tuple|map|object)(?:\(|$)", elem) for elem in elem_types):
+                        return "invalid"
                     if all(elem == "number" for elem in elem_types):
                         return "count"
                     if any(elem == "string" for elem in elem_types) and all(
                         elem in {"string", "number", "bool"} for elem in elem_types
                     ):
                         return "for_each"
-                    if all(elem == "bool" for elem in elem_types):
+                    if all(elem in {"number", "bool"} for elem in elem_types):
                         return "invalid"
             return None
         elements = hcl_tuple(current)
@@ -669,17 +684,19 @@ def _toset_element_key_kind(
             if not elements:
                 return None
             kinds = [_hcl_scalar_kind(item, local_values, variable_types, seen) for item in elements]
+            if any(kind in {"object", "collection", "null"} for kind in kinds):
+                return "invalid"
             if any(kind is None for kind in kinds):
                 return None
             if any(kind == "string" for kind in kinds):
                 if all(kind in {"string", "number_int", "number_unknown", "number_invalid", "bool"} for kind in kinds):
                     return "for_each"
-                return None
+                return "invalid"
             if all(kind in {"number_int", "number_unknown"} for kind in kinds):
                 return "count"
-            if all(kind in {"number_int", "number_unknown", "number_invalid"} for kind in kinds):
-                return "invalid"
-            if all(kind == "bool" for kind in kinds):
+            # Remaining known scalar combinations: negative/fractional numbers, all bools,
+            # or mixed number + bool without string (which fails Terraform toset type unification).
+            if all(kind in {"number_int", "number_unknown", "number_invalid", "bool"} for kind in kinds):
                 return "invalid"
             return None
         call = re.match(rf"({HCL_IDENT})\s*\(", blank)
@@ -696,12 +713,16 @@ def _toset_element_key_kind(
     return None
 
 
-def import_for_each_key_kind(
+def import_for_each_kinds(
     expression: str,
     local_values: dict[str, str] | None = None,
     variable_types: dict[str, str] | None = None,
-) -> str | None:
-    """Return 'count' for list/tuple/numeric-set import for_each, 'for_each' for map/string-set, 'invalid' for unusable keys, or None if unknown."""
+) -> tuple[str | None, str | None]:
+    """Return (each.key kind, each.value kind) for an import for_each expression.
+
+    For sets (toset(...) or set(T)), Terraform defines each.key == each.value so both carry the same
+    element kind ('count', 'for_each', 'invalid', or None).
+    """
     seen: set[str] = set()
     current = expression.strip()
     while current:
@@ -714,40 +735,55 @@ def import_for_each_key_kind(
         compact = compact_hcl(current)
         if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
             if ref[1] in seen or ref[1] not in local_values:
-                return None
+                return (None, None)
             seen.add(ref[1])
             current = local_values[ref[1]].strip()
             continue
         if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
             var_type = compact_hcl(variable_types.get(var_ref[1], ""))
             if re.match(r"^(?:list|tuple)\(", var_type) or var_type in {"list", "tuple"}:
-                return "count"
+                return ("count", None)
             if re.match(r"^(?:map|object)\(", var_type) or var_type in {"map", "object"}:
-                return "for_each"
+                return ("for_each", None)
             if var_type == "set(number)":
-                return "count"
+                return ("count", "count")
             if var_type == "set(string)":
-                return "for_each"
-            if var_type == "set(bool)":
-                return "invalid"
-            return None
+                return ("for_each", "for_each")
+            if var_type == "set(bool)" or re.match(r"^set\((?:list|set|tuple|map|object)(?:\(|$)", var_type):
+                return ("invalid", "invalid")
+            return (None, None)
         if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
-            return "count"
+            return ("count", None)
         if blank.startswith("{") and pairs.get(0) == len(blank) - 1:
-            return "for_each"
+            return ("for_each", None)
         call = re.match(rf"({HCL_IDENT})\s*\(", blank)
         if call and pairs.get(call.end() - 1) == len(blank) - 1:
             if call[1] in {"tolist", "concat", "flatten", "range", "values", "keys"}:
-                return "count"
+                return ("count", None)
             if call[1] == "toset":
-                return _toset_element_key_kind(current[call.end():-1].strip(), local_values, variable_types, seen)
+                elem_kind = _toset_element_key_kind(current[call.end():-1].strip(), local_values, variable_types, seen)
+                return (elem_kind, elem_kind)
             if call[1] in {"tomap", "merge", "zipmap"}:
-                return "for_each"
-        return None
-    return None
+                return ("for_each", None)
+        return (None, None)
+    return (None, None)
 
 
-def import_index_kind(expression: str, *, each_key_kind: str | None = "for_each") -> str | None:
+def import_for_each_key_kind(
+    expression: str,
+    local_values: dict[str, str] | None = None,
+    variable_types: dict[str, str] | None = None,
+) -> str | None:
+    """Return 'count' for list/tuple/numeric-set import for_each, 'for_each' for map/string-set, 'invalid' for unusable keys, or None if unknown."""
+    return import_for_each_kinds(expression, local_values, variable_types)[0]
+
+
+def import_index_kind(
+    expression: str,
+    *,
+    each_key_kind: str | None = "for_each",
+    each_value_kind: str | None = None,
+) -> str | None:
     """Classify indices whose type is visible without evaluating Terraform."""
     value = compact_hcl(expression)
     _, blank = blank_hcl(value)
@@ -755,19 +791,26 @@ def import_index_kind(expression: str, *, each_key_kind: str | None = "for_each"
         return "for_each"
     if value == "each.key":
         return each_key_kind
+    if value == "each.value":
+        return each_value_kind
     if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
         number = Decimal(value)
         return "count" if number >= 0 and number == number.to_integral_value() else "invalid"
     if value in {"", "true", "false", "null"}:
         return "invalid"
     if blank.startswith(("(", "[", "{")) and hcl_delimiters(blank).get(0) == len(blank) - 1:
-        return import_index_kind(value[1:-1], each_key_kind=each_key_kind) if blank[0] == "(" else "invalid"
+        return (
+            import_index_kind(value[1:-1], each_key_kind=each_key_kind, each_value_kind=each_value_kind)
+            if blank[0] == "(" else "invalid"
+        )
     return None
 
 
 def terraform_import_target(
     code: str, blank: str, start: int, end: int, pairs: dict[int, int],
-    directory: Path, modules: dict[Path, TerraformModule], *, each_key_kind: str | None = "for_each",
+    directory: Path, modules: dict[Path, TerraformModule], *,
+    each_key_kind: str | None = "for_each",
+    each_value_kind: str | None = None,
 ) -> str | None:
     """Resolve the declaration and compare its repetition mode with the instance index."""
     cursor = start
@@ -796,7 +839,9 @@ def terraform_import_target(
                 return f"import.to singleton module module.{name} in {address} must omit its instance index"
         else:
             expected = "an integer index" if mod_repetition == "count" else "a string key"
-            if mod_index is None or import_index_kind(mod_index, each_key_kind=each_key_kind) not in {None, mod_repetition}:
+            if mod_index is None or import_index_kind(
+                mod_index, each_key_kind=each_key_kind, each_value_kind=each_value_kind,
+            ) not in {None, mod_repetition}:
                 return f"import.to {mod_repetition} module module.{name} in {address} requires {expected}"
         directory = child_dir
         segments = segments[2:]
@@ -811,7 +856,9 @@ def terraform_import_target(
     if repetition is None:
         return f"import.to singleton resource {address} must omit its instance index" if index is not None else None
     expected = "an integer index" if repetition == "count" else "a string key"
-    if index is None or import_index_kind(index, each_key_kind=each_key_kind) not in {None, repetition}:
+    if index is None or import_index_kind(
+        index, each_key_kind=each_key_kind, each_value_kind=each_value_kind,
+    ) not in {None, repetition}:
         return f"import.to {repetition} resource {address} requires {expected}"
     return None
 
@@ -877,13 +924,13 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                 if block_kind == "import":
                     attributes = hcl_attribute_spans(blank[start_body:end_body])
                     for_each_span = next(((lo, hi) for key, lo, hi in attributes if key == "for_each"), None)
-                    each_key_kind = (
-                        import_for_each_key_kind(
+                    each_key_kind, each_value_kind = (
+                        import_for_each_kinds(
                             code[start_body + for_each_span[0]:start_body + for_each_span[1]],
                             module.local_values,
                             module.variable_types,
                         )
-                        if for_each_span is not None else None
+                        if for_each_span is not None else (None, None)
                     )
                     if for_each_span is not None:
                         spans = [(start_body + lo, start_body + hi) for key, lo, hi in attributes if key in {"to", "id"}]
@@ -895,7 +942,8 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                             target_start = start + len(expr[start:end]) - len(expr[start:end].lstrip())
                             import_targets.add(target_start)
                             error = terraform_import_target(
-                                code, blank, start, end, address_pairs, directory, modules, each_key_kind=each_key_kind,
+                                code, blank, start, end, address_pairs, directory, modules,
+                                each_key_kind=each_key_kind, each_value_kind=each_value_kind,
                             )
                             if error:
                                 failures.append(f"terraform: {where(path, expr, start)} {error}")
@@ -2429,12 +2477,73 @@ def pod_selectors_overlap(selector_a: dict | None, selector_b: dict | None) -> b
     return True
 
 
+def selector_matches_labels(selector: dict | None, labels: dict[str, str]) -> bool:
+    """Return True iff a Kubernetes LabelSelector matches a Pod carrying exactly ``labels``."""
+    if not selector:
+        return True
+    if not isinstance(selector, dict):
+        return True
+    for key, value in (selector.get("matchLabels") or {}).items():
+        if labels.get(str(key)) != str(value):
+            return False
+    for expr in selector.get("matchExpressions") or []:
+        if not isinstance(expr, dict) or "key" not in expr or "operator" not in expr:
+            continue
+        key = str(expr["key"])
+        op = str(expr["operator"])
+        raw_vals = expr.get("values")
+        vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
+        if op == "In":
+            if key not in labels or labels[key] not in vals:
+                return False
+        elif op == "NotIn":
+            if key in labels and labels[key] in vals:
+                return False
+        elif op == "Exists":
+            if key not in labels:
+                return False
+        elif op == "DoesNotExist":
+            if key in labels:
+                return False
+    return True
+
+
 def _peers(rule: dict, key: str) -> list[dict]:
     return list(rule.get(key) or [])
 
 
 def _cidrs(rule: dict, key: str) -> set[str]:
     return {str(peer["ipBlock"]["cidr"]) for peer in _peers(rule, key) if "ipBlock" in peer}
+
+
+def _rule_covers_cidr(rule: dict, key: str, target_cidr: str) -> bool:
+    """Return True iff any ipBlock peer in ``rule[key]`` covers ``target_cidr`` without excluding it."""
+    try:
+        target = ipaddress.IPv4Network(target_cidr, strict=False)
+    except ValueError:
+        return False
+    for peer in _peers(rule, key):
+        if "ipBlock" not in peer:
+            continue
+        block = peer["ipBlock"] or {}
+        try:
+            net = ipaddress.IPv4Network(str(block.get("cidr", "")), strict=False)
+        except ValueError:
+            continue
+        if not target.subnet_of(net):
+            continue
+        excluded = False
+        for exc_cidr in block.get("except") or []:
+            try:
+                exc = ipaddress.IPv4Network(str(exc_cidr), strict=False)
+            except ValueError:
+                continue
+            if target.subnet_of(exc):
+                excluded = True
+                break
+        if not excluded:
+            return True
+    return False
 
 
 def vpc_resolver(terraform_root: Path) -> set[str]:
@@ -2509,15 +2618,21 @@ def platform_policy_failures(
     dns_selector = network_policy.get("dnsPodSelector") or {}
     subnet_cidrs = {str(net) for net in subnets}
 
+    coredns_selector = {"matchLabels": dns_selector}
     coredns = [doc for (ns, _), doc in policies.items()
                if ns == dns_namespace and (doc["spec"].get("podSelector") or {}).get("matchLabels") == dns_selector]
+    coredns_selecting = [
+        doc for (ns, _), doc in policies.items()
+        if ns == dns_namespace and pod_selectors_overlap(coredns_selector, doc["spec"].get("podSelector"))
+    ]
     if not coredns:
         failures.append(f"platform policies: no CoreDNS policy for {dns_namespace} {dns_selector} (the chart's DNS selector)")
     else:
-        spec = coredns[0]["spec"]
         dns_in_ports = {
             port
-            for rule in spec.get("ingress") or []
+            for doc in coredns_selecting
+            if "Ingress" in (doc["spec"].get("policyTypes") or [])
+            for rule in doc["spec"].get("ingress") or []
             if {"namespaceSelector": {}} in _peers(rule, "from")
             for port in _ports(rule)
         }
@@ -2526,17 +2641,23 @@ def platform_policy_failures(
                 f"platform policies: CoreDNS ingress from every namespace permits {sorted(dns_in_ports)}, "
                 f"expected exactly [('TCP', 53), ('UDP', 53)]"
             )
-        dns_out_ports = {
-            port
-            for rule in spec.get("egress") or []
-            if resolver and resolver <= _cidrs(rule, "to")
-            for port in _ports(rule)
-        }
-        if dns_out_ports != {("UDP", 53), ("TCP", 53)}:
-            failures.append(
-                f"platform policies: CoreDNS egress to VPC resolver {sorted(resolver)} permits {sorted(dns_out_ports)}, "
-                f"expected exactly [('TCP', 53), ('UDP', 53)]"
-            )
+        if not resolver:
+            failures.append("platform policies: cannot validate CoreDNS egress without VPC resolver CIDRs")
+        else:
+            for target in sorted(resolver):
+                dns_out_ports = {
+                    port
+                    for doc in coredns_selecting
+                    if "Egress" in (doc["spec"].get("policyTypes") or [])
+                    for rule in doc["spec"].get("egress") or []
+                    if _rule_covers_cidr(rule, "to", target)
+                    for port in _ports(rule)
+                }
+                if dns_out_ports != {("UDP", 53), ("TCP", 53)}:
+                    failures.append(
+                        f"platform policies: CoreDNS egress to VPC resolver {target} permits {sorted(dns_out_ports)}, "
+                        f"expected exactly [('TCP', 53), ('UDP', 53)]"
+                    )
     for app in ("ebs-csi-controller", "ebs-csi-node"):
         found = [doc for (ns, _), doc in policies.items()
                  if ns == "kube-system" and (doc["spec"].get("podSelector") or {}).get("matchLabels") == {"app": app}]
@@ -2556,10 +2677,14 @@ def platform_policy_failures(
         if ns and not any(namespace == ns and name != "default-deny-all" for namespace, name in policies):
             failures.append(f"platform policies: chart namespace {ns} has no platform allow policy")
     allowed_ingress_ports = {("TCP", int(port)) for port in (network_policy.get("ingressAllowedPorts") or [])}
-    ingress_controller_spec = policies.get(("ingress-nginx", "ingress-nginx-controller"), {}).get("spec") or {}
+    ingress_controller_labels = PLATFORM_API_POLICIES[("ingress-nginx", "ingress-nginx-controller")]
     workload_egress_ports = {
         port
-        for rule in ingress_controller_spec.get("egress") or []
+        for (ns, _), doc in policies.items()
+        if ns == "ingress-nginx"
+        and "Egress" in (doc["spec"].get("policyTypes") or [])
+        and selector_matches_labels(doc["spec"].get("podSelector"), ingress_controller_labels)
+        for rule in doc["spec"].get("egress") or []
         if any(
             peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
             for peer in _peers(rule, "to")
@@ -2573,10 +2698,14 @@ def platform_policy_failures(
         )
     allowed_metrics_ports = {("TCP", int(port)) for port in (network_policy.get("metricsAllowedPorts") or [])}
     monitoring_namespace = network_policy.get("monitoringNamespace") or "monitoring"
-    prometheus_spec = policies.get((monitoring_namespace, "prometheus"), {}).get("spec") or {}
+    prometheus_labels = PLATFORM_API_POLICIES[("monitoring", "prometheus")]
     prometheus_workload_egress_ports = {
         port
-        for rule in prometheus_spec.get("egress") or []
+        for (ns, _), doc in policies.items()
+        if ns == monitoring_namespace
+        and "Egress" in (doc["spec"].get("policyTypes") or [])
+        and selector_matches_labels(doc["spec"].get("podSelector"), prometheus_labels)
+        for rule in doc["spec"].get("egress") or []
         if any(
             peer == {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}}
             for peer in _peers(rule, "to")
@@ -2644,10 +2773,25 @@ def platform_policy_failures(
            if key[0] == "monitoring" or key[1] == "ingress-nginx-admission-jobs"},
     }.items():
         spec = policies.get(key, {}).get("spec") or {}
-        if spec.get("podSelector") != {"matchLabels": labels} or not any(
-            _ports(rule) == {("UDP", 53), ("TCP", 53)} and _peers(rule, "to") == [dns_peer]
-            for rule in spec.get("egress") or []
-        ):
+        matching_egress_policies = [
+            doc for (ns, _), doc in policies.items()
+            if ns == key[0]
+            and "Egress" in (doc["spec"].get("policyTypes") or [])
+            and selector_matches_labels(doc["spec"].get("podSelector"), labels)
+        ]
+        dns_egress_ports = {
+            port
+            for doc in matching_egress_policies
+            for rule in doc["spec"].get("egress") or []
+            if dns_peer in _peers(rule, "to")
+            for port in _ports(rule)
+        }
+        expected_dns_ports = (
+            {("UDP", 53), ("TCP", 53), ("TCP", 9153)}
+            if key == ("monitoring", "prometheus")
+            else {("UDP", 53), ("TCP", 53)}
+        )
+        if spec.get("podSelector") != {"matchLabels": labels} or dns_egress_ports != expected_dns_ports:
             failures.append(f"platform policies: {key} must have narrowly scoped CoreDNS egress for {labels}")
 
     allowed = subnet_cidrs | api_cidrs | resolver | {"169.254.170.23/32", "169.254.169.254/32"}
@@ -2663,7 +2807,13 @@ def platform_policy_failures(
     return failures
 
 
-def check_platform_policies(findings: Findings, values: dict) -> None:
+def check_platform_policies(
+    findings: Findings,
+    values: dict,
+    *,
+    base_values: dict | None = None,
+    production_values: dict | None = None,
+) -> None:
     documents = load_yaml_documents(PLATFORM_POLICIES)
     subnets = tier_subnets(TERRAFORM, "services")
     control_plane = {str(net) for net in tier_subnets(TERRAFORM, "control_plane")}
@@ -2671,8 +2821,15 @@ def check_platform_policies(findings: Findings, values: dict) -> None:
     findings.check(len(subnets) >= 3, f"platform policies: cannot derive >= 3 services subnets from Terraform ({subnets})")
     findings.check(len(control_plane) >= 3, "platform policies: cannot derive three dedicated control-plane ENI subnets")
     findings.check(len(resolver) == 2, "platform policies: cannot derive the VPC resolver from Terraform vpc_cidr")
-    failures = platform_policy_failures(documents, values, subnets, control_plane, resolver)
-    findings.check(not failures, f"{failures}")
+    for label, candidate in (
+        ("production fixture", values),
+        ("base values", base_values),
+        ("production values", production_values),
+    ):
+        if candidate is None:
+            continue
+        failures = platform_policy_failures(documents, candidate, subnets, control_plane, resolver)
+        findings.check(not failures, f"platform policies ({label}): {failures}")
 
     def without(predicate: Callable[[dict], bool]) -> list[Any]:
         return [doc for doc in documents if not predicate(doc)]
@@ -3044,6 +3201,11 @@ def check_selfcare_entrypoint(findings: Findings) -> None:
 
 HELM_ENVIRONMENTS = ("production", "staging", "development", "synthetic", "test")
 PROXY_EXEMPT_SERVICES = ("trust-publication", "status-service", "rp-registry", "catalogue")
+PRODUCTION_STATEFUL_ARCHIVE_SERVICES = ("witness-service", "transparency-service")
+ARCHIVE_ROOT_ENV = {
+    "witness-service": "BGOW_WITNESS_ARCHIVE_ROOT",
+    "transparency-service": "BGOW_TRANSPARENCY_ROOT",
+}
 HELM_RELEASE = "bgow"
 HELM_FULLNAME = re.compile(r'\{\{-?\s*include\s+"bg-open-wallet\.fullname"\s+\.\s*-?\}\}')
 HELM_RELEASE_NAME = re.compile(r"\{\{-?\s*\.Release\.Name\s*-?\}\}")
@@ -3059,9 +3221,31 @@ CLUSTER_DNS_SUFFIX = r"(?:\.svc(?:(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)?)?"
 SELFCARE_HOSTNAME = re.compile(rf"(?:{DNS_LABEL}\.)+{DNS_LABEL}")
 
 
+def pick_unlisted_port(allowed_ports: set[int] | list[Any], start: int = 9191) -> int:
+    """Return the first valid TCP port >= ``start`` not present in ``allowed_ports``."""
+    allowed = {int(port) for port in allowed_ports if isinstance(port, int) and not isinstance(port, bool)}
+    return next(port for port in range(start, 65536) if port not in allowed)
+
+
+def _paths_overlap(path_a: str, path_b: str) -> bool:
+    norm_a = posixpath.normpath(path_a).rstrip("/") or "/"
+    norm_b = posixpath.normpath(path_b).rstrip("/") or "/"
+    return (
+        norm_a == norm_b
+        or norm_a == "/"
+        or norm_b == "/"
+        or norm_a.startswith(norm_b + "/")
+        or norm_b.startswith(norm_a + "/")
+    )
+
+
 def helm_fullname_prefix(values: dict, release: str) -> str:
-    chart_name = values.get("nameOverride") or "bg-open-wallet"
-    return values.get("fullnameOverride") or (release if chart_name in release else f"{release}-{chart_name}")
+    raw_fullname = values.get("fullnameOverride")
+    if isinstance(raw_fullname, str) and raw_fullname:
+        return raw_fullname
+    raw_name = values.get("nameOverride")
+    chart_name = raw_name if isinstance(raw_name, str) and raw_name else "bg-open-wallet"
+    return release if chart_name in release else f"{release}-{chart_name}"
 
 
 def helm_suffixed_name(prefix: str, suffix: str, limit: int = 63) -> str:
@@ -3232,7 +3416,7 @@ def render_guard_failures(values: dict) -> list[str]:
     failures: list[str] = []
     for field in ("nameOverride", "fullnameOverride"):
         raw = values.get(field)
-        if raw:
+        if raw is not None and raw != "":
             if not isinstance(raw, str) or not re.fullmatch(RFC1035_LABEL, raw):
                 failures.append(f"{field} ({raw!r}) must be an RFC 1035 DNS label (^[a-z]([-a-z0-9]*[a-z0-9])?$, <= 63 chars)")
     prefix = helm_fullname_prefix(values, HELM_RELEASE)
@@ -3427,6 +3611,8 @@ def render_guard_failures(values: dict) -> list[str]:
                 failures.append("selfcareTrustedProxyCidr must be one IPv4 CIDR covering the ingress peers")
         if production and not svc.get("productionReady"):
             failures.append(f"{name}: not production-ready but enabled in production")
+        if production and name in PRODUCTION_STATEFUL_ARCHIVE_SERVICES and not svc.get("statefulSet"):
+            failures.append(f"{name}: stateful archive service requires statefulSet=true in production")
         if svc.get("statefulSet"):
             if int(svc.get("replicaCount") or 0) != 1:
                 failures.append(f"{name}: single-writer StatefulSet replicaCount != 1")
@@ -3543,7 +3729,9 @@ def _non_string_map_entries(mapping: Any) -> list[tuple[Any, Any]]:
 def rendered_deployment_failures(documents: list[dict], values: dict, *, release: str = HELM_RELEASE) -> list[str]:
     failures = []
     prefix = helm_fullname_prefix(values, release)
-    netpol = (values.get("global") or {}).get("networkPolicy") or {}
+    g = values.get("global") or {}
+    production = g.get("environment") == "production"
+    netpol = g.get("networkPolicy") or {}
     metrics_allowed_ports = {
         port for port in (netpol.get("metricsAllowedPorts") or [])
         if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
@@ -3606,15 +3794,34 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
                     f"(disconnects data-{name}-0 PVC)"
                 )
             containers = (doc["spec"].get("template") or {}).get("spec", {}).get("containers") or []
-            mount_names = [
-                mount.get("name")
-                for ctr in containers
-                for mount in (ctr.get("volumeMounts") or [])
-            ]
-            if "data" not in mount_names:
+            primary = next(
+                (ctr for ctr in containers if isinstance(ctr, dict) and ctr.get("name") == component),
+                None,
+            )
+            if primary is None:
                 failures.append(
-                    f"{component}: StatefulSet container volumeMounts {mount_names!r} missing baseline PVC mount 'data'"
+                    f"{component}: StatefulSet missing primary application container {component!r} for baseline PVC mount 'data'"
                 )
+            else:
+                primary_mounts = [m for m in (primary.get("volumeMounts") or []) if isinstance(m, dict)]
+                primary_mount_names = [m.get("name") for m in primary_mounts]
+                data_mounts = [m for m in primary_mounts if m.get("name") == "data"]
+                svc_cfg = (values.get("services") or {}).get(component) or {}
+                expected_mount_path = (svc_cfg.get("persistence") or {}).get("mountPath") or f"/var/lib/bgow/{component}"
+                if not data_mounts:
+                    failures.append(
+                        f"{component}: StatefulSet primary container {component!r} volumeMounts {primary_mount_names!r} "
+                        f"missing baseline PVC mount 'data'"
+                    )
+                elif not any(
+                    isinstance(m.get("mountPath"), str)
+                    and posixpath.normpath(m["mountPath"]) == posixpath.normpath(expected_mount_path)
+                    for m in data_mounts
+                ):
+                    failures.append(
+                        f"{component}: StatefulSet primary container {component!r} PVC mount 'data' must mount at "
+                        f"{expected_mount_path!r} (got {[m.get('mountPath') for m in data_mounts]!r})"
+                    )
         if doc["kind"] in {"Deployment", "StatefulSet"}:
             for field_name, mapping in (
                 ("spec.selector.matchLabels", (doc["spec"].get("selector") or {}).get("matchLabels")),
@@ -3666,17 +3873,68 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
 
     workloads = rendered_workloads(documents)
     templates = rendered_workload_templates(documents)
+    workload_kinds = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["kind"]
+        for doc in documents if doc["kind"] in {"Deployment", "StatefulSet"}
+    }
     for name, config in values["services"].items():
         if not config.get("enabled"):
             continue
         if name not in workloads:
             failures.append(f"{name}: missing workload")
             continue
+        if production and name in PRODUCTION_STATEFUL_ARCHIVE_SERVICES:
+            if not config.get("statefulSet"):
+                failures.append(f"{name}: stateful archive service requires statefulSet=true in production")
+            if workload_kinds.get(name) != "StatefulSet":
+                failures.append(
+                    f"{name}: production stateful archive service rendered as {workload_kinds.get(name)!r} instead of 'StatefulSet'"
+                )
+            pod_spec = workloads[name]
+            empty_dir_volumes = {
+                vol.get("name")
+                for vol in (pod_spec.get("volumes") or [])
+                if isinstance(vol, dict) and "emptyDir" in vol and vol.get("name")
+            }
+            archive_paths = {
+                (config.get("persistence") or {}).get("mountPath") or f"/var/lib/bgow/{name}",
+                f"/var/lib/bgow/{name}",
+            }
+            archive_env_name = ARCHIVE_ROOT_ENV.get(name)
+            for ctr in pod_spec.get("containers") or []:
+                if not isinstance(ctr, dict):
+                    continue
+                if archive_env_name:
+                    for entry in ctr.get("env") or []:
+                        if (
+                            isinstance(entry, dict)
+                            and entry.get("name") == archive_env_name
+                            and isinstance(entry.get("value"), str)
+                            and entry["value"]
+                        ):
+                            archive_paths.add(entry["value"])
+            for ctr in pod_spec.get("containers") or []:
+                if not isinstance(ctr, dict):
+                    continue
+                for mount in ctr.get("volumeMounts") or []:
+                    if not isinstance(mount, dict):
+                        continue
+                    vol_name = mount.get("name")
+                    mount_path = mount.get("mountPath")
+                    if vol_name in empty_dir_volumes and isinstance(mount_path, str):
+                        if any(_paths_overlap(mount_path, archive_path) for archive_path in archive_paths):
+                            failures.append(
+                                f"{name}: production stateful archive service mounts emptyDir volume {vol_name!r} at {mount_path!r}"
+                            )
         port = config["port"]
         if not (isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535):
             failures.append(f"{name}: port must be an integer in 1..65535 (got {port!r})")
-        container = workloads[name]["containers"][0]
-        container_ports = [entry["containerPort"] for entry in container["ports"] if entry["name"] == "http"]
+        containers_list = workloads[name].get("containers") or []
+        container = next(
+            (ctr for ctr in containers_list if isinstance(ctr, dict) and ctr.get("name") == name),
+            containers_list[0],
+        )
+        container_ports = [entry["containerPort"] for entry in (container.get("ports") or []) if entry.get("name") == "http"]
         service_ports = [
             [(entry["port"], entry["targetPort"]) for entry in service["spec"]["ports"] if entry["name"] == "http"]
             for service in services if service["metadata"]["labels"]["app.kubernetes.io/component"] == name
@@ -3687,7 +3945,7 @@ def rendered_deployment_failures(documents: list[dict], values: dict, *, release
             failures.append(f"{name}: container and Services must use listener port {port}")
         metrics_port = config.get("metricsPort")
         annotations = (templates[name].get("metadata") or {}).get("annotations") or {}
-        container_metrics = [entry["containerPort"] for entry in container["ports"] if entry["name"] == "metrics"]
+        container_metrics = [entry["containerPort"] for entry in (container.get("ports") or []) if entry.get("name") == "metrics"]
         cluster_services = [
             service for service in services
             if service["metadata"]["labels"]["app.kubernetes.io/component"] == name and service["spec"].get("clusterIP") != "None"
@@ -3932,6 +4190,11 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and re.search(r"volumeClaimTemplates:\s*\n\s*-\s*metadata:\s*\n\s*name:\s*\"?data\"?\b", source["statefulset.yaml"]) is not None
             and "- name: data" in helm_block(pod, "if $svc.statefulSet")
         ),
+        "production stateful archive service requires StatefulSet": (
+            'has $name (list "witness-service" "transparency-service")' in service_loop
+            and "requires statefulSet: true in production" in service_loop
+            and 'has $serviceName (list "witness-service" "transparency-service")' in helm_block(pod, "if not $svc.statefulSet")
+        ),
         "CloudHSM init container avoids cp -a on /staging": (
             bool(hsm_init)
             and "cp -RP" in hsm_init
@@ -4022,6 +4285,10 @@ def check_helm_template_sources(findings: Findings) -> None:
         ("_helpers.tpl", 'not (has $metricsPortStr $metricsAllowedPorts)', 'false', "integer service port and ingress allowlist guard"),
         ("_helpers.tpl", 'regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Values.fullnameOverride', 'true', "RFC 1035 DNS label guard"),
         ("_helpers.tpl", '"limit" 52', '"limit" 60', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
+        ("_helpers.tpl", 'has $name (list "witness-service" "transparency-service")', 'false',
+         "production stateful archive service requires StatefulSet"),
+        ("_podtemplate.tpl", 'has $serviceName (list "witness-service" "transparency-service")', 'false',
+         "production stateful archive service requires StatefulSet"),
         ("statefulset.yaml", '        name: data', '        name: journal', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
         ("_podtemplate.tpl", '        - name: data', '        - name: journal', "StatefulSet 52-char cap and ec63c49b headless compatibility"),
         ("_helpers.tpl", 'app.kubernetes.io/name: {{ include "bg-open-wallet.name" .root | quote }}',
@@ -4159,6 +4426,10 @@ def check_render_guards(
     numeric_extra_env["services"]["operator-portal"]["env"].pop("OPERATOR_PORT", None)
     numeric_extra_env["services"]["operator-portal"]["extraEnv"] = [{"name": "OPERATOR_PORT", "value": 8080}]
     headless = helm_headless_service_name(long_fullname, "ops-keys")
+    unlisted_metrics_port = pick_unlisted_port(
+        ((production.get("global") or {}).get("networkPolicy") or {}).get("metricsAllowedPorts") or [],
+        start=9191,
+    )
     selfcare_mutations = [
         ("selfcare targets disabled wallet-provider",
          mutated(["services", "wallet-provider", "enabled"], False, selfcare_ready), "pointing to disabled Service wallet-provider"),
@@ -4221,7 +4492,11 @@ def check_render_guards(
         ("exposed custom port outside platform ingress allowlist",
          mutated(["services", "trust-publication", "port"], 8181), "ingressAllowedPorts"),
         ("custom metricsPort outside platform metrics allowlist",
-         mutated(["services", "witness-service", "metricsPort"], 9191), "metricsAllowedPorts"),
+         mutated(["services", "witness-service", "metricsPort"], unlisted_metrics_port), "metricsAllowedPorts"),
+        ("witness-service statefulSet disabled in production",
+         mutated(["services", "witness-service", "statefulSet"], False), "stateful archive service"),
+        ("transparency-service statefulSet disabled in production",
+         mutated(["services", "transparency-service", "statefulSet"], False), "stateful archive service"),
         ("extraEgress external TCP 443 with empty externalHttpsCidrs", deep_merge(production, {
             "global": {"networkPolicy": {"externalHttpsCidrs": []}},
             "services": {"trust-publication": {"extraEgress": [{
@@ -4648,12 +4923,15 @@ def main(argv: list[str] | None = None) -> int:
     production_only = loaded[PRODUCTION_VALUES]
     overrides = loaded[CI_FIXTURE]
     production = deep_merge(base, production_only)
+    production_fixture = deep_merge(production, overrides)
 
     checks: list[tuple[str, Callable[[], None]]] = [
         ("regression-tests", lambda: check_regression_tests(findings)),
         ("terraform", lambda: check_terraform(findings, production, terraform, mirror)),
         ("hsm-manifest", lambda: check_hsm_manifest(findings, production)),
-        ("platform-network-policies", lambda: check_platform_policies(findings, production)),
+        ("platform-network-policies", lambda: check_platform_policies(
+            findings, production_fixture, base_values=base, production_values=production,
+        )),
         ("production-fixture-network", lambda: check_fixture_network(findings, overrides)),
         ("readiness", lambda: check_readiness(findings, base, production_only, overrides)),
         ("selfcare-entrypoint", lambda: check_selfcare_entrypoint(findings)),

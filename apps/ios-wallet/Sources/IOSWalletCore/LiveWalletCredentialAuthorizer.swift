@@ -157,9 +157,9 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         if let methods = metadata["code_challenge_methods_supported"] as? [String], !methods.contains("S256") {
             throw LiveWalletError.unexpectedResponse
         }
-        let par = try endpoint(metadata["pushed_authorization_request_endpoint"])
-        let authorize = try endpoint(metadata["authorization_endpoint"])
-        let tokenPath = try endpoint(metadata["token_endpoint"])
+        let par = try endpoint(metadata["pushed_authorization_request_endpoint"], allowQuery: true)
+        let authorize = try endpoint(metadata["authorization_endpoint"], allowQuery: false)
+        let tokenPath = try endpoint(metadata["token_endpoint"], allowQuery: true)
         let verifier = Self.random(32)
         let state = Self.random(32)
         // A WIA is admitted for one pushed request only.
@@ -283,11 +283,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     private func dpopProof(destination: String, accessToken: String?) throws -> String {
         guard var url = URLComponents(string: destination), url.scheme?.lowercased() == "https",
-              let host = url.host, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
+              let host = url.host, url.user == nil, url.password == nil, url.fragment == nil
         else { throw LiveWalletError.unexpectedResponse }
         url.scheme = "https"
         url.host = host.lowercased()
         if url.port == 443 { url.port = nil }
+        url.percentEncodedQuery = nil
+        url.percentEncodedFragment = nil
         guard let htu = url.string else { throw LiveWalletError.unexpectedResponse }
         var claims: [String: Any] = ["htm": "POST", "htu": htu, "iat": Int(clock().timeIntervalSince1970),
                                      "jti": Self.random(16)]
@@ -320,13 +322,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return channel
     }
 
-    /// An advertised endpoint must be an https URL on the authorization server itself; returns its percent-encoded path.
-    private func endpoint(_ value: Any?) throws -> String {
-        let components = try authorizationServerResource(value)
+    /// An advertised endpoint must be an https URL on the authorization server itself; returns its percent-encoded path (plus query when allowed).
+    private func endpoint(_ value: Any?, allowQuery: Bool = false) throws -> String {
+        let components = try authorizationServerResource(value, allowQuery: allowQuery)
         let path = components.percentEncodedPath
         guard path.hasPrefix("/"), !hasDotPathSegment(components)
         else { throw LiveWalletError.unexpectedResponse }
-        return path
+        return path + (components.percentEncodedQuery.map { "?\($0)" } ?? "")
     }
 
     private func positiveInteger(_ value: Any?, range: ClosedRange<Int64>) throws -> Int64 {
@@ -335,10 +337,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         return parsed
     }
 
-    private func authorizationServerResource(_ value: Any?) throws -> URLComponents {
+    private func authorizationServerResource(_ value: Any?, allowQuery: Bool = false) throws -> URLComponents {
         guard let components = URLComponents(string: try text(value)), components.scheme == "https",
               components.host?.lowercased() == authorizationServer, (components.port ?? 443) == 443,
-              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil
+              components.user == nil, components.password == nil,
+              (allowQuery || components.percentEncodedQuery == nil), components.fragment == nil
         else { throw LiveWalletError.unexpectedResponse }
         return components
     }

@@ -86,7 +86,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         PidBatchIssuance.admitIssuedBatch(
             pool = pidBatchPool,
             instances = instances,
-            trustedIssuerRoots = trustStore.issuerRoots(),
+            trustedIssuerRoots = trustStore.pidIssuerRoots(),
             deviceKeyFor = ::hardwarePublicKey,
             now = now,
         )
@@ -135,7 +135,8 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
         factory.credentialHooks.pidRemaining = { now -> pidBatchPool.availableCountAt(now) }
         factory.credentialHooks.pidValidUntil = { pidBatchPool.latestValidUntil }
-        factory.credentialHooks.issuerRoots = { trustStore.issuerRoots() }
+        factory.credentialHooks.pidIssuerRoots = { trustStore.pidIssuerRoots() }
+        factory.credentialHooks.eaaIssuerRoots = { trustStore.eaaIssuerRoots() }
     }
 
     private val livePreferences = LivePreferences.android(application)

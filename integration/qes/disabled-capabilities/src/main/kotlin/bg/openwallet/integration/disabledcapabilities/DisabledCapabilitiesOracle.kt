@@ -1,5 +1,6 @@
 package bg.openwallet.integration.disabledcapabilities
 
+import java.io.StringReader
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -8,6 +9,10 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.stream.Collectors
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
 
 class ProofFailure(message: String) : IllegalStateException(message)
 
@@ -1802,7 +1807,7 @@ internal object DisabledCapabilitiesOracle {
         }
         val sourceLanguage = if (language == "swift") SourceLanguage.SWIFT else SourceLanguage.KOTLIN
         return sources.flatMap { (path, source) ->
-            pattern.findAll(code(source, sourceLanguage)).map { match ->
+            pattern.findAll(code(source, sourceLanguage, maskStrings = true)).map { match ->
                 "$path:${match.groupValues[1]}:${match.groupValues[2].trim('`')}"
             }.toList()
         }.sorted()
@@ -1818,9 +1823,31 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun inspectVerificationMetadata(source: String) {
-        val coordinates = Regex(
-            "<component group=\"([^\"]+)\" name=\"([^\"]+)\" version=\"([^\"]+)\">",
-        ).findAll(source).map { "${it.groupValues[1]}:${it.groupValues[2]}:${it.groupValues[3]}" }.sorted().toList()
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+        }
+        val document = try {
+            factory.newDocumentBuilder().parse(InputSource(StringReader(source)))
+        } catch (error: Exception) {
+            throw ProofFailure("VERIFICATION_METADATA_XML_INVALID error=${error.message}")
+        }
+        val nodes = document.getElementsByTagNameNS("*", "component")
+        val coordinates = buildList {
+            for (index in 0 until nodes.length) {
+                val element = nodes.item(index) as? Element ?: continue
+                val group = element.getAttribute("group")
+                val name = element.getAttribute("name")
+                val version = element.getAttribute("version")
+                add("$group:$name:$version")
+            }
+        }.sorted()
         val disabled = coordinates.filter { coordinate ->
             disabledCoordinate.containsMatchIn(coordinate.substringBeforeLast(':'))
         }

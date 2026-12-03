@@ -185,11 +185,14 @@ struct TestMdocIssuer {
     var rootDER: Data { chain.root.der }
     var leafDER: Data { chain.leaf.der }
 
-    init(documentSignerEKU: Bool = true, now: Date = Date()) throws {
+    init(documentSignerEKU: Bool = true, sanDNSNames: [String] = [], sanURIs: [String] = [], now: Date = Date()) throws {
         key = try WalletECDSA.generate()
         chain = try X509SyntheticIssuer.issue(
             publicKey: key.publicKey,
-            options: SyntheticLeafOptions(purpose: .documentSigning, validityDays: 30, documentSignerEKU: documentSignerEKU),
+            options: SyntheticLeafOptions(
+                purpose: .documentSigning, validityDays: 30, documentSignerEKU: documentSignerEKU,
+                sanDNSNames: sanDNSNames, sanURIs: sanURIs
+            ),
             now: now
         )
     }

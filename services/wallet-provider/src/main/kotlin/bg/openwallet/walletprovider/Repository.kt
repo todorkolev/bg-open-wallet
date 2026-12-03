@@ -1099,7 +1099,7 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
-    private class LegacyConsumedNonceException(val replayId: String, val expiresAt: Instant) : RuntimeException()
+    private class LegacyConsumedNonceException : RuntimeException()
 
     private fun backfillConsumedCanonicalNonce(connection: Connection, replayId: String, expiresAt: Instant) {
         connection.prepareStatement(
@@ -1113,7 +1113,16 @@ class JdbcWalletRepository internal constructor(
     }
 
     override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant) {
-        connection().use { connection -> writeSignedNonce(connection, nonce, now, consume = false) }
+        connection().use { connection ->
+            connection.autoCommit = false
+            try {
+                writeSignedNonce(connection, nonce, now, consume = false)
+                connection.commit()
+            } catch (failure: Exception) {
+                connection.rollback()
+                throw failure
+            }
+        }
     }
 
     private fun writeSignedNonce(connection: Connection, nonce: VerifiedIssuerNonce, now: Instant, consume: Boolean) {
@@ -1124,11 +1133,7 @@ class JdbcWalletRepository internal constructor(
         }
         val matchedLegacyIds = mutableListOf<String>()
         if (nonce.legacyReplayIds.isNotEmpty()) {
-            val selectSql = if (consume) {
-                "SELECT consumed, expires_at FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE"
-            } else {
-                "SELECT consumed, expires_at FROM wp_signed_issuer_nonce WHERE replay_id = ?"
-            }
+            val selectSql = "SELECT consumed, expires_at FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE"
             connection.prepareStatement(selectSql).use { statement ->
                 for (legacyId in nonce.legacyReplayIds) {
                     statement.setString(1, legacyId)
@@ -1137,8 +1142,10 @@ class JdbcWalletRepository internal constructor(
                     }
                     if (legacyRow != null && legacyRow.first) {
                         val effectiveExpiry = maxOf(nonce.expiresAt, legacyRow.second)
-                        if (consume) throw LegacyConsumedNonceException(nonce.replayId, effectiveExpiry)
+                        // Backfill while still holding the FOR UPDATE lock on the legacy row so there is zero
+                        // window between lock release and canonical consumed-marker visibility.
                         backfillConsumedCanonicalNonce(connection, nonce.replayId, effectiveExpiry)
+                        if (consume) throw LegacyConsumedNonceException()
                         return
                     }
                     if (legacyRow != null) matchedLegacyIds += legacyId
@@ -1193,12 +1200,16 @@ class JdbcWalletRepository internal constructor(
                 if (live != nonce || nonce.consumed || !now.isBefore(nonce.expiresAt)) {
                     throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
                 }
+            }
+            // Check and consume/backfill signedNonce BEFORE any issuance writes so a consumed legacy row
+            // can commit its canonical backfill atomically while holding FOR UPDATE with zero issuance mutations.
+            if (signedNonce != null) writeSignedNonce(connection, signedNonce, now, consume = true)
+            if (nonce != null) {
                 connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=?").use {
                     it.setString(1, nonce.receiptId)
                     check(it.executeUpdate() == 1)
                 }
             }
-            if (signedNonce != null) writeSignedNonce(connection, signedNonce, now, consume = true)
             if (enrolledKeys.isNotEmpty()) {
                 requireSeparateWalletKeys(connection, enrolledKeys.values)
                 requireFreshUnitKeys(connection, enrolledKeys.values)
@@ -1232,10 +1243,10 @@ class JdbcWalletRepository internal constructor(
             }
             connection.commit()
             attestation.compact
-        } catch (legacy: LegacyConsumedNonceException) {
-            connection.rollback()
-            connection.autoCommit = true
-            backfillConsumedCanonicalNonce(connection, legacy.replayId, legacy.expiresAt)
+        } catch (_: LegacyConsumedNonceException) {
+            // Zero issuance writes have been made; commit the canonical consumed backfill atomically
+            // while releasing the FOR UPDATE lock on the legacy row.
+            connection.commit()
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         } catch (failure: Exception) {
             connection.rollback()

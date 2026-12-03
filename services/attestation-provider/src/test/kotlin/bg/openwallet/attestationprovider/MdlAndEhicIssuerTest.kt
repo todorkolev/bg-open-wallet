@@ -73,6 +73,7 @@ internal fun buildIssuerCertPair(
     now: Instant,
     ekuOid: String? = null,
     revokeLeaf: Boolean = false,
+    sanDnsNames: List<String> = listOf("attest.bg-open-wallet.test"),
 ): IssuerCertPair {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = generateEcP256()
@@ -108,6 +109,13 @@ internal fun buildIssuerCertPair(
                     Extension.extendedKeyUsage,
                     false,
                     ExtendedKeyUsage(KeyPurposeId.getInstance(ASN1ObjectIdentifier(ekuOid))),
+                )
+            }
+            if (sanDnsNames.isNotEmpty()) {
+                addExtension(
+                    Extension.subjectAlternativeName,
+                    false,
+                    GeneralNames(sanDnsNames.map { GeneralName(GeneralName.dNSName, it) }.toTypedArray()),
                 )
             }
             addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(leafKey.public))

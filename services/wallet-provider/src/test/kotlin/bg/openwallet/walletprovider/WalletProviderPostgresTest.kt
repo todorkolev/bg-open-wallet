@@ -1168,23 +1168,72 @@ private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: Emb
     }
 
     // Even without a prior registerSignedNonce callback, a direct consume attempt against a legacy `:443` consumed
-    // nonce must reject AND durably backfill the canonical consumed row (surviving the outer transaction rollback).
+    // nonce must reject AND atomically backfill the canonical consumed row WHILE holding the FOR UPDATE lock on the
+    // legacy row (zero window between lock release and canonical marker visibility) with zero issuance side effects.
     val directReplayedNonce = verifySignedIssuerNonce(signIssuerNonce("https://attest.example.bg:443", consumedDirectJti), pinned, now)
     check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}'") == 0L)
-    val directReplayFailure = runCatching {
-        fixture.repository.commitMobileAttestation(
-            unit = fixture.unit,
-            nonce = null,
-            now = now,
-            signedNonce = directReplayedNonce,
-            holderKeys = listOf(p256Jwk()),
-        ) {
-            MobileAttestation("replayed-pg-direct-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 904, now.plusSeconds(3600)))
+    val initialStatusCount = count(database, "wp_status_index")
+    val initialWiaCount = count(database, "wp_mobile_wia_status")
+    val initialHolderHistory = count(database, "wp_mobile_holder_key_history")
+    val legacyLockAcquired = CountDownLatch(1)
+    val releaseLegacyLock = CountDownLatch(1)
+    val pool = Executors.newSingleThreadExecutor()
+    try {
+        val holderFuture = pool.submit {
+            DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { conn ->
+                conn.autoCommit = false
+                conn.prepareStatement(
+                    "SELECT consumed FROM wp_signed_issuer_nonce WHERE replay_id = ? FOR UPDATE",
+                ).use { stmt ->
+                    stmt.setString(1, legacyConsumedDirectReplayId)
+                    stmt.executeQuery().use { rows -> check(rows.next() && rows.getBoolean(1)) }
+                }
+                legacyLockAcquired.countDown()
+                check(releaseLegacyLock.await(10, TimeUnit.SECONDS))
+                conn.commit()
+            }
         }
-    }.exceptionOrNull()
-    check(directReplayFailure is WalletProviderException && directReplayFailure.code == "WUA_NONCE_BINDING_MISMATCH")
-    check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}' AND consumed=true") == 1L) {
-        "commitMobileAttestation must backfill canonical consumed row after observing legacy :443 consumed nonce"
+        check(legacyLockAcquired.await(5, TimeUnit.SECONDS))
+        val commitWorker = Executors.newSingleThreadExecutor()
+        try {
+            val attemptFuture = commitWorker.submit<Throwable?> {
+                runCatching {
+                    fixture.repository.commitMobileAttestation(
+                        unit = fixture.unit,
+                        nonce = null,
+                        now = now,
+                        signedNonce = directReplayedNonce,
+                        holderKeys = listOf(p256Jwk()),
+                    ) {
+                        MobileAttestation("replayed-pg-direct-ka", StatusIndexKind.KA_KEY_STORAGE_STATUS, StatusReference(config.kaStatusUri, 904, now.plusSeconds(3600)))
+                    }
+                }.exceptionOrNull()
+            }
+            // Wait briefly so commitMobileAttestation blocks on the legacy row FOR UPDATE lock; canonical row must not exist yet.
+            Thread.sleep(150)
+            check(!attemptFuture.isDone) { "commitMobileAttestation did not wait on legacy row FOR UPDATE lock" }
+            check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}'") == 0L)
+            releaseLegacyLock.countDown()
+            holderFuture.get(10, TimeUnit.SECONDS)
+            // Immediately after commitMobileAttestation completes, canonical row MUST already be durably visible
+            // (committed before releasing its FOR UPDATE lock) and ZERO issuance rows committed.
+            val directReplayFailure = attemptFuture.get(10, TimeUnit.SECONDS)
+            check(directReplayFailure is WalletProviderException && directReplayFailure.code == "WUA_NONCE_BINDING_MISMATCH") {
+                "expected WUA_NONCE_BINDING_MISMATCH, got $directReplayFailure"
+            }
+            check(count(database, "wp_signed_issuer_nonce", "replay_id='${directReplayedNonce.replayId}' AND consumed=true") == 1L) {
+                "commitMobileAttestation must atomically backfill canonical consumed row while holding FOR UPDATE lock"
+            }
+            check(count(database, "wp_status_index") == initialStatusCount &&
+                count(database, "wp_mobile_wia_status") == initialWiaCount &&
+                count(database, "wp_mobile_holder_key_history") == initialHolderHistory) {
+                "replay rejection must commit zero issuance side effects"
+            }
+        } finally {
+            commitWorker.shutdownNow()
+        }
+    } finally {
+        pool.shutdownNow()
     }
 
     // An unconsumed legacy `:443` nonce can be consumed once, marking both canonical and legacy rows consumed.

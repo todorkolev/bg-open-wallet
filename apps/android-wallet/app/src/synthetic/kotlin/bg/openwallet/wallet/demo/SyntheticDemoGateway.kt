@@ -58,7 +58,7 @@ internal class SyntheticDemoGateway(
 
     override suspend fun beginPid(scenario: PidScenario) = lock.withLock {
         operational()
-        check(scenario != PidScenario.STANDARD || credential(CredentialKind.PID) == null)
+        check(scenario != PidScenario.STANDARD || canIssue(CredentialKind.PID))
         pid?.client?.cancelOrCrash()
         DemoPidTransaction(scenario, ::now).also { pid = it }.progress()
     }
@@ -66,7 +66,8 @@ internal class SyntheticDemoGateway(
     override suspend fun advancePid() = lock.withLock {
         val transaction = requireNotNull(pid)
         if (transaction.client?.state == PidTransactionState.PAIR_PENDING) {
-            check(credential(CredentialKind.PID) == null)
+            check(canIssue(CredentialKind.PID))
+            val existingPid = credential(CredentialKind.PID) as? StoredCredential.Pid
             val existingAge = credential(CredentialKind.AGE) as? StoredCredential.Age
             val needsAge = existingAge == null || !hasFullValidAgePool(existingAge)
             val (pair, activatedAt) = transaction.prepareActivation()
@@ -82,14 +83,20 @@ internal class SyntheticDemoGateway(
                     records += poaHistoryRecord(epoch)
                     nextFull = nextFull.copy(consumedAgeOrdinal = 0)
                 }
-                val retained = if (needsAge && existingAge != null) {
-                    data.wallet.credentials - existingAge
-                } else data.wallet.credentials
+                val replaced = buildList<StoredCredential> {
+                    if (existingPid != null) add(existingPid)
+                    if (needsAge && existingAge != null) add(existingAge)
+                }
+                val retained = data.wallet.credentials.filterNot { it in replaced }
                 commit(data.wallet.copy(credentials = retained + added, full = nextFull), records)
             } catch (failure: Exception) {
                 pair.holderPrivate.fill(0)
                 newAge?.privateKeys?.forEach { it.fill(0) }
                 throw failure
+            }
+            if (existingPid != null) {
+                existingPid.holderPrivate.fill(0)
+                disclosure = null
             }
             if (needsAge && existingAge != null) existingAge.privateKeys.forEach { it.fill(0) }
             transaction.completeActivation(pair.receipt, activatedAt)
@@ -107,7 +114,8 @@ internal class SyntheticDemoGateway(
 
     override suspend fun issueDrivingLicence() = lock.withLock {
         operational()
-        check(credential(CredentialKind.MDL) == null)
+        check(canIssue(CredentialKind.MDL))
+        val existingMdl = credential(CredentialKind.MDL) as? StoredCredential.Mdl
         val at = now()
         val mdl = issueMdl(at)
         val record = LocalHistoryRecord(
@@ -117,13 +125,23 @@ internal class SyntheticDemoGateway(
                 listOf(MDL_DOC_TYPE), listOf(MDL_DOC_TYPE), true, "$MDL_AUTHORITY/registration", null,
             ),
         )
-        updateCredential(mdl, listOf(record))
+        try {
+            replaceCredential(existingMdl, mdl, listOf(record))
+        } catch (failure: Exception) {
+            mdl.holderPrivate.fill(0)
+            throw failure
+        }
+        if (existingMdl != null) {
+            existingMdl.holderPrivate.fill(0)
+            disclosure = null
+        }
         mdl.project()
     }
 
     override suspend fun issueHealthCard() = lock.withLock {
         operational()
-        check(credential(CredentialKind.EHIC) == null)
+        check(canIssue(CredentialKind.EHIC))
+        val existingEhic = credential(CredentialKind.EHIC) as? StoredCredential.Ehic
         val at = now()
         val ehic = issueEhic(at)
         val record = LocalHistoryRecord(
@@ -133,7 +151,16 @@ internal class SyntheticDemoGateway(
                 listOf(EHIC_TYPE), listOf(EHIC_TYPE), true, "$EHIC_AUTHORITY/registration", null,
             ),
         )
-        updateCredential(ehic, listOf(record))
+        try {
+            replaceCredential(existingEhic, ehic, listOf(record))
+        } catch (failure: Exception) {
+            ehic.holderPrivate.fill(0)
+            throw failure
+        }
+        if (existingEhic != null) {
+            existingEhic.holderPrivate.fill(0)
+            disclosure = null
+        }
         ehic.project()
     }
 
@@ -364,6 +391,14 @@ internal class SyntheticDemoGateway(
 
     private fun credential(kind: CredentialKind) = data.wallet.credentials.singleOrNull { it.kind == kind }
 
+    private fun canIssue(kind: CredentialKind): Boolean {
+        val existing = credential(kind) ?: return true
+        val projected = existing.project()
+        if (now() >= projected.validUntil) return true
+        if (kind == CredentialKind.PID && projected.remainingCount == 0) return true
+        return false
+    }
+
     private fun hasFullValidAgePool(age: StoredCredential.Age): Boolean {
         if (age.privateKeys.size != ProofOfAgeContract.KEY_COUNT || age.privateKeys.any { it.isEmpty() }) return false
         val projected = age.project()
@@ -376,8 +411,14 @@ internal class SyntheticDemoGateway(
         "https://attest.bg-open-wallet.test/registration", null,
     )
 
-    private fun updateCredential(item: StoredCredential, records: List<LocalHistoryRecord>) =
-        commit(data.wallet.copy(credentials = data.wallet.credentials + item), records)
+    private fun replaceCredential(
+        existing: StoredCredential?,
+        item: StoredCredential,
+        records: List<LocalHistoryRecord>,
+    ) {
+        val retained = if (existing != null) data.wallet.credentials - existing else data.wallet.credentials
+        commit(data.wallet.copy(credentials = retained + item), records)
+    }
 
     private fun persistActivation(progress: ActivationProgress): ActivationProgress {
         try {

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import IOSWalletCore
 
@@ -548,4 +551,43 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     #expect(state.didUnsubscribe(centralID: centralA, characteristicUUID: s2c) == true)
     #expect(state.activeCentralID == nil)
     #expect(state.subscribedCentrals.isEmpty)
+}
+
+@Test func pidBatchPoolCountsOnlyUnexpiredInstancesForAvailabilityAndReplenishment() async throws {
+    let now = Date()
+    let pool = PidBatchPool(lowWaterMark: 1)
+    try pool.addBatch([
+        SingleUsePidInstance(
+            instanceID: "pid-expired",
+            keyAlias: "alias-expired",
+            statusIndex: 1,
+            encodedCredential: Data("expired-mdoc".utf8),
+            validUntil: now.addingTimeInterval(-60)
+        ),
+        SingleUsePidInstance(
+            instanceID: "pid-usable",
+            keyAlias: "alias-usable",
+            statusIndex: 2,
+            encodedCredential: Data("usable-mdoc".utf8),
+            validUntil: now.addingTimeInterval(3_600)
+        ),
+    ])
+
+    #expect(pool.availableCount(at: now) == 1)
+    #expect(pool.remainingCount == 1)
+    #expect(pool.needsReplenishment(at: now))
+    #expect(pool.needsReplenishment)
+
+    struct UnusedTransport: WalletHTTPTransport {
+        func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+            throw WalletIssue.liveUnavailable
+        }
+    }
+    let gateway = LiveWalletHTTPGateway(
+        transport: UnusedTransport(), domains: .synthetic, storage: MemoryWalletStorage(),
+        pidBatchPool: pool, clock: { now })
+    let pidDoc = try #require(await gateway.snapshot().documents.first { $0.kind == .pid })
+    #expect(pidDoc.remainingCount == 1)
+    #expect(pidDoc.count == 1)
+    #expect(pidDoc.isValid(at: now))
 }

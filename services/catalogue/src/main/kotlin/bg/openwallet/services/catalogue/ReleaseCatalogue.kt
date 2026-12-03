@@ -137,7 +137,7 @@ class VerifiedCatalogue internal constructor(
     internal val ageProof: VerifiedAgeProofProfile?,
 ) {
     fun requireCurrent(now: Instant): VerifiedCatalogue {
-        if (now < effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
+        if (now < effectiveFrom || now < releaseIssuedAt) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
         if (now >= effectiveUntil || now >= releaseExpiry) refuse(CatalogueReason.EXPIRED)
         if (state == CatalogueState.WITHDRAWN) refuse(CatalogueReason.WITHDRAWN)
         return this

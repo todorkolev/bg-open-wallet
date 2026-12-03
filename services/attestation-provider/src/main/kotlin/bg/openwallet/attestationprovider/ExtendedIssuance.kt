@@ -844,6 +844,8 @@ private const val EXTENDED_STATUS_CACHE_SECONDS = 60L
  * The token is signed by the dedicated status signer when configured, otherwise by the credential type's document
  * signer (whose certificate is then the `x5c` leaf).
  */
+internal data class PublishedExtendedStatusList(val compact: String, val ttlSeconds: Long)
+
 internal class ExtendedStatusListPublisher(
     private val runId: String,
     private val issuerIdentifier: String,
@@ -853,7 +855,13 @@ internal class ExtendedStatusListPublisher(
     private val statusSigner: ExtendedStatusSigner?,
     private val documentSigners: Map<ExtendedCredentialKind, ExtendedDocumentSignerMaterial>,
 ) {
-    private data class Cached(val version: Long, val issuedAt: Instant, val expiresAt: Instant, val compact: String)
+    private data class Cached(
+        val version: Long,
+        val issuedAt: Instant,
+        val expiresAt: Instant,
+        val ttlSeconds: Long,
+        val compact: String,
+    )
     private val cache = mutableMapOf<Pair<ExtendedCredentialKind, String>, Cached>()
 
     private fun signer(kind: ExtendedCredentialKind, now: Instant): Triple<KeyPair, List<ByteArray>, Instant> {
@@ -864,33 +872,47 @@ internal class ExtendedStatusListPublisher(
             } catch (_: CertificateException) {
                 throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
             }
-            return Triple(statusSigner.keyPair, statusSigner.certificateChainDer(), leaf.notAfter.toInstant())
+            val notAfter = leaf.notAfter.toInstant()
+            if (!now.isBefore(notAfter) || notAfter.epochSecond <= now.epochSecond) {
+                throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+            }
+            return Triple(statusSigner.keyPair, statusSigner.certificateChainDer(), notAfter)
         }
         val material = documentSigners[kind] ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val leaf = material.validateAt(now)
         val notAfter = minOf(leaf.notAfter.toInstant(), material.iaca().notAfter.toInstant())
+        if (!now.isBefore(notAfter) || notAfter.epochSecond <= now.epochSecond) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        }
         return Triple(material.keyPair, listOf(leaf.encoded), notAfter)
     }
 
     /** Throws [ProtocolFailure] (SIGNER_UNAVAILABLE / EXPIRED) when this kind's list cannot currently be published. */
     fun requireAvailable(kind: ExtendedCredentialKind, now: Instant) {
-        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
+        if (!now.isBefore(teardown) || teardown.epochSecond <= now.epochSecond) throw ProtocolFailure(FailureReason.EXPIRED)
         signer(kind, now)
     }
 
     @Synchronized
-    fun publish(kind: ExtendedCredentialKind, listId: String): String {
+    fun publish(kind: ExtendedCredentialKind, listId: String): String = publishWithTtl(kind, listId).compact
+
+    @Synchronized
+    fun publishWithTtl(kind: ExtendedCredentialKind, listId: String): PublishedExtendedStatusList {
         require(allocator.isKnownList(kind.statusType, listId)) { "unknown extended status list: $listId" }
         val now = clock.instant()
-        if (!now.isBefore(teardown)) throw ProtocolFailure(FailureReason.EXPIRED)
+        if (!now.isBefore(teardown) || teardown.epochSecond <= now.epochSecond) throw ProtocolFailure(FailureReason.EXPIRED)
         val (keyPair, chain, signerNotAfter) = signer(kind, now)
         val (packed, version) = allocator.packed(kind.statusType, listId)
         cache[kind to listId]?.let { cached ->
             if (cached.version == version && now.isBefore(cached.expiresAt) && !now.isBefore(cached.issuedAt) &&
                 now.isBefore(cached.issuedAt.plusSeconds(EXTENDED_STATUS_CACHE_SECONDS)) &&
-                !now.isAfter(signerNotAfter) && !cached.expiresAt.isAfter(signerNotAfter)
+                now.isBefore(signerNotAfter) && !cached.expiresAt.isAfter(signerNotAfter)
             ) {
-                return cached.compact
+                val remaining = java.time.Duration.between(
+                    now,
+                    minOf(cached.expiresAt, cached.issuedAt.plusSeconds(EXTENDED_STATUS_CACHE_SECONDS), signerNotAfter, teardown),
+                ).seconds.coerceAtLeast(0L)
+                return PublishedExtendedStatusList(cached.compact, minOf(EXTENDED_STATUS_CACHE_SECONDS, cached.ttlSeconds, remaining))
             }
         }
         val issuedAt = Instant.ofEpochSecond(now.epochSecond)
@@ -899,6 +921,7 @@ internal class ExtendedStatusListPublisher(
         val certBound = Instant.ofEpochSecond(signerNotAfter.epochSecond)
         if (!certBound.isAfter(issuedAt)) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
         val expiresAt = minOf(teardownBound, certBound)
+        val jwtTtl = minOf(CanonicalAttestationProfile.statusTtlSeconds, expiresAt.epochSecond - issuedAt.epochSecond)
         val header = JSON.createObjectNode().put("alg", "ES256")
             .put("kid", deriveKeyVersionId("$EXTENDED_STATUS_LOGICAL_KEY_PREFIX-${kind.name}", keyPair.public))
             .put("typ", "statuslist+jwt")
@@ -911,10 +934,14 @@ internal class ExtendedStatusListPublisher(
             .put("run_id", runId)
         payload.set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", zlibBase64Url(packed)))
         payload.put("sub", allocator.listUri(kind.statusType, listId))
-            .put("ttl", minOf(CanonicalAttestationProfile.statusTtlSeconds, expiresAt.epochSecond - issuedAt.epochSecond))
+            .put("ttl", jwtTtl)
         val compact = Jose.sign(header, payload, keyPair)
-        cache[kind to listId] = Cached(version, issuedAt, expiresAt, compact)
-        return compact
+        cache[kind to listId] = Cached(version, issuedAt, expiresAt, jwtTtl, compact)
+        val remaining = java.time.Duration.between(
+            now,
+            minOf(expiresAt, issuedAt.plusSeconds(EXTENDED_STATUS_CACHE_SECONDS), signerNotAfter, teardown),
+        ).seconds.coerceAtLeast(0L)
+        return PublishedExtendedStatusList(compact, minOf(EXTENDED_STATUS_CACHE_SECONDS, jwtTtl, remaining))
     }
 }
 

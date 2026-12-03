@@ -830,12 +830,39 @@ private fun mutationLoadBearing() {
 
     val verificationMetadata = Files.readString(verificationMetadataPath)
     DisabledCapabilitiesOracle.inspectVerificationMetadata(verificationMetadata)
-    expectRed("AC2_QTSP_COORDINATE_ADDITION_RED") {
+    expectRedWith("AC2_QTSP_COORDINATE_ADDITION_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
         DisabledCapabilitiesOracle.inspectVerificationMetadata(
             verificationMetadata.replace(
                 "</components>",
                 "<component group=\"bg.openwallet\" name=\"qtsp-client\" version=\"1\"></component>\n</components>",
             ),
+        )
+    }
+    expectRedWith("AC2_QTSP_COORDINATE_MULTILINE_ADDITION_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</components>",
+                "<component\n  group=\"test\" name=\"qtsp\" version=\"1\"/>\n</components>",
+            ),
+        )
+    }
+    expectRedWith("AC2_QTSP_COORDINATE_REORDERED_ATTRS_RED", "DISABLED_GRADLE_COORDINATE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</components>",
+                "<component name=\"qtsp\" version=\"1\" group=\"test\"/>\n</components>",
+            ),
+        )
+    }
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(
+        verificationMetadata.replace(
+            "</components>",
+            "<!-- <component group=\"test\" name=\"qtsp\" version=\"1\"/> -->\n</components>",
+        ),
+    )
+    expectRedWith("AC2_VERIFICATION_METADATA_DOCTYPE_RED", "VERIFICATION_METADATA_XML_INVALID") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            "<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE verification-metadata []>\n<verification-metadata><components/></verification-metadata>",
         )
     }
 
@@ -913,6 +940,27 @@ private fun mutationLoadBearing() {
             android.toMutableMap().also { sources ->
                 val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nval u = \"https://wallet.egov.bg\"; fun qualifiedSigningIntent() = Unit\n"
+            },
+            ios,
+        )
+    }
+    // Help-text string literals mentioning a disabled declaration name must not trigger false positives,
+    // while an actual declaration (Kotlin or Swift) still fails closed.
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+        android.toMutableMap().also { sources ->
+            val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+            sources[path] = sources.getValue(path) + "\nval help = \"class QesSigner is unavailable\"\n"
+        },
+        ios.toMutableMap().also { sources ->
+            val path = "Sources/IOSWalletCore/Domain.swift"
+            sources[path] = sources.getValue(path) + "\nlet help = \"class QesSigner is unavailable\"\n"
+        },
+    )
+    expectRedWith("AC4_ANDROID_CLASS_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nclass QesSigner\n"
             },
             ios,
         )

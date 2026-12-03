@@ -728,6 +728,57 @@ class SyntheticDemoGatewayTest {
         }
     }
 
+    @Test
+    fun expiredPidMdlAndEhicCanBeRenewedCleanlyInSyntheticDemoGateway() = runBlocking<Unit> {
+        val clock = DemoClock()
+        val vault = Vault()
+        val gateway = vault.open(clock)
+        activate(gateway)
+
+        val initialPid = issuePid(gateway)
+        val initialMdl = gateway.issueDrivingLicence()
+        val initialEhic = gateway.issueHealthCard()
+        assertFalse(isCredentialExpired(initialPid.validUntil, clock.current.epochSecond))
+        assertFalse(isCredentialExpired(initialMdl.validUntil, clock.current.epochSecond))
+        assertFalse(isCredentialExpired(initialEhic.validUntil, clock.current.epochSecond))
+
+        // While unexpired, re-issuance is still refused.
+        expectFailure<IllegalStateException> { gateway.beginPid(PidScenario.STANDARD) }
+        expectFailure<IllegalStateException> { gateway.issueDrivingLicence() }
+        expectFailure<IllegalStateException> { gateway.issueHealthCard() }
+
+        // Advance clock past the expiry of all three credentials.
+        val afterExpiry = maxOf(initialPid.validUntil, initialMdl.validUntil, initialEhic.validUntil) + 60
+        clock.current = Instant.ofEpochSecond(afterExpiry)
+        val expiredCredentials = gateway.snapshot().credentials
+        assertTrue(canIssueCredential(expiredCredentials, CredentialKind.PID, live = false, nowEpochSeconds = afterExpiry))
+        assertTrue(canIssueCredential(expiredCredentials, CredentialKind.MDL, live = false, nowEpochSeconds = afterExpiry))
+        assertTrue(canIssueCredential(expiredCredentials, CredentialKind.EHIC, live = false, nowEpochSeconds = afterExpiry))
+
+        // Renewing PID, mDL, and EHIC succeeds cleanly and replaces the expired entries without duplicates.
+        assertEquals(PidTransactionState.MDOC_PENDING, gateway.beginPid(PidScenario.STANDARD).core?.state)
+        assertEquals(PidTransactionState.SD_JWT_PENDING, gateway.advancePid().core?.state)
+        assertEquals(PidTransactionState.PAIR_PENDING, gateway.advancePid().core?.state)
+        assertEquals(PidTransactionState.ACTIVE, gateway.advancePid().core?.state)
+        val renewedMdl = gateway.issueDrivingLicence()
+        val renewedEhic = gateway.issueHealthCard()
+
+        val renewed = gateway.snapshot().credentials
+        val renewedPid = renewed.single { it.kind == CredentialKind.PID }
+        assertEquals(1, renewed.count { it.kind == CredentialKind.PID })
+        assertEquals(1, renewed.count { it.kind == CredentialKind.MDL })
+        assertEquals(1, renewed.count { it.kind == CredentialKind.EHIC })
+        assertTrue(renewedPid.validUntil > afterExpiry)
+        assertTrue(renewedMdl.validUntil > afterExpiry)
+        assertTrue(renewedEhic.validUntil > afterExpiry)
+        assertFalse(canIssueCredential(renewed, CredentialKind.PID, live = false, nowEpochSeconds = afterExpiry))
+        assertFalse(canIssueCredential(renewed, CredentialKind.MDL, live = false, nowEpochSeconds = afterExpiry))
+        assertFalse(canIssueCredential(renewed, CredentialKind.EHIC, live = false, nowEpochSeconds = afterExpiry))
+        assertTrue(gateway.requestDisclosure(RequestScenario.STANDARD) is DisclosureRequest.Consent)
+        assertTrue(gateway.requestDisclosure(RequestScenario.MDL) is DisclosureRequest.Consent)
+        assertTrue(gateway.requestDisclosure(RequestScenario.EHIC) is DisclosureRequest.Consent)
+    }
+
     private suspend fun activate(gateway: SyntheticDemoGateway): ActivationReceipt {
         assertEquals(ActivationStep.RECOVERY, gateway.beginActivation().step)
         assertEquals(ActivationStep.COMPLETE, gateway.confirmRecovery().step)

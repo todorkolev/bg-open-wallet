@@ -83,8 +83,11 @@ internal interface LiveIssuedCredentialVault {
 
     suspend fun credentials(): List<WalletCredential>
 
-    /** Trusted PID/EAA issuer CA roots from the signed trust list. */
-    fun issuerRoots(): List<X509Certificate>
+    /** Trusted PID issuer CA roots from the signed trust list. */
+    fun pidIssuerRoots(): List<X509Certificate>
+
+    /** Trusted EAA (mDL / EHIC) issuer CA roots from the signed trust list. */
+    fun eaaIssuerRoots(): List<X509Certificate>
 }
 
 internal data class StoredLiveCredential(
@@ -311,6 +314,7 @@ internal object HolderSdJwtVerifier {
             }.getOrElse { refuse() }
         } ?: refuse()
         if (!chainsToRoot(chain, roots, now)) refuse()
+        if (!matchesIssuerSan(chain.first(), expectedIssuer)) refuse()
         val signatureOk = runCatching {
             Signature.getInstance("SHA256withECDSA").run {
                 initVerify(chain.first().publicKey)
@@ -436,6 +440,44 @@ internal object HolderSdJwtVerifier {
             }.getOrDefault(false)
         }
     }.getOrDefault(false)
+
+    /**
+     * RFC 9901 §7.1 / SD-JWT VC §3.5: the verified leaf certificate must bind the signing key to
+     * [expectedIssuer] via a Subject Alternative Name `uniformResourceIdentifier` (tag 6, HTTPS
+     * `:443` canonicalized) or exact case-insensitive `dNSName` (tag 2, no wildcards).
+     */
+    private fun matchesIssuerSan(leaf: X509Certificate, expectedIssuer: String): Boolean = runCatching {
+        val expectedUri = parseUri(expectedIssuer)?.withoutDefaultHttpsPort() ?: return@runCatching false
+        if (!expectedUri.scheme.equals("https", ignoreCase = true) ||
+            expectedUri.host.isNullOrBlank() ||
+            expectedUri.rawUserInfo != null ||
+            expectedUri.rawQuery != null ||
+            expectedUri.rawFragment != null
+        ) {
+            return@runCatching false
+        }
+        val expectedHost = expectedUri.host.lowercase(java.util.Locale.ROOT)
+        if ('*' in expectedHost) return@runCatching false
+        val expectedCanonical = expectedUri.toASCIIString()
+        val sans = leaf.subjectAlternativeNames ?: return@runCatching false
+        sans.any { entry ->
+            val type = entry.getOrNull(0) as? Int ?: return@any false
+            val value = entry.getOrNull(1) as? String ?: return@any false
+            when (type) {
+                2 -> value.isNotEmpty() && '*' !in value && value.equals(expectedHost, ignoreCase = true)
+                6 -> {
+                    val sanUri = parseUri(value)?.withoutDefaultHttpsPort() ?: return@any false
+                    sanUri.scheme.equals("https", ignoreCase = true) &&
+                        !sanUri.host.isNullOrBlank() &&
+                        sanUri.rawUserInfo == null &&
+                        sanUri.rawQuery == null &&
+                        sanUri.rawFragment == null &&
+                        sanUri.toASCIIString() == expectedCanonical
+                }
+                else -> false
+            }
+        }
+    }.getOrDefault(false)
 }
 
 /** Encrypted (AES-GCM, no-backup) vault for live mDL/EHIC credentials plus the PID batch summary. */
@@ -443,7 +485,8 @@ internal class EncryptedLiveCredentialVault(
     private val storage: EncryptedWalletStorage,
     private val admitPid: (List<SingleUsePidInstance>) -> Int,
     private val pidRemaining: (Instant) -> Int,
-    private val roots: () -> List<X509Certificate>,
+    private val pidRoots: () -> List<X509Certificate>,
+    private val eaaRoots: () -> List<X509Certificate> = pidRoots,
     private val pidValidUntil: () -> Instant? = { null },
     private val pidIssuerFallback: () -> String = { "" },
     private val clock: Clock = Clock.systemUTC(),
@@ -451,7 +494,9 @@ internal class EncryptedLiveCredentialVault(
     private val lock = Mutex()
     private var lastAdmittedPid: PidSummary? = null
 
-    override fun issuerRoots(): List<X509Certificate> = roots()
+    override fun pidIssuerRoots(): List<X509Certificate> = pidRoots()
+
+    override fun eaaIssuerRoots(): List<X509Certificate> = eaaRoots()
 
     override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String): Int = lock.withLock {
         val admitted = try {
@@ -501,7 +546,7 @@ internal class EncryptedLiveCredentialVault(
         val remaining = pidRemaining(now)
         val poolExpiry = pidValidUntil()?.takeIf { it != Instant.MAX }?.epochSecond
         buildList {
-            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null) {
+            val pid = state.pid ?: if (remaining > 0 || poolExpiry != null || lastAdmittedPid != null) {
                 val fallback = lastAdmittedPid
                 val validUntil = poolExpiry ?: fallback?.validUntil ?: now.epochSecond
                 PidSummary(
@@ -735,14 +780,16 @@ internal class LiveCredentialHooks {
     @Volatile var admitPid: (List<SingleUsePidInstance>) -> Int = { throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE) }
     @Volatile var pidRemaining: (Instant) -> Int = { 0 }
     @Volatile var pidValidUntil: () -> Instant? = { null }
-    @Volatile var issuerRoots: () -> List<X509Certificate> = { emptyList() }
+    @Volatile var pidIssuerRoots: () -> List<X509Certificate> = { emptyList() }
+    @Volatile var eaaIssuerRoots: () -> List<X509Certificate> = { emptyList() }
 
     fun vault(storage: EncryptedWalletStorage, defaultPidIssuer: String = ""): LiveIssuedCredentialVault =
         EncryptedLiveCredentialVault(
             storage,
             { admitPid(it) },
             { now -> pidRemaining(now) },
-            { issuerRoots() },
+            { pidIssuerRoots() },
+            { eaaIssuerRoots() },
             { pidValidUntil() },
             { defaultPidIssuer },
         )

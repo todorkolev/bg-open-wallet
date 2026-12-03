@@ -566,6 +566,9 @@ true
 {{- if and $prod (not $svc.productionReady) -}}
 {{- fail (printf "Service %s is not production-ready and must stay disabled in production: %s" $name ($svc.pendingReason | default "no reason recorded")) -}}
 {{- end -}}
+{{- if and $prod (has $name (list "witness-service" "transparency-service")) (not $svc.statefulSet) -}}
+{{- fail (printf "Service %s is a stateful archive service and requires statefulSet: true in production" $name) -}}
+{{- end -}}
 {{- if $svc.statefulSet -}}
 {{- if ne (int $svc.replicaCount) 1 -}}
 {{- fail (printf "Service %s is a single-writer StatefulSet and must run exactly 1 replica (got %v)" $name $svc.replicaCount) -}}

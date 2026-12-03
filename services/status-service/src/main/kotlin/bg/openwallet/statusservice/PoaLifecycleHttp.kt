@@ -22,7 +22,7 @@ import java.time.Instant
 internal const val POA_LIFECYCLE_PATH = "/internal/v1/poa/lifecycle"
 private const val POA_PROFILE = "synthetic-proof-of-age-mdoc-v1"
 private const val POA_BATCH_SIZE = 30
-private const val MAX_BODY_BYTES = 16_384
+private const val MAX_BODY_BYTES = 65_536
 
 internal fun poaLifecycleRouter(handler: PoaLifecycleHttp): RouterFunction<ServerResponse> {
     val router = RouterFunctions.route()
@@ -225,7 +225,7 @@ internal class PoaInternalLifecycle(
             """SELECT count(*) AS number FROM status_list WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'""",
         ).bind("run", inputs.runId).map { row, _ -> row.get("number", Long::class.javaObjectType)!! + 1 }.one().flatMap { number ->
             val id = "${inputs.runId}:poa:$number"
-            val uri = "https://status.bg-open-wallet.test/poa/v1/${inputs.runId}/list-$number"
+            val uri = "${inputs.issuer.trimEnd('/')}/poa/v1/${inputs.runId}/list-$number"
             val decoys = StatusList.create(id, StatusListType.PROOF_OF_AGE_MDOC, random).decoySnapshot().keys.toList()
             database.sql(
                 """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,created_at)
@@ -273,40 +273,59 @@ internal class PoaInternalLifecycle(
             val successor = binding.number("successor_generation_id")
             require(decodeB64(jkt).size == 32 && successor > generation)
             val ordered = orderedReferences(refs)
-            JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("aud", "SVC-STATUS")
+            JSON.createObjectNode().put("iss", inputs.issuer.trimEnd('/')).put("aud", "SVC-STATUS")
                 .put("iat", now.epochSecond).put("exp", inputs.plannedTeardown.epochSecond)
-                .put("jti", newAssociationId(random)).put("domain", "BGOW_PROOF_OF_AGE_GENERATION_RETIREMENT_AUTHORIZATION_V1")
+                .put("jti", newAssociationId(random)).put("domain", POA_RETIREMENT_DOMAIN)
                 .put("profile_id", POA_PROFILE).put("run_id", inputs.runId).put("family_dpop_jkt", jkt)
                 .put("successor_batch_association_id", association.associationId)
                 .put("successor_generation_id", successor).put("predecessor_generation_id", generation)
                 .put("target_status", "INVALID").set("ordered_30_predecessor_status_references", ordered)
         }
-        val receipt = prepareReceipt(association, preparedDigest, retirement)
-        if (!commit) return JSON.createObjectNode().put("retirement_authorization_receipt", receipt)
-        if (request.text("retirement_authorization_receipt") != receipt) throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
-        state.register(association)
+        if (!commit) {
+            val receipt = prepareReceipt(association, preparedDigest, retirement)
+            return JSON.createObjectNode().put("retirement_authorization_receipt", receipt)
+        }
+        val (committedReceipt, committedAt) = commitAssociation(
+            association, preparedDigest, request.text("retirement_authorization_receipt"), retirement, now,
+        )
         val digest = sha256Hex(Jcs.encode(JSON.createObjectNode().put("association_sha256", sha256Hex(Jcs.encode(node)))
-            .put("retirement_authorization_receipt", receipt)))
-        return evidence("commit_digest", digest, now).put("retirement_authorization_receipt", receipt)
+            .put("retirement_authorization_receipt", committedReceipt)))
+        return evidence("commit_digest", digest, committedAt).put("retirement_authorization_receipt", committedReceipt)
     }
+
+    private data class ReservationRow(
+        val preparationSha256: String?,
+        val preparedReceipt: String?,
+        val committedReceipt: String?,
+        val committedAt: Instant?,
+        val referenceJson: ByteArray,
+    )
 
     private fun prepareReceipt(
         association: LifecycleAssociation, digest: String, retirement: ObjectNode?,
     ): String = transactions.execute {
         database.sql(
-            """SELECT preparation_sha256,retirement_receipt,reference_json FROM poa_lifecycle_reservation
+            """SELECT preparation_sha256,retirement_receipt,committed_receipt,committed_at,reference_json
+               FROM poa_lifecycle_reservation
                WHERE association_id=:id AND run_id=:run FOR UPDATE""",
         ).bind("id", association.associationId).bind("run", inputs.runId).map { row, _ ->
-            Triple(row.get("preparation_sha256", String::class.java), row.get("retirement_receipt", String::class.java),
-                row.get("reference_json", ByteArray::class.java)!!)
-        }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { (saved, receipt, raw) ->
-            if (references(JSON.readTree(raw)["references"]) != association.poa || (saved != null && saved != digest)) {
+            ReservationRow(
+                row.get("preparation_sha256", String::class.java),
+                row.get("retirement_receipt", String::class.java),
+                row.get("committed_receipt", String::class.java),
+                row.get("committed_at", Instant::class.java),
+                row.get("reference_json", ByteArray::class.java)!!,
+            )
+        }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { row ->
+            if (references(JSON.readTree(row.referenceJson)["references"]) != association.poa ||
+                (row.preparationSha256 != null && row.preparationSha256 != digest)
+            ) {
                 throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
             }
-            if (receipt != null) return@flatMap Mono.just(receipt)
+            if (row.preparedReceipt != null) return@flatMap Mono.just(row.preparedReceipt)
             Mono.fromCallable {
-                if (retirement == null) "NONE" else CompactJwsCodec(signer).sign(retirement,
-                    "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-authorization+jwt", statusHeader = false,
+                if (retirement == null) "NONE" else CompactJwsCodec(signer).sign(
+                    retirement, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false,
                 ).bytes().toString(Charsets.US_ASCII)
             }.subscribeOn(Schedulers.boundedElastic()).flatMap { issued ->
                 database.sql(
@@ -316,6 +335,115 @@ internal class PoaInternalLifecycle(
             }
         }
     }.single().block()!!
+
+    private fun commitAssociation(
+        association: LifecycleAssociation,
+        digest: String,
+        presentedReceipt: String,
+        retirement: ObjectNode?,
+        now: Instant,
+    ): Pair<String, Instant> {
+        val commitTime = Instant.ofEpochSecond(now.epochSecond)
+        return transactions.execute {
+            database.sql(
+                """SELECT preparation_sha256,retirement_receipt,committed_receipt,committed_at,reference_json
+                   FROM poa_lifecycle_reservation
+                   WHERE association_id=:id AND run_id=:run FOR UPDATE""",
+            ).bind("id", association.associationId).bind("run", inputs.runId).map { row, _ ->
+                ReservationRow(
+                    row.get("preparation_sha256", String::class.java),
+                    row.get("retirement_receipt", String::class.java),
+                    row.get("committed_receipt", String::class.java),
+                    row.get("committed_at", Instant::class.java),
+                    row.get("reference_json", ByteArray::class.java)!!,
+                )
+            }.one().switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT))).flatMap { row ->
+                if (references(JSON.readTree(row.referenceJson)["references"]) != association.poa ||
+                    (row.preparationSha256 != null && row.preparationSha256 != digest)
+                ) {
+                    throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+                }
+                if (row.committedReceipt != null && row.committedAt != null) {
+                    if (presentedReceipt != row.preparedReceipt && presentedReceipt != row.committedReceipt) {
+                        throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+                    }
+                    return@flatMap Mono.just(row.committedReceipt to row.committedAt)
+                }
+                val expectedPrepared = row.preparedReceipt ?: if (retirement == null) "NONE" else null
+                if (expectedPrepared == null || presentedReceipt != expectedPrepared) {
+                    throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+                }
+                Mono.fromCallable {
+                    if (retirement == null) {
+                        "NONE"
+                    } else {
+                        val preparedClaims = CompactJwsCodec(signer).verify(
+                            ascii(expectedPrepared), POA_RETIREMENT_RECEIPT_TYP, RECEIPT_CLAIMS_SET, statusHeader = false,
+                        )
+                        val preparedIat = preparedClaims["iat"].asLong()
+                        if (preparedIat == commitTime.epochSecond) {
+                            expectedPrepared
+                        } else {
+                            val commitClaims = retirement.deepCopy()
+                            commitClaims.put("jti", preparedClaims["jti"].asString())
+                            commitClaims.put("iat", commitTime.epochSecond)
+                            CompactJwsCodec(signer).sign(commitClaims, POA_RETIREMENT_RECEIPT_TYP, statusHeader = false)
+                                .bytes().toString(Charsets.US_ASCII)
+                        }
+                    }
+                }.subscribeOn(Schedulers.boundedElastic()).flatMap { committedReceipt ->
+                    database.sql("SELECT 1 FROM poa_association WHERE association_id=:id")
+                        .bind("id", association.associationId).map { _, _ -> true }.one()
+                        .defaultIfEmpty(false)
+                        .flatMap { exists ->
+                            val registerMono: Mono<Void> = if (exists) {
+                                Mono.empty()
+                            } else {
+                                database.sql(
+                                    """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
+                                       ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
+                                       VALUES(:profile,:run,:id,:wu,:wi,:we,:ku,:ki,:ke,:created,:expires,:created)""",
+                                ).bind("profile", association.profileId).bind("run", association.runId).bind("id", association.associationId)
+                                    .bind("wu", association.wia.listUri).bind("wi", association.wia.statusIndex).bind("we", association.wiaStatusExp)
+                                    .bind("ku", association.ka.listUri).bind("ki", association.ka.statusIndex).bind("ke", association.kaStatusExp)
+                                    .bind("created", association.createdAt).bind("expires", association.expiresAt).fetch().rowsUpdated()
+                                    .thenMany(reactor.core.publisher.Flux.fromIterable(association.poa).concatMap { ref ->
+                                        database.sql(
+                                            """INSERT INTO poa_status_reference(association_id,credential_ordinal,list_uri,status_index,credential_valid_until,status_value)
+                                               VALUES(:id,:ordinal,:uri,:idx,:until,0)""",
+                                        ).bind("id", association.associationId).bind("ordinal", ref.credentialOrdinal).bind("uri", ref.listUri)
+                                            .bind("idx", ref.statusIndex).bind("until", ref.credentialValidUntil).fetch().rowsUpdated()
+                                    }).then(
+                                        database.sql(
+                                            "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('ASSOCIATION_REGISTERED',:id,:payload,:at)",
+                                        ).bind("id", association.associationId).bind("payload", "30").bind("at", association.createdAt).fetch().rowsUpdated(),
+                                    ).then()
+                            }
+                            registerMono.then(
+                                database.sql(
+                                    """UPDATE poa_lifecycle_reservation
+                                       SET preparation_sha256=:digest,
+                                           retirement_receipt=COALESCE(retirement_receipt,:prepared),
+                                           committed_receipt=:committed,
+                                           committed_at=:at
+                                       WHERE association_id=:id""",
+                                ).bind("digest", digest).bind("prepared", expectedPrepared)
+                                    .bind("committed", committedReceipt).bind("at", commitTime)
+                                    .bind("id", association.associationId).fetch().rowsUpdated(),
+                            ).thenReturn(committedReceipt to commitTime)
+                        }
+                }
+            }
+        }.single().block()!!
+    }
+
+    private companion object {
+        val RECEIPT_CLAIMS_SET = setOf(
+            "iss", "aud", "iat", "exp", "jti", "domain", "profile_id", "run_id", "family_dpop_jkt",
+            "successor_batch_association_id", "successor_generation_id", "predecessor_generation_id",
+            "ordered_30_predecessor_status_references", "target_status",
+        )
+    }
 
     private fun retire(request: ObjectNode, now: Instant): ObjectNode {
         val (generation, refs) = retirementCommand(request)

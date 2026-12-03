@@ -75,6 +75,7 @@ private actor IssuerFixture: WalletHTTPTransport {
     private let nonceInProfile: Bool
     private let explicitExtendedPort: Bool
     private let extendedEndpointPrefix: String
+    private let endpointQuery: String
     private var pidHost: String { LiveWalletService.pid.authority(in: domains) }
     private var attestHost: String { LiveWalletService.attestation.authority(in: domains) }
     private var pidIssuer: String { "https://" + pidHost + (explicitPIDPort ? ":443" : "") }
@@ -96,6 +97,7 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var batches = 0
     private var advertiseMobileNonce = true
     private var explicitPIDPort = false
+    private var pidIssuerOverride: String?
     private var pidNonceEndpoint: String?
     private var pidNonce: String?
     private var pidNonceResponse: Data?
@@ -103,14 +105,15 @@ private actor IssuerFixture: WalletHTTPTransport {
     private var rejectKeyAssurance = false
 
     init(domains: LiveServiceDomains = .synthetic, nonceInProfile: Bool = false, explicitExtendedPort: Bool = false,
-         extendedEndpointPrefix: String = "/openid4vci/\(fixtureRunID)") throws {
+         extendedEndpointPrefix: String = "/openid4vci/\(fixtureRunID)", endpointQuery: String = "") throws {
         self.domains = domains
         self.nonceInProfile = nonceInProfile
         self.explicitExtendedPort = explicitExtendedPort
         self.extendedEndpointPrefix = extendedEndpointPrefix
+        self.endpointQuery = endpointQuery
         mdoc = try TestMdocIssuer()
-        ehicSigner = try TestMdocIssuer(documentSignerEKU: false)
-        foreign = try TestMdocIssuer()
+        ehicSigner = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: [LiveWalletService.attestation.authority(in: domains)])
+        foreign = try TestMdocIssuer(sanDNSNames: [LiveWalletService.attestation.authority(in: domains)])
     }
 
     var roots: [Data] { [mdoc.rootDER, ehicSigner.rootDER] }
@@ -119,11 +122,13 @@ private actor IssuerFixture: WalletHTTPTransport {
 
     func corruptEHIC(_ part: EHICJSONPart, with fault: WireJSONFault) { ehicJSONFault = (part, fault) }
 
-    func configurePIDNonce(mobile: Bool, endpoint: String? = nil, batchSize: Int? = nil, explicitPort: Bool = false) {
+    func configurePIDNonce(mobile: Bool, endpoint: String? = nil, batchSize: Int? = nil, explicitPort: Bool = false,
+                           issuerOverride: String? = nil) {
         advertiseMobileNonce = mobile
         explicitPIDPort = explicitPort
         pidNonceEndpoint = endpoint
         advertisedPIDBatchSize = batchSize
+        pidIssuerOverride = issuerOverride
     }
 
     func signPIDNonce(padding: Int) throws -> Int {
@@ -147,10 +152,10 @@ private actor IssuerFixture: WalletHTTPTransport {
         let ok = { (body: Any) in WalletHTTPResponse(status: 200, contentType: "application/json", body: json(body)) }
         switch (host, path) {
         case (pidHost, "/.well-known/openid-credential-issuer"):
-            var metadata: [String: Any] = ["credential_issuer": pidIssuer,
-                                            "nonce_endpoint": pidIssuer + "/advertised/nonce"]
+            var metadata: [String: Any] = ["credential_issuer": pidIssuerOverride ?? pidIssuer,
+                                            "nonce_endpoint": pidIssuer + "/advertised/nonce" + endpointQuery]
             if advertiseMobileNonce {
-                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidIssuer + "/advertised/mobile-nonce"
+                metadata["mobile_nonce_endpoint"] = pidNonceEndpoint ?? pidIssuer + "/advertised/mobile-nonce" + endpointQuery
             }
             if let advertisedPIDBatchSize {
                 metadata["batch_credential_issuance"] = ["batch_size": advertisedPIDBatchSize]
@@ -178,17 +183,17 @@ private actor IssuerFixture: WalletHTTPTransport {
         case (attestHost, "/openid4vci/\(fixtureRunID)/extended-credential-configurations"):
             var metadata: [String: Any] = [
                 "credential_issuer": advertisedAttestIssuer,
-                "mdl_credential_endpoint": "\(advertisedAttestIssuer)\(extendedEndpointPrefix)/mdl-credential",
-                "ehic_credential_endpoint": "\(advertisedAttestIssuer)\(extendedEndpointPrefix)/ehic-credential",
+                "mdl_credential_endpoint": "\(advertisedAttestIssuer)\(extendedEndpointPrefix)/mdl-credential\(endpointQuery)",
+                "ehic_credential_endpoint": "\(advertisedAttestIssuer)\(extendedEndpointPrefix)/ehic-credential\(endpointQuery)",
                 "credential_configurations_supported": [
                     MdocIssuerSignedVerifier.mdlDocType: ["format": "mso_mdoc"],
                     "eu.europa.ec.eudi.ehic.1": ["format": "dc+sd-jwt"],
                 ],
             ]
-            if nonceInProfile { metadata["nonce_endpoint"] = advertisedAttestIssuer + extendedNoncePath }
+            if nonceInProfile { metadata["nonce_endpoint"] = advertisedAttestIssuer + extendedNoncePath + endpointQuery }
             return ok(metadata)
         case (attestHost, "/.well-known/openid-credential-issuer"):
-            return ok(["credential_issuer": advertisedAttestIssuer, "nonce_endpoint": advertisedAttestIssuer + extendedNoncePath])
+            return ok(["credential_issuer": advertisedAttestIssuer, "nonce_endpoint": advertisedAttestIssuer + extendedNoncePath + endpointQuery])
         case (attestHost, "\(extendedEndpointPrefix)/mdl-credential"):
             return ok(try mdl(request, nonce: lastNonce()))
         case (attestHost, "\(extendedEndpointPrefix)/ehic-credential"):
@@ -689,13 +694,16 @@ private actor OAuthServices: WalletHTTPTransport {
     private(set) var attestedHolderKeys: [[WalletECPublicKey]] = []
     private(set) var requestedHosts: Set<String> = []
     private(set) var oauthRequestURLs: [String] = []
+    private(set) var dpopHTUs: [String] = []
+    private let oauthQuery: String
 
     init(issuer: IssuerFixture, explicitDefaultPort: Bool = false, providerChallengeFault: WireJSONFault? = nil,
-         oauthPathPrefix: String = "/oauth/\(fixtureRunID)") throws {
+         oauthPathPrefix: String = "/oauth/\(fixtureRunID)", oauthQuery: String = "") throws {
         self.issuer = issuer
         self.explicitDefaultPort = explicitDefaultPort
         self.providerChallengeFault = providerChallengeFault
         self.oauthPathPrefix = oauthPathPrefix
+        self.oauthQuery = oauthQuery
         let unitKeys = PhysicalSecureKeyAdapter(operations: UnitKeyOperations())
         let handle = try unitKeys.createKey(id: "unit", purpose: .unit)
         self.unitKeys = unitKeys
@@ -713,8 +721,8 @@ private actor OAuthServices: WalletHTTPTransport {
         switch (host, rawPath) {
         case (pidHost, "/.well-known/oauth-authorization-server"):
             return ok(["issuer": pidIssuer, "authorization_endpoint": "\(pidIssuer)\(oauthPathPrefix)/authorize",
-                       "pushed_authorization_request_endpoint": "\(pidIssuer)\(oauthPathPrefix)/par",
-                       "token_endpoint": "\(pidIssuer)\(oauthPathPrefix)/token",
+                       "pushed_authorization_request_endpoint": "\(pidIssuer)\(oauthPathPrefix)/par\(oauthQuery)",
+                       "token_endpoint": "\(pidIssuer)\(oauthPathPrefix)/token\(oauthQuery)",
                        "code_challenge_methods_supported": ["S256"]])
         case (pidHost, "\(oauthPathPrefix)/par"):
             oauthRequestURLs.append(url.absoluteString)
@@ -886,10 +894,12 @@ private actor OAuthServices: WalletHTTPTransport {
             return presented
         }
         let ath = try accessToken.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }
+        let expectedHTU = try LiveWalletHTTPGateway.dpopHTU(for: url)
         guard header["typ"] as? String == "dpop+jwt", claims["htm"] as? String == "POST",
-              claims["htu"] as? String == url.absoluteString, claims["ath"] as? String == ath,
+              let htu = claims["htu"] as? String, htu == expectedHTU, claims["ath"] as? String == ath,
               Set(claims.keys) == Set(["htm", "htu", "iat", "jti"] + (ath == nil ? [] : ["ath"]))
         else { throw WalletIssue.invalidSignature }
+        dpopHTUs.append(htu)
         return jkt
     }
 }
@@ -1078,7 +1088,7 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
 }
 
 @Test func ehicVerifierRejectsReservedAndConflictingDisclosureNames() throws {
-    let signer = try TestMdocIssuer(documentSignerEKU: false)
+    let signer = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: ["attest.bg-open-wallet.test"])
     let holder = try WalletECDSA.generate()
     let now = Date()
     let epoch = Int(now.timeIntervalSince1970)
@@ -1192,7 +1202,7 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
 }
 
 @Test func ehicVerifierSupportsDefaultSdAlgAndRecursiveNestedDisclosures() throws {
-    let signer = try TestMdocIssuer(documentSignerEKU: false)
+    let signer = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: ["attest.bg-open-wallet.test"])
     let holder = try WalletECDSA.generate()
     let now = Date()
     let epoch = Int(now.timeIntervalSince1970)
@@ -1291,4 +1301,171 @@ func walletProviderRefusesDuplicateMembersAndBOM(_ fault: WireJSONFault) async t
     #expect(throws: WalletIssue.invalidSignature) {
         _ = try verify(try signPayload(nestedPayload, disclosures: [nestedInstID, nestedDetails, nestedInner, arrayElem, unusedDisclosure]))
     }
+}
+
+@Test func ehicVerifierRequiresLeafSANBindingToIssuerAndSeparatesTrustRoots() async throws {
+    let holder = try WalletECDSA.generate()
+    let now = Date()
+    let epoch = Int(now.timeIntervalSince1970)
+    let issuer = "https://attest.bg-open-wallet.test"
+    let issuerWithPort = "https://attest.bg-open-wallet.test:443"
+    let vct = "eu.europa.ec.eudi.ehic.1"
+
+    func signEHIC(signer: TestMdocIssuer, iss: String) throws -> String {
+        let salt = WalletEncoding.base64URL(Data(repeating: 3, count: 16))
+        let disclosure = WalletEncoding.base64URL(json([salt, "issuing_country", "BG"]))
+        let digest = WalletEncoding.base64URL(try WalletCrypto.sha256(Data(disclosure.utf8)))
+        let header: [String: Any] = ["alg": "ES256", "typ": "dc+sd-jwt", "x5c": [signer.leafDER.base64EncodedString()]]
+        let payload: [String: Any] = [
+            "iss": iss, "vct": vct, "_sd_alg": "sha-256", "_sd": [digest],
+            "iat": epoch - 60, "exp": epoch + 86_400,
+            "cnf": ["jwk": LiveCredentialWire.jwk(holder.publicKey)],
+            "status": ["status_list": ["idx": 3, "uri": "https://status.bg-open-wallet.test/ehic"]],
+        ]
+        let token = try jwt(header, payload) { try WalletECDSA.signRaw($0, with: signer.key) }
+        return "\(token)~\(disclosure)~"
+    }
+
+    // Matching dNSName (case-insensitive) and URI SAN (canonicalized HTTPS :443) succeed.
+    let dnsSigner = try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: ["ATTEST.bg-open-wallet.test"], now: now)
+    let verifiedDNS = try HolderSdJwtVerifier.verify(
+        try signEHIC(signer: dnsSigner, iss: issuer),
+        expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [dnsSigner.rootDER], now: now)
+    #expect(verifiedDNS.claims == ["issuing_country"])
+
+    let uriSigner = try TestMdocIssuer(documentSignerEKU: false, sanURIs: ["https://attest.bg-open-wallet.test"], now: now)
+    let verifiedURI = try HolderSdJwtVerifier.verify(
+        try signEHIC(signer: uriSigner, iss: issuerWithPort),
+        expectedVCT: vct, expectedIssuer: issuerWithPort, deviceKey: holder.publicKey, roots: [uriSigner.rootDER], now: now)
+    #expect(verifiedURI.claims == ["issuing_country"])
+
+    // (a) Trusted leaf with no SAN must be rejected.
+    let noSAN = try TestMdocIssuer(documentSignerEKU: false, now: now)
+    #expect(throws: WalletIssue.invalidSignature) {
+        _ = try HolderSdJwtVerifier.verify(
+            try signEHIC(signer: noSAN, iss: issuer),
+            expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [noSAN.rootDER], now: now)
+    }
+
+    // (b) Trusted leaf with wrong host, wrong URI path, or wildcard dNSName must be rejected.
+    for badSigner in [
+        try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: ["other.bg-open-wallet.test"], now: now),
+        try TestMdocIssuer(documentSignerEKU: false, sanDNSNames: ["*.bg-open-wallet.test"], now: now),
+        try TestMdocIssuer(documentSignerEKU: false, sanURIs: ["https://attest.bg-open-wallet.test/other"], now: now),
+        try TestMdocIssuer(documentSignerEKU: false, sanURIs: ["https://evil.bg-open-wallet.test"], now: now),
+    ] {
+        #expect(throws: WalletIssue.invalidSignature) {
+            _ = try HolderSdJwtVerifier.verify(
+                try signEHIC(signer: badSigner, iss: issuer),
+                expectedVCT: vct, expectedIssuer: issuer, deviceKey: holder.publicKey, roots: [badSigner.rootDER], now: now)
+        }
+    }
+
+    // Separated PID vs EAA trust roots refuse cross-role issuance.
+    let fixture = try IssuerFixture()
+    let pidOnlyGateway = LiveWalletHTTPGateway(
+        transport: fixture, domains: fixture.domains, storage: MemoryWalletStorage(),
+        credentialAuthorizer: GrantedAuthorizer(), credentialKeys: MemoryCredentialKeys(),
+        pidBatchPool: PidBatchPool(lowWaterMark: 0),
+        issuerTrustRoots: [fixture.mdoc.rootDER],
+        eaaIssuerTrustRoots: [])
+    await #expect(throws: LiveWalletError.trustRequired) { _ = try await pidOnlyGateway.issueEHIC() }
+    #expect(try await pidOnlyGateway.issuePIDBatch(count: 1) == 1)
+}
+
+@Test func pidDiscoveryRejectsDifferentIssuerPathOnSameHost() async throws {
+    // Direct OpenID4VCI §12.2.4 exact-path checks (normalizing only HTTPS :443 and host case).
+    #expect(LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://PID.EXAMPLE:443/tenant-a", target: "https://pid.example/tenant-a"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://pid.example/tenant-b", target: "https://pid.example/tenant-a"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://pid.example/tenant-a/", target: "https://pid.example/tenant-a"))
+    #expect(!LiveWalletHTTPGateway.matchesDiscoveryIssuer(
+        "https://pid.example/", target: "https://pid.example"))
+
+    // End-to-end PID discovery rejects metadata claiming a different path on the PID host.
+    let fixture = try IssuerFixture()
+    await fixture.configurePIDNonce(mobile: true, issuerOverride: pidIssuer + "/tenant-b")
+    let keys = MemoryCredentialKeys()
+    let pool = PidBatchPool(lowWaterMark: 0)
+    let gateway = liveGateway(fixture, keys: keys, pool: pool, storage: MemoryWalletStorage(), roots: await fixture.roots)
+    await #expect(throws: LiveWalletError.unexpectedResponse) {
+        _ = try await gateway.issuePIDBatch(count: 1)
+    }
+    #expect(keys.liveAliases.isEmpty)
+    #expect(pool.remainingCount == 0)
+}
+
+@Test func advertisedEndpointsRetainQueryParametersWhileDpopHtuOmitsQuery() async throws {
+    let sampleURL = try #require(URL(string: "https://ISSUER.EXAMPLE:443/credential?tenant=bg"))
+    #expect(try LiveWalletHTTPGateway.dpopHTU(for: sampleURL) == "https://issuer.example/credential")
+
+    let domains = try LiveServiceDomains(base: "bg-open-wallet.bg", attestationAuthority: "issuer.bg-open-wallet.bg:443")
+    let issuer = try IssuerFixture(domains: domains, nonceInProfile: true, explicitExtendedPort: true,
+                                   endpointQuery: "?tenant=bg")
+    let services = try OAuthServices(issuer: issuer, explicitDefaultPort: true, oauthQuery: "?tenant=bg")
+    let keys = MemoryCredentialKeys()
+    let pool = PidBatchPool(lowWaterMark: 0)
+    let gateway = try authorizedGateway(services, keys: keys, pool: pool, roots: await issuer.roots)
+
+    for kind in [CredentialKind.pid, .mdl, .ehic] {
+        let authorizeURL = try await gateway.beginCredentialAuthorization(kind)
+        let callback = try await services.authorize(authorizeURL)
+        let configuration = try await gateway.completeCredentialAuthorization(callback: callback)
+        try await gateway.issueAuthorizedCredential(configurationID: configuration)
+    }
+
+    let oauthURLs = await services.oauthRequestURLs
+    #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/par?tenant=bg"))
+    #expect(oauthURLs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/token?tenant=bg"))
+    let issuerURLs = await issuer.rawRequestURLs
+    #expect(issuerURLs.contains("https://pid.bg-open-wallet.bg/advertised/mobile-nonce?tenant=bg"))
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/extended/nonce?tenant=bg"))
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/mdl-credential?tenant=bg"))
+    #expect(issuerURLs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/ehic-credential?tenant=bg"))
+
+    let dpopHTUs = await services.dpopHTUs
+    #expect(!dpopHTUs.isEmpty)
+    #expect(dpopHTUs.allSatisfy { !$0.contains("?") && !$0.contains("#") })
+    #expect(dpopHTUs.contains("https://pid.bg-open-wallet.bg/oauth/\(fixtureRunID)/token"))
+    #expect(dpopHTUs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/mdl-credential"))
+    #expect(dpopHTUs.contains("https://issuer.bg-open-wallet.bg/openid4vci/\(fixtureRunID)/ehic-credential"))
+
+    // Fragments and userinfo must still be rejected on advertised endpoints.
+    for badEndpoint in [
+        pidIssuer + "/advertised/mobile-nonce?tenant=bg#frag",
+        "https://user@pid.bg-open-wallet.test/advertised/mobile-nonce?tenant=bg",
+    ] {
+        let badFixture = try IssuerFixture()
+        await badFixture.configurePIDNonce(mobile: true, endpoint: badEndpoint)
+        let badGateway = liveGateway(badFixture, keys: MemoryCredentialKeys(), pool: PidBatchPool(lowWaterMark: 0),
+                                     storage: MemoryWalletStorage(), roots: await badFixture.roots)
+        await #expect(throws: LiveWalletError.unexpectedResponse) {
+            _ = try await badGateway.issuePIDBatch(count: 1)
+        }
+    }
+}
+
+@Test func missingPidSummaryVaultStillMarksUsablePooledPidValid() async throws {
+    let now = Date()
+    let pool = PidBatchPool(lowWaterMark: 0)
+    try pool.addBatch([
+        SingleUsePidInstance(
+            instanceID: "pid-1", keyAlias: "alias-1", statusIndex: 1,
+            encodedCredential: Data("mdoc-1".utf8), validUntil: now.addingTimeInterval(3_600)),
+        SingleUsePidInstance(
+            instanceID: "pid-2", keyAlias: "alias-2", statusIndex: 2,
+            encodedCredential: Data("mdoc-2".utf8), validUntil: now.addingTimeInterval(7_200)),
+    ])
+    let emptyStorage = MemoryWalletStorage()
+    let gateway = LiveWalletHTTPGateway(
+        transport: IssuerFixtureRefusing(), domains: .synthetic, storage: emptyStorage,
+        pidBatchPool: pool, clock: { now })
+    let documents = await gateway.snapshot().documents
+    let pidDoc = try #require(documents.first { $0.kind == .pid })
+    #expect(pidDoc.remainingCount == 2)
+    #expect(pidDoc.issuedAt <= now)
+    #expect(pidDoc.expires == now.addingTimeInterval(7_200))
+    #expect(pidDoc.isValid(at: now))
 }

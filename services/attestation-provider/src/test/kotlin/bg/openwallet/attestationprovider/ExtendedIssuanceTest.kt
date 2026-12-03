@@ -34,6 +34,7 @@ internal fun runExtendedIssuanceTests() {
     testMismatchedExtendedStatusSignerPrivateKeyRejected()
     testExtendedStatusSignerRejectsCaAndInvalidKeyUsage()
     testCachedExtendedStatusTokenExpiresWithSignerCertificate()
+    testExtendedStatusHttpCacheControlClampedToSignerNotAfter()
     testExtendedRecordProviderFactory()
     testFileExtendedStatusStoreRestartWithoutCollisions()
     testConcurrentExtendedStatusAllocatorsPreserveBothAllocations()
@@ -418,15 +419,68 @@ private fun testCachedExtendedStatusTokenExpiresWithSignerCertificate() {
     check(verified.payload["exp"].asLong() == certNotAfter.epochSecond)
     check(verified.payload["ttl"].asLong() <= 10L)
 
-    // Still valid 5s later (cache hit).
+    // Still valid 5s later (cache hit), with remaining TTL clamped to 5s.
     clock.now = now.plusSeconds(5)
-    check(publisher.publish(ExtendedCredentialKind.MDL, "list-1") == initialToken)
+    val cachedHit = publisher.publishWithTtl(ExtendedCredentialKind.MDL, "list-1")
+    check(cachedHit.compact == initialToken && cachedHit.ttlSeconds <= 5L)
+
+    // At the exact certificate notAfter boundary, BOTH requireAvailable and publish MUST refuse consistently.
+    clock.now = certNotAfter
+    val boundaryRequireError = refusedWith { publisher.requireAvailable(ExtendedCredentialKind.MDL, certNotAfter) }
+    val boundaryPublishError = refusedWith { publisher.publish(ExtendedCredentialKind.MDL, "list-1") }
+    check((boundaryRequireError as? ProtocolFailure)?.reason == FailureReason.SIGNER_UNAVAILABLE) {
+        "expected SIGNER_UNAVAILABLE from requireAvailable at exact cert notAfter, got $boundaryRequireError"
+    }
+    check((boundaryPublishError as? ProtocolFailure)?.reason == FailureReason.SIGNER_UNAVAILABLE) {
+        "expected SIGNER_UNAVAILABLE from publish at exact cert notAfter, got $boundaryPublishError"
+    }
 
     // 1 second after certificate expiry (still inside the 60s cache window): cached token MUST NOT be returned.
     clock.now = certNotAfter.plusSeconds(1)
     val expiredError = refusedWith { publisher.publish(ExtendedCredentialKind.MDL, "list-1") }
     check((expiredError as? ProtocolFailure)?.reason == FailureReason.SIGNER_UNAVAILABLE) {
         "expected SIGNER_UNAVAILABLE 1s after cert expiry, got $expiredError"
+    }
+}
+
+private fun testExtendedStatusHttpCacheControlClampedToSignerNotAfter() {
+    val directory = Files.createTempDirectory("attest-extended-status-cache-clamp")
+    try {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val certNotAfter = now.plusSeconds(10)
+        val signerKey = generateEcP256()
+        val shortCert = buildStatusTestCertificate(
+            keyPair = signerKey,
+            notBefore = now.minusSeconds(60),
+            notAfter = certNotAfter,
+            isCa = false,
+            keyUsageBits = KeyUsage.digitalSignature,
+        )
+        val shortSigner = ExtendedStatusSigner(signerKey, listOf(shortCert.encoded))
+        val records = FixtureAuthoritativeExtendedRecordProvider(SteppingClock(now))
+        ExtendedHarness(directory, records, customStatusSigner = shortSigner, initialNow = now).use { h ->
+            val response = h.client.exchange("GET", "/status/${h.runId}/extended/mdl/list-1")
+            check(response.status == 200) { "expected 200, got ${response.status} ${String(response.body)}" }
+            val cacheControl = response.headers["cache-control"].orEmpty()
+            val maxAgeMatch = Regex("^public, max-age=([0-9]+)$").matchEntire(cacheControl)
+            check(maxAgeMatch != null) { "expected public, max-age=<n>, got '$cacheControl'" }
+            val maxAge = maxAgeMatch.groupValues[1].toLong()
+            check(maxAge in 1L..10L) { "expected max-age <= 10 when cert has 10s left, got $maxAge ($cacheControl)" }
+
+            // Advance to 9.5s (0.5s remaining < 1s): Cache-Control must become no-store.
+            h.clock.now = now.plusMillis(9_500)
+            val subSecondResp = h.client.exchange("GET", "/status/${h.runId}/extended/mdl/list-1")
+            check(subSecondResp.status == 200) { "expected 200 with 0.5s left, got ${subSecondResp.status}" }
+            val subSecondCc = subSecondResp.headers["cache-control"].orEmpty()
+            check(subSecondCc == "no-store") { "expected Cache-Control: no-store when <1s left, got '$subSecondCc'" }
+
+            // At exact notAfter: status list endpoint must refuse with 503 signer_unavailable.
+            h.clock.now = certNotAfter
+            val atBoundary = h.client.exchange("GET", "/status/${h.runId}/extended/mdl/list-1")
+            check(atBoundary.status == 503) { "expected 503 at exact cert notAfter, got ${atBoundary.status}" }
+        }
+    } finally {
+        directory.toFile().deleteRecursively()
     }
 }
 
@@ -645,8 +699,10 @@ private class ExtendedHarness(
     shared: ExtendedHarness? = null,
     extendedAuthority: String? = null,
     private val liveStatusDeadline: (UpstreamStatusRole, Instant) -> Instant? = { _, _ -> null },
+    customStatusSigner: ExtendedStatusSigner? = null,
+    initialNow: Instant? = null,
 ) : AutoCloseable {
-    val now: Instant = shared?.now ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val now: Instant = initialNow ?: shared?.now ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val clock = SteppingClock(now)
     val runId: String = shared?.runId ?: B64.encodeToString(ByteArray(16) { (it + 71).toByte() })
     private val poa: DocumentSignerMaterial = shared?.poa ?: buildAppDocumentSignerMaterial(now, runId).first
@@ -687,7 +743,7 @@ private class ExtendedHarness(
                 null
             },
             extendedRecordProvider = recordProvider,
-            extendedStatusSigner = if (statusSigner) ExtendedStatusSigner(statusPki.leafKey, listOf(statusPki.leafCert.encoded)) else null,
+            extendedStatusSigner = customStatusSigner ?: if (statusSigner) ExtendedStatusSigner(statusPki.leafKey, listOf(statusPki.leafCert.encoded)) else null,
         ),
         tls.first,
     )
