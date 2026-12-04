@@ -34,8 +34,11 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.time.Duration
@@ -364,36 +367,69 @@ private fun compactJws(pair: KeyPair, kid: String, typ: String, payload: JsonObj
 
 private fun coordinate(value: BigInteger): String = Base64Url.encode(fixed32(value))
 
-private fun keyVersion(logical: String, pair: KeyPair): String =
-    "$logical.${Base64Url.encode(hexBytes(Digests.sha256(pair.public.encoded)))}"
+private fun keyVersion(logical: String, publicKey: PublicKey): String =
+    "$logical.${Base64Url.encode(hexBytes(Digests.sha256(publicKey.encoded)))}"
+
+private fun keyVersion(logical: String, pair: KeyPair): String = keyVersion(logical, pair.public)
 
 private fun hexBytes(value: String): ByteArray =
     ByteArray(value.length / 2) { index -> value.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
 
-private fun keyRow(logical: String, pair: KeyPair, artifacts: List<String>, state: String = "CURRENT", sequence: Long = 1): JsonObject {
-    val public = pair.public as ECPublicKey
-    return objectOf(
-        "logical_key_id" to JsonString(logical),
-        "key_version_id" to JsonString(keyVersion(logical, pair)),
-        "artifact_ids" to JsonArray(artifacts.sorted().map(::JsonString)),
-        "purpose" to JsonString("SIGN_${logical.uppercase().replace('-', '_')}"),
-        "algorithm" to JsonString("ES256"),
-        "public_jwk" to objectOf(
+private fun keyRow(
+    logical: String,
+    publicKey: PublicKey,
+    artifacts: List<String>,
+    state: String = "CURRENT",
+    sequence: Long = 1,
+    validFrom: Instant = runStart,
+    validUntil: Instant = expiresAt.plus(Duration.ofDays(31)),
+    certificateDerSha256: String = "NONE",
+    purpose: String = "SIGN_${logical.uppercase().replace('-', '_')}",
+): JsonObject {
+    val spki = publicKey.encoded
+    val (algorithm, publicJwk) = if (publicKey is ECPublicKey) {
+        "ES256" to objectOf(
             "kty" to JsonString("EC"),
             "crv" to JsonString("P-256"),
-            "x" to JsonString(coordinate(public.w.affineX)),
-            "y" to JsonString(coordinate(public.w.affineY)),
-        ),
-        "spki_sha256" to JsonString(Digests.sha256(pair.public.encoded)),
-        "certificate_der_sha256" to JsonString("NONE"),
-        "valid_from" to JsonString(Rfc3339.format(runStart.minusSeconds(600))),
-        "valid_until" to JsonString(Rfc3339.format(expiresAt)),
-        "signing_not_before" to JsonString(Rfc3339.format(runStart.minusSeconds(600))),
-        "signing_not_after" to JsonString(Rfc3339.format(expiresAt)),
+            "x" to JsonString(coordinate(publicKey.w.affineX)),
+            "y" to JsonString(coordinate(publicKey.w.affineY)),
+        )
+    } else {
+        "ED25519" to objectOf(
+            "kty" to JsonString("OKP"),
+            "crv" to JsonString("Ed25519"),
+            "x" to JsonString(Base64Url.encode(spki.copyOfRange(spki.size - 32, spki.size))),
+        )
+    }
+    return objectOf(
+        "logical_key_id" to JsonString(logical),
+        "key_version_id" to JsonString(keyVersion(logical, publicKey)),
+        "artifact_ids" to JsonArray(artifacts.sorted().map(::JsonString)),
+        "purpose" to JsonString(purpose),
+        "algorithm" to JsonString(algorithm),
+        "public_jwk" to publicJwk,
+        "spki_sha256" to JsonString(Digests.sha256(spki)),
+        "certificate_der_sha256" to JsonString(certificateDerSha256),
+        "valid_from" to JsonString(Rfc3339.format(validFrom)),
+        "valid_until" to JsonString(Rfc3339.format(validUntil)),
+        "signing_not_before" to JsonString(Rfc3339.format(validFrom)),
+        "signing_not_after" to JsonString(Rfc3339.format(validUntil)),
         "state" to JsonString(state),
         "activation_sequence" to JsonInteger(sequence),
     )
 }
+
+private fun keyRow(
+    logical: String,
+    pair: KeyPair,
+    artifacts: List<String>,
+    state: String = "CURRENT",
+    sequence: Long = 1,
+    validFrom: Instant = runStart,
+    validUntil: Instant = expiresAt.plus(Duration.ofDays(31)),
+    certificateDerSha256: String = "NONE",
+    purpose: String = "SIGN_${logical.uppercase().replace('-', '_')}",
+): JsonObject = keyRow(logical, pair.public, artifacts, state, sequence, validFrom, validUntil, certificateDerSha256, purpose)
 
 private fun withMembers(source: JsonObject, vararg replacements: Pair<String, JsonValue>): JsonObject =
     JsonObject(source.members + replacements)
@@ -435,26 +471,78 @@ private fun ownerMaterial(c: Ceremony, installed: ByteArray): OwnerMaterial {
     val projectionKid = keyVersion(profile.projection.logicalKeyId, projectionSigner)
     val transportRoot = TransportRootCustody(runStart, expiresAt).root
     val transportDer = transportRoot.certificateDer()
+    val transportPublicKey = (CertificateFactory.getInstance("X.509")
+        .generateCertificate(transportDer.inputStream()) as X509Certificate).publicKey
+    val horizonValidUntil = expiresAt.plus(Duration.ofDays(31))
+    val rootKeyRows = mutableListOf<JsonObject>()
     val roots = JsonArray(profile.activeTrustDomainIds.mapIndexed { index, domain ->
+        val template = profile.trustRootTemplates.getValue(domain)
         val transport = domain == "TRANSPORT_TLS"
+        val rootPublic = if (transport) transportPublicKey else p256().public
+        val rootDerDigest = if (transport) transportRoot.derSha256 else "%064x".format(index + 1)
+        val rootSpkiDigest = if (transport) transportRoot.spkiSha256 else Digests.sha256(rootPublic.encoded)
+        val rootKeyVersion = keyVersion(template.rootLogicalKeyId, rootPublic)
+        rootKeyRows += keyRow(
+            logical = template.rootLogicalKeyId,
+            publicKey = rootPublic,
+            artifacts = profile.keyArtifactIds.getValue(template.rootLogicalKeyId),
+            validFrom = runStart,
+            validUntil = horizonValidUntil,
+            certificateDerSha256 = rootDerDigest,
+            purpose = template.purposes.first(),
+        )
         objectOf(
             "trust_domain_id" to JsonString(domain),
-            "root_artifact_id" to JsonString(if (transport) "TRANSPORT_TLS_ROOT" else "ROOT_$domain"),
-            "root_logical_key_id" to JsonString(if (transport) "transport-tls-root-ca" else "${domain.lowercase()}-root"),
-            "root_key_version_id" to JsonString(if (transport) "transport-tls-root-ca.fixture" else "${domain.lowercase()}-root.fixture"),
-            "root_der_sha256" to JsonString(if (transport) transportRoot.derSha256 else "%064x".format(index + 1)),
-            "root_spki_sha256" to JsonString(if (transport) transportRoot.spkiSha256 else "%064x".format(index + 101)),
-            "purposes" to JsonArray(listOf(JsonString(if (transport) "VERIFY_SYNTHETIC_HTTPS_SERVER" else "VERIFY_$domain"))),
+            "root_artifact_id" to JsonString(template.rootArtifactId),
+            "root_logical_key_id" to JsonString(template.rootLogicalKeyId),
+            "root_key_version_id" to JsonString(rootKeyVersion),
+            "root_der_sha256" to JsonString(rootDerDigest),
+            "root_spki_sha256" to JsonString(rootSpkiDigest),
+            "purposes" to JsonArray(template.purposes.map(::JsonString)),
             "status" to JsonString("CURRENT"),
             "valid_from" to JsonString(Rfc3339.format(runStart)),
-            "valid_until" to JsonString(Rfc3339.format(expiresAt.plus(Duration.ofDays(31)))),
+            "valid_until" to JsonString(Rfc3339.format(horizonValidUntil)),
         )
     })
+    val coveredIds = setOf(profile.bootstrapLogicalKeyId, profile.projection.logicalKeyId) +
+        rootKeyRows.map { (it.members.getValue("logical_key_id") as JsonString).value }
+    val remainingCatalogueRows = profile.requiredKeyHistoryIds
+        .filter { it !in coveredIds }
+        .sorted()
+        .map { keyId ->
+            val publicKey = if (keyId in profile.ed25519KeyHistoryIds) {
+                KeyPairGenerator.getInstance("Ed25519").generateKeyPair().public
+            } else {
+                p256().public
+            }
+            val expectedArtifacts = requireNotNull(profile.expectedKeyArtifactIds(keyId)) {
+                "missing canonical artifacts for $keyId"
+            }
+            keyRow(
+                logical = keyId,
+                publicKey = publicKey,
+                artifacts = expectedArtifacts,
+                validFrom = runStart,
+                validUntil = horizonValidUntil,
+            )
+        }
+    val bootstrapSignerRow = keyRow(
+        logical = profile.bootstrapLogicalKeyId,
+        pair = bootstrapSigner,
+        artifacts = listOf(profile.bootstrapArtifactId),
+        validFrom = runStart.minusSeconds(600),
+        validUntil = expiresAt,
+    )
+    val projectionSignerRow = keyRow(
+        logical = profile.projection.logicalKeyId,
+        pair = projectionSigner,
+        artifacts = listOf(profile.projection.artifactId),
+        validFrom = runStart,
+        validUntil = expiresAt,
+    )
     val bootstrapHistory = JsonArray(
-        listOf(
-            keyRow(profile.bootstrapLogicalKeyId, bootstrapSigner, listOf(profile.bootstrapArtifactId)),
-            keyRow(profile.projection.logicalKeyId, projectionSigner, listOf(profile.projection.artifactId)),
-        ).sortedBy { it.members.getValue("logical_key_id").let { value -> (value as JsonString).value } },
+        (listOf(bootstrapSignerRow, projectionSignerRow) + rootKeyRows + remainingCatalogueRows)
+            .sortedBy { (it.members.getValue("logical_key_id") as JsonString).value },
     )
     val bootstrapPayload = objectOf(
         "schema_version" to JsonInteger(1),
@@ -473,10 +561,18 @@ private fun ownerMaterial(c: Ceremony, installed: ByteArray): OwnerMaterial {
         ),
     )
     val bootstrap = compactJws(bootstrapSigner, bootstrapKid, profile.bootstrapTyp, bootstrapPayload)
-    val projectionHistory = JsonArray(listOf(
-        keyRow(profile.bootstrapLogicalKeyId, bootstrapSigner, listOf(profile.bootstrapArtifactId), "RETIRED_VALIDATION_ONLY"),
-        keyRow(profile.projection.logicalKeyId, projectionSigner, listOf(profile.projection.artifactId)),
-    ).sortedBy { (it.members.getValue("logical_key_id") as JsonString).value })
+    val retiredBootstrapRow = keyRow(
+        logical = profile.bootstrapLogicalKeyId,
+        pair = bootstrapSigner,
+        artifacts = listOf(profile.bootstrapArtifactId),
+        state = "RETIRED_VALIDATION_ONLY",
+        validFrom = runStart.minusSeconds(600),
+        validUntil = expiresAt,
+    )
+    val projectionHistory = JsonArray(
+        (listOf(retiredBootstrapRow, projectionSignerRow) + rootKeyRows + remainingCatalogueRows)
+            .sortedBy { (it.members.getValue("logical_key_id") as JsonString).value },
+    )
     val decision = objectOf(
         "schema_version" to JsonInteger(1),
         "profile_id" to JsonString(profile.profileId),

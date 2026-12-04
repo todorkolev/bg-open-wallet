@@ -718,7 +718,7 @@ object OwnerLockWriter {
             "$RUN_HORIZON_RULE: reserved horizon differs from verified bootstrap",
         )
         verifyInitialProjection(projection, verified, profile)
-        val certificate = verifyTransportRoot(rootDer, verified)
+        val certificate = verifyTransportRoot(rootDer, verified, profile)
 
         val transportObject = exactSchemaObject(transport, schemas.transportLock, TRANSPORT_SCHEMA_ID)
         requireRule(
@@ -871,7 +871,7 @@ object OwnerLockWriter {
         }
     }
 
-    private fun verifyTransportRoot(bytes: ByteArray, bootstrap: VerifiedBootstrap): X509Certificate {
+    private fun verifyTransportRoot(bytes: ByteArray, bootstrap: VerifiedBootstrap, profile: CanonicalTrustProfile): X509Certificate {
         try {
             val certificate = CertificateFactory.getInstance("X.509").generateCertificate(bytes.inputStream()) as X509Certificate
             requireRule(certificate.encoded.contentEquals(bytes), RunContextRejectionReason.TRANSPORT_ROOT_INVALID, "non-exact certificate DER")
@@ -895,13 +895,14 @@ object OwnerLockWriter {
             val row = roots.values.map { it as? JsonObject }.singleOrNull {
                 it?.members?.get("trust_domain_id") == JsonString("TRANSPORT_TLS")
             } ?: reject(RunContextRejectionReason.TRANSPORT_ROOT_INVALID, "TRANSPORT_TLS root absent")
+            val template = profile.trustRootTemplates.getValue("TRANSPORT_TLS")
             val purposes = (row.members["purposes"] as? JsonArray)?.values?.map { (it as JsonString).value }
             requireRule(
-                row.text("root_artifact_id") == "TRANSPORT_TLS_ROOT" && row.text("root_logical_key_id") == "transport-tls-root-ca" &&
+                row.text("root_artifact_id") == template.rootArtifactId && row.text("root_logical_key_id") == template.rootLogicalKeyId &&
                     row.text("root_der_sha256") == Digests.sha256(bytes) && row.text("root_spki_sha256") == Digests.sha256(certificate.publicKey.encoded) &&
                     row.text("valid_from") == Rfc3339.format(bootstrap.context.runStart) &&
                     row.text("valid_until") == Rfc3339.format(bootstrap.context.teardown.plus(Duration.ofDays(31))) &&
-                    purposes == listOf("VERIFY_SYNTHETIC_HTTPS_SERVER"),
+                    purposes == template.purposes,
                 RunContextRejectionReason.TRANSPORT_ROOT_INVALID,
                 "bootstrap TRANSPORT_TLS binding",
             )
