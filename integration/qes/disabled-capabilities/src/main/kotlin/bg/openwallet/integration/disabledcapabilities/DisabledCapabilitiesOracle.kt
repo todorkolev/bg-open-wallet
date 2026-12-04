@@ -560,7 +560,18 @@ internal object DisabledCapabilitiesOracle {
         }
     private val disabledCoordinateTokens: Set<String>
         get() {
-            val qualified = setOf("qtsp", "csc", "qes", "qseal", "qualified-signing", "qualified-sealing")
+            val qualified = setOf(
+                "qtsp",
+                "csc",
+                "qes",
+                "qseal",
+                "qualified-signing",
+                "qualified-sealing",
+                "qualified-signature",
+                "qualified-seal",
+                "qualified-timestamp",
+                "qualified-preservation",
+            )
             return when (selected) {
                 SelectedProfile.SYNTHETIC_E2E_V1 -> qualified + setOf("payment", "adp-sca")
                 SelectedProfile.SYNTHETIC_FULL_V1 -> qualified
@@ -1781,7 +1792,7 @@ internal object DisabledCapabilitiesOracle {
             for (languageDir in listOf("kotlin", "java")) {
                 val root = sourceSet.resolve(languageDir)
                 if (!Files.isDirectory(root)) continue
-                val pathPrefix = if (languageDir == "kotlin") prefix else "$prefix/java"
+                val pathPrefix = "$prefix/$languageDir"
                 for (suffix in listOf(".kt", ".java")) {
                     sourceFiles(root, suffix).forEach { (relativePath, content) ->
                         merged["$pathPrefix/$relativePath"] = content
@@ -1883,8 +1894,9 @@ internal object DisabledCapabilitiesOracle {
     )
 
     private val swiftDeclarationPattern = Regex(
-        "`[^`\\n]+`|\\b((?:class|static)\\s+(?:func|let|var)|enum|struct|" +
-            "class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|actor|protocol|func|typealias|let|var)\\s+",
+        "`[^`\\n]+`|\\b((?:class|static)\\s+func|enum|struct|" +
+            "class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|actor|protocol|func|typealias)\\s+|" +
+            "\\b((?:class|static)\\s+(?:let|var)|let|var)(?:\\s+|(?=\\())",
     )
 
     // Swift Language Reference, Lexical Structure, identifier-head and identifier-character.
@@ -2128,18 +2140,117 @@ internal object DisabledCapabilitiesOracle {
         }
     }
 
+    private fun skipSwiftEnumRawValue(text: String, start: Int, limit: Int): Int {
+        var i = start
+        while (i < limit) {
+            val ch = text[i]
+            when (ch) {
+                '`' -> {
+                    i = readSwiftIdentifier(text, i)?.second ?: return limit
+                    continue
+                }
+                ',', ';', '\n', '}' -> return i
+                '(', '[', '{' -> {
+                    val close = when (ch) {
+                        '(' -> ')'
+                        '[' -> ']'
+                        else -> '}'
+                    }
+                    i = skipBalanced(text, i, ch, close) ?: return limit
+                    continue
+                }
+            }
+            i++
+        }
+        return i
+    }
+
+    private fun extractSwiftEnumCases(path: String, masked: String, afterName: Int): List<String> = buildList {
+        var i = afterName
+        while (i < masked.length) {
+            when (masked[i]) {
+                '{' -> break
+                ';', '}' -> return@buildList
+                '<' -> i = skipBalanced(masked, i, '<', '>') ?: return@buildList
+                '(' -> i = skipBalanced(masked, i, '(', ')') ?: return@buildList
+                '[' -> i = skipBalanced(masked, i, '[', ']') ?: return@buildList
+                '`' -> i = readSwiftIdentifier(masked, i)?.second ?: return@buildList
+                else -> i++
+            }
+        }
+        if (i >= masked.length || masked[i] != '{') return@buildList
+        val bodyEnd = skipBalanced(masked, i, '{', '}') ?: return@buildList
+        var cursor = i + 1
+        val limit = bodyEnd - 1
+        while (cursor < limit) {
+            val ch = masked[cursor]
+            when (ch) {
+                '`' -> {
+                    cursor = readSwiftIdentifier(masked, cursor)?.second ?: break
+                    continue
+                }
+                '{' -> {
+                    cursor = skipBalanced(masked, cursor, '{', '}') ?: break
+                    continue
+                }
+                '(' -> {
+                    cursor = skipBalanced(masked, cursor, '(', ')') ?: break
+                    continue
+                }
+                '[' -> {
+                    cursor = skipBalanced(masked, cursor, '[', ']') ?: break
+                    continue
+                }
+            }
+            if (cursor + 4 < limit && masked.startsWith("case", cursor)) {
+                val prevOk = cursor == i + 1 || (
+                    masked[cursor - 1] != '.' &&
+                        swiftIdentifierCharacter.none { masked.codePointBefore(cursor) in it }
+                    )
+                val nextCh = masked[cursor + 4]
+                if (prevOk && nextCh.isWhitespace()) {
+                    var pos = skipWhitespace(masked, cursor + 4)
+                    while (pos < limit) {
+                        val caseIdent = readSwiftIdentifier(masked, pos) ?: break
+                        add("$path:case:${caseIdent.first}")
+                        pos = skipWhitespace(masked, caseIdent.second)
+                        if (pos < limit && masked[pos] == '(') {
+                            pos = skipBalanced(masked, pos, '(', ')') ?: break
+                            pos = skipWhitespace(masked, pos)
+                        }
+                        if (pos < limit && masked[pos] == '=') {
+                            pos = skipSwiftEnumRawValue(masked, pos + 1, limit)
+                        }
+                        if (pos < limit && masked[pos] == ',') {
+                            pos = skipWhitespace(masked, pos + 1)
+                            continue
+                        }
+                        break
+                    }
+                    cursor = pos
+                    continue
+                }
+            }
+            cursor++
+        }
+    }
+
     private fun extractSwiftDeclarations(path: String, masked: String): List<String> = buildList {
         for (match in swiftDeclarationPattern.findAll(masked)) {
-            val keyword = match.groups[1] ?: continue
+            val keyword = match.groups[1] ?: match.groups[2] ?: continue
             if (match.range.first > 0) {
+                if (masked[match.range.first - 1] == '.') continue
                 val previous = masked.codePointBefore(match.range.first)
                 if (swiftIdentifierCharacter.any { previous in it }) continue
             }
             val kind = keyword.value.replace(Regex("\\s+"), " ")
-            val start = match.range.last + 1
+            val start = skipWhitespace(masked, match.range.last + 1)
             if (kind.substringAfterLast(' ') !in setOf("let", "var")) {
                 val identifier = readSwiftIdentifier(masked, start) ?: continue
                 add("$path:$kind:${identifier.first}")
+                if (kind == "enum") {
+                    addAll(extractSwiftEnumCases(path, masked, identifier.second))
+                }
                 continue
             }
             val (names, firstEnd) = readSwiftBindingPattern(masked, start) ?: continue
@@ -2235,9 +2346,297 @@ internal object DisabledCapabilitiesOracle {
     private val literalSingletonClass = Regex("""\[((?:\\)?[.-]|[A-Za-z0-9_])\]""")
     private val literalProbeClass = Regex("""\[([a-zA-Z0-9])[a-zA-Z0-9]*\]""")
     private val literalProbeGroup = Regex("""\((?:\?:)?([a-zA-Z0-9_.-]+)\)""")
-    private val versionProbeText = Regex("""(?<![A-Za-z0-9])\d+(?:\.\d+)+(?:-[A-Za-z0-9]+)*""")
+    private val versionProbeText = Regex("""(?<![A-Za-z0-9])\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)*""")
     private fun hasDisabledCoordinate(attributes: Map<String, String>): Boolean =
         disabledCoordinate.containsMatchIn(coordinateFields.joinToString(":") { attributes.getValue(it) })
+
+    private fun synthesizeCharClassSample(body: String): String {
+        if (body.isEmpty()) return ""
+        val negated = body.startsWith("^")
+        val content = if (negated) body.substring(1) else body
+        if (negated) {
+            val excluded = mutableSetOf<Char>()
+            var idx = 0
+            while (idx < content.length) {
+                val c = if (content[idx] == '\\' && idx + 1 < content.length) {
+                    idx += 2
+                    content[idx - 1]
+                } else {
+                    content[idx++]
+                }
+                if (idx + 1 < content.length && content[idx] == '-') {
+                    val endChar = if (content[idx + 1] == '\\' && idx + 2 < content.length) {
+                        idx += 3
+                        content[idx - 1]
+                    } else {
+                        val ec = content[idx + 1]
+                        idx += 2
+                        ec
+                    }
+                    if (c <= endChar) {
+                        for (ch in c..endChar) excluded += ch
+                    }
+                } else {
+                    excluded += c
+                }
+            }
+            for (candidate in listOf('a', '1', '-', '_', '.')) {
+                if (candidate !in excluded) return candidate.toString()
+            }
+            return "x"
+        }
+        var idx = 0
+        while (idx < content.length) {
+            val c = if (content[idx] == '\\' && idx + 1 < content.length) {
+                val escaped = content[idx + 1]
+                idx += 2
+                when (escaped) {
+                    'd' -> return "1"
+                    'w' -> return "a"
+                    's' -> return " "
+                    else -> escaped
+                }
+            } else {
+                content[idx++]
+            }
+            if (idx + 1 < content.length && content[idx] == '-') {
+                val endChar = if (content[idx + 1] == '\\' && idx + 2 < content.length) {
+                    idx += 3
+                    content[idx - 1]
+                } else {
+                    val ec = content[idx + 1]
+                    idx += 2
+                    ec
+                }
+                return when {
+                    '1' in c..endChar -> "1"
+                    'a' in c..endChar -> "a"
+                    'A' in c..endChar -> "A"
+                    else -> c.toString()
+                }
+            }
+            return c.toString()
+        }
+        return "a"
+    }
+
+    private fun synthesizeRegexWitnesses(rawPattern: String, maxWitnesses: Int = 64): List<String> {
+        if ("(?!" in rawPattern || "(?<!" in rawPattern) return emptyList()
+
+        fun splitTopLevelBranches(expr: String): List<String> {
+            val branches = mutableListOf<String>()
+            var depth = 0
+            var inClass = false
+            var start = 0
+            var i = 0
+            while (i < expr.length) {
+                val ch = expr[i]
+                if (ch == '\\' && i + 1 < expr.length) {
+                    i += 2
+                    continue
+                }
+                if (inClass) {
+                    if (ch == ']') inClass = false
+                    i++
+                    continue
+                }
+                when (ch) {
+                    '[' -> inClass = true
+                    '(' -> depth++
+                    ')' -> if (depth > 0) depth--
+                    '|' -> if (depth == 0) {
+                        branches += expr.substring(start, i)
+                        start = i + 1
+                    }
+                }
+                i++
+            }
+            branches += expr.substring(start)
+            return branches
+        }
+
+        fun combine(acc: List<String>, parts: List<String>): List<String> {
+            if (parts.isEmpty()) return acc
+            val out = LinkedHashSet<String>()
+            for (prefix in acc) {
+                for (part in parts) {
+                    out += prefix + part
+                    if (out.size >= maxWitnesses) return out.toList()
+                }
+            }
+            return out.toList()
+        }
+
+        fun expand(expr: String, depth: Int): List<String> {
+            if (depth > 12) return listOf("")
+            val branches = splitTopLevelBranches(expr)
+            if (branches.size > 1) {
+                val out = LinkedHashSet<String>()
+                for (branch in branches) {
+                    for (w in expand(branch, depth + 1)) {
+                        out += w
+                        if (out.size >= maxWitnesses) return out.toList()
+                    }
+                }
+                return out.toList()
+            }
+            var acc = listOf("")
+            var i = 0
+            while (i < expr.length) {
+                val ch = expr[i]
+                var atomOptions: List<String>
+                var isWildcard = false
+                when (ch) {
+                    '^', '$' -> {
+                        i++
+                        continue
+                    }
+                    '\\' -> {
+                        if (i + 1 >= expr.length) return emptyList()
+                        val esc = expr[i + 1]
+                        i += 2
+                        when (esc) {
+                            'A', 'z', 'Z', 'b', 'B', 'G' -> continue
+                            'd' -> atomOptions = listOf("1")
+                            'w' -> atomOptions = listOf("a")
+                            's' -> atomOptions = listOf(" ")
+                            'D' -> atomOptions = listOf("a")
+                            'W' -> atomOptions = listOf("-")
+                            'S' -> atomOptions = listOf("a")
+                            'Q' -> {
+                                val endQ = expr.indexOf("\\E", i)
+                                val lit = if (endQ >= 0) expr.substring(i, endQ) else expr.substring(i)
+                                i = if (endQ >= 0) endQ + 2 else expr.length
+                                acc = combine(acc, listOf(lit))
+                                continue
+                            }
+                            else -> atomOptions = listOf(esc.toString())
+                        }
+                    }
+                    '.' -> {
+                        isWildcard = true
+                        atomOptions = listOf("a")
+                        i++
+                    }
+                    '[' -> {
+                        var j = i + 1
+                        if (j < expr.length && expr[j] == '^') j++
+                        if (j < expr.length && expr[j] == ']') j++
+                        while (j < expr.length && expr[j] != ']') {
+                            j += if (expr[j] == '\\' && j + 1 < expr.length) 2 else 1
+                        }
+                        if (j >= expr.length) return emptyList()
+                        val body = expr.substring(i + 1, j)
+                        atomOptions = listOf(synthesizeCharClassSample(body))
+                        i = j + 1
+                    }
+                    '(' -> {
+                        var depthG = 1
+                        var inCls = false
+                        var j = i + 1
+                        while (j < expr.length && depthG > 0) {
+                            val cj = expr[j]
+                            if (cj == '\\' && j + 1 < expr.length) {
+                                j += 2
+                                continue
+                            }
+                            if (inCls) {
+                                if (cj == ']') inCls = false
+                            } else {
+                                when (cj) {
+                                    '[' -> inCls = true
+                                    '(' -> depthG++
+                                    ')' -> depthG--
+                                }
+                            }
+                            j++
+                        }
+                        if (depthG != 0) return emptyList()
+                        val innerRaw = expr.substring(i + 1, j - 1)
+                        i = j
+                        val inner = when {
+                            innerRaw.startsWith("?:") -> innerRaw.substring(2)
+                            innerRaw.startsWith("?=") || innerRaw.startsWith("?<=") -> ""
+                            innerRaw.matches(Regex("""\?[idmsuxU-]+""")) -> ""
+                            innerRaw.startsWith("?") && ':' in innerRaw -> innerRaw.substringAfter(':')
+                            else -> innerRaw
+                        }
+                        if (inner.isEmpty() && !innerRaw.startsWith("?:")) {
+                            continue
+                        }
+                        atomOptions = expand(inner, depth + 1)
+                    }
+                    else -> {
+                        atomOptions = listOf(ch.toString())
+                        i++
+                    }
+                }
+                // Parse optional quantifier following the atom.
+                var minRep = 1
+                var maxRep = 1
+                var unbounded = false
+                if (i < expr.length) {
+                    when (expr[i]) {
+                        '*' -> {
+                            minRep = 0
+                            unbounded = true
+                            i++
+                        }
+                        '+' -> {
+                            minRep = 1
+                            unbounded = true
+                            i++
+                        }
+                        '?' -> {
+                            minRep = 0
+                            maxRep = 1
+                            i++
+                        }
+                        '{' -> {
+                            val closeBrace = expr.indexOf('}', i + 1)
+                            if (closeBrace > i + 1) {
+                                val q = expr.substring(i + 1, closeBrace)
+                                val matchQ = Regex("""^(\d+)(?:,(\d*))?$""").matchEntire(q)
+                                if (matchQ != null) {
+                                    minRep = matchQ.groupValues[1].toIntOrNull()?.coerceAtMost(32) ?: 1
+                                    val upper = matchQ.groupValues[2]
+                                    if ("," !in q) {
+                                        maxRep = minRep
+                                    } else if (upper.isEmpty()) {
+                                        unbounded = true
+                                        maxRep = minRep
+                                    } else {
+                                        maxRep = upper.toIntOrNull()?.coerceAtMost(32) ?: minRep
+                                    }
+                                    i = closeBrace + 1
+                                }
+                            }
+                        }
+                    }
+                    if (i < expr.length && (expr[i] == '?' || expr[i] == '+')) i++
+                }
+                val repeatedOptions = LinkedHashSet<String>()
+                if (isWildcard && unbounded) {
+                    if (minRep == 0) repeatedOptions += ""
+                    repeatedOptions += "a".repeat(minRep.coerceAtLeast(1))
+                    repeatedOptions += "qes"
+                    repeatedOptions += "qualified-signature"
+                } else {
+                    for (atom in atomOptions) {
+                        repeatedOptions += atom.repeat(minRep)
+                        if (minRep == 0 && (maxRep >= 1 || unbounded)) {
+                            repeatedOptions += atom
+                        }
+                        if (repeatedOptions.size >= maxWitnesses) break
+                    }
+                }
+                acc = combine(acc, repeatedOptions.toList())
+            }
+            return acc
+        }
+
+        return expand(rawPattern, 0)
+    }
 
     private fun verificationRegexMatchesDisabled(attributes: Map<String, String>, record: String): Boolean {
         try {
@@ -2248,7 +2647,7 @@ internal object DisabledCapabilitiesOracle {
             val prefixes = listOf("", "adp-", "eidas-", "vendor-", "custom-", "my-")
             val suffixes = listOf("", "-client", "-adapter", "-provider", "-runtime", "-sdk")
             fun caseVariants(word: String) = listOf(word, word.uppercase(), word.replaceFirstChar { it.uppercaseChar() })
-            val names = (disabledCoordinateTokens + "qualified-signature").flatMap(::caseVariants).flatMap { token ->
+            val names = disabledCoordinateTokens.flatMap(::caseVariants).flatMap { token ->
                 prefixes.flatMap { prefix -> suffixes.map { suffix -> "$prefix$token$suffix" } }
             }.flatMap(::caseVariants).distinct()
             val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it", "com.vendor.$it") }
@@ -2256,13 +2655,26 @@ internal object DisabledCapabilitiesOracle {
                 it.groupValues[1].removePrefix("\\")
             }.replace("\\.", ".")
             val versions = buildSet {
-                addAll(listOf("1.0", "1.0.0", "2.0", "2.0.0", "0.1.0"))
-                val filePattern = normalizeLiteralClasses(attributes.getValue("file"))
-                versionProbeText.findAll(filePattern).forEach { add(it.value) }
+                addAll(
+                    listOf(
+                        "1", "2026", "1234",
+                        "1.0", "1.0.0", "1.2.3.4",
+                        "2.0", "2.0.0", "0.1.0",
+                        "2026.01", "2026.01.01",
+                        "1.0.0-rc1", "1.0.0-alpha.1",
+                    ),
+                )
+                for (field in coordinateFields) {
+                    val normalizedField = normalizeLiteralClasses(attributes.getValue(field))
+                    versionProbeText.findAll(normalizedField).forEach { add(it.value) }
+                }
             }
             val files = names.flatMap { name ->
                 listOf(name, "$name.jar", "$name.aar") + versions.flatMap {
-                    listOf("$name-$it.jar", "$name-$it.pom", "$name-$it.aar")
+                    listOf(
+                        "$name-$it.jar", "$name-$it.pom", "$name-$it.aar", "$name-$it.module",
+                        "${name}_$it.jar", "${name}_$it.aar",
+                    )
                 }
             }
             val probes = mapOf(
@@ -2272,15 +2684,18 @@ internal object DisabledCapabilitiesOracle {
             )
             return probes.any { (field, candidates) ->
                 val pattern = patterns[field] ?: return@any false
-                // Preserve witnesses for explicit coordinates with unfamiliar prefixes or suffixes.
+                // Preserve witnesses for explicit coordinates with unfamiliar prefixes, suffixes, or version formats.
                 val literalMatch = if ("(?!" in pattern.pattern || "(?<!" in pattern.pattern) {
                     false
                 } else {
                     val normalized = normalizeLiteralClasses(pattern.pattern)
                     val literal = literalProbeGroup.replace(literalProbeClass.replace(normalized, "$1"), "$1")
                         .removePrefix("^").removeSuffix("$")
-                    coordinateProbeText.matches(literal) && disabledCoordinate.containsMatchIn(literal) &&
+                    val directLiteral = coordinateProbeText.matches(literal) && disabledCoordinate.containsMatchIn(literal) &&
                         pattern.matches(VerificationRegexProbe(literal))
+                    directLiteral || synthesizeRegexWitnesses(pattern.pattern).any { witness ->
+                        disabledCoordinate.containsMatchIn(witness) && pattern.matches(VerificationRegexProbe(witness))
+                    }
                 }
                 literalMatch || candidates.any { pattern.matches(VerificationRegexProbe(it)) }
             }

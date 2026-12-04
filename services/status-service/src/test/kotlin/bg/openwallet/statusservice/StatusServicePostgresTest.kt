@@ -48,6 +48,7 @@ fun main() {
         durableTeardownProof(database, factory)
         realBrokerFinalPidSetProof(database, factory)
         round19TrustArchiveProof(database, factory)
+        pidSnapshotCrashBeforeCasRecoveryProof(database, factory)
         oneBitPublicationHeadProof(database)
         pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
         r16StatusServicePostgresProof(postgres)
@@ -584,11 +585,14 @@ private fun realBrokerFinalPidSetProof(database: DatabaseClient, factory: io.r2d
             .compareAndSwap(null, PairSnapshotHead(0L, horizon.runStart, horizon.runStart.plus(Duration.ofHours(24)), "0".repeat(64), genesisCompact)))
         val otherSigners = listOf("wia-status-signer", "ka-status-signer", "poa-status-signer").map(::TestSigner)
         val authority = TestAuthority()
-        val sources = listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PROOF_OF_AGE_MDOC)
-            .map { type ->
-                val uri = "$issuer/final/$run/${type.name}"
-                StatusListSource(StatusList.create(uri, type, SecureRandom()), uri)
-            } + listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).flatMap { type ->
+        val sources = listOf(
+            StatusListType.WIA_CLIENT_STATUS to "wia",
+            StatusListType.KA_KEY_STORAGE_STATUS to "ka",
+            StatusListType.PROOF_OF_AGE_MDOC to "poa",
+        ).map { (type, lane) ->
+            val uri = "$issuer/$lane/v1/$run/list-1"
+            StatusListSource(StatusList.create(uri, type, SecureRandom()), uri)
+        } + listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).flatMap { type ->
             (1..2).map { number ->
                 val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
                 val uri = "$issuer/$lane/v1/$run/list-$number"
@@ -889,18 +893,58 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
         val ordinary = snapshot(0, teardown.minusSeconds(900), teardown.plusSeconds(85_500), "0".repeat(64), emptyList())
         check(chain.compareAndSwap(null, ordinary))
         val finalExpiry = teardown.plus(Duration.ofDays(31))
-        val publisher = StatusListPublisher(profile, run, issuer, listOf(statusSigner), authority, PrivateOperationSeal.inMemoryForTest())
-        val lists = listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).map { type ->
+        val wiaSigner = TestSigner("wia-status-signer")
+        val kaSigner = TestSigner("ka-status-signer")
+        val poaSigner = TestSigner("poa-status-signer")
+        val publisher = StatusListPublisher(
+            profile, run, issuer, listOf(statusSigner, wiaSigner, kaSigner, poaSigner), authority,
+            PrivateOperationSeal.inMemoryForTest(),
+        )
+        val pidLists = listOf(StatusListType.PID_MDOC, StatusListType.PID_SD_JWT_VC).map { type ->
             val lane = if (type == StatusListType.PID_MDOC) "pid-mdoc" else "pid-sd-jwt"
             val uri = "$issuer/$lane/v1/$run/list-1"
             val decoys = ByteArray(STATUS_ENTRY_COUNT) { if (it < 2048) 1 else if (it < 4096) 2 else 0 }
             publisher.publish(StatusList.restorePid(uri, type, decoys, emptyMap()), uri, teardown, 1, finalExpiry)
         }
-        val final = snapshot(1, teardown, finalExpiry, sha256Hex(ordinary.compact.bytes()), lists)
+        val otherLists = listOf(
+            StatusListType.WIA_CLIENT_STATUS to "wia",
+            StatusListType.KA_KEY_STORAGE_STATUS to "ka",
+            StatusListType.PROOF_OF_AGE_MDOC to "poa",
+        ).map { (type, lane) ->
+            val uri = "$issuer/$lane/v1/$run/list-1"
+            publisher.publish(StatusList.create(uri, type, SecureRandom()), uri, teardown, null, finalExpiry)
+        }
+        val lists = pidLists + otherLists
+        val final = snapshot(1, teardown, finalExpiry, sha256Hex(ordinary.compact.bytes()), pidLists)
         finalStore.commit(lists, final)
         val finalDigest = sha256Hex(final.compact.bytes())
         val statusDigests = reader.statusDigests()
         val orderedStatusRows = lists.sortedWith(compareBy({ it.type.name }, { it.uri }))
+        // Finding 15: A final trust projection omitting one of the 5 required status types must reject even if digests match.
+        run {
+            val incompletePath = scratch.resolve("final-missing-type.json")
+            val incompleteArchive = TrustArchiveFixture(incompletePath, start, teardown)
+            val incompleteRows = orderedStatusRows.filter { it.type != StatusListType.PROOF_OF_AGE_MDOC }
+            val incompleteDecision = JSON.createObjectNode().put("teardown_at", teardown.toString())
+                .put("final_pid_status_snapshot_digest", finalDigest)
+                .put("final_trusted_time_anchor_digest", "e".repeat(64))
+                .set("final_status_list_digests", JSON.createArrayNode().also { rows ->
+                    incompleteRows.forEach { list ->
+                        rows.add(JSON.createObjectNode()
+                            .put("compact_jwt_sha256", sha256Hex(list.compact.bytes()))
+                            .put("list_uri", list.uri.replace("/$run/", "/${incompleteArchive.run}/"))
+                            .put("status_type", list.type.name))
+                    }
+                })
+            incompleteArchive.write(sequenceOf(start, incompleteArchive.cutover, teardown), final = incompleteDecision)
+            val incompleteFeed = incompleteArchive.feed(database, MutableClock(teardown.plusSeconds(1)))
+            val matchingIncompleteDigests = incompleteRows.map { list ->
+                bg.openwallet.infra.keys.FinalStatusListDigest(
+                    list.type.name, list.uri.replace("/$run/", "/${incompleteArchive.run}/"), sha256Hex(list.compact.bytes()),
+                )
+            }
+            check(!incompleteFeed.finalPidCommitted(finalDigest, matchingIncompleteDigests))
+        }
         val decision = JSON.createObjectNode().put("teardown_at", teardown.toString())
             .put("final_pid_status_snapshot_digest", finalDigest)
             .put("final_trusted_time_anchor_digest", "e".repeat(64))
@@ -930,12 +974,33 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
                 val path = "/pid-pair-snapshot/v1/$run"
                 check(get("$path/current.jws").contentEquals(ordinary.compact.bytes()))
                 check(get("$path/objects/$finalDigest.jws").contentEquals(final.compact.bytes()))
-                for (list in lists) check(get(java.net.URI(list.uri).rawPath).contentEquals(list.compact.bytes()))
+                for (list in pidLists) check(get(java.net.URI(list.uri).rawPath).contentEquals(list.compact.bytes()))
                 archive.write(sequenceOf(start, archive.cutover, teardown), final = decision)
                 check((runCatching { feed.finalPidCommitted(finalDigest, statusDigests.mapIndexed { index, row ->
                     row.copy(compactJwtSha256 = statusDigests[statusDigests.lastIndex - index].compactJwtSha256)
                 }) }
                     .exceptionOrNull() as? StatusRefusal)?.code == RefusalCode.SNAPSHOT_INCOMPLETE)
+                check(get("$path/current.jws").contentEquals(final.compact.bytes()))
+                // Finding 14: On warm cache hit, loss or corruption of ANY of the 5 final domains (e.g., WIA) must fail closed (503).
+                val wiaRow = lists.single { it.type == StatusListType.WIA_CLIENT_STATUS }
+                database.sql("DELETE FROM final_status_publication WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri")
+                    .bind("profile", profile).bind("run", run).bind("uri", wiaRow.uri).fetch().rowsUpdated().block()
+                try {
+                    val warmMissing = http.send(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path/current.jws")).GET().build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                    )
+                    check(warmMissing.statusCode() == 503 && warmMissing.body().isEmpty()) {
+                        "warm final current.jws must fail closed when WIA final object is missing, got ${warmMissing.statusCode()}"
+                    }
+                } finally {
+                    database.sql(
+                        """INSERT INTO final_status_publication(profile_id,run_id,list_uri,list_type,exact_compact_jws,issued_at,expires_at)
+                           VALUES(:profile,:run,:uri,:type,:bytes,:issued,:expires)""",
+                    ).bind("profile", profile).bind("run", run).bind("uri", wiaRow.uri).bind("type", wiaRow.type.name)
+                        .bind("bytes", wiaRow.compact.bytes()).bind("issued", teardown).bind("expires", finalExpiry)
+                        .fetch().rowsUpdated().block()
+                }
                 check(get("$path/current.jws").contentEquals(final.compact.bytes()))
                 check(database.sql("SELECT finalized FROM status_upstream_trust_head WHERE run_id=:run")
                     .bind("run", run).map { row, _ -> row.get("finalized", Boolean::class.javaObjectType)!! }.one().block() == true)
@@ -988,6 +1053,170 @@ private fun round19TrustArchiveProof(database: DatabaseClient, factory: io.r2dbc
     } finally {
         scratch.toFile().deleteRecursively()
     }
+}
+
+private fun pidSnapshotCrashBeforeCasRecoveryProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val profile = "onboarding-synthetic-v1"
+    val run = "crash-before-cas-run-1"
+    val issuer = "https://status.bg-open-wallet.test"
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val teardown = start.plus(Duration.ofDays(10))
+    val clock = MutableClock(start)
+    val tx = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val baseSigner = TestSigner("pid-status-signer")
+    // Faithful double of Zone 1's TemporalRunState confirmed-vs-pending PID snapshot state machine.
+    val statefulSigner = object : ProjectionSigner {
+        override val logicalKeyId = baseSigner.logicalKeyId
+        override val keyVersionId = baseSigner.keyVersionId
+        override fun publicKeySpki() = baseSigner.publicKeySpki()
+        override fun leafCertificateDer() = baseSigner.leafCertificateDer()
+        var confirmedDigest: String? = null
+        var pendingDigest: String? = null
+        var confirmedCalls = 0
+
+        @Synchronized
+        override fun signP1363(signingInput: ByteArray): ByteArray {
+            val header = JSON.readTree(decodeB64(signingInput.toString(Charsets.US_ASCII).substringBefore('.')))
+            val isSnapshot = header["typ"]?.asString() == "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
+            if (isSnapshot && pendingDigest != null) {
+                throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+            }
+            val sig = baseSigner.signP1363(signingInput)
+            if (isSnapshot) {
+                val compact = assembleCompactJws(signingInput, sig).bytes()
+                pendingDigest = sha256Hex(compact)
+            }
+            return sig
+        }
+
+        @Synchronized
+        override fun recordPublishedPidSnapshot(compactJws: String) {
+            confirmedCalls++
+            val digest = sha256Hex(ascii(compactJws))
+            when (digest) {
+                pendingDigest -> {
+                    confirmedDigest = digest
+                    pendingDigest = null
+                }
+                confirmedDigest -> {
+                    // Confirming the still-public predecessor clears the unconfirmed pending snapshot.
+                    pendingDigest = null
+                }
+                else -> throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+            }
+        }
+    }
+    val authority = TestAuthority()
+    val objectStore = R2dbcPublishedObjectStore(database)
+    val realPersistence = R2dbcSnapshotPersistence(profile, run, database, tx)
+    val headVerifier = SignedSnapshotHeadVerifier(profile, run, listOf(statefulSigner))
+    val mdocUri = "$issuer/pid-mdoc/v1/$run/list-1"
+    val sdJwtUri = "$issuer/pid-sd-jwt/v1/$run/list-1"
+    val mdocList = StatusList.create(mdocUri, StatusListType.PID_MDOC, SecureRandom())
+    val sdJwtList = StatusList.create(sdJwtUri, StatusListType.PID_SD_JWT_VC, SecureRandom())
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS pid_status_list_layout (
+               list_id text PRIMARY KEY,
+               run_id text NOT NULL,
+               configuration text NOT NULL,
+               decoys bytea NOT NULL
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE TABLE IF NOT EXISTS pid_status_publication_slot (
+               list_id text NOT NULL REFERENCES pid_status_list_layout(list_id) ON DELETE CASCADE,
+               status_index integer NOT NULL,
+               status_value integer NOT NULL,
+               PRIMARY KEY (list_id, status_index)
+           )""",
+    ).fetch().rowsUpdated().block()
+    database.sql(
+        """CREATE OR REPLACE VIEW pid_status_publication_input AS
+           SELECT layout.list_id, layout.configuration, layout.decoys,
+                  COALESCE(slots.assigned, ARRAY[]::integer[]) AS assigned,
+                  COALESCE(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status
+           FROM pid_status_list_layout layout
+           LEFT JOIN LATERAL (
+               SELECT array_agg(slot.status_index ORDER BY slot.status_index) AS assigned,
+                      array_agg(slot.status_value ORDER BY slot.status_index) AS assigned_status
+               FROM pid_status_publication_slot slot
+               WHERE slot.list_id = layout.list_id
+           ) slots ON true""",
+    ).fetch().rowsUpdated().block()
+    database.sql("DELETE FROM pid_status_list_layout WHERE list_id IN (:m, :s)")
+        .bind("m", mdocUri).bind("s", sdJwtUri).fetch().rowsUpdated().block()
+    fun seedPidList(uri: String, cfg: String, list: StatusList) {
+        val decoys = ByteArray(STATUS_ENTRY_COUNT)
+        list.decoySnapshot().forEach { (idx, code) -> decoys[idx] = code.toByte() }
+        val freeSlot = (0 until STATUS_ENTRY_COUNT).first { decoys[it].toInt() == 0 }
+        database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES (:id, :run, :cfg, :decoys)")
+            .bind("id", uri).bind("run", run).bind("cfg", cfg).bind("decoys", decoys).fetch().rowsUpdated().block()
+        database.sql("INSERT INTO pid_status_publication_slot(list_id, status_index, status_value) VALUES (:id, :idx, 0)")
+            .bind("id", uri).bind("idx", freeSlot).fetch().rowsUpdated().block()
+    }
+    seedPidList(mdocUri, "MDOC", mdocList)
+    seedPidList(sdJwtUri, "SD_JWT", sdJwtList)
+
+    // 1. Publish genesis N=0 and confirm it cleanly.
+    val initialChain = PairSnapshotChain(profile, run, realPersistence, clock, headVerifier)
+    val initialSeal = PrivateOperationSeal.inMemoryForTest()
+    val initialHeartbeat = ProductionPairSnapshotHeartbeat(
+        profile, run, issuer, statefulSigner, authority, objectStore, PidStatusListReader(database),
+        listOf(mdocUri), listOf(sdJwtUri), plannedTeardown = teardown,
+    )
+    initialHeartbeat.bind(initialChain, initialSeal)
+    initialHeartbeat.publishGenesisIfAbsent(clock.instant())
+    val headN = initialChain.current()
+    val headNDigest = sha256Hex(headN.compact.bytes())
+    check(headN.sequence == 0L && statefulSigner.confirmedDigest == headNDigest && statefulSigner.pendingDigest == null)
+
+    // 2. Inject a hard crash right between signing N+1 (seq=1) and DB CAS so DB still holds N=0 while signer holds pending N+1!
+    clock.advanceSeconds(60)
+    val crashingPersistence = object : SnapshotPersistence by realPersistence {
+        override fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean {
+            if (next.sequence == 1L) throw IllegalStateException("simulated hard crash before DB CAS")
+            return realPersistence.compareAndSwap(expectedPriorDigest, next)
+        }
+    }
+    val crashedChain = PairSnapshotChain(profile, run, crashingPersistence, clock, headVerifier)
+    // Bypass reconcile inside PairSnapshotPublisher by simulating abrupt process crash (Error, or raw sign without reconcile):
+    // First test in-process CAS failure reconciliation, then simulate an abrupt process crash where reconcile could not run!
+    val crashedPublisher = PairSnapshotPublisher(profile, run, statefulSigner, authority, objectStore, crashedChain, PrivateOperationSeal.inMemoryForTest())
+    val listPublisher = StatusListPublisher(profile, run, issuer, listOf(statefulSigner), authority, PrivateOperationSeal.inMemoryForTest())
+    val pidReader = PidStatusListReader(database)
+    val m1 = listPublisher.publish(checkNotNull(pidReader.load(mdocUri)), mdocUri, clock.instant(), 1).also { objectStore.putIfAbsent(sha256Hex(it.compact.bytes()), it.compact) }
+    val s1 = listPublisher.publish(checkNotNull(pidReader.load(sdJwtUri)), sdJwtUri, clock.instant(), 1).also { objectStore.putIfAbsent(sha256Hex(it.compact.bytes()), it.compact) }
+    check(runCatching { crashedPublisher.publish(clock.instant(), listOf(m1), listOf(s1), headNDigest) }.isFailure)
+    // In-process CAS failure already reconciled the broker back to confirmed N!
+    check(statefulSigner.confirmedDigest == headNDigest && statefulSigner.pendingDigest == null)
+    check(realPersistence.load().single().sequence == 0L)
+
+    // Now simulate an abrupt process crash right after signing N+1 (before CAS AND before any in-process catch):
+    val signedOrphan = CompactJwsCodec(statefulSigner).sign(
+        JSON.createObjectNode().put("profile_id", profile).put("run_id", run).put("sequence", 1L)
+            .put("issued_at", clock.instant().toString()).put("expires_at", clock.instant().plusSeconds(86_400).toString())
+            .put("previous_digest", headNDigest)
+            .set("pid_mdoc_lists", JSON.createArrayNode().add(JSON.createObjectNode().put("uri", mdocUri).put("compact_jws_sha256", sha256Hex(m1.compact.bytes()))))
+            .set("pid_sd_jwt_vc_lists", JSON.createArrayNode().add(JSON.createObjectNode().put("uri", sdJwtUri).put("compact_jws_sha256", sha256Hex(s1.compact.bytes())))),
+        "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
+    )
+    check(statefulSigner.pendingDigest == sha256Hex(signedOrphan.bytes()) && statefulSigner.confirmedDigest == headNDigest)
+
+    // 3. Restart status-service: publishGenesisIfAbsent confirms still-public predecessor N=0, clearing pending N+1, then republishes N+1!
+    clock.advanceSeconds(60)
+    val restartedChain = PairSnapshotChain(profile, run, realPersistence, clock, headVerifier)
+    val restartedHeartbeat = ProductionPairSnapshotHeartbeat(
+        profile, run, issuer, statefulSigner, authority, objectStore, PidStatusListReader(database),
+        listOf(mdocUri), listOf(sdJwtUri), plannedTeardown = teardown,
+    )
+    restartedHeartbeat.bind(restartedChain, PrivateOperationSeal.inMemoryForTest())
+    restartedHeartbeat.publishGenesisIfAbsent(clock.instant())
+    check(statefulSigner.confirmedDigest == headNDigest && statefulSigner.pendingDigest == null)
+    restartedHeartbeat.publish(clock.instant())
+    val recoveredHead = restartedChain.current()
+    check(recoveredHead.sequence == 1L && recoveredHead.previousDigest == headNDigest)
+    check(statefulSigner.confirmedDigest == sha256Hex(recoveredHead.compact.bytes()) && statefulSigner.pendingDigest == null)
+    println("PASS POSTGRES_PID_SNAPSHOT_CRASH_BEFORE_CAS_RECOVERY")
 }
 
 private fun repositoryCount(database: DatabaseClient, aggregateId: String, eventType: String): Long = database.sql(
@@ -1312,7 +1541,7 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     val upgradedChain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, allSigners))
     val upgradedPublisher = ProductionPairSnapshotHeartbeat(
         profileId, runId, issuer, pidSigner, authority, objectStore, pidReader,
-        listOf(mdocUri), listOf(sdJwtUri), database = database, poaSigner = null, plannedTeardown = plannedTeardown,
+        listOf(mdocUri), listOf(sdJwtUri), database = database, poaSigner = poaSigner, plannedTeardown = plannedTeardown,
     )
     upgradedPublisher.bind(upgradedChain, seal)
     clock.advanceSeconds(1)
@@ -1445,9 +1674,26 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
                 .compact.bytes().contentEquals(wiaResp.body()))
             // Register a PoA association bound to (wiaRef, kaRef); invalidate KA in wallet outbox -> cascade invalidates all 30!
             val poaCreated = clock.instant()
+            val poaUri = "$issuer/poa/v1/$runId/list-1"
+            database.sql(
+                """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,assigned_count,created_at)
+                   VALUES(:uri,:profile,:run,'PROOF_OF_AGE_MDOC',:uri,1,30,:at)""",
+            ).bind("uri", poaUri).bind("profile", profileId).bind("run", runId).bind("at", poaCreated)
+                .fetch().rowsUpdated().block()
+            database.sql(
+                """INSERT INTO status_index_allocation(list_id,status_index,index_state,status_value,assigned_at)
+                   SELECT :uri, n,
+                          CASE WHEN n < 30 THEN 'ASSIGNED'
+                               WHEN n < 30 + :decoys THEN 'RESERVED_DECOY'
+                               ELSE 'UNUSED_ALLOCATABLE' END,
+                          CASE WHEN n BETWEEN 30 AND 29 + :decoys THEN 1 ELSE 0 END,
+                          CASE WHEN n < 30 THEN :at ELSE NULL END
+                   FROM generate_series(0, 16383) n""",
+            ).bind("uri", poaUri).bind("decoys", STATUS_DECOY_COUNT).bind("at", poaCreated)
+                .fetch().rowsUpdated().block()
             val assocId = newAssociationId(random)
             val poaRefs = (0 until 30).map { ord ->
-                PoaStatusReference(ord, "$issuer/poa/v1/$runId/list-1", ord, poaCreated.plus(Duration.ofDays(2)))
+                PoaStatusReference(ord, poaUri, ord, poaCreated.plus(Duration.ofDays(2)))
             }
             val assoc = LifecycleAssociation(
                 profileId, runId, assocId, wiaRef, poaCreated.plus(Duration.ofDays(10)),

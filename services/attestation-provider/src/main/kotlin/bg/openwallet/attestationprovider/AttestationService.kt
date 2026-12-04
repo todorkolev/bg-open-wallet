@@ -63,6 +63,7 @@ internal class AttestationService(
     private val extendedMinimumKeyAssurance: AttestationKeyAssurance = minimumKeyAssurance,
     private val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
     private val poaNonceCallback: IssuerNonceCallback? = null,
+    private val requirePoaNonceCallback: Boolean = false,
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
     private val issuanceLock = ReentrantLock()
@@ -98,9 +99,13 @@ internal class AttestationService(
     internal fun nonceResponse(padded: ExactBytes, source: String?): PoaNonceResponse {
         requireLive()
         if (BgowPad.decode(padded, CanonicalAttestationProfile.nonceRequestBytes).isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val callback = poaNonceCallback
+        if (callback == null && requirePoaNonceCallback) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        }
         val nonce = createNonce(source)
-        if (poaNonceCallback != null) {
-            registerNonce(nonce.value) { poaNonceCallback.registerPoa(runId, nonce, clock.instant()) }
+        if (callback != null) {
+            registerNonce(nonce.value) { callback.registerPoa(runId, nonce, clock.instant()) }
         }
         val response = Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce.value))
         return PoaNonceResponse(BgowPad.encode(response, CanonicalAttestationProfile.nonceResponseBytes, random), nonce.expiresAt)
@@ -137,7 +142,7 @@ internal class AttestationService(
         val id = randomB64(32, random)
         val nonce = signing?.let { (issuer, signer) -> signer.issue(issuer, id, now, expiry) } ?: id
         val purpose = if (signing == null) NoncePurpose.POA else NoncePurpose.EXTENDED
-        return NonceState(nonce, now, expiry, source = source, purpose = purpose).also(store::createNonce)
+        return NonceState(nonce, now, expiry, source = source, purpose = purpose).also { store.createNonce(it, teardown) }
     }
 
     fun credential(command: CredentialRequest, deadline: Long? = null): IssuanceResult {
@@ -170,7 +175,10 @@ internal class AttestationService(
         val accessToken = verifyAccessToken(command.accessToken, now)
         val dpop = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
         val grant = verifyGrant(grantCompact, now)
-        store.requireFirstInvalidNonce(accessToken.dpopJkt, accessToken.epochId)
+        val priorInvalidEpoch = store.findInvalidNonceEpoch(accessToken.dpopJkt, accessToken.epochId)
+        if (priorInvalidEpoch != null && priorInvalidEpoch.complete) {
+            throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
+        }
         val existing = store.findByGrant(grant.jti)
         if (existing == null && grant.jti != poaGrantTokenBinding(command.accessToken, grant.reference)) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
@@ -179,8 +187,28 @@ internal class AttestationService(
         if (proofs.propertyNames().toSet() != setOf("jwt")) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jwt = proofs["jwt"]
         if (!jwt.isArray || jwt.size() != 1 || jwt[0] !is StringNode) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val verified = verifyProof(jwt[0].asString(), now, requireFreshKa = existing?.phase != BatchPhase.COMMITTED)
+        val verified = verifyProof(jwt[0].asString(), now)
         if (verified.kaDigest != grant.kaDigest || targetKeySetDigest(verified.keys) != grant.keySetDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        if (priorInvalidEpoch != null) {
+            completeInvalidNonceCleanup(priorInvalidEpoch, now)
+            val incoming = EpochTerminalizationCommand(
+                CanonicalAttestationProfile.profileId, runId, accessToken.epochId,
+                accessToken.jti, grant.jti, grant.wiaDigest, verified.kaDigest,
+            )
+            if (priorInvalidEpoch.matchesCommand(incoming) && !priorInvalidEpoch.isSecond) {
+                throw ProtocolFailure(FailureReason.INVALID_NONCE)
+            }
+            throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
+        }
+        store.familyRestartState(accessToken.dpopJkt)?.takeIf {
+            it.firstOccurredAt.atZone(java.time.ZoneOffset.UTC).toLocalDate() ==
+                now.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+        }?.let { restartState ->
+            store.incompleteInvalidNonceRecords(accessToken.dpopJkt).forEach { pending ->
+                completeInvalidNonceCleanup(pending, now)
+            }
+            if (restartState.exhausted) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
+        }
         store.reserveDpop(dpop.jkt, dpop.jti, dpop.expiresAt, now)
         val dpopJkt = dpop.jkt
 
@@ -191,8 +219,8 @@ internal class AttestationService(
             .forEach { terminalizeUnclaimed(it, rethrowOnFailure = true) }
         val nonceState = store.nonce(verified.nonce)
         if (nonceState == null || nonceState.purpose != NoncePurpose.POA || !now.isBefore(nonceState.expiresAt)) {
-            terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
-            throw ProtocolFailure(FailureReason.INVALID_NONCE)
+            val record = terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
+            throw ProtocolFailure(if (record.isSecond) FailureReason.SECOND_INVALID_NONCE else FailureReason.INVALID_NONCE)
         }
         val liveNonce = requireNotNull(nonceState)
         if (!verified.proofExpiresAt.isAfter(now) || !grant.expiresAt.isAfter(now)) throw ProtocolFailure(FailureReason.EXPIRED)
@@ -200,7 +228,8 @@ internal class AttestationService(
             store.bindNonce(verified.nonce, requestDigest)
         } catch (failure: ProtocolFailure) {
             if (failure.reason == FailureReason.INVALID_NONCE) {
-                terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
+                val record = terminalizeInvalidNonce(accessToken, grant, verified.kaDigest, now)
+                throw ProtocolFailure(if (record.isSecond) FailureReason.SECOND_INVALID_NONCE else FailureReason.INVALID_NONCE)
             }
             throw failure
         }
@@ -312,6 +341,17 @@ internal class AttestationService(
                 return 0
             }
             var count = 0
+            store.incompleteInvalidNonceRecords().forEach { pending ->
+                try {
+                    completeInvalidNonceCleanup(pending, now)
+                } catch (failure: Exception) {
+                    if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+                    System.getLogger(AttestationService::class.java.name).log(
+                        System.Logger.Level.WARNING,
+                        "Scheduled invalid_nonce cleanup failed for epoch ${pending.epochId} (${failure.javaClass.simpleName})",
+                    )
+                }
+            }
             store.dueRetirements(now).sortedBy { it.batch.generationId }.forEach { (generation, unclaimed) ->
                 try {
                     if (unclaimed && !store.terminalIfUnclaimed(generation.grantJti, generation.phase)) return@forEach
@@ -536,20 +576,20 @@ internal class AttestationService(
         if (ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalAttestationProfile.kaType) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
-        Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]))
+        Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]), allowedAlgs = KA_SIGNATURE_ALGORITHMS)
         val keysNode = ka.payload["attested_keys"]
         if (!keysNode.isArray || keysNode.size() != 1) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val attestedKey = PublicJwk.from(keysNode[0]).also { it.publicKey() }
         if (attestedKey != proofKey) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val nonce = proof.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
         val binding = ka.payload["nonce"].requireText(FailureReason.INVALID_NONCE)
-        if (binding != nonce && ('.' !in nonce || binding != "sha256:${sha256B64(nonce)}")) {
+        if (binding != nonce) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
         val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val kaExpires = ka.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         val proofIssued = proof.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
-        if (kaIssued.isBefore(now.minusSeconds(60)) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
+        if (kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) || !kaExpires.isAfter(kaIssued) ||
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))
         ) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
@@ -657,7 +697,7 @@ internal class AttestationService(
     private data class VerifiedProof(
         val keys: List<PublicJwk>, val nonce: String, val kaDigest: String, val proofExpiresAt: Instant, val kaStatus: UpstreamStatus,
     )
-    private fun verifyProof(compact: String, now: Instant, requireFreshKa: Boolean): VerifiedProof {
+    private fun verifyProof(compact: String, now: Instant): VerifiedProof {
         val proof = Jose.decode(compact)
         Jose.exact(proof.header, CanonicalAttestationProfile.proofHeaderFields, FailureReason.WRONG_HEADER)
         Jose.exact(proof.payload, CanonicalAttestationProfile.proofPayloadFields, FailureReason.WRONG_BODY)
@@ -670,7 +710,7 @@ internal class AttestationService(
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
         if (ka.header["typ"].requireText(FailureReason.WRONG_HEADER) != CanonicalAttestationProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]))
+        Jose.verify(ka, verifyWalletCertificate(ka.header["x5c"]), allowedAlgs = KA_SIGNATURE_ALGORITHMS)
         val keysNode = ka.payload["attested_keys"]
         if (!keysNode.isArray || keysNode.size() != CanonicalAttestationProfile.batchSize) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keys = (0 until keysNode.size()).map { PublicJwk.from(keysNode[it]).also { key -> key.publicKey() } }
@@ -682,7 +722,7 @@ internal class AttestationService(
         val kaIssued = ka.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val kaExpires = ka.payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         val proofIssued = proof.payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
-        if ((requireFreshKa && kaIssued.isBefore(now.minusSeconds(60))) || kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) ||
+        if (kaIssued.isAfter(now.plusSeconds(5)) || !now.isBefore(kaExpires) || !kaExpires.isAfter(kaIssued) ||
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
@@ -796,16 +836,37 @@ internal class AttestationService(
         return IssuanceResult(replayResponse, true, committed.grantJti, committed.recoveryDeadline())
     }
 
-    private fun terminalizeInvalidNonce(accessToken: VerifiedAccessToken, grant: VerifiedGrant, kaDigest: String, now: Instant) {
-        // Fence the epoch before calling the other services. An incomplete cleanup can only fail closed.
-        store.terminalizeInvalidNonce(accessToken.dpopJkt, accessToken.epochId, grant.jti)
+    private fun terminalizeInvalidNonce(
+        accessToken: VerifiedAccessToken,
+        grant: VerifiedGrant,
+        kaDigest: String,
+        now: Instant,
+    ): InvalidNonceRecord {
         val command = EpochTerminalizationCommand(CanonicalAttestationProfile.profileId, runId, accessToken.epochId,
             accessToken.jti, grant.jti, grant.wiaDigest, kaDigest)
+        // Persist durable pending cleanup state before calling remote services so crashes/failures resume cleanly.
+        val record = store.recordInvalidNonceCleanup(accessToken.dpopJkt, command, now)
+        return completeInvalidNonceCleanup(record, now)
+    }
+
+    private fun completeInvalidNonceCleanup(record: InvalidNonceRecord, now: Instant): InvalidNonceRecord {
+        var current = record
+        if (current.complete) return current
+        val command = current.command(runId)
         val digest = terminalizationDigest(command)
-        val pid = terminalizer.terminalizePid(command); val wallet = terminalizer.invalidateWalletAttestations(command)
-        verifyEvidence(pid.commandDigest, pid.committedAt, pid.signature, digest, pidTerminalizationKey)
-        verifyEvidence(wallet.commandDigest, wallet.committedAt, wallet.signature, digest, walletTerminalizationKey)
-        if (pid.committedAt.isAfter(now.plusSeconds(5)) || wallet.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        if (!current.pidCleaned) {
+            val pid = terminalizer.terminalizePid(command)
+            verifyEvidence(pid.commandDigest, pid.committedAt, pid.signature, digest, pidTerminalizationKey)
+            if (pid.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            current = store.markInvalidNonceCleanupStep(current.familyJkt, current.epochId, pidCleaned = true)
+        }
+        if (!current.walletCleaned) {
+            val wallet = terminalizer.invalidateWalletAttestations(command)
+            verifyEvidence(wallet.commandDigest, wallet.committedAt, wallet.signature, digest, walletTerminalizationKey)
+            if (wallet.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            current = store.markInvalidNonceCleanupStep(current.familyJkt, current.epochId, walletCleaned = true)
+        }
+        return current
     }
 
     private fun validateReferences(refs: List<StatusReference>, validUntil: Instant) {
@@ -901,4 +962,8 @@ internal class AttestationService(
 
     private fun requireLive() { if (!clock.instant().isBefore(teardown)) throw ProtocolFailure(FailureReason.TERMINAL_GONE) }
     private fun isB64(value: String, bytes: Int): Boolean = try { decodeBase64Url(value).size == bytes } catch (_: ProtocolFailure) { false }
+
+    companion object {
+        private val KA_SIGNATURE_ALGORITHMS = setOf("ES256", "ES384", "ES512")
+    }
 }

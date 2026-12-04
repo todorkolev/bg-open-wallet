@@ -92,16 +92,12 @@ variable "release_fullname" {
 }
 
 locals {
+  # Direct HSM PKCS#11 access is reserved exclusively for the typed OPS-KEYS brokers
+  # (main cluster broker and independent witness broker); application workloads never
+  # hold HSM client credentials, PINs, or PKCS#11 sessions.
   hsm_authorized_services = [
-    "pid-provider",
-    "attestation-provider",
-    # Sole crypto user of the WUA/KA signer (hsm-slots.yaml slot 2); wallet-provider and
-    # wallet-unit-services reach that key only through the ops-keys broker.
     "ops-keys",
-    "rp-registry",
-    "status-service",
-    "transparency-service",
-    "witness-service",
+    "ops-keys-witness",
   ]
 
   # Mirror Helm's bg-open-wallet.suffixedName (limit = 63) so long release prefixes produce the
@@ -129,7 +125,7 @@ locals {
     )
   }
 
-  witness_hsm_services = ["witness-service"]
+  witness_hsm_services = ["ops-keys-witness"]
 
   hsm_service_cluster_assignment = {
     for svc in local.hsm_authorized_services :

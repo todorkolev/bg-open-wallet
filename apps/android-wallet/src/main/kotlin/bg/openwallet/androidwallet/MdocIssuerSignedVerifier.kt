@@ -195,10 +195,11 @@ object MdocIssuerSignedVerifier {
         val signature = reader.readBytes()
         reader.requireEnd()
         val protectedMap = MdocStrictCbor(protectedHeader).readIntMap()
-        require(MdocStrictCbor(requireNotNull(protectedMap[1]) { "IssuerAuth alg absent" }).onlyInt() == -7) { "IssuerAuth must be ES256" }
         val unprotectedMap = MdocStrictCbor(unprotectedHeader).readIntMap()
+        validateCoseHeaderBuckets(protectedMap, unprotectedMap, setOf(1, 33))
+        require(MdocStrictCbor(requireNotNull(protectedMap[1]) { "IssuerAuth alg absent" }).onlyInt() == -7) { "IssuerAuth must be ES256" }
         val chain = MdocDeviceRequestVerifier.parseX5Chain(
-            requireNotNull(unprotectedMap[33] ?: protectedMap[33]) { "IssuerAuth x5chain absent" },
+            requireNotNull(protectedMap[33] ?: unprotectedMap[33]) { "IssuerAuth x5chain absent" },
         )
         require(chain.size == 1) { "IssuerAuth x5chain must contain one document signer" }
         val signer = validateDocumentSigner(chain, trustedRoots, now)
@@ -211,6 +212,29 @@ object MdocIssuerSignedVerifier {
         require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
         val outer = MdocStrictCbor(payload)
         return outer.expectTag24Bytes().also { outer.requireEnd() } to signer
+    }
+
+    internal fun validateCoseHeaderBuckets(
+        protectedMap: Map<Int, ByteArray>,
+        unprotectedMap: Map<Int, ByteArray>,
+        supportedLabels: Set<Int>,
+    ) {
+        require(protectedMap.keys.intersect(unprotectedMap.keys).isEmpty()) {
+            "COSE header parameter appears in both protected and unprotected buckets"
+        }
+        require(2 !in unprotectedMap) { "COSE crit header is forbidden in unprotected bucket" }
+        protectedMap[2]?.let { critRaw ->
+            val items = MdocStrictCbor(critRaw).readEncodedArray()
+            require(items.isNotEmpty()) { "COSE crit header must not be empty" }
+            val seen = HashSet<Int>()
+            for (item in items) {
+                val label = MdocStrictCbor(item).onlyInt()
+                require(seen.add(label)) { "Duplicate label in COSE crit header" }
+                require(label in supportedLabels && label in protectedMap) {
+                    "Unsupported or absent critical COSE header parameter: $label"
+                }
+            }
+        }
     }
 
     private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {

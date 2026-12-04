@@ -167,8 +167,8 @@ internal class PidCertificateVerifier(
         val issued = payload["iat"].requireEpochInstant(FailureReason.WRONG_TIME)
         val expires = payload["exp"].requireEpochInstant(FailureReason.WRONG_TIME)
         val now = clock.instant()
-        if ((requireFresh && issued.isBefore(now.minusSeconds(60))) || issued.isAfter(now.plusSeconds(5)) ||
-            !now.isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        if (issued.isAfter(now.plusSeconds(5)) || !now.isBefore(expires) || !expires.isAfter(issued) ||
+            expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val statusDeadline = verifyStatus(payload["key_storage_status"], AttestationSignerRole.KA, attestationProfile.kaStatusUri, runId)
         val artifactExpiresAt = minOf(expires, signerDeadline)
         return AttestationValidity(artifactExpiresAt, minOf(artifactExpiresAt, statusDeadline))
@@ -187,6 +187,7 @@ internal class PidCertificateVerifier(
         if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         Jose.verify(jws, jwk.publicKey())
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
+        if (!isCanonicalB64Octets(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val reservation = ReplayReservation(jwk.thumbprint(), wiaPopReplayIdentity(runId, jti),
             iat.plusSeconds(60), iat.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)

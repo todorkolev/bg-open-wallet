@@ -548,6 +548,28 @@ true
 {{- end -}}
 {{- end -}}
 {{- $ingressEnabled := and .Values.global.ingress .Values.global.ingress.enabled -}}
+{{- if $ingressEnabled -}}
+{{- if ne (toString (.Values.global.ingress.tlsMinVersion | default "")) "1.3" -}}
+{{- fail "global.ingress.tlsMinVersion must be '1.3'" -}}
+{{- end -}}
+{{- $allowedSuites := list "TLS_AES_256_GCM_SHA384" "TLS_AES_128_GCM_SHA256" -}}
+{{- $cipherStr := .Values.global.ingress.tlsCipherSuites | default "" -}}
+{{- if eq $cipherStr "" -}}
+{{- fail "global.ingress.tlsCipherSuites must specify AES-GCM TLS 1.3 cipher suites" -}}
+{{- end -}}
+{{- range $suite := splitList ":" $cipherStr -}}
+{{- if not (has $suite $allowedSuites) -}}
+{{- fail (printf "global.ingress.tlsCipherSuites entry %q is prohibited; only AES-GCM TLS 1.3 suites (%s) are permitted" $suite (join ":" $allowedSuites)) -}}
+{{- end -}}
+{{- end -}}
+{{- $edgeCustody := .Values.global.ingress.edgeTlsCustody | default "k8s-secret" -}}
+{{- if not (has $edgeCustody (list "hsm-edge" "k8s-secret")) -}}
+{{- fail (printf "global.ingress.edgeTlsCustody must be 'hsm-edge' or 'k8s-secret' (got %q)" $edgeCustody) -}}
+{{- end -}}
+{{- if and $prod (ne $edgeCustody "hsm-edge") -}}
+{{- fail "global.ingress.edgeTlsCustody must be 'hsm-edge' in production (plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners)" -}}
+{{- end -}}
+{{- end -}}
 {{- $proxyCidrs := (.Values.global.ingress | default dict).trustedProxyCidrs | default list -}}
 {{- range $cidr := $proxyCidrs -}}
 {{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12][0-9]|[0-9])$" (toString $cidr)) -}}
@@ -607,6 +629,57 @@ true
 {{- if or (ne ($svc.env.BGOW_TRUST_READ_ONLY | toJson) "\"true\"") $svc.hsmAccess $svc.hsmSlots $svc.databaseAccess $svc.egressExternalHttps $svc.egressTargets $svc.extraEgress (not $netpol.enabled) -}}
 {{- fail "trust-publication requires BGOW_TRUST_READ_ONLY=true, no HSM access, and DNS-only NetworkPolicy egress" -}}
 {{- end -}}
+{{- if not ($svc.secretMounts | default list) -}}
+{{- fail "trust-publication requires subPath-pinned secretMounts for the sealed trust archive" -}}
+{{- end -}}
+{{- range $mount := ($svc.secretMounts | default list) -}}
+{{- $sp := toString ($mount.subPath | default "") -}}
+{{- if or (eq $sp "") (contains "/" $sp) (contains ".." $sp) (contains "$" $sp) -}}
+{{- fail (printf "trust-publication secretMount %q must specify a single-file subPath to avoid Kubernetes Secret ..data symlinks" ($mount.name | default "")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $name "operator-portal" -}}
+{{- $opHost := ($svc.ingress | default dict).host | default "" -}}
+{{- if not (hasSuffix ".test" $opHost) -}}
+{{- fail (printf "operator-portal ingress.host (%q) must stay restricted to an isolated synthetic .test origin" $opHost) -}}
+{{- end -}}
+{{- if and $prod $svc.ingress $svc.ingress.exposed -}}
+{{- fail "operator-portal must not be publicly exposed via Ingress in production values (restrict to isolated synthetic .test profile)" -}}
+{{- end -}}
+{{- $opArgs := $svc.args | default list -}}
+{{- if not (and (has "--serve-static=true" $opArgs) (has "--tls=true" $opArgs)) -}}
+{{- fail "operator-portal requires args --serve-static=true and --tls=true" -}}
+{{- end -}}
+{{- if not (and $svc.tls $svc.tls.enabled) -}}
+{{- fail "operator-portal requires tls.enabled: true for HTTPS/mTLS backend hops" -}}
+{{- end -}}
+{{- $opExposed := and $svc.ingress $svc.ingress.exposed -}}
+{{- if $opExposed -}}
+{{- if ne ($svc.ingress.backendProtocol | default "HTTP") "HTTPS" -}}
+{{- fail "operator-portal requires ingress.backendProtocol: HTTPS (plaintext HTTP backend hop is prohibited)" -}}
+{{- end -}}
+{{- $affinity := ($svc.ingress.sessionAffinity | default dict).enabled | default false -}}
+{{- $multiReplica := or (gt (int ($svc.replicaCount | default 1)) 1) (and $svc.hpa $svc.hpa.enabled) -}}
+{{- if and $multiReplica (not $affinity) -}}
+{{- fail "operator-portal with multiple replicas requires cookie-based ingress.sessionAffinity.enabled: true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $name "rp-registry") $svc.ingress $svc.ingress.exposed -}}
+{{- $rpPaths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) -}}
+{{- if not $rpPaths -}}
+{{- fail "rp-registry exposed ingress must declare explicit public read paths" -}}
+{{- end -}}
+{{- $allowedRpPaths := list "/rp-registry/" "/v1/lookups/contact" -}}
+{{- range $rpPath := $rpPaths -}}
+{{- if not (has $rpPath $allowedRpPaths) -}}
+{{- fail (printf "rp-registry public ingress path %q is prohibited; expose only public read routes (%s) and exclude /v1/admin/" $rpPath (join ", " $allowedRpPaths)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $prod $ingressEnabled $svc.ingress $svc.ingress.exposed $svc.ingress.tlsSecretName -}}
+{{- fail (printf "Service %s must not configure an exportable Kubernetes ingress.tlsSecretName in production (use HSM-backed edge termination)" $name) -}}
 {{- end -}}
 {{- $portStr := printf "%v" $svc.port -}}
 {{- if not (and (or (kindIs "int" $svc.port) (kindIs "int64" $svc.port) (kindIs "float64" $svc.port)) (regexMatch "^[1-9][0-9]{0,4}$" $portStr) (ge (int $svc.port) 1) (le (int $svc.port) 65535)) -}}
@@ -694,9 +767,6 @@ true
 {{- if not (and $svc.persistence $svc.persistence.mountPath $svc.persistence.size) -}}
 {{- fail (printf "Service %s is a StatefulSet and must declare persistence.mountPath and persistence.size" $name) -}}
 {{- end -}}
-{{- end -}}
-{{- if and $prod (eq (($.Values.global.hsm | default dict).provider | default "") "cloudhsm") (eq $name "witness-service") (not (and (kindIs "bool" $svc.hsmAccess) $svc.hsmAccess)) -}}
-{{- fail "witness-service requires hsmAccess: true in production when global.hsm.provider is cloudhsm" -}}
 {{- end -}}
 {{- if and $prod (has $name (list "witness-service" "transparency-service" "rp-registry")) -}}
 {{- $persistentEnvs := (include "bg-open-wallet.persistentPathEnvNames" $name | fromJson).names | default list -}}
@@ -798,6 +868,9 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- end -}}
 {{- $slotNames := dict -}}
 {{- range $name, $svc := .Values.services -}}
+{{- if and (ne $name "ops-keys") (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $name) -}}
+{{- end -}}
 {{- if and $svc.enabled $svc.hsmAccess -}}
 {{- $cluster := $svc.hsmCluster | default "main" -}}
 {{- if not (has $cluster (list "main" "witness")) -}}

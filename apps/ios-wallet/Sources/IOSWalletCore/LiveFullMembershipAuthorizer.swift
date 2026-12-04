@@ -22,9 +22,11 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
     }
 
     private var preparedToken: DeferredToken?
+    private var preparedHolderThumbprints: [String] = []
 
     private struct Store: Codable {
         var deferredTokens: [String: DeferredToken]?
+        var pendingAliases: [String: [String]]?
         var aliases: [String: String] = [:]
         var installed: [String: [String]] = [:]
     }
@@ -104,6 +106,7 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
             preparedToken = DeferredToken(accessToken: token.accessToken,
                 keyAlias: token.pidKeys?.ordinaryAlias ?? LiveWalletCredentialAuthorizer.dpopAlias,
                 expiresAt: token.expiresAt)
+            preparedHolderThumbprints = try holders.map { try $0.publicKey.rfc7638Thumbprint }
         }
         issued = true
         return LiveMembershipProofs(accessToken: headers.accessToken, dpop: headers.dpop, attestation: wia,
@@ -113,9 +116,19 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
 
     public func authorizeDeferred(reference: String, authorizationReference: String, destination: URL) async throws ->
         (accessToken: String, dpop: String) {
-        guard let token = try load().deferredTokens?[reference], clock() < token.expiresAt,
-              try tokenReference(token.accessToken) == authorizationReference
-        else { throw LiveWalletError.authorizationRequired }
+        var state = try load()
+        guard let token = state.deferredTokens?[reference] else {
+            throw LiveWalletError.authorizationRequired
+        }
+        let now = clock()
+        if now >= token.expiresAt {
+            state.deferredTokens = (state.deferredTokens ?? [:]).filter { $0.value.expiresAt > now }
+            try save(state)
+            throw LiveWalletError.authorizationRequired
+        }
+        guard try tokenReference(token.accessToken) == authorizationReference else {
+            throw LiveWalletError.authorizationRequired
+        }
         return try await authorization.deferredMembershipHeaders(accessToken: token.accessToken,
             alias: token.keyAlias, destination: destination)
     }
@@ -129,8 +142,14 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
         guard tokens[reference] == nil else { throw LiveWalletError.authorizationRequired }
         tokens[reference] = token
         state.deferredTokens = tokens
+        var pendingAliases = state.pendingAliases ?? [:]
+        if !preparedHolderThumbprints.isEmpty {
+            pendingAliases[reference] = preparedHolderThumbprints
+        }
+        state.pendingAliases = pendingAliases
         try save(state)
         preparedToken = nil
+        preparedHolderThumbprints = []
     }
 
     public func credentialSigningKey(issuer: FullIssuer, keyID: String) throws -> WalletECPublicKey {
@@ -160,11 +179,13 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
         }
         stored.installed[transactionID] = credentials
         stored.deferredTokens?.removeValue(forKey: transactionID)
+        stored.pendingAliases?.removeValue(forKey: transactionID)
         try save(stored)
     }
 
-    func remove(transactionID: String) throws {
+    func remove(transactionID: String, pendingHolderKeys: [[String: String]] = []) throws {
         var state = try load()
+        var thumbprintsToDelete: Set<String> = []
         for credential in state.installed[transactionID] ?? [] {
             let parts = credential.prefix { $0 != "~" }.split(separator: ".").map(String.init)
             guard parts.count == 3 else { throw WalletIssue.invalidSignature }
@@ -173,7 +194,21 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
                   let x = jwk["x"], let y = jwk["y"] else { throw WalletIssue.invalidSignature }
             let key = try WalletECDSA.publicKey(x: WalletEncoding.decodeBase64URL(x, field: "x"),
                                                 y: WalletEncoding.decodeBase64URL(y, field: "y"))
-            let thumbprint = try key.rfc7638Thumbprint
+            thumbprintsToDelete.insert(try key.rfc7638Thumbprint)
+        }
+        for thumbprint in state.pendingAliases?[transactionID] ?? [] {
+            thumbprintsToDelete.insert(thumbprint)
+        }
+        for jwk in pendingHolderKeys {
+            if let x = jwk["x"], let y = jwk["y"],
+               let xBytes = try? WalletEncoding.decodeBase64URL(x, field: "x"),
+               let yBytes = try? WalletEncoding.decodeBase64URL(y, field: "y"),
+               let key = try? WalletECDSA.publicKey(x: xBytes, y: yBytes),
+               let thumbprint = try? key.rfc7638Thumbprint {
+                thumbprintsToDelete.insert(thumbprint)
+            }
+        }
+        for thumbprint in thumbprintsToDelete {
             if let alias = state.aliases[thumbprint] {
                 try keys.delete(alias: alias)
                 state.aliases.removeValue(forKey: thumbprint)
@@ -181,6 +216,7 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
         }
         state.installed.removeValue(forKey: transactionID)
         state.deferredTokens?.removeValue(forKey: transactionID)
+        state.pendingAliases?.removeValue(forKey: transactionID)
         try save(state)
     }
 

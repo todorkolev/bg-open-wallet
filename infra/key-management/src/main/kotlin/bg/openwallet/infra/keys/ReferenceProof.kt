@@ -34,6 +34,40 @@ internal object ReferenceProof {
     private val payloadFields = setOf("schema_version", "profile_id", "run_id", "artefact_id",
         "artefact_digest_sha256", "key_version_id", "expires_at", "release_history")
 
+    fun isReferenceInput(input: ByteArray): Boolean {
+        val end = input.indexOf('.'.code.toByte())
+        if (end !in 1..512) return false
+        return try {
+            val header = StrictJson.parse(decode(String(input, 0, end, Charsets.US_ASCII))).objectValue()
+            header.text("typ") == TYP
+        } catch (_: Exception) { false }
+    }
+
+    fun requireSigningInput(input: ByteArray, keyVersionId: String, horizon: RunHorizon, expectedArtefactId: String) {
+        require(input.size in 1..(262_144 - 87) && input.all { it.toInt() in 33..126 })
+        val parts = String(input, Charsets.US_ASCII).split('.')
+        require(parts.size == 2 && parts.all(String::isNotEmpty))
+        val headerBytes = decode(parts[0])
+        val payloadBytes = decode(parts[1])
+        val header = StrictJson.parse(headerBytes).objectValue()
+        val payload = StrictJson.parse(payloadBytes).objectValue()
+        require(CanonicalJson.bytes(header).contentEquals(headerBytes) &&
+            CanonicalJson.bytes(payload).contentEquals(payloadBytes))
+        require(header.members.keys == setOf("alg", "kid", "typ") &&
+            header.text("alg") == "ES256" && header.text("kid") == keyVersionId && header.text("typ") == TYP)
+        require(payload.members.keys == payloadFields && payload.members.getValue("schema_version").integerValue() == 1L)
+        require(payload.text("profile_id") == horizon.profileId &&
+            payload.text("run_id") == horizon.runId &&
+            payload.text("artefact_id") == expectedArtefactId &&
+            payload.text("key_version_id") == keyVersionId &&
+            payload.text("artefact_digest_sha256").matches(digest))
+        val release = (payload.members.getValue("release_history") as JsonBoolean).value
+        val expires = payload.members.getValue("expires_at").let {
+            if (it == JsonNull) null else it.stringValue().also { value -> require(value.matches(second)) }.let(Instant::parse)
+        }
+        require((release && expires == null) || (!release && expires != null))
+    }
+
     fun verify(compact: String, bootstrap: String, binding: BootstrapBinding,
         nextVersion: String?, nextSpki: ByteArray?): VerifiedReference {
         require(compact.length in 1..262_144 && compact.all { it.code in 33..126 })

@@ -61,6 +61,9 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
      * synthetic build may additionally use the developer-entered roots from Settings. Empty means
      * unconfigured: every proximity request is refused (fail closed).
      */
+    /** Active proximity reader access-certificate CRL & signed RP registration policy; null fails closed. */
+    var proximityReaderAccessPolicy: ProximityReaderAccessPolicy? = null
+
     fun admittedReaderTrustRoots(now: Instant = Instant.now()): List<java.security.cert.X509Certificate> {
         val configured = runCatching { trustStore.readerRoots().map { it.encoded } }.getOrDefault(emptyList())
         val signed = ReaderTrustAnchors.admitDer(configured, now)

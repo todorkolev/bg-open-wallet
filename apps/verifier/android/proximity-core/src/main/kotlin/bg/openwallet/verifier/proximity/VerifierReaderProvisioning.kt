@@ -45,9 +45,10 @@ class ReaderProvisioningRejected(message: String, cause: Throwable? = null) : Il
 class VerifierReaderProvisioning(
     private val keys: ReaderProvisioningKeyStore,
     private val store: ProvisioningTextStore,
+    private val approvedAccessRoots: () -> List<X509Certificate>,
     private val alias: String = DEFAULT_ALIAS,
     private val admittedReaderEkus: Set<String> = setOf(X509Certificates.READER_AUTH_EKU_OID),
-    private val clock: () -> Instant = Instant::now,
+    private val clock: () -> Instant?,
 ) {
     @Synchronized
     fun certificationRequest(commonName: String, organization: String? = null): ByteArray {
@@ -123,7 +124,7 @@ class VerifierReaderProvisioning(
 
     fun signer(): ReaderRequestSigner? {
         val chain = provisionedChain() ?: return null
-        return runCatching { ReaderRequestSigner.provisioned(keys, alias, chain) }.getOrNull()
+        return runCatching { ReaderRequestSigner.provisioned(keys, alias, chain, clock) }.getOrNull()
     }
 
     @Synchronized
@@ -135,7 +136,11 @@ class VerifierReaderProvisioning(
     private fun validate(chain: List<X509Certificate>) {
         if (chain.size !in 2..4) throw ReaderProvisioningRejected("reader chain must contain the leaf and its issuing root")
         val key = keys.open(alias) ?: throw ReaderProvisioningRejected("reader key is not provisioned on this device")
-        val at = Date.from(clock())
+        val now = runCatching { clock() }.getOrNull()
+            ?: throw ReaderProvisioningRejected("trusted time is unavailable")
+        val at = Date.from(now)
+        val approvedRoots = runCatching { approvedAccessRoots() }.getOrNull().orEmpty()
+        rejectUnless(approvedRoots.isNotEmpty()) { "no approved RP access CA is configured" }
         val leaf = chain.first()
         rejectUnless(leaf.publicKey.encoded.contentEquals(key.publicKey.encoded)) { "reader certificate does not certify this device's reader key" }
         rejectUnless(runCatching { leaf.checkValidity(at) }.isSuccess) { "reader certificate is not currently valid" }
@@ -154,6 +159,9 @@ class VerifierReaderProvisioning(
         val root = chain.last()
         rejectUnless(root.subjectX500Principal == root.issuerX500Principal && runCatching { root.verify(root.publicKey) }.isSuccess) {
             "reader chain must end at a self-signed root"
+        }
+        rejectUnless(approvedRoots.any { it.encoded.contentEquals(root.encoded) }) {
+            "reader chain root is not an approved RP access CA"
         }
     }
 

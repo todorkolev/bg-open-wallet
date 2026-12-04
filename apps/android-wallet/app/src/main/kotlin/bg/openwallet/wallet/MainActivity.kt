@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
             hasBlePermissions = hasBle,
             // Real reader trust anchors from the wallet's authenticated trust store; empty fails closed.
             trustedReaderRoots = readerRoots,
+            readerAccessPolicy = session.proximityReaderAccessPolicy,
             engagementMode = session.peer.engagementMode,
             requestGate = { request -> session.requireProximityRequestSatisfiable(request) },
             onRequestRefused = { reason ->

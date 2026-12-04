@@ -953,7 +953,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
             },
             ios,
@@ -962,7 +962,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_APP_MAIN_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "app-main/bg/openwallet/wallet/WalletApp.kt"
+                val path = "app-main/kotlin/bg/openwallet/wallet/WalletApp.kt"
                 sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
             },
             ios,
@@ -971,7 +971,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_APP_PRODUCTION_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "app-production/bg/openwallet/wallet/ProductionWalletEntrypoint.kt"
+                val path = "app-production/kotlin/bg/openwallet/wallet/ProductionWalletEntrypoint.kt"
                 sources[path] = sources.getValue(path) + "\nfun launchQtspFlow() = Unit\n"
             },
             ios,
@@ -980,7 +980,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_WALLET_CORE_MAIN_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "wallet-core-main/bg/openwallet/androidwallet/WalletWireJson.kt"
+                val path = "wallet-core-main/kotlin/bg/openwallet/androidwallet/WalletWireJson.kt"
                 sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
             },
             ios,
@@ -989,7 +989,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_APP_SYNTHETIC_SIGNING_API_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "app-synthetic/bg/openwallet/wallet/WalletGatewayFactory.kt"
+                val path = "app-synthetic/kotlin/bg/openwallet/wallet/WalletGatewayFactory.kt"
                 sources[path] = sources.getValue(path) + "\nfun launchQtspFlow() = Unit\n"
             },
             ios,
@@ -998,7 +998,7 @@ private fun mutationLoadBearing() {
     expectRed("AC4_ANDROID_URL_LITERAL_COMMENT_BYPASS_RED") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nval u = \"https://wallet.egov.bg\"; fun qualifiedSigningIntent() = Unit\n"
             },
             ios,
@@ -1008,7 +1008,7 @@ private fun mutationLoadBearing() {
     // while an actual declaration (Kotlin or Swift) still fails closed.
     DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
         android.toMutableMap().also { sources ->
-            val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+            val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
             sources[path] = sources.getValue(path) + "\nval help = \"class QesSigner is unavailable\"\n"
         },
         ios.toMutableMap().also { sources ->
@@ -1019,7 +1019,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_CLASS_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nclass QesSigner\n"
             },
             ios,
@@ -1028,7 +1028,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_FUN_INTERFACE_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nfun interface QesSigner { fun sign(): String }\n"
             },
             ios,
@@ -1037,7 +1037,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_DATA_OBJECT_QES_SIGNER_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\ndata object QesSigner\n"
             },
             ios,
@@ -1074,7 +1074,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_NESTED_GENERIC_BOUND_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nfun <T : Comparable<T>> qualifiedSigningIntent(value: T) = Unit\n"
             },
             ios,
@@ -1109,7 +1109,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_CALLABLE_VAL_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nval qualifiedSigningIntent: () -> Unit = {}\n"
             },
             ios,
@@ -1118,7 +1118,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_CALLABLE_VAR_PROPERTY_SIGNING_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\nvar qualifiedSigningIntent = { Unit }\n"
             },
             ios,
@@ -1207,7 +1207,7 @@ private fun mutationLoadBearing() {
     expectRedWith("AC4_ANDROID_BARE_CR_COMMENT_SIGNING_API_RED", "SOURCE_BARE_CARRIAGE_RETURN") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
             android.toMutableMap().also { sources ->
-                val path = "core/bg/openwallet/androidwallet/SecureDomain.kt"
+                val path = "core/kotlin/bg/openwallet/androidwallet/SecureDomain.kt"
                 sources[path] = sources.getValue(path) + "\n// note\rfun signQes() {}\n"
             },
             ios,
@@ -1753,6 +1753,19 @@ private fun androidSourceSetRegressions() {
             }
             Files.delete(probe)
         }
+        // Round 22 F19: kotlin/java/p/Feature.kt and java/p/Feature.kt must not collide in inventory keys.
+        val kotlinNestedJava = source("src/main/kotlin/java/p/Feature.kt", "fun qesSign() = Unit")
+        val javaShadow = source("src/main/java/p/Feature.kt", "class Feature {}")
+        val inventory = DisabledCapabilitiesOracle.androidWalletSources(fixture)
+        checkThat(
+            "core/kotlin/java/p/Feature.kt" in inventory && "core/java/p/Feature.kt" in inventory,
+            "Android inventory keys collided between kotlin/java/... and java/...: ${inventory.keys}",
+        )
+        expectRedWith("kotlin/java collision", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(inventory, emptyMap())
+        }
+        Files.delete(kotlinNestedJava)
+        Files.delete(javaShadow)
     } finally {
         deleteTree(fixture)
     }
@@ -1767,6 +1780,13 @@ private fun swiftIdentifierRegressions() {
         "var 🧪 = 1, e\u0301 = 2, `qes: alias` = 3" to listOf("🧪", "e\u0301", "qes: alias"),
         "let (`a,b`, `class`, qualifiedSigningIntent) = (1, 2, 3)" to
             listOf("a,b", "class", "qualifiedSigningIntent"),
+        // Round 22 F18: spaceless tuple bindings and Swift enum case declarations.
+        "let(first, qualifiedSigningIntent) = (1, 2)" to listOf("first", "qualifiedSigningIntent"),
+        "var(ordinary, qesSigner) = (1, 2)" to listOf("ordinary", "qesSigner"),
+        "static let(a, (b, qsealAction)) = (1, (2, 3))" to listOf("a", "b", "qsealAction"),
+        "enum WalletAction { case open, qesSign(Data), qualifiedTimestamp = \"ts\" }" to
+            listOf("WalletAction", "open", "qesSign", "qualifiedTimestamp"),
+        "enum Tree { indirect case qsealNode(Tree) }" to listOf("Tree", "qsealNode"),
     )
     for ((declaration, names) in examples) {
         val source = mapOf("Probe.swift" to declaration)
@@ -1777,7 +1797,13 @@ private fun swiftIdentifierRegressions() {
         }
     }
     DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
-        emptyMap(), mapOf("Probe.swift" to "let `let qes` = 1".replace("qes", "ordinary")),
+        emptyMap(),
+        mapOf(
+            "Probe.swift" to (
+                "let `let qes` = 1\n" +
+                    "enum SafeAction { case open, close; func run(_ x: Int) { switch x { case 1: break; default: break } } }"
+                ).replace("qes", "ordinary"),
+        ),
     )
 }
 
@@ -1791,13 +1817,35 @@ private fun gradleAarRegressions() {
         </verification-metadata>
     """.trimIndent()
     DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("mobile-13.7.aar"))
-    expectRedWith("nested Android artifact", "DISABLED_GRADLE_COORDINATE_PRESENT") {
-        DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("vendor-qes-13.7.aar"))
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(
+        metadata("mobile-13.7.aar", """<trust file="^androidx-core-[0-9]{4}\.aar$" regex="true"/>"""),
+    )
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(
+        metadata("mobile-13.7.aar", """<trust file="^safe-lib-\d+\.\d+\.\d+\.\d+\.jar$" regex="true"/>"""),
+    )
+    for ((label, artifact) in listOf(
+        "nested Android qes artifact" to "vendor-qes-13.7.aar",
+        "literal nested qualified-signature jar" to "qualified-signature-1.0.jar",
+        "literal nested qualified-signature aar" to "vendor-qualified-signature-2026.aar",
+        "literal nested qualified-timestamp aar" to "qualified-timestamp-1234.aar",
+    )) {
+        expectRedWith(label, "DISABLED_GRADLE_COORDINATE_PRESENT") {
+            DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata(artifact))
+        }
     }
-    expectRedWith("versioned Android artifact regex", "DISABLED_GRADLE_COORDINATE_PRESENT") {
-        DisabledCapabilitiesOracle.inspectVerificationMetadata(
-            metadata("mobile-13.7.aar", """<trust file="(?:vendor|custom)-qes-13\.7\.aar" regex="true"/>"""),
-        )
+    for ((label, trustRule) in listOf(
+        "versioned Android artifact regex" to """<trust file="(?:vendor|custom)-qes-13\.7\.aar" regex="true"/>""",
+        "4-digit year version aar regex" to """<trust file="^acme-qes-[0-9]{4}\.aar$" regex="true"/>""",
+        "4-digit escaped d jar regex" to """<trust file="^custom-qtsp-\d{4}\.jar$" regex="true"/>""",
+        "literal 2026 version aar regex" to """<trust file="vendor-qes-2026\.aar" regex="true"/>""",
+        "literal 1234 version aar regex" to """<trust file="acme-qseal-1234\.aar" regex="true"/>""",
+        "4-segment semver qualified-signature regex" to """<trust file="^org_foo_qualified-signature_\d+\.\d+\.\d+\.\d+\.(?:jar|aar)$" regex="true"/>""",
+        "alternation branch qes aar regex" to """<trust file="^my-vendor-(?:safe|qes)-v[1-9]\.[0-9]{1,2}\.aar$" regex="true"/>""",
+        "wildcard aar regex" to """<trust file="^.*\.aar$" regex="true"/>""",
+    )) {
+        expectRedWith(label, "DISABLED_GRADLE_COORDINATE_PRESENT") {
+            DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("mobile-13.7.aar", trustRule))
+        }
     }
 }
 

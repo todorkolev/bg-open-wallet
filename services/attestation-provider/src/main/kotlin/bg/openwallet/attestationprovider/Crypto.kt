@@ -59,6 +59,27 @@ internal val P256_SPEC: ECParameterSpec = AlgorithmParameters.getInstance("EC")
     .apply { init(ECGenParameterSpec("secp256r1")) }
     .getParameterSpec(ECParameterSpec::class.java)
 
+internal val P384_SPEC: ECParameterSpec = AlgorithmParameters.getInstance("EC")
+    .apply { init(ECGenParameterSpec("secp384r1")) }
+    .getParameterSpec(ECParameterSpec::class.java)
+
+internal val P521_SPEC: ECParameterSpec = AlgorithmParameters.getInstance("EC")
+    .apply { init(ECGenParameterSpec("secp521r1")) }
+    .getParameterSpec(ECParameterSpec::class.java)
+
+private data class EcVerifyAlgorithm(
+    val joseAlg: String,
+    val spec: ECParameterSpec,
+    val signatureSize: Int,
+    val jcaName: String,
+)
+
+private val EC_VERIFY_ALGORITHMS: Map<String, EcVerifyAlgorithm> = mapOf(
+    "ES256" to EcVerifyAlgorithm("ES256", P256_SPEC, 64, "SHA256withECDSAinP1363Format"),
+    "ES384" to EcVerifyAlgorithm("ES384", P384_SPEC, 96, "SHA384withECDSAinP1363Format"),
+    "ES512" to EcVerifyAlgorithm("ES512", P521_SPEC, 132, "SHA512withECDSAinP1363Format"),
+)
+
 internal fun sameEcParameterSpec(left: ECParameterSpec, right: ECParameterSpec): Boolean =
     left.curve == right.curve &&
         left.generator == right.generator &&
@@ -85,13 +106,16 @@ internal fun requireP256PublicKey(key: PublicKey, reason: FailureReason = Failur
     return ec
 }
 
-internal fun hasValidP256LowSRange(signature: ByteArray): Boolean {
-    if (signature.size != 64) return false
-    val order = P256_SPEC.order
-    val r = BigInteger(1, signature.copyOfRange(0, 32))
-    val s = BigInteger(1, signature.copyOfRange(32, 64))
+internal fun hasValidLowSRange(signature: ByteArray, spec: ECParameterSpec, expectedSize: Int): Boolean {
+    if (signature.size != expectedSize) return false
+    val half = expectedSize / 2
+    val order = spec.order
+    val r = BigInteger(1, signature.copyOfRange(0, half))
+    val s = BigInteger(1, signature.copyOfRange(half, expectedSize))
     return r.signum() > 0 && r < order && s.signum() > 0 && s <= order.shiftRight(1)
 }
+
+internal fun hasValidP256LowSRange(signature: ByteArray): Boolean = hasValidLowSRange(signature, P256_SPEC, 64)
 
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
 internal fun sha256Hex(bytes: ByteArray): String = sha256(bytes).joinToString("") { "%02x".format(it) }
@@ -211,13 +235,23 @@ internal object Jose {
     fun exact(node: ObjectNode, names: Set<String>, reason: FailureReason) {
         if (node.propertyNames().toSet() != names) throw ProtocolFailure(reason)
     }
-    fun verify(jws: CompactJws, key: PublicKey, reason: FailureReason = FailureReason.WRONG_KEY) {
-        if (jws.header["alg"].requireText(reason) != "ES256") throw ProtocolFailure(reason)
-        val ecKey = requireP256PublicKey(key, reason)
+    fun verify(
+        jws: CompactJws,
+        key: PublicKey,
+        reason: FailureReason = FailureReason.WRONG_KEY,
+        allowedAlgs: Set<String> = setOf("ES256"),
+    ) {
+        val algName = jws.header["alg"].requireText(reason)
+        if (algName !in allowedAlgs) throw ProtocolFailure(reason)
+        val algorithm = EC_VERIFY_ALGORITHMS[algName] ?: throw ProtocolFailure(reason)
+        val ecKey = key as? ECPublicKey ?: throw ProtocolFailure(reason)
+        if (!sameEcParameterSpec(ecKey.params, algorithm.spec) || !isValidOnCurvePoint(ecKey.w, algorithm.spec)) {
+            throw ProtocolFailure(reason)
+        }
         val signature = jws.signature.copyOf()
-        if (!hasValidP256LowSRange(signature)) throw ProtocolFailure(reason)
+        if (!hasValidLowSRange(signature, algorithm.spec, algorithm.signatureSize)) throw ProtocolFailure(reason)
         val verified = try {
-            val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+            val verifier = Signature.getInstance(algorithm.jcaName)
             verifier.initVerify(ecKey)
             verifier.update(jws.signingInput.copyOf())
             verifier.verify(signature)
@@ -227,18 +261,22 @@ internal object Jose {
         if (!verified) throw ProtocolFailure(reason)
     }
     fun sign(header: ObjectNode, payload: ObjectNode, keyPair: KeyPair): String {
+        val algName = header["alg"]?.takeIf { it.isString }?.asString() ?: "ES256"
+        val algorithm = EC_VERIFY_ALGORITHMS[algName] ?: error("unsupported signing alg: $algName")
+        val half = algorithm.signatureSize / 2
         val encodedHeader = B64.encodeToString(Jcs.encode(header)); val encodedPayload = B64.encodeToString(Jcs.encode(payload))
         val input = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
-        val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
+        val signer = Signature.getInstance(algorithm.jcaName)
         signer.initSign(keyPair.private); signer.update(input.copyOf())
-        val raw = signer.sign(); val s = BigInteger(1, raw.copyOfRange(32, 64))
-        val signature = if (s <= order.shiftRight(1)) raw else raw.copyOfRange(0, 32) + fixed(order.subtract(s))
+        val raw = signer.sign(); val s = BigInteger(1, raw.copyOfRange(half, algorithm.signatureSize))
+        val signature = if (s <= algorithm.spec.order.shiftRight(1)) raw
+        else raw.copyOfRange(0, half) + fixed(algorithm.spec.order.subtract(s), half)
         return "$encodedHeader.$encodedPayload.${B64.encodeToString(signature)}"
     }
-    private fun fixed(value: BigInteger): ByteArray = value.toByteArray().let { raw -> when {
-        raw.size == 32 -> raw
-        raw.size == 33 && raw[0] == 0.toByte() -> raw.copyOfRange(1, 33)
-        raw.size < 32 -> ByteArray(32 - raw.size) + raw
+    private fun fixed(value: BigInteger, width: Int): ByteArray = value.toByteArray().let { raw -> when {
+        raw.size == width -> raw
+        raw.size == width + 1 && raw[0] == 0.toByte() -> raw.copyOfRange(1, width + 1)
+        raw.size < width -> ByteArray(width - raw.size) + raw
         else -> error("signature scalar overflow")
     } }
     private fun objectNode(bytes: ByteArray): ObjectNode = try { JSON.readTree(bytes.copyOf()) as? ObjectNode }

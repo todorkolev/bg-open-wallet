@@ -145,8 +145,8 @@ private fun ac2() {
         StatusList.create("s", StatusListType.PID_SD_JWT_VC, SecureRandom()),
     )
     val listPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
-    val mdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-mdoc/run/m", at, 0)
-    val sd = listPublisher.publish(lists[1], "https://status.bg-open-wallet.test/pid-sd-jwt/run/s", at, 0)
+    val mdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-mdoc/v1/run/m", at, 0)
+    val sd = listPublisher.publish(lists[1], "https://status.bg-open-wallet.test/pid-sd-jwt/v1/run/s", at, 0)
     val objects = InMemoryPublishedObjectStore()
     objects.putIfAbsent(sha256Hex(mdoc.compact.bytes()), mdoc.compact)
     val persistence = InMemorySnapshotPersistence()
@@ -162,6 +162,22 @@ private fun ac2() {
     val consumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock)
     val mrow = SnapshotListRow(mdoc.uri, sha256Hex(mdoc.compact.bytes()))
     val srow = SnapshotListRow(sd.uri, sha256Hex(sd.compact.bytes()))
+    // Finding 17: Non-canonical PID lane URLs (missing /v1/, swapped lane, wrong run) must be rejected by PidSnapshotConsumer.
+    run {
+        val nonCanonicalConsumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock)
+        val badMdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-mdoc/run/m", at, 0)
+        objects.putIfAbsent(sha256Hex(badMdoc.compact.bytes()), badMdoc.compact)
+        val badChain = PairSnapshotChain("onboarding-synthetic-v1", "run", InMemorySnapshotPersistence(), clock, headVerifier)
+        val badPublisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, badChain, PrivateOperationSeal.inMemoryForTest())
+        val badHead = badPublisher.publish(at, listOf(badMdoc), listOf(sd), null)
+        check(!nonCanonicalConsumer.stageAndCommit(badHead, listOf(SnapshotListRow(badMdoc.uri, sha256Hex(badMdoc.compact.bytes()))), listOf(srow)))
+        val swappedMdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-sd-jwt/v1/run/m", at, 0)
+        objects.putIfAbsent(sha256Hex(swappedMdoc.compact.bytes()), swappedMdoc.compact)
+        val swappedChain = PairSnapshotChain("onboarding-synthetic-v1", "run", InMemorySnapshotPersistence(), clock, headVerifier)
+        val swappedPublisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, swappedChain, PrivateOperationSeal.inMemoryForTest())
+        val swappedHead = swappedPublisher.publish(at, listOf(swappedMdoc), listOf(sd), null)
+        check(!nonCanonicalConsumer.stageAndCommit(swappedHead, listOf(SnapshotListRow(swappedMdoc.uri, sha256Hex(swappedMdoc.compact.bytes()))), listOf(srow)))
+    }
     check(consumer.stageAndCommit(head, listOf(mrow), listOf(srow)))
     val prior = consumer.current()
     check(!consumer.stageAndCommit(head.copy(sequence = 1), listOf(mrow), listOf(SnapshotListRow(sd.uri, "f".repeat(64)))))

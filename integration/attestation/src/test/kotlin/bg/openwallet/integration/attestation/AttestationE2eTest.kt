@@ -526,6 +526,22 @@ private fun exerciseAttestationReasons() {
         val wrongBody = BgowPad.encode(Jcs.encode(wrongBodyNode), Canon.credentialRequestBytes, SecureRandom())
         expectAttest(AttestFailureReason.WRONG_BODY) { chain.service.credential(command(body = wrongBody)) }
 
+        val mismatchedProof = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256")
+                .set("jwk", PublicJwk.fromKey(epoch.targetKeys.first().public).node())
+                .put("key_attestation", epoch.ka).put("typ", bg.openwallet.attestationprovider.CanonicalAttestationProfile.proofType),
+            JSON.createObjectNode().put("aud", Canon.issuer).put("iat", chain.clock.instant().epochSecond)
+                .put("nonce", B64.encodeToString(ByteArray(32) { 7 })),
+            epoch.targetKeys.first(),
+        )
+        val mismatchedProofBody = BgowPad.encode(
+            Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", Canon.configurationId)
+                .put("proof_of_age_derivation_grant", checkNotNull(epoch.grant))
+                .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(mismatchedProof)))),
+            Canon.credentialRequestBytes, SecureRandom(),
+        )
+        expectAttest(AttestFailureReason.INVALID_PROOF) { chain.service.credential(command(body = mismatchedProofBody)) }
+
         val decodedToken = Jose.decode(epoch.accessToken, projectWire = true)
         val replacementPayload = decodedToken.payload.deepCopy()
             .put("jti", B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)))

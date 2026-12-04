@@ -2405,6 +2405,12 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "final-rpc-capacity-and-defensive-copies" to { testFinalRpcCapacityAndDefensiveCopies(e2eCatalogue()) },
     "run-bootstrap-short-der-to-jose" to ::testRunBootstrapShortDerToJose,
     "rotate-envelope-approvals-not-burned-early" to { testRotateEnvelopeDoesNotBurnApprovalsBeforeDue(moduleRoot) },
+    "round22-pid-crash-recovery" to { testRound22PidCrashRecovery(e2eCatalogue()) },
+    "round22-final-status-per-index-layout" to ::testRound22FinalStatusPerIndexLayout,
+    "round22-trusted-time-restart-and-forks" to { testRound22TrustedTimeRestartAndForks(e2eCatalogue()) },
+    "round22-delayed-anchor-cutover-and-early-shutdown" to { testRound22DelayedAnchorCutoverAndEarlyShutdown(e2eCatalogue()) },
+    "round22-trust-genesis-cutover-pinning-schema-expiry" to { testRound22TrustGenesisCutoverPinningSchemaAndExpiry(e2eCatalogue()) },
+    "round22-genesis-and-cert-revoke-under-monitor" to { testRound22GenesisAndCertRevokeUnderMonitor(e2eCatalogue()) },
 )
 
 fun main() {

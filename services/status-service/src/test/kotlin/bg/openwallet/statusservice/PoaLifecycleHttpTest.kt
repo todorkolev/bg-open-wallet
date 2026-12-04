@@ -329,6 +329,20 @@ internal fun poaLifecycleHttpProof(
             check(postWalletRetirement(runId, forgedReceipt, signDpop(familyKey, forgedReceipt, retireEndpoint, newAssociationId(), nowSec), walletRetireBody).statusCode() == 401)
             // Wrong ath -> 401
             check(postWalletRetirement(runId, committedReceipt, signDpop(familyKey, "wrong-receipt", retireEndpoint, newAssociationId(), nowSec), walletRetireBody).statusCode() == 401)
+            // Finding 10: Non-16-octet or non-canonical base64url DPoP jti -> 401
+            for (badJti in listOf(
+                "",
+                "short-jti",
+                "dpop-jti-not-16-octets-at-all",
+                B64.encodeToString(ByteArray(15) { 7 }),
+                B64.encodeToString(ByteArray(17) { 7 }),
+                B64.encodeToString(ByteArray(16) { 7 }) + "==",
+                "AAAAAAAAAAAAAAAAAAAAAB", // 22 chars with non-zero trailing bits (non-canonical base64url for 16 octets)
+            )) {
+                check(postWalletRetirement(runId, committedReceipt, signDpop(familyKey, committedReceipt, retireEndpoint, badJti, nowSec), walletRetireBody).statusCode() == 401) {
+                    "retirement DPoP with invalid jti '$badJti' must be rejected with 401"
+                }
+            }
 
             // Finding 16/#4 (R16): 120-second drain barrier MUST be enforced before accepting prior-generation retirement!
             // At commitTime + 2s and commitTime + 119s, retirement MUST be refused with 409 and 0 invalidated indices.

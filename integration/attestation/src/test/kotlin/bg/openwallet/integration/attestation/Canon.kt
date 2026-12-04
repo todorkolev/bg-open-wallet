@@ -87,7 +87,8 @@ internal object Canon {
     val attestationReasons = setOf(
         AttestFailureReason.WRONG_ENDPOINT, AttestFailureReason.WRONG_KEY, AttestFailureReason.WRONG_TIME,
         AttestFailureReason.WRONG_ATH, AttestFailureReason.WRONG_HEADER, AttestFailureReason.WRONG_BODY,
-        AttestFailureReason.WRONG_RUN, AttestFailureReason.INVALID_NONCE, AttestFailureReason.SECOND_INVALID_NONCE,
+        AttestFailureReason.WRONG_RUN, AttestFailureReason.INVALID_NONCE, AttestFailureReason.INVALID_PROOF,
+        AttestFailureReason.SECOND_INVALID_NONCE,
         AttestFailureReason.NONCE_CAPACITY,
         AttestFailureReason.REPLAY, AttestFailureReason.CONFLICT, AttestFailureReason.EXPIRED,
         AttestFailureReason.STATUS_UNAVAILABLE, AttestFailureReason.SIGNER_UNAVAILABLE, AttestFailureReason.TERMINAL_GONE,

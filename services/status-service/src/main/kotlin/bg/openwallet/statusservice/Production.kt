@@ -486,11 +486,13 @@ class ProductionPairSnapshotHeartbeat(
             target.seal.seal()
             return
         }
+        runCatching { target.chain.resync() }
         val existing = target.chain.currentOrNull()
-        if (existing != null && !headMissingPublishedObjects(existing, target.chain.finalHeadOrNull() != null)) {
-            if (target.chain.finalHeadOrNull() == null) {
-                pidSigner.recordPublishedPidSnapshot(existing.compact.bytes().toString(Charsets.US_ASCII))
-            }
+        val finalized = target.chain.finalHeadOrNull() != null
+        if (existing != null && !finalized) {
+            pidSigner.recordPublishedPidSnapshot(existing.compact.bytes().toString(Charsets.US_ASCII))
+        }
+        if (existing != null && !headMissingPublishedObjects(existing, finalized)) {
             return
         }
         try {
@@ -498,6 +500,14 @@ class ProductionPairSnapshotHeartbeat(
         } catch (failure: StatusRefusal) {
             if (failure.code != RefusalCode.SNAPSHOT_CAS_CONFLICT) throw failure
         }
+    }
+
+    internal fun confirmCurrentOrdinaryHead() {
+        val target = bound ?: return
+        runCatching { target.chain.resync() }
+        if (target.chain.finalHeadOrNull() != null) return
+        val existing = target.chain.currentOrNull() ?: return
+        pidSigner.recordPublishedPidSnapshot(existing.compact.bytes().toString(Charsets.US_ASCII))
     }
 
     override fun hasPendingChanges(): Boolean {

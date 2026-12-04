@@ -9,6 +9,7 @@ import bg.openwallet.androidwallet.MdocReaderRequestBuilder
 import bg.openwallet.androidwallet.MdocRefusalReason
 import bg.openwallet.androidwallet.MdocRequestRefused
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import bg.openwallet.androidwallet.testing.TestX509
 import bg.openwallet.verifier.proximity.CheckOutcome
 import bg.openwallet.verifier.proximity.Iso18013DeviceResponseVerifier
 import bg.openwallet.verifier.proximity.ReaderAuthKey
@@ -86,10 +87,12 @@ class SignedReaderRequestEndToEndTest {
             val sessionData = wallet.openIncomingSessionEstablishment(establishment).use { opened ->
                 assertArrayEquals(signedRequest, opened.deviceRequest)
                 val transcript = opened.session.sessionTranscript
+                val accessPolicy = TestX509.readerAccessPolicy(signer.readerLeaf, requireNotNull(signer.syntheticCrlDer))
                 val request = MdocDeviceRequestVerifier.parse(
                     opened.deviceRequest,
                     transcript,
                     trustedReaderRoots = listOf(signer.trustedRoot),
+                    readerAccessPolicy = accessPolicy,
                 )
                 MdocDeviceRequestVerifier.requireAgeProfile(request)
                 assertTrue(request.readerAuthVerified)
@@ -101,12 +104,17 @@ class SignedReaderRequestEndToEndTest {
                 val foreignRoot = ReaderRequestSigner.synthetic(SoftwareReaderKeys(), ALIAS).trustedRoot
                 assertEquals(
                     MdocRefusalReason.READER_AUTH_INVALID,
-                    MdocDeviceRequestVerifier.inspect(opened.deviceRequest, transcript, listOf(foreignRoot)).readerAuthFailure,
+                    MdocDeviceRequestVerifier.inspect(
+                        opened.deviceRequest,
+                        transcript,
+                        listOf(foreignRoot),
+                        readerAccessPolicy = accessPolicy,
+                    ).readerAuthFailure,
                 )
                 assertEquals(
                     MdocRefusalReason.READER_TRUST_UNCONFIGURED,
                     assertThrows(MdocRequestRefused::class.java) {
-                        MdocDeviceRequestVerifier.parse(opened.deviceRequest, transcript, emptyList())
+                        MdocDeviceRequestVerifier.parse(opened.deviceRequest, transcript, emptyList(), readerAccessPolicy = accessPolicy)
                     }.reason,
                 )
 
@@ -152,10 +160,11 @@ class SignedReaderRequestEndToEndTest {
                     CborEncoding.map(CborEncoding.text("itemsRequest") to items),
                 ),
             )
+            val accessPolicy = TestX509.readerAccessPolicy(signer.readerLeaf, requireNotNull(signer.syntheticCrlDer))
             assertEquals(
                 MdocRefusalReason.READER_AUTH_ABSENT,
                 assertThrows(MdocRequestRefused::class.java) {
-                    MdocDeviceRequestVerifier.parse(unsigned, transcript, listOf(signer.trustedRoot))
+                    MdocDeviceRequestVerifier.parse(unsigned, transcript, listOf(signer.trustedRoot), readerAccessPolicy = accessPolicy)
                 }.reason,
             )
             assertThrows(IllegalStateException::class.java) { reader.buildSessionEstablishment(unsigned) }
@@ -174,7 +183,7 @@ class SignedReaderRequestEndToEndTest {
             assertEquals(
                 MdocRefusalReason.INTENT_TO_RETAIN,
                 assertThrows(MdocRequestRefused::class.java) {
-                    MdocDeviceRequestVerifier.parse(retaining, transcript, listOf(signer.trustedRoot))
+                    MdocDeviceRequestVerifier.parse(retaining, transcript, listOf(signer.trustedRoot), readerAccessPolicy = accessPolicy)
                 }.reason,
             )
         }

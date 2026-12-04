@@ -246,12 +246,15 @@ public final class WalletViewModel {
 
     /// DER issuer (IACA) roots from the signed trust list; issued PID batches must chain to one.
     @ObservationIgnored public let issuerTrustRoots: [Data]
+    /// Active proximity reader access-certificate CRL & signed RP registration policy; nil fails closed.
+    @ObservationIgnored public var readerAccessPolicy: ProximityReaderAccessPolicy?
     @ObservationIgnored private let pidDeviceKey: @Sendable (String) -> WalletECPublicKey?
 
     public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en,
                 clock: @escaping @Sendable () -> Date = Date.init,
                 pidBatchPool: PidBatchPool = PidBatchPool(),
                 readerTrustRoots: [Data] = [],
+                readerAccessPolicy: ProximityReaderAccessPolicy? = nil,
                 issuerTrustRoots: [Data] = [],
                 pidDeviceKey: @escaping @Sendable (String) -> WalletECPublicKey? = { _ in nil },
                 allowsDemoMode: Bool = WalletAppState.defaultMode == .demo) {
@@ -268,6 +271,7 @@ public final class WalletViewModel {
         self.clock = clock
         self.pidBatchPool = pidBatchPool
         self.readerTrustRoots = readerTrustRoots.filter { !$0.isEmpty }
+        self.readerAccessPolicy = readerAccessPolicy
         self.issuerTrustRoots = issuerTrustRoots.filter { !$0.isEmpty }
         self.pidDeviceKey = pidDeviceKey
     }
@@ -332,7 +336,9 @@ public final class WalletViewModel {
         do {
             let opened = try engagement.openIncomingSessionEstablishment(
                 sessionEstablishment, handoverCBOR: handoverCBOR,
-                trustedReaderRoots: readerTrustRoots, now: clock())
+                trustedReaderRoots: readerTrustRoots,
+                readerAccessPolicy: readerAccessPolicy,
+                now: clock())
             pending = opened
             try requireProximityRequestSatisfiable(opened.parsedRequest)
             return opened

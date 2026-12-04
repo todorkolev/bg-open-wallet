@@ -57,10 +57,18 @@ public enum WalletCoverHTTP2 {
             header = try await state.read()
         }
         guard header.flags == 4, header.stream == 1 else { throw LiveWalletError.unexpectedResponse }
-        let responseFields = try decodeFields(header.payload)
-        guard let wireStatus = responseFields[":status"], let status = Int(wireStatus),
-              responseFields["content-length"] == String(limit), responseFields["cache-control"] == "no-store"
-        else { throw LiveWalletError.unexpectedResponse }
+        let orderedFields = try decodeFields(header.payload)
+        let responseFields = Dictionary(uniqueKeysWithValues: orderedFields)
+        guard let wireStatus = responseFields[":status"], let status = Int(wireStatus) else {
+            throw LiveWalletError.unexpectedResponse
+        }
+        try verifyResponseHeaders(
+            requestPath: url.path,
+            status: status,
+            headerOrder: orderedFields.map(\.0),
+            headers: responseFields,
+            responseSize: limit
+        )
         var result = Data(capacity: limit)
         while result.count < limit {
             let next = try await state.read()
@@ -163,7 +171,29 @@ public enum WalletCoverHTTP2 {
         encoded.append(contentsOf: bytes)
     }
 
-    private static func decodeFields(_ data: Data) throws -> [String: String] {
+    static func verifyResponseHeaders(
+        requestPath: String,
+        status: Int,
+        headerOrder: [String],
+        headers: [String: String],
+        responseSize: Int
+    ) throws {
+        let isTokenRefresh = requestPath.hasSuffix("/token")
+        let isCredentialBatch = requestPath.hasSuffix("/credential")
+        let base = isTokenRefresh
+            ? [":status", "content-type", "content-encoding", "content-length", "cache-control", "pragma"]
+            : [":status", "content-type", "content-encoding", "content-length", "cache-control"]
+        let allowWWWAuth = status == 401 && (isTokenRefresh || isCredentialBatch)
+        let orderMatches = headerOrder == base || (allowWWWAuth && headerOrder == base + ["www-authenticate"])
+        guard orderMatches,
+              headers["content-encoding"] == "bgow-pad-v1",
+              headers["content-length"] == String(responseSize),
+              headers["cache-control"] == "no-store",
+              (!isTokenRefresh || headers["pragma"] == "no-cache")
+        else { throw LiveWalletError.unexpectedResponse }
+    }
+
+    private static func decodeFields(_ data: Data) throws -> [(String, String)] {
         let bytes = [UInt8](data)
         var index = 0
         func next() throws -> UInt8 {
@@ -187,11 +217,14 @@ public enum WalletCoverHTTP2 {
             index += count
             return text
         }
-        var fields: [String: String] = [:]
+        var seen: Set<String> = []
+        var fields: [(String, String)] = []
         while index < bytes.count {
             guard try next() == 0x10 else { throw LiveWalletError.unexpectedResponse }
             let name = try ascii()
-            guard fields.updateValue(try ascii(), forKey: name) == nil else { throw LiveWalletError.unexpectedResponse }
+            let value = try ascii()
+            guard seen.insert(name).inserted else { throw LiveWalletError.unexpectedResponse }
+            fields.append((name, value))
         }
         return fields
     }

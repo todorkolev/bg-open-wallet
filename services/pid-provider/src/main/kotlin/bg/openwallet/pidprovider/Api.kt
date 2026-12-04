@@ -293,9 +293,15 @@ class PidController @Autowired constructor(
         exchange: ServerWebExchange,
     ): Mono<ResponseEntity<Any>> {
         val headerCandidate = isPoaTransportCandidate(exchange)
-        return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
-            if (headerCandidate || isPoaRefreshBody(body)) {
+        return readBoundedTokenBody(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { tokenBody ->
+            val body = tokenBody.bytes
+            if (headerCandidate || isPoaRefreshBody(body, tokenBody.oversized)) {
                 val bodyCompleted = System.nanoTime()
+                if (tokenBody.oversized) {
+                    return@flatMap paddedProtocolFailure(
+                        exchange, ProtocolFailure(FailureReason.WRONG_BODY), grant = false, bodyCompleted,
+                    ).map { it.asAnyResponse() }
+                }
                 blockingPadded {
                     requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
                         CanonicalPidProfile.poaRefreshRequestBytes, CanonicalPidProfile.poaRefreshRequestHeaderNames)
@@ -319,6 +325,8 @@ class PidController @Autowired constructor(
                     .onErrorResume(Exception::class.java) {
                         paddedProtocolFailure(exchange, it.asPaddedProtocolFailure(), grant = false, bodyCompleted)
                     }.map { it.asAnyResponse() }
+            } else if (tokenBody.oversized) {
+                Mono.error(ProtocolFailure(FailureReason.WRONG_BODY))
             } else {
                 blocking {
                     if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null ||
@@ -748,14 +756,50 @@ class PidController @Autowired constructor(
             }
         } || exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() == CanonicalPidProfile.poaRefreshRequestBytes
 
-    private fun isPoaRefreshBody(body: ByteArray): Boolean =
-        body.size == CanonicalPidProfile.poaRefreshRequestBytes ||
+    private fun isPoaRefreshBody(body: ByteArray, oversized: Boolean = false): Boolean =
+        (!oversized && body.size == CanonicalPidProfile.poaRefreshRequestBytes) ||
+            (body.size >= 8 && body.copyOfRange(0, 8).contentEquals("BGOWPAD1".toByteArray(Charsets.US_ASCII))) ||
             body.toString(Charsets.US_ASCII).split('&').any { parameter ->
                 val key = runCatching { URLDecoder.decode(parameter.substringBefore('='), Charsets.UTF_8) }.getOrNull()
                 val value = runCatching { URLDecoder.decode(parameter.substringAfter('=', ""), Charsets.UTF_8) }.getOrNull()
                 (key == "grant_type" && value == "refresh_token") ||
                     (key == "scope" && value?.split(' ')?.contains(CanonicalPidProfile.proofOfAgeScope) == true)
             }
+
+    private data class BoundedTokenBody(val bytes: ByteArray, val oversized: Boolean)
+
+    private fun readBoundedTokenBody(exchange: ServerWebExchange, maximumBytes: Int): Mono<BoundedTokenBody> =
+        Mono.defer {
+            val prefix = java.io.ByteArrayOutputStream()
+            var oversized = false
+            exchange.request.body
+                .takeWhile { !oversized }
+                .doOnNext { buffer ->
+                    try {
+                        val remaining = maximumBytes - prefix.size()
+                        val readable = buffer.readableByteCount()
+                        if (readable > remaining) {
+                            if (remaining > 0) {
+                                val slice = ByteArray(remaining)
+                                buffer.read(slice)
+                                prefix.write(slice)
+                            }
+                            oversized = true
+                        } else if (readable > 0) {
+                            val slice = ByteArray(readable)
+                            buffer.read(slice)
+                            prefix.write(slice)
+                        }
+                    } finally {
+                        DataBufferUtils.release(buffer)
+                    }
+                }
+                .doOnDiscard(org.springframework.core.io.buffer.DataBuffer::class.java, DataBufferUtils::release)
+                .then(Mono.fromCallable { BoundedTokenBody(prefix.toByteArray(), oversized) })
+                .onErrorMap { failure ->
+                    if (failure is ProtocolFailure) failure else ProtocolFailure(FailureReason.WRONG_BODY)
+                }
+        }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>

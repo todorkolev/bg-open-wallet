@@ -401,7 +401,7 @@ internal class StatusTrustProjectionFeed(
                     add(FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256")))
                 }
             }
-            FinalStatusListDigest.requireOrdered(statusRows, run)
+            FinalStatusListDigest.requireComplete(statusRows, run)
             FinalPublication(
                 decision.text("final_pid_status_snapshot_digest").also { require(it.matches(TRUST_DIGEST)) },
                 statusRows,

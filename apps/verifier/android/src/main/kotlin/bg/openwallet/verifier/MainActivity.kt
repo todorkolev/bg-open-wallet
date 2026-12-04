@@ -73,8 +73,15 @@ class MainActivity : ComponentActivity() {
 
     private val importTimeLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
-        val message = runCatching { checkNotNull(trust.trustedTime).accept(readSmallText(uri, MAX_TIME_IMPORT_BYTES)) }
-            .fold({ R.string.setup_time_imported }, { R.string.setup_time_rejected })
+        val message = runCatching {
+            val trustedTime = checkNotNull(trust.trustedTime)
+            val text = readSmallText(uri, MAX_TIME_IMPORT_BYTES)
+            if (trustedTime.hasPendingRequest()) {
+                trustedTime.accept(text)
+            } else {
+                trustedTime.captureChain(text.lines().map(String::trim).filter(String::isNotEmpty))
+            }
+        }.fold({ R.string.setup_time_imported }, { R.string.setup_time_rejected })
         refreshSetup(message)
     }
 

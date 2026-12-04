@@ -137,32 +137,85 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
     }
 
     @Synchronized
-    fun retire(runId: String, issuanceId: String, outcome: String?, destroy: (String) -> Unit) {
+    fun retire(
+        runId: String,
+        issuanceId: String,
+        outcome: String?,
+        destroy: (String) -> Unit,
+        terminalRequestBinding: ByteArray? = null,
+        expiresAt: Instant? = null,
+        now: Instant = Instant.now(),
+    ) {
         update { rows ->
+            pruneExpiredReceipts(rows, now)
             val entry = rows.entries.singleOrNull { (_, row) -> row["run_id"] == runId && row["issuance_id"] == issuanceId }
-                ?: return@update
             val epoch = rows.remove("poa:$issuanceId")
-            val aliases = listOf(entry.key) + epoch?.get("aliases").orEmpty().split(',').filter(String::isNotEmpty)
-            rows.remove(entry.key)
-            rows["outcome:$issuanceId"] = buildMap {
-                put("deletions", aliases.joinToString(","))
-                outcome?.let { put("outcome", it) }
+            val aliases = buildList {
+                entry?.let { add(it.key) }
+                addAll(epoch?.get("aliases").orEmpty().split(',').filter(String::isNotEmpty))
+            }
+            entry?.let { rows.remove(it.key) }
+            val deletionKey = "delete:" + LivePidPairActivation.sha256Hex("$runId:$issuanceId".toByteArray(Charsets.UTF_8))
+            if (aliases.isNotEmpty()) {
+                rows[deletionKey] = mapOf("deletions" to aliases.joinToString(","))
+            }
+            if (outcome != null) {
+                val bindingDigest = LivePidPairActivation.sha256Hex(
+                    terminalRequestBinding ?: "$runId:$issuanceId".toByteArray(Charsets.UTF_8),
+                )
+                val boundedExpiry = (expiresAt ?: now.plusSeconds(86_400)).let { exp ->
+                    val maxExp = now.plusSeconds(86_400)
+                    if (exp.isAfter(maxExp)) maxExp else exp
+                }
+                if (now.isBefore(boundedExpiry)) {
+                    rows["receipt:$bindingDigest"] = mapOf(
+                        "binding_sha256" to bindingDigest,
+                        "outcome" to outcome,
+                        "expires_at" to boundedExpiry.epochSecond.toString(),
+                    )
+                }
             }
         }
-        finishRetirements(destroy)
+        finishRetirements(destroy, now)
     }
 
     @Synchronized
-    fun finishRetirements(destroy: (String) -> Unit) {
-        if (load().none { (key, row) -> key.startsWith("outcome:") && "deletions" in row }) return
+    fun finishRetirements(destroy: (String) -> Unit, now: Instant = Instant.now()) {
+        val current = load()
+        val hasWork = current.any { (key, row) ->
+            (key.startsWith("delete:") || (key.startsWith("outcome:") && "deletions" in row)) ||
+                (key.startsWith("receipt:") && isReceiptExpired(row, now))
+        }
+        if (!hasWork) return
         update { rows ->
             for ((key, row) in rows.toMap()) {
-                if (!key.startsWith("outcome:")) continue
-                row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
-                val outcome = row["outcome"]
-                if (outcome != null) rows[key] = mapOf("outcome" to outcome) else rows.remove(key)
+                if (key.startsWith("delete:") || key.startsWith("outcome:")) {
+                    row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
+                    rows.remove(key)
+                }
             }
+            pruneExpiredReceipts(rows, now)
         }
+    }
+
+    @Synchronized
+    fun terminalReceipts(now: Instant = Instant.now()): List<Map<String, String>> {
+        val rows = load()
+        return rows.entries
+            .filter { (key, row) -> key.startsWith("receipt:") && !isReceiptExpired(row, now) }
+            .map { it.value }
+    }
+
+    private fun isReceiptExpired(row: Map<String, String>, now: Instant): Boolean {
+        val exp = row["expires_at"]?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: return true
+        return !now.isBefore(exp)
+    }
+
+    private fun pruneExpiredReceipts(rows: MutableMap<String, Map<String, String>>, now: Instant) {
+        val expired = rows.entries
+            .filter { (key, row) -> key.startsWith("receipt:") && isReceiptExpired(row, now) }
+            .map { it.key }
+        expired.forEach(rows::remove)
     }
 
     @Synchronized
@@ -172,10 +225,11 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
                 row["aliases"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
                 continue
             }
-            if (alias.startsWith("outcome:")) {
+            if (alias.startsWith("outcome:") || alias.startsWith("delete:")) {
                 row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
                 continue
             }
+            if (alias.startsWith("receipt:")) continue
             destroy(alias)
             row["replenishment_alias"]?.let(destroy)
             row["ordinary_alias"]?.let(destroy)
@@ -586,11 +640,11 @@ internal class LiveWalletCredentialAuthorization(
 
     suspend fun poaRefreshHeaders(
         grant: PidReplenishmentGrant, attestation: LiveClientAttestation, issuer: URI, destination: URI,
-    ): Map<String, String> = clientAuthentication(attestation, issuer.toASCIIString()) +
-        ("DPoP" to dpopProof("POST", destination, null, grant.keyAlias))
+    ): Map<String, String> = linkedMapOf("DPoP" to dpopProof("POST", destination, null, grant.keyAlias)) +
+        clientAuthentication(attestation, issuer.toASCIIString())
 
     fun poaHeaders(grant: PidReplenishmentGrant, accessToken: String, destination: URI): Map<String, String> =
-        mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpopProof("POST", destination, accessToken, grant.keyAlias))
+        linkedMapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpopProof("POST", destination, accessToken, grant.keyAlias))
 
     fun poaFlow(grant: PidReplenishmentGrant) = pidOAuth.poaFlow(grant.issuanceTransactionId)
 
@@ -602,8 +656,19 @@ internal class LiveWalletCredentialAuthorization(
         pidOAuth.savePoaFlow(grant, flow, rotatedToken)
     }
 
-    fun retirePoaFamily(runId: String, issuanceId: String, outcome: String? = null) =
-        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy)
+    fun retirePoaFamily(
+        runId: String,
+        issuanceId: String,
+        outcome: String? = null,
+        terminalRequestBinding: ByteArray? = null,
+        plannedTeardown: Instant? = null,
+    ) {
+        val now = clock.instant()
+        val expiresAt = plannedTeardown?.let { minOf(now.plusSeconds(86_400), it) } ?: now.plusSeconds(86_400)
+        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy, terminalRequestBinding, expiresAt, now)
+    }
+
+    fun terminalNonEnrolledReceipts(): List<Map<String, String>> = pidOAuth.terminalReceipts(clock.instant())
 
     fun rotatePoaRefreshToken(grant: PidReplenishmentGrant, token: String) {
         LiveCredentialWire.canonicalBase64url(token, 32)

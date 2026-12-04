@@ -45,7 +45,7 @@ internal class LivePoaCoverClient(
                         val request = listOf(":method" to "POST", ":scheme" to "https", ":authority" to destination.rawAuthority,
                             ":path" to destination.rawPath) + headers.entries.map { it.key.lowercase(Locale.ROOT) to it.value }
                         exchangeFrames(DataInputStream(tls.inputStream.buffered()), DataOutputStream(tls.outputStream.buffered()),
-                            request, body, responseSize)
+                            destination.rawPath, request, body, responseSize)
                     }
                 } finally {
                     deadline.cancel(false)
@@ -64,7 +64,8 @@ internal class LivePoaCoverClient(
 private data class CoverFrame(val type: Int, val flags: Int, val stream: Int, val bytes: ByteArray)
 
 private fun exchangeFrames(
-    input: DataInputStream, output: DataOutputStream, headers: List<Pair<String, String>>, body: ByteArray, responseSize: Int,
+    input: DataInputStream, output: DataOutputStream, requestPath: String,
+    headers: List<Pair<String, String>>, body: ByteArray, responseSize: Int,
 ): PoaCoverResponse {
     output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(Charsets.US_ASCII))
     output.frame(4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(0).putShort(4).putInt(responseSize).array())
@@ -136,13 +137,16 @@ private fun exchangeFrames(
     }
     require(responseFrame.stream == 1 && responseFrame.flags and 4 != 0 && responseFrame.flags and 0x29 == 0)
     val responseHeaders = linkedMapOf<String, String>()
+    val responseOrder = mutableListOf<String>()
     val encoded = ByteBuffer.wrap(responseFrame.bytes)
     while (encoded.hasRemaining()) {
         require(encoded.get().toInt() == 0x10)
         val name = encoded.ascii()
         require(responseHeaders.put(name, encoded.ascii()) == null)
+        responseOrder.add(name)
     }
-    require(responseHeaders["content-length"] == responseSize.toString() && responseHeaders["cache-control"] == "no-store")
+    val status = responseHeaders[":status"]?.toIntOrNull() ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    verifyCoverResponseHeaders(requestPath, status, responseOrder, responseHeaders, responseSize)
     val response = ByteArray(responseSize)
     try {
         var offset = 0
@@ -159,11 +163,41 @@ private fun exchangeFrames(
             frame.bytes.copyInto(response, offset - count)
             frame.bytes.fill(0)
         }
-        return PoaCoverResponse(responseHeaders.getValue(":status").toInt(), responseHeaders.getValue("content-type"),
-            responseHeaders.getValue("content-encoding"), response)
+        return PoaCoverResponse(
+            status = status,
+            mediaType = responseHeaders.getValue("content-type"),
+            contentEncoding = responseHeaders.getValue("content-encoding"),
+            body = response,
+            headers = responseHeaders,
+        )
     } catch (failure: Throwable) {
         response.fill(0)
         throw failure
+    }
+}
+
+internal fun verifyCoverResponseHeaders(
+    requestPath: String,
+    status: Int,
+    headerOrder: List<String>,
+    headers: Map<String, String>,
+    responseSize: Int,
+) {
+    val isTokenRefresh = requestPath.endsWith("/token")
+    val isCredentialBatch = requestPath.endsWith("/credential")
+    val base = if (isTokenRefresh) {
+        listOf(":status", "content-type", "content-encoding", "content-length", "cache-control", "pragma")
+    } else {
+        listOf(":status", "content-type", "content-encoding", "content-length", "cache-control")
+    }
+    val allowWwwAuth = status == 401 && (isTokenRefresh || isCredentialBatch)
+    val orderValid = headerOrder == base || (allowWwwAuth && headerOrder == base + "www-authenticate")
+    require(orderValid) { "Cover response headers do not match exact profile set and order" }
+    require(headers["content-encoding"] == "bgow-pad-v1") { "Unexpected cover content-encoding" }
+    require(headers["content-length"] == responseSize.toString()) { "Unexpected cover content-length" }
+    require(headers["cache-control"] == "no-store") { "Unexpected cover cache-control" }
+    if (isTokenRefresh) {
+        require(headers["pragma"] == "no-cache") { "Token refresh response requires pragma: no-cache" }
     }
 }
 

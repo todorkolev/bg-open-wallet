@@ -5,6 +5,7 @@ import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.DisclosureMinimizer
 import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
 import bg.openwallet.androidwallet.MdocDeviceResponseBuilder
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.androidwallet.testing.MdocTestIssuer
 import bg.openwallet.androidwallet.testing.MdocTestPki
@@ -52,7 +53,7 @@ class ProvisionedReaderEndToEndTest {
     @Test
     fun provisionedReaderAndSignedTrustListCompleteSelectiveAgeDisclosure() {
         // Reader provisioning: CSR -> RP CA -> import.
-        val (provisioning, rpRoot) = provisionReader()
+        val (provisioning, rpRoot, policy) = provisionReader()
 
         // Signed IACA trust list.
         val operator = TestLote.Operator(now)
@@ -103,7 +104,13 @@ class ProvisionedReaderEndToEndTest {
         var disclosed = ByteArray(0)
         val sessionData = wallet.openIncomingSessionEstablishment(establishment, handoverCbor = null).use { opened ->
             val transcript = opened.session.sessionTranscript
-            val request = MdocDeviceRequestVerifier.parse(opened.deviceRequest, transcript, trustedReaderRoots = listOf(rpRoot))
+            val request = MdocDeviceRequestVerifier.parse(
+                opened.deviceRequest,
+                transcript,
+                trustedReaderRoots = listOf(rpRoot),
+                now = now,
+                readerAccessPolicy = policy,
+            )
             MdocDeviceRequestVerifier.requireAgeProfile(request)
             assertTrue(request.readerAuthVerified)
             assertEquals("Provisioned Age Reader", request.readerIdentity)
@@ -131,7 +138,7 @@ class ProvisionedReaderEndToEndTest {
 
     @Test
     fun holderDeclineIsReportedDistinctlyFromTransportFailure() {
-        val (provisioning, _) = provisionReader()
+        val (provisioning, _, _) = provisionReader()
         val session = VerifierSession(scheduleExpiryOverride = {})
         session.provisionedReaderSigner = { provisioning.signer() }
         val controller = VerifierProximityController(
@@ -147,18 +154,20 @@ class ProvisionedReaderEndToEndTest {
         assertFalse(controller.hasActiveSessionForTest())
     }
 
-    private fun provisionReader(): Pair<VerifierReaderProvisioning, java.security.cert.X509Certificate> {
-        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), clock = { now })
-        val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Provisioned Age Reader", "Test RP"))
+    private fun provisionReader(): Triple<VerifierReaderProvisioning, java.security.cert.X509Certificate, ProximityReaderAccessPolicy> {
         val rpKey = TestX509.p256()
         val rpName = TestX509.name("Test RP Access CA")
         val rpRoot = TestX509.issue(rpName, rpName, rpKey.public, rpKey.private, 1, now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0)
+        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), approvedAccessRoots = { listOf(rpRoot) }, clock = { now })
+        val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Provisioned Age Reader", "Test RP"))
         val readerLeaf = TestX509.issue(
             TestX509.name("Provisioned Age Reader", "Test RP"), rpName, csrKey, rpKey.private, 2,
             now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
         provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
-        return provisioning to rpRoot
+        val crl = TestX509.crl(rpRoot, rpKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
+        val policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        return Triple(provisioning, rpRoot, policy)
     }
 
     private fun zlib(data: ByteArray): ByteArray {

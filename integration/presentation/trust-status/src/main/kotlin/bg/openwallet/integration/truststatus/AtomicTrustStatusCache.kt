@@ -57,18 +57,30 @@ class TrustStatusCacheSnapshot internal constructor(
     pidSnapshotCompact: ByteArray,
     pidMdoc: Map<String, ByteArray>,
     pidSdJwtVc: Map<String, ByteArray>,
+    val expiresAt: Instant,
+    additionalFinal: Map<StatusListType, Map<String, ByteArray>> = emptyMap(),
 ) {
     private val trustBytes = trustCompact.copyOf()
     private val timeBytes = trustedTimeCompact.copyOf()
     private val pidBytes = pidSnapshotCompact.copyOf()
     private val mdocBytes = pidMdoc.mapValues { it.value.copyOf() }
     private val sdBytes = pidSdJwtVc.mapValues { it.value.copyOf() }
+    private val additionalFinalBytes: Map<StatusListType, Map<String, ByteArray>> =
+        additionalFinal.mapValues { (_, lists) -> lists.mapValues { it.value.copyOf() } }
 
     fun trustCompact(): ByteArray = trustBytes.copyOf()
     fun trustedTimeCompact(): ByteArray = timeBytes.copyOf()
     fun pidSnapshotCompact(): ByteArray = pidBytes.copyOf()
     fun pidMdocLists(): Map<String, ByteArray> = mdocBytes.mapValues { it.value.copyOf() }
     fun pidSdJwtVcLists(): Map<String, ByteArray> = sdBytes.mapValues { it.value.copyOf() }
+    fun additionalFinalStatusLists(): Map<StatusListType, Map<String, ByteArray>> =
+        additionalFinalBytes.mapValues { (_, lists) -> lists.mapValues { it.value.copyOf() } }
+    fun wiaStatusLists(): Map<String, ByteArray> =
+        additionalFinalBytes[StatusListType.WIA_CLIENT_STATUS]?.mapValues { it.value.copyOf() }.orEmpty()
+    fun kaStatusLists(): Map<String, ByteArray> =
+        additionalFinalBytes[StatusListType.KA_KEY_STORAGE_STATUS]?.mapValues { it.value.copyOf() }.orEmpty()
+    fun poaStatusLists(): Map<String, ByteArray> =
+        additionalFinalBytes[StatusListType.PROOF_OF_AGE_MDOC]?.mapValues { it.value.copyOf() }.orEmpty()
 }
 
 /**
@@ -83,7 +95,7 @@ class AtomicTrustStatusCache(
 ) {
     private var accepted: TrustStatusCacheSnapshot? = null
 
-    @Synchronized fun current(): TrustStatusCacheSnapshot? = accepted
+    @Synchronized fun current(): TrustStatusCacheSnapshot? = accepted?.takeIf { clock.instant() < it.expiresAt }
 
     @Synchronized fun commit(candidate: TrustStatusCandidate): TrustStatusCacheSnapshot {
         val prior = accepted
@@ -98,21 +110,29 @@ class AtomicTrustStatusCache(
             requireHead(trust, candidate.trustHead.sequence, candidate.trustHead.issuedAt, candidate.trustHead.expiresAt)
             requireHead(time, candidate.trustedTimeHead.sequence, candidate.trustedTimeHead.issuedAt, candidate.trustedTimeHead.expiresAt)
             requireHead(pid, candidate.pidSnapshotHead.sequence, candidate.pidSnapshotHead.issuedAt, candidate.pidSnapshotHead.expiresAt)
-            if (clock.instant() >= candidate.trustHead.expiresAt || clock.instant() >= candidate.trustedTimeHead.expiresAt ||
-                clock.instant() >= candidate.pidSnapshotHead.expiresAt
+            val now = clock.instant()
+            if (now >= candidate.trustHead.expiresAt || now >= candidate.trustedTimeHead.expiresAt ||
+                now >= candidate.pidSnapshotHead.expiresAt
             ) reject(CacheRejectionReason.STALE)
             if (candidate.trustedTimeSeed.anchorSequence != candidate.trustedTimeHead.sequence ||
                 candidate.trustedTimeSeed.anchorDigest != sha256(candidate.trustedTimeHead.compact.bytes())
             ) reject(CacheRejectionReason.FORK)
-            val mdoc = verifyLists(candidate.pidMdocLists, StatusListType.PID_MDOC, candidate.pidSnapshotHead.sequence)
-            val sd = verifyLists(candidate.pidSdJwtVcLists, StatusListType.PID_SD_JWT_VC, candidate.pidSnapshotHead.sequence)
+            val (mdoc, mdocExpiry) = verifyLists(candidate.pidMdocLists, StatusListType.PID_MDOC, candidate.pidSnapshotHead.sequence, now)
+            val (sd, sdExpiry) = verifyLists(candidate.pidSdJwtVcLists, StatusListType.PID_SD_JWT_VC, candidate.pidSnapshotHead.sequence, now)
             if (mdoc.isEmpty() || sd.isEmpty()) reject(CacheRejectionReason.PARTIAL)
             val expectedMdoc = snapshotRows(pid["pid_mdoc_lists"])
             val expectedSd = snapshotRows(pid["pid_sd_jwt_vc_lists"])
             if (expectedMdoc != mdoc.mapValues { sha256(it.value) } || expectedSd != sd.mapValues { sha256(it.value) }) {
                 reject(CacheRejectionReason.PARTIAL)
             }
-            verifyFinalPublication(trust["payload"]?.get("final_teardown_publication"), candidate)
+            val additionalFinal = verifyFinalPublication(trust["payload"]?.get("final_teardown_publication"), candidate)
+            val snapshotExpiresAt = listOfNotNull(
+                candidate.trustHead.expiresAt,
+                candidate.trustedTimeHead.expiresAt,
+                candidate.pidSnapshotHead.expiresAt,
+                mdocExpiry,
+                sdExpiry,
+            ).min()
             prior?.let {
                 rejectRollbackOrFork(it.trustSequence, it.trustCompact(), candidate.trustHead.sequence, candidate.trustHead.compact.bytes())
                 rejectRollbackOrFork(
@@ -128,6 +148,7 @@ class AtomicTrustStatusCache(
                 profileId, runId, candidate.trustHead.sequence, candidate.trustHead.compact.bytes(),
                 candidate.trustedTimeHead.sequence, candidate.trustedTimeHead.compact.bytes(), candidate.trustedTimeSeed.copy(),
                 candidate.pidSnapshotHead.sequence, candidate.pidSnapshotHead.compact.bytes(), mdoc, sd,
+                snapshotExpiresAt, additionalFinal,
             )
             accepted = next
             return next
@@ -140,10 +161,13 @@ class AtomicTrustStatusCache(
         }
     }
 
-    private fun verifyFinalPublication(final: JsonNode?, candidate: TrustStatusCandidate) {
+    private fun verifyFinalPublication(
+        final: JsonNode?,
+        candidate: TrustStatusCandidate,
+    ): Map<StatusListType, Map<String, ByteArray>> {
         if (final?.isString == true && final.asString() == "NONE") {
             if (candidate.additionalFinalStatusLists.isNotEmpty()) reject(CacheRejectionReason.INVALID_WIRE)
-            return
+            return emptyMap()
         }
         if (final == null || !final.isObject || final.propertyNames().toSet() != setOf(
                 "teardown_at", "final_status_list_digests", "final_pid_status_snapshot_digest", "final_trusted_time_anchor_digest",
@@ -167,10 +191,11 @@ class AtomicTrustStatusCache(
             }
             FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
         }.toList()
-        FinalStatusListDigest.requireOrdered(expected, runId)
+        FinalStatusListDigest.requireComplete(expected, runId)
         if (candidate.additionalFinalStatusLists.any { it.type == StatusListType.PID_MDOC || it.type == StatusListType.PID_SD_JWT_VC }) {
             reject(CacheRejectionReason.MIXED_EPOCH)
         }
+        val retainedAdditional = linkedMapOf<StatusListType, LinkedHashMap<String, ByteArray>>()
         val actual = (candidate.pidMdocLists + candidate.pidSdJwtVcLists + candidate.additionalFinalStatusLists).map { list ->
             val wire = list.compact
             val body = payload(wire)
@@ -178,29 +203,52 @@ class AtomicTrustStatusCache(
             if (body.text("sub") != list.uri || body.long("iat") != issuedAt.epochSecond || body.long("exp") != expiresAt.epochSecond) {
                 reject(CacheRejectionReason.MIXED_EPOCH)
             }
+            if (list.type != StatusListType.PID_MDOC && list.type != StatusListType.PID_SD_JWT_VC) {
+                val perType = retainedAdditional.computeIfAbsent(list.type) { linkedMapOf() }
+                if (perType.put(list.uri, wire.copyOf()) != null) reject(CacheRejectionReason.MIXED_EPOCH)
+            }
             FinalStatusListDigest(list.type.name, list.uri, sha256(wire))
         }.sortedWith(compareBy(FinalStatusListDigest::statusType, FinalStatusListDigest::listUri))
         if (expected != actual) reject(CacheRejectionReason.PARTIAL)
+        return retainedAdditional.mapValues { (_, rows) -> rows.toSortedMap() }
     }
 
     private fun verifyLists(
         lists: List<CandidateStatusList>,
         expectedType: StatusListType,
         expectedEpoch: Long,
-    ): Map<String, ByteArray> {
+        now: Instant,
+    ): Pair<Map<String, ByteArray>, Instant?> {
         if (lists.any { it.type != expectedType } || lists.map(CandidateStatusList::uri).distinct().size != lists.size) {
             reject(CacheRejectionReason.MIXED_EPOCH)
         }
-        return lists.sortedBy(CandidateStatusList::uri).associate { list ->
+        val expectedLane = when (expectedType) {
+            StatusListType.PID_MDOC -> "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
+            else -> reject(CacheRejectionReason.INVALID_WIRE)
+        }
+        var earliestExpiry: Instant? = null
+        val verified = lists.sortedBy(CandidateStatusList::uri).associate { list ->
+            if (!isCanonicalPidLaneUri(expectedLane, runId, list.uri)) reject(CacheRejectionReason.INVALID_WIRE)
             val raw = list.compact
             val body = payload(raw)
             requireNamespace(body)
             if (body.text("sub") != list.uri || body.long("pid_status_epoch") != expectedEpoch) {
                 reject(CacheRejectionReason.MIXED_EPOCH)
             }
-            if (Instant.ofEpochSecond(body.long("exp")) <= clock.instant()) reject(CacheRejectionReason.STALE)
+            val exp = Instant.ofEpochSecond(body.long("exp"))
+            if (exp <= now) reject(CacheRejectionReason.STALE)
+            earliestExpiry = if (earliestExpiry == null || exp < earliestExpiry) exp else earliestExpiry
             list.uri to raw.copyOf()
         }
+        return verified to earliestExpiry
+    }
+
+    private fun isCanonicalPidLaneUri(lane: String, runId: String, uri: String): Boolean {
+        val prefix = "https://status.bg-open-wallet.test/$lane/v1/$runId/"
+        if (!uri.startsWith(prefix)) return false
+        val id = uri.substring(prefix.length)
+        return id.matches(CANONICAL_LIST_ID) && id != "." && id != ".."
     }
 
     private fun snapshotRows(node: JsonNode?): Map<String, String> {
@@ -247,6 +295,7 @@ class AtomicTrustStatusCache(
 
     private companion object {
         val JSON = ObjectMapper()
+        val CANONICAL_LIST_ID = Regex("[A-Za-z0-9._~-]+")
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

@@ -267,11 +267,23 @@ class VerifierStatusListBundle private constructor(
 }
 
 /** Resolves locally provisioned snapshots under the dedicated proof-of-age status trust domain. */
-class OfflineTokenStatusListChecker(
-    private val trust: () -> PoaVerifierTrust? = { null },
+class OfflineTokenStatusListChecker private constructor(
+    private val trust: () -> PoaVerifierTrust?,
+    private val maxOfflineAge: Duration,
     private val bundle: () -> VerifierStatusListBundle?,
 ) : CredentialStatusChecker {
-    private val verifier = TokenStatusListVerifier()
+    constructor(
+        trust: () -> PoaVerifierTrust? = { null },
+        bundle: () -> VerifierStatusListBundle?,
+    ) : this(trust, Duration.ofHours(24), bundle)
+
+    constructor(
+        trust: () -> PoaVerifierTrust? = { null },
+        bundle: () -> VerifierStatusListBundle?,
+        maxOfflineAge: Duration,
+    ) : this(trust, maxOfflineAge, bundle)
+
+    private val verifier = TokenStatusListVerifier(maxCacheLifetime = maxOfflineAge)
 
     override fun status(reference: MsoStatusReference, now: Instant, issuingIaca: X509Certificate): CredentialStatus =
         try {
@@ -280,7 +292,11 @@ class OfflineTokenStatusListChecker(
             if (token == null || statusTrust == null ||
                 statusTrust.statusRoots.any { it.encoded.contentEquals(issuingIaca.encoded) }
             ) CredentialStatus.UNKNOWN
-            else verifier.verifyPoa(token, reference.uri, now, statusTrust).evidence.status(reference, now)
+            else {
+                val verified = verifier.verifyPoa(token, reference.uri, now, statusTrust)
+                if (now.isBefore(verified.admissibleUntil)) verified.evidence.status(reference, now)
+                else CredentialStatus.UNKNOWN
+            }
         } catch (_: RuntimeException) {
             CredentialStatus.UNKNOWN
         }

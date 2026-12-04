@@ -1,4 +1,17 @@
 {{- if and .Values.global.ingress.enabled .Values.global.ingress.manageControllerConfigMap }}
+{{- if ne (toString .Values.global.ingress.tlsMinVersion) "1.3" }}
+{{- fail "global.ingress.tlsMinVersion must be '1.3'" }}
+{{- end }}
+{{- $allowedSuites := list "TLS_AES_256_GCM_SHA384" "TLS_AES_128_GCM_SHA256" }}
+{{- $suites := splitList ":" (.Values.global.ingress.tlsCipherSuites | default "") }}
+{{- if not $suites }}
+{{- fail "global.ingress.tlsCipherSuites must be non-empty" }}
+{{- end }}
+{{- range $suite := $suites }}
+{{- if not (has $suite $allowedSuites) }}
+{{- fail (printf "global.ingress.tlsCipherSuites entry %q is prohibited; only AES-GCM TLS 1.3 suites (%s) are permitted" $suite (join ":" $allowedSuites)) }}
+{{- end }}
+{{- end }}
 {{- $controllerNamespace := .Values.global.ingress.controllerNamespace | default .Values.global.networkPolicy.ingressControllerNamespace | default "ingress-nginx" }}
 {{- $controllerConfigMapName := .Values.global.ingress.controllerConfigMapName | default "ingress-nginx-controller" }}
 {{- $headersConfigMapName := printf "%s-ingress-headers" (include "bg-open-wallet.fullname" .) | trunc 63 | trimSuffix "-" }}

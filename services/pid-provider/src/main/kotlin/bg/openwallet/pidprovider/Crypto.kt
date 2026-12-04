@@ -56,6 +56,12 @@ internal fun decodeBase64UrlNoPadding(value: String): ByteArray {
     return decoded
 }
 
+internal fun isCanonicalB64Octets(value: String, octets: Int): Boolean = try {
+    decodeBase64UrlNoPadding(value).size == octets
+} catch (_: IllegalArgumentException) {
+    false
+}
+
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
 internal fun sha256Hex(bytes: ByteArray): String = sha256(bytes).joinToString("") { "%02x".format(it) }
 internal fun sha256B64(value: String): String = B64.encodeToString(sha256(value.toByteArray(StandardCharsets.US_ASCII)))
@@ -309,6 +315,7 @@ internal object Jose {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
         val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
+        if (!isCanonicalB64Octets(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val thumbprint = jwk.thumbprint()
         if (expectedJkt != null && thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         val reservation = ReplayReservation(thumbprint, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))

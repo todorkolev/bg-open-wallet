@@ -78,6 +78,9 @@ data class Transaction(
     var grantedScope: String? = null,
     var epochTerminalizationDigest: String? = null,
     var epochTerminalizedAt: Instant? = null,
+    var poaRestartPending: Boolean = false,
+    var poaRestartActive: Boolean = false,
+    var poaRestartExhaustedAt: Instant? = null,
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
@@ -144,6 +147,9 @@ data class Transaction(
         // Absent for every canonical PID saga, so their stored encoding is unchanged.
         epochTerminalizationDigest?.let { node.put("epochTerminalizationDigest", it) }
         epochTerminalizedAt?.let { node.put("epochTerminalizedAt", it.toString()) }
+        if (poaRestartPending) node.put("poaRestartPending", true)
+        if (poaRestartActive) node.put("poaRestartActive", true)
+        poaRestartExhaustedAt?.let { node.put("poaRestartExhaustedAt", it.toString()) }
         grantedScope?.let { node.put("grantedScope", it) }
         requestUriExpiresAt?.let { node.put("requestUriExpiresAt", it.toString()) }
         authorizationCodeExpiresAt?.let { node.put("authorizationCodeExpiresAt", it.toString()) }
@@ -270,6 +276,9 @@ data class Transaction(
             transaction.grantedScope = optional("grantedScope")
             transaction.epochTerminalizationDigest = optional("epochTerminalizationDigest")
             transaction.epochTerminalizedAt = optional("epochTerminalizedAt")?.let(Instant::parse)
+            transaction.poaRestartPending = node["poaRestartPending"]?.takeUnless { it.isNull }?.asBoolean() ?: false
+            transaction.poaRestartActive = node["poaRestartActive"]?.takeUnless { it.isNull }?.asBoolean() ?: false
+            transaction.poaRestartExhaustedAt = optional("poaRestartExhaustedAt")?.let(Instant::parse)
             return transaction
         }
     }

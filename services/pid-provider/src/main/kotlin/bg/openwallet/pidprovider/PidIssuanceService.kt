@@ -655,6 +655,12 @@ class PidIssuanceService(
             return PoaTokenResult(accessToken, "", accessExpiry, ExactBytes(body.bytes()), retryExpiry)
         }
         if (transaction.poaCurrentRefreshTokenSha256 != suppliedDigest) throw ProtocolFailure(FailureReason.CONFLICT)
+        val exhaustedAt = transaction.poaRestartExhaustedAt
+        if (exhaustedAt != null &&
+            exhaustedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate() == now.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+        ) {
+            throw ProtocolFailure(FailureReason.CONFLICT)
+        }
         if (epochWiaDigest in transaction.poaUsedWiaDigests) {
             transaction.revokePoaAuthorization()
             store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(wia.validUntil)))
@@ -685,6 +691,13 @@ class PidIssuanceService(
         transaction.poaPreviousRefreshTokenSha256 = suppliedDigest
         transaction.poaCurrentRefreshTokenSha256 = sha256Hex(successor.toByteArray(Charsets.US_ASCII))
         transaction.poaEpoch = epoch
+        if (transaction.poaRestartPending) {
+            transaction.poaRestartPending = false
+            transaction.poaRestartActive = true
+        } else {
+            transaction.poaRestartActive = false
+            transaction.poaRestartExhaustedAt = null
+        }
         transaction.poaRotationBinding = binding
         transaction.poaRotationResponse = ExactBytes(padded.bytes())
         transaction.poaAccessToken = accessToken
@@ -773,8 +786,7 @@ class PidIssuanceService(
         if (keyThumbprints.distinct().size != 30 || keyThumbprints.any { it in reservedRoleKeys }) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        val recovering = transaction.poaGrantBinding == binding && transaction.poaGrantResponse != null
-        val ka = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys, requireFresh = !recovering)
+        val ka = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys)
         if (!transaction.hasActivePoaAuthorization() || transaction.poaAccessToken != command.accessToken) {
             throw ProtocolFailure(FailureReason.CONFLICT)
         }
@@ -1336,6 +1348,14 @@ class PidIssuanceService(
             transaction.poaAccessTokenExpiresAt = null
             transaction.epochTerminalizationDigest = digest
             transaction.epochTerminalizedAt = now
+            if (transaction.poaRestartActive) {
+                transaction.poaRestartActive = false
+                transaction.poaRestartPending = false
+                transaction.poaRestartExhaustedAt = now
+            } else {
+                transaction.poaRestartPending = true
+                transaction.poaRestartExhaustedAt = null
+            }
             store.save(transaction)
         }
         return mapOf("command_digest" to digest, "committed_at" to committedAt.epochSecond,

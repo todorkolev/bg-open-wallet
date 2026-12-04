@@ -276,7 +276,10 @@ class TrustedTimeConsumer(
         }
         if (elapsed.isNegative || elapsed > maximum) reject(RefusalCode.REFRESH_STALE)
         val now = seed.signedUtc.plus(elapsed)
-        if (now >= current.head.expiresAt || now >= context.teardown) reject(RefusalCode.REFRESH_STALE)
+        val anchorAge = Duration.between(current.head.issuedAt, now)
+        if (anchorAge.isNegative || anchorAge > maximum || now >= current.head.expiresAt || now >= context.teardown) {
+            reject(RefusalCode.REFRESH_STALE)
+        }
         return now
     }
 

@@ -81,14 +81,19 @@ class VerifierTrustProvisioningTest {
     fun readerProvisioningIssuesCsrAndAdmitsOnlyTheMatchingReaderChain() {
         val keys = SoftwareProvisioningKeys()
         val store = MemoryTextStore()
-        val provisioning = VerifierReaderProvisioning(keys, store, clock = { now })
+        val rp = RpCa(now)
+        val provisioning = VerifierReaderProvisioning(
+            keys = keys,
+            store = store,
+            approvedAccessRoots = { listOf(rp.root) },
+            clock = { now },
+        )
         assertNull(provisioning.signer())
         val csr = provisioning.certificationRequest("Age Check Reader", organization = "Test RP")
         val csrKey = TestX509.verifiedCsrPublicKey(csr)
         assertTrue(csrKey.encoded.contentEquals(requireNotNull(keys.open(VerifierReaderProvisioning.DEFAULT_ALIAS)).publicKey.encoded))
         assertTrue(provisioning.certificationRequestPem("Age Check Reader").startsWith("-----BEGIN CERTIFICATE REQUEST-----"))
 
-        val rp = RpCa(now)
         fun reject(chain: List<ByteArray>) =
             assertThrows(ReaderProvisioningRejected::class.java) { provisioning.importIssuedChain(chain) }
         reject(listOf(rp.issue(TestX509.p256().public).encoded, rp.root.encoded)) // foreign key
@@ -96,6 +101,8 @@ class VerifierTrustProvisioningTest {
         reject(listOf(rp.issue(csrKey, notAfter = now.minusSeconds(1)).encoded, rp.root.encoded)) // expired
         reject(listOf(rp.issue(csrKey).encoded)) // no issuing root
         reject(listOf(rp.issue(csrKey).encoded, RpCa(now).root.encoded)) // wrong issuer
+        val unapprovedCa = RpCa(now)
+        reject(listOf(unapprovedCa.issue(csrKey).encoded, unapprovedCa.root.encoded)) // arbitrary unapproved self-signed root
         assertNull(store.value)
 
         val leaf = rp.issue(csrKey)

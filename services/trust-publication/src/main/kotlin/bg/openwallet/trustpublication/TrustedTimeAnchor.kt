@@ -62,7 +62,8 @@ class TrustedTimeAnchorService(
         if (operationSeal.isSealed() || now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
         val head = engine.all().last()
         if (now < head.issuedAt.plus(Duration.ofMinutes(profile.trustedTime.heartbeatMinutes))) return false
-        engine.append(now, null, signer)
+        val committed = engine.append(now, null, signer)
+        signer.onCommittedTimeAnchor(committed.compact.bytes().toString(Charsets.US_ASCII))
         return true
     }
 

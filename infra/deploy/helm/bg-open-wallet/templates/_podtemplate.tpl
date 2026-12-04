@@ -18,6 +18,9 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- if and (hasKey $svc "statefulSet") (not (kindIs "bool" $svc.statefulSet)) -}}
 {{- fail (printf "Service %s statefulSet must be a boolean (got %v)" $serviceName $svc.statefulSet) -}}
 {{- end -}}
+{{- if and (ne $serviceName "ops-keys") (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $serviceName) -}}
+{{- end -}}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
 metadata:
   labels:
@@ -116,6 +119,10 @@ spec:
     - name: {{ $serviceName | quote }}
       image: {{ include "bg-open-wallet.imageRef" (dict "registry" $g.imageRegistry "environment" $g.environment "image" $svc.image "serviceName" $serviceName) | quote }}
       imagePullPolicy: {{ $g.imagePullPolicy | quote }}
+      {{- with $svc.args }}
+      args:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -235,6 +242,9 @@ spec:
         {{- end }}
         - name: {{ printf "secret-%s" $mount.name | quote }}
           mountPath: {{ $mount.mountPath | quote }}
+          {{- if $mount.subPath }}
+          subPath: {{ $mount.subPath | quote }}
+          {{- end }}
           readOnly: true
         {{- end }}
         {{- if $svc.hsmAccess }}
@@ -282,11 +292,20 @@ spec:
         secretName: {{ include "bg-open-wallet.tlsSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
     {{- end }}
+    {{- $seenSecretVolumes := dict }}
     {{- range $mount := ($svc.secretMounts | default list) }}
+    {{- $resolvedSecret := tpl $mount.secretName $root }}
+    {{- if hasKey $seenSecretVolumes $mount.name }}
+    {{- if ne (get $seenSecretVolumes $mount.name) $resolvedSecret }}
+    {{- fail (printf "Service %s secretMounts volume %q references conflicting secrets %q and %q" $serviceName $mount.name (get $seenSecretVolumes $mount.name) $resolvedSecret) }}
+    {{- end }}
+    {{- else }}
+    {{- $_ := set $seenSecretVolumes $mount.name $resolvedSecret }}
     - name: {{ printf "secret-%s" $mount.name | quote }}
       secret:
-        secretName: {{ tpl $mount.secretName $root | quote }}
+        secretName: {{ $resolvedSecret | quote }}
         defaultMode: 288 # 0440
+    {{- end }}
     {{- end }}
     {{- if $svc.hsmAccess }}
     - name: hsm-pkcs11-config

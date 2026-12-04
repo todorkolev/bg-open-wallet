@@ -1,8 +1,20 @@
 {{- if and .Values.global.ingress.enabled (not (and .Values.global.ingress.gatewayApi .Values.global.ingress.gatewayApi.enabled)) }}
+{{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" }}
+{{- $edgeCustody := .Values.global.ingress.edgeTlsCustody | default "k8s-secret" }}
+{{- if and $prod (ne $edgeCustody "hsm-edge") }}
+{{- fail "global.ingress.edgeTlsCustody must be 'hsm-edge' in production (plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners)" }}
+{{- end }}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
 {{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
-{{- $tlsSecret := required (printf "services.%s.ingress.tlsSecretName is required when ingress.exposed is true" $serviceName) $svc.ingress.tlsSecretName }}
+{{- if eq $edgeCustody "hsm-edge" }}
+{{- if $svc.ingress.tlsSecretName }}
+{{- fail (printf "Service %s must not configure an exportable Kubernetes ingress.tlsSecretName under edgeTlsCustody=hsm-edge" $serviceName) }}
+{{- end }}
+{{- else }}
+{{- $_ := required (printf "services.%s.ingress.tlsSecretName is required when ingress.exposed is true and edgeTlsCustody is k8s-secret" $serviceName) $svc.ingress.tlsSecretName }}
+{{- end }}
+{{- $paths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -12,7 +24,12 @@ metadata:
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
   annotations:
+    {{- if eq $edgeCustody "hsm-edge" }}
+    bgow.eudi.bg/edge-tls-custody: "hsm-edge"
+    {{- else }}
+    bgow.eudi.bg/edge-tls-custody: "k8s-secret"
     cert-manager.io/cluster-issuer: {{ $.Values.global.ingress.clusterIssuer | quote }}
+    {{- end }}
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     {{- if eq ($svc.ingress.backendProtocol | default "HTTP") "HTTPS" }}
@@ -24,23 +41,36 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-ssl-server-name: "on"
     nginx.ingress.kubernetes.io/proxy-ssl-protocols: "TLSv1.3"
     {{- end }}
+    {{- if and $svc.ingress.sessionAffinity $svc.ingress.sessionAffinity.enabled }}
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/affinity-mode: {{ $svc.ingress.sessionAffinity.mode | default "persistent" | quote }}
+    nginx.ingress.kubernetes.io/session-cookie-name: {{ $svc.ingress.sessionAffinity.cookieName | default (printf "__Host-bgow-%s-affinity" $serviceName) | quote }}
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: {{ $svc.ingress.sessionAffinity.sameSite | default "Strict" | quote }}
+    nginx.ingress.kubernetes.io/session-cookie-max-age: {{ int ($svc.ingress.sessionAffinity.maxAgeSeconds | default 900) | quote }}
+    {{- end }}
 spec:
   ingressClassName: {{ $.Values.global.ingress.className | quote }}
+  {{- if ne $edgeCustody "hsm-edge" }}
   tls:
     - hosts:
         - {{ $host | quote }}
-      secretName: {{ $tlsSecret | quote }}
+      secretName: {{ $svc.ingress.tlsSecretName | quote }}
+  {{- end }}
   rules:
     - host: {{ $host | quote }}
       http:
         paths:
-          - path: {{ $svc.ingress.path | default "/" | quote }}
+          {{- range $routePath := $paths }}
+          - path: {{ $routePath | quote }}
             pathType: Prefix
             backend:
               service:
                 name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) | quote }}
                 port:
                   number: {{ $svc.port }}
+          {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

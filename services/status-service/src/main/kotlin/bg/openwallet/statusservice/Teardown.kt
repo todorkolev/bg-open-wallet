@@ -233,6 +233,7 @@ internal fun finalizeProductionStatus(
     publisher.withRunLock {
         persistence.withPublicationLock {
             if (persistence.loadFinal() != null) return@withPublicationLock
+            heartbeat.confirmCurrentOrdinaryHead()
             val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources()
             TeardownService(
                 inputs.runStart, inputs.plannedTeardown, sources.map(StatusListSource::list),

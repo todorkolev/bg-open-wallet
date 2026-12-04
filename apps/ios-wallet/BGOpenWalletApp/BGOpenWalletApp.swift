@@ -166,7 +166,8 @@ struct BGOpenWalletApp: App {
             let poaTrust = signingHistory.flatMap { history in
                 info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.map {
                     LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
-                        crl: $0, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey, pidRoots: issuerRoots)
+                        crl: $0, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey,
+                        pidRoots: issuerRoots, crlStore: PartitionedLivePoaCRLStore(storage: storage))
                 }
             }
             let pidPool = try PidBatchPool(

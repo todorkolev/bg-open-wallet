@@ -103,9 +103,10 @@ private func round3Instance(_ id: String, _ issuerSigned: Data) -> SingleUsePidI
 }
 
 @MainActor
-private func round3Model(_ pool: PidBatchPool, roots: [Data]) throws -> WalletViewModel {
+private func round3Model(_ pool: PidBatchPool, roots: [Data], policy: ProximityReaderAccessPolicy? = nil) throws -> WalletViewModel {
     let gateway = try SyntheticDemoGateway()
-    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool, readerTrustRoots: roots)
+    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
+                           readerTrustRoots: roots, readerAccessPolicy: policy)
 }
 
 @Test @MainActor func m2PidAgeProfileReleasesOnlyAgeOver18FromThePidNamespaceEndToEnd() throws {
@@ -118,7 +119,7 @@ private func round3Model(_ pool: PidBatchPool, roots: [Data]) throws -> WalletVi
     let pool = PidBatchPool(lowWaterMark: 0)
     // The av.1 instance is queued first: a PID request must skip it, not burn it.
     try pool.addBatch([round3Instance("av-1", testIssuerSigned()), round3Instance("pid-1", pidCredential)])
-    let model = try round3Model(pool, roots: [pki.rootDER])
+    let model = try round3Model(pool, roots: [pki.rootDER], policy: try pki.accessPolicy())
 
     let engagement = try WalletOwnedMdocEngagement.start()
     let reader = try TestReaderSession(engagement: engagement)
@@ -160,7 +161,8 @@ private func round3Model(_ pool: PidBatchPool, roots: [Data]) throws -> WalletVi
     let pidDoc = DisclosureMinimizer.pidDocumentType
     let pidOnly = PidBatchPool(lowWaterMark: 0)
     try pidOnly.addBatch([round3Instance("pid-only", testIssuerSigned(docType: pidDoc))])
-    let model = try round3Model(pidOnly, roots: [pki.rootDER])
+    let model = try round3Model(pidOnly, roots: [pki.rootDER],
+                                policy: try pki.accessPolicy(allowedAttributes: [DisclosureMinimizer.ageAttribute, "family_name"]))
 
     func refused(_ items: Data) throws -> MdocRefusalReason? {
         let engagement = try WalletOwnedMdocEngagement.start()

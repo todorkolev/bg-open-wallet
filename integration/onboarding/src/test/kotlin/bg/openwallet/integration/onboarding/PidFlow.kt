@@ -365,7 +365,9 @@ internal class PidFixture(
         return sha256Hex(canonicalBytes(JSON.createObjectNode().put("domain", Canon.orderedPairDomain).set("credentials", rows)))
     }
 
-    fun dpop(key: KeyPair, endpoint: String, token: String? = null, jti: String = fresh("dpop"),
+    private fun freshJti(prefix: String): String = B64.encodeToString(sha256(fresh(prefix).toByteArray()).copyOf(16))
+
+    fun dpop(key: KeyPair, endpoint: String, token: String? = null, jti: String = freshJti("dpop"),
              issuedAt: java.time.Instant = clock.instant(), method: String = "POST", ath: String? = token?.let(::sha256B64),
              typ: String = Canon.dpopType): String {
         val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", publicJwk(key).canonicalNode()).put("typ", typ)
@@ -374,7 +376,7 @@ internal class PidFixture(
         return signJcs(header, payload, key)
     }
 
-    fun wiaPop(key: KeyPair, endpoint: String, issuedAt: java.time.Instant = clock.instant(), jti: String = fresh("wia")): String = signJcs(
+    fun wiaPop(key: KeyPair, endpoint: String, issuedAt: java.time.Instant = clock.instant(), jti: String = freshJti("wia")): String = signJcs(
         JSON.createObjectNode().put("alg", "ES256").put("typ", Canon.wiaPopType),
         JSON.createObjectNode().put("aud", Canon.profileWire.issuer).put("iat", issuedAt.epochSecond).put("iss", Canon.profileWire.clientId).put("jti", jti), key,
     )

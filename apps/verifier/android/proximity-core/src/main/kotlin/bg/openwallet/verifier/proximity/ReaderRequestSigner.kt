@@ -17,11 +17,13 @@ import java.security.cert.X509Certificate
 class ReaderRequestSigner private constructor(
     val readerLeaf: X509Certificate,
     val trustedRoot: X509Certificate,
+    val syntheticCrlDer: ByteArray? = null,
     private val signItems: (sessionTranscript: ByteArray, itemsRequestBytes: ByteArray) -> ByteArray,
 ) {
-    constructor(keys: ReaderAuthKeyStore, registration: ReaderAuthRegistration) : this(
+    constructor(keys: ReaderAuthKeyStore, registration: ReaderAuthRegistration, syntheticCrlDer: ByteArray? = null) : this(
         registration.leaf,
         registration.acceptedRoot,
+        syntheticCrlDer,
         { transcript, items -> registrationSigned(keys, registration, transcript, items) },
     )
 
@@ -47,7 +49,8 @@ class ReaderRequestSigner private constructor(
         /** Synthetic demo registration for an existing local reader key alias; fails closed when absent. */
         fun synthetic(keys: ReaderAuthKeyStore, alias: String): ReaderRequestSigner {
             val key = keys.open(alias) ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE)
-            return ReaderRequestSigner(keys, SyntheticReaderRegistration.issue(alias, key.publicKey).current)
+            val issued = SyntheticReaderRegistration.issue(alias, key.publicKey)
+            return ReaderRequestSigner(keys, issued.current, issued.crlDer)
         }
 
         /**
@@ -55,7 +58,12 @@ class ReaderRequestSigner private constructor(
          * at [alias] signs, and the issued chain ([chain] leaf first, ending at the issuing root) is
          * carried in `x5chain`. A missing key or a leaf that does not certify that key fails closed.
          */
-        fun provisioned(keys: ReaderAuthKeyStore, alias: String, chain: List<X509Certificate>): ReaderRequestSigner {
+        fun provisioned(
+            keys: ReaderAuthKeyStore,
+            alias: String,
+            chain: List<X509Certificate>,
+            clock: () -> java.time.Instant? = { null },
+        ): ReaderRequestSigner {
             require(chain.size >= 2) { "Provisioned reader chain must end at its issuing root" }
             val key = keys.open(alias) ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE)
             val leaf = chain.first()
@@ -66,8 +74,10 @@ class ReaderRequestSigner private constructor(
                 if (!current.publicKey.encoded.contentEquals(leaf.publicKey.encoded)) {
                     throw ReaderRefused(RefusalCode.READER_KEY_MISMATCH)
                 }
+                val now = runCatching { clock() }.getOrNull()
+                    ?: throw ReaderRefused(RefusalCode.TRUST_UNCONFIGURED)
                 try {
-                    leaf.checkValidity()
+                    leaf.checkValidity(java.util.Date.from(now))
                 } catch (_: java.security.cert.CertificateExpiredException) {
                     throw ReaderRefused(RefusalCode.READER_CERTIFICATE_EXPIRED)
                 } catch (_: java.security.cert.CertificateNotYetValidException) {

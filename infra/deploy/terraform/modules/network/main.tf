@@ -443,21 +443,20 @@ resource "aws_networkfirewall_firewall" "egress" {
 
 resource "aws_cloudwatch_log_group" "firewall" {
   name              = "/aws/network-firewall/${var.name_prefix}/egress"
-  retention_in_days = 365
+  retention_in_days = 7
   kms_key_id        = aws_kms_key.flow_logs.arn
 }
 
 resource "aws_networkfirewall_logging_configuration" "egress" {
   firewall_arn = aws_networkfirewall_firewall.egress.arn
 
+  # Emit only minimized security ALERT telemetry with short 7-day retention (docs/components/ops-obs.md);
+  # unrestricted raw FLOW traffic metadata is prohibited.
   logging_configuration {
-    dynamic "log_destination_config" {
-      for_each = toset(["FLOW", "ALERT"])
-      content {
-        log_destination      = { logGroup = aws_cloudwatch_log_group.firewall.name }
-        log_destination_type = "CloudWatchLogs"
-        log_type             = log_destination_config.value
-      }
+    log_destination_config {
+      log_destination      = { logGroup = aws_cloudwatch_log_group.firewall.name }
+      log_destination_type = "CloudWatchLogs"
+      log_type             = "ALERT"
     }
   }
 }

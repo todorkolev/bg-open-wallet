@@ -1,24 +1,197 @@
 import Foundation
 @testable import IOSWalletCore
 
-/// Test reader PKI: an ephemeral reader-auth root and leaf (EKU 1.0.18013.5.1.6) plus its key.
+/// Test reader PKI: an ephemeral reader-auth root (keyCertSign + cRLSign), leaf (EKU 1.0.18013.5.1.6),
+/// CRL signer, and RP registration projection signer.
 struct TestReaderPKI {
+    let rootKey: WalletECDSAKey
     let key: WalletECDSAKey
-    let chain: SyntheticCertificateChain
-    var rootDER: Data { chain.root.der }
-    var leafDER: Data { chain.leaf.der }
-    var identity: String { chain.leaf.subjectCommonName }
+    let projectionSigner: WalletECDSAKey
+    let rootDER: Data
+    let leafDER: Data
+    let leafSerial: Data
+    let issuerSubjectDER: Data
+    let identity: String
 
     init(purpose: SyntheticLeafPurpose = .readerAuth, validityDays: Int = 30, now: Date = Date()) throws {
+        rootKey = try WalletECDSA.generate()
         key = try WalletECDSA.generate()
-        chain = try X509SyntheticIssuer.issue(
-            publicKey: key.publicKey,
-            options: SyntheticLeafOptions(purpose: purpose, validityDays: validityDays),
-            now: now
+        projectionSigner = try WalletECDSA.generate()
+        let issuerName = purpose == .documentSigning ? "synthetic-signing-ca-v1" : "rp-access-ca-v1"
+        let leafName = "Synthetic Test Signer No Identity"
+        identity = leafName
+        let notBefore = now.addingTimeInterval(-60)
+        let rootSerial = Data([0x01, 0x02, 0x03, 0x04])
+        let leafSer = Data([0x0a, 0x0b, 0x0c, 0x0d])
+        leafSerial = leafSer
+        issuerSubjectDER = Self.nameDER(commonName: issuerName)
+        rootDER = try Self.makeCert(
+            publicKey: rootKey.publicKey, signingKey: rootKey,
+            issuerCN: issuerName, subjectCN: issuerName,
+            serial: rootSerial, notBefore: notBefore, notAfter: notBefore.addingTimeInterval(31 * 86_400),
+            isCA: true, readerEKU: false, docSignerEKU: false
+        )
+        leafDER = try Self.makeCert(
+            publicKey: key.publicKey, signingKey: rootKey,
+            issuerCN: issuerName, subjectCN: leafName,
+            serial: leafSer, notBefore: notBefore, notAfter: notBefore.addingTimeInterval(TimeInterval(validityDays * 86_400)),
+            isCA: false, readerEKU: purpose == .readerAuth, docSignerEKU: purpose == .documentSigning
         )
     }
 
     func signRaw(_ data: Data) throws -> Data { try WalletECDSA.signRaw(data, with: key) }
+
+    func crlDER(
+        now: Date = Date(),
+        validFor: TimeInterval = 3600,
+        revokedSerials: [Data] = [],
+        crlNumber: UInt8 = 1,
+        signingKey: WalletECDSAKey? = nil
+    ) throws -> Data {
+        let alg = DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.ecdsaSHA256OID))
+        var tbs = Data()
+        tbs.append(DerEncoding.value(tag: 0x02, Data([1]))) // v2
+        tbs.append(alg)
+        tbs.append(issuerSubjectDER)
+        tbs.append(Self.utcTime(now.addingTimeInterval(-60)))
+        tbs.append(Self.utcTime(now.addingTimeInterval(validFor)))
+        if !revokedSerials.isEmpty {
+            let entries = revokedSerials.map { serial in
+                DerEncoding.sequence(
+                    DerEncoding.value(tag: 0x02, serial) + Self.utcTime(now.addingTimeInterval(-30))
+                )
+            }.reduce(Data(), +)
+            tbs.append(DerEncoding.sequence(entries))
+        }
+        let crlNumExt = DerEncoding.sequence(
+            DerEncoding.oid("2.5.29.20") +
+            DerEncoding.octetString(DerEncoding.value(tag: 0x02, Data([crlNumber])))
+        )
+        tbs.append(DerEncoding.value(tag: 0xa0, DerEncoding.sequence(crlNumExt)))
+        let tbsSeq = DerEncoding.sequence(tbs)
+        let sig = try WalletECDSA.signDER(tbsSeq, with: signingKey ?? rootKey)
+        return DerEncoding.sequence(tbsSeq + alg + DerEncoding.bitString(sig, unusedBits: 0))
+    }
+
+    func accessPolicy(
+        now: Date = Date(),
+        revoked: Bool = false,
+        crlValidFor: TimeInterval = 3600,
+        registrationStatus: String = "REGISTERED",
+        certificateStatus: AccessCertificateStatus = .current,
+        allowedAttributes: Set<String> = [DisclosureMinimizer.ageAttribute],
+        rpID: String = "rp-syn-age-check",
+        serviceID: String = "urn:bgow:synthetic:service:age-check",
+        serviceInstanceID: String = "rp-syn-age-check-v1",
+        intendedUse: String = "SYNTHETIC_AGE_OVER_18_CHECK",
+        validFromOffset: TimeInterval = -60,
+        validUntilOffset: TimeInterval = 3600,
+        expectedRPID: String? = nil,
+        expectedServiceID: String? = nil,
+        expectedServiceInstanceID: String? = nil,
+        expectedIntendedUse: String? = nil,
+        signingKey: WalletECDSAKey? = nil
+    ) throws -> ProximityReaderAccessPolicy {
+        let crl = try crlDER(now: now, validFor: crlValidFor, revokedSerials: revoked ? [leafSerial] : [])
+        let unsigned = SignedProximityRPRegistration(
+            rpID: rpID,
+            serviceID: serviceID,
+            serviceInstanceID: serviceInstanceID,
+            intendedUse: intendedUse,
+            policyVersion: "rp-syn-age-check-policy-v1",
+            allowedAttributes: allowedAttributes,
+            leafDERSHA256: try WalletEncoding.sha256Hex(leafDER),
+            leafSPKISHA256: try WalletEncoding.sha256Hex(key.publicKey.spkiDER),
+            validFrom: Int64(now.addingTimeInterval(validFromOffset).timeIntervalSince1970),
+            validUntil: Int64(now.addingTimeInterval(validUntilOffset).timeIntervalSince1970),
+            registrationStatus: registrationStatus,
+            certificateStatus: certificateStatus,
+            signature: Data()
+        )
+        let sig = try WalletECDSA.signRaw(try unsigned.canonicalPayload(), with: signingKey ?? projectionSigner)
+        let signed = SignedProximityRPRegistration(
+            rpID: unsigned.rpID,
+            serviceID: unsigned.serviceID,
+            serviceInstanceID: unsigned.serviceInstanceID,
+            intendedUse: unsigned.intendedUse,
+            policyVersion: unsigned.policyVersion,
+            allowedAttributes: unsigned.allowedAttributes,
+            leafDERSHA256: unsigned.leafDERSHA256,
+            leafSPKISHA256: unsigned.leafSPKISHA256,
+            validFrom: unsigned.validFrom,
+            validUntil: unsigned.validUntil,
+            registrationStatus: unsigned.registrationStatus,
+            certificateStatus: unsigned.certificateStatus,
+            signature: sig
+        )
+        return ProximityReaderAccessPolicy(
+            accessCertificateCRLDER: crl,
+            signedRegistration: signed,
+            trustedProjectionSigners: [projectionSigner.publicKey],
+            expectedRPID: expectedRPID,
+            expectedServiceID: expectedServiceID,
+            expectedServiceInstanceID: expectedServiceInstanceID,
+            expectedIntendedUse: expectedIntendedUse
+        )
+    }
+
+    private static func nameDER(commonName: String) -> Data {
+        DerEncoding.sequence(
+            DerEncoding.set(
+                DerEncoding.sequence(DerEncoding.oid("2.5.4.3") + DerEncoding.value(tag: 0x0c, Data(commonName.utf8)))
+            )
+        )
+    }
+
+    private static func utcTime(_ date: Date) -> Data {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyMMddHHmmss'Z'"
+        return DerEncoding.value(tag: 0x17, Data(formatter.string(from: date).utf8))
+    }
+
+    private static func makeCert(
+        publicKey: WalletECPublicKey, signingKey: WalletECDSAKey,
+        issuerCN: String, subjectCN: String, serial: Data,
+        notBefore: Date, notAfter: Date,
+        isCA: Bool, readerEKU: Bool, docSignerEKU: Bool
+    ) throws -> Data {
+        let alg = DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.ecdsaSHA256OID))
+        var exts = Data()
+        // BasicConstraints
+        exts.append(DerEncoding.sequence(
+            DerEncoding.oid("2.5.29.19") + DerEncoding.boolean(true) +
+            DerEncoding.octetString(isCA ? DerEncoding.sequence(DerEncoding.boolean(true)) : DerEncoding.sequence())
+        ))
+        // KeyUsage: CA has keyCertSign (bit 5) | cRLSign (bit 6) = 0x06, unused 1; leaf has digitalSignature = 0x80, unused 7
+        let ku = isCA ? DerEncoding.bitString(Data([0x06]), unusedBits: 1) : DerEncoding.bitString(Data([0x80]), unusedBits: 7)
+        exts.append(DerEncoding.sequence(
+            DerEncoding.oid("2.5.29.15") + DerEncoding.boolean(true) + DerEncoding.octetString(ku)
+        ))
+        if readerEKU {
+            exts.append(DerEncoding.sequence(
+                DerEncoding.oid("2.5.29.37") + DerEncoding.octetString(DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.readerAuthEKUOID)))
+            ))
+        }
+        if docSignerEKU {
+            exts.append(DerEncoding.sequence(
+                DerEncoding.oid("2.5.29.37") + DerEncoding.octetString(DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.documentSignerEKUOID)))
+            ))
+        }
+        var tbs = Data()
+        tbs.append(DerEncoding.value(tag: 0xa0, DerEncoding.value(tag: 0x02, Data([2])))) // v3
+        tbs.append(DerEncoding.value(tag: 0x02, serial))
+        tbs.append(alg)
+        tbs.append(nameDER(commonName: issuerCN))
+        tbs.append(DerEncoding.sequence(utcTime(notBefore) + utcTime(notAfter)))
+        tbs.append(nameDER(commonName: subjectCN))
+        tbs.append(publicKey.spkiDER)
+        tbs.append(DerEncoding.value(tag: 0xa3, DerEncoding.sequence(exts)))
+        let tbsSeq = DerEncoding.sequence(tbs)
+        let sig = try WalletECDSA.signDER(tbsSeq, with: signingKey)
+        return DerEncoding.sequence(tbsSeq + alg + DerEncoding.bitString(sig, unusedBits: 0))
+    }
 }
 
 func testTag24(_ value: Data) -> Data { Data([0xD8, 0x18]) + CborEncoding.bytes(value) }

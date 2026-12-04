@@ -47,13 +47,83 @@ private class MraReader(engagement: WalletOwnedMdocEngagement, extraKeyLabels: B
     val readerKeyBytes: ByteArray
     val transcript: ByteArray
     val authKey = mraP256()
-    val chain = X509Certificates.issue(
-        authKey.public,
-        SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH, emptySubject = false),
-    )
+    private val caKey = mraP256()
+    val rootCert: java.security.cert.X509Certificate
+    val leafCert: java.security.cert.X509Certificate
+    val policy: ProximityReaderAccessPolicy
     private val skReader: ByteArray
 
     init {
+        val now = java.time.Instant.now()
+        val caName = DerEncoding.sequence(DerEncoding.set(DerEncoding.sequence(DerEncoding.oid("2.5.4.3"), DerEncoding.utf8("rp-access-ca-v1"))))
+        val alg = DerEncoding.sequence(DerEncoding.oid(X509Certificates.ECDSA_SHA256_OID))
+        fun ext(oid: String, critical: Boolean, body: ByteArray) =
+            if (critical) DerEncoding.sequence(DerEncoding.oid(oid), DerEncoding.boolean(true), DerEncoding.octetString(body))
+            else DerEncoding.sequence(DerEncoding.oid(oid), DerEncoding.octetString(body))
+        fun signCert(subject: ByteArray, pub: java.security.PublicKey, serial: Long, exts: List<ByteArray>): java.security.cert.X509Certificate {
+            val tbs = DerEncoding.sequence(
+                DerEncoding.context(0, DerEncoding.integer(java.math.BigInteger.valueOf(2))),
+                DerEncoding.integer(java.math.BigInteger.valueOf(serial)),
+                alg,
+                caName,
+                DerEncoding.sequence(DerEncoding.utcTime(now.minusSeconds(3_600)), DerEncoding.utcTime(now.plusSeconds(86_400))),
+                subject,
+                pub.encoded,
+                DerEncoding.context(3, DerEncoding.sequence(*exts.toTypedArray())),
+            )
+            val sig = Signature.getInstance("SHA256withECDSA").run { initSign(caKey.private); update(tbs); sign() }
+            return X509Certificates.parse(DerEncoding.sequence(tbs, alg, DerEncoding.bitString(sig)))
+        }
+        rootCert = signCert(
+            caName, caKey.public, 1L,
+            listOf(
+                ext("2.5.29.19", true, DerEncoding.sequence(DerEncoding.boolean(true))),
+                ext("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x06), 1)),
+            ),
+        )
+        leafCert = signCert(
+            DerEncoding.sequence(DerEncoding.set(DerEncoding.sequence(DerEncoding.oid("2.5.4.3"), DerEncoding.utf8("Person Identity")))),
+            authKey.public, 2L,
+            listOf(
+                ext("2.5.29.19", true, DerEncoding.sequence()),
+                ext("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x80.toByte()), 7)),
+                ext("2.5.29.37", false, DerEncoding.sequence(DerEncoding.oid(X509Certificates.READER_AUTH_EKU_OID))),
+            ),
+        )
+        val crlTbs = DerEncoding.sequence(
+            DerEncoding.integer(java.math.BigInteger.ONE),
+            alg,
+            caName,
+            DerEncoding.utcTime(now.minusSeconds(60)),
+            DerEncoding.utcTime(now.plusSeconds(3_600)),
+            DerEncoding.context(0, DerEncoding.sequence(ext("2.5.29.20", false, DerEncoding.integer(java.math.BigInteger.ONE)))),
+        )
+        val crlSig = Signature.getInstance("SHA256withECDSA").run { initSign(caKey.private); update(crlTbs); sign() }
+        val crlDer = DerEncoding.sequence(crlTbs, alg, DerEncoding.bitString(crlSig))
+        val projKey = mraP256()
+        val unsigned = SignedProximityRpRegistration(
+            rpId = "rp-mra-test",
+            serviceId = "svc-mra",
+            serviceInstanceId = "inst-mra-1",
+            intendedUse = "proximity_age_verification",
+            policyVersion = "v1",
+            allowedAttributes = setOf("age_over_18"),
+            leafDerSha256 = Encoding.lowercaseHex(Encoding.sha256(leafCert.encoded)),
+            leafSpkiSha256 = Encoding.lowercaseHex(Encoding.sha256(leafCert.publicKey.encoded)),
+            validFrom = now.minusSeconds(60),
+            validUntil = now.plusSeconds(3_600),
+            signature = ByteArray(0),
+        )
+        val projSig = EcdsaP1363.sign(projKey.private, unsigned.canonicalPayload())
+        policy = ProximityReaderAccessPolicy(
+            accessCertificateCrlDer = crlDer,
+            signedRegistration = unsigned.copy(signature = projSig),
+            trustedProjectionSigners = listOf(projKey.public),
+            expectedRpId = "rp-mra-test",
+            expectedServiceId = "svc-mra",
+            expectedServiceInstanceId = "inst-mra-1",
+            expectedIntendedUse = "proximity_age_verification",
+        )
         val pub = sessionKey.public as ECPublicKey
         val entries = mutableListOf(CborEncoding.integer(1L) to CborEncoding.integer(2L))
         if (extraKeyLabels) {
@@ -91,7 +161,7 @@ private class MraReader(engagement: WalletOwnedMdocEngagement, extraKeyLabels: B
     )
 
     fun signed(items: ByteArray = items()): ByteArray =
-        MdocReaderRequestBuilder.signedDeviceRequest(transcript, items, listOf(chain.leafDer), ::signDer)
+        MdocReaderRequestBuilder.signedDeviceRequest(transcript, items, listOf(leafCert.encoded), ::signDer)
 
     fun establishment(deviceRequest: ByteArray): ByteArray {
         val nonce = ByteBuffer.allocate(12).putInt(0).putInt(0).putInt(1).array()
@@ -179,7 +249,8 @@ internal val mdocReaderAuthenticationRegressions = listOf(
             val request = MdocDeviceRequestVerifier.parse(
                 opened.deviceRequest,
                 opened.session.sessionTranscript,
-                listOf(reader.chain.root()),
+                listOf(reader.rootCert),
+                readerAccessPolicy = reader.policy,
             )
             check(request.readerAuthVerified && !request.readerIdentity.isNullOrBlank())
         }
@@ -209,8 +280,8 @@ internal val mdocReaderAuthenticationRegressions = listOf(
     Regression("Round-1 H1/H2 strict DeviceRequest parser enforces ReaderAuth, one DocRequest and no retention", 13) {
         val engagement = WalletOwnedMdocEngagement.start()
         val reader = MraReader(engagement)
-        val roots = listOf(reader.chain.root())
-        val parsed = MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, roots)
+        val roots = listOf(reader.rootCert)
+        val parsed = MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, roots, readerAccessPolicy = reader.policy)
         MdocDeviceRequestVerifier.requireAgeProfile(parsed)
         check(parsed.readerAuthVerified && parsed.docType == DisclosureMinimizer.AGE_DOCUMENT_TYPE)
 
@@ -220,19 +291,21 @@ internal val mdocReaderAuthenticationRegressions = listOf(
                 CborEncoding.map(CborEncoding.text("itemsRequest") to reader.items()),
             ),
         )
-        mraRefusal(MdocRefusalReason.READER_AUTH_ABSENT) { MdocDeviceRequestVerifier.parse(unsigned, reader.transcript, roots) }
+        mraRefusal(MdocRefusalReason.READER_AUTH_ABSENT) {
+            MdocDeviceRequestVerifier.parse(unsigned, reader.transcript, roots, readerAccessPolicy = reader.policy)
+        }
         mraRefusal(MdocRefusalReason.READER_TRUST_UNCONFIGURED) {
-            MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, emptyList())
+            MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, emptyList(), readerAccessPolicy = reader.policy)
         }
         val foreign = MraReader(engagement)
         mraRefusal(MdocRefusalReason.READER_AUTH_INVALID) {
-            MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, listOf(foreign.chain.root()))
+            MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, listOf(foreign.rootCert), readerAccessPolicy = reader.policy)
         }
         mraRefusal(MdocRefusalReason.READER_AUTH_INVALID) {
-            MdocDeviceRequestVerifier.parse(reader.signed(), foreign.transcript, roots)
+            MdocDeviceRequestVerifier.parse(reader.signed(), foreign.transcript, roots, readerAccessPolicy = reader.policy)
         }
         mraRefusal(MdocRefusalReason.INTENT_TO_RETAIN) {
-            MdocDeviceRequestVerifier.parse(reader.signed(reader.items(intentToRetain = true)), reader.transcript, roots)
+            MdocDeviceRequestVerifier.parse(reader.signed(reader.items(intentToRetain = true)), reader.transcript, roots, readerAccessPolicy = reader.policy)
         }
         val oneDocRequest = MdocStrictCbor(reader.signed()).readStringMap()["docRequests"]!!
         val docRequestBytes = MdocStrictCbor(oneDocRequest).readEncodedArray().single()
@@ -241,21 +314,21 @@ internal val mdocReaderAuthenticationRegressions = listOf(
             CborEncoding.text("docRequests") to CborEncoding.array(docRequestBytes, docRequestBytes),
         )
         mraRefusal(MdocRefusalReason.MULTIPLE_DOC_REQUESTS) {
-            MdocDeviceRequestVerifier.inspect(twoDocRequests, reader.transcript, roots)
+            MdocDeviceRequestVerifier.inspect(twoDocRequests, reader.transcript, roots, readerAccessPolicy = reader.policy)
         }
         val unknownKey = CborEncoding.map(
             CborEncoding.text("version") to CborEncoding.text("1.0"),
             CborEncoding.text("docRequests") to CborEncoding.array(docRequestBytes),
             CborEncoding.text("extra") to CborEncoding.integer(1L),
         )
-        mraRefusal(MdocRefusalReason.MALFORMED) { MdocDeviceRequestVerifier.inspect(unknownKey, reader.transcript, roots) }
+        mraRefusal(MdocRefusalReason.MALFORMED) { MdocDeviceRequestVerifier.inspect(unknownKey, reader.transcript, roots, readerAccessPolicy = reader.policy) }
         val indefinite = byteArrayOf(0xbf.toByte(), 0xff.toByte())
-        mraRefusal(MdocRefusalReason.MALFORMED) { MdocDeviceRequestVerifier.inspect(indefinite, reader.transcript, roots) }
+        mraRefusal(MdocRefusalReason.MALFORMED) { MdocDeviceRequestVerifier.inspect(indefinite, reader.transcript, roots, readerAccessPolicy = reader.policy) }
     },
     Regression("Round-1 H2 DeviceResponse uses the MSO docType and releases only requested consented items", 13) {
         val engagement = WalletOwnedMdocEngagement.start()
         val reader = MraReader(engagement)
-        val request = MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, listOf(reader.chain.root()))
+        val request = MdocDeviceRequestVerifier.parse(reader.signed(), reader.transcript, listOf(reader.rootCert), readerAccessPolicy = reader.policy)
         val device = mraP256()
         val sign: (ByteArray) -> ByteArray? = { message ->
             Signature.getInstance("SHA256withECDSA").run {

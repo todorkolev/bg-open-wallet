@@ -77,6 +77,7 @@ internal data class AttestationConfiguration(
     val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
     val extendedAuthority: String? = null,
     val poaNonceCallback: IssuerNonceCallback? = null,
+    val requirePoaNonceCallback: Boolean = false,
 )
 
 private val AUTHORITY_PATTERN = Regex(
@@ -270,6 +271,7 @@ internal class AttestationApplication private constructor(
                 extendedMinimumKeyAssurance = configuration.extendedMinimumKeyAssurance,
                 pidIssuer = configuration.pidIssuer,
                 poaNonceCallback = configuration.poaNonceCallback,
+                requirePoaNonceCallback = configuration.requirePoaNonceCallback,
             )
             return AttestationApplication(
                 service = service,
@@ -1113,8 +1115,8 @@ private class AttestationH2Ingress(
                 // HEADERS opened the response in the cover window. DATA still needs live authorization.
                 service.writeBatchResponse(grantJti, { requireResponseOpen(response) }) {
                     writeResponseData(response, firstFrameChecked = true)
-                    onBatchFlushed?.invoke()
                 }
+                onBatchFlushed?.invoke()
             }
         }
 

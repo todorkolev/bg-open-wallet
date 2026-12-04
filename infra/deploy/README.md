@@ -1,10 +1,18 @@
-# BGOW production deployment inputs
+# BGOW optional Kubernetes / AWS reference deployment inputs
+
+> **Canonical production runtime baseline:** Per `docs/architecture/implementation-technology-stack.md`
+> and `docs/components/ops-platform.md`, the canonical production application runtime target is
+> **Rocky Linux 10 + Podman 5.8 + Quadlet/systemd + Ansible** (with embedded Docker Engine / Compose
+> for the active synthetic campaign). Kubernetes, Helm, cert-manager and AWS EKS are explicitly
+> excluded from the canonical production application baseline. The Terraform, Kubernetes and Helm
+> manifests in `infra/deploy/` are maintained strictly as an **optional non-baseline reference overlay**
+> for sovereign AWS EKS evaluation.
 
 | Path | Content |
 | --- | --- |
-| `terraform/` | Sovereign AWS foundation: VPC tiers, egress firewall, private EKS, PostgreSQL HA, CloudHSM (main and witness) |
+| `terraform/` | Optional non-baseline sovereign AWS reference overlay: VPC tiers, egress firewall, private EKS, PostgreSQL HA, CloudHSM (main and witness) |
 | `k8s/platform-network-policies.yaml` | Default-deny + least-privilege NetworkPolicies for the platform namespaces (`kube-system`, `ingress-nginx`, `spire`, `cert-manager`, `monitoring`) |
-| `helm/bg-open-wallet/` | The workload chart (its own default-deny and per-service NetworkPolicies); see its `README.md` |
+| `helm/bg-open-wallet/` | Optional non-baseline Kubernetes workload chart (its own default-deny and per-service NetworkPolicies); see its `README.md` |
 | `hsm/` | HSM slot manifest and PKCS#11 configuration templates |
 
 `make verify-deploy` runs offline checks of the Terraform and Helm sources, including

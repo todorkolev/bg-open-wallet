@@ -61,7 +61,8 @@ internal object TimeAnchorJws {
      * [headSequence]/[headDigest]/[headIssuedAt] describe the durably accepted chain head, if any.
      */
     fun verify(compact: String, bootstrap: JsonObject, binding: BootstrapBinding,
-               headSequence: Long?, headDigest: String?, headIssuedAt: Instant?): VerifiedTimeAnchor {
+               headSequence: Long?, headDigest: String?, headIssuedAt: Instant?,
+               allowCurrentReseed: Boolean = false): VerifiedTimeAnchor {
         require(compact.length in 1..16_384 && compact.all { it.code in 33..126 })
         val parts = compact.split('.')
         require(parts.size == 3 && parts.all(String::isNotEmpty))
@@ -83,7 +84,16 @@ internal object TimeAnchorJws {
         require(sequence >= 0)
         ChainWindow.requireExact(issued, expires, horizon)
         val digest = sha(compact.toByteArray(Charsets.US_ASCII))
-        if (sequence == 0L) {
+        if (allowCurrentReseed && headSequence != null && sequence == headSequence) {
+            require(digest == headDigest && issued == headIssuedAt && !ChainWindow.isFinalHead(issued, horizon))
+            if (sequence == 0L) {
+                require(payload.text("previous_digest") == zeros && issued == horizon.runStart &&
+                    digest == binding.sequenceZeroDigests.getValue("TRUSTED_TIME_SIGNED_ANCHOR"))
+            } else {
+                require(payload.text("previous_digest").matches(publicationDigestPattern) &&
+                    payload.text("previous_digest") != zeros)
+            }
+        } else if (sequence == 0L) {
             require(headSequence == null && payload.text("previous_digest") == zeros &&
                 issued == horizon.runStart &&
                 digest == binding.sequenceZeroDigests.getValue("TRUSTED_TIME_SIGNED_ANCHOR"))
@@ -161,10 +171,13 @@ internal object TimeAnchorJws {
         val payload = publicationSigningInput(input, keyVersionId, TYP)
         require(payload.members.keys == fields &&
             payload.text("profile_id") == horizon.profileId && payload.text("run_id") == horizon.runId)
+        require(headSequence != null && headDigest != null && headIssuedAt != null &&
+            !ChainWindow.isFinalHead(headIssuedAt, horizon))
         val issued = timestamp(payload.text("issued_at"))
         require(issued >= horizon.runStart && issued < horizon.expiresAt &&
-            payload.members.getValue("sequence").integerValue() >= 0 &&
-            payload.text("previous_digest").matches(publicationDigestPattern))
+            issued >= headIssuedAt && issued <= now.plusSeconds(300) &&
+            payload.members.getValue("sequence").integerValue() == Math.addExact(headSequence, 1) &&
+            payload.text("previous_digest") == headDigest)
         ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
     }
 

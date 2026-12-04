@@ -343,7 +343,8 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     try pool.addBatch([
         SingleUsePidInstance(instanceID: "pid-ble-1", keyAlias: "alias-ble-1", statusIndex: 1, encodedCredential: testIssuerSigned()),
     ])
-    let pending = try engagement.openIncomingSessionEstablishment(establishment, trustedReaderRoots: [pki.rootDER])
+    let pending = try engagement.openIncomingSessionEstablishment(
+        establishment, trustedReaderRoots: [pki.rootDER], readerAccessPolicy: try pki.accessPolicy())
     #expect(pending.parsedRequest.docType == DisclosureMinimizer.ageDocumentType)
     #expect(pending.parsedRequest.allElementIdentifiers == [DisclosureMinimizer.ageAttribute])
     #expect(pending.parsedRequest.readerAuthPresent && pending.parsedRequest.readerAuthVerified)
@@ -387,7 +388,7 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     let pki = try TestReaderPKI(now: baseDate)
     let model = WalletViewModel(
         demo: gateway, live: gateway, locale: .en, clock: { baseDate }, pidBatchPool: pool,
-        readerTrustRoots: [pki.rootDER])
+        readerTrustRoots: [pki.rootDER], readerAccessPolicy: try pki.accessPolicy(now: baseDate))
 
     func makeIncoming() throws -> (pending: IncomingMdocSessionRequest, reader: TestReaderSession) {
         let engagement = try WalletOwnedMdocEngagement.start()

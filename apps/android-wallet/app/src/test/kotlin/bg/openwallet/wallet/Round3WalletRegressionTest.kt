@@ -30,7 +30,8 @@ class Round3WalletRegressionTest {
     fun framesAfterApprovalAreSilentlyIgnoredAndNeverBecomeARefusal() {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val policy = pki.accessPolicy()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
         assertFalse(controller.shouldIgnoreIncomingFrame())
         val reader = TestReaderSession(engagement)
         val sent = mutableListOf<ByteArray>()
@@ -38,6 +39,7 @@ class Round3WalletRegressionTest {
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         assertTrue("frames are dropped while consent is pending", controller.shouldIgnoreIncomingFrame())
         val holderKey = testP256()
@@ -67,7 +69,8 @@ class Round3WalletRegressionTest {
     fun pidAgeProfileReleasesOnlyAgeOver18FromThePidNamespace() {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val policy = pki.accessPolicy()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
         val reader = TestReaderSession(engagement)
         val pidCredential = TestReaderSession.issuerSigned(docType = pidDoc, namespace = pidDoc, marker = "pid-family-name")
         val pool = PidBatchPool(lowWaterMark = 1)
@@ -79,6 +82,7 @@ class Round3WalletRegressionTest {
             reader.establishment(reader.signedRequest(pki, reader.ageItems(docType = pidDoc, namespace = pidDoc))),
             trustedReaderRoots = listOf(pki.root),
             requestGate = { ProximityRequestGate.requireSatisfiable(it, pool) },
+            readerAccessPolicy = policy,
         )
         assertEquals(pidDoc, request.docType)
         assertEquals(mapOf(pidDoc to listOf("age_over_18")), request.requestedElements)
@@ -111,7 +115,8 @@ class Round3WalletRegressionTest {
         fun refused(items: (TestReaderSession) -> ByteArray): MdocRefusalReason {
             val controller = ProximityRadioController(Application())
             val engagement = WalletOwnedMdocEngagement.start()
-            controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+            val policy = pki.accessPolicy(allowedAttributes = setOf("age_over_18", "family_name"))
+            controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
             val reader = TestReaderSession(engagement)
             val pool = PidBatchPool(lowWaterMark = 1).apply {
                 addBatch(listOf(SingleUsePidInstance("pid-1", "a1", 1, TestReaderSession.issuerSigned(docType = pidDoc, namespace = pidDoc))))
@@ -121,6 +126,7 @@ class Round3WalletRegressionTest {
                     reader.establishment(reader.signedRequest(pki, items(reader))),
                     trustedReaderRoots = listOf(pki.root),
                     requestGate = { ProximityRequestGate.requireSatisfiable(it, pool) },
+                    readerAccessPolicy = policy,
                 )
             }
             assertEquals("the gate never consumes", 1, pool.remainingCount)

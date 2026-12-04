@@ -2,6 +2,7 @@ package bg.openwallet.wallet.proximity
 
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import java.math.BigInteger
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -12,7 +13,8 @@ typealias ParsedMdocDeviceRequest = bg.openwallet.androidwallet.ParsedMdocDevice
 /**
  * Holder-side entry point for incoming ISO/IEC 18013-5 `DeviceRequest` CBOR. Delegates to the
  * shared strict [MdocDeviceRequestVerifier]: ReaderAuth is always required (signature over
- * `ReaderAuthenticationBytes`, `x5chain` to a trusted reader root, reader EKU, validity and RP
+ * `ReaderAuthenticationBytes`, `x5chain` to a trusted reader root, access-certificate CRL and
+ * current signed RP registration/service/instance/purpose binding, reader EKU, validity and RP
  * identity), only one `DocRequest` is accepted, and `intentToRetain = true` is refused.
  */
 object MdocDeviceRequestParser {
@@ -22,7 +24,14 @@ object MdocDeviceRequestParser {
         sessionTranscript: ByteArray,
         trustedReaderRoots: List<X509Certificate> = emptyList(),
         now: Instant = Instant.now(),
-    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.parse(deviceRequestCbor, sessionTranscript, trustedReaderRoots, now)
+        readerAccessPolicy: ProximityReaderAccessPolicy? = null,
+    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.parse(
+        deviceRequestCbor = deviceRequestCbor,
+        sessionTranscript = sessionTranscript,
+        trustedReaderRoots = trustedReaderRoots,
+        now = now,
+        readerAccessPolicy = readerAccessPolicy,
+    )
 
     /** Structural parse plus ReaderAuth evaluation, without retention/ReaderAuth enforcement. */
     fun inspect(
@@ -30,7 +39,14 @@ object MdocDeviceRequestParser {
         sessionTranscript: ByteArray,
         trustedReaderRoots: List<X509Certificate> = emptyList(),
         now: Instant = Instant.now(),
-    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.inspect(deviceRequestCbor, sessionTranscript, trustedReaderRoots, now)
+        readerAccessPolicy: ProximityReaderAccessPolicy? = null,
+    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.inspect(
+        deviceRequestCbor = deviceRequestCbor,
+        sessionTranscript = sessionTranscript,
+        trustedReaderRoots = trustedReaderRoots,
+        now = now,
+        readerAccessPolicy = readerAccessPolicy,
+    )
 
     /** Converts an ECDSA DER signature (from AndroidKeyStore) into 64-byte IEEE P1363 (r || s) for COSE_Sign1. */
     internal fun derToP1363(der: ByteArray): ByteArray {

@@ -1,24 +1,20 @@
-{{- $witness := index .Values.services "witness-service" -}}
-{{- if and (eq (include "bg-open-wallet.environment" .Values.global.environment) "production") (eq .Values.global.hsm.provider "cloudhsm") (or $witness.enabled $witness.hsmAccess) -}}
-{{- if and $witness.enabled (not (and (kindIs "bool" $witness.hsmAccess) $witness.hsmAccess)) -}}
-{{- fail "witness-service requires hsmAccess: true in production when global.hsm.provider is cloudhsm" -}}
-{{- end -}}
 {{- $group := .Values.global.hsm.witness.podSecurityGroupId | default "" -}}
-{{- if and (or $witness.enabled $group) (not (regexMatch "^sg-([0-9a-f]{8}|[0-9a-f]{17})$" $group)) -}}
+{{- if and (eq (include "bg-open-wallet.environment" .Values.global.environment) "production") (eq .Values.global.hsm.provider "cloudhsm") $group -}}
+{{- if not (regexMatch "^sg-([0-9a-f]{8}|[0-9a-f]{17})$" $group) -}}
 {{- fail "global.hsm.witness.podSecurityGroupId must be the Terraform witness_pod_security_group_id" -}}
 {{- end }}
-{{- if $group }}
+# Scoped strictly to the independent witness OPS-KEYS broker (ops-keys-witness), never to the
+# witness-service application workload (application pods hold no direct HSM network/PIN access).
 apiVersion: vpcresources.k8s.aws/v1beta1
 kind: SecurityGroupPolicy
 metadata:
-  name: {{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "witness-service") | quote }}
+  name: {{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "ops-keys-witness") | quote }}
   namespace: {{ .Release.Namespace | quote }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "bg-open-wallet.selectorLabels" (dict "root" . "serviceName" "witness-service") | nindent 6 }}
+      {{- include "bg-open-wallet.selectorLabels" (dict "root" . "serviceName" "ops-keys-witness") | nindent 6 }}
   securityGroups:
     groupIds:
       - {{ $group | quote }}
-{{- end }}
 {{- end }}

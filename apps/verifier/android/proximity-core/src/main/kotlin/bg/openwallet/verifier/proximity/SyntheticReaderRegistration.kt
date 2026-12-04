@@ -21,6 +21,7 @@ internal data class SyntheticReaderRegistration(
     val current: ReaderAuthRegistration,
     val foreignLeaf: X509Certificate,
     val expiredLeaf: X509Certificate,
+    val crlDer: ByteArray,
 ) {
     companion object {
         fun issue(alias: String, publicKey: PublicKey): SyntheticReaderRegistration {
@@ -32,6 +33,7 @@ internal data class SyntheticReaderRegistration(
                 current = ReaderAuthRegistration(alias, "rp-syn-age-check", "rp-syn-age-check-v1", "demo-reader-v1", leaf, root),
                 foreignLeaf = FixtureCa().leaf(publicKey, now.minusSeconds(60), now.plusSeconds(86_400)),
                 expiredLeaf = accepted.leaf(publicKey, now.minusSeconds(3_600), now.minusSeconds(60)),
+                crlDer = accepted.crl(now.minusSeconds(60), now.plusSeconds(3_600)),
             )
         }
     }
@@ -46,8 +48,25 @@ private class FixtureCa {
     fun root(now: Instant): X509Certificate = issue(
         key.public, issuer, now.minusSeconds(86_400), now.plusSeconds(2 * 86_400),
         extension("2.5.29.19", true, DerEncoding.sequence(DerEncoding.boolean(true))),
-        extension("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x04), 2)),
+        extension("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x06), 1)),
     )
+
+    fun crl(thisUpdate: Instant, nextUpdate: Instant, number: Long = 1L): ByteArray {
+        val tbs = DerEncoding.sequence(
+            DerEncoding.integer(BigInteger.ONE),
+            algorithm,
+            issuer,
+            DerEncoding.utcTime(thisUpdate),
+            DerEncoding.utcTime(nextUpdate),
+            DerEncoding.context(0, DerEncoding.sequence(extension("2.5.29.20", false, DerEncoding.integer(BigInteger.valueOf(number))))),
+        )
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(key.private)
+            update(tbs)
+            sign()
+        }
+        return DerEncoding.sequence(tbs, algorithm, DerEncoding.bitString(signature))
+    }
 
     fun leaf(publicKey: PublicKey, from: Instant, until: Instant): X509Certificate = issue(
         publicKey, name("Synthetic Age Check Reader"), from, until,

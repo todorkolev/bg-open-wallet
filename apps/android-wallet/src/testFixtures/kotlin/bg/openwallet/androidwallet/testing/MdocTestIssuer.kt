@@ -1,6 +1,9 @@
 package bg.openwallet.androidwallet.testing
 
+import bg.openwallet.androidwallet.AccessCertificateStatus
 import bg.openwallet.androidwallet.CborEncoding
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
+import bg.openwallet.androidwallet.SignedProximityRpRegistration
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
 import java.security.KeyPair
@@ -183,6 +186,88 @@ object TestX509 {
             return value
         }
         return fixed32(next()) + fixed32(next())
+    }
+
+    fun crl(
+        issuerCert: X509Certificate,
+        issuerKey: PrivateKey,
+        thisUpdate: Instant,
+        nextUpdate: Instant,
+        crlNumber: Long = 1L,
+        revokedSerials: List<BigInteger> = emptyList(),
+    ): ByteArray {
+        val algorithm = seq(oid("1.2.840.10045.4.3.2"))
+        val fields = mutableListOf(
+            int(BigInteger.ONE),
+            algorithm,
+            issuerCert.subjectX500Principal.encoded,
+            utc(thisUpdate),
+            utc(nextUpdate),
+        )
+        if (revokedSerials.isNotEmpty()) {
+            val entries = revokedSerials.map { serial -> seq(int(serial), utc(thisUpdate)) }
+            fields += seq(*entries.toTypedArray())
+        }
+        fields += tlv(0xA0, seq(ext("2.5.29.20", false, int(BigInteger.valueOf(crlNumber)))))
+        val tbs = seq(*fields.toTypedArray())
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(issuerKey)
+            update(tbs)
+            sign()
+        }
+        return seq(tbs, algorithm, bits(sig))
+    }
+
+    fun readerAccessPolicy(
+        leaf: X509Certificate,
+        crlDer: ByteArray,
+        now: Instant = Instant.now(),
+        allowedAttributes: Set<String> = setOf("age_over_18"),
+        rpId: String = "rp-test-age-check",
+        serviceId: String = "svc-age-check",
+        serviceInstanceId: String = "inst-age-check-1",
+        intendedUse: String = "proximity_age_verification",
+        policyVersion: String = "policy-v1",
+        registrationStatus: String = "REGISTERED",
+        certificateStatus: AccessCertificateStatus = AccessCertificateStatus.CURRENT,
+        validFrom: Instant = now.minusSeconds(300),
+        validUntil: Instant = now.plusSeconds(3_600),
+        projectionKey: KeyPair = p256(),
+    ): ProximityReaderAccessPolicy {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val leafDerHash = digest.digest(leaf.encoded).joinToString("") { "%02x".format(it) }
+        val leafSpkiHash = digest.digest(leaf.publicKey.encoded).joinToString("") { "%02x".format(it) }
+        val unsigned = SignedProximityRpRegistration(
+            rpId = rpId,
+            serviceId = serviceId,
+            serviceInstanceId = serviceInstanceId,
+            intendedUse = intendedUse,
+            policyVersion = policyVersion,
+            allowedAttributes = allowedAttributes,
+            leafDerSha256 = leafDerHash,
+            leafSpkiSha256 = leafSpkiHash,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            registrationStatus = registrationStatus,
+            certificateStatus = certificateStatus,
+            signature = ByteArray(0),
+        )
+        val sig = derToP1363(
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(projectionKey.private)
+                update(unsigned.canonicalPayload())
+                sign()
+            },
+        )
+        return ProximityReaderAccessPolicy(
+            accessCertificateCrlDer = crlDer,
+            signedRegistration = unsigned.copy(signature = sig),
+            trustedProjectionSigners = listOf(projectionKey.public),
+            expectedRpId = rpId,
+            expectedServiceId = serviceId,
+            expectedServiceInstanceId = serviceInstanceId,
+            expectedIntendedUse = intendedUse,
+        )
     }
 }
 

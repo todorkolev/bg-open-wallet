@@ -187,12 +187,55 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     clock.now = TEARDOWN
     val accepted = cache.commit(finalCandidate)
     checkThat(accepted.trustCompact().contentEquals(finalTrust.compact.bytes()), "current cache changes only after complete final bytes")
+    checkThat(
+        accepted.wiaStatusLists().keys == finalLists(fetchedStatus, StatusListType.WIA_CLIENT_STATUS).map { it.uri }.toSet() &&
+            accepted.kaStatusLists().keys == finalLists(fetchedStatus, StatusListType.KA_KEY_STORAGE_STATUS).map { it.uri }.toSet() &&
+            accepted.poaStatusLists().keys == finalLists(fetchedStatus, StatusListType.PROOF_OF_AGE_MDOC).map { it.uri }.toSet(),
+        "accepted final snapshot retains verified WIA, KA, and PoA status lists alongside PID lists",
+    )
     checkThat(finalFixture.service.replay() == tombstone && finalFixture.service.createFinal(TEARDOWN, finalFixture.uris, finalFixture.coverages) == tombstone, "idempotent replay is byte-identical")
     checkThat(outboxCount(database.database, RUN_ID) == 1L, "idempotent replay leaves exactly one outbox row")
     val priorDigest = sha256(cache.current()!!.trustCompact())
     expectCache(CacheRejectionReason.PARTIAL) { cache.commit(finalCandidate.copy(pidMdocLists = emptyList())) }
     expectCache(CacheRejectionReason.PARTIAL) {
         cache.commit(finalCandidate.copy(additionalFinalStatusLists = finalCandidate.additionalFinalStatusLists.drop(1)))
+    }
+    // Finding 15: Both final projection and candidate omitting one required status type (PoA) must reject.
+    run {
+        val parts = finalTrust.compact.bytes().toString(Charsets.US_ASCII).split('.').toMutableList()
+        val payload = tools.jackson.databind.ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]))
+        val finalNode = payload["payload"]["final_teardown_publication"] as tools.jackson.databind.node.ObjectNode
+        val filteredRows = tools.jackson.databind.ObjectMapper().createArrayNode()
+        finalNode["final_status_list_digests"].forEach { row ->
+            if (row["status_type"].asString() != StatusListType.PROOF_OF_AGE_MDOC.name) filteredRows.add(row)
+        }
+        finalNode.set("final_status_list_digests", filteredRows)
+        parts[1] = Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toString().toByteArray(Charsets.UTF_8))
+        val incompleteProjection = finalTrust.copy(compact = TrustBytes(parts.joinToString(".").toByteArray(Charsets.US_ASCII)))
+        val incompleteCandidate = finalCandidate.copy(
+            trustHead = incompleteProjection,
+            additionalFinalStatusLists = finalCandidate.additionalFinalStatusLists.filter { it.type != StatusListType.PROOF_OF_AGE_MDOC },
+        )
+        expectCache(CacheRejectionReason.INVALID_WIRE) {
+            AtomicTrustStatusCache(PROFILE_ID, RUN_ID, clock).commit(incompleteCandidate)
+        }
+    }
+    // Finding 17: Non-canonical PID lane URLs on ordinary snapshot acceptance must reject.
+    run {
+        val badMdocUri = "https://status.bg-open-wallet.test/pid-sd-jwt/v1/$RUN_ID/wrong-lane"
+        val badCandidate = initialCandidate.copy(
+            pidMdocLists = initialCandidate.pidMdocLists.map { it.copy(uri = badMdocUri) },
+        )
+        val freshClock = HarnessClock(RUN_START)
+        expectCache(CacheRejectionReason.INVALID_WIRE) {
+            AtomicTrustStatusCache(PROFILE_ID, RUN_ID, freshClock).commit(badCandidate)
+        }
+        val badPathCandidate = initialCandidate.copy(
+            pidSdJwtVcLists = initialCandidate.pidSdJwtVcLists.map { it.copy(uri = "https://status.bg-open-wallet.test/pid-sd-jwt/$RUN_ID/a") },
+        )
+        expectCache(CacheRejectionReason.INVALID_WIRE) {
+            AtomicTrustStatusCache(PROFILE_ID, RUN_ID, freshClock).commit(badPathCandidate)
+        }
     }
     for (field in listOf("final_pid_status_snapshot_digest", "final_trusted_time_anchor_digest")) {
         val parts = finalTrust.compact.bytes().toString(Charsets.US_ASCII).split('.').toMutableList()
@@ -216,9 +259,10 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     expectCache(CacheRejectionReason.INVALID_WIRE) {
         cache.commit(finalCandidate.copy(trustHead = finalTrust.copy(compact = TrustBytes("bad".toByteArray()))))
     }
+    checkThat(sha256(cache.current()!!.trustCompact()) == priorDigest, "every rejected public path retains prior complete bytes")
     clock.now = TEARDOWN.plus(Duration.ofDays(31))
     expectCache(CacheRejectionReason.STALE) { cache.commit(finalCandidate) }
-    checkThat(sha256(cache.current()!!.trustCompact()) == priorDigest, "every rejected public path retains prior complete bytes")
+    checkThat(cache.current() == null, "expired cache snapshot is refused by current() at expiry")
 
     val wrongRun = "wrong-predecessor-run"
     val real = R2dbcFinalPublicationPersistence(PROFILE_ID, wrongRun, database.database, database.transactions)

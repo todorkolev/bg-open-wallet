@@ -25,6 +25,7 @@ class StatusHttpHandler(
     private val finalTrustCommitted: (String?, List<FinalStatusListDigest>) -> Boolean = { _, _ -> false },
 ) {
     @Volatile private var verifiedFinalDigest: String? = null
+    @Volatile private var verifiedFinalStatusDigests: List<FinalStatusListDigest>? = null
 
     private fun hasQuery(request: ServerRequest): Boolean =
         runCatching { request.uri().rawQuery != null }.getOrDefault(false)
@@ -36,16 +37,34 @@ class StatusHttpHandler(
         if (teardown != null && now >= teardown) {
             val final = preparedFinalHead(now)
             val digest = final?.let { sha256Hex(it.compact.bytes()) }
+            val currentStatusDigests = if (final == null) emptyList() else finalReader?.statusDigests().orEmpty()
+            val warmHit = digest != null && verifiedFinalDigest == digest
             val trusted = runCatching {
-                digest != null && verifiedFinalDigest == digest ||
-                    finalTrustCommitted(digest, if (final == null) emptyList() else finalReader?.statusDigests().orEmpty())
+                if (warmHit) {
+                    if (finalReader != null) {
+                        val expectedDigests = verifiedFinalStatusDigests
+                            ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                        if (currentStatusDigests != expectedDigests) {
+                            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                        }
+                        FinalStatusListDigest.requireComplete(currentStatusDigests, runId)
+                    }
+                    true
+                } else {
+                    finalTrustCommitted(digest, currentStatusDigests)
+                }
             }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
             if (trusted || verifiedFinalDigest != null) {
                 if (!trusted || final == null || (target != null && target != final.sequence)) {
                     throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 }
-                verifiedFinalDigest = digest
+                if (!warmHit && finalReader != null) {
+                    runCatching { FinalStatusListDigest.requireComplete(currentStatusDigests, runId) }
+                        .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+                }
                 requireFinalPidObjects(final)
+                verifiedFinalDigest = digest
+                if (finalReader != null) verifiedFinalStatusDigests = currentStatusDigests
                 return final
             }
             return chain.ordinaryHeadOrNull()?.takeIf {

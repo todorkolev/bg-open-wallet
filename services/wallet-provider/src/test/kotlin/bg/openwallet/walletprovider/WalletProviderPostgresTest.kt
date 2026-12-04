@@ -136,8 +136,8 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     v15.validate()
     check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-    val current = flyway("19").migrate()
-    check(current.targetSchemaVersion == "19" && current.migrationsExecuted == 4)
+    val current = flyway("20").migrate()
+    check(current.targetSchemaVersion == "20" && current.migrationsExecuted == 5)
 
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
     val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -269,8 +269,8 @@ private fun testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database: Embe
         repositoryFlyway.validate()
         check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-        val current = flywayAt(migrations, "19").migrate()
-        check(current.targetSchemaVersion == "19" && current.migrationsExecuted == 4)
+        val current = flywayAt(migrations, "20").migrate()
+        check(current.targetSchemaVersion == "20" && current.migrationsExecuted == 5)
 
         val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
         val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -1162,16 +1162,38 @@ private fun testMobileHolderQuotaRetainsReuseHistory(database: EmbeddedPostgres)
             }.exceptionOrNull() as? WalletProviderException
             check(anotherFormat?.code == "WUA_KEY_BINDING_MISMATCH")
             check(count(database, "wp_target_key", "mobile_unit IS NOT NULL AND replacement_used") == 1L)
+
+            // Finding 8: A new PID issuance (new WIA via mobileWalletInstanceAttestation) opens a fresh per-issuance
+            // replacement-KA allowance without allowing replacement of keys from the prior issuance!
+            val currentUnit = replica.authenticateMobileCredentialAttestation(authorization)
+            val reissuanceWia = replica.mobileWalletInstanceAttestation(currentUnit, currentUnit.enrolledWalletPop()!!.publicKey)
+            check(reissuanceWia.isNotBlank())
+            // Old key from prior issuance cannot be replaced in the new issuance epoch!
+            val crossIssuanceOldKey = runCatching {
+                attest("mobile-holder-cross-issuance-old", listOf(otherFormatKey), provider = replica, kind = IssuanceKind.PID_SD_JWT_VC)
+            }.exceptionOrNull() as? WalletProviderException
+            check(crossIssuanceOldKey?.code == "WUA_KEY_BINDING_MISMATCH")
+            // Fresh key enrolled in the new reissuance gets its own permitted first replacement KA!
+            val reissuanceKey = postgresKeyPair()
+            val reissuanceFirst = attest("mobile-holder-reissuance-1", listOf(reissuanceKey), provider = replica)
+            val reissuanceReplaced = attest("mobile-holder-reissuance-1-replace", listOf(reissuanceKey), provider = replica)
+            check(reissuanceFirst.isNotBlank() && reissuanceReplaced.isNotBlank() && reissuanceReplaced != reissuanceFirst)
+            // A second replacement in the new reissuance is still rejected!
+            val reissuanceSecondReplace = runCatching {
+                attest("mobile-holder-reissuance-1-replace-2", listOf(reissuanceKey), provider = replica)
+            }.exceptionOrNull() as? WalletProviderException
+            check(reissuanceSecondReplace?.code == "WUA_KEY_BINDING_MISMATCH")
+            check(count(database, "wp_target_key", "mobile_unit IS NOT NULL AND replacement_used") == 2L)
         }
         if (batch % 10 == 9) fixture.clock.advance(Duration.ofMinutes(16))
     }
     check(attest("mobile-holder-25", List(10) { postgresKeyPair() }).isNotBlank())
-    check(count(database, "wp_mobile_holder_key_history") == 260L)
+    check(count(database, "wp_mobile_holder_key_history") == 261L)
     val current = checkNotNull(fixture.repository.findUnit(fixture.unit.unitHandle))
     check(current.deviceKeys.keys.count { it.startsWith(MOBILE_TARGET_PREFIX) } == 60)
     val duplicate = runCatching { attest("retired-holder-reuse", listOf(retiredKey)) }.exceptionOrNull()
     check(duplicate is WalletProviderException && duplicate.code == "UNIT_KEY_CLONING_FORBIDDEN")
-    check(count(database, "wp_mobile_holder_key_history") == 260L)
+    check(count(database, "wp_mobile_holder_key_history") == 261L)
 }
 
 private fun testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database: EmbeddedPostgres) {
@@ -1428,6 +1450,34 @@ private fun testOpaquePoaNonceAndMobileLockDeadlines(database: EmbeddedPostgres)
             }
         }
     }
+
+    // Finding 7: Post-lock teardown check AND teardown-erasure guard on registerPoaNonce!
+    run {
+        val raced = seedFixture(database)
+        val start = raced.clock.instant()
+        val teardownAt = start.plusSeconds(2)
+        val delayedNonce = PoaIssuerNonce(poaNonceDigest(config.runId, SecureValues().challenge256()), start, start.plusSeconds(300))
+        // 1. Post-lock clock crossing teardown rejects without inserting row!
+        var ticks = 0
+        val crossingFailure = runCatching {
+            raced.repository.registerPoaNonce(
+                delayedNonce, start,
+                currentTime = { if (ticks++ == 0) teardownAt else teardownAt },
+                teardown = teardownAt,
+            )
+        }.exceptionOrNull() as? WalletProviderException
+        check(crossingFailure?.code == "WUA_ATTESTATION_EXPIRED")
+        check(raced.repository.findPoaNonce(delayedNonce.digest) == null)
+        // 2. After eraseAttestationRecovery(), a delayed nonce insert (even with clock < teardown) rejects!
+        raced.repository.eraseAttestationRecovery()
+        val postEraseNonce = PoaIssuerNonce(poaNonceDigest(config.runId, SecureValues().challenge256()), start, start.plusSeconds(300))
+        val postEraseFailure = runCatching {
+            raced.repository.registerPoaNonce(postEraseNonce, start, currentTime = { start }, teardown = teardownAt)
+        }.exceptionOrNull() as? WalletProviderException
+        check(postEraseFailure?.code == "WUA_ATTESTATION_EXPIRED")
+        check(raced.repository.findPoaNonce(postEraseNonce.digest) == null)
+        check(count(database, "wp_poa_issuer_nonce") == 0L)
+    }
 }
 
 private fun seedFixture(
@@ -1597,7 +1647,7 @@ private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = t
             val hardwareTables = if (includeHardwareTables) {
                 ",wallet_app_attest_challenges,wallet_app_attest_credentials,wp_unit_session_challenge"
             } else ""
-            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status,wp_signed_issuer_nonce" else ""
+            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status,wp_signed_issuer_nonce,wp_poa_issuer_nonce,wp_teardown_erasure" else ""
             it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables$mobileTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }

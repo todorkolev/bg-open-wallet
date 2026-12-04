@@ -2,7 +2,9 @@ package bg.openwallet.wallet.net
 
 import bg.openwallet.androidwallet.AdmittedCatalogueSnapshot
 import bg.openwallet.androidwallet.WalletWireJson
+import bg.openwallet.wallet.gateway.CredentialKind
 import bg.openwallet.wallet.gateway.MembershipMode
+import bg.openwallet.wallet.gateway.WalletCredential
 import bg.openwallet.wallet.json
 import bg.openwallet.wallet.reference
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
@@ -11,6 +13,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +30,7 @@ internal class LiveFullMembershipAuthorization(
     private val clock: Clock = Clock.systemUTC(),
     private val runId: String? = null,
     private val statusOrigin: URI = defaultPidStatusOrigin,
+    private val plannedTeardown: Instant? = null,
 ) : LiveMembershipAuthorization {
     private val lock = Mutex()
     @Volatile private var browser: CompletableDeferred<URI>? = null
@@ -84,7 +88,11 @@ internal class LiveFullMembershipAuthorization(
         return authorization.deferredMembershipHeaders(token, alias, destination)
     }
 
-    override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) = installChecked(credentials, catalogue, null)
+    override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) =
+        installChecked(credentials, catalogue, null)
+
+    override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String) =
+        installChecked(credentials, catalogue, reference)
 
     override suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot) =
         installChecked(pending.credentials, catalogue, pending.reference, pending.catalogueReference ?: catalogue.digest)
@@ -92,12 +100,19 @@ internal class LiveFullMembershipAuthorization(
     private suspend fun installChecked(
         credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String?, catalogueReference: String = catalogue.digest,
     ) = lock.withLock {
+        val definition = WalletWireJson.decodeResponseObject(catalogue.document("definition"))
         val policy = WalletWireJson.admittedMembership(catalogue.document("definition")) ?: refuse()
         val issuer = policy["issuer"] as? String ?: refuse()
         val vct = policy["vct"] as? String ?: refuse()
         val keyID = policy["issuer_key_id"] as? String ?: refuse()
+        val teardown = listOfNotNull(
+            plannedTeardown,
+            parseTeardown(policy["planned_teardown"]),
+            parseTeardown(definition["planned_teardown"]),
+        ).minOrNull()
         val now = clock.instant()
         val rows = load().toMutableMap()
+        val publicRef = reference ?: reference()
         for (credential in credentials) {
             val binding = LiveCredentialWire.membershipCredentialKey(credential)
             val row = rows[binding] ?: refuse()
@@ -105,13 +120,49 @@ internal class LiveFullMembershipAuthorization(
             val key = keys.publicKey(alias) as? ECPublicKey ?: refuse()
             val checked = HolderSdJwtVerifier.verify(credential, vct, issuer, key, roots(), now, pinnedSignerKeyID = keyID,
                 membershipPolicy = policy, catalogueReference = catalogueReference, membershipRunId = runId, membershipStatusOrigin = statusOrigin)
-            if (checked.claims != setOf("member") || Duration.between(checked.validFrom, checked.validUntil) > Duration.ofHours(24)) refuse()
+            if (checked.claims != setOf("member") ||
+                Duration.between(checked.validFrom, checked.validUntil) > Duration.ofHours(24) ||
+                (teardown != null && checked.validUntil.isAfter(teardown))
+            ) refuse()
             rows[binding] = row + buildMap {
                 put("credential", credential)
-                reference?.let { put("transaction", it) }
+                put("transaction", publicRef)
+                put("issuer", issuer)
+                put("valid_from", checked.validFrom.epochSecond.toString())
+                put("valid_until", checked.validUntil.epochSecond.toString())
             }
         }
         write(rows)
+    }
+
+    suspend fun installedCredentials(): List<WalletCredential> = lock.withLock {
+        val installedRows = load().entries.filter { (_, row) -> row["credential"] != null }
+        val grouped = linkedMapOf<String, MutableList<Map<String, String>>>()
+        for ((binding, row) in installedRows) {
+            val key = row["transaction"] ?: "MEMBERSHIP-${row["alias"] ?: binding}"
+            grouped.getOrPut(key) { mutableListOf() }.add(row)
+        }
+        grouped.entries.map { (ref, group) ->
+            val issuer = group.firstNotNullOfOrNull { it["issuer"] }.orEmpty()
+            val validFrom = group.mapNotNull { it["valid_from"]?.toLongOrNull() }.minOrNull() ?: clock.instant().epochSecond
+            val validUntil = group.mapNotNull { it["valid_until"]?.toLongOrNull() }.minOrNull() ?: validFrom
+            WalletCredential(
+                kind = CredentialKind.MEMBERSHIP,
+                issuer = issuer,
+                validFrom = validFrom,
+                validUntil = validUntil,
+                claims = emptyMap(),
+                id = ref,
+                batchCount = group.size,
+                remainingCount = group.size,
+            )
+        }
+    }
+
+    private fun parseTeardown(raw: Any?): Instant? = when (raw) {
+        is Long -> Instant.ofEpochSecond(raw)
+        is String -> runCatching { Instant.parse(raw) }.getOrNull()
+        else -> null
     }
 
     suspend fun remove(id: String?, pendingKeys: List<String>) = lock.withLock {

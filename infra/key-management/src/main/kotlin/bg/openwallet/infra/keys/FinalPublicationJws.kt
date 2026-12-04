@@ -137,8 +137,24 @@ internal fun requireFinalStatusLists(
     }
 }
 
+/**
+ * Frozen per-index layout of one 16,384-entry status list at teardown: every assigned index must
+ * become INVALID (1), every fixed decoy must preserve its exact value at its exact index, and
+ * every remaining unused allocatable index must remain VALID (0).
+ */
+data class FrozenFinalListLayout(
+    val assignedIndices: Set<Int>,
+    val decoyValidIndices: Set<Int>,
+    val decoyInvalidIndices: Set<Int>,
+    val decoySuspendedIndices: Set<Int> = emptySet(),
+)
+
 /** Validates the canonical compressed final bitmap and the observable fixed-decoy counts. */
-fun requireFinalStatusPacking(encoded: String, bits: Int) {
+fun requireFinalStatusPacking(encoded: String, bits: Int) =
+    requireFinalStatusPacking(encoded, bits, null)
+
+/** Validates the canonical compressed final bitmap, aggregate counts, and optional per-index layout. */
+fun requireFinalStatusPacking(encoded: String, bits: Int, layout: FrozenFinalListLayout?) {
     require(bits == 1 || bits == 2)
     val compressed = decodeCanonical(encoded)
     val expected = 16_384 * bits / 8
@@ -148,6 +164,7 @@ fun requireFinalStatusPacking(encoded: String, bits: Int) {
         inflater.setInput(compressed)
         var length = 0
         while (!inflater.finished() && length < packed.size) {
+            require(!inflater.needsDictionary())
             val count = inflater.inflate(packed, length, packed.size - length)
             require(count > 0 || inflater.finished())
             length += count
@@ -164,7 +181,39 @@ fun requireFinalStatusPacking(encoded: String, bits: Int) {
             }
             require(counts[3] == 0 && counts[2] == 2_048 && counts[1] in 2_048..11_264)
         }
+        if (layout != null) {
+            requireFinalListLayout(packed, bits, layout)
+        }
     } finally { inflater.end() }
+}
+
+private fun requireFinalListLayout(packed: ByteArray, bits: Int, layout: FrozenFinalListLayout) {
+    val expectedValidDecoys = 3_072
+    val expectedInvalidDecoys = if (bits == 1) 4_096 else 2_048
+    val expectedSuspendedDecoys = if (bits == 1) 0 else 2_048
+    require(layout.decoyValidIndices.size == expectedValidDecoys)
+    require(layout.decoyInvalidIndices.size == expectedInvalidDecoys)
+    require(layout.decoySuspendedIndices.size == expectedSuspendedDecoys)
+    require(layout.assignedIndices.size in 0..9_216)
+    val expectedStates = ByteArray(16_384) // 0 = VALID (unused allocatable or valid decoy)
+    val seen = BooleanArray(16_384)
+    fun mark(indices: Set<Int>, value: Byte) {
+        for (index in indices) {
+            require(index in 0 until 16_384 && !seen[index])
+            seen[index] = true
+            expectedStates[index] = value
+        }
+    }
+    mark(layout.assignedIndices, 1)
+    mark(layout.decoyValidIndices, 0)
+    mark(layout.decoyInvalidIndices, 1)
+    mark(layout.decoySuspendedIndices, 2)
+    val entriesPerByte = 8 / bits
+    val mask = (1 shl bits) - 1
+    for (index in 0 until 16_384) {
+        val actual = ((packed[index / entriesPerByte].toInt() and 0xff) ushr ((index % entriesPerByte) * bits)) and mask
+        require(actual == expectedStates[index].toInt())
+    }
 }
 
 internal const val PID_SNAPSHOT_TYP = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"

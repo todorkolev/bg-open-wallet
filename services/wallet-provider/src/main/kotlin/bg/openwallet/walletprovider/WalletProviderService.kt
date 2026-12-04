@@ -687,7 +687,7 @@ class WalletProviderService(
                 expiresAt != issuedAt.plusSeconds(300) || expiresAt <= now
             ) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
             val nonce = PoaIssuerNonce(poaNonceDigest(config.runId, value), issuedAt, expiresAt)
-            repository.registerPoaNonce(nonce, now)
+            repository.registerPoaNonce(nonce, now, clock::instant, config.plannedTeardown)
             return nonce.digest to nonce.expiresAt
         }
         val nonce = registerIssuerNonce(json)
@@ -1575,5 +1575,5 @@ private fun isOpaquePoaNonce(value: String): Boolean =
         bytes.size == 32 && Encoding.base64Url(bytes) == value
     }.getOrDefault(false)
 
-private fun poaNonceDigest(runId: String, value: String): String =
+internal fun poaNonceDigest(runId: String, value: String): String =
     Encoding.sha256Hex("$runId:$value".toByteArray(Charsets.US_ASCII))

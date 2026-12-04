@@ -645,9 +645,15 @@ class Pkcs11KeyBroker(
                         TemporalPhase.SEALED)) {
                     val definition = catalogue.static("trust-projection-signer")
                         ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
-                    keys[definition.keyId] = TokenKey(definition,
+                    val nextKey = TokenKey(definition,
                         state.nextVersionId() ?: refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED),
                         nextSpki, tokenObjectId = nextTrustObjectId).also { it.status.set(status) }
+                    if (status == KeyStatus.CURRENT &&
+                        state.phase() in setOf(TemporalPhase.FINAL_PENDING, TemporalPhase.SEALED) &&
+                        state.trustDestructionAuthorized()) {
+                        synchronized(nextKey) { destroyExpiredFinalSigner(nextKey) }
+                    }
+                    keys[definition.keyId] = nextKey
                 }
             }
         }
@@ -708,15 +714,19 @@ class Pkcs11KeyBroker(
         }
         val signer = keys["synthetic-run-bootstrap-signer"]
             ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
-        if (signer.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-        state.beginBootstrapSigning()
-        val compact = try {
-            RunBootstrapJws.sign(payload, state.binding()) { message ->
-                token.signP256("synthetic-run-bootstrap-signer", message)
+        synchronized(signer) {
+            if (keys["synthetic-run-bootstrap-signer"] !== signer || signer.status.get() != KeyStatus.CURRENT) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
-        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
-        state.commitBootstrapJws(compact)
-        return compact
+            state.beginBootstrapSigning()
+            val compact = try {
+                RunBootstrapJws.sign(payload, state.binding()) { message ->
+                    token.signP256("synthetic-run-bootstrap-signer", message)
+                }
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+            state.commitBootstrapJws(compact)
+            return compact
+        }
     }
 
     override fun retireBootstrap(svid: WorkloadSvid, compactJws: String): Boolean {
@@ -762,7 +772,13 @@ class Pkcs11KeyBroker(
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         val version = "trust-projection-signer." + Base64.getUrlEncoder().withoutPadding().encodeToString(
             MessageDigest.getInstance("SHA-256").digest(spki))
-        state.finishNextStaging(version, spki)
+        try {
+            state.finishNextStaging(version, spki)
+        } catch (failure: Throwable) {
+            runCatching { token.destroyIfPresent(nextTrustObjectId) }
+                .onFailure { runCatching { token.destroyPrivateRetainingPublic(nextTrustObjectId) } }
+            throw failure
+        }
         return PreparedSignerPublic(version, spki)
     }
 
@@ -979,9 +995,11 @@ class Pkcs11KeyBroker(
         val artefact = GenesisJws.artefact(artefactId)
         val key = keys[artefact.keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         if (key.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
-        if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
         val horizon = state.prospective()
         synchronized(key) {
+            if (keys[artefact.keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
             val compact = try {
                 GenesisJws.sign(artefact, key.versionId, payload, horizon) { input ->
                     state.beginGenesis(artefact.name)
@@ -1009,7 +1027,6 @@ class Pkcs11KeyBroker(
         if (catalogue.static(row.issuer)?.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         val issuer = keys[row.issuer] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         if (issuer.definition.keyClass != KeyClass.SYNTHETIC_CA_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-        if (issuer.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
         val spki = subjectSpki.clone()
         val tbs = tbsCertificate.clone()
         val wrongSubjectKey = if (catalogue.static(subjectKeyId)?.domain == domain) {
@@ -1019,6 +1036,9 @@ class Pkcs11KeyBroker(
         val serial = try { RunCertificatePlan.requireIntent(row, horizon, issuer.publicSpki, spki, tbs) }
         catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
         synchronized(issuer) {
+            if (keys[row.issuer] !== issuer || issuer.status.get() != KeyStatus.CURRENT) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
             state.beginCertificate(subjectKeyId, RunCertificatePlan.sha256(spki), serial.toString(16))
             val der = try {
                 RunCertificatePlan.certificate(tbs, token.signP256(issuer.tokenObjectId, tbs)).also {
@@ -1052,12 +1072,32 @@ class Pkcs11KeyBroker(
             val signature = try {
                 when (key.definition.keyClass) {
                     KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256 -> {
-                        if (projection && TrustProjectionJws.isProjectionInput(input)) {
+                        if (projection) {
                             val state = requireNotNull(temporal)
-                            state.replayTrustProjection(input)?.let {
-                                return@synchronized OpaqueSignature(it.keyVersionId, it.signature, it.spki)
+                            if (TrustProjectionJws.isProjectionInput(input)) {
+                                state.replayTrustProjection(input)?.let {
+                                    return@synchronized OpaqueSignature(it.keyVersionId, it.signature, it.spki)
+                                }
+                                state.signTrustProjection(input, key.versionId, key.publicSpki) {
+                                    token.signP256(key.tokenObjectId, input)
+                                }
+                            } else if (ReferenceProof.isReferenceInput(input)) {
+                                requireOrdinaryKeyUse(key)
+                                try {
+                                    ReferenceProof.requireSigningInput(
+                                        input, key.versionId, state.binding().horizon, "PROJECTION_TRUST",
+                                    )
+                                } catch (failure: Exception) {
+                                    refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure)
+                                }
+                                token.signP256(key.tokenObjectId, input)
+                            } else if (input.contentEquals("BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(Charsets.US_ASCII))) {
+                                requireOrdinaryKeyUse(key)
+                                token.signP256(key.tokenObjectId, input)
+                            } else {
+                                requireOrdinaryKeyUse(key)
+                                refused(KeyBrokerRefusalReason.WRONG_OPERATION)
                             }
-                            state.signTrustProjection(input, key.versionId) { token.signP256(key.tokenObjectId, input) }
                         } else {
                             requireOrdinaryKeyUse(key)
                             if (temporal != null && domain == "trusted-time") {
@@ -1675,7 +1715,8 @@ class Pkcs11KeyBroker(
 
     private fun hasFinalRetention(key: TokenKey): Boolean =
         temporal != null && key.definition.keyId == finalSignerForDomain(domain) &&
-            (domain != "trust" || key.tokenObjectId == nextTrustObjectId && temporal.phase() == TemporalPhase.SEALED)
+            (domain != "trust" || key.tokenObjectId == nextTrustObjectId &&
+                temporal.phase() in setOf(TemporalPhase.SEALED, TemporalPhase.FINAL_PENDING))
 
     /** Caller holds the key monitor. The durable decision authorizes interrupted erasure recovery. */
     private fun destroyExpiredFinalSigner(key: TokenKey): Boolean {

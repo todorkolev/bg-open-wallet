@@ -105,6 +105,7 @@ class ProximityRadioController(
         engagement: WalletOwnedMdocEngagement,
         hasBlePermissions: Boolean,
         trustedReaderRoots: List<X509Certificate>,
+        readerAccessPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null,
         engagementMode: EngagementMode = EngagementMode.QR,
         requestGate: ((ParsedMdocDeviceRequest) -> Unit)? = null,
         onRequestRefused: ((MdocRefusalReason) -> Unit)? = null,
@@ -162,6 +163,7 @@ class ProximityRadioController(
                             sessionEstablishmentCbor = payload,
                             device = device,
                             trustedReaderRoots = trustedReaderRoots,
+                            readerAccessPolicy = readerAccessPolicy,
                             sendOverTransport = { bytes ->
                                 val transport = synchronized(lock) { bleTransport }
                                 transport != null && transport.sendMessage(device, bytes)
@@ -233,6 +235,7 @@ class ProximityRadioController(
         sessionEstablishmentCbor: ByteArray,
         device: BluetoothDevice? = null,
         trustedReaderRoots: List<X509Certificate>,
+        readerAccessPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null,
         sendOverTransport: ((ByteArray) -> Boolean)? = null,
         requestGate: ((ParsedMdocDeviceRequest) -> Unit)? = null,
         onAwaitingConsent: ((ParsedMdocDeviceRequest) -> Unit)? = null,
@@ -273,6 +276,7 @@ class ProximityRadioController(
                     deviceRequestCbor = decryptedRequest,
                     sessionTranscript = session.session.sessionTranscript,
                     trustedReaderRoots = trustedReaderRoots,
+                    readerAccessPolicy = readerAccessPolicy,
                 )
             } finally {
                 decryptedRequest.fill(0)

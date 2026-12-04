@@ -105,10 +105,16 @@ struct PIDReplenishmentGrant: Sendable, Equatable, Codable {
     let ordinaryAlias: String?
 }
 
+public struct TerminalNonEnrolledReceipt: Sendable, Equatable, Codable {
+    public let bindingSHA256: String
+    public let outcome: String
+    public let expiresAt: Int64
+}
+
 private struct PIDOAuthJournal: Sendable, Codable {
     var pending: [String: PIDOAuthKeys] = [:]
     var grants: [String: PIDReplenishmentGrant] = [:]
-    var nonEnrolled: Set<String>?
+    var nonEnrolledReceipts: [TerminalNonEnrolledReceipt]?
     var poaFlows: [String: [String: String]]?
     var pendingRetiredKeys: Set<String>?
 }
@@ -480,8 +486,16 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         }
     }
 
-    func retirePoaFamily(issuanceID: String, nonEnrolled: Bool = false) throws {
+    func retirePoaFamily(
+        issuanceID: String,
+        nonEnrolled: Bool = false,
+        terminalRequestBinding: Data? = nil,
+        plannedTeardown: Date? = nil
+    ) throws {
+        let now = clock()
+        let nowSec = Int64(now.timeIntervalSince1970)
         try updateJournal { journal in
+            journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.expiresAt > nowSec }
             if let grant = journal.grants[issuanceID], grant.runID == run {
                 let pending = journal.poaFlows?[issuanceID]?["aliases"]?.split(separator: ",") ?? []
                 journal.pendingRetiredKeys = (journal.pendingRetiredKeys ?? []).union(pending.map(String.init) + [grant.keyAlias])
@@ -489,10 +503,37 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                 journal.grants.removeValue(forKey: issuanceID)
             }
             if nonEnrolled {
-                journal.nonEnrolled = (journal.nonEnrolled ?? []).union([issuanceID])
+                let rawBinding = terminalRequestBinding ?? Data("\(run):\(issuanceID)".utf8)
+                let digest = try WalletEncoding.sha256Hex(rawBinding)
+                let maxExpiry = now.addingTimeInterval(86_400)
+                let bounded = plannedTeardown.map { min($0, maxExpiry) } ?? maxExpiry
+                let boundedSec = Int64(bounded.timeIntervalSince1970)
+                if boundedSec > nowSec {
+                    var receipts = (journal.nonEnrolledReceipts ?? []).filter { $0.bindingSHA256 != digest }
+                    receipts.append(TerminalNonEnrolledReceipt(
+                        bindingSHA256: digest,
+                        outcome: "NON_ENROLLED",
+                        expiresAt: boundedSec
+                    ))
+                    journal.nonEnrolledReceipts = receipts
+                }
             }
         }
         try finishRetirementDeletions()
+    }
+
+    func terminalNonEnrolledReceipts() throws -> [TerminalNonEnrolledReceipt] {
+        let nowSec = Int64(clock().timeIntervalSince1970)
+        var active: [TerminalNonEnrolledReceipt] = []
+        let stored = try journal()
+        let current = stored.nonEnrolledReceipts ?? []
+        active = current.filter { $0.expiresAt > nowSec }
+        if active.count != current.count {
+            try updateJournal { journal in
+                journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.expiresAt > nowSec }
+            }
+        }
+        return active
     }
 
     private func finishRetirementDeletions() throws {

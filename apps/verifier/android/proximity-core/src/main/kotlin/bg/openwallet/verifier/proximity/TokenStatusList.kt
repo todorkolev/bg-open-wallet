@@ -97,12 +97,13 @@ class HttpsStatusListFetcher(
     }
 }
 
-/** An authenticated status list together with the instant until which it may be served from cache. */
+/** An authenticated status list together with its refresh deadline and offline admissibility bound. */
 class VerifiedStatusList internal constructor(
     val uri: String,
     val issuedAt: Instant,
     val expiresAt: Instant,
     val cacheUntil: Instant,
+    val admissibleUntil: Instant,
     internal val evidence: TokenStatusListEvidence,
 )
 
@@ -140,23 +141,31 @@ class TokenStatusListVerifier(
         val parts = text.split('.')
         require(parts.size == 3 && parts.all { it.isNotEmpty() && BASE64URL.matches(it) }) { "token is not a compact JWS" }
         val url = Base64.getUrlDecoder()
-        val header = CanonicalJson.parse(url.decode(parts[0]), "status list header").obj("header")
+        val urlEncoder = Base64.getUrlEncoder().withoutPadding()
+        val headerBytes = url.decode(parts[0]).also { require(urlEncoder.encodeToString(it) == parts[0]) { "non-canonical header base64url" } }
+        val payloadBytes = url.decode(parts[1]).also { require(urlEncoder.encodeToString(it) == parts[1]) { "non-canonical payload base64url" } }
+        val signature = url.decode(parts[2]).also { require(urlEncoder.encodeToString(it) == parts[2]) { "non-canonical signature base64url" } }
+        val header = CanonicalJson.parseCanonical(headerBytes, "status list header").obj("header")
         require(header.string("alg") == "ES256") { "status list must be ES256" }
         require(header.string("typ") == STATUS_LIST_JWT_TYP) { "unexpected status list typ" }
         require(header.values["crit"] == null) { "critical header parameters are not supported" }
+        require(header.values["jwk"] == null && header.values["jku"] == null && header.values["x5u"] == null) {
+            "embedded or remote JWS key parameters are prohibited"
+        }
         val x5c = (header.values["x5c"] as? JsonArray)?.values ?: throw IllegalArgumentException("status list missing x5c")
-        require(x5c.size in 1..4) { "x5c length out of bounds" }
+        require(x5c.size == 1) { "x5c must contain exactly one direct-leaf certificate" }
         val chain = x5c.map { entry ->
-            val der = Base64.getDecoder().decode((entry as? JsonString)?.value ?: throw IllegalArgumentException("x5c entry"))
+            val raw = (entry as? JsonString)?.value ?: throw IllegalArgumentException("x5c entry")
+            val der = Base64.getDecoder().decode(raw)
+            require(Base64.getEncoder().encodeToString(der) == raw) { "non-canonical x5c base64" }
             X509Certificates.parse(der).also { require(it.encoded.contentEquals(der)) { "non-canonical x5c certificate" } }
         }
         val signer = Iso18013DeviceResponseVerifier.validateSignerChain(chain, roots, now).first
         val signingInput = (parts[0] + "." + parts[1]).toByteArray(Charsets.US_ASCII)
-        val signature = url.decode(parts[2])
         require(signature.size == 64) { "ES256 signature must be 64 bytes" }
         require(EcdsaP1363.verify(signer.publicKey, signingInput, signature)) { "status list signature is invalid" }
 
-        val payload = CanonicalJson.parseResponse(url.decode(parts[1]), "status list payload").obj("payload")
+        val payload = CanonicalJson.parseResponse(payloadBytes, "status list payload").obj("payload")
         require(payload.string("sub") == expectedUri) { "status list subject does not match the MSO reference" }
         val iat = Instant.ofEpochSecond(payload.long("iat"))
         val exp = Instant.ofEpochSecond(payload.long("exp"))
@@ -185,17 +194,18 @@ class TokenStatusListVerifier(
         }
         val lst = statusList.string("lst")
         require(BASE64URL.matches(lst)) { "status list lst must be base64url" }
+        val admissibleUntil = minOf(exp, iat.plus(maxCacheLifetime))
+        require(now.isBefore(admissibleUntil)) { "status list freshness window has elapsed" }
         val evidence = TokenStatusListEvidence(
             uri = expectedUri,
             bits = bits.toInt(),
             compressedList = url.decode(lst),
             issuedAt = iat.minus(maxClockSkew),
-            expiresAt = exp,
+            expiresAt = admissibleUntil,
             exactInflatedBytes = if (poa == null) null else 2_048,
         )
-        val cacheUntil = listOfNotNull(exp, ttl?.let(iat::plus), now.plus(maxCacheLifetime)).min()
-        require(now.isBefore(cacheUntil)) { "status list freshness window has elapsed" }
-        return VerifiedStatusList(expectedUri, iat, exp, cacheUntil, evidence)
+        val cacheUntil = listOfNotNull(admissibleUntil, ttl?.let(iat::plus)).min()
+        return VerifiedStatusList(expectedUri, iat, exp, cacheUntil, admissibleUntil, evidence)
     }
 
     private fun JsonValue?.obj(label: String): JsonObject =

@@ -38,11 +38,12 @@ class ProximityReaderAuthRegressionTest {
     private fun refusedOutcome(
         roots: List<java.security.cert.X509Certificate>,
         requestGate: ((bg.openwallet.androidwallet.ParsedMdocDeviceRequest) -> Unit)? = null,
+        policy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = pki.accessPolicy(allowedAttributes = setOf("age_over_18", "resident_marker")),
         buildRequest: (TestReaderSession) -> ByteArray,
     ): Outcome {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots)
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = roots, readerAccessPolicy = policy)
         val reader = TestReaderSession(engagement)
         val sent = mutableListOf<ByteArray>()
         var consentShown = false
@@ -53,6 +54,7 @@ class ProximityReaderAuthRegressionTest {
                 sendOverTransport = { sent += it.copyOf(); true },
                 requestGate = requestGate,
                 onAwaitingConsent = { consentShown = true },
+                readerAccessPolicy = policy,
             )
         }
         assertFalse("Consent must never be shown for a refused request", consentShown)
@@ -60,7 +62,11 @@ class ProximityReaderAuthRegressionTest {
         assertEquals(refused.reason, controller.state.value.refusalReason)
         assertFalse(controller.state.value.requestReceived)
         assertTrue("The engagement is spent after a refusal", engagement.isConsumed || runCatching {
-            controller.receiveIncomingSessionEstablishment(reader.establishment(reader.signedRequest(pki)), trustedReaderRoots = roots)
+            controller.receiveIncomingSessionEstablishment(
+                reader.establishment(reader.signedRequest(pki)),
+                trustedReaderRoots = roots,
+                readerAccessPolicy = policy,
+            )
         }.isFailure)
         return Outcome(controller, sent, refused.reason)
     }
@@ -150,13 +156,15 @@ class ProximityReaderAuthRegressionTest {
     fun approveWithEmptyPoolSendsStatus20AndSurfacesError() {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val policy = pki.accessPolicy()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
         val reader = TestReaderSession(engagement)
         val sent = mutableListOf<ByteArray>()
         controller.receiveIncomingSessionEstablishment(
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         val pool = PidBatchPool(lowWaterMark = 1)
         // Mirrors WalletSession.withSingleUsePidForPresentation: the pool is checked before consuming.
@@ -179,13 +187,15 @@ class ProximityReaderAuthRegressionTest {
     fun screenLockRefusalAfterConsentPromptSendsTerminationWithoutCredentialUse() {
         val controller = ProximityRadioController(Application())
         val engagement = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        val policy = pki.accessPolicy()
+        controller.startPresentation(engagement, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
         val reader = TestReaderSession(engagement)
         val sent = mutableListOf<ByteArray>()
         controller.receiveIncomingSessionEstablishment(
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         assertTrue(controller.refusePendingPresentation(MdocRefusalReason.SCREEN_LOCK_REQUIRED))
         assertEquals(MdocRefusalReason.SCREEN_LOCK_REQUIRED, controller.state.value.refusalReason)
@@ -199,7 +209,7 @@ class ProximityReaderAuthRegressionTest {
     fun responseUsesMsoDocTypeAndReleasesOnlyRequestedConsentedItems() {
         val engagement = WalletOwnedMdocEngagement.start()
         val reader = TestReaderSession(engagement)
-        val request = MdocDeviceRequestVerifier.parse(reader.signedRequest(pki), reader.transcript, listOf(pki.root))
+        val request = MdocDeviceRequestVerifier.parse(reader.signedRequest(pki), reader.transcript, listOf(pki.root), readerAccessPolicy = pki.accessPolicy())
         val holderKey = testP256()
         val sign: (ByteArray) -> ByteArray = { message ->
             Signature.getInstance("SHA256withECDSA").run {
@@ -262,6 +272,7 @@ class ProximityReaderAuthRegressionTest {
             engagement,
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
+            readerAccessPolicy = pki.accessPolicy(),
         ) { transcript, request ->
             transcriptSeen = transcript.copyOf()
             assertTrue("ReaderAuth over the reader's transcript verifies only with the raw key bytes", request.readerAuthVerified)
@@ -368,5 +379,199 @@ class ProximityReaderAuthRegressionTest {
         val expired = TestReaderPki(notBefore = Instant.now().minusSeconds(7_200), notAfter = Instant.now().minusSeconds(60))
         assertTrue(ReaderTrustAnchors.admit(b64.encodeToString(expired.root.encoded)).isEmpty())
         assertTrue(ReaderTrustAnchors.admit("").isEmpty())
+    }
+
+    @Test
+    fun round22Finding1And8_readerAuthRequiresCrlSignedRpProjectionAndRejectsTrailingRoot() {
+        val now = Instant.now()
+        val engagement = WalletOwnedMdocEngagement.start()
+        val reader = TestReaderSession(engagement)
+        val validSigned = reader.signedRequest(pki)
+        val validPolicy = pki.accessPolicy(now = now)
+
+        // Control: valid CRL + valid signed RP projection + leaf-only x5chain succeeds.
+        assertTrue(
+            MdocDeviceRequestVerifier.parse(
+                validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = validPolicy,
+            ).readerAuthVerified,
+        )
+
+        // Finding #1a: missing access policy fails closed (READER_TRUST_UNCONFIGURED).
+        assertEquals(
+            MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = null)
+            }.reason,
+        )
+
+        // Finding #1b: revoked access certificate in CRL MUST be refused.
+        val revokedPolicy = pki.accessPolicy(now = now, crl = pki.revokedCrl(now))
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = revokedPolicy)
+            }.reason,
+        )
+
+        // Finding #1c: stale/expired signed RP projection or mismatched service/purpose or over-requested attributes MUST be refused.
+        val stalePolicy = TestX509.readerAccessPolicy(
+            leaf = pki.leaf,
+            crlDer = pki.crlDer,
+            now = now,
+            validFrom = now.minusSeconds(7_200),
+            validUntil = now.minusSeconds(60),
+        )
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = stalePolicy)
+            }.reason,
+        )
+        val wrongPurposePolicy = validPolicy.copy(expectedIntendedUse = "other_purpose")
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = wrongPurposePolicy)
+            }.reason,
+        )
+        val narrowPolicy = pki.accessPolicy(now = now, allowedAttributes = setOf("family_name"))
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(validSigned, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = narrowPolicy)
+            }.reason,
+        )
+
+        // Finding #8: trailing trust anchor root included in wire x5chain MUST be rejected.
+        val withRootInX5Chain = bg.openwallet.androidwallet.MdocReaderRequestBuilder.signedDeviceRequest(
+            reader.transcript,
+            reader.ageItems(),
+            listOf(pki.leaf.encoded, pki.root.encoded),
+            pki::signDer,
+        )
+        assertEquals(
+            MdocRefusalReason.READER_AUTH_INVALID,
+            assertThrows(MdocRequestRefused::class.java) {
+                MdocDeviceRequestVerifier.parse(withRootInX5Chain, reader.transcript, listOf(pki.root), now = now, readerAccessPolicy = validPolicy)
+            }.reason,
+        )
+    }
+
+    @Test
+    fun round22Finding7_issuerSignedVerifierRejectsUnknownCoseCritAndDuplicateX5Chain() {
+        val now = Instant.now()
+        val issuer = MdocTestPki.create(now, name = "Wallet COSE IACA")
+        val device = TestX509.p256()
+        val docType = "eu.europa.ec.av.1"
+
+        fun makeIssuerSigned(
+            protectedEntries: List<Pair<ByteArray, ByteArray>>,
+            unprotectedEntries: List<Pair<ByteArray, ByteArray>>,
+        ): ByteArray {
+            val item = MdocTestIssuer.tag24(
+                CborEncoding.bytes(
+                    CborEncoding.map(
+                        CborEncoding.text("digestID") to CborEncoding.integer(0),
+                        CborEncoding.text("random") to CborEncoding.bytes(ByteArray(32) { 5 }),
+                        CborEncoding.text("elementIdentifier") to CborEncoding.text("age_over_18"),
+                        CborEncoding.text("elementValue") to MdocTestIssuer.TRUE,
+                    ),
+                ),
+            )
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(item)
+            val tdate = { inst: Instant -> byteArrayOf(0xC0.toByte()) + CborEncoding.text(inst.toString()) }
+            val mso = CborEncoding.map(
+                CborEncoding.text("version") to CborEncoding.text("1.0"),
+                CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+                CborEncoding.text("valueDigests") to CborEncoding.map(
+                    CborEncoding.text(docType) to CborEncoding.map(CborEncoding.integer(0) to CborEncoding.bytes(digest)),
+                ),
+                CborEncoding.text("deviceKeyInfo") to CborEncoding.map(
+                    CborEncoding.text("deviceKey") to MdocTestIssuer.coseKey(device.public as ECPublicKey),
+                ),
+                CborEncoding.text("docType") to CborEncoding.text(docType),
+                CborEncoding.text("validityInfo") to CborEncoding.map(
+                    CborEncoding.text("signed") to tdate(now.minusSeconds(60)),
+                    CborEncoding.text("validFrom") to tdate(now.minusSeconds(60)),
+                    CborEncoding.text("validUntil") to tdate(now.plusSeconds(3_600)),
+                ),
+            )
+            val payload = MdocTestIssuer.tag24(CborEncoding.bytes(mso))
+            val protectedHeader = CborEncoding.map(*protectedEntries.toTypedArray())
+            val sigStructure = CborEncoding.array(
+                CborEncoding.text("Signature1"),
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.bytes(ByteArray(0)),
+                CborEncoding.bytes(payload),
+            )
+            val sig = TestX509.derToP1363(
+                Signature.getInstance("SHA256withECDSA").run {
+                    initSign(issuer.dsKey.private)
+                    update(sigStructure)
+                    sign()
+                },
+            )
+            val issuerAuth = CborEncoding.array(
+                CborEncoding.bytes(protectedHeader),
+                CborEncoding.map(*unprotectedEntries.toTypedArray()),
+                CborEncoding.bytes(payload),
+                CborEncoding.bytes(sig),
+            )
+            return CborEncoding.map(
+                CborEncoding.text("nameSpaces") to CborEncoding.map(CborEncoding.text(docType) to CborEncoding.array(item)),
+                CborEncoding.text("issuerAuth") to issuerAuth,
+            )
+        }
+
+        // Control: protected x5chain succeeds.
+        val ok = makeIssuerSigned(
+            protectedEntries = listOf(
+                CborEncoding.integer(1) to CborEncoding.integer(-7),
+                CborEncoding.integer(33) to CborEncoding.bytes(issuer.ds.encoded),
+            ),
+            unprotectedEntries = emptyList(),
+        )
+        assertEquals(
+            docType,
+            bg.openwallet.androidwallet.MdocIssuerSignedVerifier.verify(
+                ok, listOf(issuer.iaca), device.public, setOf(docType), now,
+            ).docType,
+        )
+
+        // Unknown crit parameter in protected header MUST fail.
+        val badCrit = makeIssuerSigned(
+            protectedEntries = listOf(
+                CborEncoding.integer(1) to CborEncoding.integer(-7),
+                CborEncoding.integer(2) to CborEncoding.array(CborEncoding.integer(77)),
+                CborEncoding.integer(77) to CborEncoding.text("unknown"),
+                CborEncoding.integer(33) to CborEncoding.bytes(issuer.ds.encoded),
+            ),
+            unprotectedEntries = emptyList(),
+        )
+        assertTrue(
+            runCatching {
+                bg.openwallet.androidwallet.MdocIssuerSignedVerifier.verify(
+                    badCrit, listOf(issuer.iaca), device.public, setOf(docType), now,
+                )
+            }.isFailure,
+        )
+
+        // Duplicate label 33 across protected and unprotected buckets MUST fail per RFC 9052.
+        val dupX5Chain = makeIssuerSigned(
+            protectedEntries = listOf(
+                CborEncoding.integer(1) to CborEncoding.integer(-7),
+                CborEncoding.integer(33) to CborEncoding.bytes(issuer.ds.encoded),
+            ),
+            unprotectedEntries = listOf(
+                CborEncoding.integer(33) to CborEncoding.bytes(issuer.ds.encoded),
+            ),
+        )
+        assertTrue(
+            runCatching {
+                bg.openwallet.androidwallet.MdocIssuerSignedVerifier.verify(
+                    dupX5Chain, listOf(issuer.iaca), device.public, setOf(docType), now,
+                )
+            }.isFailure,
+        )
     }
 }

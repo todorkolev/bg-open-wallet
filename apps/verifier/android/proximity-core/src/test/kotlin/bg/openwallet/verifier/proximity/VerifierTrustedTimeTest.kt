@@ -32,25 +32,26 @@ class VerifierTrustedTimeTest {
             }
             return "$input.${b64.encodeToString(signature)}"
         }
-        val anchor = jws("anchor", """{"expires_at":"${utc.plusSeconds(900)}","issued_at":"$utc","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$run","sequence":0}""")
+        val anchor = jws("anchor", """{"expires_at":"${utc.plusSeconds(86_400)}","issued_at":"$utc","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$run","sequence":0}""")
         val anchorDigest = hex(anchor.toByteArray(Charsets.US_ASCII))
         var tick = 4_000L
         val time = VerifierTrustedTime(run, key, anchorDigest) { tick }
         assertNull(time.now())
-        fun response(request: ByteArray) : String {
+        fun proofFor(request: ByteArray): String {
             val challenge = Regex(""""client_challenge":"([^"]+)"""").find(request.toString(Charsets.UTF_8))!!.groupValues[1]
-            val proof = jws("refresh-proof", """{"anchor_digest":"$anchorDigest","anchor_sequence":0,"client_challenge":"$challenge","expires_at":"${utc.plusSeconds(60)}","profile_id":"onboarding-synthetic-v1","run_id":"$run","server_time":"$utc"}""")
-            return "$proof\n$anchor"
+            return jws("refresh-proof", """{"anchor_digest":"$anchorDigest","anchor_sequence":0,"client_challenge":"$challenge","expires_at":"${utc.plusSeconds(60)}","profile_id":"onboarding-synthetic-v1","run_id":"$run","server_time":"$utc"}""")
         }
-        val response = response(time.begin())
+        // Head must be captured before generating challenge; bundled chain in accept() is rejected.
+        assertThrows(IllegalStateException::class.java) { time.begin() }
+        val proof = proofFor(time.begin(listOf(anchor)))
         tick += 750
-        time.accept(response)
+        time.accept(proof)
         tick += 1_250
         assertEquals(utc.plusMillis(1_250), time.now())
-        assertThrows(IllegalStateException::class.java) { time.accept(response) }
+        assertThrows(IllegalStateException::class.java) { time.accept(proof) }
         tick = 10
         assertNull(time.now())
-        val stale = response(time.begin())
+        val stale = proofFor(time.begin(listOf(anchor)))
         tick += 30_001
         assertThrows(IllegalArgumentException::class.java) { time.accept(stale) }
         assertNull(time.now())

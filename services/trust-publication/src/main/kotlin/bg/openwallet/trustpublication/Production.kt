@@ -92,12 +92,13 @@ object ProductionTrustRuntime {
         val expected = ProjectionNamespace(contract.artifactId, context.profileId, context.runId)
         val file = Path.of(path)
         require(file.isAbsolute)
-        val archive = readArchive(file, expected) ?: invalidArchive()
+        val archive = readArchive(file, expected, allowContainedSymlink = true) ?: invalidArchive()
         if (archive.objects.isEmpty()) invalidArchive()
         val state = if (archive.finalized) archive else {
             if (!allowPreparedFinal) invalidArchive()
-            val prepared = readChainSidecar(file.resolveSibling("${file.fileName}.prepared-final"), expected, "compact")
-                ?: invalidArchive()
+            val prepared = readChainSidecar(
+                file.resolveSibling("${file.fileName}.prepared-final"), expected, "compact", allowContainedSymlink = true,
+            ) ?: invalidArchive()
             PersistedChain(archive.objects + decodeArchiveObject(prepared.toByteArray(Charsets.US_ASCII)), finalized = true)
         }
         val snapshot = object : ChainPersistence {
@@ -117,8 +118,9 @@ object ProductionTrustRuntime {
     }
 
     private fun readExact(path: Path, limit: Int): ByteArray {
-        require(path.isAbsolute && Files.isRegularFile(path) && !Files.isSymbolicLink(path))
-        return Files.newInputStream(path, StandardOpenOption.READ).use { stream ->
+        val resolved = resolveContainedRegularFile(path, allowContainedSymlink = true)
+            ?: throw IllegalArgumentException("file absent: $path")
+        return Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
             stream.readNBytes(limit + 1).also { require(it.size in 1..limit) }
         }
     }
@@ -272,11 +274,36 @@ class FileChainPersistence(private val path: Path) : ChainPersistence {
     }
 }
 
-private fun readChainSidecar(sidecar: Path, namespace: ProjectionNamespace, field: String): String? {
-    if (!Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) return null
-    require(Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS))
+/**
+ * Resolves a regular file path safely. When [allowContainedSymlink] is true (for read-only
+ * mounted volumes such as Kubernetes Secret `..data` projections), symlinks are allowed only when
+ * their real/canonical target is a regular file contained strictly inside [path]'s canonical parent
+ * directory. Path traversal outside the parent directory, dangling links and non-regular files fail.
+ */
+internal fun resolveContainedRegularFile(path: Path, allowContainedSymlink: Boolean): Path? {
+    require(path.isAbsolute)
+    if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+    if (!allowContainedSymlink) {
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        return path
+    }
+    val parent = requireNotNull(path.parent)
+    val canonicalParent = parent.toRealPath()
+    val canonicalTarget = path.toRealPath()
+    require(canonicalTarget.startsWith(canonicalParent) && canonicalTarget != canonicalParent)
+    require(Files.isRegularFile(canonicalTarget, LinkOption.NOFOLLOW_LINKS))
+    return canonicalTarget
+}
+
+private fun readChainSidecar(
+    sidecar: Path,
+    namespace: ProjectionNamespace,
+    field: String,
+    allowContainedSymlink: Boolean = false,
+): String? {
+    val resolved = resolveContainedRegularFile(sidecar, allowContainedSymlink) ?: return null
     val limit = MAX_BASE64_ARCHIVE_OBJECT_BYTES + 1024
-    val raw = Files.newInputStream(sidecar, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
+    val raw = Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
     if (raw.size > limit || !raw.contentEquals(Jcs.encodeRaw(raw))) invalidArchive()
     val obj = parseExactObject(raw, setOf("namespace", field))
     if (obj["namespace"] != archiveNamespace(namespace)) invalidArchive()
@@ -295,16 +322,24 @@ private fun archivePrefix(namespace: ProjectionNamespace, finalized: Boolean) =
     """{"finalized":$finalized,"namespace":""".toByteArray(Charsets.US_ASCII) +
         Jcs.encode(archiveNamespace(namespace)) + ""","objects":[""".toByteArray(Charsets.US_ASCII)
 
-private fun readArchive(path: Path, namespace: ProjectionNamespace): PersistedChain? {
+private fun readArchive(
+    path: Path,
+    namespace: ProjectionNamespace,
+    allowContainedSymlink: Boolean = false,
+): PersistedChain? {
     val objects = ArrayList<ExactBytes>()
-    val finalized = scanArchive(path, namespace, objects::add) ?: return null
+    val finalized = scanArchive(path, namespace, allowContainedSymlink, objects::add) ?: return null
     return PersistedChain(objects, finalized)
 }
 
-private fun scanArchive(path: Path, namespace: ProjectionNamespace, accept: (ExactBytes) -> Unit): Boolean? {
-    if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
-    require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-    return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).buffered(64 * 1024).use { stream ->
+private fun scanArchive(
+    path: Path,
+    namespace: ProjectionNamespace,
+    allowContainedSymlink: Boolean = false,
+    accept: (ExactBytes) -> Unit,
+): Boolean? {
+    val resolved = resolveContainedRegularFile(path, allowContainedSymlink) ?: return null
+    return Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).buffered(64 * 1024).use { stream ->
         val finalPrefix = archivePrefix(namespace, true)
         val ordinaryPrefix = archivePrefix(namespace, false)
         val prefix = stream.readNBytes(finalPrefix.size)

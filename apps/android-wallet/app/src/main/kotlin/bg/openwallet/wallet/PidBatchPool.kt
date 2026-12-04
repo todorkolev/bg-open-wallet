@@ -311,8 +311,16 @@ class PidBatchPool(
         pendingKeyDeletions = emptySet()
     }
 
+    @Volatile
+    private var poaRetirementRecoveryBlocked: Boolean = false
+
+    internal fun markPoaRetirementRecoveryBlocked(blocked: Boolean) = synchronized(lock) {
+        poaRetirementRecoveryBlocked = blocked
+    }
+
     internal fun finishPoaRetirement(epochId: String) = synchronized(lock) {
         check(poaEpochId == epochId)
+        poaRetirementRecoveryBlocked = false
         val draining = poaDrainingAliases
         if (draining != null) {
             val deletions = pendingKeyDeletions + draining
@@ -324,8 +332,11 @@ class PidBatchPool(
         retryPendingKeyDeletions()
     }
 
-    private fun canPresent(item: SingleUsePidInstance) =
-        poaDrainingAliases == null || !item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE)
+    private fun canPresent(item: SingleUsePidInstance): Boolean {
+        if (!item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE)) return true
+        if (poaRetirementRecoveryBlocked) return false
+        return poaDrainingAliases?.contains(item.keyAlias) != true
+    }
 
     private fun isAdmitted(item: SingleUsePidInstance) =
         !requiresPairActivation || item.hasDocType(bg.openwallet.androidwallet.MdocIssuerSignedVerifier.AGE_DOC_TYPE) ||
@@ -431,15 +442,27 @@ class PidBatchPool(
             require(verifiedPair == null && !supersedePid && instances.all { it.hasDocType(ageType) })
             if (epochId != null && poaEpochId == epochId) return@synchronized instances.size
             require(poaDrainingAliases == null && (!retirePoaBatch || epochId != null))
-            require(retirePoaBatch || available.none { it.hasDocType(ageType) })
         }
         val predecessorPairs = if (supersedePid) activatedPairs else emptyList()
+        val supersedeExistingPoa = supersedePid || (agePack && !retirePoaBatch)
+        val supersededPoa = if (supersedeExistingPoa) available.filter { it.hasDocType(ageType) } else emptyList()
         val draining = if (retirePoaBatch) available.filter { it.hasDocType(ageType) } else emptyList()
-        val nextDraining = if (retirePoaBatch) draining.map(SingleUsePidInstance::keyAlias).toSet() else poaDrainingAliases
-        val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } } + draining
+        val nextDraining = when {
+            retirePoaBatch -> draining.map(SingleUsePidInstance::keyAlias).toSet()
+            supersedePid -> null
+            else -> poaDrainingAliases
+        }
+        val nextPoaEpoch = when {
+            agePack -> epochId
+            supersedePid -> null
+            else -> poaEpochId
+        }
+        val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } } + draining + supersededPoa
         val remaining = available.filterNot(retired::contains)
         val retiredIds = retired.map(SingleUsePidInstance::instanceId)
-        val retiredAliases = predecessorPairs.flatMap { listOf(it.mdocAlias, it.sdJwtAlias) }
+        val retiredAliases = predecessorPairs.flatMap { listOf(it.mdocAlias, it.sdJwtAlias) } +
+            supersededPoa.map(SingleUsePidInstance::keyAlias) +
+            if (supersedePid) poaDrainingAliases.orEmpty() else emptySet()
         val nextPairs = if (supersedePid) listOf(checkNotNull(verifiedPair))
             else if (verifiedPair == null) activatedPairs else activatedPairs + verifiedPair
         val seenIds = HashSet<String>(instances.size)
@@ -480,7 +503,7 @@ class PidBatchPool(
                 batchReceiptDigest = nextReceiptDigest,
                 pairs = nextPairs,
                 keyDeletions = pendingKeyDeletions + retiredAliases,
-                ageEpoch = epochId ?: poaEpochId, drainingAliases = nextDraining,
+                ageEpoch = nextPoaEpoch, drainingAliases = nextDraining,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -495,8 +518,9 @@ class PidBatchPool(
         consumedInstanceIds.addAll(retiredIds)
         consumedKeyAliases.addAll(retiredAliases)
         consumedKeyAliases.addAll(draining.map(SingleUsePidInstance::keyAlias))
-        poaEpochId = epochId ?: poaEpochId
+        poaEpochId = nextPoaEpoch
         poaDrainingAliases = nextDraining
+        if (supersedePid || (agePack && !retirePoaBatch)) poaRetirementRecoveryBlocked = false
         for (copy in candidateCopies) {
             available.addLast(copy)
             queuedInstanceIds += copy.instanceId

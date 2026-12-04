@@ -719,11 +719,20 @@ internal class PoaPublicHttp(
         val expectedAth = B64.encodeToString(sha256(ascii(receipt)))
         if (htm != "POST" || htu != expectedHtu || ath != expectedAth ||
             iat == null || iat < now.epochSecond - 60 || iat > now.epochSecond + 5 ||
-            jti.isNullOrBlank() || jti.length > 256
+            jti == null || !isCanonicalBase64UrlOctets(jti, 16)
         ) {
             throw WalletRetirementFailure(401, "INVALID_DPOP")
         }
         return sha256Hex(ascii("$thumbprint:$jti")) to Instant.ofEpochSecond(iat + 65)
+    }
+
+    private fun isCanonicalBase64UrlOctets(value: String, expectedOctets: Int): Boolean {
+        val decoded = try {
+            decodeB64(value)
+        } catch (_: Exception) {
+            return false
+        }
+        return decoded.size == expectedOctets && B64.encodeToString(decoded) == value
     }
 
     private fun parseP256Jwk(jwk: ObjectNode): Pair<ECPublicKey, String> {

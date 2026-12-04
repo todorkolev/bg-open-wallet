@@ -91,9 +91,27 @@ class PairSnapshotPublisher(
             payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
         )
         val head = PairSnapshotHead(sequence, issuedAt, expiresAt, previousDigest, compact)
-        if (!chain.compareAndSwap(expectedPriorDigest, head)) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+        val swapped = try {
+            chain.compareAndSwap(expectedPriorDigest, head)
+        } catch (failure: Throwable) {
+            reconcilePublishedHeadBestEffort()
+            throw failure
+        }
+        if (!swapped) {
+            reconcilePublishedHeadBestEffort()
+            throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+        }
         signer.recordPublishedPidSnapshot(head.compact.bytes().toString(Charsets.US_ASCII))
         return head
+    }
+
+    private fun reconcilePublishedHeadBestEffort() {
+        runCatching {
+            chain.resync()
+            chain.currentOrNull()?.let { current ->
+                signer.recordPublishedPidSnapshot(current.compact.bytes().toString(Charsets.US_ASCII))
+            }
+        }
     }
 
     private fun rows(lists: List<PublishedStatusList>) = JSON.createArrayNode().also { array ->
@@ -132,6 +150,9 @@ class PidSnapshotConsumer(
             snapshotRows(payload["pid_mdoc_lists"]) != mdoc || snapshotRows(payload["pid_sd_jwt_vc_lists"]) != sdJwt
         ) return false
         if (mdoc.isEmpty() || sdJwt.isEmpty() || (mdoc + sdJwt).map(SnapshotListRow::uri).distinct().size != mdoc.size + sdJwt.size) return false
+        if (mdoc.any { !isCanonicalPidLaneUri("pid-mdoc", runId, it.uri) } ||
+            sdJwt.any { !isCanonicalPidLaneUri("pid-sd-jwt", runId, it.uri) }
+        ) return false
         if ((mdoc + sdJwt).any { row ->
                 val bytes = objectStore.get(row.compactJwsSha256)?.bytes() ?: return@any true
                 if (sha256Hex(bytes) != row.compactJwsSha256) return@any true
@@ -149,6 +170,17 @@ class PidSnapshotConsumer(
     }
 
     @Synchronized fun current(): PairSnapshotHead? = accepted?.copy(compact = ExactBytes(accepted!!.compact.bytes()))
+
+    private fun isCanonicalPidLaneUri(lane: String, runId: String, uri: String): Boolean {
+        val prefix = "https://status.bg-open-wallet.test/$lane/v1/$runId/"
+        if (!uri.startsWith(prefix)) return false
+        val id = uri.substring(prefix.length)
+        return id.matches(CANONICAL_LIST_ID) && id != "." && id != ".."
+    }
+
+    private companion object {
+        val CANONICAL_LIST_ID = Regex("[A-Za-z0-9._~-]+")
+    }
 
     private fun snapshotRows(node: tools.jackson.databind.JsonNode?): List<SnapshotListRow>? {
         if (node == null || !node.isArray) return null

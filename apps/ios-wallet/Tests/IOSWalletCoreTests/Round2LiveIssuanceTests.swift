@@ -2776,11 +2776,11 @@ private actor AgePackHTTPFixture: LiveProofOfAgeTransport {
     let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
     _ = try await gateway.completeCredentialAuthorization(callback: callback)
     _ = try await gateway.beginPID(.standard)
-    let before = try #require(await auth.replenishmentGrant(issuanceID: fixtureIssuanceID))
-    let dedicated = try #require(keys.publicKey(alias: before.keyAlias))
+    let afterBootstrap = try #require(await auth.replenishmentGrant(issuanceID: fixtureIssuanceID))
+    let dedicated = try #require(keys.publicKey(alias: afterBootstrap.keyAlias))
 
-    let age = try await gateway.issueAge()
-    #expect(age.kind == .age && age.count == 30)
+    // Automatic bootstrap already ran on PID activation; immediate unscheduled renewal is rejected.
+    await #expect(throws: LiveWalletError.authorizationRequired) { _ = try await gateway.issueAge() }
     #expect(await fixture.dpopKeys == [dedicated, dedicated, dedicated])
     #expect(await fixture.requestSizes == [16_384, 65_536, 16_384, 65_536])
     #expect(await fixture.responseSizes == [16_384, 32_768, 16_384, 1_048_576])
@@ -2894,13 +2894,13 @@ private actor FullMembershipOAuthFixture: WalletHTTPTransport {
     let callback = try await services.authorize(await gateway.beginCredentialAuthorization(.pid))
     _ = try await gateway.completeCredentialAuthorization(callback: callback)
     _ = try await gateway.beginPID(.standard)
-    let before = try #require(await authorization.replenishmentGrant(issuanceID: fixtureIssuanceID))
-    await #expect(throws: LiveWalletError.predicateNotSatisfied) { try await gateway.issueAge() }
+    // Automatic bootstrap received PREDICATE_NOT_SATISFIED and retired the family with a bounded digest receipt.
     let reopened = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: issuer.domains, oauthStorage: journal)
     #expect(try await reopened.replenishmentGrant(issuanceID: fixtureIssuanceID) == nil)
-    #expect(keys.publicKey(alias: before.keyAlias) == nil)
     #expect(!keys.liveAliases.contains(where: { $0.hasPrefix("credential.poa.") }))
     #expect(await fixture.requestSizes == [16_384, 65_536, 16_384])
+    let receipts = try await reopened.terminalNonEnrolledReceipts()
+    #expect(receipts.count == 1 && receipts[0].outcome == "NON_ENROLLED" && receipts[0].bindingSHA256.count == 64)
 }
 
 @Test func ageMdocAdmissionRejectsFalseAndOutOfProfileValidityAndFields() throws {
@@ -2953,7 +2953,7 @@ private actor FullMembershipOAuthFixture: WalletHTTPTransport {
     _ = try await gateway.completeCredentialAuthorization(callback: callback)
     _ = try await gateway.beginPID(.standard)
     let grant = try #require(await authorization.replenishmentGrant(issuanceID: fixtureIssuanceID))
-    await #expect(throws: URLError.self) { try await gateway.issueAge() }
+    // Automatic bootstrap attempted refresh and experienced URLError; the padded request & 30 keys are journaled across relaunch.
     let reopened = LiveWalletCredentialAuthorizer(keys: keys, runID: fixtureRunID, domains: issuer.domains, oauthStorage: journal)
     let fields = try await reopened.poaFlow(grant)
     let body = try #require(await fixture.refreshRequest)
@@ -2982,7 +2982,8 @@ private actor FullMembershipOAuthFixture: WalletHTTPTransport {
     let successor = try batch(2)
     _ = try pool.addBatch(predecessor, verifiedPair: nil, agePack: true, epochID: "one")
     _ = try pool.addBatch(successor, verifiedPair: nil, agePack: true, epochID: "two", retirePoaBatch: true)
-    #expect(try pool.withAgePresentation(at: now, matching: { _ in true }) { _ in true } == nil)
+    // Newly active successor generation is immediately presentable while predecessor drains (Finding 15).
+    #expect(try pool.withAgePresentation(at: now, matching: { _ in true }) { $0.instanceID.hasPrefix("generation-2-") } == true)
     #expect(predecessor.allSatisfy { keys.publicKey(alias: $0.keyAlias) != nil })
     keys.failNextDeletion()
     #expect(throws: WalletIssue.storage) { try pool.finishPoaRetirement(epochID: "two") }

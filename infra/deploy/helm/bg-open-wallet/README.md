@@ -42,6 +42,12 @@ After that, Helm owns the PSA labels. The Namespace and the StorageClass are ann
 
 ## Ingress and workload identity
 
+Public ingress listeners enforce **TLS 1.3** restricted strictly to the two AES-GCM cipher suites
+(`TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256`; ChaCha20-Poly1305 is prohibited). In production,
+`global.ingress.edgeTlsCustody: hsm-edge` enforces the non-exportable HSM-backed edge termination
+contract (`docs/architecture/implementation-technology-stack.md`) and forbids plain exportable
+Kubernetes `tls.secretName` private keys on public listeners.
+
 For every exposed HTTPS backend, provision the Secret shown in its
 `proxy-ssl-secret` annotation. Its `ca.crt` pins the backend issuing CA and its
 `tls.crt` and `tls.key` are the ingress controller's scoped backend client
@@ -51,12 +57,20 @@ listener and workload server Secrets. Use a controller whose annotation
 risk policy admits `proxy-ssl-name` and whose configuration uses the chart's
 privacy-minimised access log format.
 
-For the operator portal, the chart derives `OPERATOR_ORIGIN` from its ingress
-host. Deploy the Keycloak HTTPS pods in `bgow-iam` with
-`app.kubernetes.io/name: keycloak` and a listener on TCP 8443. Allow the portal
-as a caller in the Keycloak ingress policy before strict mode. Resolve the
-`OPERATOR_ISSUER` HTTPS authority to that service from the portal, with issuer
-identity and certificate validation intact.
+The public `rp-registry` Ingress exposes ONLY signed projection read routes (`/rp-registry/`) and
+user-authorized contact lookups (`/v1/lookups/contact`), excluding `/v1/admin/*` registrar mutations
+and `/v1/admission`.
+
+For the operator portal, the chart derives `OPERATOR_ORIGIN` from its isolated synthetic `.test`
+ingress host (`operator.bg-open-wallet.test`), disables public production ingress exposure
+(`ingress.exposed: false` in `values-production.yaml`), passes `--serve-static=true` and
+`--tls=true` container args, enforces `backendProtocol: HTTPS` (never plaintext HTTP), and enables
+cookie-based sticky session affinity (`affinity: cookie`, `affinity-mode: persistent`, `Secure`,
+`HttpOnly`, `SameSite=Strict`) for multi-replica OIDC login continuity. Deploy the Keycloak HTTPS
+pods in `bgow-iam` with `app.kubernetes.io/name: keycloak` and a listener on TCP 8443. Allow the
+portal as a caller in the Keycloak ingress policy before strict mode. Resolve the
+`OPERATOR_ISSUER` HTTPS authority to that service from the portal, with issuer identity and
+certificate validation intact.
 
 ## Runtime environment contract
 
@@ -87,9 +101,19 @@ Wallet Provider, PID Provider, Attestation Provider, Verifier and Operator Porta
 `OPERATOR_TRUSTED_PROXY_CIDRS`, respectively. Selfcare receives the separately configured
 single CIDR. Catalogue, Status Service and RP Registry declare explicit exemptions. Trust
 Publication uses the socket peer when its optional refresh proxy IP is unset.
-The public trust archive starts with `BGOW_TRUST_READ_ONLY=true`. Supply the
-sealed archive files as read-only mounts and the input paths in the environment
-Secret. Only cluster DNS egress is allowed for this workload.
+The public trust archive starts with `BGOW_TRUST_READ_ONLY=true`. The chart mounts each
+sealed archive file from `<fullname>-trust-publication-archive` using per-file `subPath`
+entries so Kubernetes bind-mounts regular files rather than atomic-writer `..data` symlinks,
+and supplies the archive file paths in `env` alongside `BGOW_TRUST_RUN_ID` and
+`BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256` in the environment Secret. Only cluster DNS egress
+is allowed for this workload.
+
+The Attestation Provider receives `BGOW_WP_INTERNAL_BASE_URL` pointing to the internal
+`wallet-provider` Service authority and requires `BGOW_WP_ISSUER_CALLBACK_SECRET` in its
+environment Secret for the 5-exchange PoA nonce handoff. The RP Registry environment Secret
+includes the mandatory distinct MAKER and CHECKER registrar keys and subjects
+(`BGOW_RPREG_MAKER_KEY_ID`, `BGOW_RPREG_MAKER_PUBLIC_KEY_X509`, `BGOW_RPREG_MAKER_SUBJECT`,
+`BGOW_RPREG_CHECKER_KEY_ID`, `BGOW_RPREG_CHECKER_PUBLIC_KEY_X509`, `BGOW_RPREG_CHECKER_SUBJECT`).
 
 The PID Provider environment Secret includes `BGOW_PID_IDENTITY_MODE`.
 The Validation Service environment Secret includes `BGOW_VAL_EHIC_SIGNER_SPKI_FILES`,
@@ -115,7 +139,7 @@ Platform variables are always set:
 | selfcare-portal | **pending** | Deployment + HPA | Requires a production-ready wallet-provider Service as its nginx upstream |
 | rp-registry | ready | **StatefulSet (1)** | remote HTTPS projection signer (`BGOW_RPREG_PROJECTION_SIGN_URI`) |
 | transparency-service | ready | **StatefulSet (1)** | none in the current main (forwards releases to the witness over mTLS); not exposed through the shared ingress (see below) |
-| witness-service | ready | **StatefulSet (1)** | none in the current main; bound to the **independent witness HSM cluster** |
+| witness-service | ready | **StatefulSet (1)** | none in the current main; direct HSM access is reserved for the independent witness `OPS-KEYS` broker (`ops-keys-witness`) |
 | pid-provider | **pending** | Deployment | issuer keys arrive as raw PKCS#8/DER env material, not HSM/OPS-KEYS custody |
 | attestation-provider | **pending** | Deployment | listener binds loopback only; edge TLS comes from inline DER env |
 | status-service | **pending** | Deployment | `ProductionStatusRuntime.load()` refuses to compose a production runtime |

@@ -28,10 +28,13 @@ spec:
   hostnames:
     - {{ $host | quote }}
   rules:
+    {{- $paths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) }}
     - matches:
+        {{- range $routePath := $paths }}
         - path:
             type: PathPrefix
-            value: {{ $svc.ingress.path | default "/" | quote }}
+            value: {{ $routePath | quote }}
+        {{- end }}
       filters:
         - type: ResponseHeaderModifier
           responseHeaderModifier:

@@ -26,9 +26,10 @@ private func pidInstance(_ id: String, issuerSigned: Data = testIssuerSigned(), 
 }
 
 @MainActor
-private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewModel {
+private func makeModel(pool: PidBatchPool, roots: [Data], policy: ProximityReaderAccessPolicy? = nil) throws -> WalletViewModel {
     let gateway = try SyntheticDemoGateway()
-    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool, readerTrustRoots: roots)
+    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
+                           readerTrustRoots: roots, readerAccessPolicy: policy)
 }
 
 @Test func round1H1TerminationIsTheExactStatus20Map() {
@@ -37,50 +38,63 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
 
 @Test func round1H1ReaderAuthIsMandatoryAndVerifiedAgainstConfiguredRoots() throws {
     let pki = try TestReaderPKI()
+    let policy = try pki.accessPolicy()
 
     // Valid signed request: identity comes from the verified leaf.
     let engagement = try WalletOwnedMdocEngagement.start()
     let reader = try TestReaderSession(engagement: engagement)
     let parsed = try MdocDeviceRequestVerifier.parse(
-        reader.signedRequest(pki), sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER])
+        reader.signedRequest(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy)
     #expect(parsed.readerAuthVerified)
     #expect(parsed.readerIdentity == pki.identity)
 
     // Unsigned, unconfigured, foreign root, wrong EKU, expired, replayed transcript, tampered items.
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        TestReaderSession.unsignedRequest(), sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .readerAuthAbsent)
+        TestReaderSession.unsignedRequest(), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .readerAuthAbsent)
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        reader.signedRequest(pki), sessionTranscript: reader.transcript, trustedReaderRoots: []) } == .readerTrustUnconfigured)
+        reader.signedRequest(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [], readerAccessPolicy: policy) } == .readerTrustUnconfigured)
+    #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
+        reader.signedRequest(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: nil) } == .readerTrustUnconfigured)
     let foreign = try TestReaderPKI()
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        reader.signedRequest(pki), sessionTranscript: reader.transcript, trustedReaderRoots: [foreign.rootDER]) } == .readerAuthInvalid)
+        reader.signedRequest(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [foreign.rootDER], readerAccessPolicy: policy) } == .readerAuthInvalid)
     let signingLeaf = try TestReaderPKI(purpose: .documentSigning)
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        reader.signedRequest(signingLeaf), sessionTranscript: reader.transcript, trustedReaderRoots: [signingLeaf.rootDER]) } == .readerAuthInvalid)
+        reader.signedRequest(signingLeaf), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [signingLeaf.rootDER], readerAccessPolicy: try signingLeaf.accessPolicy()) } == .readerAuthInvalid)
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        reader.signedRequest(pki), sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER],
+        reader.signedRequest(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy,
         now: Date().addingTimeInterval(90 * 86_400)) } == .readerAuthInvalid)
     let otherSession = try TestReaderSession(engagement: try WalletOwnedMdocEngagement.start())
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
         reader.signedRequest(pki, transcriptOverride: otherSession.transcript),
-        sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .readerAuthInvalid)
+        sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .readerAuthInvalid)
     let signedForAge = try reader.signedRequest(pki)
     let tampered = try #require(String(data: signedForAge, encoding: .isoLatin1)?
         .replacingOccurrences(of: DisclosureMinimizer.ageAttribute, with: "age_over_21")
         .data(using: .isoLatin1))
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        tampered, sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .readerAuthInvalid)
+        tampered, sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .readerAuthInvalid)
 
-    // A trailing copy of the trusted root in x5chain is tolerated.
+    // Trust root MUST be omitted from ReaderAuth x5chain (Finding 8).
     let withRoot = try MdocReaderRequestBuilder.signedDeviceRequest(
         sessionTranscript: reader.transcript, itemsRequestBytes: TestReaderSession.ageItems(),
         x5chainDER: [pki.leafDER, pki.rootDER], signRaw: pki.signRaw)
-    #expect(try MdocDeviceRequestVerifier.parse(
-        withRoot, sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]).readerAuthVerified)
+    #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
+        withRoot, sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .readerAuthInvalid)
 }
 
 @Test func round1H1RefusedEstablishmentWipesSessionSendsStatus20AndShowsNoConsent() async throws {
     let pki = try TestReaderPKI()
+    let policy = try pki.accessPolicy()
     let pool = PidBatchPool(lowWaterMark: 0)
     try pool.addBatch([pidInstance("h1")])
     for (roots, signed, expected) in [
@@ -94,7 +108,7 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
         let establishment = try reader.establishment(request)
         let sent = SentMessages()
         let reason = await MainActor.run { () -> MdocRefusalReason? in
-            guard let model = try? makeModel(pool: pool, roots: roots) else { return nil }
+            guard let model = try? makeModel(pool: pool, roots: roots, policy: policy) else { return nil }
             return refusal {
                 _ = try model.openIncomingBlePresentation(engagement, sessionEstablishment: establishment, sendMessage: sent.append)
             }
@@ -108,31 +122,37 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
 
 @Test func round1H2RequestMustCarryExactlyOneDocRequestAndNoRetention() throws {
     let pki = try TestReaderPKI()
+    let policy = try pki.accessPolicy()
     let reader = try TestReaderSession(engagement: try WalletOwnedMdocEngagement.start())
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        reader.twoDocRequests(pki), sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .multipleDocRequests)
+        reader.twoDocRequests(pki), sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .multipleDocRequests)
     let retaining = try reader.signedRequest(pki, items: TestReaderSession.ageItems(intentToRetain: true))
     let inspected = try MdocDeviceRequestVerifier.inspect(
-        retaining, sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER])
+        retaining, sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy)
     #expect(inspected.anyIntentToRetain)
     #expect(inspected.intentToRetain[DisclosureMinimizer.ageDocumentType]?[DisclosureMinimizer.ageAttribute] == true)
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        retaining, sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .intentToRetain)
+        retaining, sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .intentToRetain)
     let unknownKey = CborEncoding.map([
         (CborEncoding.text("version"), CborEncoding.text("1.0")),
         (CborEncoding.text("docRequests"), CborEncoding.array()),
         (CborEncoding.text("extra"), CborEncoding.integer(1)),
     ])
     #expect(refusal { _ = try MdocDeviceRequestVerifier.parse(
-        unknownKey, sessionTranscript: reader.transcript, trustedReaderRoots: [pki.rootDER]) } == .malformed)
+        unknownKey, sessionTranscript: reader.transcript,
+        trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy) } == .malformed)
 }
 
 @Test func round1H2ResponseUsesMsoDocTypeAndReleasesOnlyRequestedConsentedItems() throws {
     let pki = try TestReaderPKI()
+    let policy = try pki.accessPolicy()
     let engagement = try WalletOwnedMdocEngagement.start()
     let reader = try TestReaderSession(engagement: engagement)
     let pending = try engagement.openIncomingSessionEstablishment(
-        reader.establishment(reader.signedRequest(pki)), trustedReaderRoots: [pki.rootDER])
+        reader.establishment(reader.signedRequest(pki)), trustedReaderRoots: [pki.rootDER], readerAccessPolicy: policy)
     defer { pending.close() }
     let richIssuerSigned = testIssuerSigned(elements: [
         (DisclosureMinimizer.ageAttribute, Data([0xF5])),
@@ -194,7 +214,8 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     }
 
     // Empty pool: refused before consent.
-    let empty = try makeModel(pool: PidBatchPool(lowWaterMark: 0), roots: [pki.rootDER])
+    let policy = try pki.accessPolicy(allowedAttributes: [DisclosureMinimizer.ageAttribute, "family_name"])
+    let empty = try makeModel(pool: PidBatchPool(lowWaterMark: 0), roots: [pki.rootDER], policy: policy)
     let (none, emptyReason, emptySent) = try open(empty)
     #expect(none == nil)
     #expect(emptyReason == .credentialUnavailable)
@@ -204,12 +225,12 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     let expiredPool = PidBatchPool(lowWaterMark: 0)
     try expiredPool.addBatch([pidInstance("expired", validFor: -60)])
     #expect(!expiredPool.hasAvailable(at: Date()))
-    #expect(try open(try makeModel(pool: expiredPool, roots: [pki.rootDER])).1 == .credentialUnavailable)
+    #expect(try open(try makeModel(pool: expiredPool, roots: [pki.rootDER], policy: policy)).1 == .credentialUnavailable)
 
     // Wider request and a different docType are refused before consent.
     let pool = PidBatchPool(lowWaterMark: 0)
     try pool.addBatch([pidInstance("m1")])
-    let model = try makeModel(pool: pool, roots: [pki.rootDER])
+    let model = try makeModel(pool: pool, roots: [pki.rootDER], policy: policy)
     let wider = TestReaderSession.ageItems(elements: [DisclosureMinimizer.ageAttribute, "family_name"])
     #expect(try open(model, items: wider).1 == .elementNotAvailable)
     let mdl = TestReaderSession.ageItems(docType: "org.iso.18013.5.1.mDL")
@@ -238,7 +259,7 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
     let pki = try TestReaderPKI()
     let pool = PidBatchPool(lowWaterMark: 0)
     try pool.addBatch([pidInstance("l2")])
-    let model = try makeModel(pool: pool, roots: [pki.rootDER])
+    let model = try makeModel(pool: pool, roots: [pki.rootDER], policy: try pki.accessPolicy())
     let engagement = try WalletOwnedMdocEngagement.start()
     let reader = try TestReaderSession(engagement: engagement)
     let pending = try model.openIncomingBlePresentation(
@@ -270,7 +291,7 @@ private func makeModel(pool: PidBatchPool, roots: [Data]) throws -> WalletViewMo
         ]
     }
     let pending = try engagement.openIncomingSessionEstablishment(
-        reader.establishment(reader.signedRequest(pki)), trustedReaderRoots: [pki.rootDER])
+        reader.establishment(reader.signedRequest(pki)), trustedReaderRoots: [pki.rootDER], readerAccessPolicy: try pki.accessPolicy())
     defer { pending.close() }
     #expect(pending.sessionTranscript == reader.transcript)
     #expect(pending.sessionTranscript.contains(Data("reader-kid".utf8)))

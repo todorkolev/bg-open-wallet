@@ -53,8 +53,9 @@ slots:
   - slot_index: 0
     partition_label: bgow-prod-pid-issuer
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-pid-provider
+      - bgow-cu-ops-keys
     logical_key_id: pid-issuer-signing-key
     key_label: bgow-pid-issuer-ec-p384-v1
     purpose: "PID Issuer signing key for SD-JWT VC and ISO/IEC 18013-5 mdoc Person Identification Data"
@@ -66,13 +67,14 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-pid-provider"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 1
     partition_label: bgow-prod-attestation-issuer
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-attestation-provider
+      - bgow-cu-ops-keys
     logical_key_id: mdl-ehic-issuer-signing-key
     key_label: bgow-mdl-ehic-issuer-ec-p256-v1
     purpose: "mDL, EHIC, and QEAA/EAA attestation issuer signing key"
@@ -84,14 +86,15 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-attestation-provider"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 2
     partition_label: bgow-prod-wua-ka-signer
     hsm_cluster: main
+    custody: ops-keys-broker
     # One dedicated crypto user per key domain: only the ops-keys broker (BrokerMain) holds
-    # the WUA/KA signer. wallet-provider and wallet-unit-services sign through ops-keys and
-    # never open a PKCS#11 session on this key domain.
+    # HSM sessions. Application workloads sign through ops-keys over SPIFFE mTLS and never
+    # mount PKCS#11 modules, client credentials, or HSM PINs.
     cloudhsm_crypto_users:
       - bgow-cu-ops-keys
     logical_key_id: wua-ka-signer-key
@@ -128,8 +131,9 @@ slots:
   - slot_index: 4
     partition_label: bgow-prod-rp-access-ca
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-rp-registry
+      - bgow-cu-ops-keys
     logical_key_id: rp-access-ca-signing-key
     key_label: bgow-rp-access-ca-ec-p384-v1
     purpose: "Relying Party Access Certificate Authority (ETSI TS 119 411-8) X.509 and CRL signing key"
@@ -141,13 +145,14 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "3-of-5"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-rp-registry"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 5
     partition_label: bgow-prod-rp-registration-ca
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-rp-registry
+      - bgow-cu-ops-keys
     logical_key_id: rp-registration-ca-signing-key
     key_label: bgow-rp-registration-ca-ec-p384-v1
     purpose: "Relying Party Registration Certificate Authority signing key"
@@ -159,13 +164,14 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "3-of-5"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-rp-registry"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 6
     partition_label: bgow-prod-status-list-signer
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-status-service
+      - bgow-cu-ops-keys
     logical_key_id: status-list-signer-key
     key_label: bgow-status-list-ec-p256-v1
     purpose: "IETF Token Status List and WUA/PID/Attestation revocation status signer"
@@ -177,13 +183,14 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-status-service"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 7
     partition_label: bgow-prod-transparency-log
     hsm_cluster: main
+    custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-transparency-service
+      - bgow-cu-ops-keys
     logical_key_id: transparency-log-signing-key
     key_label: bgow-transparency-log-ec-p256-v1
     purpose: "Release transparency log checkpoint (Signed Tree Head) signer"
@@ -195,13 +202,14 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-transparency-service"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 8
     partition_label: bgow-prod-witness-cosigner
     hsm_cluster: witness
+    custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
-      - bgow-cu-witness-service
+      - bgow-cu-ops-keys-witness
     logical_key_id: witness-cosigner-signing-key
     key_label: bgow-witness-cosigner-ec-p256-v1
     purpose: "Independent transparency log witness cosignature signer"
@@ -213,4 +221,4 @@ slots:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-witness-service"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys-witness"

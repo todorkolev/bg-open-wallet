@@ -93,9 +93,23 @@ resource "aws_db_parameter_group" "postgres18_tls13" {
     apply_method = "immediate"
   }
 
+  # Restrict pgAudit strictly to administrative DDL and role changes (excluding business-write SQL
+  # and statement/parameter literals per docs/architecture/implementation-technology-stack.md).
   parameter {
     name         = "pgaudit.log"
-    value        = "ddl,role,write"
+    value        = "ddl,role"
+    apply_method = "immediate"
+  }
+
+  parameter {
+    name         = "pgaudit.log_parameter"
+    value        = "0"
+    apply_method = "immediate"
+  }
+
+  parameter {
+    name         = "log_statement"
+    value        = "none"
     apply_method = "immediate"
   }
 }

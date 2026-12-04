@@ -15,6 +15,8 @@ internal data class ProjectionChainHead(
 
 internal data class ProjectionSuccessor(val sequence: Long, val issuedAt: Instant, val decisionDigest: String)
 
+internal data class InitialProjectionInfo(val decisionDigest: String, val nextFingerprint: String)
+
 /** Validates the initial NEXT prepublication and subsequent trust-projection signing inputs. */
 internal object TrustProjectionJws {
     private const val TYP = "application/vnd.bg-open-wallet.trust-projection.v1+jws"
@@ -57,8 +59,23 @@ internal object TrustProjectionJws {
         val validUntil = ChainWindow.timestamp(row.text("valid_until"))
         val signingUntil = ChainWindow.timestamp(row.text("signing_not_after"))
         require(row.members.getValue("activation_sequence").integerValue() == 2L &&
-            ChainWindow.timestamp(row.text("signing_not_before")) == boundary && signingUntil > boundary &&
+            ChainWindow.timestamp(row.text("signing_not_before")) == boundary &&
+            signingUntil > boundary && signingUntil == horizon.expiresAt &&
             signingUntil <= validUntil && validFrom <= horizon.runStart && validUntil >= horizon.expiresAt)
+    }
+
+    fun validateInitialInput(
+        input: ByteArray,
+        binding: BootstrapBinding,
+        bootstrapJws: String,
+        currentVersion: String,
+        currentSpki: ByteArray,
+        nextVersion: String,
+        nextSpki: ByteArray,
+    ): InitialProjectionInfo {
+        require(input.size <= MAX_COMPACT_CHAIN_BYTES - 87)
+        val envelope = publicationSigningInput(input, currentVersion, TYP)
+        return validateInitialEnvelope(envelope, binding, bootstrapJws, currentVersion, currentSpki, nextVersion, nextSpki)
     }
 
     fun requireSuccessorInput(input: ByteArray, version: String, horizon: RunHorizon, bootstrapJws: String,
@@ -70,7 +87,7 @@ internal object TrustProjectionJws {
             envelope.text("profile_id") == horizon.profileId && envelope.text("run_id") == horizon.runId)
         val sequence = envelope.members.getValue("sequence").integerValue()
         val issued = ChainWindow.timestamp(envelope.text("issued_at"))
-        // Sequence zero is admitted separately by verifyInitial, which also checks the NEXT prepublication.
+        // Sequence zero is validated completely by validateInitialInput before signing.
         if (prior == null) {
             require(!final && sequence == 0L && issued == horizon.runStart)
             return null
@@ -90,25 +107,29 @@ internal object TrustProjectionJws {
         val bootstrap = canonicalJwsSegment(bootstrapJws.split('.')[1])
         validateDomains(bootstrap.members.getValue("trust_roots"), content.members.getValue("trust_domains"),
             content.members.getValue("key_history"))
-        val history = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
-        val signers = history.filter { it.text("logical_key_id") == "trust-projection-signer" }
         val initialVersion = bootstrap.text("initial_trust_projection_signer_key_version_id")
-        val next = signers.single { it.text("key_version_id") == successorVersion }
-        val current = signers.single { it.text("key_version_id") == initialVersion }
-        require(signers.size == 2 && next.text("spki_sha256") == sha(
-            ReferenceProof.fromJwk(next.members.getValue("public_jwk").objectValue(), "ES256").encoded) &&
-            next.text("key_version_id") == "trust-projection-signer." +
-                encoder.encodeToString(java.util.HexFormat.of().parseHex(next.text("spki_sha256"))))
-        requirePreviousInterval(current, horizon)
-        requireNextInterval(next, horizon)
-        require(nextFingerprint(next) == prepublishedNext)
-        val nextState = next.text("state")
-        if (predecessorVersion == null) {
-            require(version == initialVersion && current.text("state") == "CURRENT" && nextState == "NEXT")
+        val resolvedSuccessor = requireNotNull(successorVersion)
+        val preCutover = predecessorVersion == null
+        if (preCutover) {
+            require(version == initialVersion)
         } else {
-            require(predecessorVersion == initialVersion && version == successorVersion &&
-                nextState == "CURRENT" && current.text("state") == "RETIRED_VALIDATION_ONLY")
+            require(predecessorVersion == initialVersion && version == resolvedSuccessor)
         }
+        val history = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+        val bootstrapHistory = bootstrap.members.getValue("key_history").arrayValue().values
+            .map(JsonValue::objectValue).associateBy { it.text("key_version_id") }
+        val next = validatePinnedKeyHistory(
+            bootstrapHistory = bootstrapHistory,
+            history = history,
+            horizon = horizon,
+            bootstrapSignerVersion = null,
+            currentVersion = initialVersion,
+            currentSpki = null,
+            nextVersion = resolvedSuccessor,
+            nextSpki = null,
+            preCutover = preCutover,
+        )
+        require(nextFingerprint(next) == prepublishedNext)
         if (final) {
             val binding = publication.objectValue()
             require(binding.members.keys == setOf("teardown_at", "final_pid_status_snapshot_digest",
@@ -151,18 +172,32 @@ internal object TrustProjectionJws {
         verifier.update("${segments[0]}.${segments[1]}".toByteArray(Charsets.US_ASCII))
         require(verifier.verify(signature))
         val envelope = StrictJson.parse(envelopeBytes).objectValue()
-        require(CanonicalJson.bytes(envelope).contentEquals(envelopeBytes) &&
-            envelope.members.keys == envelopeFields && envelope.members.getValue("sequence").integerValue() == 0L)
+        require(CanonicalJson.bytes(envelope).contentEquals(envelopeBytes))
+        validateInitialEnvelope(envelope, binding, bootstrapJws, currentVersion, currentSpki, nextVersion, nextSpki)
+        return sha(compact.toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun validateInitialEnvelope(
+        envelope: JsonObject,
+        binding: BootstrapBinding,
+        bootstrapJws: String,
+        currentVersion: String,
+        currentSpki: ByteArray,
+        nextVersion: String,
+        nextSpki: ByteArray,
+    ): InitialProjectionInfo {
+        require(envelope.members.keys == envelopeFields && envelope.members.getValue("sequence").integerValue() == 0L)
         val horizon = binding.horizon
         require(envelope.text("profile_id") == horizon.profileId && envelope.text("run_id") == horizon.runId)
         require(ChainWindow.timestamp(envelope.text("issued_at")) == horizon.runStart &&
             ChainWindow.timestamp(envelope.text("expires_at")) == horizon.runStart.plus(ChainWindow.validity) &&
             envelope.text("previous_digest") == "0".repeat(64))
         val content = envelope.members.getValue("payload").objectValue()
+        val decisionDigest = sha(CanonicalJson.bytes(content))
         require(content.members.keys == contentFields && content.members.getValue("schema_version").integerValue() == 1L &&
             content.text("profile_id") == horizon.profileId && content.text("run_id") == horizon.runId &&
             content.text("final_teardown_publication") == "NONE")
-        require(envelope.text("payload_digest") == sha(CanonicalJson.bytes(content)))
+        require(envelope.text("payload_digest") == decisionDigest)
         require(content.text("bootstrap_digest") == sha(bootstrapJws.toByteArray(Charsets.US_ASCII)))
 
         val bootstrap = StrictJson.parse(RunBootstrapJws.verify(bootstrapJws, binding)).objectValue()
@@ -172,12 +207,37 @@ internal object TrustProjectionJws {
         val bootstrapHistory = bootstrap.members.getValue("key_history").arrayValue().values
             .map(JsonValue::objectValue).associateBy { it.text("key_version_id") }
         val history = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+        val nextRow = validatePinnedKeyHistory(
+            bootstrapHistory = bootstrapHistory,
+            history = history,
+            horizon = horizon,
+            bootstrapSignerVersion = binding.signerVersionId,
+            currentVersion = currentVersion,
+            currentSpki = currentSpki,
+            nextVersion = nextVersion,
+            nextSpki = nextSpki,
+            preCutover = true,
+        )
+        return InitialProjectionInfo(decisionDigest, nextFingerprint(nextRow))
+    }
+
+    internal fun validatePinnedKeyHistory(
+        bootstrapHistory: Map<String, JsonObject>,
+        history: List<JsonObject>,
+        horizon: RunHorizon,
+        bootstrapSignerVersion: String?,
+        currentVersion: String,
+        currentSpki: ByteArray?,
+        nextVersion: String,
+        nextSpki: ByteArray?,
+        preCutover: Boolean,
+    ): JsonObject {
         require(history.size == bootstrapHistory.size + 1)
         val seenVersions = HashSet<String>()
         var previousOrder = Pair("", -1L)
         var bootstrapRetired = false
         var currentSeen = false
-        var nextSeen = false
+        var nextRow: JsonObject? = null
         history.forEach { row ->
             val version = row.text("key_version_id")
             val logical = row.text("logical_key_id")
@@ -189,33 +249,53 @@ internal object TrustProjectionJws {
             previousOrder = orderKey
             when {
                 logical == "synthetic-run-bootstrap-signer" -> {
-                    require(version == binding.signerVersionId && status == "RETIRED_VALIDATION_ONLY")
-                    val original = bootstrapHistory.getValue(version)
+                    if (bootstrapSignerVersion != null) require(version == bootstrapSignerVersion)
+                    require(status == "RETIRED_VALIDATION_ONLY")
+                    val original = bootstrapHistory[version] ?: error("unknown bootstrap history row")
                     require(row.members.keys == original.members.keys &&
-                        row.text("spki_sha256") == original.text("spki_sha256"))
+                        row.text("spki_sha256") == original.text("spki_sha256") &&
+                        row.text("certificate_der_sha256") == original.text("certificate_der_sha256") &&
+                        row.text("valid_from") == original.text("valid_from") &&
+                        row.text("valid_until") == original.text("valid_until") &&
+                        row.text("signing_not_before") == original.text("signing_not_before") &&
+                        CanonicalJson.bytes(row.members.getValue("public_jwk"))
+                            .contentEquals(CanonicalJson.bytes(original.members.getValue("public_jwk"))) &&
+                        CanonicalJson.bytes(row.members.getValue("artifact_ids"))
+                            .contentEquals(CanonicalJson.bytes(original.members.getValue("artifact_ids"))))
                     val retiredAt = ChainWindow.timestamp(row.text("signing_not_after"))
                     require(retiredAt > horizon.generatedAt && retiredAt < horizon.runStart)
                     bootstrapRetired = true
                 }
                 logical == "trust-projection-signer" && version == currentVersion -> {
-                    require(status == "CURRENT" && row.text("spki_sha256") == sha(currentSpki))
+                    val expectedState = if (preCutover) "CURRENT" else "RETIRED_VALIDATION_ONLY"
+                    require(status == expectedState)
+                    if (currentSpki != null) require(row.text("spki_sha256") == sha(currentSpki))
                     requirePreviousInterval(row, horizon)
                     val bootstrapRow = LinkedHashMap(bootstrapHistory.getValue(version).members)
                     bootstrapRow["signing_not_after"] = row.members.getValue("signing_not_after")
+                    bootstrapRow["state"] = JsonString(expectedState)
                     require(CanonicalJson.bytes(row).contentEquals(CanonicalJson.bytes(JsonObject(bootstrapRow))))
                     currentSeen = true
                 }
                 logical == "trust-projection-signer" && version == nextVersion -> {
-                    require(status == "NEXT" && row.text("spki_sha256") == sha(nextSpki))
+                    val expectedState = if (preCutover) "NEXT" else "CURRENT"
+                    require(status == expectedState)
                     requireNextInterval(row, horizon)
-                    val point = (KeyFactory.getInstance("EC").generatePublic(
-                        X509EncodedKeySpec(nextSpki)) as ECPublicKey).w
                     val jwk = row.members.getValue("public_jwk").objectValue()
-                    require(jwk.members.keys == setOf("kty", "crv", "x", "y") &&
-                        jwk.text("kty") == "EC" && jwk.text("crv") == "P-256" &&
-                        decode(jwk.text("x")).contentEquals(unsigned32(point.affineX)) &&
-                        decode(jwk.text("y")).contentEquals(unsigned32(point.affineY)))
-                    nextSeen = true
+                    val jwkSpki = ReferenceProof.fromJwk(jwk, "ES256").encoded
+                    require(row.text("spki_sha256") == sha(jwkSpki) &&
+                        version == "trust-projection-signer." +
+                            encoder.encodeToString(java.util.HexFormat.of().parseHex(row.text("spki_sha256"))))
+                    if (nextSpki != null) {
+                        require(row.text("spki_sha256") == sha(nextSpki))
+                        val point = (KeyFactory.getInstance("EC").generatePublic(
+                            X509EncodedKeySpec(nextSpki)) as ECPublicKey).w
+                        require(jwk.members.keys == setOf("kty", "crv", "x", "y") &&
+                            jwk.text("kty") == "EC" && jwk.text("crv") == "P-256" &&
+                            decode(jwk.text("x")).contentEquals(unsigned32(point.affineX)) &&
+                            decode(jwk.text("y")).contentEquals(unsigned32(point.affineY)))
+                    }
+                    nextRow = row
                 }
                 else -> {
                     val original = bootstrapHistory[version] ?: error("unknown projection history row")
@@ -224,8 +304,8 @@ internal object TrustProjectionJws {
                 }
             }
         }
-        require(bootstrapRetired && currentSeen && nextSeen)
-        return sha(compact.toByteArray(Charsets.US_ASCII))
+        require(bootstrapRetired && currentSeen && nextRow != null)
+        return requireNotNull(nextRow)
     }
 
     fun validateDomains(bootstrapRoots: JsonValue, projectionDomains: JsonValue, keyHistory: JsonValue) {
@@ -302,4 +382,31 @@ internal val trustLeaves = mapOf(
 fun requireProjectionTrustDomains(bootstrapRoots: ByteArray, projectionDomains: ByteArray, keyHistory: ByteArray) {
     TrustProjectionJws.validateDomains(StrictJson.parse(bootstrapRoots), StrictJson.parse(projectionDomains),
         StrictJson.parse(keyHistory))
+}
+
+/** Pins non-rotating online signer key_history rows to their exact bootstrap entries. */
+fun requireBootstrapPinnedKeyHistory(
+    bootstrapKeyHistory: ByteArray,
+    candidateKeyHistory: ByteArray,
+    horizon: RunHorizon,
+    currentVersion: String,
+    currentSpki: ByteArray?,
+    nextVersion: String,
+    nextSpki: ByteArray?,
+    preCutover: Boolean,
+) {
+    val bootstrapHistory = StrictJson.parse(bootstrapKeyHistory).arrayValue().values
+        .map(JsonValue::objectValue).associateBy { it.members.getValue("key_version_id").stringValue() }
+    val history = StrictJson.parse(candidateKeyHistory).arrayValue().values.map(JsonValue::objectValue)
+    TrustProjectionJws.validatePinnedKeyHistory(
+        bootstrapHistory = bootstrapHistory,
+        history = history,
+        horizon = horizon,
+        bootstrapSignerVersion = null,
+        currentVersion = currentVersion,
+        currentSpki = currentSpki,
+        nextVersion = nextVersion,
+        nextSpki = nextSpki,
+        preCutover = preCutover,
+    )
 }

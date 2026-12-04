@@ -761,10 +761,10 @@ private class Fixture(
         return rawJoseSign(headerBytes, canonical.payloadBytes(), walletCertificates.leafKey)
     }
 
-    fun wiaPop(key: KeyPair, endpoint: String, issuedAt: Instant = clock.instant()): String = Jose.sign(
+    fun wiaPop(key: KeyPair, endpoint: String, issuedAt: Instant = clock.instant(), jti: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaPopType),
         JSON.createObjectNode().put("aud", service.publicOrigin).put("iat", issuedAt.epochSecond)
-            .put("iss", BaselineOracle.clientId).put("jti", fresh("wia")), key,
+            .put("iss", BaselineOracle.clientId).put("jti", jti), key,
     )
 
     fun dpop(key: KeyPair, endpoint: String, token: String? = null, issuedAt: Instant = clock.instant(), jti: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)), extraHeader: Boolean = false,
@@ -4809,6 +4809,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "round19-canonical-browser-consent-and-signed-nonce" to ::testRound19CanonicalBrowserConsentAndSignedNonce,
     "round20-par-dpop-and-extensions" to ::testRound20ParDpopAndExtensions,
     "round20-poa-binding-deadline-during-cover" to ::testRound20PoaBindingDeadlineDuringCover,
+    "round22-astra-convergence-guards" to ::testRound22PidAstraConvergenceGuards,
     "poa-fractional-clock-grant" to ::testPoaFractionalClockGrant,
     "poa-rotation-retry-after-projection-expiry" to ::testPoaRotationRetryAfterProjectionExpiry,
     "poa-positive-grant-requires-live-attestation" to ::testPoaPositiveGrantRequiresLiveAttestation,
@@ -6392,4 +6393,146 @@ private fun testIssuerNonceCallbackOriginValidation() {
         }
     }
     println("PROOF issuer-nonce-callback-origin-validation invalid_ports=rejected")
+}
+
+private fun testRound22PidAstraConvergenceGuards() {
+    // Finding 10: Enforce 16-octet canonical base64url jti on ALL DPoP and WIA client-attestation PoP endpoints!
+    run {
+        val f = Fixture()
+        val parEndpoint = f.service.oauthEndpoint(f.runId, "par")
+        val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey()
+        val wia = f.wia(wiaKey, f.runId)
+        val badJtis = listOf(
+            "not-16-octets",
+            B64.encodeToString(ByteArray(15) { 3 }),
+            B64.encodeToString(ByteArray(17) { 3 }),
+            B64.encodeToString(ByteArray(16) { 3 }) + "==",
+            "AAAAAAAAAAAAAAAAAAAAAB", // non-canonical trailing bits
+        )
+        for (badJti in badJtis) {
+            expectReason(FailureReason.WRONG_BODY) {
+                f.service.par(ParCommand(
+                    f.runId, "bad-wia-pop-jti", parEndpoint, wia, f.wiaPop(wiaKey, parEndpoint, jti = badJti),
+                    jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, parEndpoint),
+                    canonicalScopes(),
+                ))
+            }
+            expectReason(FailureReason.WRONG_BODY) {
+                Jose.verifyDpop(f.dpop(ordinary, parEndpoint, jti = badJti), "POST", parEndpoint, f.clock.instant(),
+                    jwk(ordinary).thumbprint(), null) { false }
+            }
+        }
+    }
+
+    // Finding 9: Allow live KA (>60s old, within 15-minute exp) on first submission after preceding-leg recovery!
+    run {
+        val f = Fixture()
+        val epoch = activePoaEpoch(f)
+        val keys = List(30) { ecKey() }
+        val ka = f.poaKa(keys, B64.encodeToString(ByteArray(32) { 7 }))
+        // Advance 120s (>60s, within 15-minute KA validity) simulating preceding-leg recovery before first grant submit!
+        f.clock.advance(Duration.ofSeconds(120))
+        val grantEndpoint = f.service.poaGrantEndpoint(f.runId)
+        val requestBody = Jcs.encode(
+            JSON.createObjectNode()
+                .put("issuance_request_id", B64.encodeToString(ByteArray(16) { 5 }))
+                .put("ka_compact_jwt", ka)
+                .set("ordered_target_public_keys", JSON.createArrayNode().also { arr -> keys.forEach { arr.add(jwk(it).canonicalNode()) } })
+                .put("profile_id", CanonicalPidProfile.poaProfileId)
+                .put("run_id", f.runId)
+                .put("wia_compact_jwt", epoch.wia),
+        )
+        val result = f.service.grantPoa(
+            PoaGrantCommand(
+                f.runId, grantEndpoint, epoch.accessToken,
+                f.dpop(epoch.flow.poaDpop, grantEndpoint, epoch.accessToken),
+                ExactBytes(oraclePad(requestBody, BaselineOracle.poaGrantRequestBytes)),
+            ),
+        )
+        check(result.granted)
+    }
+
+    // Finding 4: Bind invalid_nonce restart tracking across mandatory 5-leg restart rotation in SVC-PID!
+    run {
+        val terminalKey = ecKey()
+        val f = Fixture(epochTerminalizationKey = terminalKey)
+        val epoch1 = activePoaEpoch(f)
+        val (grantCmd1, _) = poaGrantRequest(f, epoch1)
+        val grantRes1 = f.service.grantPoa(grantCmd1)
+        check(grantRes1.granted)
+        val grant1Compact = JSON.readTree(oracleUnpad(grantRes1.paddedBody.bytes(), BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString()
+        val grant1Payload = Jose.decodeProjectWire(grant1Compact).payload
+        val at1Jti = Jose.decode(epoch1.accessToken).payload["jti"].asString()
+        // First invalid_nonce terminalizes epoch 1 -> marks poaRestartPending = true.
+        val term1 = f.service.terminalizeEpoch(
+            JSON.createObjectNode()
+                .put("access_token_jti", at1Jti).put("epoch_id", "1")
+                .put("grant_jti", grant1Payload["jti"].asString())
+                .put("ka_sha256", grant1Payload["ka_sha256"].asString())
+                .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", f.runId)
+                .put("wia_sha256", grant1Payload["wia_sha256"].asString()),
+        )
+        check(term1["command_digest"] is String)
+        // Mandatory 5-leg restart rotates refresh token -> poaEpoch increments 1 -> 2, marked poaRestartActive = true!
+        val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
+        val restartWiaKey = ecKey(); val restartWia = f.wia(restartWiaKey, f.runId)
+        val restartToken = f.service.refreshPoa(
+            PoaRefreshCommand(
+                f.runId, tokenEndpoint, BaselineOracle.clientId, epoch1.rotatedRefreshToken, CanonicalPidProfile.proofOfAgeScope,
+                restartWia, f.wiaPop(restartWiaKey, tokenEndpoint), f.dpop(epoch1.flow.poaDpop, tokenEndpoint),
+            ),
+        )
+        val at2Payload = Jose.decode(restartToken.accessToken).payload
+        check(at2Payload["epoch_id"].asString() == "2")
+        val epoch2 = PoaEpoch(epoch1.flow, restartWia, restartWiaKey, restartToken.accessToken, restartToken.refreshToken, restartToken.paddedBody.bytes())
+        val (grantCmd2, _) = poaGrantRequest(f, epoch2)
+        val grantRes2 = f.service.grantPoa(grantCmd2)
+        val grant2Compact = JSON.readTree(oracleUnpad(grantRes2.paddedBody.bytes(), BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString()
+        val grant2Payload = Jose.decodeProjectWire(grant2Compact).payload
+        // Second invalid_nonce terminalizes restart epoch 2 -> marks restart exhausted for this cycle!
+        f.service.terminalizeEpoch(
+            JSON.createObjectNode()
+                .put("access_token_jti", at2Payload["jti"].asString()).put("epoch_id", "2")
+                .put("grant_jti", grant2Payload["jti"].asString())
+                .put("ka_sha256", grant2Payload["ka_sha256"].asString())
+                .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", f.runId)
+                .put("wia_sha256", grant2Payload["wia_sha256"].asString()),
+        )
+        // A 3rd refresh attempt in the same UTC cycle is refused fail-closed!
+        val thirdWiaKey = ecKey(); val thirdWia = f.wia(thirdWiaKey, f.runId)
+        expectReason(FailureReason.CONFLICT) {
+            f.service.refreshPoa(
+                PoaRefreshCommand(
+                    f.runId, tokenEndpoint, BaselineOracle.clientId, restartToken.refreshToken, CanonicalPidProfile.proofOfAgeScope,
+                    thirdWia, f.wiaPop(thirdWiaKey, tokenEndpoint), f.dpop(epoch1.flow.poaDpop, tokenEndpoint),
+                ),
+            )
+        }
+    }
+
+    // Finding 13: Oversized (>65,536 byte) identifiable malformed refresh request WITHOUT cover headers
+    // MUST still enter the padded 5,000-5,100 ms PoA cover error path!
+    run {
+        val f = Fixture(poaReleaseDelay = Duration.ofMillis(5_050))
+        HttpContractHarness(f.service).use { http ->
+            val path = "/oauth/${f.runId}/token"
+            val endpoint = f.service.oauthEndpoint(f.runId, "token")
+            val oversizedPrefix = "grant_type=refresh_token&refresh_token=" + "a".repeat(BaselineOracle.poaRefreshRequestBytes)
+            check(oversizedPrefix.length > BaselineOracle.poaRefreshRequestBytes)
+            val started = System.nanoTime()
+            val response = http.exchange(
+                "POST", path, oversizedPrefix.toByteArray(Charsets.US_ASCII),
+                mapOf("Content-Type" to "application/x-www-form-urlencoded"), endpoint, returnErrors = true,
+            )
+            val elapsedMs = Duration.ofNanos(System.nanoTime() - started).toMillis()
+            check(response.statusCode() == 400) { "expected 400, got ${response.statusCode()}" }
+            check(response.headers().firstValue("Content-Encoding").orElse("") == "bgow-pad-v1") {
+                "oversized identifiable refresh request must use padded bgow-pad-v1 cover error"
+            }
+            check(response.body().size == BaselineOracle.poaRefreshResponseBytes)
+            check(JSON.readTree(oracleUnpad(response.body(), BaselineOracle.poaRefreshResponseBytes))["error"].asString() == "invalid_request")
+            check(elapsedMs in 5_000..5_500) { "expected padded cover delay 5000..5500ms, got ${elapsedMs}ms" }
+        }
+    }
+    println("PROOF round22-pid-astra-convergence-guards jti_16_octets=enforced live_ka_15m=accepted restart_exhausted=blocked oversized_refresh=padded_cover")
 }

@@ -46,7 +46,9 @@ class TrustPublicationConfiguration {
     @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs,
         anchors: TrustedTimeAnchorService): TrustProjectionService = TrustProjectionService(
         profile, inputs.bootstrap, inputs.currentTrustSigner, inputs.successorTrustSigner, inputs.initialTrustDecision,
-        inputs.projectionPersistence, inputs.clock, inputs.finalStatus, anchors,
+        inputs.projectionPersistence, inputs.clock,
+        inputs.finalStatus ?: RuntimeFinalStatusPublicationSource.fromEnvironmentOrNull(profile, inputs.bootstrap.context, System.getenv()),
+        anchors,
     )
 
     @Bean fun trustedTimeAnchorService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustedTimeAnchorService = TrustedTimeAnchorService(
@@ -100,6 +102,7 @@ class TrustPublicationConfiguration {
 class TrustSchedulers(private val projections: TrustProjectionService, private val anchors: TrustedTimeAnchorService) {
     @Scheduled(fixedDelay = 250) fun projectionHeartbeat() { projections.heartbeatIfDue() }
     @Scheduled(fixedDelay = 250) fun trustedTimeHeartbeat() { anchors.heartbeatIfDue() }
+    @Scheduled(fixedDelay = 100) fun teardownFinalization() { runCatching { projections.finalizeAtTeardownIfDue() } }
 }
 
 fun main(args: Array<String>) { runApplication<TrustPublicationApplication>(*args) }

@@ -104,8 +104,20 @@ internal class WalletGatewayFactory(
             fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
             activationStore = resolvedActivationStore,
             credentialAuthorization = authorization,
-            poaIssuerTrust = bg.openwallet.wallet.net.PoaIssuerTrust.fromRelease(BuildConfig.POA_ISSUER_ROOTS,
-                BuildConfig.PID_SIGNING_HISTORY, BuildConfig.POA_DOCUMENT_CRL, java.net.URI("https://trust." + BuildConfig.SERVICE_DOMAIN), BuildConfig.POA_STATUS_SIGNER_SPKI),
+            poaIssuerTrust = bg.openwallet.wallet.net.PoaIssuerTrust.fromRelease(
+                BuildConfig.POA_ISSUER_ROOTS,
+                BuildConfig.PID_SIGNING_HISTORY,
+                BuildConfig.POA_DOCUMENT_CRL,
+                java.net.URI("https://trust." + BuildConfig.SERVICE_DOMAIN),
+                BuildConfig.POA_STATUS_SIGNER_SPKI,
+                crlStore = bg.openwallet.wallet.net.EncryptedPoaCrlStore {
+                    EncryptedWalletStorage.android(
+                        application,
+                        "live-poa-crl-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}",
+                        "bgow.wallet.poa-crl.v1",
+                    )
+                },
+            ),
             poaCover = bg.openwallet.wallet.net.LivePoaCoverClient(java.net.URI("https://attest." + BuildConfig.SERVICE_DOMAIN), ProductionTransport, settings),
             membershipAuthorization = membership,
             credentialKeys = credentialKeys,

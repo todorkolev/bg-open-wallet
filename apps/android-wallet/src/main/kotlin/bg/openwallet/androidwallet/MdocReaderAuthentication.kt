@@ -1,10 +1,64 @@
 package bg.openwallet.androidwallet
 
 import java.io.ByteArrayInputStream
+import java.math.BigInteger
+import java.security.PublicKey
 import java.security.cert.CertificateFactory
+import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
+import java.time.Duration
 import java.time.Instant
 import java.util.Date
+
+/** Signed RP registration projection binding a proximity access certificate to its RP/service/instance/purpose. */
+data class SignedProximityRpRegistration(
+    val rpId: String,
+    val serviceId: String,
+    val serviceInstanceId: String,
+    val intendedUse: String,
+    val policyVersion: String,
+    val allowedAttributes: Set<String>,
+    val leafDerSha256: String,
+    val leafSpkiSha256: String,
+    val validFrom: Instant,
+    val validUntil: Instant,
+    val registrationStatus: String = "REGISTERED",
+    val certificateStatus: AccessCertificateStatus = AccessCertificateStatus.CURRENT,
+    val signature: ByteArray,
+) {
+    fun canonicalPayload(): ByteArray = CanonicalJson.encode(
+        CanonicalJson.obj(
+            "allowed_attributes" to JsonArray(allowedAttributes.sorted().map(::JsonString)),
+            "certificate_status" to JsonString(certificateStatus.name),
+            "domain" to JsonString(DOMAIN),
+            "intended_use" to JsonString(intendedUse),
+            "leaf_der_sha256" to JsonString(leafDerSha256),
+            "leaf_spki_sha256" to JsonString(leafSpkiSha256),
+            "policy_version" to JsonString(policyVersion),
+            "registration_status" to JsonString(registrationStatus),
+            "rp_id" to JsonString(rpId),
+            "service_id" to JsonString(serviceId),
+            "service_instance_id" to JsonString(serviceInstanceId),
+            "valid_from" to JsonNumber(validFrom.epochSecond),
+            "valid_until" to JsonNumber(validUntil.epochSecond),
+        ),
+    )
+
+    companion object {
+        const val DOMAIN = "BGOW_SIGNED_PROXIMITY_RP_PROJECTION_V1"
+    }
+}
+
+/** Pre-disclosure proximity ReaderAuth CRL and signed RP registration policy. */
+data class ProximityReaderAccessPolicy(
+    val accessCertificateCrlDer: ByteArray,
+    val signedRegistration: SignedProximityRpRegistration,
+    val trustedProjectionSigners: List<PublicKey>,
+    val expectedRpId: String? = null,
+    val expectedServiceId: String? = null,
+    val expectedServiceInstanceId: String? = null,
+    val expectedIntendedUse: String? = null,
+)
 
 /** Fail-closed refusal reasons for an incoming ISO/IEC 18013-5 proximity request. */
 enum class MdocRefusalReason {
@@ -70,6 +124,7 @@ object MdocDeviceRequestVerifier {
         trustedReaderRoots: List<X509Certificate>,
         now: Instant = Instant.now(),
         admittedReaderEkus: Set<String> = setOf(X509Certificates.READER_AUTH_EKU_OID),
+        readerAccessPolicy: ProximityReaderAccessPolicy? = null,
     ): ParsedMdocDeviceRequest {
         val structure = try {
             parseStructure(deviceRequestCbor)
@@ -80,9 +135,10 @@ object MdocDeviceRequestVerifier {
         }
         val readerAuth = structure.readerAuth
         var identity: String? = null
+        val requestedAttributes = structure.elements.values.flatMap { it.keys }.toSet()
         val failure: MdocRefusalReason? = when {
             readerAuth == null -> MdocRefusalReason.READER_AUTH_ABSENT
-            trustedReaderRoots.isEmpty() -> MdocRefusalReason.READER_TRUST_UNCONFIGURED
+            trustedReaderRoots.isEmpty() || readerAccessPolicy == null -> MdocRefusalReason.READER_TRUST_UNCONFIGURED
             else -> {
                 identity = verifyReaderAuth(
                     readerAuth,
@@ -91,6 +147,8 @@ object MdocDeviceRequestVerifier {
                     trustedReaderRoots,
                     now,
                     admittedReaderEkus,
+                    readerAccessPolicy,
+                    requestedAttributes,
                 )
                 if (identity == null) MdocRefusalReason.READER_AUTH_INVALID else null
             }
@@ -114,8 +172,16 @@ object MdocDeviceRequestVerifier {
         trustedReaderRoots: List<X509Certificate>,
         now: Instant = Instant.now(),
         admittedReaderEkus: Set<String> = setOf(X509Certificates.READER_AUTH_EKU_OID),
+        readerAccessPolicy: ProximityReaderAccessPolicy? = null,
     ): ParsedMdocDeviceRequest {
-        val parsed = inspect(deviceRequestCbor, sessionTranscript, trustedReaderRoots, now, admittedReaderEkus)
+        val parsed = inspect(
+            deviceRequestCbor,
+            sessionTranscript,
+            trustedReaderRoots,
+            now,
+            admittedReaderEkus,
+            readerAccessPolicy,
+        )
         enforce(parsed)
         return parsed
     }
@@ -201,6 +267,8 @@ object MdocDeviceRequestVerifier {
         trustedReaderRoots: List<X509Certificate>,
         now: Instant,
         admittedReaderEkus: Set<String>,
+        accessPolicy: ProximityReaderAccessPolicy,
+        requestedAttributes: Set<String>,
     ): String? {
         if (sessionTranscript.isEmpty() || admittedReaderEkus.isEmpty()) return null
         return runCatching {
@@ -213,10 +281,15 @@ object MdocDeviceRequestVerifier {
             val signature = reader.readBytes()
             reader.requireEnd()
             val protectedMap = MdocStrictCbor(protectedHeader).readIntMap()
+            val unprotectedMap = MdocStrictCbor(unprotectedHeader).readIntMap()
+            MdocIssuerSignedVerifier.validateCoseHeaderBuckets(
+                protectedMap,
+                unprotectedMap,
+                setOf(COSE_HEADER_ALG, COSE_HEADER_X5CHAIN),
+            )
             val alg = MdocStrictCbor(requireNotNull(protectedMap[COSE_HEADER_ALG])).onlyInt()
             require(alg == COSE_ALG_ES256) { "unsupported ReaderAuth algorithm" }
-            val unprotectedMap = MdocStrictCbor(unprotectedHeader).readIntMap()
-            val x5chain = requireNotNull(unprotectedMap[COSE_HEADER_X5CHAIN] ?: protectedMap[COSE_HEADER_X5CHAIN]) {
+            val x5chain = requireNotNull(protectedMap[COSE_HEADER_X5CHAIN] ?: unprotectedMap[COSE_HEADER_X5CHAIN]) {
                 "ReaderAuth missing x5chain"
             }
             val chain = parseX5Chain(x5chain)
@@ -231,7 +304,10 @@ object MdocDeviceRequestVerifier {
             require(signature.size == 64 && EcdsaP1363.verify(leaf.publicKey, sigStructure, signature)) {
                 "ReaderAuth signature invalid"
             }
-            require(validateReaderChain(chain, trustedReaderRoots, now, admittedReaderEkus)) { "reader chain untrusted" }
+            val leafIssuer = validateReaderChain(chain, trustedReaderRoots, now, admittedReaderEkus)
+                ?: error("reader chain untrusted")
+            verifyAccessCertificateCrl(accessPolicy.accessCertificateCrlDer, leaf, leafIssuer, now)
+            verifySignedRegistration(accessPolicy, leaf, requestedAttributes, now)
             readerIdentity(leaf)
         }.getOrNull()
     }
@@ -241,7 +317,7 @@ object MdocDeviceRequestVerifier {
         trustedRoots: List<X509Certificate>,
         now: Instant,
         admittedReaderEkus: Set<String>,
-    ): Boolean = runCatching {
+    ): X509Certificate? = runCatching {
         val at = Date.from(now)
         val leaf = presented.first()
         leaf.checkValidity(at)
@@ -250,36 +326,127 @@ object MdocDeviceRequestVerifier {
         require(leaf.keyUsage?.getOrNull(0) == true) { "reader leaf lacks digitalSignature" }
         val ekus = leaf.extendedKeyUsage.orEmpty()
         require(ekus.any { it in admittedReaderEkus }) { "reader leaf lacks the reader EKU" }
-        trustedRoots.any { root ->
-            runCatching {
+        for (root in trustedRoots) {
+            val matched = runCatching {
                 root.checkValidity(at)
                 require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
                 require(root.subjectX500Principal == root.issuerX500Principal)
                 root.verify(root.publicKey)
-                // A trailing copy of the trusted root in x5chain is tolerated and stripped.
-                val chain = if (presented.size >= 2 && presented.last().encoded.contentEquals(root.encoded)) {
-                    presented.dropLast(1)
-                } else {
-                    presented
-                }
-                for (i in 0 until chain.lastIndex) {
-                    val subject = chain[i]
-                    val issuer = chain[i + 1]
+                // Trust root MUST be omitted from the wire x5chain.
+                require(presented.none { it.encoded.contentEquals(root.encoded) })
+                for (i in 0 until presented.lastIndex) {
+                    val subject = presented[i]
+                    val issuer = presented[i + 1]
                     issuer.checkValidity(at)
                     require(!issuer.hasUnsupportedCriticalExtension())
                     require(issuer.basicConstraints >= i && issuer.keyUsage?.getOrNull(5) == true)
                     require(subject.issuerX500Principal == issuer.subjectX500Principal)
                     subject.verify(issuer.publicKey)
                 }
-                val top = chain.last()
-                require(!top.encoded.contentEquals(root.encoded))
-                require(root.basicConstraints >= chain.size - 1)
+                val top = presented.last()
+                require(root.basicConstraints >= presented.size - 1)
                 require(top.issuerX500Principal == root.subjectX500Principal)
                 top.verify(root.publicKey)
-                true
-            }.getOrDefault(false)
+                if (presented.size >= 2) presented[1] else root
+            }.getOrNull()
+            if (matched != null) return@runCatching matched
         }
-    }.getOrDefault(false)
+        null
+    }.getOrNull()
+
+    private fun verifyAccessCertificateCrl(
+        crlDer: ByteArray,
+        leaf: X509Certificate,
+        leafIssuer: X509Certificate,
+        now: Instant,
+    ) {
+        require(crlDer.isNotEmpty()) { "Reader access certificate CRL is absent" }
+        val factory = CertificateFactory.getInstance("X.509")
+        val stream = ByteArrayInputStream(crlDer)
+        val crl = factory.generateCRL(stream) as X509CRL
+        require(stream.available() == 0 && crl.encoded.contentEquals(crlDer)) { "Non-canonical reader access CRL DER" }
+        require(crl.version == 2) { "Reader access CRL must be v2" }
+        require(crl.criticalExtensionOIDs.orEmpty().all { it == "2.5.29.28" }) {
+            "Reader access CRL has unsupported critical extension"
+        }
+        require(leafIssuer.keyUsage?.getOrNull(6) == true) { "Reader access CRL issuer lacks cRLSign" }
+        require(crl.issuerX500Principal == leafIssuer.subjectX500Principal) { "Reader access CRL issuer mismatch" }
+        crl.verify(leafIssuer.publicKey)
+        val from = crl.thisUpdate.toInstant()
+        val until = requireNotNull(crl.nextUpdate) { "Reader access CRL lacks nextUpdate" }.toInstant()
+        require(from.isBefore(until) && Duration.between(from, until) <= Duration.ofHours(24)) {
+            "Reader access CRL validity window exceeds 24 hours"
+        }
+        require(!now.isBefore(from) && now.isBefore(until)) { "Reader access CRL is stale or not yet valid" }
+        val numberExt = requireNotNull(crl.getExtensionValue("2.5.29.20")) { "Reader access CRL lacks CRLNumber" }
+        val numberOctets = unwrapDerOctetString(numberExt)
+        val numberBytes = unwrapDerTag(numberOctets, 0x02)
+        val crlNumber = BigInteger(numberBytes)
+        require(crlNumber.signum() >= 0 && numberBytes.size <= 20 && numberBytes.contentEquals(crlNumber.toByteArray())) {
+            "Invalid CRLNumber extension"
+        }
+        require(!crl.isRevoked(leaf)) { "Reader access certificate is revoked" }
+    }
+
+    private fun verifySignedRegistration(
+        policy: ProximityReaderAccessPolicy,
+        leaf: X509Certificate,
+        requestedAttributes: Set<String>,
+        now: Instant,
+    ) {
+        val reg = policy.signedRegistration
+        require(policy.trustedProjectionSigners.isNotEmpty()) { "No trusted RP registration projection signer configured" }
+        val payload = reg.canonicalPayload()
+        require(
+            reg.signature.size == EcdsaP1363.SIGNATURE_BYTES &&
+                policy.trustedProjectionSigners.any { key ->
+                    runCatching {
+                        X509Certificates.requireP256(key)
+                        EcdsaP1363.verify(key, payload, reg.signature)
+                    }.getOrDefault(false)
+                },
+        ) { "RP registration projection signature invalid" }
+        require(reg.registrationStatus == "REGISTERED") { "RP registration is not active" }
+        require(reg.certificateStatus == AccessCertificateStatus.CURRENT) { "RP access certificate is not current in projection" }
+        require(reg.validFrom.isBefore(reg.validUntil) && Duration.between(reg.validFrom, reg.validUntil) <= Duration.ofHours(24)) {
+            "RP registration projection validity window out of bounds"
+        }
+        require(!now.isBefore(reg.validFrom) && now.isBefore(reg.validUntil)) { "RP registration projection is stale" }
+        require(
+            reg.rpId.isNotBlank() && reg.serviceId.isNotBlank() &&
+                reg.serviceInstanceId.isNotBlank() && reg.intendedUse.isNotBlank() && reg.policyVersion.isNotBlank(),
+        ) { "RP registration projection missing mandatory identity/purpose binding" }
+        policy.expectedRpId?.let { require(reg.rpId == it) { "RP ID mismatch" } }
+        policy.expectedServiceId?.let { require(reg.serviceId == it) { "RP service ID mismatch" } }
+        policy.expectedServiceInstanceId?.let { require(reg.serviceInstanceId == it) { "RP service instance ID mismatch" } }
+        policy.expectedIntendedUse?.let { require(reg.intendedUse == it) { "RP intended use mismatch" } }
+        val leafDerHash = Encoding.lowercaseHex(Encoding.sha256(leaf.encoded))
+        val leafSpkiHash = Encoding.lowercaseHex(Encoding.sha256(leaf.publicKey.encoded))
+        require(reg.leafDerSha256 == leafDerHash && reg.leafSpkiSha256 == leafSpkiHash) {
+            "Reader access certificate does not match signed RP registration binding"
+        }
+        require(requestedAttributes.isNotEmpty() && requestedAttributes.all { it in reg.allowedAttributes }) {
+            "Requested attributes exceed signed RP registration policy"
+        }
+    }
+
+    private fun unwrapDerOctetString(bytes: ByteArray): ByteArray = unwrapDerTag(bytes, 0x04)
+
+    private fun unwrapDerTag(bytes: ByteArray, expectedTag: Int): ByteArray {
+        require(bytes.size >= 2 && (bytes[0].toInt() and 0xff) == expectedTag) { "Unexpected DER tag" }
+        var pos = 1
+        val first = bytes[pos++].toInt() and 0xff
+        val len = if (first < 128) first else {
+            val count = first and 0x7f
+            require(count in 1..3 && pos + count <= bytes.size && bytes[pos].toInt() != 0)
+            var v = 0
+            repeat(count) { v = (v shl 8) or (bytes[pos++].toInt() and 0xff) }
+            require(v >= 128)
+            v
+        }
+        require(pos + len == bytes.size) { "Trailing DER bytes" }
+        return bytes.copyOfRange(pos, pos + len)
+    }
 
     private fun readerIdentity(cert: X509Certificate): String? {
         val attributes = X500NameAttributes.parse(cert.subjectX500Principal.encoded)

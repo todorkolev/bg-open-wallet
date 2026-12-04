@@ -244,11 +244,12 @@ object Iso18013DeviceResponseVerifier {
         reader.requireEnd()
 
         val protectedMap = StrictCborReader(protectedHeader).readIntMap()
+        val unprotectedMap = StrictCborReader(unprotectedHeader).readIntMap()
+        validateCoseHeaderBuckets(protectedMap, unprotectedMap, setOf(COSE_HEADER_ALG, COSE_HEADER_X5CHAIN))
         val alg = StrictCborReader(requireNotNull(protectedMap[COSE_HEADER_ALG]) { "IssuerAuth missing alg" }).onlyInt()
         require(alg == COSE_ALG_ES256) { "Unsupported IssuerAuth algorithm: $alg" }
 
-        val unprotectedMap = StrictCborReader(unprotectedHeader).readIntMap()
-        val x5chainRaw = requireNotNull(unprotectedMap[COSE_HEADER_X5CHAIN]) { "IssuerAuth missing x5chain" }
+        val x5chainRaw = requireNotNull(protectedMap[COSE_HEADER_X5CHAIN] ?: unprotectedMap[COSE_HEADER_X5CHAIN]) { "IssuerAuth missing x5chain" }
         val certChain = parseX5Chain(x5chainRaw)
         require(certChain.size == 1) { "IssuerAuth x5chain must contain one document signer" }
 
@@ -269,6 +270,29 @@ object Iso18013DeviceResponseVerifier {
             "IssuerAuth COSE_Sign1 signature verification failed"
         }
         return Triple(payload, matchedRoot, signerCert)
+    }
+
+    private fun validateCoseHeaderBuckets(
+        protectedMap: Map<Int, ByteArray>,
+        unprotectedMap: Map<Int, ByteArray>,
+        supportedLabels: Set<Int>,
+    ) {
+        require(protectedMap.keys.intersect(unprotectedMap.keys).isEmpty()) {
+            "COSE header parameter appears in both protected and unprotected buckets"
+        }
+        require(2 !in unprotectedMap) { "COSE crit header is forbidden in unprotected bucket" }
+        protectedMap[2]?.let { critRaw ->
+            val items = StrictCborReader(critRaw).readEncodedArray()
+            require(items.isNotEmpty()) { "COSE crit header must not be empty" }
+            val seen = HashSet<Int>()
+            for (item in items) {
+                val label = StrictCborReader(item).onlyInt()
+                require(seen.add(label)) { "Duplicate label in COSE crit header" }
+                require(label in supportedLabels && label in protectedMap) {
+                    "Unsupported or absent critical COSE header parameter: $label"
+                }
+            }
+        }
     }
 
     private fun parseX5Chain(encoded: ByteArray): List<X509Certificate> {

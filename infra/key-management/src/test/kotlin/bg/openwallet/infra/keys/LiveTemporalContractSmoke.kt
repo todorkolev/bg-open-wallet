@@ -194,12 +194,14 @@ private fun trustCutover(catalogue: KeyCatalogue, root: X509Certificate, manager
         refuses(KeyBrokerRefusalReason.WRONG_IDENTITY) { active.acceptTimeAnchor(outsider, fixture.anchor0) }
         refuses(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON) { active.acceptTimeAnchor(producer, forged) }
         check(active.acceptTimeAnchor(producer, fixture.anchor0))
-        val ordinary = sign(active, "current-only".toByteArray())
+        val ordinary = sign(active, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray())
         check(ordinary.keyVersionId == currentVersion && !ordinary.publicKeySpki.contentEquals(next.spki))
-        val badProjection = initialProjection(boundFixture, bootstrap, fixture.nextKey.public.encoded) { input ->
-            sign(active, input).signature
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) { sign(active, "current-only".toByteArray()) }
+        refuses(KeyBrokerRefusalReason.WRONG_OPERATION) {
+            initialProjection(boundFixture, bootstrap, fixture.nextKey.public.encoded) { input ->
+                sign(active, input).signature
+            }
         }
-        refuses(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON) { active.recordInitialProjection(manager, badProjection) }
         val projection = initialProjection(boundFixture, bootstrap, next.spki) { input -> sign(active, input).signature }
         check(active.recordInitialProjection(manager, projection))
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { active.recordInitialProjection(manager, projection) }
@@ -248,7 +250,7 @@ private fun trustCutover(catalogue: KeyCatalogue, root: X509Certificate, manager
         check(active.cutoverTrust(manager, successor))
         restarted.requirePublicRetainedWithoutPrivate(keyId)
         check(runCatching { restarted.signP256(keyId, "old-private".toByteArray()) }.isFailure)
-        val signed = sign(active, "successor".toByteArray())
+        val signed = sign(active, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray())
         check(signed.keyVersionId == successor)
         refuses(KeyBrokerRefusalReason.MISSED_EXACT_TIME) { active.cutoverTrust(manager, successor) }
         // 05/06 tail: the retired version's timed reference holds removal; release history holds it forever.
@@ -269,7 +271,7 @@ private fun trustCutover(catalogue: KeyCatalogue, root: X509Certificate, manager
         recovered.provisionStaticCatalogue()
         refuses(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME) { sign(recovered, "no-time-after-restart".toByteArray()) }
         check(recovered.acceptTimeAnchor(producer, later))
-        check(sign(recovered, "restart-successor".toByteArray()).keyVersionId == successor)
+        check(sign(recovered, "BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray()).keyVersionId == successor)
         // The timed reference has now expired, so removal of the retired version's history is allowed ...
         check(recovered.canRemoveVerification(manager, currentVersion))
         println("NON_LIVE_CONTRACT_ONLY_ROW_05_REMOVAL_ALLOWED_ONLY_AFTER_MAX_REFERENCED_EXPIRY=PASS")

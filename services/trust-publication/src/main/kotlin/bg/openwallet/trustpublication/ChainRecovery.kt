@@ -17,6 +17,7 @@ internal class ChainEngine(
     private val clock: Clock,
 ) {
     private val namespace = ProjectionNamespace(contract.artifactId, context.profileId, context.runId)
+    private val cutover = context.runStart.plus(Duration.ofHours(profile.rotationHours))
     private val codec = ProjectionCodec(profile, contract, signers)
     private var persisted: PersistedChain? = persistence.load(namespace)
     private var heads: List<ProjectionHead> = persisted?.let(::recoverStored).orEmpty()
@@ -58,6 +59,15 @@ internal class ChainEngine(
 
     private fun requireFinalSecond() {
         if (clock.instant().epochSecond != context.teardown.epochSecond) invalid()
+    }
+
+    private fun isFirstPostCutover(issued: Instant): Boolean =
+        contract.artifactId == profile.projection.artifactId &&
+            issued == cutover &&
+            heads.lastOrNull()?.issuedAt?.let { it < cutover } == true
+
+    private fun requireCutoverSecond() {
+        if (clock.instant().epochSecond != cutover.epochSecond) invalid()
     }
 
     private fun envelope(at: Instant, decision: ObjectNode?, validityHours: Long, sequence: Long,
@@ -137,7 +147,9 @@ internal class ChainEngine(
         input: ByteArray, payload: ObjectNode, kid: String, finalize: Boolean, pending: PendingChainLink?,
         beforeFinalCommit: () -> Unit,
     ): ProjectionHead {
+        val cutoverLink = isFirstPostCutover(payload.instant("issued_at"))
         if (finalize) requireFinalSecond()
+        if (cutoverLink) requireCutoverSecond()
         val nextHead = signHead(input, payload, kid, finalize)
         val nextState = PersistedChain(persisted?.objects.orEmpty() + nextHead.compact, finalize)
         val expectedDigest = persisted?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
@@ -146,6 +158,7 @@ internal class ChainEngine(
                 beforeFinalCommit()
                 requireFinalSecond()
             }
+            if (cutoverLink) requireCutoverSecond()
         }
         if (!committed) conflict()
         persisted = nextState
@@ -356,8 +369,10 @@ internal class ChainPageVerifier(
         if (successor.text("state") != if (preCutover) "NEXT" else "CURRENT") invalid()
         if (predecessor.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
             successor.instant("signing_not_after") <= cutover ||
+            successor.instant("signing_not_after") != context.teardown ||
             kid != signer.text("key_version_id") || issued < signer.instant("signing_not_before") ||
-            issued != context.teardown && issued >= signer.instant("signing_not_after") ||
+            issued > signer.instant("signing_not_after") ||
+            issued != context.teardown && issued == signer.instant("signing_not_after") ||
             issued < signer.instant("valid_from") || issued > signer.instant("valid_until") ||
             issued == signer.instant("valid_until") && issued != context.teardown
         ) invalid()

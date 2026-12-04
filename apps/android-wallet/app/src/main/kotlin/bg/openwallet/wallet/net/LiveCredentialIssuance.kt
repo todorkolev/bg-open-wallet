@@ -772,7 +772,8 @@ internal object HolderSdJwtVerifier {
                 payload["iat"] !is Long || payload["nbf"] != payload["iat"] || payload["_sd_alg"] != "sha-256" ||
                 claims != setOf("member") || disclosed["member"] != true ||
                 status.keys != setOf("status_list") || list.keys != setOf("idx", "uri") ||
-                (list["idx"] as? Long)?.let { it in 0L..16_383L } != true ||
+                (list["idx"] as? Long)?.let { it in 0L until 16_384L } != true ||
+                uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
                 !uri.hasSameOrigin(membershipStatusOrigin) ||
                 uri.rawPath?.matches(Regex("/membership/$runPath/[A-Za-z0-9_-]{1,96}")) != true ||
                 embedded != mapOf("rulebook" to membershipPolicy["rulebook"], "standard_pin" to membershipPolicy["standard_pin"],

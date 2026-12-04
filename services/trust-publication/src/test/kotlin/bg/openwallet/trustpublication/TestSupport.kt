@@ -1,6 +1,7 @@
 package bg.openwallet.trustpublication
 
 import bg.openwallet.infra.keys.FinalStatusListDigest
+import bg.openwallet.infra.keys.FrozenFinalListLayout
 
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.Extension
@@ -75,6 +76,11 @@ internal class DelegatingFinalStatusSource(@Volatile var delegate: FinalStatusPu
     override fun expectedLists(): Map<String, String> = delegate.expectedLists()
     override fun fetchList(uri: String, digest: String): ByteArray? = delegate.fetchList(uri, digest)
     override fun fetchPidSnapshot(digest: String): ByteArray? = delegate.fetchPidSnapshot(digest)
+    override fun discoverPreparedFinal(): PreparedFinalStatusPublication? = delegate.discoverPreparedFinal()
+    override fun expectedListLayout(uri: String): FrozenFinalListLayout? = delegate.expectedListLayout(uri)
+    override fun priorPidSnapshotHead(): PriorPidSnapshotHead? = delegate.priorPidSnapshotHead()
+    override val requirePerIndexLayout: Boolean get() = delegate.requirePerIndexLayout
+    override val requirePriorPidSnapshot: Boolean get() = delegate.requirePriorPidSnapshot
 }
 
 internal data class TestEnvironment(
@@ -202,7 +208,8 @@ internal data class TestEnvironment(
             check(timePersistence.compareAndSwap(timeNamespace, null, null, PersistedChain(listOf(timeGenesis))))
             val anchors = TrustedTimeAnchorService(profile, verified.context, time, timePersistence, clock,
                 verified.genesisDigests.getValue(profile.trustedTime.artifactId))
-            val finalStatus = TestFinalStatus(profile, certificates)
+            val finalStatus = TestFinalStatus(profile, certificates,
+                verified.genesisDigests.getValue("STATUS_PID_PAIR_SNAPSHOT"))
             val finalStatusHolder = DelegatingFinalStatusSource(finalStatus)
             val projections = TrustProjectionService(profile, verified, current, successor, decision, projectionPersistence,
                 clock, finalStatusHolder, anchors)
@@ -229,9 +236,14 @@ private val testLeafTemplates by lazy {
     }
 }
 
-internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map<String, Pair<TestSigner, ByteArray>>) :
-    FinalStatusPublicationSource {
+internal class TestFinalStatus(
+    profile: CanonicalTrustProfile,
+    certificates: Map<String, Pair<TestSigner, ByteArray>>,
+    private val priorPidDigest: String = "2".repeat(64),
+    private val priorPidSequence: Long = 0L,
+) : FinalStatusPublicationSource {
     private val objects = linkedMapOf<String, ByteArray>()
+    private val layouts = linkedMapOf<String, FrozenFinalListLayout>()
     private val expiry = TEARDOWN.plus(Duration.ofDays(31))
     val rows = listOf(
         Triple("KA_KEY_STORAGE_STATUS", "ka", "ka-status-signer"),
@@ -251,6 +263,20 @@ internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map
                 else -> 0
             }
         }
+        layouts[uri] = if (pid) {
+            FrozenFinalListLayout(
+                assignedIndices = emptySet(),
+                decoyValidIndices = (4_096 until 7_168).toSet(),
+                decoyInvalidIndices = (2_048 until 4_096).toSet(),
+                decoySuspendedIndices = (0 until 2_048).toSet(),
+            )
+        } else {
+            FrozenFinalListLayout(
+                assignedIndices = emptySet(),
+                decoyValidIndices = (4_096 until 7_168).toSet(),
+                decoyInvalidIndices = (0 until 4_096).toSet(),
+            )
+        }
         val zlib = java.io.ByteArrayOutputStream().also { out ->
             java.util.zip.DeflaterOutputStream(out).use { it.write(packed) }
         }.toByteArray()
@@ -258,7 +284,7 @@ internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map
             .put("iat", TEARDOWN.epochSecond).put("exp", expiry.epochSecond).put("ttl", 900)
             .put("profile_id", profile.profileId).put("run_id", RUN_ID)
             .set("status_list", JSON.createObjectNode().put("bits", if (pid) 2 else 1).put("lst", B64.encodeToString(zlib)))
-        if (pid) payload.put("pid_status_epoch", 1)
+        if (pid) payload.put("pid_status_epoch", priorPidSequence + 1L)
         val raw = signCompact(profile, signer, "statuslist+jwt", payload) {
             it.putArray("x5c").add(Base64.getEncoder().encodeToString(cert))
         }.bytes()
@@ -267,8 +293,8 @@ internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map
     }
     private val snapshot = signCompact(profile, certificates.getValue("pid-status-signer").first,
         "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
-        JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", 1)
-            .put("issued_at", TEARDOWN.toString()).put("expires_at", expiry.toString()).put("previous_digest", "3".repeat(64))
+        JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", priorPidSequence + 1L)
+            .put("issued_at", TEARDOWN.toString()).put("expires_at", expiry.toString()).put("previous_digest", priorPidDigest)
             .also { payload ->
                 for ((field, type) in mapOf("pid_mdoc_lists" to "PID_MDOC", "pid_sd_jwt_vc_lists" to "PID_SD_JWT_VC")) {
                     val row = rows.single { it.statusType == type }
@@ -278,10 +304,18 @@ internal class TestFinalStatus(profile: CanonicalTrustProfile, certificates: Map
     val snapshotDigest = sha256Hex(snapshot)
     var unavailableUri: String? = null
     var snapshotAvailable = true
+    var customPriorPidHead: PriorPidSnapshotHead? = PriorPidSnapshotHead(priorPidSequence, priorPidDigest)
+    var customLayouts: MutableMap<String, FrozenFinalListLayout> = layouts
 
+    override val requirePerIndexLayout: Boolean = true
+    override val requirePriorPidSnapshot: Boolean = true
     override fun expectedLists() = rows.associate { it.listUri to it.statusType }
     override fun fetchList(uri: String, digest: String) = objects[uri]?.takeIf { uri != unavailableUri && sha256Hex(it) == digest }?.copyOf()
     override fun fetchPidSnapshot(digest: String) = snapshot.takeIf { snapshotAvailable && digest == snapshotDigest }?.copyOf()
+    override fun expectedListLayout(uri: String): FrozenFinalListLayout? = customLayouts[uri]
+    override fun priorPidSnapshotHead(): PriorPidSnapshotHead? = customPriorPidHead
+    override fun discoverPreparedFinal(): PreparedFinalStatusPublication? =
+        if (snapshotAvailable && unavailableUri == null) PreparedFinalStatusPublication(rows, snapshotDigest) else null
 }
 
 private fun trustRoots(profile: CanonicalTrustProfile): ArrayNode = JSON.createArrayNode().also { roots ->

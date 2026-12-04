@@ -553,10 +553,12 @@ class ProximityAndPidBatchTest {
         val requestPlaintext = reader.signedRequest(pki)
         var receivedRequest: ParsedMdocDeviceRequest? = null
         var receivedTranscript: ByteArray? = null
+        val policy = pki.accessPolicy()
         val responseSessionData = answerTestSessionEstablishment(
             engagement,
             reader.establishment(requestPlaintext),
             trustedReaderRoots = listOf(pki.root),
+            readerAccessPolicy = policy,
         ) { transcript, req ->
             receivedRequest = req
             receivedTranscript = transcript.copyOf()
@@ -569,7 +571,7 @@ class ProximityAndPidBatchTest {
 
         // An unsigned request is refused before any response builder runs.
         val engagement2 = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(engagement2, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root))
+        controller.startPresentation(engagement2, hasBlePermissions = false, trustedReaderRoots = listOf(pki.root), readerAccessPolicy = policy)
         val reader2 = TestReaderSession(engagement2)
         var builderInvoked = false
         val refused = assertThrows(MdocRequestRefused::class.java) {
@@ -577,6 +579,7 @@ class ProximityAndPidBatchTest {
                 engagement2,
                 reader2.establishment(reader2.unsignedRequest()),
                 trustedReaderRoots = listOf(pki.root),
+                readerAccessPolicy = policy,
             ) { _, _ ->
                 builderInvoked = true
                 ByteArray(0)
@@ -602,13 +605,15 @@ class ProximityAndPidBatchTest {
         val transmitted = mutableListOf<ByteArray>()
 
         // 1. Incoming SessionEstablishment -> awaits consent; ZERO PIDs consumed, ZERO SessionData transmitted!
+        val policy = pki.accessPolicy()
         val eng1 = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(eng1, hasBlePermissions = false, trustedReaderRoots = roots)
+        controller.startPresentation(eng1, hasBlePermissions = false, trustedReaderRoots = roots, readerAccessPolicy = policy)
         val reader1 = TestReaderSession(eng1)
         val parsed = controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = reader1.establishment(reader1.signedRequest(pki)),
             trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         assertEquals("eu.europa.ec.av.1", parsed.docType)
         assertEquals(listOf("age_over_18"), parsed.allElementIdentifiers)
@@ -627,12 +632,13 @@ class ProximityAndPidBatchTest {
 
         // 3. Explicit Allow -> consumes exactly 1 PID inside scoped block and transmits encrypted SessionData!
         val eng2 = WalletOwnedMdocEngagement.start()
-        controller.startPresentation(eng2, hasBlePermissions = false, trustedReaderRoots = roots)
+        controller.startPresentation(eng2, hasBlePermissions = false, trustedReaderRoots = roots, readerAccessPolicy = policy)
         val reader2 = TestReaderSession(eng2)
         controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = reader2.establishment(reader2.signedRequest(pki)),
             trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         assertEquals(2, pool.remainingCount)
         assertTrue(transmitted.isEmpty())
@@ -867,14 +873,16 @@ class ProximityAndPidBatchTest {
 
         // 1. Signing returns null -> MUST fail closed: transmit ONLY ISO 18013-5 termination (status=20),
         // NEVER transmit issuerSigned or empty deviceAuth: {}!
+        val policy = pki.accessPolicy()
         val engFail = WalletOwnedMdocEngagement.start()
         val (estFail, _) = makeEstablishment(engFail)
         val sentFail = mutableListOf<ByteArray>()
-        controller.startPresentation(engFail, hasBlePermissions = false, trustedReaderRoots = roots)
+        controller.startPresentation(engFail, hasBlePermissions = false, trustedReaderRoots = roots, readerAccessPolicy = policy)
         controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = estFail,
             trustedReaderRoots = roots,
             sendOverTransport = { sentFail += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         val failOutcome = controller.approvePendingPresentation { transcript, req ->
             pool.withNextForPresentation { pid ->
@@ -907,11 +915,12 @@ class ProximityAndPidBatchTest {
         val engOk = WalletOwnedMdocEngagement.start()
         val (estOk, readerOk) = makeEstablishment(engOk)
         val sentOk = mutableListOf<ByteArray>()
-        controller.startPresentation(engOk, hasBlePermissions = false, trustedReaderRoots = roots)
+        controller.startPresentation(engOk, hasBlePermissions = false, trustedReaderRoots = roots, readerAccessPolicy = policy)
         controller.receiveIncomingSessionEstablishment(
             sessionEstablishmentCbor = estOk,
             trustedReaderRoots = roots,
             sendOverTransport = { sentOk += it.copyOf(); true },
+            readerAccessPolicy = policy,
         )
         val okOutcome = controller.approvePendingPresentation { transcript, req ->
             pool.withNextForPresentation { pid ->
@@ -1066,8 +1075,8 @@ class ProximityAndPidBatchTest {
             serial: Long,
             isCa: Boolean,
             pathLen: Int? = null,
-            keyUsageBits: Byte? = if (isCa) 0x04 else 0x80.toByte(),
-            keyUsageUnused: Int = if (isCa) 2 else 7,
+            keyUsageBits: Byte? = if (isCa) 0x06 else 0x80.toByte(),
+            keyUsageUnused: Int = if (isCa) 1 else 7,
             extraExtensions: List<ByteArray> = emptyList(),
         ): java.security.cert.X509Certificate {
             val algId = derSeq(derOid("1.2.840.10045.4.3.2"))
@@ -1179,11 +1188,20 @@ class ProximityAndPidBatchTest {
             extraExtensions = listOf(readerEku),
         )
 
+        val intermediateCrl = bg.openwallet.androidwallet.testing.TestX509.crl(
+            intermediate,
+            intKey.private,
+            now.minusSeconds(60),
+            now.plusSeconds(3_600),
+        )
+        val leafPolicy = bg.openwallet.androidwallet.testing.TestX509.readerAccessPolicy(leaf, intermediateCrl, now)
+
         val parsedIncluded = MdocDeviceRequestParser.inspect(
             deviceRequestCbor = buildRequestWithReaderAuth(leafKey.private, listOf(leaf, intermediate, rootPathLen0)),
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen0),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("[leaf, intermediate, root(pathLen=0)] must be rejected", parsedIncluded.readerAuthVerified)
 
@@ -1192,6 +1210,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen0),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("[leaf, intermediate] under root(pathLen=0) must be rejected", parsedOmitted.readerAuthVerified)
 
@@ -1202,6 +1221,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertTrue("[leaf, intermediate] under root(pathLen=1) must verify", parsedValid.readerAuthVerified)
         assertEquals("Verified Reader", parsedValid.readerIdentity)
@@ -1216,6 +1236,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("Intermediate with unsupported critical extension must be rejected", parsedBadInt.readerAuthVerified)
 
@@ -1230,6 +1251,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("Leaf without digitalSignature keyUsage must be rejected", parsedNoDigitalSig.readerAuthVerified)
 
@@ -1244,6 +1266,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("Non-P-256 leaf key must be rejected", parsedP384.readerAuthVerified)
 
@@ -1254,6 +1277,7 @@ class ProximityAndPidBatchTest {
             sessionTranscript = transcript,
             trustedReaderRoots = listOf(rootPathLen1),
             now = now,
+            readerAccessPolicy = leafPolicy,
         )
         assertFalse("Leaf without ReaderAuth EKU must be rejected", parsedNoEku.readerAuthVerified)
         assertEquals(MdocRefusalReason.READER_AUTH_INVALID, parsedNoEku.readerAuthFailure)
@@ -1268,6 +1292,7 @@ class ProximityAndPidBatchTest {
                 sessionTranscript = transcript,
                 trustedReaderRoots = listOf(rootPathLen1),
                 now = now,
+                readerAccessPolicy = leafPolicy,
             ).readerAuthVerified,
         )
 
@@ -1279,6 +1304,7 @@ class ProximityAndPidBatchTest {
                 transcript,
                 listOf(rootPathLen1),
                 now,
+                readerAccessPolicy = leafPolicy,
             ).readerIdentity,
         )
         assertEquals(
@@ -1289,6 +1315,7 @@ class ProximityAndPidBatchTest {
                     transcript,
                     listOf(rootPathLen0),
                     now,
+                    readerAccessPolicy = leafPolicy,
                 )
             }.reason,
         )

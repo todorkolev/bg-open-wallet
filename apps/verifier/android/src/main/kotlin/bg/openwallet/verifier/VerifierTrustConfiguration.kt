@@ -139,12 +139,20 @@ internal class VerifierTrustConfiguration(
                 val pins = requireNotNull(packagedText("verifier-trusted-time.json", MAX_TRUST_LIST_BYTES))
                 VerifierTrustedTime.fromRelease(pins, android.os.SystemClock::elapsedRealtime)
             }.getOrNull()
-            val clock = { checkNotNull(trustedTime?.now()) { "Trusted time is unconfigured" } }
+            val trustedClock: () -> Instant? = { trustedTime?.now() }
+            val clock = { checkNotNull(trustedClock()) { "Trusted time is unconfigured" } }
+            val configuredAccessRoots = VerifierTrustListLoader.configuredRpAccessRoots()
+            var configuration: VerifierTrustConfiguration? = null
+            val approvedAccessRoots: () -> List<X509Certificate> = {
+                (configuration?.currentTrustList()?.rpAccessRoots.orEmpty() + configuredAccessRoots).distinct()
+            }
             return VerifierTrustConfiguration(
                 directory = directory,
                 reader = VerifierReaderProvisioning(
-                    AndroidReaderProvisioningKeyStore(),
-                    FileTextStore(File(directory, "reader-chain.pem")),
+                    keys = AndroidReaderProvisioningKeyStore(),
+                    store = FileTextStore(File(directory, "reader-chain.pem")),
+                    approvedAccessRoots = approvedAccessRoots,
+                    clock = trustedClock,
                 ),
                 loader = VerifierTrustListLoader(operatorAnchors, clock),
                 clock = clock,
@@ -157,7 +165,7 @@ internal class VerifierTrustConfiguration(
                     val crl = requireNotNull(packagedText("poa-document-signer-crl.b64", MAX_TRUST_LIST_BYTES))
                     PoaVerifierTrust.fromRelease(projection, Base64.getDecoder().decode(crl.trim()))
                 }.getOrNull(),
-            )
+            ).also { configuration = it }
         }
         private fun packagedText(name: String, limit: Int): String? =
             VerifierTrustListLoader::class.java.getResourceAsStream(name)?.use { input ->

@@ -214,7 +214,7 @@ class StatusProfileAndTrustRefreshTest {
         val operator = TestLote.Operator(now)
         val directory = Files.createTempDirectory("verifier-trust").toFile()
         val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
-        val reader = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), clock = { now })
+        val reader = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), approvedAccessRoots = { emptyList() }, clock = { now })
         fun list(sequence: Long, root: X509Certificate) = operator.sign(
             listOf(TestLote.Entity("iaca", TestLote.PID, listOf(root))), now.minusSeconds(60), now.plusSeconds(86_400), sequence,
         )
@@ -402,7 +402,7 @@ class StatusProfileAndTrustRefreshTest {
         inspect: (ParsedMdocDeviceRequest, ByteArray) -> Unit = { _, _ -> },
         verify: (VerifierSession, ByteArray, ByteArray) -> Unit,
     ) {
-        val (provisioning, rpRoot) = provisionReader()
+        val (provisioning, rpRoot, policy) = provisionReader()
         val session = VerifierSession(scheduleExpiryOverride = {})
         session.presentationTimeSource = { now }
         session.provisionedReaderSigner = { provisioning.signer() }
@@ -422,7 +422,13 @@ class StatusProfileAndTrustRefreshTest {
         val establishment = requireNotNull(controller.pendingSessionEstablishmentForTest())
         val sessionData = wallet.openIncomingSessionEstablishment(establishment, handoverCbor = null).use { opened ->
             val transcript = opened.session.sessionTranscript
-            val parsed = MdocDeviceRequestVerifier.parse(opened.deviceRequest, transcript, trustedReaderRoots = listOf(rpRoot))
+            val parsed = MdocDeviceRequestVerifier.parse(
+                opened.deviceRequest,
+                transcript,
+                trustedReaderRoots = listOf(rpRoot),
+                now = now,
+                readerAccessPolicy = policy,
+            )
             if (enforceProfile) MdocDeviceRequestVerifier.requireAgeProfile(parsed)
             val request = mutate(parsed)
             val response = MdocDeviceResponseBuilder.build(request, issuerSigned, transcript) { sigStructure ->
@@ -464,18 +470,20 @@ class StatusProfileAndTrustRefreshTest {
         return "$input.${b64.encodeToString(signature)}".toByteArray(Charsets.US_ASCII)
     }
 
-    private fun provisionReader(): Pair<VerifierReaderProvisioning, X509Certificate> {
-        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), clock = { now })
-        val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Status Age Reader", "Test RP"))
+    private fun provisionReader(): Triple<VerifierReaderProvisioning, X509Certificate, bg.openwallet.androidwallet.ProximityReaderAccessPolicy> {
         val rpKey = TestX509.p256()
         val rpName = TestX509.name("Test RP Access CA")
         val rpRoot = TestX509.issue(rpName, rpName, rpKey.public, rpKey.private, 1, now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0)
+        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), approvedAccessRoots = { listOf(rpRoot) }, clock = { now })
+        val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Status Age Reader", "Test RP"))
         val readerLeaf = TestX509.issue(
             TestX509.name("Status Age Reader", "Test RP"), rpName, csrKey, rpKey.private, 2,
             now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
         provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
-        return provisioning to rpRoot
+        val crl = TestX509.crl(rpRoot, rpKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
+        val policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        return Triple(provisioning, rpRoot, policy)
     }
 
     private fun zlib(data: ByteArray): ByteArray {

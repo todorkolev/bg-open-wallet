@@ -49,7 +49,11 @@ internal fun attestationConfigurationFromEnvironment(
     val admittedKaSpkis = environment["BGOW_ADMITTED_KA_SIGNER_SPKI_SHA256"].orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
     val nonceSignerPrefix = "BGOW_ATTEST_NONCE_SIGNER"
+    val production = isProductionEnvironment(environment)
     val nonceCallback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
+    require(!production || nonceCallback != null) {
+        "Production PoA nonce handoff requires BGOW_WP_INTERNAL_BASE_URL and BGOW_WP_ISSUER_CALLBACK_SECRET"
+    }
     val callbackSecret = nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) }
     val nonceTokens = if (environment.keys.any { it.startsWith(nonceSignerPrefix) }) {
         IssuerNonceTokens(
@@ -59,7 +63,7 @@ internal fun attestationConfigurationFromEnvironment(
     } else null
     val extendedEnabled = environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true ||
         mdlSigner != null || ehicSigner != null
-    require(!isProductionEnvironment(environment) || !extendedEnabled || nonceTokens != null) {
+    require(!production || !extendedEnabled || nonceTokens != null) {
         "Production extended issuance requires BGOW_ATTEST_NONCE_SIGNER_{PUBLIC_KEY_X509,PRIVATE_KEY_PKCS8}"
     }
     return AttestationConfiguration(
@@ -96,6 +100,7 @@ internal fun attestationConfigurationFromEnvironment(
             if (httpClient == null) IssuerNonceCallback(it, checkNotNull(callbackSecret))
             else IssuerNonceCallback(it, checkNotNull(callbackSecret), httpClient)
         },
+        requirePoaNonceCallback = production,
         extendedMinimumKeyAssurance = configuredExtendedMinimumAssurance(environment),
         pidIssuer = pidIssuer,
         extendedAuthority = environment["BGOW_ATTEST_EXTENDED_AUTHORITY"]?.trim()?.let(::requireAuthority),

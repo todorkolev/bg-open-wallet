@@ -198,12 +198,13 @@ public enum MdocIssuerSignedVerifier {
         try cursor.requireEnd()
         var protectedCursor = MdocCBORCursor(protectedHeader)
         let protectedMap = try protectedCursor.readIntMap()
+        var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
+        let unprotectedMap = try unprotectedCursor.readIntMap()
+        try Self.validateCOSEHeaderBuckets(protectedMap: protectedMap, unprotectedMap: unprotectedMap, supportedLabels: [1, 33])
         var algorithmCursor = MdocCBORCursor(try required(protectedMap[1]))
         try requireContract(try algorithmCursor.readInt() == -7, "IssuerAuth must be ES256")
         try algorithmCursor.requireEnd()
-        var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
-        let unprotectedMap = try unprotectedCursor.readIntMap()
-        let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(unprotectedMap[33] ?? protectedMap[33]))
+        let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(protectedMap[33] ?? unprotectedMap[33]))
         try requireContract(chain.count == 1, "IssuerAuth x5chain must contain one document signer")
         let signerSPKI = try documentSignerSPKI(chain, roots: roots, now: now)
         let signer = try WalletECDSA.publicKey(fromSPKI: signerSPKI)
@@ -219,6 +220,34 @@ public enum MdocIssuerSignedVerifier {
         let mso = try outer.readTag24Bytes()
         try outer.requireEnd()
         return (mso, signerSPKI, chain[0])
+    }
+
+    static func validateCOSEHeaderBuckets(
+        protectedMap: [Int64: Data],
+        unprotectedMap: [Int64: Data],
+        supportedLabels: Set<Int64>
+    ) throws {
+        try requireContract(
+            Set(protectedMap.keys).isDisjoint(with: Set(unprotectedMap.keys)),
+            "COSE header parameter appears in both protected and unprotected buckets"
+        )
+        try requireContract(unprotectedMap[2] == nil, "COSE crit header is forbidden in unprotected bucket")
+        if let critRaw = protectedMap[2] {
+            var critCursor = MdocCBORCursor(critRaw)
+            let items = try critCursor.readEncodedArray()
+            try requireContract(!items.isEmpty, "COSE crit header must not be empty")
+            var seen: Set<Int64> = []
+            for item in items {
+                var itemCursor = MdocCBORCursor(item)
+                let label = try itemCursor.readInt()
+                try itemCursor.requireEnd()
+                try requireContract(seen.insert(label).inserted, "Duplicate label in COSE crit header")
+                try requireContract(
+                    supportedLabels.contains(label) && protectedMap[label] != nil,
+                    "Unsupported or absent critical COSE header parameter"
+                )
+            }
+        }
     }
 
     /// Validates an issuer signing chain (trailing root copy tolerated) against each trusted IACA root.

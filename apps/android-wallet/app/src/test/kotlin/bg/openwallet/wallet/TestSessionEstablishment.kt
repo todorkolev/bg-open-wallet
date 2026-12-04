@@ -1,5 +1,6 @@
 package bg.openwallet.wallet
 
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.wallet.proximity.MdocDeviceRequestParser
 import bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest
@@ -9,11 +10,17 @@ internal fun answerTestSessionEstablishment(
     engagement: WalletOwnedMdocEngagement,
     sessionEstablishment: ByteArray,
     trustedReaderRoots: List<X509Certificate>,
+    readerAccessPolicy: ProximityReaderAccessPolicy? = null,
     buildDeviceResponse: (ByteArray, ParsedMdocDeviceRequest) -> ByteArray,
 ): ByteArray = engagement.openIncomingSessionEstablishment(sessionEstablishment, null).use { incoming ->
     val transcript = incoming.session.sessionTranscript.copyOf()
     try {
-        val request = MdocDeviceRequestParser.parse(incoming.deviceRequest, transcript, trustedReaderRoots)
+        val request = MdocDeviceRequestParser.parse(
+            incoming.deviceRequest,
+            transcript,
+            trustedReaderRoots,
+            readerAccessPolicy = readerAccessPolicy,
+        )
         val response = buildDeviceResponse(transcript, request)
         try {
             incoming.session.encryptDeviceResponse(response).encoded

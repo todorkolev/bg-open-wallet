@@ -574,6 +574,7 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
         _ sessionEstablishmentCBOR: Data,
         handoverCBOR: Data? = nil,
         trustedReaderRoots: [Data],
+        readerAccessPolicy: ProximityReaderAccessPolicy? = nil,
         now: Date = Date()
     ) throws -> IncomingMdocSessionRequest {
         var parsed: ParsedMdocSessionEstablishment
@@ -600,6 +601,7 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
                 plaintextRequest,
                 sessionTranscript: session.sessionTranscript,
                 trustedReaderRoots: trustedReaderRoots,
+                readerAccessPolicy: readerAccessPolicy,
                 now: now
             )
             return IncomingMdocSessionRequest(session: session, parsedRequest: parsedRequest)
@@ -923,12 +925,110 @@ func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicKey {
     return try WalletECDSA.publicKey(x: xBytes, y: yBytes)
 }
 
+/// Signed RP registration projection binding a proximity access certificate to its RP/service/instance/purpose.
+public struct SignedProximityRPRegistration: Sendable, Equatable {
+    public static let domain = "BGOW_SIGNED_PROXIMITY_RP_PROJECTION_V1"
+
+    public let rpID: String
+    public let serviceID: String
+    public let serviceInstanceID: String
+    public let intendedUse: String
+    public let policyVersion: String
+    public let allowedAttributes: Set<String>
+    public let leafDERSHA256: String
+    public let leafSPKISHA256: String
+    public let validFrom: Int64
+    public let validUntil: Int64
+    public let registrationStatus: String
+    public let certificateStatus: AccessCertificateStatus
+    public let signature: Data
+
+    public init(
+        rpID: String,
+        serviceID: String,
+        serviceInstanceID: String,
+        intendedUse: String,
+        policyVersion: String,
+        allowedAttributes: Set<String>,
+        leafDERSHA256: String,
+        leafSPKISHA256: String,
+        validFrom: Int64,
+        validUntil: Int64,
+        registrationStatus: String = "REGISTERED",
+        certificateStatus: AccessCertificateStatus = .current,
+        signature: Data
+    ) {
+        self.rpID = rpID
+        self.serviceID = serviceID
+        self.serviceInstanceID = serviceInstanceID
+        self.intendedUse = intendedUse
+        self.policyVersion = policyVersion
+        self.allowedAttributes = allowedAttributes
+        self.leafDERSHA256 = leafDERSHA256
+        self.leafSPKISHA256 = leafSPKISHA256
+        self.validFrom = validFrom
+        self.validUntil = validUntil
+        self.registrationStatus = registrationStatus
+        self.certificateStatus = certificateStatus
+        self.signature = signature
+    }
+
+    public func canonicalPayload() throws -> Data {
+        try CanonicalJSON.encode([
+            "allowed_attributes": allowedAttributes.sorted(),
+            "certificate_status": certificateStatus.rawValue,
+            "domain": Self.domain,
+            "intended_use": intendedUse,
+            "leaf_der_sha256": leafDERSHA256,
+            "leaf_spki_sha256": leafSPKISHA256,
+            "policy_version": policyVersion,
+            "registration_status": registrationStatus,
+            "rp_id": rpID,
+            "service_id": serviceID,
+            "service_instance_id": serviceInstanceID,
+            "valid_from": validFrom,
+            "valid_until": validUntil,
+        ])
+    }
+}
+
+/// Pre-disclosure proximity ReaderAuth CRL and signed RP registration policy.
+public struct ProximityReaderAccessPolicy: Sendable {
+    public let accessCertificateCRLDER: Data
+    public let signedRegistration: SignedProximityRPRegistration
+    public let trustedProjectionSigners: [WalletECPublicKey]
+    public let expectedRPID: String?
+    public let expectedServiceID: String?
+    public let expectedServiceInstanceID: String?
+    public let expectedIntendedUse: String?
+
+    public init(
+        accessCertificateCRLDER: Data,
+        signedRegistration: SignedProximityRPRegistration,
+        trustedProjectionSigners: [WalletECPublicKey],
+        expectedRPID: String? = nil,
+        expectedServiceID: String? = nil,
+        expectedServiceInstanceID: String? = nil,
+        expectedIntendedUse: String? = nil
+    ) {
+        self.accessCertificateCRLDER = accessCertificateCRLDER
+        self.signedRegistration = signedRegistration
+        self.trustedProjectionSigners = trustedProjectionSigners
+        self.expectedRPID = expectedRPID
+        self.expectedServiceID = expectedServiceID
+        self.expectedServiceInstanceID = expectedServiceInstanceID
+        self.expectedIntendedUse = expectedIntendedUse
+    }
+}
+
 /// Strict holder-side `DeviceRequest` parser and ReaderAuth verifier.
 ///
 /// ReaderAuth is always required: an ES256 `COSE_Sign1` over
 /// `ReaderAuthenticationBytes = #6.24(bstr .cbor ["ReaderAuthentication", SessionTranscript, ItemsRequestBytes])`
-/// whose `x5chain` validates (EKU `1.0.18013.5.1.6`, validity, digitalSignature, CA path) to one
-/// of the configured reader roots, and whose leaf names a non-blank relying-party identity.
+/// whose `x5chain` validates (EKU `1.0.18013.5.1.6`, validity, digitalSignature, CA path with trust
+/// root omitted, access-certificate CRL, and signed RP registration/service/instance/purpose
+/// binding) to one of the configured reader roots, and whose leaf names a non-blank relying-party
+/// identity.
 public enum MdocDeviceRequestVerifier {
     public static let maxRequestBytes = 64 * 1024
     static let coseHeaderAlgorithm: Int64 = 1
@@ -944,6 +1044,7 @@ public enum MdocDeviceRequestVerifier {
         _ deviceRequest: Data,
         sessionTranscript: Data,
         trustedReaderRoots: [Data],
+        readerAccessPolicy: ProximityReaderAccessPolicy? = nil,
         now: Date = Date()
     ) throws -> ParsedMdocDeviceRequest {
         let structure: RequestStructure
@@ -955,16 +1056,22 @@ public enum MdocDeviceRequestVerifier {
             throw MdocRequestRefused(.malformed, "DeviceRequest is malformed")
         }
         var identity: String?
+        let requestedAttributes = Set(structure.elements.values.flatMap { $0.keys })
         let failure: MdocRefusalReason?
         if let readerAuth = structure.readerAuth {
-            if trustedReaderRoots.isEmpty {
+            if trustedReaderRoots.isEmpty || readerAccessPolicy == nil {
                 failure = .readerTrustUnconfigured
-            } else {
+            } else if let policy = readerAccessPolicy {
                 identity = verifyReaderAuth(
                     readerAuth, sessionTranscript: sessionTranscript,
                     itemsRequestBytes: structure.itemsRequestBytes,
-                    trustedReaderRoots: trustedReaderRoots, now: now)
+                    trustedReaderRoots: trustedReaderRoots,
+                    accessPolicy: policy,
+                    requestedAttributes: requestedAttributes,
+                    now: now)
                 failure = identity == nil ? .readerAuthInvalid : nil
+            } else {
+                failure = .readerTrustUnconfigured
             }
         } else {
             failure = .readerAuthAbsent
@@ -986,11 +1093,14 @@ public enum MdocDeviceRequestVerifier {
         _ deviceRequest: Data,
         sessionTranscript: Data,
         trustedReaderRoots: [Data],
+        readerAccessPolicy: ProximityReaderAccessPolicy? = nil,
         now: Date = Date()
     ) throws -> ParsedMdocDeviceRequest {
         let parsed = try inspect(
             deviceRequest, sessionTranscript: sessionTranscript,
-            trustedReaderRoots: trustedReaderRoots, now: now)
+            trustedReaderRoots: trustedReaderRoots,
+            readerAccessPolicy: readerAccessPolicy,
+            now: now)
         try enforce(parsed)
         return parsed
     }
@@ -1087,6 +1197,8 @@ public enum MdocDeviceRequestVerifier {
         sessionTranscript: Data,
         itemsRequestBytes: Data,
         trustedReaderRoots: [Data],
+        accessPolicy: ProximityReaderAccessPolicy,
+        requestedAttributes: Set<String>,
         now: Date
     ) -> String? {
         guard !sessionTranscript.isEmpty else { return nil }
@@ -1102,15 +1214,20 @@ public enum MdocDeviceRequestVerifier {
             try cursor.requireEnd()
             var protectedCursor = MdocCBORCursor(protectedHeader)
             let protectedMap = try protectedCursor.readIntMap()
+            var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
+            let unprotectedMap = try unprotectedCursor.readIntMap()
+            try MdocIssuerSignedVerifier.validateCOSEHeaderBuckets(
+                protectedMap: protectedMap,
+                unprotectedMap: unprotectedMap,
+                supportedLabels: [coseHeaderAlgorithm, coseHeaderX5Chain]
+            )
             var algCursor = MdocCBORCursor(try required(protectedMap[coseHeaderAlgorithm]))
             let algorithm = try algCursor.readInt()
             try requireContract(algorithm == coseES256, "ReaderAuth must use ES256")
             try algCursor.requireEnd()
-            var unprotectedCursor = MdocCBORCursor(unprotectedHeader)
-            let unprotectedMap = try unprotectedCursor.readIntMap()
-            let chain = try parseX5Chain(try required(unprotectedMap[coseHeaderX5Chain] ?? protectedMap[coseHeaderX5Chain]))
+            let chain = try parseX5Chain(try required(protectedMap[coseHeaderX5Chain] ?? unprotectedMap[coseHeaderX5Chain]))
             try requireContract(signature.count == 64, "ReaderAuth signature must be 64 bytes")
-            let leafSPKI = try validateReaderChain(chain, trustedReaderRoots: trustedReaderRoots, now: now)
+            let (leafSPKI, leafIssuerDER) = try validateReaderChain(chain, trustedReaderRoots: trustedReaderRoots, now: now)
             let leafKey = try WalletECDSA.publicKey(fromSPKI: leafSPKI)
             let sigStructure = CborEncoding.array(
                 CborEncoding.text("Signature1"),
@@ -1120,26 +1237,216 @@ public enum MdocDeviceRequestVerifier {
                     sessionTranscript: sessionTranscript, itemsRequestBytes: itemsRequestBytes))
             )
             guard WalletECDSA.verifyRaw(signature, data: sigStructure, publicKey: leafKey) else { return nil }
+            try verifyAccessCertificateCRL(
+                accessPolicy.accessCertificateCRLDER,
+                leafDER: chain[0],
+                issuerDER: leafIssuerDER,
+                now: now
+            )
+            try verifySignedRegistration(
+                accessPolicy,
+                leafDER: chain[0],
+                leafSPKI: leafSPKI,
+                requestedAttributes: requestedAttributes,
+                now: now
+            )
             return try MdocCertificateNames.readerIdentity(chain[0])
         } catch {
             return nil
         }
     }
 
-    /// Validates the presented `x5chain` against each configured root and returns the leaf SPKI.
-    /// A trailing copy of the trusted root is tolerated and stripped.
-    private static func validateReaderChain(_ presented: [Data], trustedReaderRoots: [Data], now: Date) throws -> Data {
+    /// Validates the presented `x5chain` against each configured root and returns `(leafSPKI, leafIssuerDER)`.
+    /// The trusted root MUST be omitted from the wire `x5chain`.
+    private static func validateReaderChain(_ presented: [Data], trustedReaderRoots: [Data], now: Date) throws -> (Data, Data) {
         let at = Int64(now.timeIntervalSince1970)
         for root in trustedReaderRoots where !root.isEmpty {
-            var chain = presented
-            if chain.count >= 2, chain.last == root { chain.removeLast() }
-            guard !chain.contains(root) else { continue }
+            guard !presented.contains(root) else { continue }
             if let spki = try? OpenID4VPX509.validate(
-                chainWithoutRoot: chain, acceptedRootDER: root, intervalStart: at, intervalEnd: at) {
-                return spki
+                chainWithoutRoot: presented, acceptedRootDER: root, intervalStart: at, intervalEnd: at) {
+                let leafIssuer = presented.count >= 2 ? presented[1] : root
+                return (spki, leafIssuer)
             }
         }
         throw MdocRequestRefused(.readerAuthInvalid, "Reader certificate chain is untrusted")
+    }
+
+    private struct ParsedReaderCert {
+        let issuer: Data
+        let subject: Data
+        let serial: Data
+        let spki: Data
+        let extensions: [Data: Data]
+
+        init(_ encoded: Data) throws {
+            var der = DERReader(encoded)
+            var outer = DERReader(try der.read(tag: 0x30))
+            guard der.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing certificate bytes") }
+            var tbs = DERReader(try outer.read(tag: 0x30))
+            if tbs.nextTag == 0xa0 { _ = try tbs.read(tag: 0xa0) }
+            serial = try tbs.read(tag: 0x02)
+            _ = try tbs.read(tag: 0x30)
+            issuer = try tbs.read(tag: 0x30)
+            _ = try tbs.read(tag: 0x30)
+            subject = try tbs.read(tag: 0x30)
+            spki = DerEncoding.sequence(try tbs.read(tag: 0x30))
+            guard tbs.nextTag == 0xa3 else { throw MdocRequestRefused(.readerAuthInvalid, "Certificate missing extensions") }
+            extensions = try readExtensions(try tbs.read(tag: 0xa3), allowCritical: nil)
+            guard tbs.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing certificate TBS bytes") }
+        }
+    }
+
+    private static func readExtensions(_ encoded: Data, allowCritical: Set<Data>?) throws -> [Data: Data] {
+        var der = DERReader(encoded)
+        var sequence = DERReader(try der.read(tag: 0x30))
+        guard der.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing extension bytes") }
+        var values: [Data: Data] = [:]
+        while !sequence.isAtEnd {
+            var item = DERReader(try sequence.read(tag: 0x30))
+            let oid = DerEncoding.value(tag: 0x06, try item.read(tag: 0x06))
+            if item.nextTag == 0x01 {
+                guard try item.read(tag: 0x01) == Data([0xff]), allowCritical?.contains(oid) != false else {
+                    throw MdocRequestRefused(.readerAuthInvalid, "Unsupported critical extension")
+                }
+            }
+            guard values.updateValue(try item.read(tag: 0x04), forKey: oid) == nil else {
+                throw MdocRequestRefused(.readerAuthInvalid, "Duplicate extension OID")
+            }
+            guard item.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing extension item bytes") }
+        }
+        return values
+    }
+
+    private static func verifyAccessCertificateCRL(
+        _ crlDER: Data,
+        leafDER: Data,
+        issuerDER: Data,
+        now: Date
+    ) throws {
+        guard !crlDER.isEmpty else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader access certificate CRL is absent")
+        }
+        let leaf = try ParsedReaderCert(leafDER)
+        let issuerCert = try ParsedReaderCert(issuerDER)
+        guard let usage = issuerCert.extensions[DerEncoding.oid("2.5.29.15")] else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL issuer lacks KeyUsage")
+        }
+        var keyUsage = DERReader(usage)
+        let flags = try keyUsage.read(tag: 0x03)
+        guard flags.count >= 2, flags[1] & 0x02 != 0 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL issuer lacks cRLSign")
+        }
+        var der = DERReader(crlDER)
+        var outer = DERReader(try der.read(tag: 0x30))
+        guard der.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing CRL bytes") }
+        let tbsDER = try outer.read(tag: 0x30)
+        let algorithm = DerEncoding.oid("1.2.840.10045.4.3.2")
+        guard try outer.read(tag: 0x30) == algorithm else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL must use ES256")
+        }
+        let bits = try outer.read(tag: 0x03)
+        guard outer.isAtEnd, bits.first == 0 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Malformed Reader CRL signature")
+        }
+        let signature = try ECDSASignatureCodec.derToRawLowS(Data(bits.dropFirst()))
+        var tbs = DERReader(tbsDER)
+        guard try tbs.read(tag: 0x02) == Data([1]), try tbs.read(tag: 0x30) == algorithm else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL must be v2 ES256")
+        }
+        let crlIssuer = try tbs.read(tag: 0x30)
+        guard crlIssuer == issuerCert.subject, crlIssuer == leaf.issuer else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL issuer mismatch")
+        }
+        let from = try MdocIssuerSignedVerifier.certificateDate(&tbs)
+        let until = try MdocIssuerSignedVerifier.certificateDate(&tbs)
+        guard from < until, until.timeIntervalSince(from) <= 86_400, from <= now, now < until else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL is stale or exceeds 24 hours")
+        }
+        if tbs.nextTag == 0x30 {
+            var entries = DERReader(try tbs.read(tag: 0x30))
+            while !entries.isAtEnd {
+                var entry = DERReader(try entries.read(tag: 0x30))
+                let revokedSerial = try entry.read(tag: 0x02)
+                guard revokedSerial != leaf.serial else {
+                    throw MdocRequestRefused(.readerAuthInvalid, "Reader access certificate is revoked")
+                }
+                _ = try MdocIssuerSignedVerifier.certificateDate(&entry)
+                if entry.nextTag == 0x30 { _ = try entry.read(tag: 0x30) }
+                guard entry.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Malformed CRL entry") }
+            }
+        }
+        guard tbs.nextTag == 0xa0 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL lacks extensions")
+        }
+        let idpOID = DerEncoding.oid("2.5.29.28")
+        let crlNumberOID = DerEncoding.oid("2.5.29.20")
+        let crlExtensions = try readExtensions(try tbs.read(tag: 0xa0), allowCritical: [idpOID])
+        guard tbs.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing CRL TBS bytes") }
+        guard let crlNumberRaw = crlExtensions[crlNumberOID] else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL lacks CRLNumber")
+        }
+        var numberReader = DERReader(crlNumberRaw)
+        let numberBytes = try numberReader.read(tag: 0x02)
+        guard numberReader.isAtEnd, !numberBytes.isEmpty, numberBytes.count <= 20, (numberBytes[0] & 0x80) == 0 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Invalid CRLNumber extension")
+        }
+        let issuerKey = try WalletECDSA.publicKey(fromSPKI: issuerCert.spki)
+        guard WalletECDSA.verifyRaw(signature, data: DerEncoding.sequence(tbsDER), publicKey: issuerKey) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL signature invalid")
+        }
+    }
+
+    private static func verifySignedRegistration(
+        _ policy: ProximityReaderAccessPolicy,
+        leafDER: Data,
+        leafSPKI: Data,
+        requestedAttributes: Set<String>,
+        now: Date
+    ) throws {
+        let reg = policy.signedRegistration
+        guard !policy.trustedProjectionSigners.isEmpty, reg.signature.count == 64 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection signer or signature invalid")
+        }
+        let payload = try reg.canonicalPayload()
+        guard policy.trustedProjectionSigners.contains(where: { WalletECDSA.verifyRaw(reg.signature, data: payload, publicKey: $0) }) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection signature invalid")
+        }
+        let nowSeconds = Int64(now.timeIntervalSince1970)
+        guard reg.registrationStatus == "REGISTERED",
+              reg.certificateStatus == .current,
+              reg.validFrom < reg.validUntil,
+              (reg.validUntil - reg.validFrom) <= 86_400,
+              reg.validFrom <= nowSeconds,
+              nowSeconds < reg.validUntil else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection inactive or stale")
+        }
+        guard !reg.rpID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !reg.serviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !reg.serviceInstanceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !reg.intendedUse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !reg.policyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection missing identity/purpose")
+        }
+        if let expected = policy.expectedRPID, reg.rpID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP ID mismatch")
+        }
+        if let expected = policy.expectedServiceID, reg.serviceID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP service ID mismatch")
+        }
+        if let expected = policy.expectedServiceInstanceID, reg.serviceInstanceID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP service instance ID mismatch")
+        }
+        if let expected = policy.expectedIntendedUse, reg.intendedUse != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP intended use mismatch")
+        }
+        let leafDERHash = try WalletEncoding.sha256Hex(leafDER)
+        let leafSPKIHash = try WalletEncoding.sha256Hex(leafSPKI)
+        guard reg.leafDERSHA256 == leafDERHash, reg.leafSPKISHA256 == leafSPKIHash else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader leaf binding mismatch")
+        }
+        guard !requestedAttributes.isEmpty, requestedAttributes.isSubset(of: reg.allowedAttributes) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Requested attributes exceed RP registration policy")
+        }
     }
 
     static func parseX5Chain(_ encoded: Data) throws -> [Data] {

@@ -2,7 +2,9 @@ package bg.openwallet.wallet
 
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.MdocReaderRequestBuilder
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import bg.openwallet.androidwallet.testing.TestX509
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.KeyPair
@@ -90,6 +92,28 @@ internal class TestReaderPki(
             TestDer.ext("2.5.29.15", true, TestDer.bits(byteArrayOf(0x80.toByte()), 7)),
             leafEkus?.let { TestDer.ext("2.5.29.37", false, TestDer.seq(*it.map(TestDer::oid).toTypedArray())) },
         ).toTypedArray(),
+    )
+
+    val crlDer: ByteArray = TestX509.crl(root, rootKey.private, Instant.now().minusSeconds(60), Instant.now().plusSeconds(3_600))
+
+    fun accessPolicy(
+        now: Instant = Instant.now(),
+        allowedAttributes: Set<String> = setOf("age_over_18"),
+        crl: ByteArray = crlDer,
+    ): ProximityReaderAccessPolicy = TestX509.readerAccessPolicy(
+        leaf = leaf,
+        crlDer = crl,
+        now = now,
+        allowedAttributes = allowedAttributes,
+    )
+
+    fun revokedCrl(now: Instant = Instant.now()): ByteArray = TestX509.crl(
+        root,
+        rootKey.private,
+        now.minusSeconds(60),
+        now.plusSeconds(3_600),
+        crlNumber = 2L,
+        revokedSerials = listOf(leaf.serialNumber),
     )
 
     fun signDer(message: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {

@@ -375,7 +375,7 @@ internal class RealPoaChain(
             ), body, elapsed,
         )
         val inner = JSON.readTree(BgowPad.decode(AttestBytes(body), Canon.grantResponseBytes))
-        return PoaGrantResult(PidBytes(body), inner["derivation_grant"]?.isString == true) to transport
+        return PoaGrantResult(PidBytes(body), inner["derivation_grant"]?.isString == true, clock.instant().plusSeconds(300)) to transport
     }
 
     private fun wireRealWalletCleanup() {

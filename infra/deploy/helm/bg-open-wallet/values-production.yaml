@@ -111,8 +111,12 @@ global:
     controllerNamespace: ingress-nginx
     controllerConfigMapName: ingress-nginx-controller
     className: nginx
+    # Production public edge TLS MUST remain non-exportable in a dedicated HSM TLS partition
+    # (OpenSSL 3 pkcs11-provider on the edge terminator, docs/architecture/implementation-technology-stack.md).
+    # Plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners.
+    edgeTlsCustody: hsm-edge
     tlsMinVersion: "1.3"
-    tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+    tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
     hstsMaxAge: 63072000
     clusterIssuer: bgow-prod-qca
     trustedProxyCidrs: []
@@ -139,7 +143,7 @@ services:
       minAvailable: 2
     ingress:
       host: wallet-provider.wallet.egov.bg
-      tlsSecretName: prod-wallet-provider-tls
+      tlsSecretName: ''
 
   pid-provider:
     enabled: false
@@ -154,7 +158,7 @@ services:
       minAvailable: 2
     ingress:
       host: pid.wallet.egov.bg
-      tlsSecretName: prod-pid-provider-tls
+      tlsSecretName: ''
 
   attestation-provider:
     enabled: false
@@ -169,7 +173,7 @@ services:
       minAvailable: 2
     ingress:
       host: attest.wallet.egov.bg
-      tlsSecretName: prod-attestation-provider-tls
+      tlsSecretName: ''
 
   trust-publication:
     replicaCount: 3
@@ -183,7 +187,7 @@ services:
       minAvailable: 2
     ingress:
       host: trust.wallet.egov.bg
-      tlsSecretName: prod-trust-publication-tls
+      tlsSecretName: ''
 
   status-service:
     enabled: false
@@ -198,7 +202,7 @@ services:
       minAvailable: 2
     ingress:
       host: status.wallet.egov.bg
-      tlsSecretName: prod-status-service-tls
+      tlsSecretName: ''
 
   rp-registry:
     replicaCount: 1
@@ -209,7 +213,7 @@ services:
       enabled: false
     ingress:
       host: rp-registry.wallet.egov.bg
-      tlsSecretName: prod-rp-registry-tls
+      tlsSecretName: ''
     persistence:
       size: 50Gi
 
@@ -238,7 +242,7 @@ services:
       minAvailable: 2
     ingress:
       host: verifier.wallet.egov.bg
-      tlsSecretName: prod-verifier-tls
+      tlsSecretName: ''
 
   transparency-service:
     replicaCount: 1
@@ -249,7 +253,7 @@ services:
       enabled: false
     ingress:
       host: transparency.wallet.egov.bg
-      tlsSecretName: prod-transparency-service-tls
+      tlsSecretName: ''
     persistence:
       size: 50Gi
 
@@ -276,7 +280,7 @@ services:
       minAvailable: 2
     ingress:
       host: catalogue.wallet.egov.bg
-      tlsSecretName: prod-catalogue-tls
+      tlsSecretName: ''
 
   provider-registry:
     enabled: false
@@ -300,9 +304,13 @@ services:
       maxReplicas: 6
     pdb:
       minAvailable: 1
+    # Restricted to its isolated synthetic .test surface behind Keycloak (docs/components/app-operator.md);
+    # public internet exposure is disabled in production values.
     ingress:
-      host: ops.wallet.egov.bg
-      tlsSecretName: prod-operator-portal-tls
+      exposed: false
+      host: operator.bg-open-wallet.test
+      tlsSecretName: ''
+      backendProtocol: HTTPS
 
   # OPS-KEYS broker: sole crypto user of the WUA/KA signer key domain (hsm-slots.yaml slot 2).
   # Pending (services.ops-keys.pendingReason): caller RPC alignment, bootstrap-retired init step,
@@ -355,4 +363,4 @@ services:
       minAvailable: 2
     ingress:
       host: selfcare.wallet.egov.bg
-      tlsSecretName: prod-selfcare-portal-tls
+      tlsSecretName: ''

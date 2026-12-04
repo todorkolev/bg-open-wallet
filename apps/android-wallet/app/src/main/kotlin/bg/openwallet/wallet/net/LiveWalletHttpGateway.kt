@@ -47,6 +47,8 @@ internal interface LiveMembershipAuthorization {
     suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders
     suspend fun deferred(pending: DeferredMembership, destination: URI): LiveMembershipHeaders = deferred(pending.reference, destination)
     suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot)
+    suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String) =
+        install(credentials, catalogue)
     /** Commit by issuer/account/transaction identity. Repeating a committed install must succeed without duplication. */
     suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot)
 }
@@ -128,7 +130,8 @@ internal class LiveWalletHttpGateway(
     // A live session starts empty. Demo credentials, activity and pending consent never cross the mode boundary;
     // only credentials issued, verified and stored through this live gateway are reported.
     override suspend fun snapshot() = activationLock.withLock {
-        WalletSnapshot(activationState().progress(), credentialVault?.credentials().orEmpty(), emptyList(), null)
+        val memberships = (membershipAuthorization as? LiveFullMembershipAuthorization)?.installedCredentials().orEmpty()
+        WalletSnapshot(activationState().progress(), credentialVault?.credentials().orEmpty() + memberships, emptyList(), null)
     }
 
     private suspend fun refreshCatalogue(): CatalogueAdmission {
@@ -224,8 +227,9 @@ internal class LiveWalletHttpGateway(
         val credentials = body.credentials()
         requireRefusal(mode != MembershipMode.DEFERRED && credentials.size == expectedCount)
         requireRefusal(credentials.map(LiveCredentialWire::membershipCredentialKey) == holderKeys)
-        authorizer.install(credentials, admission.current())
-        return MembershipProgress(reference(), pending = false, count = credentials.size)
+        val publicReference = reference()
+        authorizer.install(credentials, admission.current(), publicReference)
+        return MembershipProgress(publicReference, pending = false, count = credentials.size)
     }
 
     override suspend fun finishMembership(reference: String): MembershipProgress {
@@ -1366,7 +1370,23 @@ internal class LiveWalletHttpGateway(
             supersedePid = pending.lineage.kind == PidActivationLineage.Kind.ORDINARY_REISSUANCE)
         retirePredecessorFamily(pending)
         vault.savePendingPidPair(null)
+        autoBootstrapProofOfAgeAfterPidActivation(pending.runId, pending.issuanceId)
         return admitted
+    }
+
+    private suspend fun autoBootstrapProofOfAgeAfterPidActivation(runId: String, issuanceId: String) {
+        val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization ?: return
+        val grant = authorization.replenishmentGrant(runId, issuanceId) ?: return
+        armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = false)
+        val hasLane = proofOfAge != null || poaCover != null
+        val trust = poaIssuerTrust
+        if (!hasLane || trust == null) return
+        try {
+            issueProofOfAgeLocked()
+        } catch (_: Exception) {
+            // If offline before first attempt, arm never-sent initial bootstrap for the next UTC 5-minute boundary.
+            armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = true)
+        }
     }
 
     private fun retirePredecessorFamily(pending: PendingLivePidPair) {
@@ -1624,6 +1644,10 @@ internal class LiveWalletHttpGateway(
         return URI("${base.scheme}://${base.host}$portSuffix$cleanPath$querySuffix").withoutDefaultHttpsPort()
     }
     override suspend fun issueProofOfAge(): ProofOfAgeResult = pidIssuanceLock.withLock {
+        issueProofOfAgeLocked()
+    }
+
+    private suspend fun issueProofOfAgeLocked(): ProofOfAgeResult {
         val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization
             ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val keys = credentialKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
@@ -1635,8 +1659,26 @@ internal class LiveWalletHttpGateway(
             ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
         val trust = poaIssuerTrust ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
         trust.requireSeparateRoots(vault.pidIssuerRoots())
-        issueLiveProofOfAge(lane, authorization, keys, vault, persisted, pid, pidStatusOrigin, clock, trust)
+        return issueLiveProofOfAge(
+            lane = lane,
+            authorization = authorization,
+            keys = keys,
+            vault = vault,
+            persisted = persisted,
+            pidIssuer = pid,
+            statusOrigin = pidStatusOrigin,
+            clock = clock,
+            trust = trust,
+            refreshCrl = { targetRun -> refreshPoaDocumentSignerCrl(trust, targetRun) },
+        )
     }
+
+    internal suspend fun refreshPoaDocumentSignerCrl(trust: PoaIssuerTrust, targetRun: String) {
+        val endpoint = trust.crlEndpoint(targetRun) ?: return
+        val response = exchangeAt(endpoint, "GET", null, limit = 1_048_576)
+        trust.updateDocumentSignerCrl(response.body, targetRun, clock.instant())
+    }
+
     private fun configuredPoaLane(client: LivePoaCoverClient, authorization: LiveWalletCredentialAuthorization) =
         object : LiveProofOfAgeTransport {
             override val issuer = client.issuer
@@ -1644,47 +1686,95 @@ internal class LiveWalletHttpGateway(
             override suspend fun exchange(destination: URI, headers: Map<String, String>, paddedBody: ByteArray, responseSize: Int) =
                 client.exchange(destination, headers, paddedBody, responseSize)
 
-            override suspend fun attest(runId: String, nonce: String, holders: List<LiveHolderKey>): Pair<LiveClientAttestation, String> =
-                activationLock.withLock {
-                    val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-                    val session = ensureProviderSession(unit)
-                    val bearer = providerSession.copyBearer(session.sessionHandle)
-                        ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-                    val token = ByteArray(bearer.size) { bearer[it].code.toByte() }
-                    bearer.fill(0.toChar())
-                    val ath = try { LiveWalletCredentialAuthorization.b64url(LiveWalletCredentialAuthorization.sha256(token)) }
-                        finally { token.fill(0) }
-                    requireRefusal(holders.size == 30 && holders.all { it.certificateChain.isNotEmpty() })
-                    val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(
-                        requirePhysicalWalletKeys().unitPublicKey(unit.unitHandle, unit.keyId),
-                    )) as ECPublicKey
-                    val base = endpoints.getValue(LiveService.WALLET_PROVIDER)
-                    val endpoint = sameOrigin(base, "/proof-of-age/v1/$runId/wallet-attestations")
-                    val process = reference()
-                    val b64 = Base64.getEncoder()
-                    val body = json(mapOf("c_nonce" to nonce, "credential_format" to "PROOF_OF_AGE",
-                        "issuance_process_id" to process, "ordered_target_public_keys" to holders.map {
-                            LiveCredentialProofs.jwk(it.publicKey as ECPublicKey)
-                        }, "profile_id" to LivePidPairActivation.PROFILE_ID, "target_issuer" to issuer.toASCIIString(),
-                        "device_evidence" to "", "device_evidence_signature" to "", "hardware_attestation" to mapOf(
+            override suspend fun prepareAttestBody(
+                runId: String,
+                nonce: String,
+                processId: String,
+                holders: List<LiveHolderKey>,
+            ): ByteArray {
+                requireRefusal(holders.size == 30 && holders.all { it.certificateChain.isNotEmpty() })
+                val b64 = Base64.getEncoder()
+                return json(
+                    mapOf(
+                        "c_nonce" to nonce,
+                        "credential_format" to "PROOF_OF_AGE",
+                        "issuance_process_id" to processId,
+                        "ordered_target_public_keys" to holders.map { LiveCredentialProofs.jwk(it.publicKey as ECPublicKey) },
+                        "profile_id" to LivePidPairActivation.PROFILE_ID,
+                        "target_issuer" to issuer.toASCIIString(),
+                        "device_evidence" to "",
+                        "device_evidence_signature" to "",
+                        "hardware_attestation" to mapOf(
                             "type" to "android_key_attestation",
                             "certificate_chains" to holders.map { it.certificateChain.map(b64::encodeToString) },
-                        )))
-                    val now = clock.instant().epochSecond
-                    val binding = LivePidPairActivation.sha256Hex(body)
-                    val proof = authorization.sign(mapOf("alg" to "ES256", "typ" to "bgow-wallet-unit-authorization+jwt"),
-                        mapOf("ath" to ath, "body_sha256" to binding, "htm" to "POST", "htu" to endpoint.toASCIIString(),
-                            "iat" to now, "exp" to now + 60, "jti" to reference())) {
-                        signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, it)
-                    }
-                    val result = post(endpoint, body, 65_536, 65_536,
-                        "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
-                        "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json", mapOf("Wallet-Unit-Authorization" to proof))
-                    requireRefusal(result.keys == setOf("issuance_process_id", "wia_compact_jwt", "ka_compact_jwt") &&
-                        result["issuance_process_id"] == process)
-                    authorization.admitClientAttestation(LiveUnitPopKey(unit.unitHandle, unit.keyId, publicKey), result["wia_compact_jwt"]) to
-                        result.wireAscii("ka_compact_jwt", 1..32_768)
+                        ),
+                    ),
+                )
+            }
+
+            override suspend fun sendAttest(
+                runId: String,
+                processId: String,
+                paddedBody: ByteArray,
+            ): Pair<LiveClientAttestation, String> = activationLock.withLock {
+                val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                val session = ensureProviderSession(unit)
+                val bearer = providerSession.copyBearer(session.sessionHandle)
+                    ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                val token = ByteArray(bearer.size) { bearer[it].code.toByte() }
+                bearer.fill(0.toChar())
+                val ath = try {
+                    LiveWalletCredentialAuthorization.b64url(LiveWalletCredentialAuthorization.sha256(token))
+                } finally {
+                    token.fill(0)
                 }
+                val publicKey = KeyFactory.getInstance("EC").generatePublic(
+                    X509EncodedKeySpec(requirePhysicalWalletKeys().unitPublicKey(unit.unitHandle, unit.keyId)),
+                ) as ECPublicKey
+                val base = endpoints.getValue(LiveService.WALLET_PROVIDER)
+                val endpoint = sameOrigin(base, "/proof-of-age/v1/$runId/wallet-attestations")
+                val innerBody = bg.openwallet.androidwallet.BgowPadV1.decode(paddedBody, 65_536)
+                val binding = try {
+                    LivePidPairActivation.sha256Hex(innerBody)
+                } finally {
+                    innerBody.fill(0)
+                }
+                val now = clock.instant().epochSecond
+                val proof = authorization.sign(
+                    mapOf("alg" to "ES256", "typ" to "bgow-wallet-unit-authorization+jwt"),
+                    mapOf(
+                        "ath" to ath,
+                        "body_sha256" to binding,
+                        "htm" to "POST",
+                        "htu" to endpoint.toASCIIString(),
+                        "iat" to now,
+                        "exp" to now + 60,
+                        "jti" to reference(),
+                    ),
+                ) {
+                    signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, it)
+                }
+                val result = send(
+                    endpoint,
+                    paddedBody,
+                    65_536,
+                    "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+                    "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json",
+                    linkedMapOf("Wallet-Unit-Authorization" to proof),
+                )
+                requireRefusal(
+                    result.keys == setOf("issuance_process_id", "wia_compact_jwt", "ka_compact_jwt") &&
+                        result["issuance_process_id"] == processId,
+                )
+                authorization.admitClientAttestation(LiveUnitPopKey(unit.unitHandle, unit.keyId, publicKey), result["wia_compact_jwt"]) to
+                    result.wireAscii("ka_compact_jwt", 1..32_768)
+            }
+
+            override suspend fun attest(runId: String, nonce: String, holders: List<LiveHolderKey>): Pair<LiveClientAttestation, String> {
+                val process = reference()
+                val body = prepareAttestBody(runId, nonce, process, holders)
+                return sendAttest(runId, process, padded(body, 65_536))
+            }
         }
 
     override suspend fun removeCredential(kind: CredentialKind, id: String?) = pidIssuanceLock.withLock {

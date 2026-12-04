@@ -51,6 +51,7 @@ fun main(args: Array<String>) {
         "trusted-time-refresh-ipv6-56-48-budgets" to ::trustedTimeRefreshIpv6Slash56And48Budgets,
         "trust-round2" to ::runTrustRound2Tests,
         "trust-round3" to ::runTrustRound3Tests,
+        "trust-round22" to ::runTrustRound22Tests,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
@@ -581,12 +582,13 @@ private fun refreshTrustedTimeSignedHeadExpiry() {
         val seed = consumer.verifyAndSeed(proof.bytes(), challenge, head, 2, 3, 3, "boot", chainPages = pages)
         check(seed.signedUtc == signedTime)
         val boundary = seed.monotonicReadingNanos + Duration.ofSeconds(20).toNanos()
-        for (risk in listOf("LOW", "ELEVATED")) {
-            check(consumer.trustedNow(boundary - 1, "boot", risk) == head.expiresAt.minusNanos(1))
-            for (at in listOf(boundary, boundary + 1)) {
-                check(runCatching { consumer.trustedNow(at, "boot", risk) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
-            }
+        check(consumer.trustedNow(boundary - 1, "boot", "LOW") == head.expiresAt.minusNanos(1))
+        for (at in listOf(boundary, boundary + 1)) {
+            check(runCatching { consumer.trustedNow(at, "boot", "LOW") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
         }
+        // Fresh proof over a >1h-old anchor cannot authorize ELEVATED use.
+        check(runCatching { consumer.trustedNow(seed.monotonicReadingNanos, "boot", "ELEVATED") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+        check(runCatching { consumer.trustedNow(boundary - 1, "boot", "ELEVATED") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
     }
 }
 
