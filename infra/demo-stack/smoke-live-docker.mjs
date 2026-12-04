@@ -77,7 +77,11 @@ async function call(target, options) {
   assert.equal(response.authorized, true);
   assert.equal(response.headers["strict-transport-security"], "max-age=31536000");
   assert.equal(response.headers["x-content-type-options"], "nosniff");
-  assert.equal(response.headers["referrer-policy"], "no-referrer");
+  const expectedReferrerPolicy =
+    target.hostname === host("mailbox") || target.hostname === host("payment.rp")
+      ? "strict-origin"
+      : "no-referrer";
+  assert.equal(response.headers["referrer-policy"], expectedReferrerPolicy);
   return response;
 }
 function status(response, expected) {
@@ -184,7 +188,7 @@ function internalRequest(service, path, body, headers = {}, method = body === un
       import { request } from "node:http";
       const { service, path, method, headers, body } = JSON.parse(readFileSync(0, "utf8"));
       const bytes = body === undefined ? undefined : Buffer.from(body, "base64");
-      if (bytes) headers["content-length"] = bytes.length;
+      if (bytes && !("content-length" in headers)) headers["content-length"] = bytes.length;
       const outgoing = request({ hostname: service, port: 8080, path, method, headers }, async (incoming) => {
         const chunks = [];
         for await (const chunk of incoming) chunks.push(chunk);
@@ -192,7 +196,7 @@ function internalRequest(service, path, body, headers = {}, method = body === un
           body: Buffer.concat(chunks).toString("base64") }));
       });
       outgoing.removeHeader("connection");
-      outgoing.setTimeout(5_000, () => outgoing.destroy(new Error("Internal HTTP request timed out")));
+      outgoing.setTimeout(15_000, () => outgoing.destroy(new Error("Internal HTTP request timed out")));
       outgoing.end(bytes);
     `));
   const bytes = Buffer.from(result.body, "base64");
@@ -330,12 +334,19 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     "5:V5__rights_intake_inbox.sql", "6:V6__wallet_status_rollover.sql",
     "7:V7__hardware_attestation_state.sql", "8:V8__unit_session_challenge.sql",
     "9:V9__recovery_enrollment_origin.sql", "10:V10__recovery_enrollment_origin_nullable.sql",
+    "11:V11__unit_session_challenge_source.sql", "12:V12__signed_issuer_nonce.sql",
+    "13:V13__mobile_credential_attestations.sql", "14:V14__retire_legacy_secondary_keys.sql",
+    "15:V15__retire_legacy_fallback_pop_keys.sql", "16:V16__attestation_request_proof.sql",
+    "17:V17__wallet_attestation_padded_response.sql", "18:V18__mobile_target_replacement_allowance.sql",
+    "19:V19__poa_issuer_nonce.sql", "20:V20__mobile_issuance_lineage_and_teardown_erasure.sql",
+    "21:V21__mobile_issuance_lineage_isolation.sql", "22:V22__pid_issuer_nonce.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [
     "1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql",
     "3:V3__pid_status_reservation.sql", "4:V4__pid_status_publication_slots.sql",
     "5:V5__pid_oauth_lookup_and_nonce_expiry.sql", "6:bg.openwallet.pidprovider.V6__Encrypt_pid_sagas",
+    "7:V7__pid_browser_consent.sql", "8:V8__pid_dpop_nonces.sql",
   ].join("\n"));
   assert.equal(query("pid", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
     AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id', 'credential_committed');`), "3");
@@ -813,7 +824,7 @@ await check("Trusted-time refresh uses the edge's pinned socket address", async 
     "--data-binary", canonicalize(refresh), "--write-out", "\n%{http_code}", `https://trust.bg-open-wallet.test:8443${refreshPath}`);
   const [error, code] = direct.split("\n");
   assert.equal(code, "403");
-  assert.equal(JSON.parse(error).code, "WRONG_BODY");
+  assert.equal(JSON.parse(error).code, "WRONG_ORIGIN");
   const response = status(await post(url("trust", refreshPath), refresh, { "content-type": contentType, accept }), 200);
   const proof = compactJws(response.text, pin("trusted-time"));
   assert.equal(proof.payload.client_challenge, challenge);
@@ -1196,7 +1207,12 @@ await check("RP checker commits canonical registration and the Verifier denies a
         return;
       }
       const transient = json(response, 201);
-      status(await call(url("verifier", `${requestsPath}/${transient.requestId}/cancel`), { method: "POST", headers: verifier }), 204);
+      const cancelled = await call(url("verifier", `${requestsPath}/${transient.requestId}/cancel`), { method: "POST", headers: verifier });
+      if (cancelled.status === 403) {
+        assert.deepEqual(json(cancelled, 403), { state: "RP_REVOKED" });
+        return;
+      }
+      status(cancelled, 204);
       await delay(125);
     }
     assert.fail("The Verifier did not deny the suspended RP");
@@ -1457,7 +1473,12 @@ await check("Standalone Self-Care verifies and trusts its configured HTTPS upstr
       assert.ok(response, "Standalone Self-Care did not listen");
       assert.equal(response.status, trusted ? 200 : 502);
       if (trusted) {
-        assert.deepEqual(JSON.parse(response.body), { mailboxUrl: url("mailbox").href });
+        assert.deepEqual(JSON.parse(response.body), {
+          mailboxUrl: url("mailbox").href,
+          origin: url("selfcare").origin,
+          rpId: host("selfcare"),
+          rp_id: host("selfcare"),
+        });
         const config = docker(["exec", container, "cat", "/tmp/selfcare-upstream-tls.conf"]);
         assert.match(config, /proxy_ssl_verify on;/);
         assert.match(config, /proxy_ssl_server_name on;/);

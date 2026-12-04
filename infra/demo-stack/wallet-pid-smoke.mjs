@@ -29,8 +29,7 @@ function encodeRegistration(rpHash, credentialId, key) {
   ]);
 }
 
-function padded(body) {
-  const inner = Buffer.from(canonicalize(body));
+function paddedBytes(inner) {
   const packet = randomBytes(65_536);
   packet.write("BGOWPAD1");
   packet.writeUInt32BE(inner.length, 8);
@@ -107,16 +106,33 @@ export async function issueLivePid({ runId, runtime, settings, url, call, form, 
     const binding = {
       run_id: runId, unit_handle: unit.unit_handle, issuance_process_id: issuanceProcess, c_nonce: nonce,
     };
-    const response = status(await internalRequest("svc-wp", `/proof-of-age/v1/${runId}/wallet-attestations`, padded({
+    const attestationInner = Buffer.from(canonicalize({
       c_nonce: nonce, credential_format: kind, issuance_process_id: issuanceProcess,
       profile_id: profileId, target_issuer: pid, ordered_target_public_keys: [jwk(holder)],
       ...evidence({
         ...binding, purpose: "bgow-ka-target-key-evidence-v1", issued_at: new Date().toISOString(),
         ordered_target_spki_sha256: digest(spki(holder)), key_storage: "iso_18045_high", user_authentication: "iso_18045_high",
       }),
-    }), {
-      "content-type": "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json", "content-encoding": "bgow-pad-v1",
-      "cache-control": "no-store", "wallet-unit-authorization": unit.session_token,
+    }));
+    const attestationBody = paddedBytes(attestationInner);
+    const authIssuedAt = seconds();
+    const walletAttestationAuth = fixtureJws({ typ: "bgow-wallet-unit-authorization+jwt" }, {
+      ath: b64(sha256(unit.session_token)),
+      body_sha256: digest(attestationInner),
+      exp: authIssuedAt + 60,
+      htm: "POST",
+      htu: `https://wallet-provider.bg-open-wallet.test/proof-of-age/v1/${runId}/wallet-attestations`,
+      iat: authIssuedAt,
+      jti: opaque(16),
+    }, pop.privateKey);
+    const response = status(await internalRequest("svc-wp", `/proof-of-age/v1/${runId}/wallet-attestations`, attestationBody, {
+      host: "svc-wp:8080",
+      "wallet-unit-authorization": walletAttestationAuth,
+      "content-type": "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+      "content-encoding": "bgow-pad-v1",
+      "accept-encoding": "bgow-pad-v1",
+      "content-length": String(attestationBody.length),
+      "cache-control": "no-store",
     }), 200);
     assert.equal(response.bytes.subarray(0, 8).toString(), "BGOWPAD1");
     const tokens = JSON.parse(response.bytes.subarray(12, 12 + response.bytes.readUInt32BE(8)));
@@ -155,7 +171,7 @@ export async function issueLivePid({ runId, runtime, settings, url, call, form, 
     dpop_jkt: thumbprint(ordinary), proof_of_age_replenishment_dpop_jkt: thumbprint(poa),
     proof_of_age_replenishment_dpop_proof: parProof, redirect_uri: redirectUri, response_type: "code",
     scope: `pid_mdoc pid_sd_jwt_vc ${poaScope}`, state,
-  }, popHeader()));
+  }, popHeader()), 201);
   const consent = fixtureJws({ typ: "application/vnd.bg-open-wallet.poa-consent-decision.v1+jwt" }, {
     client_id: clientId, decision: "GRANTED", exp: seconds() + 60, iat: seconds(), ordinary_dpop_jkt: thumbprint(ordinary),
     par_proof_sha256: digest(parProof), poa_dpop_jkt: thumbprint(poa), profile_id: profileId,

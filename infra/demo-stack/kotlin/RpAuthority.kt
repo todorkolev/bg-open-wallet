@@ -78,10 +78,12 @@ private class RpLane(directory: Path, private val profile: CanonicalRpProfile, p
         override fun publicKeySpki() = signingKey.public.encoded
         override fun signP1363(signingInput: ByteArray) = sign(signingKey, signingInput)
     }
-    // Hold the actual admission second across the two transitions in a registration.
+    // Hold the actual admission second across the two transitions in a registration,
+    // and align pre-runStart startup genesis staging to runStart so svc-trust can bind
+    // the genesis digest before runStart arrives.
     private val requestClock = object : Clock() {
         var admission: Instant? = null
-        override fun instant() = admission ?: clock.instant()
+        override fun instant() = admission ?: maxOf(clock.instant(), inputs.first.runStart)
         override fun getZone() = clock.zone
         override fun withZone(zone: ZoneId) = Clock.fixed(instant(), zone)
     }

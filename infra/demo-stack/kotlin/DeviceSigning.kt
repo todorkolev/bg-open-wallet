@@ -37,9 +37,14 @@ internal fun deviceSigning() {
     if (!Files.exists(demoDeviceSigningRootCertPath) || !Files.readAllBytes(demoDeviceSigningRootCertPath).contentEquals(root)) {
         replaceProjectionBytes(demoDeviceSigningRootCertPath, root, durable = true)
     }
+    val effectiveClock = object : java.time.Clock() {
+        override fun instant(): Instant = maxOf(clock.instant(), start)
+        override fun getZone() = clock.zone
+        override fun withZone(zone: java.time.ZoneId) = java.time.Clock.fixed(instant(), zone)
+    }
     val server = server()
     server.health()
-    server.createContext("/device-signing/", DeviceSigningHttpHandler(authority, clock))
+    server.createContext("/device-signing/", DeviceSigningHttpHandler(authority, effectiveClock))
     server.start()
     awaitShutdown { server.stop(0) }
 }

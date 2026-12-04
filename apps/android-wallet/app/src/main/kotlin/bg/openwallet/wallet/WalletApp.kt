@@ -385,7 +385,12 @@ internal fun WalletApp(
                                     onIssuers = { openFull(FullDestination.ISSUERS, WalletScreen.ISSUE) },
                                     openAuthorization = openCredentialAuthorization,
                                 )
-                                WalletScreen.SHARE -> ShareRequestScreen(modifier, busy = session.busy, onRequest = ::request)
+                                WalletScreen.SHARE -> ShareRequestScreen(
+                                    modifier,
+                                    busy = session.busy,
+                                    isLiveMode = session.connectionMode == ConnectionMode.LIVE,
+                                    onRequest = ::request,
+                                )
                                 WalletScreen.FULL_HUB -> FullHub(
                                     modifier,
                                     wallet,
@@ -408,7 +413,13 @@ internal fun WalletApp(
                                         FullDestination.PEER -> PeerScreen(modifier, actions, session.peer, proximityHost, session.signingPrompt)
                                         FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, session.predicate, ::back)
                                         FullDestination.PAYMENT -> PaymentScreen(modifier, session.signingPrompt, actions, session.payment, ::back)
-                                        FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, busy = session.busy, onRequest = ::request)
+                                        FullDestination.BROWSER -> ShareRequestScreen(
+                                            modifier,
+                                            browserOnly = true,
+                                            busy = session.busy,
+                                            isLiveMode = session.connectionMode == ConnectionMode.LIVE,
+                                            onRequest = ::request,
+                                        )
                                         FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions, session.secondUnit) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
                                         }

@@ -32,7 +32,7 @@ internal fun pidMaterial(walletMaterial: Path, sharedMaterialDir: Path? = null) 
     val dsCert = certificate("Demo PID document signer", caName, document, ca, 41, false, certValidFrom, certValidUntil)
     val sdCert = certificate("Demo PID SD JWT signer", sdCaName, sd, sdCa, 42, false, certValidFrom, certValidUntil)
     val crl = X509v2CRLBuilder(X500Name("CN=$caName"), Date.from(now.minusSeconds(60)))
-        .setNextUpdate(Date.from(horizon.plannedTeardown))
+        .setNextUpdate(Date.from(minOf(horizon.plannedTeardown, now.plusSeconds(23 * 3600L))))
         .build(JcaContentSignerBuilder("SHA256withECDSA").build(ca.private)).encoded
 
     keySettings("RECEIPT")

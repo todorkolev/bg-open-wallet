@@ -162,6 +162,18 @@ export BGOW_DEMO_STACK_DIR=$stack
 export BGOW_DEMO_KEYCLOAK_LIBS=$build/keycloak-libs
 (cd "$build" && ./gradlew --no-daemon -I "$stack/build.init.gradle" stageDemoStack stageDemoKeycloak)
 cp entrypoint-jvm.sh pid-entrypoint.sh .runtime/jvm/
+mkdir -p .runtime/web/packages/testkit
+cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/
+mkdir -p .runtime/web/packages/testkit/onboarding/oracle/evaluator
+cp "$repo/packages/testkit/onboarding/oracle/evaluator/jcs.mjs" .runtime/web/packages/testkit/onboarding/oracle/evaluator/
+for module in transparency-service witness-service; do
+  cp -R "$repo/services/$module" .runtime/go/
+done
+
+# Build container images before minting run-horizon.json so image builds never
+# eat into svc-trust's pre-run_start bootstrap window.
+"${compose[@]}" build
+
 local_cp=$(sed "s|/demo/|$stack/.runtime/jvm/|g" .runtime/jvm/classpath.txt)
 mkdir -p .runtime/{wallet-status,pid-status,rp-projection,final-status} .runtime/operator-state/{rp-registrar,provider-registrar,incident,approval}
 mkdir -p .runtime/operator-state/incident/{containment,notifications}
@@ -203,14 +215,6 @@ test -s .runtime/material/pid-sd-jwt.pub
 test -s .runtime/material/pid-receipt.pub
 chmod 0644 .runtime/material/run-horizon.json .runtime/material/pid-iaca.der .runtime/material/pid-document-signer.der .runtime/material/pid-sd-jwt-ca.der .runtime/material/pid-sd-jwt.der .runtime/material/pid-sd-jwt.pub .runtime/material/pid-receipt.pub
 
-mkdir -p .runtime/web/packages/testkit
-cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/
-mkdir -p .runtime/web/packages/testkit/onboarding/oracle/evaluator
-cp "$repo/packages/testkit/onboarding/oracle/evaluator/jcs.mjs" .runtime/web/packages/testkit/onboarding/oracle/evaluator/
-for module in transparency-service witness-service; do
-  cp -R "$repo/services/$module" .runtime/go/
-done
-
 # JVM services match the bind mount owner. Nginx receives only supplementary
 # access to its own TLS key, which remains inaccessible to other host users.
 chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12 .runtime/tls/wp-internal.key .runtime/tls/pid-internal-client.key .runtime/tls/attest-internal-client.key
@@ -228,7 +232,7 @@ BGOW_EDGE_KEY_GID=$(stat -c '%g' .runtime/tls/edge.key)
 test -s .runtime/compose.env.new
 mv -- .runtime/compose.env.new .runtime/compose.env
 unset BGOW_EDGE_KEY_GID
-"${compose[@]}" up -d --build --wait --wait-timeout 180
+"${compose[@]}" up -d --no-build --wait --wait-timeout 180
 rm -f -- .runtime/workforce-realm.json
 touch .runtime/started
 printf '\nSYNTHETIC_FULL_V1 demo is available over TLS 1.3.\n'

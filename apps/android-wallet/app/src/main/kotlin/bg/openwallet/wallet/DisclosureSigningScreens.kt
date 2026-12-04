@@ -46,13 +46,14 @@ internal fun ShareRequestScreen(
     modifier: Modifier,
     browserOnly: Boolean = false,
     busy: Boolean = false,
+    isLiveMode: Boolean = false,
     onRequest: (RequestScenario) -> Unit,
 ) {
     ScreenContent(modifier) {
         if (browserOnly) {
             ScreenHeading(R.string.full_browser, R.string.full_browser_intro)
             ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy) { onRequest(RequestScenario.BROWSER) }
-            if (SYNTHETIC_UI) ActionButton(R.string.full_browser_mismatch, "browser_mismatch", enabled = !busy, secondary = true) {
+            if (SYNTHETIC_UI && !isLiveMode) ActionButton(R.string.full_browser_mismatch, "browser_mismatch", enabled = !busy, secondary = true) {
                 onRequest(RequestScenario.INTERMEDIARY_MISMATCH)
             }
             return@ScreenContent
@@ -60,11 +61,13 @@ internal fun ShareRequestScreen(
         ScreenHeading(R.string.share_title, R.string.share_intro)
         InfoGroup {
             ActionButton(R.string.share_request, "share_request", enabled = !busy) { onRequest(RequestScenario.STANDARD) }
-            ActionButton(R.string.share_request_mdl, "share_request_mdl", enabled = !busy, secondary = true) { onRequest(RequestScenario.MDL) }
-            ActionButton(R.string.share_request_ehic, "share_request_ehic", enabled = !busy, secondary = true) { onRequest(RequestScenario.EHIC) }
-            ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy, secondary = true) { onRequest(RequestScenario.BROWSER) }
+            if (!isLiveMode) {
+                ActionButton(R.string.share_request_mdl, "share_request_mdl", enabled = !busy, secondary = true) { onRequest(RequestScenario.MDL) }
+                ActionButton(R.string.share_request_ehic, "share_request_ehic", enabled = !busy, secondary = true) { onRequest(RequestScenario.EHIC) }
+                ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy, secondary = true) { onRequest(RequestScenario.BROWSER) }
+            }
         }
-        if (SYNTHETIC_UI) {
+        if (SYNTHETIC_UI && !isLiveMode) {
             SectionHeading(R.string.share_negative)
             InfoGroup {
                 val examples = listOf(

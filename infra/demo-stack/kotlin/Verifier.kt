@@ -34,13 +34,16 @@ internal fun verifier() {
     val issuerRoot = Files.newInputStream(Path.of("/run/material/pid-iaca.der")).use {
         CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
     }
+    val sdJwtIssuerRoot = Files.newInputStream(Path.of("/run/material/pid-sd-jwt-ca.der")).use {
+        CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+    }
     val registry = LocalRpRegistryProjection()
     val builder = OnlineRequestBuilder(clock, SystemEntropy(), credentials, hash(issuerRoot.publicKey.encoded).copyOf(20))
     val issuerSigner = Files.readAllBytes(Path.of("/run/material/pid-sd-jwt.pub"))
     val validation = ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuerSigner)))
     val receiptKey = publicKey("pid-receipt")
     val runId = run
-    val pid = ValidatedPidPresentation(clock, issuerRoot.encoded, LocalPidStatusProjection(runId, publicKey("demo-pid-status")), validation)
+    val pid = ValidatedPidPresentation(clock, sdJwtIssuerRoot.encoded, LocalPidStatusProjection(runId, publicKey("demo-pid-status")), validation)
     val backend = PresentationBackend(runId, clock, builder, registry, OnlinePresentationValidation { envelope, context ->
         val parts = envelope.split('!', limit = 4)
         if (parts.size != 3 || !validPidActivation(parts[0].substringBefore('~'), parts[1], parts[2], receiptKey, runId, clock.instant())) {

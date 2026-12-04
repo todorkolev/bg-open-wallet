@@ -38,7 +38,7 @@ internal fun rpMaterial(out: Path) {
                 override val keyVersionId = kid("rp-access-ca", caKey.public)
                 override fun publicKeySpki() = caKey.public.encoded
                 override fun signCertificateOrCrl(tbsDer: ByteArray) = sign(caKey, tbsDer, der = true)
-            }, { clock.instant().truncatedTo(ChronoUnit.SECONDS) })
+            }, { maxOf(clock.instant(), runStart).truncatedTo(ChronoUnit.SECONDS) })
         val crl = ca.publishedCrl()
         val root = ca.rootCertificate.der()
         val records = profile.records.map { record ->

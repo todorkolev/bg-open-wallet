@@ -82,7 +82,7 @@ ANDROID_WALLET	apps/android-wallet	app/settings.gradle.kts	100644	eaadbab114c1b3
 ANDROID_WALLET	apps/android-wallet	app/src/main/AndroidManifest.xml	100644	dcf66914768a0527d2d2452c57d1f99cca788c7fe047ca2cab5012fc57df3dfc
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/AndroidHardwareKeyStore.kt	100644	a3e28f3345158a1f6ad620cf913b701e9740c1dba152fdf469a1f786858f68c7
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/AndroidKeystorePhysicalBridge.kt	100644	18f3d049a2996374b55f5b86dd9417e3614f370c29774523f33516b72538a54f
-ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/DisclosureSigningScreens.kt	100644	58db8825c3fa4025c0c15423b953a3c897480aace6f46d4846c6cba437ec4b33
+ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/DisclosureSigningScreens.kt	100644	0b6c025e603d58d1a17badd0b5ee95d171a22f918d29d9074b294d39c903ae06
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/EngagementQr.kt	100644	4eb8212b344e0bacdd4ad3fb07b8eb27ef5c1797d0df18ab6027bf041039da39
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/FullDeviceMigrationScreens.kt	100644	c78c4670fd1ac0389e2982eeeffddb4e2cd3c113c87c3ef428598d9bf611577f
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/FullPresentationScreens.kt	100644	b61b30500b25d7f24719cb958b1eb78065984d25888d8ce3ef3194765496be05
@@ -93,7 +93,7 @@ ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/Main
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/PhysicalKeyAttestation.kt	100644	1bae69c1531a1c90888cdf049482b85421f5defb14d49a406dc08fcbe4cae381
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/PidBatchPool.kt	100644	aff15fc111c1750a02107a012cb2a5749c91d4bafb1eda8b3f46235a68d6fa54
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/SettingsScreen.kt	100644	ad6f1e350c9829b8e850084d53af319deb02c3f9f4a2b4ffddd99e58aabfd0f2
-ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/WalletApp.kt	100644	c09cc5b23bbfddac892e9aee4480a2f43217c3e9dacf983e24f884ede5e75282
+ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/WalletApp.kt	100644	0fbb55ed5237aa1430e6dc525cbf87e2af56b428193a4556e9d3015dad9d98aa
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/WalletComponents.kt	100644	9ea79db95964ad2c0eacca1f9e02fac59777780adfc276567aecfe3389ac9983
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/WalletJourney.kt	100644	96a576d9a5de3a7d5c93078755b26ea698e29315d730ef7dbc6836e7eba774da
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/wallet/WalletLabels.kt	100644	48d34595c1ac73b9b3dd61dfbef3b1a750a91b8685552f18f9626012fcb65c46

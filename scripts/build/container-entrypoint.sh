@@ -537,9 +537,14 @@ case "$target" in
     BGOW_MANAGER_SECRET=must-not-cross-workload-boundary \
       env -i PATH="$PATH" HOME=/tmp/bgow-home LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
       node "$work_root/scripts/build/workload-isolation-probe.mjs"
+    # Reclaim spent Gradle, npm, and browser scratch from the 1 GiB /work tmpfs
+    # before Go and Swift compile and run tests.
+    rm -rf /work/gradle-user-home /work/gradle-project "$web_dependency_root" "$work_root/node_modules"
+    find "$work_root" -mindepth 2 -maxdepth 5 -type d -name build -exec rm -rf {} +
     check_go_format
     run_go_workspace go vet
     run_go_workspace go test -count=1
+    rm -rf /work/go-build*
     run_swift_workspace
     ;;
 esac
